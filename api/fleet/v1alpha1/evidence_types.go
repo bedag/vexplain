@@ -1,0 +1,106 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// ObjectRef names a Kubernetes object, or a thing that a collector introduces, with the cluster it is in.
+type ObjectRef struct {
+	// cluster is the cluster of the object; absent for a fleet-wide kind. 1-63 characters.
+	// +optional
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Cluster *string `json:"cluster,omitempty"`
+	// group is the API group; absent for the core group. 1-253 characters.
+	// +optional
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=253
+	Group *string `json:"group,omitempty"`
+	// kind is the object's kind. Required, 1-63 characters.
+	// +required
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Kind string `json:"kind,omitempty"`
+	// namespace is absent for a cluster-scoped object. 1-63 characters.
+	// +optional
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Namespace *string `json:"namespace,omitempty"`
+	// name is the object's name. Required, 1-253 characters.
+	// +required
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=253
+	Name string `json:"name,omitempty"`
+}
+
+// Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.
+// +kubebuilder:object:root=true
+type Evidence struct {
+	metav1.TypeMeta `json:",inline"`
+	// metadata is the standard object metadata.
+	// +optional
+	metav1.ObjectMeta `json:"metadata,omitzero"`
+
+	// cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key.
+	// 1-63 characters.
+	// +optional
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Cluster *string `json:"cluster,omitempty"`
+	// type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.
+	// +required
+	// +k8s:validation:maxLength=253
+	Type string `json:"type,omitempty"`
+	// source is the name of the Collector that delivered the record. Required, 1-63 characters.
+	// +required
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Source string `json:"source,omitempty"`
+	// time is when the record was made. Required.
+	// +required
+	Time metav1.Time `json:"time,omitzero"`
+	// coveragePercent is how much of the subject the record covers, 0-100.
+	// +optional
+	// +k8s:validation:minimum=0
+	// +k8s:validation:maximum=100
+	CoveragePercent *int32 `json:"coveragePercent,omitempty"`
+	// subject is what the record is about. Required.
+	// +required
+	Subject ObjectRef `json:"subject,omitzero"`
+	// resources are the Kubernetes objects that the record concerns. At most 4096.
+	// +optional
+	// +listType=atomic
+	// +k8s:validation:maxItems=4096
+	Resources []ObjectRef `json:"resources,omitempty"`
+	// data is the type's own data. Required.
+	// +required
+	Data runtime.RawExtension `json:"data,omitzero"`
+}
+
+// EvidenceList is a list of Evidence.
+// +kubebuilder:object:root=true
+type EvidenceList struct {
+	metav1.TypeMeta `json:",inline"`
+	// +optional
+	metav1.ListMeta `json:"metadata,omitzero"`
+	// items are the records.
+	// +optional
+	Items []Evidence `json:"items,omitempty"`
+}

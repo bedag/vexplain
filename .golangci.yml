@@ -93,6 +93,17 @@ linters:
       - linters:
           - kubeapilinter
         text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke)\\.(Spec|Status) "
+      # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
+      - linters:
+          - kubeapilinter
+        text: '"notimestamp": field ReportResult\.Timestamp'
+      # The cluster and fleet groups are served by API servers, not CRDs: their bounds are openapi-gen's
+      # +k8s:validation markers and the servers' strategies, which kube-api-linter does not know, so
+      # it can't see that a required string has a minimum length or that a zero struct is refused.
+      - linters:
+          - kubeapilinter
+        path: ^api/(cluster|fleet)/
+        text: "(maxlength|requiredfields): "
       - linters:
           - lll
         path: api/*
