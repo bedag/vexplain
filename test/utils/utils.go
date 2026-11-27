@@ -17,6 +17,7 @@ limitations under the License.
 package utils
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,6 +49,23 @@ func Run(cmd *exec.Cmd) (string, error) {
 	}
 
 	return string(output), nil
+}
+
+// RunStdout is Run for a command whose output is data to pass on: it returns stdout alone, and a failure carries
+// stderr, so that a warning on stderr can't end up in the data.
+func RunStdout(cmd *exec.Cmd) (string, error) {
+	dir, _ := GetProjectDir()
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GO111MODULE=on")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	command := strings.Join(cmd.Args, " ")
+	_, _ = fmt.Fprintf(GinkgoWriter, "running: %q\n", command)
+	out, err := cmd.Output()
+	if err != nil {
+		return string(out), fmt.Errorf("%q failed with error %q: %w", command, stderr.String(), err)
+	}
+	return string(out), nil
 }
 
 // KindCluster returns the name of the kind cluster that the tests run on: KIND_CLUSTER, or kind.

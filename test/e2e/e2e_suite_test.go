@@ -72,7 +72,7 @@ var _ = BeforeSuite(func() {
 	if kustomize == "" {
 		kustomize = "bin/kustomize"
 	}
-	rendered, err := utils.Run(exec.Command(kustomize, "build", "test/e2e/config"))
+	rendered, err := utils.RunStdout(exec.Command(kustomize, "build", "test/e2e/config"))
 	Expect(err).NotTo(HaveOccurred())
 	apply := exec.Command("kubectl", "apply", "-f", "-")
 	apply.Stdin = strings.NewReader(rendered)
