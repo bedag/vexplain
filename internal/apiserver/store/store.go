@@ -92,6 +92,12 @@ type Event struct {
 // skip numbers. The version is above 0 before the first write as well: a watch takes 0 to mean "from now", and a
 // watch from the version of a list of the empty store must see the first write.
 //
+// Versions become visible in their order: no write commits at a version below one that a reader has seen already,
+// and a list's version is no newer than the objects it read, so that every write up to it shows in the list, and a
+// watch from it misses nothing. A SQL store that takes versions with a plain nextval in concurrent transactions
+// breaks the first, and one that reads the version in a statement of its own, under READ COMMITTED, breaks the
+// second.
+//
 // Create and Update return the object as stored, with its new version, and Delete returns it as it was, with the
 // version of its deletion. Get, Update and Delete of a missing object are ErrNotFound, whatever the version they
 // expect.

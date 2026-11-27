@@ -19,8 +19,13 @@ limitations under the License.
 package storetest
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"math/rand/v2"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,6 +74,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		{"watch from a version", watchFromVersion},
 		{"watch filters", watchFilters},
 		{"selection", selection},
+		{"list then watch under writes", listThenWatchUnderWrites},
 		{"expired", func(t *testing.T, s store.Store) { expired(t, s, newStore(t)) }},
 		{"context ends", contextEnds},
 		{"slow watcher", slowWatcher},
@@ -234,14 +240,15 @@ func listPages(t *testing.T, s store.Store) {
 	first := list(t, s, reports, store.ListOptions{Limit: 2})
 	require.Equal(t, all[:2], first.Objects)
 	require.NotEmpty(t, first.Continue)
-	// A write between the pages raises the store's version, and the pages keep the first page's.
-	create(t, s, evidence("between"))
 
+	// No write since the first page: the token's version is the store's own.
 	second := list(t, s, reports, store.ListOptions{Limit: 2, Continue: first.Continue})
 	require.Equal(t, all[2:4], second.Objects)
 	require.NotEmpty(t, second.Continue)
 	require.Equal(t, first.ResourceVersion, second.ResourceVersion)
 
+	// A write between the pages raises the store's version, and the pages keep the first page's.
+	create(t, s, evidence("between"))
 	third := list(t, s, reports, store.ListOptions{Limit: 2, Continue: second.Continue})
 	require.Equal(t, all[4:], third.Objects)
 	require.Empty(t, third.Continue)
@@ -288,14 +295,19 @@ func watchFromNow(t *testing.T, s store.Store) {
 
 func watchFromVersion(t *testing.T, s store.Store) {
 	// A list of the empty store gives a version too, and a watch from it sees the first write: 0 means "from now".
+	// The first watch starts at once, at the store's own version, as an informer's does after its list; the second
+	// starts after the writes and replays them.
 	empty := list(t, s, reports, store.ListOptions{})
+	atOnce := watchOf(t, s, reports, store.WatchOptions{ResourceVersion: empty.ResourceVersion})
 	created := create(t, s, report(teamA, shop, shop))
 	first := update(t, s, with(created, shop, "first"))
 	second := update(t, s, with(first, shop, "second"))
 	fromList := watchOf(t, s, reports, store.WatchOptions{ResourceVersion: empty.ResourceVersion})
 	fromCreate := watchOf(t, s, reports, store.WatchOptions{ResourceVersion: created.ResourceVersion})
-	require.Equal(t, store.Event{Type: watch.Added, Object: created}, next(t, fromList))
-	for _, w := range []<-chan store.Event{fromList, fromCreate} {
+	for _, w := range []<-chan store.Event{atOnce, fromList} {
+		require.Equal(t, store.Event{Type: watch.Added, Object: created}, next(t, w))
+	}
+	for _, w := range []<-chan store.Event{atOnce, fromList, fromCreate} {
 		require.Equal(t, store.Event{Type: watch.Modified, Object: first}, next(t, w))
 		require.Equal(t, store.Event{Type: watch.Modified, Object: second}, next(t, w))
 	}
@@ -303,32 +315,58 @@ func watchFromVersion(t *testing.T, s store.Store) {
 	deleted := remove(t, s, second.Key, 0)
 	gone := second
 	gone.ResourceVersion = deleted.ResourceVersion
-	for _, w := range []<-chan store.Event{fromList, fromCreate} {
+	for _, w := range []<-chan store.Event{atOnce, fromList, fromCreate} {
 		require.Equal(t, store.Event{Type: watch.Deleted, Object: gone}, next(t, w))
 	}
 }
 
 func watchFilters(t *testing.T, s store.Store) {
 	start := list(t, s, reports, store.ListOptions{}).ResourceVersion
-	live := watchOf(t, s, reports, store.WatchOptions{Namespace: teamA})
-	create(t, s, report(teamB, shop, shop))
-	create(t, s, evidence(shop))
+	teamAOnly := watchOf(t, s, reports, store.WatchOptions{Namespace: teamA})
+	anyNamespace := watchOf(t, s, reports, store.WatchOptions{}) // only the resource keeps evidences out
+	theirs := create(t, s, report(teamB, shop, shop))
+	changed := update(t, s, with(theirs, shop, "changed"))
+	gone := changed
+	gone.ResourceVersion = remove(t, s, theirs.Key, 0).ResourceVersion
+	ev := create(t, s, evidence(shop))
+	update(t, s, with(ev, shop, "changed"))
+	remove(t, s, ev.Key, 0)
 	mine := create(t, s, report(teamA, shop, shop))
-	replayed := watchOf(t, s, reports, store.WatchOptions{Namespace: teamA, ResourceVersion: start})
-	for _, w := range []<-chan store.Event{live, replayed} {
+
+	// The live watches, and the same watches replayed from before the writes.
+	for _, w := range []<-chan store.Event{
+		teamAOnly, watchOf(t, s, reports, store.WatchOptions{Namespace: teamA, ResourceVersion: start}),
+	} {
 		require.Equal(t, store.Event{Type: watch.Added, Object: mine}, next(t, w))
+	}
+	for _, w := range []<-chan store.Event{
+		anyNamespace, watchOf(t, s, reports, store.WatchOptions{ResourceVersion: start}),
+	} {
+		for _, e := range []store.Event{
+			{Type: watch.Added, Object: theirs},
+			{Type: watch.Modified, Object: changed},
+			{Type: watch.Deleted, Object: gone},
+			{Type: watch.Added, Object: mine},
+		} {
+			require.Equal(t, e, next(t, w))
+		}
 	}
 }
 
 func selection(t *testing.T, s store.Store) {
 	start := list(t, s, reports, store.ListOptions{}).ResourceVersion
 	live := watchOf(t, s, reports, store.WatchOptions{Selector: shopOnly})
-	create(t, s, report(teamA, "other", cart))
+	other := create(t, s, report(teamA, "other", cart))
 	created := create(t, s, report(teamA, shop, shop))
 	out := update(t, s, with(created, cart, "relabelled"))
 	still := update(t, s, with(out, cart, "still a cart"))
 	in := update(t, s, with(still, shop, "back"))
 	changed := update(t, s, with(in, shop, "changed"))
+	// An update and a deletion outside the selection send nothing.
+	update(t, s, with(other, cart, "changed"))
+	remove(t, s, other.Key, 0)
+	gone := changed
+	gone.ResourceVersion = remove(t, s, changed.Key, 0).ResourceVersion
 	// The object leaves the selection in its last state that matched, at the version of the change.
 	left := created
 	left.ResourceVersion = out.ResourceVersion
@@ -337,6 +375,7 @@ func selection(t *testing.T, s store.Store) {
 		{Type: watch.Deleted, Object: left},
 		{Type: watch.Added, Object: in},
 		{Type: watch.Modified, Object: changed},
+		{Type: watch.Deleted, Object: gone},
 	}
 	replayed := watchOf(t, s, reports, store.WatchOptions{Selector: shopOnly, ResourceVersion: start})
 	for _, w := range []<-chan store.Event{live, replayed} {
@@ -344,6 +383,189 @@ func selection(t *testing.T, s store.Store) {
 			require.Equal(t, e, next(t, w))
 		}
 	}
+}
+
+// listThenWatchUnderWrites hands lists over to watches while writers change the objects, as informers do on a busy
+// server. The log of the writes is the oracle: a list shows every write up to its version, a watch from that version
+// gives every write after it, once and in order, and the two make the final state.
+func listThenWatchUnderWrites(t *testing.T, s store.Store) {
+	// Fewer writes in all than the store in memory buffers for a watch, so that no watch falls behind and is closed.
+	const writers, perWriter, handoffs = 8, 125, 200
+	keys := make([]store.Key, 8)
+	for i := range keys {
+		keys[i] = store.Key{Resource: reports, Namespace: []string{teamA, teamB}[i%2], Name: fmt.Sprintf("key-%d", i/2)}
+	}
+	var (
+		mu  sync.Mutex
+		log []write // every write that took place
+	)
+	stop := make(chan struct{})
+	// writer makes a create, an update or a deletion of a key, as r picks them, until stop closes or it has made
+	// perWriter of them, and logs each that takes place.
+	writer := func(r *rand.Rand) error {
+		for i := range perWriter {
+			select {
+			case <-stop:
+				return nil
+			default:
+			}
+			o := store.Object{Key: keys[r.IntN(len(keys))], Labels: map[string]string{appLabel: shop}, Data: fmt.Appendf(nil, "write %d", i)}
+			op := r.IntN(3)
+			var err error
+			switch op {
+			case 0:
+				o, err = s.Create(t.Context(), o)
+			case 1:
+				o, err = s.Update(t.Context(), o)
+			default:
+				o, err = s.Delete(t.Context(), o.Key, 0)
+			}
+			if err == nil {
+				mu.Lock()
+				log = append(log, write{version: o.ResourceVersion, key: o.Key, deleted: op == 2})
+				mu.Unlock()
+			} else if !errors.Is(err, store.ErrAlreadyExists) && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
+		return nil
+	}
+	errs := make(chan error, writers)
+	var wg sync.WaitGroup
+	for i := range writers {
+		r := rand.New(rand.NewPCG(uint64(i), 0))
+		wg.Go(func() { errs <- writer(r) })
+	}
+
+	last := store.Key{Resource: reports, Namespace: teamA, Name: "last"}
+	results := make(chan watched, handoffs)
+	for range handoffs {
+		objs, from, w := handoff(t, s)
+		go rebuild(objs, from, w, last, results)
+	}
+	close(stop)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	log = append(log, write{version: create(t, s, report(last.Namespace, last.Name, shop)).ResourceVersion, key: last})
+	slices.SortFunc(log, func(a, b write) int { return cmp.Compare(a.version, b.version) })
+	want := map[store.Key]store.Object{}
+	for _, o := range list(t, s, reports, store.ListOptions{}).Objects {
+		want[o.Key] = o
+	}
+	deadline := time.After(30 * time.Second)
+	for range handoffs {
+		select {
+		case r := <-results:
+			require.NoError(t, r.err)
+			requireListed(t, log, keys, r)
+			var after []uint64
+			for _, w := range log {
+				if w.version > r.from {
+					after = append(after, w.version)
+				}
+			}
+			require.Equal(t, after, r.versions, "the versions of the events of a watch from %d", r.from)
+			require.Equal(t, want, r.state, "the state of a list at %d and the events after it", r.from)
+		case <-deadline:
+			require.FailNow(t, "the watches didn't reach the last write within 30 seconds")
+		}
+	}
+}
+
+// write is a write that took place: its version, its key, and whether it was a deletion.
+type write struct {
+	version uint64
+	key     store.Key
+	deleted bool
+}
+
+// requireListed checks that a list shows every write in log up to its version: each key as the last of them left
+// it, unless its page was read later and shows a newer state, or none after a later deletion.
+func requireListed(t *testing.T, log []write, keys []store.Key, r watched) {
+	t.Helper()
+	at := map[store.Key]uint64{} // the version of each key that exists at the list's version
+	for _, w := range log {
+		if w.version > r.from {
+			break
+		}
+		if w.deleted {
+			delete(at, w.key)
+		} else {
+			at[w.key] = w.version
+		}
+	}
+	for _, k := range keys {
+		v := r.listed[k] // 0 when the list doesn't show k
+		if v == at[k] || v > r.from {
+			continue // as the last write up to the list's version left it, or newer
+		}
+		if v == 0 && slices.ContainsFunc(log, func(w write) bool { return w.key == k && w.deleted && w.version > r.from }) {
+			continue // deleted after the list's version, before its page was read
+		}
+		require.Failf(t, "a list misses a write up to its version",
+			"the list at %d shows %s/%s at version %d, but its last write up to then is at %d", r.from, k.Namespace, k.Name, v, at[k])
+	}
+}
+
+// handoff lists the reports three at a time, as a client pages, and watches from the first page's version. Like an
+// informer, it lists anew when the store answers that the version has expired, as enough writes in between make it.
+func handoff(t *testing.T, s store.Store) ([]store.Object, uint64, <-chan store.Event) {
+	t.Helper()
+	for range 100 {
+		page, err := s.List(t.Context(), reports, store.ListOptions{Limit: 3})
+		objs, from := page.Objects, page.ResourceVersion
+		for err == nil && page.Continue != "" {
+			if page, err = s.List(t.Context(), reports, store.ListOptions{Limit: 3, Continue: page.Continue}); err == nil {
+				objs = append(objs, page.Objects...)
+			}
+		}
+		if err == nil {
+			var w <-chan store.Event
+			if w, err = s.Watch(t.Context(), reports, store.WatchOptions{ResourceVersion: from}); err == nil {
+				return objs, from, w
+			}
+		}
+		require.ErrorIs(t, err, store.ErrExpired)
+	}
+	require.FailNow(t, "the store expired 100 lists in a row")
+	return nil, 0, nil
+}
+
+// watched is what a list and a watch from its version made: the version of each object the list showed, the versions
+// of the events, in the order they came, and the state that the list and the events build.
+type watched struct {
+	from     uint64
+	listed   map[store.Key]uint64
+	versions []uint64
+	state    map[store.Key]store.Object
+	err      error
+}
+
+// rebuild applies the events of w to the objects of a list at version from, until the event of last, and sends the
+// outcome to out.
+func rebuild(objs []store.Object, from uint64, w <-chan store.Event, last store.Key, out chan<- watched) {
+	r := watched{from: from, listed: map[store.Key]uint64{}, state: map[store.Key]store.Object{}}
+	for _, o := range objs {
+		r.listed[o.Key] = o.ResourceVersion
+		r.state[o.Key] = o
+	}
+	for e := range w {
+		r.versions = append(r.versions, e.Object.ResourceVersion)
+		if e.Type == watch.Deleted {
+			delete(r.state, e.Object.Key)
+		} else {
+			r.state[e.Object.Key] = e.Object
+		}
+		if e.Object.Key == last {
+			out <- r
+			return
+		}
+	}
+	r.err = errors.New("the watch ended before the last write")
+	out <- r
 }
 
 func expired(t *testing.T, s, wiped store.Store) {
