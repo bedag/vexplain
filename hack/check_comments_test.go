@@ -278,6 +278,8 @@ func TestCheckCommentsReadsOnlyHandWrittenGoFiles(t *testing.T) {
 		"bin/tools/main.go":            citation,
 		"vendor/example.test/x.go":     citation,
 		"sdk/vendor/example.test/y.go": citation,
+		// Parked code, which is not maintained until it is restored.
+		"_parked/triage/internal/agent/x.go": citation,
 		// Directories that are not source: the repository's own, and the agent's.
 		".git/hooks/x.go":   citation,
 		".superpowers/x.go": citation,
@@ -502,4 +504,16 @@ func TestCheckCommentsPassesOnTheRepository(t *testing.T) {
 
 	require.Zero(t, code, output)
 	require.Empty(t, output)
+}
+
+// The go tool ignores directories whose names begin with an underscore, which keeps the parked
+// code out of every build, test, vet and lint run. This test pins that.
+func TestParkedCodeIsNoPackageOfTheModule(t *testing.T) {
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = ".."
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	for pkg := range strings.FieldsSeq(string(out)) {
+		require.NotContains(t, pkg, "_parked", "a parked package is part of the build")
+	}
 }
