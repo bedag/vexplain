@@ -1,8 +1,8 @@
 # vexplain: the data plane
 
-- **Status:** draft of 2026-11-27, from the owner's design session.
-- **Part of:** the [architecture](architecture.md). Statements marked **[call]** are the designer's proposals, not yet
-  confirmed by the owner.
+- **Status:** approved by the owner on 2026-11-27.
+- **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
+  owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
   The collector API and the triage plane have designs of their own.
 
@@ -137,8 +137,9 @@ spec:
   for the triage plane, ahead of the rules that would settle it, as `known-exploited` does today **[call]**. A rule
   without an outcome is a **note**: it settles nothing and only adds properties.
 - **`messageExpression`** is required on a rule with an outcome, so that every settled finding says why **[call]**.
-- **`properties`** add keys to the result, each with a CEL value. VEX is a set of properties that the CVE rules add;
-  the core knows nothing of VEX.
+- **`properties`** add keys to the result, each with a CEL value, and the report shows them as they are, as
+  Kyverno's reports show a policy's annotations. VEX is a set of properties that the CVE rules add; the core knows
+  nothing of VEX and checks no property's value. Their spelling is the rule author's.
 - **What the CEL sees,** and nothing else:
   - each input by its name, standing for its record's `data`;
   - `meta.<input>`, the record's envelope: `source`, `time`, `coverage`, `subject`, `resources` **[call]**;
@@ -202,10 +203,6 @@ spec:
   - rule: known-exploited                               # Warn: a guard
     priority: 20                                        # runs first of all
   - rule: exposed-to-internet                           # a note: always runs
-  resultProperties:                                     # what this playbook's results must carry [call]
-  - key: vex.status
-    values: [not_affected, affected, fixed, under_investigation]
-    requiredFor: [Pass, Fail]
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
 ---
@@ -320,8 +317,6 @@ A run that starts while another runs for the same playbook and subject waits for
 - **The playbook isn't Ready,** because a rule stopped compiling, a Rule was deleted or nothing produces its findings
   type any more: its results turn to error with the playbook's reason, until it is Ready and has run again. Reports
   never keep stale passes, and never fall silent **[call]**.
-- **A result lacks a property the playbook's `resultProperties` require:** that finding's result is error, naming the
-  rule **[call]**.
 
 ### 6.4 Missing evidence
 

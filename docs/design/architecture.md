@@ -1,12 +1,11 @@
 # vexplain: architecture
 
-- **Status:** draft of 2026-11-27, from the owner's design session. It replaces the earlier designs as the source of
-  truth for V1.
+- **Status:** approved by the owner on 2026-11-27. It replaces the earlier designs as the source of truth for V1.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail. The collector API, the triage plane and metrics follow as
   designs of their own.
-- **Decisions:** [docs/decisions](../decisions/README.md). Statements marked **[call]** are the designer's proposals,
-  not yet confirmed by the owner.
+- **Decisions:** [docs/decisions](../decisions/README.md). Statements marked **[call]** were the designer's proposals.
+  The owner approved them with the design, so they stand, and they are the first candidates to revisit.
 
 ## 1. What vexplain is
 
