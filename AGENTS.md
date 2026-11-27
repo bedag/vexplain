@@ -4,26 +4,24 @@ Instructions for AI coding agents, and for humans, working on vexplain. This fil
 
 ## Project
 
-vexplain is a Kubernetes operator that turns the flood of vulnerability findings into a short, explained worklist:
+vexplain is a Kubernetes framework that turns security data about a fleet's resources into short, explained verdicts. It has two planes, joined by the playbook:
 
-- deterministic rules settle a finding only when the evidence makes the verdict highly likely, and each verdict lays out what it couldn't check
-- an embedded LLM agent investigates the rest and proposes VEX statements
-- people review what the agent proposes
+- the data plane: collectors deliver evidence, rules judge it deterministically, playbooks turn the results into a report per resource
+- the triage plane: an LLM agent investigates what the rules leave open, and people review what it proposes
 
 | What | Where |
 |---|---|
-| Design (source of truth) | `docs/design/2026-10-29-vexplain-design.md` |
-| Collectors, evidence and rules (extends the design) | `docs/design/2026-10-31-collectors-evidence-rules.md` |
+| Architecture (source of truth) | `docs/design/architecture.md` |
+| Data plane: evidence, rules, playbooks, the engine, reports, API servers | `docs/design/data-plane.md` |
 | Decision records | `docs/decisions/` (index in its `README.md`) |
 | Implementation plans, one per phase | `docs/plans/` |
-| Architecture diagrams (from phase 7) | `docs/architecture/` |
 | Measurements | `docs/measurements/` |
 
-Before changing anything, read design sections 1, 5 and 6.1 and the decision index. For collectors, evidence, playbooks or rules, also read the design of collectors, evidence and rules.
+Before changing anything, read the architecture and the decision index. For evidence, rules, playbooks, reports or the API servers, also read the data plane's design.
 
 ## How work happens
 
-- **Design first.** A change in behaviour or API goes into the design and a decision record before any code. A changed decision gets a note in its status line, or a new record that refines or supersedes it. Never rewrite a decision silently.
+- **Design first.** A change in behaviour or API goes into the design and a decision record before any code. Until V1, the records hold only V1's final decisions: when the owner changes one, rewrite it in place. From V1 on, a changed decision gets a note in its status line, or a new record that refines or supersedes it.
 - **Plans.** Each phase has a plan in `docs/plans/`. Implement it task by task, test first. A task is done when its tests pass, it is committed and it has been reviewed. Don't implement anything without an approved plan.
 - **Tests run on a local kind cluster.** `make test` uses envtest, and anything that needs a real cluster uses kind. Never run tests, tools or experiments against any other cluster, such as one from a developer's kubeconfig, unless the owner asks for it. Give the kind cluster its own kubeconfig file (`KUBECONFIG=<file>`), so a developer's kubeconfig is neither used nor changed.
 - **Branches.** Never commit to `main`. Work on a feature branch and open a pull request.
@@ -50,22 +48,23 @@ Run `make manifests generate && make proto-check && make lint && make test` befo
 - **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`.
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
-  - the agent workers, `cmd/agent`, are its target `agent`, built as `AGENT_IMG` (decision 0057);
+  - the agent workers, `cmd/agent`, are its target `agent`, built as `AGENT_IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
 - **Two roles and two binaries:** the RBAC markers of `internal/agent/worker/...`, `internal/agent/models` and `cmd/agent` make the workers' `agent-role`, in `config/rbac/agent`; those of every other package make `manager-role`. The workers' wiring is `internal/agent/worker/setup`, apart from the manager's `internal/setup`, so that neither binary links the other's code; a test of `internal/setup` checks it.
 - **API groups** under `vexplain.bedag.ch`:
-  - `config`: admin-owned kinds
-  - `triage`: assessments and results
-  - `inventory`: bulky, derived data
+  - `config`: admin-owned kinds, as CRDs
+  - `triage`: the triage plane's records, as CRDs
+  - `cluster`: a cluster's evidence and reports, served by its spoke API server
+  - `fleet`: the fleet's evidence, results and fleet view, served by the hub API server
 - **API rules** (design section 6.1):
   - the generated schema is the contract, and kube-api-linter must pass
   - optional fields by default; fields arrive with the phase that uses them
   - open enums instead of booleans; no floats in `spec`; units in field names
-  - `metav1.Condition` with `observedGeneration`; every reconciled kind also has `status.observedGeneration` and the conditions `Ready`, `Reconciling` and `Stalled`, for kstatus (0036)
+  - `metav1.Condition` with `observedGeneration`; every reconciled kind also has `status.observedGeneration` and the conditions `Ready`, `Reconciling` and `Stalled`, for kstatus
   - strict validation with CEL from the start
 - **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`.
-- **Hub and spoke stay separate** (decision 0021). Spoke code reaches hub state only through the shared interfaces, such as `inventory.Store`. Hub code never calls spoke code directly, so a hub-only deployment always stays possible.
-- **Bulky data** is read and written only through its storage interface (decision 0004).
+- **Hub and spoke stay separate** (decision 0012). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them.
+- **Evidence, results and reports** are read and written only through the aggregated API servers (decision 0011).
 
 ## Safety rules
 
@@ -86,4 +85,4 @@ The repository must not contain private data:
 - no figures from real platforms; real data exports stay outside the repository
 - test fixtures use neutral names such as `cluster-a`, `team-a` and `artifacts.example`
 
-A comment states its reason itself. It never cites a decision that is kept outside the repository, such as a ruling of a development ledger. Decision records in `docs/decisions` are part of the repository and may be cited. `make lint` checks the comments of Go files.
+A comment states its reason in its own words. The link to a decision record belongs in the commit message or the pull request, where it stays fixed in time; Go comments carry no decision numbers, since records are rewritten until V1. `make lint` checks the comments of Go files.
