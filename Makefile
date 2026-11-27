@@ -1,7 +1,8 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
-# Each built-in collector is an image of its own, which its Collector installs as its package (decision 0029). The
-# scanner's image also runs its scan Jobs.
+# Each built-in collector is an image of its own, which its Collector installs as its package, as it installs any
+# other collector: the built-ins take the path that other collectors depend on. The scanner's image also runs its scan
+# Jobs.
 ADVISORIES_IMG ?= advisories:latest
 NETWORK_REACH_IMG ?= network-reach:latest
 SCANNER_IMG ?= scanner:latest
@@ -70,7 +71,8 @@ SUBMODULES = $(shell go list -m -f '{{if ne .Path "$(ROOT_MODULE)"}}{{.Dir}}{{en
 # The ModelConfig controller runs in no binary until the triage plane returns, so its RBAC markers make no role.
 # controller-gen takes a list of packages separated by semicolons.
 UNWIRED_PACKAGES = ./internal/agent/models
-# The hub's access on a spoke has a role of its own too, which the manager doesn't hold (decision 0062).
+# The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
+# ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
 MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES))" | paste -sd ';' -)
 

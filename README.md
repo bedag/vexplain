@@ -16,8 +16,8 @@ playbook. The [architecture](docs/design/architecture.md) has the whole picture.
 V1 is built layer by layer, and phase 1 has laid the contracts: the `config` kinds, the Go types of the `cluster` and
 `fleet` API groups, the storage contract of the API servers, and an end-to-end harness on kind.
 
-- The manager runs the controllers of `Collector`, `CollectorRuntimeConfig`, `OperatorConfig`, `AgentProfile` and
-  `Spoke`.
+- The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
+  hub role, the default, it also runs those of `AgentProfile` and `Spoke`.
 - `Rule` and `Playbook` validate, and nothing runs them before phase 4.
 - The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build.
 - [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md) describe the system
@@ -31,8 +31,12 @@ You need Go 1.26, docker, kind and kubectl.
 make test                      # unit and envtest tests
 make lint                      # golangci-lint and the comment check
 make test-e2e                  # end-to-end tests on their own kind cluster
-make deploy IMG=<image>        # deploy the manager to the current cluster
+make deploy IMG=<image>        # deploy vexplain to the current cluster
 ```
+
+`make deploy` also deploys the five built-in Collectors, under their default image names such as `scanner:latest`
+unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which
+the collector fills by download and updates every six hours.
 
 `make test-e2e` uses its own kubeconfig, `bin/kind-e2e.kubeconfig`, and deletes the cluster after a passing run. Run
 `make help` for every target.

@@ -13,7 +13,7 @@ spec:
     type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
-    minCoveragePercent: 90                              # below it, the image reads as partly checked [call]
+    minCoveragePercent: 90                              # below it, the image reads as partly checked
   rules:
   - rule: package-removed
   - rule: fix-available

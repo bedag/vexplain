@@ -214,8 +214,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.CollectorDialer != nil {
 		pool.Dialer = opts.CollectorDialer
 	}
-	// The MCP collectors' servers, which the deployer checks and the agent calls. The Secrets of their headers are listed
-	// through the API reader, by their label, since the manager's cache doesn't hold them.
+	// The MCP collectors' servers, which the deployer checks. The Secrets of their headers are listed through the API
+	// reader, by their label, since the manager's cache doesn't hold them.
 	mcpPool := &collectorclient.MCPPool{Reader: mgr.GetClient(), Secrets: mgr.GetAPIReader(),
 		Namespace: opts.OperatorNamespace, HTTPClient: opts.HTTPClient}
 	// What vexplain tells its collectors about the cluster, which each fire of the scheduler carries.

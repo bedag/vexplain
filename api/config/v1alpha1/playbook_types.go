@@ -21,7 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// GroupKind names a Kubernetes kind, or a kind that vexplain serves.
+// GroupKind names a kind by its API group and its name: a Kubernetes kind, or, for a subject, a kind that a collector
+// introduces.
 type GroupKind struct {
 	// group is the API group of the kind. Absent, it is the core group.
 	// +optional
@@ -97,10 +98,11 @@ type PlaybookMatch struct {
 
 // PlaybookSpec is a use case: what is judged, where the results are reported, and the rules in order.
 type PlaybookSpec struct {
-	// subject is the kind of thing that a finding belongs to, and that is judged once.
+	// subject is the kind of thing that a finding belongs to, and that is judged once: a Kubernetes kind, or a kind
+	// that a collector introduces.
 	// +required
 	Subject GroupKind `json:"subject,omitzero"`
-	// report lists the kinds whose objects get a report.
+	// report lists the Kubernetes kinds whose objects get a report.
 	// +required
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1

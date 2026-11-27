@@ -195,10 +195,12 @@ spec:
                     x-kubernetes-map-type: atomic
                 type: object
               report:
-                description: report lists the kinds whose objects get a report.
+                description: report lists the Kubernetes kinds whose objects get a
+                  report.
                 items:
-                  description: GroupKind names a Kubernetes kind, or a kind that vexplain
-                    serves.
+                  description: |-
+                    GroupKind names a kind by its API group and its name: a Kubernetes kind, or, for a subject, a kind that a collector
+                    introduces.
                   properties:
                     group:
                       description: group is the API group of the kind. Absent, it
@@ -250,8 +252,9 @@ spec:
                 - message: a playbook names each rule once
                   rule: self.all(x, self.exists_one(y, y.rule == x.rule))
               subject:
-                description: subject is the kind of thing that a finding belongs to,
-                  and that is judged once.
+                description: |-
+                  subject is the kind of thing that a finding belongs to, and that is judged once: a Kubernetes kind, or a kind
+                  that a collector introduces.
                 properties:
                   group:
                     description: group is the API group of the kind. Absent, it is

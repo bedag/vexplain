@@ -16,9 +16,7 @@ limitations under the License.
 
 // Package localcluster is the guard of the end-to-end suite in test/e2e, which writes to a cluster and starts
 // things in it. Such a suite belongs on a local kind cluster with a kubeconfig of its own, and nowhere else
-// (AGENTS.md). Connect refuses any other cluster, and IsLoopback is one of the checks that it makes. The suite uses
-// the same check for the other addresses that it must keep on the machine, such as a registry that it pushes
-// images to.
+// (AGENTS.md). Connect refuses any other cluster, and IsLoopback is one of the checks that it makes.
 package localcluster
 
 import (
@@ -105,9 +103,8 @@ func ConnectTo(paths string, scheme *runtime.Scheme, tune ...func(*rest.Config))
 	return client.New(cfg, client.Options{Scheme: scheme})
 }
 
-// IsLoopback reports whether the address of an API server or of a registry, a URL or a host with a port as a
-// client config has it, is localhost or a loopback address. It resolves no name: a name that merely resolves to
-// the loopback is not one.
+// IsLoopback reports whether the address of an API server, a URL or a host with a port as a client config has it,
+// is localhost or a loopback address. It resolves no name: a name that merely resolves to the loopback is not one.
 func IsLoopback(server string) bool {
 	var host string
 	if strings.Contains(server, "://") {

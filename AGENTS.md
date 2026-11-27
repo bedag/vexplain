@@ -55,7 +55,7 @@ Run `make manifests generate && make proto-check && make lint && make test` befo
   - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
   - `cluster` and `fleet`: evidence, results and reports (`api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served from phase 2
   - `triage`: the triage plane's records, as CRDs; its code is parked in `_parked/triage`, outside every build, until phase 7
-- **API rules** (design section 6.1):
+- **API rules** (architecture section 8):
   - the generated schema is the contract, and kube-api-linter must pass
   - optional fields by default; fields arrive with the phase that uses them
   - open enums instead of booleans; no floats in `spec`; units in field names
