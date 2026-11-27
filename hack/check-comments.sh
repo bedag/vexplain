@@ -2,12 +2,13 @@
 #
 # Usage: hack/check-comments.sh [root]
 #
-# check-comments.sh fails when a comment in a Go file cites a decision that is kept outside the
-# repository, and names each such comment. A reader of the repository can't look the decision up, so
-# a comment states its reason itself. While a plan is carried out, the agent that carries it out
+# check-comments.sh fails when a comment in a Go file cites a decision by its number, or a decision
+# that is kept outside the repository, and names each such comment. A decision record is rewritten
+# in place until V1, so a number in code goes stale, and a reader of a number can't tell what the
+# record said then. A comment states its reason itself, and the link to a record belongs in the
+# commit message or the pull request. While a plan is carried out, the agent that carries it out
 # keeps a development ledger of its own, outside the repository. Its decisions are numbered (R9) and
-# called rulings, and a comment is easily tempted to cite them. A decision record in docs/decisions
-# is part of the repository, and a comment may cite it by its number.
+# called rulings, and a comment is easily tempted to cite them.
 #
 # The script reads the comments of the Go files below root, which is the root of the repository
 # unless an argument says otherwise. It flags a comment that cites one of those decisions, in any
@@ -15,12 +16,18 @@
 #   - by number: an R and digits, as a word of their own, such as R9
 #   - by name: the word ruling or rulings, except in "ruling out", and the phrase development
 #     ledger or SDD ledger (the ledgers too)
-# and passes the rest: RFC 3339, "ruling out", identifiers and strings that only look like what it
-# flags, because it reads comments and nothing else, and a bare ledger, which is the product's own
-# term for what the agent of the operator records as evidence (design section 6.6, decision 0031).
-# It skips generated code (zz_generated.* and *.pb.go), bin/ at the root, where make installs its
-# tools, _parked/ at the root, which holds code that is not maintained until it is restored,
-# vendored code (vendor directories), and the hidden directories, such as .git and the
+# and a decision record,
+#   - by word and number: decision, decisions, record or records, and a number 0NNN, such as
+#     decision 0057, which no word character follows
+#   - by number alone: a number in parentheses that starts with 00, such as (0057), or a list of
+#     them, as (0057, 0058) or (0057 and 0058)
+#   - by link: docs/decisions
+# and passes the rest: RFC 3339, "ruling out", file modes such as 0644, CVE IDs, dates, identifiers
+# and strings that only look like what it flags, because it reads comments and nothing else, and a
+# bare ledger, which is the product's own term for what the agent of the operator records as
+# evidence. It skips generated code (zz_generated.* and *.pb.go), bin/ at the root, where make
+# installs its tools, _parked/ at the root, which holds code that is not maintained until it is
+# restored, vendored code (vendor directories), and the hidden directories, such as .git and the
 # agent's own.
 #
 # Exit status: 0 when no comment cites such a decision, 1 when one does, and 2 when the script is
@@ -148,6 +155,21 @@ function check(text, firstline,    low, off, at, len, word) {
         }
         off = at + len - 1
     }
+    # A decision record, by word and number, by number alone in parentheses, or by link. The
+    # patterns hold no interval expressions, which the awk of macOS and older mawk lack.
+    off = 0
+    while (match(substr(low, off + 1),
+            /(decisions?|records?)[ \t\r\n]+0[0-9][0-9][0-9]|docs\/decisions|\(00[0-9][0-9]([ \t\r\n]*(,|and)[ \t\r\n]*0[0-9][0-9][0-9])*\)/)) {
+        at = off + RSTART
+        len = RLENGTH
+        word = substr(low, at, len)
+        if (word ~ /^\(|^docs/) {
+            cite(text, at, len, firstline)
+        } else if (!isword(charbefore(low, at)) && !isword(substr(low, at + len, 1))) {
+            cite(text, at, len, firstline)
+        }
+        off = at + len - 1
+    }
 }
 
 # flush checks the comments that were gathered, and starts a new group.
@@ -236,8 +258,8 @@ FNR == 1 {
 END {
     flush()
     if (bad) {
-        print "check-comments: a comment must state its reason itself. It may cite a decision record of"
-        print "docs/decisions by its number, and nothing that is kept outside the repository."
+        print "check-comments: a comment must state its reason itself. It cites no decision by its number: the records are"
+        print "rewritten until V1, and the link to one belongs in the commit message or the pull request."
     }
     exit bad
 }

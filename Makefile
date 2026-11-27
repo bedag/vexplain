@@ -144,10 +144,10 @@ lint: check-comments golangci-lint ## Run golangci-lint linter and the comment c
 	"$(GOLANGCI_LINT)" run
 	@for dir in $(SUBMODULES); do (cd "$$dir" && "$(GOLANGCI_LINT)" run) || exit 1; done
 
-# A comment states its reason itself. This fails on one that cites a decision kept outside the
-# repository, such as a numbered decision of an agent's development ledger. See the script.
+# A comment states its reason itself. This fails on one that cites a decision by its number, since the
+# records are rewritten until V1; the link belongs in the commit or the pull request. See the script.
 .PHONY: check-comments
-check-comments: ## Check that no Go comment cites a decision kept outside the repository
+check-comments: ## Check that no Go comment cites a decision by its number
 	hack/check-comments.sh
 
 .PHONY: lint-fix
