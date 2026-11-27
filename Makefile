@@ -102,13 +102,11 @@ test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
-# TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
-# The default setup assumes Kind is pre-installed, and runs the e2e tests on one kind cluster, KIND_CLUSTER, which
-# setup-test-e2e creates and cleanup-test-e2e deletes, with its kubeconfig.
+# The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
+# with its kubeconfig. It builds and loads the manager's image only, installs the CRDs, the RBAC and the manager
+# from test/e2e/config, without the built-in collectors, and runs the scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
-# CertManager is installed by default; skip with:
-# - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= vexplain-test-e2e
 # The e2e targets work on a kubeconfig of their own, so that a developer's ~/.kube/config is neither used nor
 # changed (AGENTS.md). The other targets keep using the one of the shell.
@@ -134,8 +132,8 @@ setup-test-e2e: ## Set up the Kind cluster for e2e tests if it does not exist
 	fi
 
 .PHONY: test-e2e
-test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 60m
+test-e2e: setup-test-e2e manifests generate fmt vet kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KUSTOMIZE="$(KUSTOMIZE)" go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 60m
 	$(MAKE) cleanup-test-e2e
 
 .PHONY: cleanup-test-e2e

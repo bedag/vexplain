@@ -1,0 +1,14 @@
+# The install of the end-to-end suite: the CRDs, the RBAC and the manager, in the namespace of the default install.
+# The built-in collectors are left out, as the suite builds only the manager's image. Their images, and the
+# collectors, join the harness with phase 3.
+namespace: vexplain-system
+resources:
+- ../../../config/crd
+- ../../../config/rbac
+- ../../../config/manager
+components:
+- ../../../config/default/name-prefix
+images:
+- name: controller
+  newName: example.com/vexplain-manager
+  newTag: e2e

@@ -26,7 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 
-	"github.com/bedag/vexplain/hack/internal/localcluster"
+	"github.com/bedag/vexplain/test/internal/localcluster"
 )
 
 func TestOnlyALoopbackAddressIsLocal(t *testing.T) {
@@ -184,7 +184,7 @@ func TestConnectToChecksTheKubeconfigThatItNames(t *testing.T) {
 	require.ErrorIs(t, err, localcluster.ErrNotKind)
 
 	var host string
-	api, err := localcluster.ConnectTo(writeKubeconfig(t, "kind-vexplain-measure-6", "https://127.0.0.1:7443"),
+	api, err := localcluster.ConnectTo(writeKubeconfig(t, "kind-vexplain-example", "https://127.0.0.1:7443"),
 		runtime.NewScheme(), func(cfg *rest.Config) { host = cfg.Host })
 	require.NoError(t, err)
 	require.NotNil(t, api)

@@ -14,10 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package localcluster is the guard of the tools in hack/ that write to a cluster, or start things in it. Such a
-// tool belongs on a local kind cluster with a kubeconfig of its own, and nowhere else (AGENTS.md). Connect refuses
-// any other cluster, and IsLoopback is one of the checks that it makes. A tool uses the same check for the other
-// addresses that it must keep on the machine, such as a registry that it pushes images to.
+// Package localcluster is the guard of the end-to-end suite in test/e2e, which writes to a cluster and starts
+// things in it. Such a suite belongs on a local kind cluster with a kubeconfig of its own, and nowhere else
+// (AGENTS.md). Connect refuses any other cluster, and IsLoopback is one of the checks that it makes. The suite uses
+// the same check for the other addresses that it must keep on the machine, such as a registry that it pushes
+// images to.
 package localcluster
 
 import (
