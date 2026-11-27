@@ -45,7 +45,8 @@ data: {}                            # the type's own schema
 - **On the hub,** a Kubernetes object carries the cluster it came from, in `subject` and `resources` alike: a Role
   `team-a/admin` on two clusters is two subjects. A kind a collector introduces is the same thing on every cluster
   unless its collector declares it per cluster, so an image is one subject for the whole fleet **[call]**.
-- A record keeps no history. A newer record of the same type, subject and source replaces it.
+- A record keeps no history. A newer record of the same type, subject and source replaces it; on the hub, the cluster
+  it came from is part of that key, so each cluster's presence record about one image stays its own.
 
 ### 2.2 Subject kinds
 
@@ -269,7 +270,8 @@ spec:
   are properties of its results.
 - **A warn finding is open.** The triage plane may take it; how is its design.
 - **The triage plane's outcomes come back as results,** and only towards caution on their own: an agent's proposed
-  fail shows at once, a proposed pass only once a person accepts it.
+  fail shows at once, a proposed pass only once a person accepts it. How they come back is designed with the triage
+  plane; the data plane is designed and built without it.
 
 ## 6. The engine
 
@@ -284,7 +286,6 @@ subject, and an index from each resource to the subjects whose evidence names it
 - The playbook or one of its rules changes: every subject of that playbook, and only of that one, is queued.
 - One of its records reaches its maximum age: the engine queues the subject at the earliest expiry among its records,
   so a pass that rested on it doesn't outlive it **[call]**.
-- The triage plane decides one of its findings.
 - A collector reports that a source of its own changed, such as its vulnerability database; the collector API designs
   how.
 
@@ -304,18 +305,15 @@ For one playbook and one subject:
      collector API designs how **[call]**.
 4. **Evaluate** per finding and resource, in the playbook's order, until a rule settles. Rules that read only the
    subject's evidence are evaluated once, and their outcome is reused for every resource.
-5. **Apply the triage plane's decisions.** A finding that no rule settled takes the outcome the triage plane decided
-   for it, while the evidence it was decided on is unchanged; otherwise it stays warn. Each result carries the hash
-   of the subject's evidence it was judged on, which the triage plane uses for freshness **[call]**.
-6. **Store** the results in the hub API server: one per playbook, subject, finding and resource.
-7. **Rebuild the report** of each touched resource from all of its results, of every playbook and subject, and write
+5. **Store** the results in the hub API server: one per playbook, subject, finding and resource.
+6. **Rebuild the report** of each touched resource from all of its results, of every playbook and subject, and write
    it into the resource's cluster when it changed.
 
 A run that starts while another runs for the same playbook and subject waits for it.
 
 ### 6.3 Results that rules don't set
 
-- **No rule settles a finding,** and the triage plane hasn't decided it: warn.
+- **No rule settles a finding:** warn.
 - **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
   is error, and its message names the missing type. Until the first scan has landed, the error says that too.
 - **A limit is hit,** such as the evaluation cost of a CEL expression: error, with the limit named.
