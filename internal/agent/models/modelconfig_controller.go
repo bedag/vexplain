@@ -430,8 +430,6 @@ func (r *ModelConfigReconciler) modelConfigsFor(ctx context.Context, secret clie
 // NewController returns a controller of r on the cache, which the caller starts. opts sets all but its reconciler.
 func (r *ModelConfigReconciler) NewController(c cache.Cache, opts controller.Options) (controller.Controller, error) {
 	opts.Reconciler = r
-	// The config suite starts a manager for each spec, and each runs a controller of this name.
-	opts.SkipNameValidation = ptr.To(true)
 	probes, err := controller.NewUnmanaged("config-modelconfig", opts)
 	if err != nil {
 		return nil, err
