@@ -84,11 +84,11 @@ func TestSetReadyKeepsTheThreeConditionsConsistent(t *testing.T) {
 }
 
 func TestSetReadyKeepsOtherConditions(t *testing.T) {
-	list := []metav1.Condition{{Type: configv1alpha1.ConditionEvaluated, Status: metav1.ConditionTrue, Reason: "NoEvaluationErrors"}}
+	list := []metav1.Condition{{Type: configv1alpha1.ConditionConnected, Status: metav1.ConditionTrue, Reason: "Connected"}}
 
 	conditions.SetReady(&list, ready(metav1.ConditionFalse, "Invalid"), conditions.Stalled)
 
-	require.NotNil(t, meta.FindStatusCondition(list, configv1alpha1.ConditionEvaluated))
+	require.NotNil(t, meta.FindStatusCondition(list, configv1alpha1.ConditionConnected))
 	require.True(t, meta.IsStatusConditionTrue(list, configv1alpha1.ConditionStalled))
 }
 

@@ -52,8 +52,7 @@ var typePlaces = map[string][][]string{
 		{statusField, capabilitiesField, "operations", items, "consumes", items},
 	},
 	"config.vexplain.bedag.ch_playbooks.yaml": {
-		{specField, subjectsField, typeField},
-		{specField, "evidence", items, typeField},
+		{specField, findingsField, typeField},
 	},
 	"config.vexplain.bedag.ch_rules.yaml": {
 		{specField, "inputs", items, typeField},

@@ -56,10 +56,6 @@ const (
 	// something that it names. It is present only while True, and then gives the reason and message of
 	// Ready, which is False. kstatus reads it as failed.
 	ConditionStalled = "Stalled"
-	// ConditionEvaluated says whether the last evaluations of a Rule had no errors. It is True when
-	// they had none, and False with reason EvaluationErrors while findings or workloads can't be evaluated
-	// (a finding rule counts findings, an exposure rule workloads). Only a Rule has it.
-	ConditionEvaluated = "Evaluated"
 )
 
 // Reasons of the Ready condition. The set is open: more reasons may follow, so code that reads
@@ -157,30 +153,6 @@ const (
 	ReasonToolsMissing = "ToolsMissing"
 )
 
-// Reasons that the Ready condition of a Playbook takes when it can't be used. Its message names the
-// collector, type, rule or input at fault. A selector of its match that doesn't parse gives it the
-// reason Invalid. The set is open too.
-const (
-	// ReasonCollectorMissing means a Collector that the playbook pins for its subjects, its findings or
-	// evidence that it needs doesn't exist. Ready is False.
-	ReasonCollectorMissing = "CollectorMissing"
-	// ReasonTypeNotProduced means the subjects, the findings or evidence that the playbook needs lack a
-	// producer: no Collector that isn't being deleted produces the type, as the capabilities that the
-	// Collectors last recorded say, or a Collector that the entry pins doesn't declare it. Of the producers
-	// of the findings, only those whose match consumes a type of the playbook's evidence count. The
-	// playbook needs its required evidence, and what those producers consume. A producer's health never
-	// gives it, and other optional evidence never does. Ready is False.
-	ReasonTypeNotProduced = "TypeNotProduced"
-	// ReasonRuleMissing means a Rule that a step of the pipeline names doesn't exist. Ready is False.
-	ReasonRuleMissing = "RuleMissing"
-	// ReasonRuleNotReady means a Rule that a step of the pipeline names isn't Ready. Ready is False.
-	ReasonRuleNotReady = "RuleNotReady"
-	// ReasonInputMissing means a rule of the pipeline names an input that the playbook's evidence
-	// doesn't supply: no piece of evidence has the name, or the one that has it is of another type.
-	// Ready is False.
-	ReasonInputMissing = "InputMissing"
-)
-
 // Reasons that the Ready condition of an AgentProfile takes when a case can't run with it. Its message names the
 // ConfigMap, the ModelConfig or the numbers at fault. The set is open too.
 const (
@@ -196,33 +168,3 @@ const (
 	// Ready is False, and the message gives both.
 	ReasonExceedsContextWindow = "ExceedsContextWindow"
 )
-
-// ReasonEvaluationErrors is the reason of the Evaluated condition of a Rule while findings or workloads can't be
-// evaluated: its CEL failed on a finding, hit its cost limit or ran past a bound on time, an input of
-// the rule was missing that its playbook doesn't take as optional, its match failed for a finding of
-// the subject, a playbook ran the rule while it wasn't Ready, or the producers of the playbook's
-// evidence made more than 4 combinations. Evaluated is False, and the message gives how many findings or
-// workloads, findings for a finding rule and workloads for an exposure rule.
-// The set of reasons is open too.
-const ReasonEvaluationErrors = "EvaluationErrors"
-
-// ReasonNoEvaluationErrors is the reason of the Evaluated condition of a Rule while its last evaluations
-// could evaluate it for every finding or workload. Evaluated is True.
-const ReasonNoEvaluationErrors = "NoEvaluationErrors"
-
-// MatchCondition is one condition, in CEL, that a case must meet, as a ValidatingAdmissionPolicy's matchCondition
-// is one that a request must meet. The conditions of a list all hold for a case to match. They read the
-// variables finding, subject and impact, and a condition that fails to evaluate doesn't select the case.
-type MatchCondition struct {
-	// name names the condition, in messages and in the list.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
-	Name string `json:"name,omitempty"`
-	// expression is the CEL expression, which gives a boolean.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=4096
-	Expression string `json:"expression,omitempty"`
-}

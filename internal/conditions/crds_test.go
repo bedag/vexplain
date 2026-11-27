@@ -30,8 +30,9 @@ import (
 // crdDirectory holds the CRDs of the install, as make manifests generates them.
 var crdDirectory = filepath.Join("..", "..", "config", "crd", "bases")
 
-// held lists the CRDs whose kind a controller of vexplain reconciles, and so carries a status that kstatus
-// can read: status.observedGeneration, and the conditions Ready, Reconciling and Stalled.
+// held lists the CRDs whose kind carries a status that kstatus can read: status.observedGeneration, and the
+// conditions Ready, Reconciling and Stalled. A controller of vexplain reconciles each kind but the
+// playbooks and the rules, which only the schema holds until their controllers arrive.
 var held = []string{
 	"agentprofiles.config.vexplain.bedag.ch",
 	"collectors.config.vexplain.bedag.ch",

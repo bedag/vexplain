@@ -4,6 +4,8 @@ resources:
 - config_v1alpha1_collectorruntimeconfig.yaml
 - config_v1alpha1_modelconfig.yaml
 - config_v1alpha1_spoke.yaml
+- config_v1alpha1_rule.yaml
+- config_v1alpha1_playbook.yaml
 - config_v1alpha1_modelconfig_secret.yaml
 # config_v1alpha1_agentprofile.yaml is not listed on purpose. It shows the profile named default, which the
 # operator creates at start, so applying it would change the operator's. The file stays as documentation of the
@@ -13,6 +15,4 @@ resources:
 # them would change the install's. The files stay as documentation of the shape and of the settings.
 # config_v1alpha1_collector_mcp.yaml is not listed on purpose. It names an MCP server that doesn't exist, and a
 # Secret that the samples don't hold, so it would only be Ready=False. The file stays as documentation of the shape.
-# config_v1alpha1_playbook.yaml and config_v1alpha1_rule.yaml are not listed on purpose: no controller runs a
-# Playbook or a Rule before phase 4, which replaces their shapes. The files stay as documentation of the shape.
 # +kubebuilder:scaffold:manifestskustomizesamples
