@@ -31,7 +31,7 @@ import (
 var crdDirectory = filepath.Join("..", "..", "config", "crd", "bases")
 
 // held lists the CRDs whose kind a controller of vexplain reconciles, and so carries a status that kstatus
-// can read: status.observedGeneration, and the conditions Ready, Reconciling and Stalled (decision 0036).
+// can read: status.observedGeneration, and the conditions Ready, Reconciling and Stalled.
 var held = []string{
 	"agentprofiles.config.vexplain.bedag.ch",
 	"collectors.config.vexplain.bedag.ch",

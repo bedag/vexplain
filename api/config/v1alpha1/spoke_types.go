@@ -49,8 +49,8 @@ const (
 	// the copies would carry the hub's own identity, and they and the hub's own entries would replace each other.
 	ReasonOwnCluster = "OwnCluster"
 	// ReasonClusterNameMismatch means the spoke names its cluster otherwise than the Spoke is named, in its
-	// OperatorConfig or by the default name, so the hub copies nothing from it and keeps the copies that it made: the
-	// spoke's records carry the other name, and the hub would read their absence under the Spoke's as "runs nothing".
+	// OperatorConfig or by the default name, so the hub copies nothing from it:
+	// the spoke's records carry the other name, and the hub would read their absence under the Spoke's as "runs nothing".
 	ReasonClusterNameMismatch = "ClusterNameMismatch"
 	// ReasonIdentityInUse means another Spoke records the identity of the cluster behind the spoke's endpoint already, so
 	// the hub records it for this one neither, and copies nothing: two Spokes of one cluster would replace each other's

@@ -18,7 +18,7 @@ limitations under the License.
 // from Syft's JSON for it:
 //   - which package owns each file, and which files of each OS package are present
 //   - how the ELF files reach the shared libraries through DT_NEEDED
-//   - which files name a shared library (0026)
+//   - which files name a shared library
 //   - whether the image preloads libraries
 //   - the SBOM: each package of Syft's JSON with its identities, which the vulnerabilities collector
 //     matches

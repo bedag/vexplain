@@ -45,7 +45,7 @@ type packageDatabase struct {
 var rpmDatabaseFiles = []string{"Packages", "Packages.db", "rpmdb.sqlite"}
 
 // packageDatabases are the package databases that Syft reads. They name every library of every
-// package they know (0026), so hits in the files of their directories don't count. And each of
+// package they know, so hits in the files of their directories don't count. And each of
 // their files that isn't empty must be where Syft found a package (catalogComplete). Distroless
 // images keep the dpkg database in status.d: a status file and an md5sums file for each package.
 var packageDatabases = []packageDatabase{
@@ -55,7 +55,7 @@ var packageDatabases = []packageDatabase{
 	{dir: "/usr/lib/sysimage/rpm/", files: rpmDatabaseFiles},
 }
 
-// linkerCaches are the linker cache of 0026: the dynamic linker's ld.so.cache, and the aux-cache in
+// linkerCaches are the linker caches: the dynamic linker's ld.so.cache, and the aux-cache in
 // which ldconfig keeps the sonames it found. Both name every library they know, so hits in them don't
 // count.
 var linkerCaches = []string{"/etc/ld.so.cache", "/var/cache/ldconfig/aux-cache"}
@@ -116,7 +116,7 @@ func (t *tree) nameHits(sonames []string) (map[string][]string, error) {
 	return namedBy, nil
 }
 
-// libraryName is a name under which a library can be loaded (0026, plan decision 8).
+// libraryName is a name under which a library can be loaded.
 type libraryName struct {
 	text string
 	// bounded means that the name counts only with a byte that can't be part of an identifier, or

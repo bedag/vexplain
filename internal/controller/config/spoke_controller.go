@@ -71,14 +71,15 @@ const (
 	// the hub reads a changed Secret.
 	spokeCheck = time.Minute
 	// spokeGrace is how long a spoke may stay unreachable while its Spoke is Reconciling. After it, the Spoke is
-	// Stalled, so that a spoke that is gone for good never reads as in progress for ever (decision 0036). It is the
+	// Stalled, so that a spoke that is gone for good never reads as in progress for ever. It is the
 	// grace of a collector's health, and of a model endpoint.
 	spokeGrace = 2 * time.Minute
 )
 
 // SpokeReconciler connects the hub to the spoke that each Spoke records (design 5.4): it builds the spoke's config
 // through the seam, remote.Config, checks the cluster's identity, renews the hub's token at half its lifetime, and
-// records what it found in the Spoke's status.
+// records what it found in the Spoke's status. The hub makes no copy of a spoke's records yet: phase 6 brings the
+// copier back, and the checks below keep what it would copy apart by cluster.
 //
 // The first contact records the spoke's identity, the UID of its kube-system namespace, in status.clusterID. A later
 // contact that finds another UID stops there, with Connected False and IdentityChanged, until an admin clears the

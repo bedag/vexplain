@@ -15,10 +15,10 @@ limitations under the License.
 */
 
 // Package jobs runs a throwaway Job for a collector, and reads the one line that its pod prints: the pattern of
-// phase 2a's scans, which any collector can use, and none has to (decision 0022, and the design of collectors,
-// evidence and rules, docs/design/2026-10-31-collectors-evidence-rules.md, section 5.4).
+// phase 2a's scans, which any collector can use, and none has to (the design of collectors,
+// evidence and rules gives the reasons, docs/design/2026-10-31-collectors-evidence-rules.md, section 5.4).
 //
-// The Job keeps decision 0022's isolation, whatever its Spec says:
+// The Job keeps its isolation, whatever its Spec says:
 //   - its pod has no access to the Kubernetes API: no service account token, and no service links
 //   - it runs as a user without privilege, 65532, the user of distroless' nonroot images, with the RuntimeDefault
 //     seccomp profile, a read-only root filesystem and no capabilities
@@ -387,7 +387,7 @@ func ran(pod *corev1.Pod, container string) bool {
 	return false
 }
 
-// newJob returns the Job that s describes, with decision 0022's isolation, as the package's doc lists it. Its one pod
+// newJob returns the Job that s describes, with its isolation, as the package's doc lists it. Its one pod
 // mounts the workspace, the credentials when there are any, and a temporary directory. It runs once, and stays an hour
 // once it has finished, should Run not delete it.
 func newJob(s Spec) *batchv1.Job {

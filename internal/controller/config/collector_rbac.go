@@ -33,8 +33,8 @@ import (
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 )
 
-// The deployer grants each collector the permissions that it declares, within the ceilings and outside the deny list
-// (decision 0041): ClusterRoles and their bindings in the whole cluster, and Roles and their bindings in the operator's
+// The deployer grants each collector the permissions that it declares, within the ceilings and outside the deny list:
+// ClusterRoles and their bindings in the whole cluster, and Roles and their bindings in the operator's
 // namespace alone. It reads the ceilings, ClusterRoles too, through the API reader. It never holds the escalate or the
 // bind verb, so the API server's escalation check refuses it any role beyond what it holds: the ceilings, and its own
 // rights. Markers generate no bindings: config/rbac/manager_secrets_rolebinding.yaml binds the Role.

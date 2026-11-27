@@ -31,7 +31,7 @@ import (
 // from the package's metadata only: a Debian package's source, an RPM's source RPM, and an Alpine package's origin.
 // Debian, RPM-based and Alpine distributions track many vulnerabilities by the source package, such as openssl for
 // libssl3, so a document without it would leave their findings out. The sbom type names the source package in the
-// purl's qualifier upstream, as Syft writes it, and Grype's own purl input reads it from there (decision 0044).
+// purl's qualifier upstream, as Syft writes it, and Grype's own purl input reads it from there.
 // documentOf writes it into the metadata that Grype reads it from in a Syft document, as Syft writes it there, so that
 // Grype gets the packages that it got from Syft's own JSON, and their matches. The distribution is the SBOM's.
 //

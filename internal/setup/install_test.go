@@ -231,7 +231,7 @@ func TestEveryBindingOfAnInstallNamesItsOwnServiceAccount(t *testing.T) {
 }
 
 // A spoke runs no scanner, and the hub reads what it copies from there: its manager holds no read of Secrets outside
-// the operator's namespace and no write of Jobs, which decision 0066 keeps off a spoke. It serves its metrics, and
+// the operator's namespace and no write of Jobs, which a spoke never needs. It serves its metrics, and
 // shields the collectors' API like the other installs.
 func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 	spoke := render(t, installSpoke)

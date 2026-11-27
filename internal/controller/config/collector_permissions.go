@@ -31,7 +31,7 @@ import (
 
 // The deployer asks the API server whether a collector's service account holds each permission that the collector
 // declares: in the Grant mode, after the deployer granted them, since something besides RBAC may still refuse them,
-// and in the Check mode, where an admin binds the roles (decision 0041).
+// and in the Check mode, where an admin binds the roles.
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
 
 const (

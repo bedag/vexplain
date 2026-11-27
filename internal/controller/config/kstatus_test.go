@@ -73,7 +73,7 @@ func expectKstatus[T client.Object](obj T, key client.ObjectKey, want status.Sta
 	return obj
 }
 
-// expectConsistentConditions checks that the conditions of a status follow decision 0036: the status is at
+// expectConsistentConditions checks that the conditions of a status follow what kstatus reads: the status is at
 // the object's generation, Ready=True has neither Reconciling nor Stalled, and either of them gives the
 // reason and message of Ready.
 func expectConsistentConditions(generation, observed int64, conditions []metav1.Condition) {
@@ -99,7 +99,7 @@ func expectConsistentConditions(generation, observed int64, conditions []metav1.
 }
 
 // The status of each kind of the package as kstatus computes it from the status that the production controllers
-// write (decision 0036): Current once Ready, InProgress before the controller has acted on a new generation and
+// write: Current once Ready, InProgress before the controller has acted on a new generation and
 // while it waits on something that passes, and Failed while it can't go on without a change.
 var _ = Describe("kstatus", func() {
 	Describe("a Collector", func() {
@@ -224,7 +224,7 @@ var _ = Describe("kstatus", func() {
 		})
 
 		// A failure that the controller retries is Reconciling while it has lasted less than a grace, and Stalled
-		// after it, so that a wrong endpoint never reads as in progress for ever (decision 0036).
+		// after it, so that a wrong endpoint never reads as in progress for ever.
 		It("is InProgress, and Reconciling, while its endpoint has been unreachable for less than the grace, and Failed, and Stalled, after it", func() {
 			name := apiName("model")
 			key := client.ObjectKey{Name: name}

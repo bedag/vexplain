@@ -115,12 +115,12 @@ func (set settings) pullFrom(repository string) (name.Repository, error) {
 // reservedEnv are the names of the variables that the scanner sets on a scan pod itself, which scanPod's env must not
 // set: the location of the credentials, which the SDK's Job sets. It is fixed in code, so that the settings are valid
 // or not whatever the scanner's own environment is. The proxy variables are not among them: scanPod's env is the only
-// source of a scan pod's proxy (decision 0037).
+// source of a scan pod's proxy.
 var reservedEnv = []string{"DOCKER_CONFIG"}
 
 // zeroMemory returns the problems of a memory request or limit of 0 in r, the resources that the settings give the
 // scan pod. Kubernetes takes either, but a limit of 0 means no memory limit, and a request alone is the limit too
-// (see template), so either would let a scan pod run without one (decision 0022: each scan Job has its own limits).
+// (see template), so either would let a scan pod run without one (each scan Job has its own limits).
 // A request of 0 below a limit is refused as well: a scan pod reserves the memory that it needs. A negative quantity
 // is podtemplate's Validate's.
 func zeroMemory(r *corev1.ResourceRequirements) []string {
@@ -142,7 +142,7 @@ func zeroMemory(r *corev1.ResourceRequirements) []string {
 }
 
 // template returns the pod template of the scan Jobs: scanPod, whose resources add to the default ones. Memory keeps
-// its default request and limit unless scanPod names memory, so that every scan pod has a memory limit (decision 0022):
+// its default request and limit unless scanPod names memory, so that every scan pod has a memory limit:
 // a memory request alone is the limit too, and a memory limit alone is the request too, as Kubernetes makes it. The
 // settings refuse a memory request or limit of 0 (zeroMemory), which would make a limit of 0, that is none.
 func (set settings) template() podtemplate.PodTemplate {

@@ -150,7 +150,7 @@ func defaultDeployment(obj *configv1alpha1.Collector, namespace string) *appsv1.
 }
 
 // defaultContainer returns the container named collector before a runtime config shapes it: hardened, with the
-// collector's contract, its probes, the default requests. It sets no proxy: a collector's runtime config does (decision 0037).
+// collector's contract, its probes, the default requests. It sets no proxy: a collector's runtime config does.
 func defaultContainer(obj *configv1alpha1.Collector) corev1.Container {
 	return corev1.Container{
 		Name:            collectorContainer,

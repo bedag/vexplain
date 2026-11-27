@@ -101,7 +101,7 @@ const (
 // itself and the workloads that run it, as presence links them.
 //
 // The evidence of each producer is evaluated apart, and the most cautious outcome wins, as it does between
-// rules (decision 0043): the pipeline runs once for each combination of the producers of the evidence that
+// rules: the pipeline runs once for each combination of the producers of the evidence that
 // its rules read, at most 4. With more, every finding is held open, unevaluated. vexplain asks each
 // producer that can be asked for its own evidence of each subject, also of a type that only the rules
 // read, and asks it again only when its evidence is missing or stale.
@@ -152,7 +152,7 @@ type PlaybookStep struct {
 	Rule string `json:"rule,omitempty"`
 }
 
-// PlaybookMatch says where a playbook applies (decision 0043): in the clusters and the namespaces whose labels its
+// PlaybookMatch says where a playbook applies: in the clusters and the namespaces whose labels its
 // selectors select. An absent selector selects everything, as an empty one does. A selector that doesn't parse
 // selects nothing, and the playbook isn't Ready, with reason Invalid.
 type PlaybookMatch struct {
@@ -285,7 +285,7 @@ type SeverityCounts struct {
 }
 
 // FleetSummary is what the playbook found over every cluster that reports counts for it: the resources judged
-// and actionable, and the actions by step and by severity (decision 0043).
+// and actionable, and the actions by step and by severity.
 type FleetSummary struct {
 	// clusters is the number of clusters that report counts for the playbook.
 	// +required
@@ -384,7 +384,7 @@ type PlaybookStatus struct {
 // subjects, findings and evidence, and the pipeline of Rules that settle each finding. The hub's admins
 // write playbooks. They live at the hub, because each subject gets one verdict across all clusters.
 //
-// A playbook names types, not collectors (decision 0043): every Collector that produces a type counts,
+// A playbook names types, not collectors: every Collector that produces a type counts,
 // unless an entry pins its producers, so a second producer of a type needs no change of the playbook.
 // Installing a collector means trusting it. Several playbooks run at once, also over subjects of one type:
 // each judges them in the clusters that its match selects, and keeps results of its own, such as a sheet of

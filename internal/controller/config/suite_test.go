@@ -67,7 +67,7 @@ var (
 	collectors *collectorRoutes
 	// clock is the clock of the manager's deployer, which a spec moves forward past a grace.
 	clock *suiteClock
-	// llmServer is the model endpoint of the ModelConfig specs. The workers probe it.
+	// llmServer is the model endpoint of the ModelConfig specs. The ModelConfig controller probes it.
 	llmServer *llmEndpoint
 	// suiteLog holds every line that the suite logs, the manager's included.
 	suiteLog *logRecorder

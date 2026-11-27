@@ -236,8 +236,8 @@ func TestServeNeedsItsNamespace(t *testing.T) {
 // collectorNamespace is the namespace of the collector, which vexplain's deployer sets.
 const collectorNamespace = "vexplain-system"
 
-// The collector starts without its permissions: vexplain grants them once it has read what the collector declares
-// (decision 0041). So it answers GetInfo and GetCapabilities with an API server that refuses it everything, without
+// The collector starts without its permissions: vexplain grants them once it has read what the collector declares.
+// So it answers GetInfo and GetCapabilities with an API server that refuses it everything, without
 // reading anything of the cluster, and a scan that fails on a refused read fails alone: the collector serves on.
 func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 	var requests atomic.Int32

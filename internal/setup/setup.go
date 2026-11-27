@@ -80,7 +80,7 @@ var (
 // operatorNamespace, that carry the collector label: those through which the deployer grants the
 // collectors what they declare. The deployer reads the ceilings, which carry no such label, through
 // the API reader. The operator holds the ceilings, whose rules reach Secrets and pods across the
-// cluster, only because Kubernetes lets it grant no more than it holds (decision 0041), and it
+// cluster, only because Kubernetes lets it grant no more than it holds, and it
 // reads nothing through them. Its own rights never include the escalate or the bind verb.
 //
 // operatorNamespace must not be empty: to the cache, an empty namespace means every namespace.

@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package attribution reads the allowlists of owner attribution that vexplain passes its collectors, in the context
 // of every Watch and Invoke: the keys of the labels and annotations of namespaces and workloads that their evidence
-// copies, so that whoever acts on a finding knows whom to inform (decision 0020). Owner data is copied, and never
+// copies, so that whoever acts on a finding knows whom to inform. Owner data is copied, and never
 // interpreted, and nothing is copied that an allowlist doesn't name.
 package attribution
 

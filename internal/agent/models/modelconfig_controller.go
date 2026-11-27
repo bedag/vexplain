@@ -59,7 +59,7 @@ const (
 	defaultProbeTimeout = 10 * time.Second
 	// unreachableGrace is how long an endpoint may stay unreachable while the ModelConfig is
 	// Reconciling; after it, the ModelConfig is Stalled, so that a wrong endpoint never reads as in
-	// progress for ever (decision 0036). It is the 2 minutes that the deployer grants a collector's
+	// progress for ever. It is the 2 minutes that the deployer grants a collector's
 	// health: within it, a few probes at the shortest interval, or one probe again at its end, can
 	// find an endpoint that was only restarting.
 	unreachableGrace = 2 * time.Minute
@@ -116,7 +116,7 @@ type ModelConfigReconciler struct {
 //
 // It returns the errors of reading the ModelConfig, of reading the Secret other than NotFound, and
 // of writing the status, so that the request is retried. A reconcile that is cancelled, as when
-// the workers stop, writes nothing, because that says nothing about the model. A deleted
+// the manager stops, writes nothing, because that says nothing about the model. A deleted
 // ModelConfig needs no work, and is not requeued.
 func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var obj configv1alpha1.ModelConfig
@@ -350,7 +350,7 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 //
 // A Secret that doesn't exist, or doesn't carry the label with the value "true", gives an
 // *unusableSecretError, and so does one that holds no value under the key once whitespace is
-// trimmed. The workers' cache holds no unlabelled Secret, so a missing Secret and an unlabelled
+// trimmed. The manager's cache (CacheOptions) holds no unlabelled Secret, so a missing Secret and an unlabelled
 // one look the same, and the error names both causes: a read past the cache to tell them apart
 // would load Secrets that no ModelConfig may use. The label is checked here too, so that the rule
 // holds even if the cache options change.
@@ -430,7 +430,7 @@ func (r *ModelConfigReconciler) modelConfigsFor(ctx context.Context, secret clie
 // NewController returns a controller of r on the cache, which the caller starts. opts sets all but its reconciler.
 func (r *ModelConfigReconciler) NewController(c cache.Cache, opts controller.Options) (controller.Controller, error) {
 	opts.Reconciler = r
-	// Each term's controller has the name of the one before.
+	// The config suite starts a manager for each spec, and each runs a controller of this name.
 	opts.SkipNameValidation = ptr.To(true)
 	probes, err := controller.NewUnmanaged("config-modelconfig", opts)
 	if err != nil {

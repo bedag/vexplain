@@ -35,7 +35,7 @@ func TestOptionsComeFromTheEnvironmentOfTheManager(t *testing.T) {
 		// manager any more.
 		"VEXPLAIN_SCANNER_IMAGE":         "scanner.example/vexplain-scanner:1.0",
 		"VEXPLAIN_SCAN_REGISTRY_MIRRORS": "localhost:5001=http://registry.example:5000",
-		// The manager's proxy is its own: no collector gets it (decision 0037).
+		// The manager's proxy is its own: no collector gets it.
 		"HTTPS_PROXY": "http://proxy.example:3128",
 		"no_proxy":    "10.0.0.0/8,.cluster.local",
 	}

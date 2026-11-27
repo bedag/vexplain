@@ -15,9 +15,9 @@ limitations under the License.
 */
 
 // Package match is the vulnerabilities collector: the hub's one vulnerability database. Its operation match turns the
-// SBOM of a manifest, evidence of the core type sbom that any producer can deliver (decision 0044), into findings, by
+// SBOM of a manifest, evidence of the core type sbom that any producer can deliver, into findings, by
 // running the Grype CLI on the SBOM's document, or on a document of Syft's JSON that it makes of the SBOM's packages
-// when the producer sent none (decision 0022, which phase 2a built as an HTTP service). Its operation describe, which
+// when the producer sent none (which phase 2a built as an HTTP service). Its operation describe, which
 // package describe holds, says what the database holds for one vulnerability. Its Watch sends no evidence: it only
 // says when the database has changed, so that vexplain matches the manifests again.
 //
@@ -263,7 +263,7 @@ func settingsOf(raw json.RawMessage) (settings, []string) {
 // the manifest as the input:
 //   - Without a database it fails with NotReady, and runs nothing.
 //   - It waits for one of maxConcurrent places, and runs Grype on the SBOM's document as it is, as phase 2b did with
-//     Syft's JSON (decision 0044). An SBOM without a document gets one of Syft's JSON that match makes of its
+//     Syft's JSON. An SBOM without a document gets one of Syft's JSON that match makes of its
 //     packages (documentOf). Grype reads the document from a file of match's own, which it removes afterwards.
 //   - It returns one findings event about the manifest, with the input's platform, and the database's version as the
 //     findings' version. The matches are 2a's: severities, fix states and fixed versions, and known exploitation from

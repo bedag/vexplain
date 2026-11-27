@@ -20,9 +20,8 @@ limitations under the License.
 //
 // vexplain's MCP server forwards only such URLs. The collector checks every request again, and every redirect, before
 // it connects: https only, a host on its allowlist, no IP address, no user, port 443, a size cap and a timeout. It
-// reaches the internet through the proxy that its runtime config sets (decision 0037). Anyone can write a page, so a
-// page is external evidence. The design gives the reasons, in docs/design/2026-11-16-agent-on-cases.md, section 5.8,
-// and decision 0054.
+// reaches the internet through the proxy that its runtime config sets. Anyone can write a page, so a
+// page is external evidence. The design gives the reasons, in docs/design/2026-11-16-agent-on-cases.md, section 5.8.
 package fetch
 
 import (

@@ -48,7 +48,7 @@ import (
 
 // These tests cover the logins of a scan Job: one config.json for each pull secret that holds a login for the
 // registry, which NewKeychainCredentials builds from a pod's pull secrets, the way the kubelet finds them, and from the
-// Secrets that the admin provides (decision 0047). The scan's keychain reads them back, in their order: its tests are
+// Secrets that the admin provides. The scan's keychain reads them back, in their order: its tests are
 // in cmd. The Secrets and service accounts live in a fake clientset.
 
 const (

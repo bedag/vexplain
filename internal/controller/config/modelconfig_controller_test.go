@@ -756,7 +756,7 @@ var _ = Describe("ModelConfigReconciler", func() {
 // closedPortEndpoint is an endpoint that nothing listens on: port 1 of the loopback address, so a probe fails at once.
 const closedPortEndpoint = "https://127.0.0.1:1/v1"
 
-// An unreachable endpoint is Reconciling within the grace and Stalled after it (decision 0036). Within the grace,
+// An unreachable endpoint is Reconciling within the grace and Stalled after it. Within the grace,
 // the controller probes again once the grace ends, rather than after a longer interval, so that Stalled shows on time.
 var _ = Describe("ModelConfigReconciler.Reconcile of an unreachable endpoint", func() {
 	It("is Reconciling, and probes again when the grace ends, then Stalled, and probes again at the interval", func() {

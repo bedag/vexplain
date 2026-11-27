@@ -35,8 +35,8 @@ import (
 // distribution, so a document that gives it the same packages gets the same matches, and the tests need no
 // vulnerability database to tell.
 //
-// Phase 2b handed Grype Syft's JSON. The sbom type keeps of each package its ID, name, version, type, purl and CPEs
-// (decision 0044), and Grype reads more of Syft's JSON than that:
+// Phase 2b handed Grype Syft's JSON. The sbom type keeps of each package its ID, name, version, type, purl and CPEs,
+// and Grype reads more of Syft's JSON than that:
 //   - an OS package's source package, from its metadata: the document carries it, from the purl's qualifier upstream;
 //   - the distribution, from Syft's: the document carries the SBOM's;
 //   - more metadata, which the document doesn't carry, and whose absence can only make Grype more lenient, as lenient

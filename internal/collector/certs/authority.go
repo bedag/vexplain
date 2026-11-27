@@ -39,7 +39,7 @@ limitations under the License.
 // Every key is ECDSA on P-256. The authority is valid for 10 years, and the certificates that it issues
 // for 90 days. Each certificate is renewed once it has 30 days left, and the authority is replaced once
 // it has 90 days left, so that no certificate outlives it. A collector's certificate is for a server
-// only, and the manager's and the workers' for a client only: a collector's server requires a client
+// only, and the manager's for a client only: a collector's server requires a client
 // certificate for a client, so no collector can use its own certificate to call another.
 package certs
 

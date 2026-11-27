@@ -123,8 +123,8 @@ type syftPath struct {
 //
 // The SBOM keeps each package as Syft wrote it, in Syft's order: its ID, name, version, type, purl
 // with every qualifier, and CPEs, and an RPM's modularity label. A vulnerability matcher reads an OS
-// package's source package and distribution from the qualifiers upstream and distro of its purl
-// (decision 0044), so the purl is never rewritten. The distribution is Syft's, when it found one with
+// package's source package and distribution from the qualifiers upstream and distro of its purl,
+// so the purl is never rewritten. The distribution is Syft's, when it found one with
 // an ID.
 //
 // The SBOM's document is Syft's JSON without its file lists (reduceSBOM), which the vulnerabilities

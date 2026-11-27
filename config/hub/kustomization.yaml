@@ -1,6 +1,6 @@
 # A hub's install: the single-cluster install with the manager in Hub mode, without the collectors that read the
-# cluster itself, workloads and network-reach. The hub judges the copies of the spokes' records instead
-# (docs/remote-spokes.md).
+# cluster itself, workloads and network-reach. The hub judges the copies of the spokes' records instead,
+# which phase 6 brings back (docs/remote-spokes.md).
 resources:
 - ../default
 

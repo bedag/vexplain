@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package profile resolves an AgentProfile into what a case runs with: its limits with their defaults, its guidance,
-// its tool grants and its model, and checks that the limits fit the model's context window (decision 0055).
+// its tool grants and its model, and checks that the limits fit the model's context window.
 package profile
 
 import (

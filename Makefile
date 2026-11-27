@@ -244,8 +244,8 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	rm Dockerfile.cross
 
 # set-images points the manifests at the images: the manager's, and the package of each built-in
-# collector, which its Collector names. It edits the kustomization.yaml of config/manager and config/collectors in place, as kubebuilder's deploy always has. Don't commit the edit. The e2e tests put the files
-# back.
+# collector, which its Collector names. It edits the kustomization.yaml of config/manager and config/collectors in
+# place, as kubebuilder's deploy always has. Don't commit the edit.
 define set-images
 cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
 cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG} scanner=${SCANNER_IMG} \
