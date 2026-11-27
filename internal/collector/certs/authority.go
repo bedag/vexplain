@@ -32,10 +32,7 @@ limitations under the License.
 //
 // The authority gives each collector a server certificate in the Secret vexplain-collector-<name>-tls,
 // beside the authority's own certificate, and the collector's Deployment mounts it. It gives the
-// manager a client certificate, which the manager holds in memory, and the agent workers one in the
-// Secret vexplain-agent-client-tls, which they read: they run apart from the manager, and their code
-// never reads the authority's key. Their role can, since it reads every Secret of the operator's
-// namespace, which RBAC can't narrow by label, so a compromised worker could sign a certificate. A
+// manager a client certificate, which the manager holds in memory. A
 // new authority issues every certificate again, and a collector loads its new files once its mounted
 // Secret has changed.
 //
@@ -82,11 +79,6 @@ const (
 	caKeyKey = "ca.key"
 	// clientName is the name in the operator's client certificate.
 	clientName = "vexplain"
-	// AgentClientSecretName is the name of the Secret, in the operator's namespace, that holds the agent workers'
-	// client certificate, which EnsureClient writes and SecretClientTLS reads.
-	AgentClientSecretName = "vexplain-agent-client-tls"
-	// agentClientName is the name in the agent workers' client certificate.
-	agentClientName = "vexplain-agent"
 )
 
 const (
@@ -306,14 +298,6 @@ func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed
 		serverNames(collector, a.namespace))
 }
 
-// EnsureClient writes the Secret vexplain-agent-client-tls of the agent workers, or renews what it holds, as
-// EnsureServer does for a collector: under tls.crt, a client certificate under the name vexplain-agent, for a client
-// only and for no DNS name; under tls.key, its key; and under ca.crt, the authority's certificate, which the workers
-// trust as the collectors'. The authority's key goes into no such Secret.
-func (a *Authority) EnsureClient(ctx context.Context) (renewed bool, err error) {
-	return a.ensureLeaf(ctx, AgentClientSecretName, agentClientName, x509.ExtKeyUsageClientAuth, nil)
-}
-
 // ensureLeaf writes the TLS Secret of the name with a certificate that the authority issues under the name commonName,
 // for usage alone and for dnsNames, or renews it, as EnsureServer says.
 func (a *Authority) ensureLeaf(ctx context.Context, secretName, commonName string, usage x509.ExtKeyUsage,
@@ -418,30 +402,6 @@ func (a *Authority) ClientTLS(ctx context.Context) (*tls.Config, error) {
 		// certificate and decides when it is renewed.
 		Time: a.now,
 	}, nil
-}
-
-// SecretClientTLS returns the TLS configuration of the agent workers' client side, for a new connection to a
-// collector, as ClientTLS does for the manager: TLS 1.3, the authority of the Secret vexplain-agent-client-tls as its
-// only root, and the client certificate that the Secret holds. reader reads the Secret at each call, so a renewed
-// certificate, or a new authority, takes effect at the next connection. Its errors name the Secret, and never what it
-// holds.
-func SecretClientTLS(reader client.Reader, namespace string) func(context.Context) (*tls.Config, error) {
-	return func(ctx context.Context) (*tls.Config, error) {
-		key := client.ObjectKey{Namespace: namespace, Name: AgentClientSecretName}
-		var secret corev1.Secret
-		if err := reader.Get(ctx, key, &secret); err != nil {
-			return nil, fmt.Errorf("read the Secret %s: %w", key, err)
-		}
-		pair, err := parsePair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
-		if err != nil {
-			return nil, fmt.Errorf("read the client certificate of the Secret %s: %w", key, err)
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(secret.Data[caCertKey]) {
-			return nil, fmt.Errorf("the Secret %s holds no certificate of the authority", key)
-		}
-		return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}}, nil
-	}
 }
 
 // leafTemplate returns the template of a certificate that the authority issues at now, under the

@@ -40,7 +40,6 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	"github.com/bedag/vexplain/internal/agent/worker"
 	"github.com/bedag/vexplain/internal/exposure"
 	"github.com/bedag/vexplain/internal/setup"
 )
@@ -117,20 +116,7 @@ func assetsDirectory() string {
 	return ""
 }
 
-// The workers judge the cases in a Deployment of their own (decision 0057): the manager queues the cases and sweeps
-// the leases that ran out, and claims none.
-func TestTheManagerNoLongerJudges(t *testing.T) {
-	mgr := newManager(t, setup.CacheOptions(operatorNamespace))
-	require.NoError(t, setup.Register(mgr, setup.Options{OperatorNamespace: operatorNamespace}))
-
-	require.NotEmpty(t, mgr.added)
-	for _, runnable := range mgr.added {
-		_, loop := runnable.(*worker.Loop)
-		require.False(t, loop, "the manager runs a claim loop")
-	}
-}
-
-// Only the agent workers read the LLM key: no cache of the manager selects its label.
+// No cache of the manager selects its label.
 func TestTheManagersCacheHoldsNoLLMKey(t *testing.T) {
 	key := labels.Set{configv1alpha1.LLMAPIKeyLabel: "true"}
 	for obj, by := range setup.CacheOptions(operatorNamespace).ByObject {
@@ -140,41 +126,22 @@ func TestTheManagersCacheHoldsNoLLMKey(t *testing.T) {
 	}
 }
 
-// The manager and the agent workers run images of their own, so that a scan of one doesn't report the other's code
-// and libraries (decision 0057): the manager's binary links none of the agent's judging, its runner or the client of
-// the model, and the workers' links none of the manager's controllers or its spoke.
-func TestEachBinaryLinksOnlyItsOwnCode(t *testing.T) {
+// The manager links none of the model code, so that a scan of its image reports no model client and its libraries.
+func TestTheManagerLinksNoModelCode(t *testing.T) {
+	list := exec.Command("go", "list", "-deps", "./cmd")
+	list.Dir = filepath.Join("..", "..")
+	out, err := list.Output()
+	require.NoError(t, err, "go list -deps ./cmd")
 	const module = "github.com/bedag/vexplain/"
-	deps := func(binary string) []string {
-		list := exec.Command("go", "list", "-deps", "./"+binary)
-		list.Dir = filepath.Join("..", "..")
-		out, err := list.Output()
-		require.NoError(t, err, "go list -deps ./%s", binary)
-		var own []string
-		for pkg := range strings.FieldsSeq(string(out)) {
-			if name, ok := strings.CutPrefix(pkg, module); ok {
-				own = append(own, name)
-			}
+	var own []string
+	for pkg := range strings.FieldsSeq(string(out)) {
+		if name, ok := strings.CutPrefix(pkg, module); ok {
+			own = append(own, name)
 		}
-		require.NotEmpty(t, own)
-		return own
 	}
-
-	managerDeps := deps("cmd")
-	require.Contains(t, managerDeps, "internal/controller/hub")
-	require.Contains(t, managerDeps, "internal/exposure")
-	for _, pkg := range managerDeps {
-		require.False(t, pkg == "internal/agent/worker" || strings.HasPrefix(pkg, "internal/agent/worker/") ||
-			pkg == "internal/agent/runner" || pkg == "internal/agent/models" || pkg == "internal/llm",
-			"the manager links %s", pkg)
-	}
-
-	workers := deps("cmd/agent")
-	require.Contains(t, workers, "internal/agent/worker")
-	for _, pkg := range workers {
-		require.False(t, strings.HasPrefix(pkg, "internal/controller/") || pkg == "internal/spoke" ||
-			pkg == "internal/exposure" || pkg == "internal/setup" || strings.HasPrefix(pkg, "internal/setup/"),
-			"the agent workers link %s", pkg)
+	require.Contains(t, own, "internal/controller/hub")
+	for _, pkg := range own {
+		require.False(t, pkg == "internal/agent/models" || pkg == "internal/llm", "the manager links %s", pkg)
 	}
 }
 

@@ -39,7 +39,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	workersetup "github.com/bedag/vexplain/internal/agent/worker/setup"
+	"github.com/bedag/vexplain/internal/agent/models"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
 )
@@ -60,9 +60,9 @@ var (
 	k8sClient client.Client
 	// k8sManager runs the controllers, wired by setup.Register as in production.
 	k8sManager ctrl.Manager
-	// workers runs the agent workers, wired by workersetup.Register as in production: the ModelConfig controller
-	// among them.
-	workers ctrl.Manager
+	// modelConfigs runs the ModelConfig controller, on a manager of its own built from models.CacheOptions: no binary
+	// runs the controller until the triage plane returns.
+	modelConfigs ctrl.Manager
 	// collectors routes the manager's collector pool to the collectors that the specs serve.
 	collectors *collectorRoutes
 	// clock is the clock of the manager's deployer, which a spec moves forward past a grace.
@@ -108,11 +108,16 @@ var _ = BeforeSuite(func() {
 		HTTPClient: llmServer.Client(),
 	})
 	k8sClient, k8sManager = env.Client, env.Manager
-	workers = env.StartWorkers(workersetup.Options{
-		OperatorNamespace: operatorNamespace,
-		// The ModelConfig controller's grace for an unreachable endpoint runs on the deployer's clock.
-		ModelConfigClock: clock.now,
-		HTTPClient:       llmServer.Client(),
+	modelConfigs = env.StartManager(models.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
+		return (&models.ModelConfigReconciler{
+			Client:            mgr.GetClient(),
+			Scheme:            mgr.GetScheme(),
+			OperatorNamespace: operatorNamespace,
+			Recorder:          mgr.GetEventRecorder("vexplain"),
+			HTTPClient:        llmServer.Client(),
+			// The controller's grace for an unreachable endpoint runs on the deployer's clock.
+			Now: clock.now,
+		}).SetupWithManager(mgr)
 	})
 
 	By("creating the operator namespace")

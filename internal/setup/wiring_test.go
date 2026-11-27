@@ -21,7 +21,6 @@ import (
 	. "github.com/onsi/gomega"
 
 	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -29,7 +28,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	inventoryv1alpha1 "github.com/bedag/vexplain/api/inventory/v1alpha1"
-	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/evidence"
 	"github.com/bedag/vexplain/internal/inventory"
 	"github.com/bedag/vexplain/internal/testenv/imagecontents"
@@ -114,19 +112,3 @@ func lookup(digest string) func() error {
 		return k8sClient.Get(ctx, client.ObjectKey{Name: inventory.NameForDigest(digest)}, &inventoryv1alpha1.ImageInventory{})
 	}
 }
-
-// The agent workers call the collectors with a client certificate that the manager issues into a Secret of its
-// namespace, beside the authority's certificate, and keeps current as it keeps the collectors'.
-var _ = Describe("A manager", func() {
-	It("issues the agent workers' client certificate into its Secret", func() {
-		Eventually(func(g Gomega) {
-			var secret corev1.Secret
-			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: certs.AgentClientSecretName},
-				&secret)).To(Succeed())
-			g.Expect(secret.Type).To(Equal(corev1.SecretTypeTLS))
-			g.Expect(secret.Data).To(HaveKey(corev1.TLSCertKey))
-			g.Expect(secret.Data).To(HaveKey(corev1.TLSPrivateKeyKey))
-			g.Expect(secret.Data).To(HaveKey("ca.crt"))
-		}, startup, poll).Should(Succeed())
-	})
-})

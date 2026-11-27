@@ -36,13 +36,11 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/selection"
-	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -91,9 +89,8 @@ var (
 
 // CacheOptions returns the options of the manager's cache. It holds no Secret: the manager reads
 // the Secrets of its certificates through the API reader, and so the Secrets of the MCP collectors'
-// headers, which it lists by their label vexplain.bedag.ch/mcp-headers=true. Only the agent workers
-// read the LLM keys, so their values stay out of the manager's memory, and the
-// manager reads no Secret outside its namespace.
+// headers, which it lists by their label vexplain.bedag.ch/mcp-headers=true. It never reads the LLM keys, so their
+// values stay out of the manager's memory, and it reads no Secret outside its namespace.
 //
 // It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
 // deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
@@ -247,9 +244,8 @@ const (
 
 // Register sets up the controllers of the manager that its mode runs, and adds the updater of the gauge of running
 // images. A manager of the spoke role only runs no hub controller, no executor and no renderer of reports, and one of
-// the hub role only runs no presence (Mode). It creates no Collector: the install does. The agent workers run the ModelConfig
-// controller and judge the cases (internal/agent/worker/setup). It checks opts before it uses the
-// manager.
+// the hub role only runs no presence (Mode). It creates no Collector: the install does. It runs no ModelConfig
+// controller. It checks opts before it uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -329,14 +325,6 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	// reads its Secret and the collectors' TLS Secrets through the API reader, since the manager's cache
 	// doesn't hold them.
 	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace, time.Now)
-	if runsHub {
-		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-			ensureAgentCertificate(ctx, authority, collectorResync)
-			return nil
-		})); err != nil {
-			return fmt.Errorf("add the issuer of the agent workers' client certificate: %w", err)
-		}
-	}
 	pool := collectorclient.NewPool(authority.ClientTLS, opts.OperatorNamespace)
 	if opts.CollectorDialer != nil {
 		pool.Dialer = opts.CollectorDialer
@@ -431,18 +419,6 @@ func gaugeClusters(mgr ctrl.Manager, runsHub bool) func(ctx context.Context) ([]
 		}
 		return clusters, nil
 	}
-}
-
-// ensureAgentCertificate keeps the agent workers' client certificate in its Secret until ctx is done, as the deployer
-// keeps the collectors' server certificates: it ensures it at once, and again every interval, so that it is renewed
-// with 30 days left. A failure is logged, and tried again at the next round.
-func ensureAgentCertificate(ctx context.Context, authority *certs.Authority, interval time.Duration) {
-	log := logf.FromContext(ctx).WithName("agent-certificate")
-	wait.UntilWithContext(ctx, func(ctx context.Context) {
-		if _, err := authority.EnsureClient(ctx); err != nil && ctx.Err() == nil {
-			log.Error(err, "Could not issue the agent workers' client certificate; trying again")
-		}
-	}, interval)
 }
 
 // registerDeployer sets up the Collector controller, the deployer, which runs each collector from

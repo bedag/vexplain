@@ -1,5 +1,5 @@
 # A spoke's install: the manager in Spoke mode, which only collects in its own cluster, with the presence and network
-# reach collectors, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner, no agent and no rules,
+# reach collectors, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner and no rules,
 # since the hub judges what the spoke collects.
 namespace: vexplain-system
 
@@ -8,7 +8,7 @@ resources:
 - ../rbac
 - ../manager
 - ../rbac/hub-access
-# Only the manager's and the agent workers' pods may call the collectors' API.
+# Only the manager's pods may call the collectors' API.
 - ../network-policy
 # The manager's metrics, which hold the counters of presence and of the store sink: they exist only on a spoke.
 - metrics_service.yaml

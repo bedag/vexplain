@@ -17,8 +17,7 @@ limitations under the License.
 // Package testenv starts what the envtest suites of the controller packages run against: an API
 // server with the operator's CRDs, a direct client, and a manager built as cmd/main.go builds it,
 // with the scheme of setup.AddToScheme, the cache of setup.CacheOptions and the controllers of
-// setup.Register, and, for the suites that need them, the agent workers, built as cmd/agent builds
-// them.
+// setup.Register, and, for the suites that need it, a manager of the ModelConfig controller, which no binary runs.
 //
 // It is for Ginkgo suites: Start fails the suite through Gomega. Only test files import it, so it
 // never enters the binaries.
@@ -42,7 +41,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	workersetup "github.com/bedag/vexplain/internal/agent/worker/setup"
 	"github.com/bedag/vexplain/internal/setup"
 )
 
@@ -119,16 +117,14 @@ func StartAPIServer() *rest.Config {
 	return cfg
 }
 
-// StartWorkers starts a manager of the agent workers on the environment's API server, built as cmd/agent builds it,
-// with the cache and the client of internal/agent/worker/setup, wired by its Register with opts, and returns it: the
-// suites that need the ModelConfig controller, or a worker, run it next to the manager of Start. Call it from
-// BeforeSuite, after Start. It registers the stop of the workers with DeferCleanup, so that they stop before the API
-// server.
-func (e *Environment) StartWorkers(opts workersetup.Options) ctrl.Manager {
+// StartManager starts a manager on the environment's API server with the cache options, wired by register, and returns
+// it: the suites that need a controller that no binary runs, such as the ModelConfig controller, run it next to the
+// manager of Start. Call it from BeforeSuite, after Start. It registers the stop of the manager with DeferCleanup, so
+// that it stops before the API server.
+func (e *Environment) StartManager(cacheOptions cache.Options, register func(ctrl.Manager) error) ctrl.Manager {
 	ginkgo.GinkgoHelper()
-	ginkgo.By("starting the agent workers with the production wiring")
-	return e.start(workersetup.CacheOptions(opts.OperatorNamespace), workersetup.ClientOptions(),
-		func(mgr ctrl.Manager) error { return workersetup.Register(mgr, opts) })
+	ginkgo.By("starting a manager of its own")
+	return e.start(cacheOptions, client.Options{}, register)
 }
 
 // start starts a manager with the cache and client options, which register wires and options change, and registers
