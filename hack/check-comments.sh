@@ -16,9 +16,11 @@
 #   - by number: an R and digits, as a word of their own, such as R9
 #   - by name: the word ruling or rulings, except in "ruling out", and the phrase development
 #     ledger or SDD ledger (the ledgers too)
-# and a decision record,
-#   - by word and number: decision, decisions, record or records, and a number 0NNN, such as
-#     decision 0057, which no word character follows
+# and a decision record, or a decision of a plan,
+#   - by word and number: decision or decisions and a number, either one without a leading zero, as
+#     in plan decision 7, or a number 0NNN, such as decision 0057; and record or records and a
+#     number 0NNN; where no word character follows the number. Record is a common word, as in
+#     "writes the records 3 times", so a plain number after it is no citation
 #   - by number alone: a number in parentheses that starts with 00, such as (0057), or a list of
 #     them, as (0057, 0058) or (0057 and 0058)
 #   - by link: docs/decisions
@@ -155,11 +157,12 @@ function check(text, firstline,    low, off, at, len, word) {
         }
         off = at + len - 1
     }
-    # A decision record, by word and number, by number alone in parentheses, or by link. The
-    # patterns hold no interval expressions, which the awk of macOS and older mawk lack.
+    # A decision record, or a plan's decision, by word and number, by number alone in parentheses,
+    # or by link. The patterns hold no interval expressions, which the awk of macOS and older mawk
+    # lack.
     off = 0
     while (match(substr(low, off + 1),
-            /(decisions?|records?)[ \t\r\n]+0[0-9][0-9][0-9]|docs\/decisions|\(00[0-9][0-9]([ \t\r\n]*(,|and)[ \t\r\n]*0[0-9][0-9][0-9])*\)/)) {
+            /decisions?[ \t\r\n]+([1-9][0-9]*|0[0-9][0-9][0-9])|records?[ \t\r\n]+0[0-9][0-9][0-9]|docs\/decisions|\(00[0-9][0-9]([ \t\r\n]*(,|and)[ \t\r\n]*0[0-9][0-9][0-9])*\)/)) {
         at = off + RSTART
         len = RLENGTH
         word = substr(low, at, len)

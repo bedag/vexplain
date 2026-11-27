@@ -61,6 +61,6 @@ func System(guidance, investigationGuidance string) string {
 }
 
 // EstimateTokens estimates the tokens of text as its bytes / 4, rounded up. Every cap of the agent counts tokens this
-// way (phase 4 plan, decision 11), since the operator doesn't know the endpoint's tokenizer, and a byte count needs
-// none. Rounding up keeps the estimate on the side of a worst case.
+// way, since the operator doesn't know the endpoint's tokenizer, and a byte count needs none. Rounding up keeps the
+// estimate on the side of a worst case.
 func EstimateTokens(text string) int { return (len(text) + 3) / 4 }

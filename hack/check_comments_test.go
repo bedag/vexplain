@@ -34,9 +34,9 @@ import (
 // comments of Go files free of citations of a decision that is kept outside the repository: the
 // numbered decisions that a developer's agent keeps in a file of its own, cited by number, by the
 // word for such a decision, or by the name of the file. It also keeps them free of the number of a
-// decision record: the records are rewritten until V1, so a number goes stale, and a comment states
-// its reason itself. The bare word ledger passes: it is the product's own term for what the agent
-// of the operator records as evidence.
+// decision record, or of a plan's decision: the records are rewritten until V1, so a number goes
+// stale, and a comment states its reason itself. The bare word ledger passes: it is the product's
+// own term for what the agent of the operator records as evidence.
 //
 // The fixtures hold the Go files that the script reads as strings of this file. The script must
 // see a comment only where a Go comment is, so the test that runs it on the repository, this file
@@ -213,6 +213,12 @@ func TestCheckCommentsFlagsADecisionNumber(t *testing.T) {
 		{"a decision in a block comment", "/* per decision 0012 */\n", 3, "decision 0012"},
 		{"a decision after code", "var limit = 5 // per decision 0007\n", 3, "decision 0007"},
 		{"a link to the records", "// See docs/decisions/0004-rules-combine-evidence.md.\n", 3, "docs/decisions"},
+		// A plain number, as a plan numbers its decisions.
+		{"a plan decision", "// It reaches more than the linker would (plan decision 7).\n", 3, "decision 7"},
+		{"a decision with a plain number", "// Grype's database carries the catalog (decision 16).\n", 3, "decision 16"},
+		{"a decision after the plan", "// Tokens are counted so (phase 4 plan, decision 11).\n", 3, "decision 11"},
+		{"decisions with plain numbers", "// It follows decisions 3 and 4.\n", 3, "decisions 3"},
+		{"a plain number that ends the comment", "// See plan decision 7", 3, "decision 7"},
 	}
 
 	for _, tc := range tests {
@@ -265,6 +271,10 @@ func TestCheckCommentsPassesTextThatIsNoCitation(t *testing.T) {
 		{"a decision and a record without a number",
 			"// This follows the decision of the owner, and the record of the run.\n"},
 		{"a decision number that a word character follows", "// This follows decision 00571 and record 0042x.\n"},
+		{"a decision and a number apart", "// After the decision, 3 rules apply, and each decision: 2 of them.\n"},
+		{"a number before a decision", "// 3 decisions and 2 records apply.\n"},
+		{"a plain number after a record", "// It writes the records 3 times.\n"},
+		{"a plain number after a word that ends in decision", "// Their indecision 2 weeks ago cost a release.\n"},
 		{"a four-digit number after another word", "// See section 0042 of the RFC.\n"},
 		{"a licence header",
 			"/*\nCopyright 2026.\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\n*/\n"},

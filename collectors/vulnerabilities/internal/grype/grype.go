@@ -229,7 +229,8 @@ type grypeMatch struct {
 		ID       string `json:"id"`
 		Severity string `json:"severity"`
 		// KnownExploited is Grype's list of the CISA catalog's entries for the vulnerability, and
-		// null for a vulnerability that is on no list (decision 16).
+		// null for a vulnerability that is on no list. Grype's database carries the catalog, so the
+		// collector fetches no feed of its own.
 		KnownExploited []json.RawMessage `json:"knownExploited"`
 		// EPSS is a list with an entry for each CVE that the vulnerability stands for.
 		EPSS []struct {
