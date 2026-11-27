@@ -65,9 +65,12 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		{"versions rise across resources", versionsRise},
 		{"update preconditions", updatePreconditions},
 		{"delete preconditions", deletePreconditions},
+		{"concurrent updates", concurrentUpdates},
+		{"update against delete", updateAgainstDelete},
 		{"copies", copies},
 		{"list filters and orders", listFiltersAndOrders},
 		{"list pages", listPages},
+		{"list pages under a filter", listPagesUnderAFilter},
 		{"foreign continue token", func(t *testing.T, s store.Store) { foreignContinueToken(t, s, newStore(t)) }},
 		{"large object", largeObject},
 		{"watch from now", watchFromNow},
@@ -173,6 +176,88 @@ func deletePreconditions(t *testing.T, s store.Store) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
+// concurrentUpdates races updates that all expect one version, as clients do that read an object at the same time:
+// exactly one takes place, and the others are ErrConflict. A store that checks the version in one statement and
+// writes in another lets several through. Many writers and rounds make that show even where little time passes
+// between the two statements.
+func concurrentUpdates(t *testing.T, s store.Store) {
+	const writers, rounds = 32, 20
+	from := create(t, s, report(teamA, shop, shop))
+	for round := range rounds {
+		got, errs := race(writers, func(i int) (store.Object, error) {
+			return s.Update(t.Context(), with(from, shop, fmt.Sprintf("round %d, writer %d", round, i)))
+		})
+		won := winner(t, errs)
+		for _, err := range errs {
+			if err != nil {
+				require.ErrorIs(t, err, store.ErrConflict)
+			}
+		}
+		require.Equal(t, got[won], get(t, s, from.Key))
+		from = got[won]
+	}
+}
+
+// updateAgainstDelete races updates against deletions, all of which expect one version: one takes place, and each of
+// the others finds the object changed, or gone.
+func updateAgainstDelete(t *testing.T, s store.Store) {
+	const writers, rounds = 32, 20 // the even writers update, the odd ones delete
+	for round := range rounds {
+		from := create(t, s, report(teamA, fmt.Sprintf("round-%d", round), shop))
+		got, errs := race(writers, func(i int) (store.Object, error) {
+			if i%2 == 0 {
+				return s.Update(t.Context(), with(from, shop, fmt.Sprintf("writer %d", i)))
+			}
+			return s.Delete(t.Context(), from.Key, from.ResourceVersion)
+		})
+		won := winner(t, errs)
+		lost := store.ErrConflict // to an update, which changed the object
+		if won%2 == 1 {
+			lost = store.ErrNotFound // to a deletion
+		}
+		for _, err := range errs {
+			if err != nil {
+				require.ErrorIs(t, err, lost)
+			}
+		}
+		if won%2 == 0 {
+			require.Equal(t, got[won], get(t, s, from.Key))
+		} else {
+			_, err := s.Get(t.Context(), from.Key)
+			require.ErrorIs(t, err, store.ErrNotFound)
+		}
+	}
+}
+
+// race runs n writes at once, and returns what each returned.
+func race(n int, write func(i int) (store.Object, error)) ([]store.Object, []error) {
+	got, errs := make([]store.Object, n), make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			got[i], errs[i] = write(i)
+		})
+	}
+	close(start)
+	wg.Wait()
+	return got, errs
+}
+
+// winner returns the write of a race that took place, and fails the test unless exactly one did.
+func winner(t *testing.T, errs []error) int {
+	t.Helper()
+	var won []int
+	for i, err := range errs {
+		if err == nil {
+			won = append(won, i)
+		}
+	}
+	require.Len(t, won, 1, "the writes that took place, of %d that expected one version: %v", len(errs), errs)
+	return won[0]
+}
+
 func copies(t *testing.T, s store.Store) {
 	// stored returns, built anew, what the store must hold after a write of app, at version.
 	stored := func(app string, version uint64) store.Object {
@@ -257,6 +342,48 @@ func listPages(t *testing.T, s store.Store) {
 	whole := list(t, s, reports, store.ListOptions{Limit: 5})
 	require.Equal(t, all, whole.Objects)
 	require.Empty(t, whole.Continue)
+}
+
+// listPagesUnderAFilter pages through a namespace and a selector that match few of the objects. A store may return
+// short pages, but the pages together are the whole list, and each has the first page's version.
+func listPagesUnderAFilter(t *testing.T, s store.Store) {
+	// Of team-b's twelve reports every third is a shop, and team-a's, which a list returns first, all are.
+	const names = 12
+	var want []store.Object
+	for i := range names {
+		name := string(rune('a' + i))
+		create(t, s, report(teamA, name, shop))
+		if i%3 == 2 {
+			want = append(want, create(t, s, report(teamB, name, shop)))
+		} else {
+			create(t, s, report(teamB, name, cart))
+		}
+	}
+	opts := store.ListOptions{Namespace: teamB, Selector: shopOnly}
+	require.Equal(t, want, list(t, s, reports, opts).Objects)
+
+	opts.Limit = 2
+	var (
+		paged   []store.Object
+		version uint64 // the first page's
+	)
+	// No more pages than the resource has objects, so that pages that never end fail the test.
+	for i := range 2 * names {
+		page := list(t, s, reports, opts)
+		if i == 0 {
+			version = page.ResourceVersion
+		}
+		require.LessOrEqual(t, len(page.Objects), int(opts.Limit))
+		require.Equal(t, version, page.ResourceVersion, "the version of page %d", i+1)
+		paged = append(paged, page.Objects...)
+		if page.Continue == "" {
+			require.Equal(t, want, paged)
+			return
+		}
+		create(t, s, evidence(fmt.Sprintf("between-%d", i))) // raises the store's version
+		opts.Continue = page.Continue
+	}
+	require.FailNow(t, "the pages don't end")
 }
 
 func foreignContinueToken(t *testing.T, s, other store.Store) {
