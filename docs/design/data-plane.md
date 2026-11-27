@@ -29,7 +29,7 @@ metadata:
 type: ch.bedag.vexplain.presence.v1alpha1
 source: workloads                   # the Collector that delivered it
 time: "2026-11-27T10:00:00Z"
-coverage: 100                       # how much of the subject it covers, in percent
+coveragePercent: 100                # how much of the subject it covers
 subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:aa11…"}
 resources:
 - {group: apps, kind: Deployment, namespace: team-a, name: shop}
@@ -142,7 +142,7 @@ spec:
   nothing of VEX and checks no property's value. Their spelling is the rule author's.
 - **What the CEL sees,** and nothing else:
   - each input by its name, standing for its record's `data`;
-  - `meta.<input>`, the record's envelope: `source`, `time`, `coverage`, `subject`, `resources` **[call]**;
+  - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**;
   - `finding`, the entry being judged, when the playbook has a findings line (section 4.2);
   - `variables.<name>`, the rule's own named expressions, as in ValidatingAdmissionPolicy;
   - standard CEL and Kubernetes' CEL libraries: lists, strings, regular expressions, IP addresses and CIDRs, URLs,
@@ -194,7 +194,7 @@ spec:
     type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
     each: vulnerabilities
     key: [vulnerabilityID, packageID]
-    minCoverage: 90                                     # below it, the image reads as partly checked [call]
+    minCoveragePercent: 90                              # below it, the image reads as partly checked [call]
   rules:
   - rule: package-removed
   - rule: fix-available
@@ -236,7 +236,7 @@ spec:
   `key` identify it. `finding` in the rules is that entry.
 - **The subject's own result.** With a findings line, each run also writes one result for the subject itself on each
   of its resources: pass, with the number of findings and the coverage of the findings source; warn when that
-  coverage is below `minCoverage`; error when the source is missing or stale. So an image that was only partly
+  coverage is below `minCoveragePercent`; error when the source is missing or stale. So an image that was only partly
   checked never reads as clean, even when nothing was found **[call]**.
 - **Several producers of the findings type** add up: the findings are the union by `key`. A finding that several
   sources deliver is judged once per source's entry, and the most cautious outcome stands, in the order fail, warn,
