@@ -30,11 +30,9 @@ Before changing anything, read the architecture and the decision index. For evid
 
 ## Commands
 
-These are available once the kubebuilder scaffold exists (phase 1, task 1):
-
 | Command | Does |
 |---|---|
-| `make manifests generate` | Regenerate CRDs, RBAC and deepcopy code after changing API types or markers |
+| `make manifests generate` | Regenerate CRDs, RBAC, deepcopy code and the OpenAPI definitions of `cluster` and `fleet` after changing API types or markers |
 | `make proto` | Regenerate the Go code of the collector API (`sdk/api`) after changing `sdk/proto` |
 | `make proto-check` | Check that `sdk/api` is what `sdk/proto` generates, as CI does |
 | `make lint` | golangci-lint, including kube-api-linter, and the comment check (`hack/check-comments.sh`) |
@@ -49,12 +47,14 @@ Run `make manifests generate && make proto-check && make lint && make test` befo
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
-- **One role:** the RBAC markers of every package but `internal/agent/models` and `internal/remote/hubaccess` make `manager-role`. The ModelConfig controller of `internal/agent/models` runs in no binary until the triage plane returns, so its markers make no role; a test of `internal/setup` checks that the manager links none of its code.
+- **Roles:**
+  - the markers of every package make `manager-role`, except the two below;
+  - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
+  - those of `internal/agent/models` make no role, since no binary runs the ModelConfig controller until the triage plane returns.
 - **API groups** under `vexplain.bedag.ch`:
-  - `config`: admin-owned kinds, as CRDs
-  - `triage`: the triage plane's records, as CRDs
-  - `cluster`: a cluster's evidence and reports, served by its spoke API server
-  - `fleet`: the fleet's evidence, results and fleet view, served by the hub API server
+  - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
+  - `cluster` and `fleet`: evidence, results and reports (`api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served from phase 2
+  - `triage`: the triage plane's records, as CRDs; its code is parked in `_parked/triage`, outside every build, until phase 7
 - **API rules** (design section 6.1):
   - the generated schema is the contract, and kube-api-linter must pass
   - optional fields by default; fields arrive with the phase that uses them
@@ -64,6 +64,7 @@ Run `make manifests generate && make proto-check && make lint && make test` befo
 - **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`.
 - **Hub and spoke stay separate** (decision 0012). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them.
 - **Evidence, results and reports** are read and written only through the aggregated API servers (decision 0011).
+- **Storage:** the API servers keep their objects behind `internal/apiserver/store.Store`, and every store passes `storetest.Run`.
 
 ## Safety rules
 
