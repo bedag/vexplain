@@ -88,9 +88,8 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 	}, allowlists)
 }
 
-// The policy on permissions is the operator's: a change of it would otherwise reopen every collector
-// stream, and no collector needs it. The context of a config that sets it equals the context of one
-// that doesn't.
+// The policy on permissions is the operator's, and no collector needs it. The context of a config that
+// sets it equals the context of one that doesn't.
 func TestTheContextCarriesNoPermissionPolicy(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))

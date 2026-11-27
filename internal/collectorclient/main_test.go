@@ -30,19 +30,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
-	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -55,24 +51,16 @@ import (
 
 // These tests run the collector client against collectors that serve in the test's process, over mutual TLS with
 // certificates from an authority of the operator's own, as in production. Most collectors are served by the SDK.
-// Some send whatever a test tells them, without the SDK's checks, as a collector that isn't built with the SDK can.
-// The Collectors and the OperatorConfig live in an API server of envtest, which the streams read as they read the
-// manager's cache in production. Nothing else of the operator runs: the tests set the status of each Collector as
-// the deployer would record it.
+// Some answer whatever a test tells them, without the SDK's checks, as a collector that isn't built with the SDK can.
+// The authority keeps its Secrets in an API server of envtest. Nothing else of the operator runs.
 
 const (
 	// namespace is the operator's namespace, where the TLS Secrets of the collectors are.
 	namespace = "vexplain-system"
 
-	// wait bounds how long a test waits for what must happen, and tick is how often it looks. quiet is how long a
-	// test watches for what must not happen.
-	wait  = 20 * time.Second
-	tick  = 20 * time.Millisecond
-	quiet = time.Second
-
-	// resync is how often the streams of the tests read the Collectors and the context again, so that they follow a
-	// change within a moment.
-	resync = 50 * time.Millisecond
+	// wait bounds how long a test waits for what must happen, and tick is how often it looks.
+	wait = 20 * time.Second
+	tick = 20 * time.Millisecond
 )
 
 // cluster is the API server of the tests. It starts when the first test needs it, and TestMain stops it.
@@ -330,123 +318,5 @@ func (e *testEnv) serveRaw(name string, r *raw) {
 	e.t.Cleanup(func() {
 		server.Stop()
 		<-done
-	})
-}
-
-// startStreams runs the streams of e's pool with the sinks, and with the context that ClusterContext builds, until
-// the test ends. They log to the test.
-func (e *testEnv) startStreams(sinks map[configv1alpha1.CollectorRole]collectorclient.Sink) {
-	e.t.Helper()
-	e.startStreamsLogging(sinks, testr.New(e.t))
-}
-
-// startStreamsLogging is startStreams, with the streams logging to log.
-func (e *testEnv) startStreamsLogging(sinks map[configv1alpha1.CollectorRole]collectorclient.Sink, log logr.Logger) {
-	e.t.Helper()
-	e.startStreamsWith(sinks, log, func(*collectorclient.Streams) {})
-}
-
-// startStreamsWith is startStreamsLogging, with the streams changed by configure before they start, as to shorten
-// their bounds.
-func (e *testEnv) startStreamsWith(sinks map[configv1alpha1.CollectorRole]collectorclient.Sink, log logr.Logger,
-	configure func(*collectorclient.Streams)) {
-	e.t.Helper()
-	streams := collectorclient.NewStreams(e.pool, e.api, sinks, collectorclient.ClusterContext(e.api, namespace))
-	streams.SetResync(resync)
-	configure(streams)
-	ctx, cancel := context.WithCancel(logr.NewContext(context.Background(), log))
-	done := make(chan error, 1)
-	go func() { done <- streams.Start(ctx) }()
-	e.t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			assert.NoError(e.t, err, "Start returns nil once its context ends")
-		case <-time.After(wait):
-			assert.Fail(e.t, "the streams didn't stop")
-		}
-	})
-}
-
-// The Ready conditions that a test gives a Collector, as the deployer would set them.
-
-// noData is Ready until the first health check: Unknown, with reason NoData.
-func noData() metav1.Condition {
-	return metav1.Condition{
-		Type:    configv1alpha1.ConditionReady,
-		Status:  metav1.ConditionUnknown,
-		Reason:  configv1alpha1.ReasonNoData,
-		Message: "The collector has not been checked yet.",
-	}
-}
-
-// notReady is Ready False, with the reason.
-func notReady(reason string) metav1.Condition {
-	return metav1.Condition{
-		Type:    configv1alpha1.ConditionReady,
-		Status:  metav1.ConditionFalse,
-		Reason:  reason,
-		Message: "The collector can't be used.",
-	}
-}
-
-// packageDigest is the digest of the image that runs a Collector of the tests, after n upgrades.
-func packageDigest(n int) string {
-	return fmt.Sprintf("sha256:%064x", 0xc0ffee+n)
-}
-
-// createCollector creates a Collector with the settings, unless they are empty, and gives it the status that the
-// deployer would record for hello in the roles: its capabilities, its version, the digest that runs, and ready. It
-// deletes the Collector when the test ends.
-func (e *testEnv) createCollector(name, settings string, ready metav1.Condition, roles ...configv1alpha1.CollectorRole) {
-	e.t.Helper()
-	c := &configv1alpha1.Collector{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       configv1alpha1.CollectorSpec{Package: ptr.To("artifacts.example/collectors/hello:0.1.0")},
-	}
-	if settings != "" {
-		c.Spec.Settings = &runtime.RawExtension{Raw: []byte(settings)}
-	}
-	require.NoError(e.t, e.api.Create(e.t.Context(), c))
-	e.t.Cleanup(func() {
-		assert.NoError(e.t, client.IgnoreNotFound(e.api.Delete(context.Background(), c)))
-	})
-	c.Status.Capabilities = &configv1alpha1.CollectorCapabilities{
-		Roles:      roles,
-		Produces:   []configv1alpha1.ProducedType{{Type: helloType, Scope: configv1alpha1.EvidenceScopeSpoke}},
-		Watch:      configv1alpha1.CollectorWatchSupported,
-		Operations: []configv1alpha1.CollectorOperation{{Name: "greet", Produces: []string{helloType}}},
-	}
-	c.Status.Version = ptr.To("0.1.0")
-	c.Status.PackageDigest = ptr.To(packageDigest(0))
-	ready.ObservedGeneration = c.Generation
-	meta.SetStatusCondition(&c.Status.Conditions, ready)
-	require.NoError(e.t, e.api.Status().Update(e.t.Context(), c))
-}
-
-// updateCollector changes the Collector's spec, or its status when status is true, with change, until the API
-// server takes it.
-func (e *testEnv) updateCollector(name string, status bool, change func(*configv1alpha1.Collector)) {
-	e.t.Helper()
-	require.EventuallyWithT(e.t, func(c *assert.CollectT) {
-		var obj configv1alpha1.Collector
-		if !assert.NoError(c, e.api.Get(e.t.Context(), client.ObjectKey{Name: name}, &obj)) {
-			return
-		}
-		change(&obj)
-		if status {
-			assert.NoError(c, e.api.Status().Update(e.t.Context(), &obj))
-		} else {
-			assert.NoError(c, e.api.Update(e.t.Context(), &obj))
-		}
-	}, wait, tick)
-}
-
-// setReady sets the Ready condition of the Collector, as the deployer would.
-func (e *testEnv) setReady(name string, ready metav1.Condition) {
-	e.t.Helper()
-	e.updateCollector(name, true, func(c *configv1alpha1.Collector) {
-		ready.ObservedGeneration = c.Generation
-		meta.SetStatusCondition(&c.Status.Conditions, ready)
 	})
 }

@@ -453,6 +453,140 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		}, deployTimeout, deployPoll).Should(Satisfy(apierrors.IsNotFound))
 	})
 
+	// A Spoke named like the hub's own cluster would act under the name that the hub's own records carry: the hub refuses
+	// it, and contacts its spoke not at all. A change of the OperatorConfig brings a check of every Spoke, so renaming
+	// the hub's own cluster onto a Spoke's name refuses that Spoke at once, well within the regular check of a minute.
+	It("marks a Spoke named like the hub's own cluster NameInUse, at once when the hub takes its name", func() {
+		own := apiName("cluster-q")
+		hubConfig := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
+			Spec: configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To(own)}}
+		Expect(k8sClient.Create(ctx, hubConfig)).To(Succeed())
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, hubConfig))).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(hubConfig),
+					&configv1alpha1.OperatorConfig{}))
+			}, deployTimeout, deployPoll).Should(BeTrue())
+		})
+		// The controller reads the hub's own name through the manager's cache, so the Spoke comes once the cache has it.
+		Eventually(func(g Gomega) {
+			var cached configv1alpha1.OperatorConfig
+			g.Expect(k8sManager.GetClient().Get(ctx, client.ObjectKeyFromObject(hubConfig), &cached)).To(Succeed())
+			g.Expect(cached.Spec.ClusterName).To(HaveValue(Equal(own)))
+		}, deployTimeout, deployPoll).Should(Succeed())
+
+		newSpoke(own, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
+		got := expectConnected(own, metav1.ConditionFalse, configv1alpha1.ReasonNameInUse)
+		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+		Expect(got.Status.ClusterID).To(BeNil(), "the hub doesn't contact the spoke")
+
+		By("renaming the hub's own cluster onto the name of a connected Spoke")
+		name := apiName("cluster-r")
+		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
+		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Eventually(func() error {
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(hubConfig), hubConfig); err != nil {
+				return err
+			}
+			hubConfig.Spec.ClusterName = ptr.To(name)
+			return k8sClient.Update(ctx, hubConfig)
+		}, deployTimeout, deployPoll).Should(Succeed())
+		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonNameInUse)
+	})
+
+	// An admin accepts another cluster behind a Spoke by clearing status.clusterID: until then, a Secret that points at
+	// another cluster never acts under the Spoke's name, and the hub's next contact after it records the other cluster.
+	It("marks a Spoke whose Secret points at another cluster IdentityChanged, until an admin clears its clusterID", func() {
+		otherCfg := testenv.StartAPIServer()
+		otherK8s, err := client.New(otherCfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(otherK8s.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: operatorNamespace}})).To(Succeed())
+		Expect(testenv.GrantHub(ctx, otherK8s, operatorNamespace)).To(Succeed())
+		otherID, err := settings.ClusterID(ctx, otherK8s)
+		Expect(err).NotTo(HaveOccurred())
+		name := apiName("cluster-s")
+		nameCluster(otherK8s, name)
+		// The Spoke goes before the other API server stops.
+		DeferCleanup(func() {
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{}))
+			}, deployTimeout, deployPoll).Should(BeTrue())
+		})
+		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
+		Expect(expectReady(name).Status.ClusterID).To(HaveValue(Equal(spokeID)))
+
+		rewrite(name, secret, credentials(otherCfg.Host, otherCfg.CAData, tokenOf(otherK8s)))
+		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonIdentityChanged)
+		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)), "the identity of the first contact stays")
+
+		By("clearing status.clusterID, as an admin who accepts the other cluster does")
+		Eventually(func() error {
+			var obj configv1alpha1.Spoke
+			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
+				return err
+			}
+			obj.Status.ClusterID = nil
+			return k8sClient.Status().Update(ctx, &obj)
+		}, deployTimeout, deployPoll).Should(Succeed())
+		rewrite(name, secret, secret.Data)
+		Expect(expectReady(name).Status.ClusterID).To(HaveValue(Equal(otherID)))
+	})
+
+	// A cluster has one Spoke. A first contact with a cluster whose identity another Spoke records is refused, and records
+	// no identity, so that two Spokes never act for one cluster. Once the other Spoke is gone, the first contact is made.
+	It("marks a second Spoke of a cluster IdentityInUse, until the first Spoke is gone", func() {
+		first := apiName("cluster-n")
+		newSpoke(first, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
+		expectConnected(first, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+
+		second := apiName("cluster-o")
+		secret := newSpoke(second, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
+		got := expectConnected(second, metav1.ConditionFalse, configv1alpha1.ReasonIdentityInUse)
+		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+			To(ContainSubstring(first))
+		Expect(got.Status.ClusterID).To(BeNil(), "the hub records no identity")
+
+		By("deleting the first Spoke")
+		Expect(k8sClient.Delete(ctx, &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: first}})).To(Succeed())
+		rewrite(second, secret, secret.Data)
+		got = expectConnected(second, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
+	})
+
+	// The name that a spoke gives its cluster is the name that its records carry, so it must be the Spoke's. A spoke left
+	// at the default name is refused, and records no identity, until it takes the Spoke's name; a renamed one is refused
+	// again.
+	It("marks a Spoke whose spoke names its cluster otherwise ClusterNameMismatch, until it takes the Spoke's name", func() {
+		name := apiName("cluster-p")
+		By("leaving the spoke at the default name")
+		Expect(client.IgnoreNotFound(spokeK8s.Delete(ctx, &configv1alpha1.OperatorConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}))).To(Succeed())
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: name + "-credentials"},
+			Data: credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s))}
+		createObject(secret)
+		createObject(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: secret.Name}}})
+
+		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonClusterNameMismatch)
+		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+			To(ContainSubstring(`"` + settings.DefaultClusterName + `"`))
+		Expect(got.Status.ClusterID).To(BeNil(), "the hub records no identity")
+
+		By("naming the spoke's cluster as its Spoke")
+		nameCluster(spokeK8s, name)
+		rewrite(name, secret, secret.Data)
+		got = expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
+
+		By("renaming the spoke's cluster")
+		nameCluster(spokeK8s, name+"-renamed")
+		rewrite(name, secret, secret.Data)
+		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonClusterNameMismatch)
+	})
+
 	// A spoke refuses every token of a ServiceAccount that was made anew, whatever their expiry says, so a token that
 	// the spoke refuses is no valid token of the hub's. This spec makes the account anew, so it runs last.
 	It("falls back to the admin's token when the spoke refuses the hub's own, and renews from it at once", func() {

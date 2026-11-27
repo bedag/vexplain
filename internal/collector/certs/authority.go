@@ -376,8 +376,8 @@ func current(cert *x509.Certificate, ca *keyPair, usage x509.ExtKeyUsage, names 
 // when it has 30 days left. The caller sets the server name, from ServerName.
 //
 // It loads the authority first, as EnsureCA does, since a client may ask before the deployer's first
-// check, as the streams of a new process do. Each call returns a new configuration with the certificate
-// current at the call, so a client asks for one at each connection.
+// check. Each call returns a new configuration with the certificate current at the call, so a client asks
+// for one at each connection.
 func (a *Authority) ClientTLS(ctx context.Context) (*tls.Config, error) {
 	if _, err := a.ensureCA(ctx); err != nil {
 		return nil, err

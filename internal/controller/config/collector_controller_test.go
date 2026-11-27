@@ -1148,7 +1148,6 @@ func TestACollectorWhoseDeploymentIsNoLongerAvailableIsFailingAfterTheGrace(t *t
 			require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason, ready.Message)
 			require.Contains(t, ready.Message, "Deployment")
 			require.Equal(t, []string{"Warning " + unhealthyReason + " " + ready.Message}, e.events())
-			require.False(t, collectorclient.Usable(e.collectorObject()))
 		})
 	}
 }
@@ -1436,7 +1435,6 @@ func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
 	require.Equal(t, configv1alpha1.ReasonWrongRole, ready.Reason, ready.Message)
 	require.Contains(t, ready.Message, "Spoke")
-	require.False(t, collectorclient.Usable(e.collectorObject()))
 
 	// A collector that is never used records no success, and its status isn't written at each resync.
 	written := e.collectorObject().ResourceVersion

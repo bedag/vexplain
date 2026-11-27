@@ -253,8 +253,7 @@ spec:
                   clusters:
                     description: |-
                       clusters selects the clusters in which the playbook judges its subjects, by the labels that the hub's admins
-                      give each cluster, and never by labels that a spoke reports about itself: until clusters move to the hub, the
-                      clusterLabels of the OperatorConfig, for its one cluster.
+                      give each cluster, and never by labels that a spoke reports about itself.
                     properties:
                       matchExpressions:
                         description: matchExpressions is a list of label selector

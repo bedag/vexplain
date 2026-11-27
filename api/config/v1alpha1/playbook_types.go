@@ -157,8 +157,7 @@ type PlaybookStep struct {
 // selects nothing, and the playbook isn't Ready, with reason Invalid.
 type PlaybookMatch struct {
 	// clusters selects the clusters in which the playbook judges its subjects, by the labels that the hub's admins
-	// give each cluster, and never by labels that a spoke reports about itself: until clusters move to the hub, the
-	// clusterLabels of the OperatorConfig, for its one cluster.
+	// give each cluster, and never by labels that a spoke reports about itself.
 	// +optional
 	Clusters *metav1.LabelSelector `json:"clusters,omitempty"`
 	// namespaces selects, by their labels, the namespaces whose workloads' reports hold the playbook's results. A

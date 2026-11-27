@@ -134,7 +134,7 @@ type CollectorReconciler struct {
 	// Recorder records the CollectorUnhealthy event.
 	Recorder events.EventRecorder
 	// Authority issues the collectors' certificates, and Pool calls the collectors with the client certificate that it
-	// issues to the operator. The streams and the executor share both.
+	// issues to the operator. The scheduler fires the collectors' schedules through the same pool.
 	Authority *certs.Authority
 	Pool      *collectorclient.Pool
 	// MCP lists the tools of the servers that the MCP collectors name.
