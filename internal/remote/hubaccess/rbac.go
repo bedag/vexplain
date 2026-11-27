@@ -15,15 +15,15 @@ limitations under the License.
 */
 
 // Package hubaccess holds the RBAC markers of the hub's access on a spoke. The hub reads each spoke's API server with
-// the token of a ServiceAccount of its own, which may read what the hub copies and create its own tokens, so that it
-// can renew them. The markers have a package of their own, left out of the manager's role, because the manager of a
-// spoke has no need of them: they make the role `hub-reader` in config/rbac/hub-access.
+// the token of a ServiceAccount of its own, which may read what the hub's check of the spoke reads and create its own
+// tokens, so that it can renew them. The markers have a package of their own, left out of the manager's role, because
+// the manager of a spoke has no need of them: they make the role `hub-reader` in config/rbac/hub-access.
 package hubaccess
 
-// What the hub copies: the records of the inventory, the collectors and the operator's settings, and the namespaces,
-// for their labels and the cluster's identity.
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=collectors;operatorconfigs,verbs=get;list;watch
-// +kubebuilder:rbac:groups=inventory.vexplain.bedag.ch,resources=evidences;imageinventories,verbs=get;list;watch
+// What the hub's check of a spoke reads: the namespaces, for the cluster's identity, and the OperatorConfigs, for the
+// name that the spoke gives its cluster. The read of the OperatorConfigs serves that check alone, until phase 6 brings
+// the hub's reads of a spoke on the new path.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 
 // The token of its own ServiceAccount, and no other: a token created for it only ever grants this role.

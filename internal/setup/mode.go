@@ -22,14 +22,13 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 )
 
-// Mode says which roles one manager runs: the spoke's, which collects in its own cluster, the hub's, which judges what
-// the spokes collected, or both.
+// Mode says which roles one manager runs: the spoke's, the hub's, or both. Each role runs the collectors that take it.
 type Mode string
 
 const (
-	// ModeHub runs the hub's controllers and the executor, and no presence: the clusters it serves collect on their own.
+	// ModeHub runs the hub's AgentProfile and Spoke controllers, and the collectors that take the hub role.
 	ModeHub Mode = "Hub"
-	// ModeSpoke only collects in its own cluster.
+	// ModeSpoke runs the collectors that take the spoke role.
 	ModeSpoke Mode = "Spoke"
 	// ModeHubAndSpoke runs both. It is the default, and what a single cluster needs.
 	ModeHubAndSpoke Mode = "HubAndSpoke"

@@ -27,36 +27,9 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
-
-	inventoryv1alpha1 "github.com/bedag/vexplain/api/inventory/v1alpha1"
 )
-
-// The inventory group is written only by the operator (design 6.1). Whoever could write Evidence could write evidence
-// that settles findings, so the install ships no role that grants a write on the group, besides the operator's own:
-// the manager's. It ships the roles that read it: reading settles nothing.
-func TestTheInstallGrantsNoWriteOfTheInventoryGroupButTheOperators(t *testing.T) {
-	writes := []string{verbCreate, "update", "patch", "delete", "deletecollection", "*"}
-	var readers []string
-	for key, object := range render(t, installDefault) {
-		kind, name, _ := strings.Cut(key, "/")
-		if (kind != kindClusterRole && kind != kindRole) || name == "vexplain-manager-role" {
-			continue
-		}
-		for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {
-			if !slices.Contains(rule.APIGroups, inventoryv1alpha1.GroupVersion.Group) && !slices.Contains(rule.APIGroups, "*") {
-				continue
-			}
-			for _, verb := range rule.Verbs {
-				require.NotContains(t, writes, verb, "%s grants %s on %v", key, verb, rule.Resources)
-			}
-			readers = append(readers, rule.Resources...)
-		}
-	}
-	require.ElementsMatch(t, []string{"evidences", "imageinventories", "imageinventories/status",
-		"imageverdicts", "imageverdicts/status", "playbookclusterstatuses", "playbookclusterstatuses/status", "ledgers"},
-		readers, "the viewer roles of the group stay")
-}
 
 // rolesIn returns the ClusterRoles and Roles of a file of config/rbac, by kind and name.
 func rolesIn(t *testing.T, file string) map[string]rbacv1.ClusterRole {
@@ -100,6 +73,7 @@ const (
 	verbGet    = "get"
 	// installDefault is the directory of the single-cluster install.
 	installDefault = "default"
+	installHub     = "hub"
 	installSpoke   = "spoke"
 	// hubName is the hub's ServiceAccount on a spoke, with the install's prefix.
 	hubName = "vexplain-hub"
@@ -115,8 +89,8 @@ const (
 
 var readVerbs = []string{"get", "list", "watch"}
 
-// On a spoke the hub reads what it copies and nothing more, and renews its own token: a read of five kinds, and the
-// creation of the token of its own ServiceAccount alone. The manager's role has no part in it.
+// On a spoke the hub reads what its check of the spoke reads and nothing more, and renews its own token: a read of two
+// kinds, and the creation of the token of its own ServiceAccount alone. The manager's role has no part in it.
 func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("hub-access", "role.yaml"))
 	require.Len(t, roles, 2)
@@ -134,10 +108,7 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 	slices.Sort(got)
 	require.Equal(t, []string{
 		"/namespaces",
-		"config.vexplain.bedag.ch/collectors",
 		"config.vexplain.bedag.ch/operatorconfigs",
-		"inventory.vexplain.bedag.ch/evidences",
-		"inventory.vexplain.bedag.ch/imageinventories",
 	}, got)
 
 	require.Equal(t, "vexplain-system", namespaced.Namespace)
@@ -212,7 +183,7 @@ func kinds(objects map[string]map[string]any, kind string) []string {
 // hub's access, and not the scanner. A hub ships no presence and no network reach. The single-cluster
 // install passes no mode, so it stays HubAndSpoke.
 func TestEachInstallRunsItsMode(t *testing.T) {
-	hub, spoke, single := render(t, "hub"), render(t, installSpoke), render(t, installDefault)
+	hub, spoke, single := render(t, installHub), render(t, installSpoke), render(t, installDefault)
 
 	require.Contains(t, managerArgs(t, hub), "--mode=Hub")
 	require.Equal(t, []string{"advisories", collectorScanner, "vulnerabilities"}, kinds(hub, "Collector"))
@@ -238,7 +209,7 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 // A binding names a ServiceAccount that the install creates. One that it doesn't create would give its rights to
 // whoever creates that account, in whatever namespace the name resolves to.
 func TestEveryBindingOfAnInstallNamesItsOwnServiceAccount(t *testing.T) {
-	for _, dir := range []string{installDefault, "hub", installSpoke} {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		accounts := map[string]bool{}
 		for key, object := range objects {
@@ -329,9 +300,23 @@ func TestTheInstallsRolesDontTakeTheNamesOfCollectorGrants(t *testing.T) {
 	}
 }
 
+// The installs ship the config group's CRDs alone, and no Rule or Playbook: phase 4 brings the engine that runs them.
+func TestTheInstallShipsOnlyTheConfigGroup(t *testing.T) {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		for key, object := range render(t, dir) {
+			kind, _, _ := strings.Cut(key, "/")
+			require.NotContains(t, []string{"Rule", "Playbook"}, kind, "%s: %s", dir, key)
+			if kind == "CustomResourceDefinition" {
+				require.Equal(t, "config.vexplain.bedag.ch",
+					as[apiextensionsv1.CustomResourceDefinition](t, object).Spec.Group, "%s: %s", dir, key)
+			}
+		}
+	}
+}
+
 // The agent workers are gone until the triage plane returns: no install runs them or grants them a role.
 func TestTheInstallRunsNoAgentWorkers(t *testing.T) {
-	for _, dir := range []string{installDefault, "hub", installSpoke} {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		for key := range render(t, dir) {
 			_, name, _ := strings.Cut(key, "/")
 			require.False(t, strings.HasPrefix(name, "vexplain-agent"), "%s: %s", dir, key)

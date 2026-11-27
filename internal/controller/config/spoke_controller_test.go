@@ -23,7 +23,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -168,7 +167,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 
 	// expectConnected waits until the controller has acted on the Spoke's generation with the Connected condition of
 	// the status and reason, and returns the Spoke. While the hub doesn't reach the spoke, Ready says what Connected
-	// says, as kstatus expects it; once it does, Ready waits for the copy of the spoke's records (expectReady).
+	// says, as kstatus expects it; once it does, expectReady checks Ready.
 	expectConnected := func(name string, want metav1.ConditionStatus, reason string) *configv1alpha1.Spoke {
 		GinkgoHelper()
 		got := &configv1alpha1.Spoke{}
@@ -190,18 +189,18 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		return got
 	}
 
-	// expectReady waits until the hub has copied the spoke's records, and the Spoke of the name is Ready, and returns
-	// it.
+	// expectReady waits until the Spoke of the name is Ready, as Connected makes it, and returns it. The hub copies
+	// nothing, so the Spoke holds no condition of a copy.
 	expectReady := func(name string) *configv1alpha1.Spoke {
 		GinkgoHelper()
 		got := &configv1alpha1.Spoke{}
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
-			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionSynced)).To(BeTrue())
 			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonConnected))
+			g.Expect(meta.FindStatusCondition(got.Status.Conditions, "Synced")).To(BeNil())
 		}, deployTimeout, deployPoll).Should(Succeed())
 		expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
 		return got
@@ -216,7 +215,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(got.Status.TokenExpirationTime).NotTo(BeNil())
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~", time.Now().Add(10*time.Minute), time.Minute),
 			"the bootstrap token, which isn't due for renewal yet")
-		Expect(got.Finalizers).To(ContainElement("vexplain.bedag.ch/spoke"))
+		Expect(got.Finalizers).To(BeEmpty())
 		Expect(kstatusOf(expectReady(name))).To(Equal(status.CurrentStatus))
 
 		// The Secret now points at the hub's own API server, with a token that works there: another cluster, and the
@@ -227,69 +226,6 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		got = expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonOwnCluster)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)), "the identity of the first contact stays")
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-	})
-
-	// An admin accepts another cluster behind a Spoke by clearing status.clusterID. The hub's next contact records the
-	// other cluster, whose copier then copies over the former cluster's copies, and deletes those only at the end of its
-	// first round: until then, the Spoke has no time of a current copy, so that the hub renders nothing of the mix.
-	It("keeps no time of a current copy when an admin accepts another cluster, until that cluster's copy is current", func() {
-		otherCfg := testenv.StartAPIServer()
-		otherK8s, err := client.New(otherCfg, client.Options{Scheme: k8sClient.Scheme()})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(otherK8s.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: operatorNamespace}})).To(Succeed())
-		Expect(testenv.GrantHub(ctx, otherK8s, operatorNamespace)).To(Succeed())
-		otherID, err := settings.ClusterID(ctx, otherK8s)
-		Expect(err).NotTo(HaveOccurred())
-		name := apiName("cluster-a")
-		nameCluster(otherK8s, name)
-		// The Spoke goes before the other API server stops.
-		DeferCleanup(func() {
-			Eventually(func() bool {
-				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{}))
-			}, deployTimeout, deployPoll).Should(BeTrue())
-		})
-		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		Expect(expectReady(name).Status.LastSyncTime).NotTo(BeNil())
-		rewrite(name, secret, credentials(otherCfg.Host, otherCfg.CAData, tokenOf(otherK8s)))
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonIdentityChanged)
-
-		By("watching the Spoke while an admin accepts the other cluster")
-		watching, err := client.NewWithWatch(k8sManager.GetConfig(), client.Options{Scheme: k8sClient.Scheme()})
-		Expect(err).NotTo(HaveOccurred())
-		events, err := watching.Watch(ctx, &configv1alpha1.SpokeList{}, client.MatchingFields{"metadata.name": name})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(events.Stop)
-		Eventually(func() error {
-			var obj configv1alpha1.Spoke
-			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
-				return err
-			}
-			obj.Status.ClusterID = nil
-			return k8sClient.Status().Update(ctx, &obj)
-		}, deployTimeout, deployPoll).Should(Succeed())
-		rewrite(name, secret, secret.Data)
-
-		var first *configv1alpha1.Spoke
-		Eventually(func() bool {
-			for {
-				select {
-				case e, open := <-events.ResultChan():
-					if !open {
-						return false
-					}
-					if got, ok := e.Object.(*configv1alpha1.Spoke); ok && ptr.Deref(got.Status.ClusterID, "") == otherID {
-						first = got
-						return true
-					}
-				default:
-					return false
-				}
-			}
-		}, deployTimeout, deployPoll).Should(BeTrue(), "the hub records the other cluster")
-		Expect(first.Status.LastSyncTime).To(BeNil(), "the other cluster's copy isn't current yet")
-		got := expectReady(name)
-		Expect(got.Status.ClusterID).To(HaveValue(Equal(otherID)))
-		Expect(got.Status.LastSyncTime).NotTo(BeNil(), "once it is")
 	})
 
 	It("marks a Spoke whose token expired before the hub could renew it TokenExpired, until an admin puts a new one", func() {
@@ -493,49 +429,6 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		expectNoToken(got, token)
 	})
 
-	// The cache of a spoke lists and watches it, and the spoke's answers can echo the token that the hub sent: in the error
-	// that a list returns, and in an ERROR event inside a watch, which client-go logs itself. No log holds any of it.
-	It("logs nothing of what the spoke answers the cache of its records, though the spoke echoes the token", func() {
-		lists := map[string]string{
-			"/apis/inventory.vexplain.bedag.ch/v1alpha1/imageinventories": "inventory.vexplain.bedag.ch/v1alpha1 ImageInventoryList",
-			"/apis/config.vexplain.bedag.ch/v1alpha1/collectors":          "config.vexplain.bedag.ch/v1alpha1 CollectorList",
-		}
-		var errorEvents, refusedLists atomic.Int64
-		name := apiName("cluster-k")
-		server, ca := fakeSpoke(func(w http.ResponseWriter, r *http.Request) {
-			echo := echoed(w, r)
-			refusal := fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":%q,"message":%q,`+
-				`"code":403}`, echo, echo)
-			switch {
-			case answerCheck(w, r, "00000000-0000-4000-8000-00000000000d", name):
-			case r.URL.Query().Has("watch"):
-				// A watch that ends at once, with an ERROR event.
-				errorEvents.Add(1)
-				_, _ = fmt.Fprintf(w, `{"type":"ERROR","object":%s}`+"\n", refusal)
-			case lists[r.URL.Path] != "":
-				// The other kinds list empty, so that their watches start.
-				apiVersion, kind, _ := strings.Cut(lists[r.URL.Path], " ")
-				_, _ = fmt.Fprintf(w, `{"kind":%q,"apiVersion":%q,"metadata":{"resourceVersion":"1"},"items":[]}`, kind,
-					apiVersion)
-			default:
-				refusedLists.Add(1)
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = fmt.Fprint(w, refusal)
-			}
-		})
-		token := testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))
-		newSpoke(name, credentials(server, ca, token))
-
-		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
-		Eventually(func(g Gomega) {
-			g.Expect(errorEvents.Load()).To(BeNumerically(">=", 3))
-			g.Expect(refusedLists.Load()).To(BeNumerically(">=", 1))
-			g.Expect(suiteLog.String()).To(SatisfyAll(ContainSubstring("watch ended with error"),
-				ContainSubstring("refused a list or a watch")))
-		}, deployTimeout, deployPoll).Should(Succeed())
-		expectNoToken(got, token)
-	})
-
 	It("marks a Spoke whose ca.crt is of another authority CredentialsInvalid", func() {
 		name := apiName("cluster-h")
 		newSpoke(name, credentials(spokeCfg.Host, k8sManager.GetConfig().CAData, tokenOf(spokeK8s)))
@@ -553,7 +446,6 @@ var _ = Describe("Spoke controller", Ordered, func() {
 
 		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-		Expect(got.Finalizers).To(ContainElement("vexplain.bedag.ch/spoke"))
 
 		Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
 		Eventually(func() error {

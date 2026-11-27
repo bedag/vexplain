@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/bedag/vexplain/internal/setup"
 )
@@ -31,4 +32,12 @@ func TestRegisterRefusesAnEmptyOperatorNamespace(t *testing.T) {
 	err := setup.Register(nil, setup.Options{})
 
 	require.ErrorContains(t, err, "operator namespace")
+}
+
+func TestTheSchemeKnowsNoGroupOfTheOldPlanes(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, setup.AddToScheme(scheme))
+	require.True(t, scheme.IsGroupRegistered("config.vexplain.bedag.ch"))
+	require.False(t, scheme.IsGroupRegistered("inventory.vexplain.bedag.ch"))
+	require.False(t, scheme.IsGroupRegistered("triage.vexplain.bedag.ch"))
 }

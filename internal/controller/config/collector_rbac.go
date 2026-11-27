@@ -30,7 +30,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	"github.com/bedag/vexplain/internal/evidence"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 )
 
@@ -254,7 +253,7 @@ func (r *CollectorReconciler) deleteGranted(ctx context.Context, obj *configv1al
 		}
 		return false, fmt.Errorf("read what the operator granted collector %s: %w", obj.Name, err)
 	}
-	if object.GetLabels()[evidence.CollectorLabel] != obj.Name {
+	if object.GetLabels()[CollectorLabel] != obj.Name {
 		return false, nil
 	}
 	if err := r.Delete(ctx, object); err != nil {

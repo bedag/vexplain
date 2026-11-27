@@ -66,29 +66,6 @@ func TestLoadDefaultsWhenAbsent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "local", eff.ClusterName)
 	require.Nil(t, eff.Scope)
-	require.EqualValues(t, 786432, eff.EvidenceMaxCompressedBytes)
-}
-
-func TestLoadReadsTheEvidenceCap(t *testing.T) {
-	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-		Evidence: &configv1alpha1.EvidenceSettings{MaxCompressedBytes: ptr.To(int64(1048576))},
-	}))
-
-	eff, err := settings.Load(t.Context(), c)
-
-	require.NoError(t, err)
-	require.EqualValues(t, 1048576, eff.EvidenceMaxCompressedBytes)
-}
-
-func TestLoadDefaultsTheEvidenceCapWhenTheFieldIsAbsent(t *testing.T) {
-	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-		Evidence: &configv1alpha1.EvidenceSettings{},
-	}))
-
-	eff, err := settings.Load(t.Context(), c)
-
-	require.NoError(t, err)
-	require.EqualValues(t, 786432, eff.EvidenceMaxCompressedBytes)
 }
 
 func TestLoadReadsSpec(t *testing.T) {
@@ -125,16 +102,14 @@ func TestLoadDefaultsAnEmptyClusterName(t *testing.T) {
 	}
 }
 
-// Nothing is copied from a workload or a namespace unless an admin names its keys, and no table of
-// urgency is changed unless an admin overrides it. So whatever the object leaves out, the settings
-// hold no keys and no overrides.
-func TestLoadDefaultsOwnerAttributionAndUrgency(t *testing.T) {
+// Nothing is copied from a workload or a namespace unless an admin names its keys. So whatever the
+// object leaves out, the settings hold no keys.
+func TestLoadDefaultsOwnerAttribution(t *testing.T) {
 	for name, objs := range map[string][]client.Object{
 		"without an OperatorConfig": nil,
-		"without either":            {operatorConfig("default", configv1alpha1.OperatorConfigSpec{})},
+		"without allowlists":        {operatorConfig("default", configv1alpha1.OperatorConfigSpec{})},
 		"with empty ones": {operatorConfig("default", configv1alpha1.OperatorConfigSpec{
 			OwnerAttribution: &configv1alpha1.OwnerAttribution{},
-			Urgency:          &configv1alpha1.Urgency{},
 		})},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,32 +119,24 @@ func TestLoadDefaultsOwnerAttributionAndUrgency(t *testing.T) {
 			require.Empty(t, eff.OwnerAttribution.NamespaceLabels)
 			require.Empty(t, eff.OwnerAttribution.NamespaceAnnotations)
 			require.Empty(t, eff.OwnerAttribution.WorkloadLabels)
-			require.Empty(t, eff.Urgency.Overrides)
 		})
 	}
 }
 
-func TestLoadReadsOwnerAttributionAndUrgency(t *testing.T) {
+func TestLoadReadsOwnerAttribution(t *testing.T) {
 	attribution := configv1alpha1.OwnerAttribution{
 		NamespaceLabels:      []string{"team", "example.com/owner"},
 		NamespaceAnnotations: []string{"contact"},
 		WorkloadLabels:       []string{"app.kubernetes.io/part-of"},
 	}
-	urgency := configv1alpha1.Urgency{Overrides: []configv1alpha1.UrgencyOverride{{
-		Exploitation: "Active", Exposure: "Open", Automatable: "Yes", HumanImpact: "VeryHigh", Outcome: "Immediate",
-	}, {
-		Exploitation: "None", Exposure: "Small", Automatable: "No", HumanImpact: "Low", Outcome: "Defer",
-	}}}
 	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
 		OwnerAttribution: &attribution,
-		Urgency:          &urgency,
 	}))
 
 	eff, err := settings.Load(t.Context(), c)
 
 	require.NoError(t, err)
 	require.Equal(t, attribution, eff.OwnerAttribution)
-	require.Equal(t, urgency, eff.Urgency)
 }
 
 // Only the object named default counts: the API rejects any other name, so an object like this
@@ -230,10 +197,10 @@ func TestClusterIDFailsWithoutUID(t *testing.T) {
 	require.Empty(t, id)
 }
 
-func TestLoadDefaultsClusterLabelsAndCollectorPolicy(t *testing.T) {
+func TestLoadDefaultsCollectorPolicy(t *testing.T) {
 	for name, objs := range map[string][]client.Object{
 		"without an OperatorConfig": nil,
-		"without either":            {operatorConfig("default", configv1alpha1.OperatorConfigSpec{})},
+		"without a policy":          {operatorConfig("default", configv1alpha1.OperatorConfigSpec{})},
 		"with an empty policy": {operatorConfig("default", configv1alpha1.OperatorConfigSpec{
 			Collectors: &configv1alpha1.CollectorPolicy{},
 		})},
@@ -242,7 +209,6 @@ func TestLoadDefaultsClusterLabelsAndCollectorPolicy(t *testing.T) {
 			eff, err := settings.Load(t.Context(), newClient(t, objs...))
 
 			require.NoError(t, err)
-			require.Empty(t, eff.ClusterLabels)
 			require.Equal(t, configv1alpha1.PermissionsModeGrant, eff.PermissionsMode)
 			require.Equal(t, settings.DefaultDeniedPermissions, eff.DeniedPermissions)
 		})
@@ -255,14 +221,11 @@ func TestDefaultDeniedPermissionsDeniesListingAndWatchingSecrets(t *testing.T) {
 	}, settings.DefaultDeniedPermissions)
 }
 
-func TestLoadReadsClusterLabelsAndCollectorPolicy(t *testing.T) {
+func TestLoadReadsCollectorPolicy(t *testing.T) {
 	denied := []configv1alpha1.PermissionRule{
 		{APIGroups: []string{"apps"}, Resources: []string{"*"}, Verbs: []string{"*"}},
 	}
-	labels := map[string]string{"env": "prod", "example.com/region": "region-a"}
-	set := map[string]configv1alpha1.LabelValue{"env": "prod", "example.com/region": "region-a"}
 	c := newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-		ClusterLabels: set,
 		Collectors: &configv1alpha1.CollectorPolicy{
 			Permissions: ptr.To(configv1alpha1.PermissionsModeCheck), DeniedPermissions: denied,
 		},
@@ -271,7 +234,6 @@ func TestLoadReadsClusterLabelsAndCollectorPolicy(t *testing.T) {
 	eff, err := settings.Load(t.Context(), c)
 
 	require.NoError(t, err)
-	require.Equal(t, labels, eff.ClusterLabels)
 	require.Equal(t, configv1alpha1.PermissionsModeCheck, eff.PermissionsMode)
 	require.Equal(t, denied, eff.DeniedPermissions)
 }
@@ -311,16 +273,4 @@ func TestLoadDoesNotShareTheDefaultDenyList(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"list", "watch"}, second.DeniedPermissions[0].Verbs)
-}
-
-func TestLoadReadsTheSwitchOfTheAgent(t *testing.T) {
-	eff, err := settings.Load(t.Context(), newClient(t))
-	require.NoError(t, err)
-	require.Equal(t, configv1alpha1.AgentStateEnabled, eff.AgentState, "the agent works unless it is switched off")
-
-	eff, err = settings.Load(t.Context(), newClient(t, operatorConfig("default", configv1alpha1.OperatorConfigSpec{
-		Agent: &configv1alpha1.AgentSettings{State: ptr.To(configv1alpha1.AgentStateDisabled)},
-	})))
-	require.NoError(t, err)
-	require.Equal(t, configv1alpha1.AgentStateDisabled, eff.AgentState)
 }

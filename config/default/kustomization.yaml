@@ -2,8 +2,8 @@
 namespace: vexplain-system
 
 # The resources below get the name prefix vexplain- from the component name-prefix, under components, rather than
-# from namePrefix: kustomize gives namePrefix to every object of the kustomization that sets it, and the defaults,
-# which the component defaults adds, keep the names that playbooks name them by.
+# from namePrefix: kustomize gives namePrefix to every object of the kustomization that sets it, and the built-in
+# collectors, which the component defaults adds, keep their own names.
 
 # Labels to add to all resources and selectors.
 #labels:
@@ -34,8 +34,8 @@ resources:
 - ../network-policy
 
 # Components run in their order, once the resources above are gathered: name-prefix gives those the prefix
-# vexplain-, and defaults then adds the built-in collectors, the default rules and the default playbook under their
-# own names. The namespace above, and the patches and replacements below, apply to both.
+# vexplain-, and defaults then adds the built-in collectors under their own names. The namespace above, and the
+# patches and replacements below, apply to both.
 components:
 - name-prefix
 - defaults

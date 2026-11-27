@@ -34,7 +34,6 @@ import (
 	"github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -78,20 +77,13 @@ func Start(opts setup.Options, options ...Option) *Environment {
 
 	ginkgo.By("starting a manager with the production wiring")
 	env := &Environment{Client: direct, cfg: cfg, scheme: scheme}
-	env.Manager = env.start(setup.CacheOptions(opts.OperatorNamespace), setup.ClientOptions(),
+	env.Manager = env.start(setup.CacheOptions(opts.OperatorNamespace),
 		func(mgr ctrl.Manager) error { return setup.Register(mgr, opts) }, options...)
 	return env
 }
 
 // Option changes the options of a manager that Start starts.
 type Option func(*ctrl.Options)
-
-// AgainInProcess is the Option of a suite that starts one manager after another in a process: each
-// registers the names of its controllers again, which controller-runtime refuses otherwise. Every
-// other suite keeps the check, so that it finds two controllers of one name.
-func AgainInProcess(o *ctrl.Options) {
-	o.Controller.SkipNameValidation = ptr.To(true)
-}
 
 // StartAPIServer starts an API server with the CRDs of config/crd/bases, and returns its config, which is the
 // cluster's admin's. Start runs one for its manager; a suite that needs a second cluster, such as a spoke that the hub
@@ -124,18 +116,17 @@ func StartAPIServer() *rest.Config {
 func (e *Environment) StartManager(cacheOptions cache.Options, register func(ctrl.Manager) error) ctrl.Manager {
 	ginkgo.GinkgoHelper()
 	ginkgo.By("starting a manager of its own")
-	return e.start(cacheOptions, client.Options{}, register)
+	return e.start(cacheOptions, register)
 }
 
-// start starts a manager with the cache and client options, which register wires and options change, and registers
-// its stop with DeferCleanup.
-func (e *Environment) start(cacheOptions cache.Options, clientOptions client.Options,
-	register func(ctrl.Manager) error, options ...Option) ctrl.Manager {
+// start starts a manager with the cache options, which register wires and options change, and registers its stop with
+// DeferCleanup.
+func (e *Environment) start(cacheOptions cache.Options, register func(ctrl.Manager) error,
+	options ...Option) ctrl.Manager {
 	ginkgo.GinkgoHelper()
 	managerOptions := ctrl.Options{
 		Scheme:  e.scheme,
 		Cache:   cacheOptions,
-		Client:  clientOptions,
 		Metrics: metricsserver.Options{BindAddress: "0"},
 	}
 	for _, option := range options {

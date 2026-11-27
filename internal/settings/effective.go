@@ -42,7 +42,7 @@ const (
 
 // Effective is the configuration the operator runs with.
 type Effective struct {
-	// ClusterName names this cluster in metrics and in inventory entries. It is never empty.
+	// ClusterName names this cluster in metrics and to its collectors. It is never empty.
 	ClusterName string
 	// Scope selects which pods are analysed. Nil means every pod. Load doesn't check that the
 	// selectors parse: whoever builds a matcher from them gets that error.
@@ -51,14 +51,6 @@ type Effective struct {
 	// to inform about a workload. They are empty unless the OperatorConfig names keys: nothing is
 	// copied by default. Load doesn't check the keys again: the CRD schema sees to their form.
 	OwnerAttribution configv1alpha1.OwnerAttribution
-	// Urgency holds the admin's overrides of SSVC's deployer table. It has none unless the
-	// OperatorConfig lists some. Load doesn't check them again: the CRD schema sees to their values
-	// and to the one override of each combination.
-	Urgency configv1alpha1.Urgency
-	// ClusterLabels describe this cluster, for the playbooks that match clusters by labels. They are
-	// the operator's own: they are never passed to collectors. Load doesn't check them again: the
-	// CRD schema sees to their keys and values.
-	ClusterLabels map[string]string
 	// PermissionsMode says whether the operator grants the permissions that collectors declare, or
 	// only checks them. It is never empty.
 	PermissionsMode configv1alpha1.PermissionsMode
@@ -66,23 +58,7 @@ type Effective struct {
 	// when the OperatorConfig sets no list, and an empty, non-nil list when the admin sets one that
 	// is empty, which denies nothing.
 	DeniedPermissions []configv1alpha1.PermissionRule
-	// EvidenceMaxCompressedBytes is the most that one piece of evidence holds once compressed. It is
-	// never zero.
-	EvidenceMaxCompressedBytes int64
-	// MaxNamespaces is the most namespaces that an inventory entry names for an image. It is never zero.
-	MaxNamespaces int
-	// AgentState says whether the agent works. It is never empty: Enabled unless the OperatorConfig switches the
-	// agent off.
-	AgentState configv1alpha1.AgentState
 }
-
-// DefaultEvidenceMaxCompressedBytes is the cap of the evidence store when the OperatorConfig sets
-// none. It must equal the default of spec.evidence.maxCompressedBytes in the CRD schema.
-const DefaultEvidenceMaxCompressedBytes = 786432
-
-// DefaultMaxNamespaces is the number of namespaces an entry names when the OperatorConfig sets none. It
-// must equal the default of spec.presence.maxNamespaces in the CRD schema.
-const DefaultMaxNamespaces = 100
 
 // DefaultDeniedPermissions is the deny list when the OperatorConfig sets none: no collector may list
 // or watch secrets, whatever it declares. It leaves get, which the scanner declares for pull secrets,
@@ -103,10 +79,6 @@ func defaults() Effective {
 		ClusterName:       DefaultClusterName,
 		PermissionsMode:   configv1alpha1.PermissionsModeGrant,
 		DeniedPermissions: denied,
-
-		EvidenceMaxCompressedBytes: DefaultEvidenceMaxCompressedBytes,
-		MaxNamespaces:              DefaultMaxNamespaces,
-		AgentState:                 configv1alpha1.AgentStateEnabled,
 	}
 }
 
@@ -132,15 +104,6 @@ func Load(ctx context.Context, r client.Reader) (Effective, error) {
 	if attribution := operatorConfig.Spec.OwnerAttribution; attribution != nil {
 		effective.OwnerAttribution = *attribution
 	}
-	if urgency := operatorConfig.Spec.Urgency; urgency != nil {
-		effective.Urgency = *urgency
-	}
-	if len(operatorConfig.Spec.ClusterLabels) > 0 {
-		effective.ClusterLabels = make(map[string]string, len(operatorConfig.Spec.ClusterLabels))
-		for key, value := range operatorConfig.Spec.ClusterLabels {
-			effective.ClusterLabels[key] = string(value)
-		}
-	}
 	if policy := operatorConfig.Spec.Collectors; policy != nil {
 		if mode := ptr.Deref(policy.Permissions, ""); mode != "" {
 			effective.PermissionsMode = mode
@@ -153,19 +116,6 @@ func Load(ctx context.Context, r client.Reader) (Effective, error) {
 				policy.DeniedPermissions[i].DeepCopyInto(&denied[i])
 			}
 			effective.DeniedPermissions = denied
-		}
-	}
-	if e := operatorConfig.Spec.Evidence; e != nil {
-		if n := ptr.Deref(e.MaxCompressedBytes, 0); n > 0 {
-			effective.EvidenceMaxCompressedBytes = n
-		}
-	}
-	if a := operatorConfig.Spec.Agent; a != nil && ptr.Deref(a.State, "") != "" {
-		effective.AgentState = *a.State
-	}
-	if p := operatorConfig.Spec.Presence; p != nil {
-		if n := ptr.Deref(p.MaxNamespaces, 0); n > 0 {
-			effective.MaxNamespaces = int(n)
 		}
 	}
 	return effective, nil

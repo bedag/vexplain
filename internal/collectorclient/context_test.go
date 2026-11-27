@@ -88,10 +88,10 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 	}, allowlists)
 }
 
-// Cluster labels and the policy on permissions are the operator's: a change of them would otherwise
-// reopen every collector stream, and no collector needs them. The context of a config that sets them
-// equals the context of one that doesn't.
-func TestTheContextCarriesNoClusterLabelsOrPermissionPolicy(t *testing.T) {
+// The policy on permissions is the operator's: a change of it would otherwise reopen every collector
+// stream, and no collector needs it. The context of a config that sets it equals the context of one
+// that doesn't.
+func TestTheContextCarriesNoPermissionPolicy(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
 	contextOf := func(spec configv1alpha1.OperatorConfigSpec) *collectorv1alpha1.Context {
@@ -103,8 +103,7 @@ func TestTheContextCarriesNoClusterLabelsOrPermissionPolicy(t *testing.T) {
 	}
 
 	plain := contextOf(configv1alpha1.OperatorConfigSpec{})
-	labelled := contextOf(configv1alpha1.OperatorConfigSpec{
-		ClusterLabels: map[string]configv1alpha1.LabelValue{"env": "prod"},
+	withPolicy := contextOf(configv1alpha1.OperatorConfigSpec{
 		Collectors: &configv1alpha1.CollectorPolicy{
 			Permissions: ptr.To(configv1alpha1.PermissionsModeCheck),
 			DeniedPermissions: []configv1alpha1.PermissionRule{
@@ -113,5 +112,5 @@ func TestTheContextCarriesNoClusterLabelsOrPermissionPolicy(t *testing.T) {
 		},
 	})
 
-	require.True(t, proto.Equal(plain, labelled), "plain %v, labelled %v", plain, labelled)
+	require.True(t, proto.Equal(plain, withPolicy), "plain %v, with a policy %v", plain, withPolicy)
 }

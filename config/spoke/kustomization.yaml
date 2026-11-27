@@ -10,7 +10,7 @@ resources:
 - ../rbac/hub-access
 # Only the manager's pods may call the collectors' API.
 - ../network-policy
-# The manager's metrics, which hold the counters of presence and of the store sink: they exist only on a spoke.
+# The manager's metrics.
 - metrics_service.yaml
 
 components:
@@ -26,24 +26,7 @@ patches:
   target:
     kind: Deployment
     name: vexplain-controller-manager
-# What the hub judges, and the hub's own collectors, stay out. The rules and the playbooks go by kind, since a spoke
-# keeps none; the rest by name, so that a new default has to be named here to stay out.
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Rule
-    metadata:
-      name: removed
-  target:
-    kind: Rule
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Playbook
-    metadata:
-      name: removed
-  target:
-    kind: Playbook
+# The hub's own collectors stay out, by name, so that a new default has to be named here to stay out.
 - patch: |-
     $patch: delete
     apiVersion: config.vexplain.bedag.ch/v1alpha1

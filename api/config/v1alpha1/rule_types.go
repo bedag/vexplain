@@ -98,6 +98,23 @@ const (
 	HoldAgainstAll HoldAgainst = "All"
 )
 
+// SSVCExposure is how far a workload can be reached, the second input of SSVC's deployer tree. Open
+// enum; more values may follow. The type holds the values of the table and Unknown, so each field that
+// takes it lists the values that it accepts.
+type SSVCExposure string
+
+const (
+	// SSVCExposureSmall means the workload is reachable only from its own namespace.
+	SSVCExposureSmall SSVCExposure = "Small"
+	// SSVCExposureControlled means the workload is reachable indirectly, one hop behind an exposed
+	// workload, or from beyond its namespace.
+	SSVCExposureControlled SSVCExposure = "Controlled"
+	// SSVCExposureOpen means the workload is exposed externally.
+	SSVCExposureOpen SSVCExposure = "Open"
+	// SSVCExposureUnknown means no exposure is known, as when no collector has reported any.
+	SSVCExposureUnknown SSVCExposure = "Unknown"
+)
+
 // RuleOutcome is what a rule concludes about a finding to which it applies. A rule without a status
 // is a hint: it settles nothing, and adds only a status note to the finding, in the words of OpenVEX's
 // status_notes. A rule with an exposure instead concludes the exposure of a workload, as SSVC's system

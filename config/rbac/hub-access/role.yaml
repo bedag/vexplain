@@ -15,17 +15,7 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - collectors
   - operatorconfigs
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - inventory.vexplain.bedag.ch
-  resources:
-  - evidences
-  - imageinventories
   verbs:
   - get
   - list

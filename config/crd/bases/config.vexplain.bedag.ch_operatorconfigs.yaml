@@ -50,42 +50,10 @@ spec:
           spec:
             description: spec defines the desired state of OperatorConfig
             properties:
-              agent:
-                description: agent switches the agent. When it is absent, the agent
-                  is enabled.
-                properties:
-                  state:
-                    default: Enabled
-                    description: |-
-                      state says whether the agent works: Enabled, the default, or Disabled, which switches the whole integration off.
-                      More values may follow.
-                    enum:
-                    - Enabled
-                    - Disabled
-                    type: string
-                type: object
-              clusterLabels:
-                additionalProperties:
-                  description: |-
-                    LabelValue is the value of a Kubernetes label. Its length is bounded in the schema so that the rule
-                    that checks its form has a bounded cost.
-                  maxLength: 63
-                  type: string
-                description: |-
-                  clusterLabels describe this cluster, for the playbooks that apply to clusters with certain
-                  labels. They stay in this config until clusters move to the hub, and they are never passed to
-                  collectors. Keys are Kubernetes label keys and values are label values.
-                maxProperties: 32
-                type: object
-                x-kubernetes-validations:
-                - message: every key must be a valid label key
-                  rule: self.all(k, !format.qualifiedName().validate(k).hasValue())
-                - message: every value must be a valid label value
-                  rule: self.all(k, !format.labelValue().validate(self[k]).hasValue())
               clusterName:
                 default: local
                 description: |-
-                  clusterName names this cluster in metrics and in inventory entries.
+                  clusterName names this cluster in metrics and to its collectors.
                   It defaults to local.
                 maxLength: 63
                 pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
@@ -154,23 +122,6 @@ spec:
                     - Check
                     type: string
                 type: object
-              evidence:
-                description: evidence holds the settings of the evidence store. When
-                  it is absent, its defaults apply.
-                properties:
-                  maxCompressedBytes:
-                    default: 786432
-                    description: |-
-                      maxCompressedBytes is the most data that one piece of evidence holds once compressed, in bytes.
-                      Evidence above it is refused, and its image gets no verdict from the collector that delivered
-                      it. It defaults to 786432 (768 KiB), and it is at most 1500000, which as base64 is the
-                      length that an Evidence allows for its data. An object above about 1.1 MiB also needs etcd's
-                      limit for a request, 1.5 MiB by default, raised on the cluster.
-                    format: int64
-                    maximum: 1500000
-                    minimum: 65536
-                    type: integer
-                type: object
               ownerAttribution:
                 description: |-
                   ownerAttribution holds the allowlists of the labels and annotations that the operator copies to
@@ -212,21 +163,6 @@ spec:
                     maxItems: 16
                     type: array
                     x-kubernetes-list-type: set
-                type: object
-              presence:
-                description: |-
-                  presence holds the settings of the entries that say where an image runs. When it is absent, its
-                  defaults apply.
-                properties:
-                  maxNamespaces:
-                    default: 100
-                    description: |-
-                      maxNamespaces is the most namespaces that an entry of this cluster names for an image. The entry
-                      keeps the first by name and counts them all. It defaults to 100.
-                    format: int32
-                    maximum: 1000
-                    minimum: 1
-                    type: integer
                 type: object
               scope:
                 description: scope limits which pods are analysed. When it is absent,
@@ -436,81 +372,6 @@ spec:
                   rule: '!has(self.excludePods) || (has(self.excludePods.matchLabels)
                     && size(self.excludePods.matchLabels) > 0) || (has(self.excludePods.matchExpressions)
                     && size(self.excludePods.matchExpressions) > 0)'
-              urgency:
-                description: |-
-                  urgency holds the changes to the table that decides the urgency of an update. When it is
-                  absent, SSVC's published deployer table applies unchanged.
-                properties:
-                  overrides:
-                    description: |-
-                      overrides replace the outcome of the table for the combinations of inputs that they name. Each
-                      combination of the four inputs can be overridden once, and there are 72 of them.
-                    items:
-                      description: |-
-                        UrgencyOverride replaces the outcome of SSVC's deployer table for one combination of its four
-                        inputs.
-                      properties:
-                        automatable:
-                          description: |-
-                            automatable is whether an attack can be automated, which the override is for. More values may
-                            follow.
-                          enum:
-                          - "No"
-                          - "Yes"
-                          type: string
-                        exploitation:
-                          description: exploitation is the state of exploitation that
-                            the override is for. More values may follow.
-                          enum:
-                          - None
-                          - PublicPoC
-                          - Active
-                          type: string
-                        exposure:
-                          description: |-
-                            exposure is the exposure that the override is for: Small, Controlled or Open. Unknown, which a
-                            report shows when no exposure is known, is refused here, because urgency counts an unknown
-                            exposure as Open, and an override for Open covers it. More values may follow.
-                          enum:
-                          - Small
-                          - Controlled
-                          - Open
-                          type: string
-                        humanImpact:
-                          description: humanImpact is the human impact that the override
-                            is for. More values may follow.
-                          enum:
-                          - Low
-                          - Medium
-                          - High
-                          - VeryHigh
-                          type: string
-                        outcome:
-                          description: |-
-                            outcome is the urgency that replaces the table's, for a finding with these four inputs. More
-                            values may follow.
-                          enum:
-                          - Defer
-                          - Scheduled
-                          - OutOfCycle
-                          - Immediate
-                          type: string
-                      required:
-                      - automatable
-                      - exploitation
-                      - exposure
-                      - humanImpact
-                      - outcome
-                      type: object
-                    maxItems: 72
-                    type: array
-                    x-kubernetes-list-map-keys:
-                    - exploitation
-                    - exposure
-                    - automatable
-                    - humanImpact
-                    x-kubernetes-list-type: map
-                type: object
             type: object
           status:
             description: status defines the observed state of OperatorConfig
