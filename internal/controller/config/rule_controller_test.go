@@ -37,7 +37,8 @@ import (
 	"github.com/bedag/vexplain/internal/rules"
 )
 
-// messageLimit is the longest condition message that the controllers of the package write.
+// messageLimit is where the controllers of the package cut a condition message: in bytes, but a Playbook's in
+// characters.
 const messageLimit = 1024
 
 // newFakeClient returns a fake client that holds objs, with the status subresource of Rules and Playbooks, and the

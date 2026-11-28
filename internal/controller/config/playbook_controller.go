@@ -42,9 +42,15 @@ import (
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
-// catalogWait is how long the controller waits before it compiles a playbook again, while the catalog hasn't loaded,
-// or after the catalog changed during a compile.
-const catalogWait = 5 * time.Second
+const (
+	// catalogWait is how long the controller waits before it compiles a playbook again, while the catalog hasn't
+	// loaded, or after the catalog changed during a compile.
+	catalogWait = 5 * time.Second
+	// kindWait is how long the controller waits before it compiles again a playbook that names a kind which isn't
+	// found. Nothing else compiles it again when a CRD that serves the kind is installed, and the manager's RESTMapper
+	// discovers a group again when it misses a kind.
+	kindWait = time.Minute
+)
 
 // ruleIndex is the field index of the playbooks by the Rules that they name, through which a Rule's change reaches the
 // playbooks that name it.
@@ -78,12 +84,15 @@ type PlaybookReconciler struct {
 // Reconcile compiles the Playbook with the Rules that it names, as the cache holds them, and hands the plan to Plans,
 // Ready or not, so that the results of a playbook that can't run say why, in place of what they last said. The
 // status gets the plan's readiness: Ready True with reason Valid, or False, and Stalled, with the plan's reason and
-// message, cut to the length of the package's other messages; the rules that nothing feeds, in unfedRules; and the
-// generation. A Playbook that is gone withdraws its plan.
+// message, cut in characters, as the engine cuts the results that repeat it; the rules that nothing feeds, in
+// unfedRules; and the generation. A playbook that names a kind which isn't found is compiled again after kindWait. A
+// Playbook that is gone withdraws its plan.
 //
-// Until the catalog has loaded, it writes nothing and looks again after catalogWait, since a type that the catalog
-// doesn't know yet reads as one that nothing produces. An error of Kinds, a failed discovery of the API, says nothing
-// of the kinds, so it is returned, and the playbook compiled again.
+// Until the catalog has loaded, it compiles nothing and looks again after catalogWait, since a type that the catalog
+// doesn't know yet reads as one that nothing produces. Meanwhile a Playbook without a status gets Ready Unknown, with
+// reason CatalogLoading, and Reconciling, since kstatus reads an object without a status as current; one that has a
+// status keeps it, so that a start of the manager changes no status. An error of Kinds, a failed discovery of the API,
+// says nothing of the kinds, so it is returned, and the playbook compiled again.
 func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pb configv1alpha1.Playbook
 	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
@@ -93,6 +102,16 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !r.Catalog.Synced() {
+		if pb.Status.ObservedGeneration == nil {
+			loading := metav1.Condition{
+				Status: metav1.ConditionUnknown, Reason: configv1alpha1.ReasonCatalogLoading,
+				Message: "the engine hasn't loaded the hub's evidence yet", ObservedGeneration: pb.Generation,
+			}
+			if err := writeReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
+				pb.Generation, loading, conditions.Reconciling, false); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: catalogWait}, nil
 	}
 	generation := r.Plans.CatalogGeneration()
@@ -116,7 +135,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	readiness := plan.Readiness()
 	ready := metav1.Condition{
-		Status: metav1.ConditionFalse, Reason: readiness.Reason, Message: truncate(readiness.Message),
+		Status: metav1.ConditionFalse, Reason: readiness.Reason, Message: cutChars(readiness.Message),
 		ObservedGeneration: pb.Generation,
 	}
 	if readiness.Ready {
@@ -130,12 +149,16 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		ready, conditions.Stalled, unfedChanged); err != nil {
 		return ctrl.Result{}, err
 	}
-	// A type or a kind that changed since the generation was read may be missing from the plan, and Changes names only
-	// the playbooks whose plans the sink held at the change.
-	if r.Plans.CatalogGeneration() != generation {
-		return ctrl.Result{RequeueAfter: catalogWait}, nil
+	var wait time.Duration
+	if readiness.Reason == configv1alpha1.ReasonKindNotFound {
+		wait = kindWait
 	}
-	return ctrl.Result{}, nil
+	// A type or a kind that changed since the generation was read may be missing from the plan, and Changes names only
+	// the playbooks whose plans the sink held at the change. catalogWait is the shorter wait, so it wins.
+	if r.Plans.CatalogGeneration() != generation {
+		wait = catalogWait
+	}
+	return ctrl.Result{RequeueAfter: wait}, nil
 }
 
 // playbooksNaming maps a Rule to the playbooks that name it.

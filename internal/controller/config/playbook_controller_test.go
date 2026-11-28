@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -130,31 +131,34 @@ func TestAReadyPlaybookIsCurrentAndPublishesItsPlan(t *testing.T) {
 	require.Equal(t, got.ResourceVersion, again.ResourceVersion, "an unchanged playbook isn't written again")
 }
 
+// unknownKind is a kind that the platform doesn't serve and no collector introduces.
+var unknownKind = schema.GroupKind{Group: "example.com", Kind: "Unknown"}
+
 // The plan of a playbook that isn't Ready is set too, so that its subjects' results say why in place of what they last
-// said.
+// said. A kind that isn't found yet is looked for again a minute later, since nothing else would compile the playbook
+// again once a CRD that serves it is installed.
 func TestAPlaybookThatIsntReadyIsStalledAndPublishesItsPlan(t *testing.T) {
 	tests := []struct {
-		name     string
-		playbook func() *configv1alpha1.Playbook
-		change   func(fixtures)
-		reason   string
+		name         string
+		playbook     func() *configv1alpha1.Playbook
+		change       func(fixtures)
+		reason       string
+		requeueAfter time.Duration
 	}{
 		{"a Rule that doesn't exist", playbooktest.RoleReview,
-			func(f fixtures) { delete(f.rules, playbooktest.ReadOnly) }, configv1alpha1.ReasonRuleNotFound},
+			func(f fixtures) { delete(f.rules, playbooktest.ReadOnly) }, configv1alpha1.ReasonRuleNotFound, 0},
 		{"a Rule that compiles alone, and reads the finding of a playbook without findings", playbooktest.RoleReview,
 			func(f fixtures) { f.rules[playbooktest.ReadOnly].Spec.Condition = "finding.verbs.size() > 0" },
-			configv1alpha1.ReasonRuleInvalid},
+			configv1alpha1.ReasonRuleInvalid, 0},
 		{"a subject kind that is neither a Kubernetes kind nor introduced", playbooktest.RoleReview,
-			func(f fixtures) {
-				f.pb.Spec.Subject = configv1alpha1.GroupKind{Group: ptr.To("example.com"), Kind: "Unknown"}
-			},
-			configv1alpha1.ReasonKindNotFound},
+			func(f fixtures) { f.pb.Spec.Subject = playbooktest.APIKind(unknownKind) },
+			configv1alpha1.ReasonKindNotFound, time.Minute},
 		{"a findings type that nothing produces", playbooktest.CVEs,
 			func(f fixtures) { f.catalog.RemoveType(playbooktest.VulnerablePackages) },
-			configv1alpha1.ReasonFindingsNotProduced},
+			configv1alpha1.ReasonFindingsNotProduced, 0},
 		{"a namespace selector that doesn't parse", playbooktest.RoleReview,
 			func(f fixtures) { f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: badSelector()} },
-			configv1alpha1.ReasonInvalid},
+			configv1alpha1.ReasonInvalid, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,7 +168,7 @@ func TestAPlaybookThatIsntReadyIsStalledAndPublishesItsPlan(t *testing.T) {
 
 			result, got := e.reconcile(t, f.pb.Name)
 
-			require.Zero(t, result)
+			require.Equal(t, ctrl.Result{RequeueAfter: tc.requeueAfter}, result)
 			ready := readyIn(t, got.Status.Conditions)
 			require.Equal(t, metav1.ConditionFalse, ready.Status)
 			require.Equal(t, tc.reason, ready.Reason)
@@ -181,10 +185,12 @@ func TestAPlaybookThatIsntReadyIsStalledAndPublishesItsPlan(t *testing.T) {
 }
 
 // CEL shows each error with the expression, so a rule that fails all along a long condition gives a message longer
-// than a condition takes. It is cut, as the package's other messages are.
+// than a condition takes. It is cut in characters, as the engine cuts the results that repeat it: the fixture's
+// two-byte characters make the cut message longer in bytes than in characters.
 func TestAPlaybookCutsALongMessage(t *testing.T) {
 	f := newFixtures(playbooktest.RoleReview())
-	f.rules[playbooktest.ReadOnly].Spec.Condition = strings.Repeat("finding.read || ", 100) + "finding.read"
+	f.rules[playbooktest.ReadOnly].Spec.Condition =
+		strings.Repeat("finding.read == 'éé' || ", 60) + "finding.read == 'éé'"
 	e := newPlaybookEnv(t, f)
 
 	_, got := e.reconcile(t, f.pb.Name)
@@ -192,8 +198,10 @@ func TestAPlaybookCutsALongMessage(t *testing.T) {
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, configv1alpha1.ReasonRuleInvalid, ready.Reason)
 	full := e.plans.held[f.pb.Name].Readiness().Message
-	require.Greater(t, len(full), messageLimit, "the fixture must be too long")
-	require.LessOrEqual(t, len(ready.Message), messageLimit)
+	require.Greater(t, utf8.RuneCountInString(full), messageLimit, "the fixture must be too long")
+	require.Equal(t, messageLimit, utf8.RuneCountInString(ready.Message))
+	require.Greater(t, len(ready.Message), messageLimit, "the cut counts characters, not bytes")
+	require.True(t, utf8.ValidString(ready.Message))
 	require.True(t, strings.HasSuffix(ready.Message, "..."), ready.Message)
 	require.True(t, strings.HasPrefix(full, strings.TrimSuffix(ready.Message, "...")))
 }
@@ -210,10 +218,14 @@ func TestUnfedRulesShowInTheStatus(t *testing.T) {
 		"rules that nothing feeds leave the playbook Ready")
 	require.Equal(t, status.CurrentStatus, kstatus(t, got))
 
-	// A collector comes to produce the type: only the list changes, while Ready and the generation stay.
+	// A collector comes to produce the type: only the list changes, while Ready and the generation stay, and the status
+	// is written for the list alone.
 	f.catalog.SetType(playbooktest.Grants, playbook.Type{Subject: playbooktest.Role})
-	_, got = e.reconcile(t, f.pb.Name)
-	require.Empty(t, got.Status.UnfedRules)
+	_, fed := e.reconcile(t, f.pb.Name)
+	require.Empty(t, fed.Status.UnfedRules)
+	require.Equal(t, readyIn(t, got.Status.Conditions), readyIn(t, fed.Status.Conditions))
+	require.Equal(t, ptr.To[int64](1), fed.Status.ObservedGeneration)
+	require.NotEqual(t, got.ResourceVersion, fed.ResourceVersion)
 }
 
 func TestADeletedPlaybookWithdrawsItsPlan(t *testing.T) {
@@ -230,8 +242,26 @@ func TestADeletedPlaybookWithdrawsItsPlan(t *testing.T) {
 	require.NotContains(t, e.plans.held, f.pb.Name)
 }
 
-// Until the catalog has loaded, a type that it doesn't know yet would read as one that nothing produces.
+// Until the catalog has loaded, a type that it doesn't know yet would read as one that nothing produces. A playbook
+// that has a status keeps it meanwhile, so that a start of the manager changes no status.
 func TestNothingIsWrittenBeforeTheCatalogIsLoaded(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	e := newPlaybookEnv(t, f)
+	_, before := e.reconcile(t, f.pb.Name)
+	// The manager starts again: its engine holds no plan, and its catalog hasn't loaded.
+	e.plans.held = map[string]*playbook.Plan{}
+	f.catalog.SetSynced(false)
+
+	result, got := e.reconcile(t, f.pb.Name)
+
+	require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
+	require.Equal(t, before.ResourceVersion, got.ResourceVersion, "the status isn't written")
+	require.Empty(t, e.plans.held)
+}
+
+// kstatus reads an object without a status as current, so a playbook that the controller never checked says, while
+// the catalog loads, that it is in progress.
+func TestANewPlaybookIsReconcilingWhileTheCatalogLoads(t *testing.T) {
 	f := newFixtures(playbooktest.RoleReview())
 	f.catalog.SetSynced(false)
 	e := newPlaybookEnv(t, f)
@@ -239,9 +269,20 @@ func TestNothingIsWrittenBeforeTheCatalogIsLoaded(t *testing.T) {
 	result, got := e.reconcile(t, f.pb.Name)
 
 	require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
-	require.Empty(t, got.Status.Conditions)
-	require.Nil(t, got.Status.ObservedGeneration)
+	ready := readyIn(t, got.Status.Conditions)
+	require.Equal(t, metav1.ConditionUnknown, ready.Status)
+	require.Equal(t, configv1alpha1.ReasonCatalogLoading, ready.Reason)
+	require.Equal(t, "the engine hasn't loaded the hub's evidence yet", ready.Message)
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReconciling))
+	require.Equal(t, status.InProgressStatus, kstatus(t, got))
 	require.Empty(t, e.plans.held)
+
+	// Once the catalog has loaded, the playbook is compiled.
+	f.catalog.SetSynced(true)
+	_, got = e.reconcile(t, f.pb.Name)
+	require.Equal(t, configv1alpha1.ReasonValid, readyIn(t, got.Status.Conditions).Reason)
+	require.Equal(t, status.CurrentStatus, kstatus(t, got))
+	require.Contains(t, e.plans.held, f.pb.Name)
 }
 
 // A type's first record can land in the hub while a playbook compiles, after the compile asked for the type: the plan
@@ -253,8 +294,42 @@ func TestAPlaybookIsCompiledAgainWhenTheCatalogMovedMeanwhile(t *testing.T) {
 
 	result, _ := e.reconcile(t, f.pb.Name)
 
-	require.NotZero(t, result.RequeueAfter)
+	require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
 	require.Contains(t, e.plans.held, f.pb.Name, "the plan is set all the same")
+
+	t.Run("whose subject kind isn't found either: the shorter wait wins", func(t *testing.T) {
+		f := newFixtures(playbooktest.RoleReview())
+		f.pb.Spec.Subject = playbooktest.APIKind(unknownKind)
+		e := newPlaybookEnv(t, f)
+		e.r.Catalog = movingCatalog{Catalog: f.catalog, plans: e.plans}
+
+		result, got := e.reconcile(t, f.pb.Name)
+
+		require.Equal(t, configv1alpha1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason)
+		require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
+	})
+}
+
+// failingKinds is a playbook.Kinds whose discovery of the API fails.
+type failingKinds struct{}
+
+func (failingKinds) Kubernetes(schema.GroupKind) (bool, error) { return false, errDiscovery }
+
+// A failed discovery says nothing of the kinds: the error goes back to controller-runtime, which tries again with a
+// back-off, and nothing is set or written meanwhile.
+func TestAPlaybookIsCompiledAgainWhenKindsFail(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	e := newPlaybookEnv(t, f)
+	e.r.Kinds = failingKinds{}
+
+	_, err := e.r.Reconcile(t.Context(), requestFor(f.pb.Name))
+
+	require.ErrorIs(t, err, errDiscovery)
+	require.Empty(t, e.plans.held)
+	var got configv1alpha1.Playbook
+	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: f.pb.Name}, &got))
+	require.Empty(t, got.Status.Conditions)
+	require.Nil(t, got.Status.ObservedGeneration)
 }
 
 func TestARuleReachesThePlaybooksThatNameIt(t *testing.T) {
@@ -287,7 +362,7 @@ func TestKindsAskTheRESTMapper(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	ok, err = kinds.Kubernetes(schema.GroupKind{Group: "example.com", Kind: "Unknown"})
+	ok, err = kinds.Kubernetes(unknownKind)
 	require.NoError(t, err)
 	require.False(t, ok)
 

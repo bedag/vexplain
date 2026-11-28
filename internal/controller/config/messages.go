@@ -16,7 +16,11 @@ limitations under the License.
 
 package config
 
-import "unicode/utf8"
+import (
+	"unicode/utf8"
+
+	"github.com/bedag/vexplain/internal/text"
+)
 
 // What the controllers of this package write in conditions and events.
 const (
@@ -24,10 +28,22 @@ const (
 	// the controller was doing when it found the object failing.
 	eventActionReconcile = "Reconcile"
 	// maxMessageBytes is the longest condition message, and event note, that the controllers
-	// write. The events API takes a note of 1 kB at most, and an error is text that no schema
-	// bounds.
+	// write, but for a Playbook's condition message, which cutChars cuts. The events API takes a
+	// note of 1 kB at most, and an error is text that no schema bounds.
 	maxMessageBytes = 1024
+	// maxMessageChars is the most characters of a Playbook's condition message: the engine cuts
+	// the results of a playbook that isn't Ready, which repeat the message, to as many.
+	maxMessageChars = 1024
 )
+
+// cutChars shortens s to at most maxMessageChars characters, and ends the text with "..." when it
+// cuts, as the engine cuts the message of a Result.
+func cutChars(s string) string {
+	if utf8.RuneCountInString(s) <= maxMessageChars {
+		return s
+	}
+	return text.CutChars(s, maxMessageChars-3) + "..."
+}
 
 // truncate shortens s to at most maxMessageBytes. It cuts between characters, and ends the text
 // with "..." when it cuts.

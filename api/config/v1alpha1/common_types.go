@@ -80,6 +80,9 @@ const (
 	// ReasonFindingsNotProduced means no installed collector produces the type of a playbook's findings. Ready is
 	// False.
 	ReasonFindingsNotProduced = "FindingsNotProduced"
+	// ReasonCatalogLoading means the engine hasn't loaded the hub's evidence yet, so it can't tell yet which types the
+	// collectors produce, and a playbook that the operator hasn't checked before waits. Ready is Unknown.
+	ReasonCatalogLoading = "CatalogLoading"
 	// ReasonHealthy means the collector answers its standard gRPC health check with SERVING, and
 	// nothing keeps it from being used. Ready is True.
 	ReasonHealthy = "Healthy"
