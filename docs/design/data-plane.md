@@ -154,7 +154,7 @@ spec:
   misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**.
 - **Which record an input gets** follows from its type's subject kind: the subject's record, the resource's record,
   or the record of the resource's namespace (section 6.2). For evidence about any other kind, the input says where
-  its key comes from, in `key` for one record or `keys` for a list, from the inputs bound before it:
+  its key comes from, in `key` for one record or `keys` for a list, from the finding and the inputs bound before it:
 
   ```yaml
   inputs:
@@ -163,6 +163,12 @@ spec:
     type: example.reverse-proxy.answer.v1alpha1                            # about host names
     keys: exposure.external.entryPoints.map(e, e.host)                     # the hosts this workload names
   condition: answers.exists(a, a.internet)
+  ---
+  inputs:
+  - name: exploitation
+    type: example.known-exploited.v1alpha1                                 # about vulnerabilities
+    key: finding.vulnerabilityID                                           # the vulnerability being judged
+  condition: exploitation.exploited
   ```
 
   Records that point at a resource instead, such as the RoleBindings of a Role, are a second way to pick records,
@@ -170,10 +176,12 @@ spec:
 - **A rule never sees a missing input.** When a record is missing or older than its type's maximum age, the rule
   isn't evaluated (section 6.4).
 - **A rule that fails while it runs,** such as on a field a record lacks, settles the finding as error and names the
-  rule. The list never falls through to a later rule **[call]**.
+  rule. The list never falls through to a later rule **[call]**. A note that fails does the same, even after a rule
+  settled the finding, since its properties would otherwise be missing without a word.
 - **When several collectors deliver one input** for a subject, the rule is evaluated once per record. A rule towards
   pass or skip settles only when it holds for every record; a rule towards fail or warn settles when it holds for any
-  **[call]**.
+  **[call]**. A record that leaves another input missing, such as a key with no record, keeps a rule towards pass or
+  skip from settling, and doesn't keep a rule towards fail or warn from settling on a record that holds (section 6.4).
 
 ## 4. Playbooks
 
@@ -229,6 +237,8 @@ spec:
 - **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
   labels come from the Spoke objects on the hub, and namespace labels from the hub's watch of each spoke's
   Namespaces. A resource whose namespace the hub doesn't know yet waits until it does **[call]**.
+- **`match.namespaces` never leaves out a cluster-scoped resource,** such as a ClusterRole, as an admission webhook's
+  `namespaceSelector` never skips one. A Namespace is matched on its own labels.
 
 ### 4.2 Findings
 
@@ -237,7 +247,11 @@ spec:
 - **The subject's own result.** With a findings line, each run also writes one result for the subject itself on each
   of its resources: pass, with the number of findings and the coverage of the findings source; warn when that
   coverage is below `minCoveragePercent`; error when the source is missing or stale. So an image that was only partly
-  checked never reads as clean, even when nothing was found **[call]**.
+  checked never reads as clean, even when nothing was found **[call]**. `minCoveragePercent` is 100 when the playbook
+  sets none, and a record that doesn't state its coverage counts as 0, so a source has to say how much it covers.
+- **The list must be there.** A findings record whose data holds no list `each`, or an entry without a value for one
+  of the fields of `key`, makes the subject's own result error, naming the list or the entry; an empty list is no
+  findings. So a misspelt `each` never reads as clean.
 - **Several producers of the findings type** add up: the findings are the union by `key`. A finding that several
   sources deliver is judged once per source's entry, and the most cautious outcome stands, in the order fail, warn,
   error, pass, skip **[call]**.
@@ -249,7 +263,8 @@ spec:
 - **The rules run in list order, unless a priority says otherwise.** `priority` defaults to 0; a higher priority runs
   first; equal priorities keep their list order. The list keeps its order because it is `listType=atomic`, and the
   schema checks that each rule appears once.
-- **The first rule that settles a finding decides its outcome.** Later rules with an outcome don't run for it.
+- **The first rule that settles a finding decides its outcome.** Later rules with an outcome don't run for it. A rule
+  towards fail or warn before it that couldn't run keeps a pass or a skip from standing (section 6.4).
 - **Notes always run,** wherever they sit, and their properties join the result.
 - The priority belongs to the playbook's entry, not to the Rule, since one rule can rank differently in two playbooks.
 
@@ -259,7 +274,7 @@ spec:
 |---|---|---|---|
 | pass | settled, nothing to do | a rule; an accepted verdict | not affected, fixed |
 | fail | settled, needs action | a rule; an agent's proposal at once | affected |
-| warn | open, for the triage plane | a guard rule; the engine when no rule settles | under investigation |
+| warn | open, for the triage plane | a guard rule; the engine when no rule settles, or when a rule towards fail or warn couldn't run | under investigation |
 | skip | out of scope on purpose | a rule | a CVE the policy ignores |
 | error | can't be shown: evidence missing or stale, a limit hit, a rule failing | the engine, never a rule | an image that can't be scanned |
 
@@ -311,17 +326,24 @@ A run that starts while another runs for the same playbook and subject waits for
 ### 6.3 Results that rules don't set
 
 - **No rule settles a finding:** warn.
+- **A rule towards fail or warn couldn't run,** and the first later rule that settles the finding gives pass or skip,
+  or none settles it: warn, naming that rule and the input it lacked (section 6.4).
 - **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
   is error, and its message names the missing type. Until the first scan has landed, the error says that too.
 - **A limit is hit,** such as the evaluation cost of a CEL expression: error, with the limit named.
 - **The playbook isn't Ready,** because a rule stopped compiling, a Rule was deleted or nothing produces its findings
-  type any more: its results turn to error with the playbook's reason, until it is Ready and has run again. Reports
-  never keep stale passes, and never fall silent **[call]**.
+  type any more: each of the subject's resources gets one result, error, with the playbook's reason, in place of the
+  results of its findings, until the playbook is Ready and has run again. Reports never keep stale passes, and never
+  fall silent **[call]**.
 
 ### 6.4 Missing evidence
 
-- **A rule whose input is missing or stale doesn't settle.** The next rule decides, and that fallback is always the
-  cautious one, since a pass needs a rule that saw its evidence.
+- **A rule whose input is missing or stale doesn't settle.** After a rule towards pass or skip, the next rule decides,
+  since a pass needs a rule that saw its evidence. A rule towards fail or warn that can't run holds the finding open,
+  and the first later rule that settles still ends the walk: a pass or skip that it gives turns into warn, held open,
+  and a fail or warn that it gives stands. With no later rule settling, the finding is warn as well. The result names
+  the rule that couldn't run and the input it lacked. So missing evidence never moves an outcome towards pass, and the
+  fallback is always the cautious one.
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
   type. Its status lists the rules no installed collector feeds, without turning it red.

@@ -16,8 +16,8 @@ day ship no collectors of its own, so nothing in it may depend on one.
   and vexplain adds no functions of its own.
 - **What is specific to one ecosystem is the collector's work,** and arrives as a field of its evidence.
 - **An input's record follows from its type's subject kind:** the subject's, the resource's, or its namespace's. For
-  evidence about any other kind, the input names its key with `key` or `keys`, such as the host names that a
-  workload's exposure lists.
+  evidence about any other kind, the input names its key with `key` or `keys`, from the finding and the inputs before
+  it, such as the ID of the vulnerability being judged or the host names that a workload's exposure lists.
 
 ## Consequences
 
