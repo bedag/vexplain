@@ -246,8 +246,10 @@ func nameOf(obj any) string {
 }
 
 // index takes the record of name into the index as the cache holds it: out when the cache no longer holds it, unchanged
-// when the index holds its version or a newer one, and else its envelope as the hub holds it, never the record whole,
-// since the index drops the data, and decoded, data is several times its JSON.
+// when the index holds its version, and else its envelope as the hub holds it, never the record whole, since the index
+// drops the data, and decoded, data is several times its JSON. Any other version reads the envelope, an older one too,
+// since a store wiped under a clock that stepped back hands out lower versions; an envelope at the version held changes
+// nothing, as when the cache was behind the hub.
 func (h *Hub) index(ctx context.Context, name string) (time.Duration, error) {
 	cached := evidenceMetadata()
 	switch err := h.cache.Get(ctx, client.ObjectKey{Name: name}, cached); {
@@ -257,14 +259,17 @@ func (h *Hub) index(ctx context.Context, name string) (time.Duration, error) {
 	case err != nil:
 		return 0, err
 	}
-	if held, ok := h.engine.Version(name); ok && atLeast(held, cached.ResourceVersion) {
+	held, indexed := h.engine.Version(name)
+	if indexed && held == cached.ResourceVersion {
 		return 0, nil
 	}
 	r, found, err := h.opts.Bodies.Envelope(ctx, name)
 	if err != nil || !found { // one that went since the cache had it goes with the cache's next event
 		return 0, err
 	}
-	h.changed(ctx, h.engine.Put(r))
+	if !indexed || r.ResourceVersion != held {
+		h.changed(ctx, h.engine.Put(r))
+	}
 	return 0, nil
 }
 
@@ -371,13 +376,18 @@ func (h *Hub) queueStored(ctx context.Context, name string) error {
 	}
 }
 
-// work hands the items of q to do until q shuts down. An item that fails is logged with what, and handed out again
-// after the rate limiter's wait; one that do asks for again after a while comes back then.
+// work hands the items of q to do until q shuts down, or ctx ends, after which an item would only fail, and be logged,
+// as the hub stops. An item that fails is logged with what, and handed out again after the rate limiter's wait; one that
+// do asks for again after a while comes back then.
 func work[T comparable](ctx context.Context, q workqueue.TypedRateLimitingInterface[T], what string,
 	do func(context.Context, T) (time.Duration, error)) {
 	for {
 		item, shutdown := q.Get()
 		if shutdown {
+			return
+		}
+		if ctx.Err() != nil {
+			q.Done(item)
 			return
 		}
 		switch after, err := do(ctx, item); {
@@ -395,7 +405,7 @@ func work[T comparable](ctx context.Context, q workqueue.TypedRateLimitingInterf
 }
 
 // atLeast says whether the resource version held is version or a newer one. The hub API server's versions are integers
-// that grow with every write, as etcd's do; one that isn't counts only when it is the same.
+// that grow with every write of a store; one that isn't an integer counts only when it is the same.
 func atLeast(held, version string) bool {
 	heldNumber, errHeld := strconv.ParseUint(held, 10, 64)
 	versionNumber, errVersion := strconv.ParseUint(version, 10, 64)

@@ -30,14 +30,17 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllertest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -117,7 +120,8 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 	for _, e := range []*fleetv1alpha1.Evidence{grants, attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
-	bodies := &tapped{Bodies: newBodies(c), hold: attestation.Name, release: make(chan struct{})}
+	bodies := &tapped{Bodies: newBodies(c)}
+	release := bodies.holdBack(attestation.Name)
 	h, _ := startHub(t, config, Options{Bodies: bodies})
 	h.SetPlan(compile(t, guarded(), playbooktest.NewCatalog()))
 
@@ -127,7 +131,7 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
 		"a run starts while the guard's record isn't indexed")
-	close(bodies.release)
+	release()
 	requireVerdicts(t, c, map[string]verdict{viewer: reviewed})
 }
 
@@ -190,22 +194,38 @@ func TestTheIndexTakesEnvelopesOnly(t *testing.T) {
 }
 
 // A subject whose records go while no hub runs, as during a restart, keeps results that no record queues any more: the
-// first plan of their playbook queues their subjects, whose runs remove them.
+// first plan of their playbook queues their subjects, whose runs remove them. A list of the results that fails is tried
+// again.
 func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
-	config, c := serveHub(t)
-	retiredRecord := grantsOf(retired, readOnlyGrants)
-	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), retiredRecord} {
-		require.NoError(t, c.Create(t.Context(), e))
-	}
-	first, stop := startHub(t, config, Options{})
-	first.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
-	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, retired: readOnly})
-	stop()
+	for _, tc := range []struct {
+		name  string
+		fails int // the lists of results that fail first
+	}{
+		{"the results are listed", 0},
+		{"the first list of the results fails", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, c := serveHub(t)
+			retiredRecord := grantsOf(retired, readOnlyGrants)
+			for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), retiredRecord} {
+				require.NoError(t, c.Create(t.Context(), e))
+			}
+			first, stop := startHub(t, config, Options{})
+			first.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+			requireVerdicts(t, c, map[string]verdict{viewer: readOnly, retired: readOnly})
+			stop()
 
-	require.NoError(t, c.Delete(t.Context(), retiredRecord))
-	second, _ := startHub(t, config, Options{})
-	second.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
-	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+			require.NoError(t, c.Delete(t.Context(), retiredRecord))
+			lists := &failingLists{fails: tc.fails}
+			second, _ := startHub(t, config, Options{}, func(h *Hub) {
+				lists.Reader = h.reader
+				h.reader = lists
+			})
+			second.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+			requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+			require.Zero(t, lists.left(), "a list of the results that was to fail didn't run")
+		})
+	}
 }
 
 // The stand-in catalog follows the records in the hub: a type's first record can feed a rule or make a playbook Ready,
@@ -219,21 +239,17 @@ func TestTheCatalogsChangesReachThePlaybooks(t *testing.T) {
 	h.SetPlan(compile(t, playbooktest.CVEs(), playbooktest.NewCatalog()))
 
 	require.NoError(t, c.Create(t.Context(), recordOf("guard-viewer", playbooktest.Attest, role(viewer), `{"verdict": "pending"}`)))
-	require.Equal(t, roleReview, nextChange(t, h), "the first attestation, which the guard reads")
+	requireChange(t, h, roleReview, "the first attestation, which the guard reads")
 	require.NoError(t, c.Create(t.Context(), recordOf("presence", playbooktest.Presence, image, `{}`)))
-	require.Equal(t, cves, nextChange(t, h), "the first record about an image, its subject kind; it reads no presence")
+	requireChange(t, h, cves, "the first record about an image, its subject kind; it reads no presence")
 }
 
 // Without places of its own, the hub reads the clusters' labels from the Spokes: a Spoke that appears, goes or changes
 // its spec, which holds the labels, queues the playbooks that match clusters. A change of its status changes no label.
 func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 	config, _ := serveHub(t)
-	h := idleHub(t, config)
-	inProduction := playbooktest.CVEs()
-	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{
-		Clusters: &metav1.LabelSelector{MatchLabels: map[string]string{"tier": "production"}},
-	}
-	h.engine.SetPlan(compile(t, inProduction, playbooktest.NewCatalog()))
+	h := idleHub(t, config, Options{})
+	h.engine.SetPlan(compile(t, inProduction(playbooktest.CVEs()), playbooktest.NewCatalog()))
 	h.engine.Put(playbook.Record{Name: "presence", Type: playbooktest.Presence, Cluster: clusterA, Subject: image})
 	spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: clusterA, Generation: 1}}
 	relabelled := spoke.DeepCopy()
@@ -263,12 +279,117 @@ func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 	}
 }
 
+// The production default reads the clusters' labels from the Spokes: no run starts before the Spokes' informer has
+// synced, and a Spoke whose spec changes queues the subjects of the playbooks that match clusters.
+func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
+	config, c := serveHub(t)
+	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	spokes := controllertest.NewFakeInformer()
+	h := startWithSpokes(t, config, Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: production}}},
+		spokes)
+	h.SetPlan(compile(t, inProduction(playbooktest.RoleReview()), playbooktest.NewCatalog()))
+	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"a run starts before the Spokes' informer has synced")
+
+	spokes.Synced()
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+	runs := settledRuns(t, h)
+	spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: clusterA, Generation: 1}}
+	relabelled := spoke.DeepCopy()
+	relabelled.Generation = 2
+	spokes.Update(spoke, relabelled)
+	require.Eventually(t, func() bool { return h.RunsStarted() > runs }, 10*time.Second, 10*time.Millisecond,
+		"the relabelled cluster queues the role review")
+}
+
+// The load waits for each record at the version that the hub lists, also when the index holds an earlier one: on a
+// watch-list, a record that changed while the state was sent arrives after the bookmark.
+func TestTheLoadWaitsForTheListedVersion(t *testing.T) {
+	config, c := serveHub(t)
+	grants := grantsOf(viewer, broadGrants)
+	require.NoError(t, c.Create(t.Context(), grants))
+	bodies := &tapped{Bodies: newBodies(c)}
+	spokes := controllertest.NewFakeInformer() // until it syncs, the hub doesn't list
+	h := startWithSpokes(t, config, Options{Bodies: bodies}, spokes)
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	require.Eventually(t, func() bool {
+		version, _ := h.engine.Version(grants.Name)
+		return version == grants.ResourceVersion
+	}, 10*time.Second, 10*time.Millisecond)
+
+	release := bodies.holdBack(grants.Name)
+	grants.Data.Raw = []byte(viewerGrants)
+	require.NoError(t, c.Update(t.Context(), grants))
+	require.Eventually(t, func() bool { return bodies.calls("Envelope", grants.Name) > 1 }, 10*time.Second,
+		10*time.Millisecond, "the new version's envelope is read")
+	spokes.Synced()
+	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"a run starts while the index holds an earlier version than the listed one")
+	release()
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+}
+
+// A worker whose context ended hands no item on: each would fail, and be logged, as the hub stops.
+func TestTheWorkersStopQuietlyOnceTheContextEnds(t *testing.T) {
+	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	q.Add("grants-" + viewer)
+	q.Add("grants-" + broad)
+	q.ShutDown() // it still hands out what it holds
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	handled := 0
+	work(ctx, q, "never logged", func(context.Context, string) (time.Duration, error) {
+		handled++
+		return 0, ctx.Err()
+	})
+	require.Zero(t, handled)
+}
+
+// The index takes the version that the hub holds, older or newer, since a store wiped under a clock that stepped back
+// hands out lower versions. An envelope at the version that the index holds changes nothing and queues no run.
+func TestTheIndexTakesTheVersionThatTheHubHolds(t *testing.T) {
+	config, _ := serveHub(t)
+	for _, tc := range []struct {
+		name             string
+		cached, envelope string // the versions of the record in the cache and in the hub
+		want             string // the version that the index holds then
+		queued           bool
+	}{
+		{"the cache holds the version held", "7", "", "7", false},
+		{"an older version", "3", "3", "3", true},
+		{"a newer version", "9", "9", "9", true},
+		{"a cache behind the version held", "5", "7", "7", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := idleHub(t, config, Options{Bodies: envelopeAt(tc.envelope)})
+			h.cache = cachedAt{version: tc.cached}
+			h.engine.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+			h.engine.Put(playbook.Record{Name: "grants-" + viewer, Type: playbooktest.Grants, ResourceVersion: "7", Subject: role(viewer)})
+
+			_, err := h.index(t.Context(), "grants-"+viewer)
+			require.NoError(t, err)
+			version, _ := h.engine.Version("grants-" + viewer)
+			require.Equal(t, tc.want, version)
+			require.Equal(t, tc.queued, h.runs.Len() > 0, "whether the role review's run of the viewer is queued")
+		})
+	}
+}
+
+// production is the label of the clusters that inProduction's playbooks cover.
+var production = labels.Set{"tier": "production"}
+
+// inProduction returns pb, covering the clusters labelled production alone.
+func inProduction(pb *configv1alpha1.Playbook) *configv1alpha1.Playbook {
+	pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: production}}
+	return pb
+}
+
 // The load waits for each record that the hub listed, unless it is gone. A record that the cache lacks can still come,
 // as one that changed while a watch-list sent its state, so only the hub says that a record is gone.
 func TestARecordIsGoneOnlyWhenTheHubLacksIt(t *testing.T) {
 	config, c := serveHub(t)
 	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
-	h := idleHub(t, config)
+	h := idleHub(t, config, Options{})
 	h.cache = lacking{}
 	require.False(t, h.gone(t.Context(), "grants-"+viewer), "the hub holds it")
 	require.True(t, h.gone(t.Context(), "grants-"+broad), "the hub holds none of that name")
@@ -300,14 +421,18 @@ func TestAVersionIsAtLeastAnotherAsANumber(t *testing.T) {
 
 // startHub runs a manager on the hub API server of config with a Hub of opts until the test ends, and returns the Hub
 // and a function that stops the manager, which the test's end calls too. The Hub has playbooktest's places unless opts
-// names others, since the hub API server holds no Spokes. A test that fails shows what was logged since.
-func startHub(t *testing.T, config *rest.Config, opts Options) (*Hub, func()) {
+// names others, since the hub API server holds no Spokes. prepare changes the Hub before the manager starts it. A test
+// that fails shows what was logged since.
+func startHub(t *testing.T, config *rest.Config, opts Options, prepare ...func(*Hub)) (*Hub, func()) {
 	t.Helper()
 	if opts.Places == nil {
 		opts.Places = playbooktest.Places{}
 	}
 	mgr := newManager(t, config)
 	h := New(mgr, opts)
+	for _, f := range prepare {
+		f(h)
+	}
 	require.NoError(t, mgr.Add(h))
 	from := len(logs.String())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -329,16 +454,108 @@ func startHub(t *testing.T, config *rest.Config, opts Options) (*Hub, func()) {
 	return h, stop
 }
 
-// idleHub returns a Hub on the hub API server of config, with the Spokes' places, that doesn't run; its queues end with
-// the test.
-func idleHub(t *testing.T, config *rest.Config) *Hub {
+// startWithSpokes runs a Hub of opts as startHub does, with the production default of watching the Spokes, whose
+// informer is spokes, since a manager on the hub API server can't watch Spokes.
+func startWithSpokes(t *testing.T, config *rest.Config, opts Options, spokes cache.Informer) *Hub {
 	t.Helper()
-	h := New(newManager(t, config), Options{})
+	h, _ := startHub(t, config, opts, func(h *Hub) {
+		h.cache = withSpokes{Cache: h.cache, spokes: spokes}
+		h.watchSpokes = true
+	})
+	return h
+}
+
+// withSpokes is a cache whose informer of the Spokes is spokes.
+type withSpokes struct {
+	cache.Cache
+	spokes cache.Informer
+}
+
+func (c withSpokes) GetInformer(ctx context.Context, obj client.Object, opts ...cache.InformerGetOption) (cache.Informer, error) {
+	if _, spoke := obj.(*configv1alpha1.Spoke); spoke {
+		return c.spokes, nil
+	}
+	return c.Cache.GetInformer(ctx, obj, opts...)
+}
+
+// idleHub returns a Hub of opts on the hub API server of config that doesn't run; its queues end with the test.
+func idleHub(t *testing.T, config *rest.Config, opts Options) *Hub {
+	t.Helper()
+	h := New(newManager(t, config), opts)
 	t.Cleanup(func() {
 		h.records.ShutDown()
 		h.runs.ShutDown()
 	})
 	return h
+}
+
+// settledRuns waits until no run has started for a while, and returns how many have.
+func settledRuns(t *testing.T, h *Hub) int {
+	t.Helper()
+	last := -1
+	require.Eventually(t, func() bool {
+		started := h.RunsStarted()
+		settled := started == last
+		last = started
+		return settled
+	}, 10*time.Second, 300*time.Millisecond)
+	return last
+}
+
+// failingLists is a reader whose first lists of results fail, as when the hub API server is briefly away.
+type failingLists struct {
+	client.Reader
+
+	mu    sync.Mutex
+	fails int // the lists of results that fail still
+}
+
+func (r *failingLists) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, results := list.(*fleetv1alpha1.ResultList); results && r.fail() {
+		return errUnavailable
+	}
+	return r.Reader.List(ctx, list, opts...)
+}
+
+// fail says whether a list of results fails, and counts it.
+func (r *failingLists) fail() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fails == 0 {
+		return false
+	}
+	r.fails--
+	return true
+}
+
+// left returns how many lists of results are still to fail.
+func (r *failingLists) left() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fails
+}
+
+// cachedAt is a cache that holds every record at version.
+type cachedAt struct {
+	cache.Cache
+	version string
+}
+
+func (c cachedAt) Get(_ context.Context, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	obj.SetName(key.Name)
+	obj.SetResourceVersion(c.version)
+	return nil
+}
+
+// envelopeAt is a Bodies whose every record is the viewer's grants at its version.
+type envelopeAt string
+
+func (v envelopeAt) Envelope(context.Context, string) (playbook.Record, bool, error) {
+	return playbook.Record{Name: "grants-" + viewer, Type: playbooktest.Grants, ResourceVersion: string(v), Subject: role(viewer)}, true, nil
+}
+
+func (v envelopeAt) Record(ctx context.Context, name string) (playbook.Record, bool, error) {
+	return v.Envelope(ctx, name)
 }
 
 // newManager returns a manager on config that it doesn't start, with client-go's kinds, the config group's and the
@@ -417,27 +634,38 @@ func requireVerdicts(t *testing.T, c client.Reader, want map[string]verdict) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
-// nextChange returns the name of the next playbook that h asks the Playbook controller to compile again.
-func nextChange(t *testing.T, h *Hub) string {
+// requireChange requires that h asks the Playbook controller to compile the playbook name again, for why, and asks for
+// nothing else.
+func requireChange(t *testing.T, h *Hub, name, why string) {
 	t.Helper()
 	select {
 	case e := <-h.PlaybookChanges():
-		return e.Object.GetName()
+		require.Equal(t, name, e.Object.GetName(), why)
 	case <-time.After(10 * time.Second):
-		require.FailNow(t, "the hub asks to compile no playbook again")
-		return ""
+		require.FailNow(t, "the hub asks to compile no playbook again", why)
 	}
+	require.Never(t, func() bool { return len(h.changes) > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"the hub asks to compile another playbook again: %s", why)
 }
 
-// tapped is the Bodies of a hub over another, which counts the reads of each method by record, and holds back the
-// envelope of the record hold until release is closed.
+// tapped is the Bodies of a hub over another, which counts the reads of each method by record, and can hold back the
+// envelopes of a record.
 type tapped struct {
 	engine.Bodies
-	hold    string
-	release chan struct{}
 
-	mu     sync.Mutex
-	counts map[string]int // by method and record
+	mu       sync.Mutex
+	counts   map[string]int // by method and record
+	hold     string         // the record whose envelopes wait for released
+	released chan struct{}
+}
+
+// holdBack holds back the envelopes of the record name, until the function that it returns is called.
+func (b *tapped) holdBack(name string) (release func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	released := make(chan struct{})
+	b.hold, b.released = name, released
+	return func() { close(released) }
 }
 
 func (b *tapped) Record(ctx context.Context, name string) (playbook.Record, bool, error) {
@@ -446,10 +674,9 @@ func (b *tapped) Record(ctx context.Context, name string) (playbook.Record, bool
 }
 
 func (b *tapped) Envelope(ctx context.Context, name string) (playbook.Record, bool, error) {
-	b.count("Envelope", name)
-	if name == b.hold {
+	if released := b.count("Envelope", name); released != nil {
 		select {
-		case <-b.release:
+		case <-released:
 		case <-ctx.Done():
 			return playbook.Record{}, false, ctx.Err()
 		}
@@ -457,13 +684,18 @@ func (b *tapped) Envelope(ctx context.Context, name string) (playbook.Record, bo
 	return b.Bodies.Envelope(ctx, name)
 }
 
-func (b *tapped) count(method, name string) {
+// count counts a read of method of the record name, and returns what releases the record when it is held back.
+func (b *tapped) count(method, name string) <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.counts == nil {
 		b.counts = map[string]int{}
 	}
 	b.counts[method+" "+name]++
+	if name != b.hold {
+		return nil
+	}
+	return b.released
 }
 
 // calls returns how often method read the record of name.
