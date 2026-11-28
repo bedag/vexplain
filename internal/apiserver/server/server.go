@@ -95,6 +95,9 @@ type Options struct {
 	SQLitePath string
 	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
 	MaxRequestBytes int64
+	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
+	// server serves at once, watches aside; 0 sets no bound.
+	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
 	// Recommended are the generic server's options.
 	Recommended *genericoptions.RecommendedOptions
 }
@@ -113,11 +116,14 @@ func NewOptions() *Options {
 	r.SecureServing.BindPort = 8443
 	// The SBOM of a large image passes tens of MiB as JSON, far above the generic server's 3 MiB. A watch event of that
 	// size passes the 16 MiB that client-go decodes, so clients of bulky evidence watch its metadata alone and get each
-	// body.
-	return &Options{MaxRequestBytes: 64 << 20, Recommended: r}
+	// body. The installs set lower limits, as each server's memory allows.
+	defaults := genericapiserver.NewConfig(serializer.CodecFactory{})
+	return &Options{MaxRequestBytes: 64 << 20, MaxRequestsInFlight: defaults.MaxRequestsInFlight,
+		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, Recommended: r}
 }
 
-// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --max-request-bytes, and the generic server's.
+// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --max-request-bytes, --max-requests-inflight,
+// --max-mutating-requests-inflight, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
 		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
@@ -125,6 +131,10 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 		"The SQLite database that holds the server's objects, which the server creates when it is missing.")
 	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
 		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
+	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
+		"The most requests that read, watches aside, that the server serves at once; 0 for no bound.")
+	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
+		"The most requests that write that the server serves at once; 0 for no bound.")
 	o.Recommended.AddFlags(fs)
 }
 
@@ -140,6 +150,13 @@ func (o *Options) Validate() []error {
 	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
 	if o.MaxRequestBytes <= 0 {
 		errs = append(errs, fmt.Errorf("--max-request-bytes must be above 0, not %d", o.MaxRequestBytes))
+	}
+	// The generic server's bound on requests in flight fails at its start on a negative one.
+	if o.MaxRequestsInFlight < 0 {
+		errs = append(errs, fmt.Errorf("--max-requests-inflight must be 0 or more, not %d", o.MaxRequestsInFlight))
+	}
+	if o.MaxMutatingRequestsInFlight < 0 {
+		errs = append(errs, fmt.Errorf("--max-mutating-requests-inflight must be 0 or more, not %d", o.MaxMutatingRequestsInFlight))
 	}
 	return append(errs, o.Recommended.Validate()...)
 }
@@ -159,6 +176,9 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 	}
 	config.MaxRequestBodyBytes = o.MaxRequestBytes
 	config.JSONPatchMaxCopyBytes = o.MaxRequestBytes
+	// With priority and fairness off, the generic server bounds the requests in flight by these.
+	config.MaxRequestsInFlight = o.MaxRequestsInFlight
+	config.MaxMutatingRequestsInFlight = o.MaxMutatingRequestsInFlight
 	return config, nil
 }
 

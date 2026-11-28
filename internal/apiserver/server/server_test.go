@@ -141,7 +141,7 @@ func TestA5MiBEvidenceRoundTrips(t *testing.T) {
 }
 
 func TestAnObjectAboveTheRequestLimitIsRefusedWhole(t *testing.T) {
-	// A limit of 1 MiB keeps the test cheap; TestTheRequestLimitComesFromItsFlag pins the default.
+	// A limit of 1 MiB keeps the test cheap; TestTheLimitsComeFromTheirFlags pins the default.
 	c, _ := start(t, server.ModeSpoke, newSQLite(t), func(o *server.Options) { o.MaxRequestBytes = 1 << 20 })
 	err := c.Create(t.Context(), clusterEvidence(big, sbom(1<<20)))
 	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
@@ -339,6 +339,8 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 		{[]string{argSpoke}, "--sqlite-path"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
+		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
+		{[]string{argSpoke, argStore, "--max-mutating-requests-inflight=-1"}, "--max-mutating-requests-inflight"},
 	} {
 		require.ErrorContains(t, errors.Join(validate(t, tc.args...)...), tc.flag, tc.args)
 	}
@@ -355,13 +357,16 @@ func TestAdmissionRunsNamespaceLifecycleAlone(t *testing.T) {
 		slices.DeleteFunc(slices.Clone(a.RecommendedPluginOrder), a.DefaultOffPlugins.Has))
 }
 
-func TestTheRequestLimitComesFromItsFlag(t *testing.T) {
+// The request limit defaults to 64 MiB, and the requests in flight to the generic server's 400 and 200 mutating; an
+// install sets the values of its mode.
+func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 	for _, tc := range []struct {
-		args []string
-		want int64
+		args                       []string
+		bytes                      int64
+		inFlight, mutatingInFlight int
 	}{
-		{nil, 67108864},
-		{[]string{"--max-request-bytes=1024"}, 1024},
+		{nil, 67108864, 400, 200},
+		{[]string{"--max-request-bytes=1024", "--max-requests-inflight=8", "--max-mutating-requests-inflight=2"}, 1024, 8, 2},
 	} {
 		o := options(t)
 		fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
@@ -369,8 +374,10 @@ func TestTheRequestLimitComesFromItsFlag(t *testing.T) {
 		require.NoError(t, fs.Parse(tc.args))
 		config, err := o.Config()
 		require.NoError(t, err)
-		require.Equal(t, tc.want, config.MaxRequestBodyBytes, tc.args)
-		require.Equal(t, tc.want, config.JSONPatchMaxCopyBytes, tc.args)
+		require.Equal(t, tc.bytes, config.MaxRequestBodyBytes, tc.args)
+		require.Equal(t, tc.bytes, config.JSONPatchMaxCopyBytes, tc.args)
+		require.Equal(t, tc.inFlight, config.MaxRequestsInFlight, tc.args)
+		require.Equal(t, tc.mutatingInFlight, config.MaxMutatingRequestsInFlight, tc.args)
 	}
 }
 

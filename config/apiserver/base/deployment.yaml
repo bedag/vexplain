@@ -38,9 +38,11 @@ spec:
         - --tls-private-key-file=/etc/vexplain/tls/tls.key
         - --sqlite-path=/var/lib/vexplain/store.db
         env:
-        # The soft limit of the Go runtime's memory, below the container's limit, as for the manager.
+        # The soft limit of the Go runtime's memory, below the container's limit: SQLite's driver allocates about 2.7
+        # times the largest record beside the Go heap, which the runtime doesn't count. The value is the spoke's, which
+        # the hub's overlay raises.
         - name: GOMEMLIMIT
-          value: 400MiB
+          value: 600MiB
         ports:
         - containerPort: 8443
           name: https
@@ -53,6 +55,7 @@ spec:
           capabilities:
             drop:
             - "ALL"
+        # A probe waits out a garbage collection under a large write, which can take longer than the default second.
         livenessProbe:
           httpGet:
             path: /livez
@@ -60,6 +63,7 @@ spec:
             scheme: HTTPS
           initialDelaySeconds: 15
           periodSeconds: 20
+          timeoutSeconds: 5
         readinessProbe:
           httpGet:
             path: /readyz
@@ -67,15 +71,19 @@ spec:
             scheme: HTTPS
           initialDelaySeconds: 5
           periodSeconds: 10
-        # No measurement of the server's memory exists yet: the live run measures it, and these are a start.
+          timeoutSeconds: 5
+        # The memory follows one write of the largest record that a request admits, as measured: a create holds up to
+        # about 15 times the record's data at its peak, beside the history of up to twice the data that the server
+        # keeps for its watches, and SQLite's allocations. The spoke admits data of about 30 MiB: 768Mi, with the
+        # runtime's soft limit at 600MiB. The hub's overlay raises both.
         # There is no CPU limit: the runtime sets GOMAXPROCS from it, and the
         # health probes share that budget with the requests being served.
         resources:
           limits:
-            memory: 512Mi
+            memory: 768Mi
           requests:
             cpu: 100m
-            memory: 512Mi
+            memory: 768Mi
         volumeMounts:
         - name: data
           mountPath: /var/lib/vexplain

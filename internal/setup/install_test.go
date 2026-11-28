@@ -439,15 +439,30 @@ func TestTheAPIServersRunOneReplicaThatRecreates(t *testing.T) {
 	}
 }
 
-// The hub's server decodes bodies of 64 MiB and holds the fleet's SBOMs: a 1 GiB limit, with the runtime's soft limit
-// at 800 MiB. The spoke's server keeps 512 MiB and 400 MiB.
-func TestTheHubsServerHasTheLargerMemory(t *testing.T) {
+// Each server's limits follow its memory: the container's limit, the runtime's soft limit below it, the largest
+// request, and the requests in flight. Both claims hold records of tens of MiB, and the probes wait out a garbage
+// collection under a large write.
+func TestEachAPIServerHasTheLimitsOfItsMode(t *testing.T) {
 	objects := render(t, installHub)
-	for name, want := range map[string][2]string{spokeServer: {"512Mi", "400MiB"}, hubServer: {"1Gi", "800MiB"}} {
+	for name, want := range map[string]struct {
+		memory, goMemLimit string
+		args               []string
+	}{
+		spokeServer: {"768Mi", "600MiB",
+			[]string{"--max-request-bytes=33554432", "--max-mutating-requests-inflight=2", "--max-requests-inflight=8"}},
+		hubServer: {"1Gi", "800MiB",
+			[]string{"--max-request-bytes=52428800", "--max-mutating-requests-inflight=4", "--max-requests-inflight=16"}},
+	} {
 		_, container := serverOf(t, objects, name)
-		require.Equal(t, want[0], container.Resources.Limits.Memory().String(), name)
-		require.Equal(t, want[0], container.Resources.Requests.Memory().String(), name)
-		require.Contains(t, container.Env, corev1.EnvVar{Name: "GOMEMLIMIT", Value: want[1]}, name)
+		require.Equal(t, want.memory, container.Resources.Limits.Memory().String(), name)
+		require.Equal(t, want.memory, container.Resources.Requests.Memory().String(), name)
+		require.Contains(t, container.Env, corev1.EnvVar{Name: "GOMEMLIMIT", Value: want.goMemLimit}, name)
+		require.Subset(t, container.Args, want.args, name)
+		require.EqualValues(t, 5, container.LivenessProbe.TimeoutSeconds, name)
+		require.EqualValues(t, 5, container.ReadinessProbe.TimeoutSeconds, name)
+		require.Contains(t, objects, "PersistentVolumeClaim/"+name)
+		claim := as[corev1.PersistentVolumeClaim](t, objects["PersistentVolumeClaim/"+name])
+		require.Equal(t, "10Gi", claim.Spec.Resources.Requests.Storage().String(), name)
 	}
 }
 

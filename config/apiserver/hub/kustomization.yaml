@@ -12,10 +12,22 @@ labels:
   includeSelectors: true
 
 patches:
+# The hub's limits follow its memory (see the base): requests of up to 50 MiB, data of about 48 MiB. Four writes and
+# sixteen reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a
+# bound that fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
 - patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --mode=hub
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-request-bytes=52428800
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-mutating-requests-inflight=4
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-requests-inflight=16
     - op: replace
       path: /spec/template/spec/volumes/1/secret/secretName
       value: vexplain-hub-apiserver-tls
@@ -29,8 +41,8 @@ patches:
   target:
     kind: PersistentVolumeClaim
     name: apiserver
-# The hub holds the fleet's SBOMs, and decodes 64 MiB bodies into several times that: a larger limit, with the
-# runtime's soft limit below it. The live run measures both.
+# The hub admits data of about 48 MiB: a create of it holds about 700 MiB at its peak, as measured, under the runtime's
+# soft limit of 800MiB, and SQLite's allocations, about 130 MiB, take part of the rest of 1Gi.
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment

@@ -125,7 +125,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 
 	BeforeAll(func() {
 		// The servers outlast these specs, so what the specs store goes once the last of them has run.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "sbom")
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "sbom", "sbom-30mib")
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "sbom", "sbom-48mib")
 	})
 
@@ -211,31 +211,42 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			&clusterv1alpha1.ResourceReport{})).To(Satisfy(apierrors.IsNotFound))
 	})
 
-	It("reports a 48 MiB Evidence on the hub to a metadata-only watch, and serves its body to a get", func() {
+	It("reports the largest Evidence each server admits to a metadata-only watch, and serves its body to a get", func() {
 		// client-go decodes a watch event of at most 16 MiB, so a client of bulky evidence watches its metadata alone,
-		// as client-go's metadata informer asks for it, and gets each body.
-		events := watchEvidence(hubServer.groupVersion, "sbom-48mib", &metav1.PartialObjectMetadataList{})
-		manifest, data := bigEvidence(hubServer.groupVersion, "sbom-48mib", 48<<20, hubServer.fields)
-		createEvidence(manifest)
+		// as client-go's metadata informer asks for it, and gets each body. Each server's memory follows the largest
+		// request that it admits; the suite's end checks that neither restarted, out of memory or otherwise.
+		for _, r := range []struct {
+			server   apiServer
+			name     string
+			size     int
+			evidence client.Object
+		}{
+			{spokeServer, "sbom-30mib", 30 << 20, &clusterv1alpha1.Evidence{}},
+			{hubServer, "sbom-48mib", 48 << 20, &fleetv1alpha1.Evidence{}},
+		} {
+			By("storing " + r.name + " in " + r.server.deployment)
+			events := watchEvidence(r.server.groupVersion, r.name, &metav1.PartialObjectMetadataList{})
+			manifest, data := bigEvidence(r.server.groupVersion, r.name, r.size, r.server.fields)
+			createEvidence(manifest)
 
-		var event watch.Event
-		Eventually(events).Should(Receive(&event))
-		Expect(event.Type).To(Equal(watch.Added), "%v", errorOf(event))
-		metadata, ok := event.Object.(*metav1.PartialObjectMetadata)
-		Expect(ok).To(BeTrue(), "a metadata-only watch gives PartialObjectMetadata, not %T", event.Object)
-		Expect(metadata.Name).To(Equal("sbom-48mib"))
+			var event watch.Event
+			Eventually(events).Should(Receive(&event))
+			Expect(event.Type).To(Equal(watch.Added), "%v", errorOf(event))
+			metadata, ok := event.Object.(*metav1.PartialObjectMetadata)
+			Expect(ok).To(BeTrue(), "a metadata-only watch gives PartialObjectMetadata, not %T", event.Object)
+			Expect(metadata.Name).To(Equal(r.name))
 
-		// An informer relists as a list of metadata alone, which client-go takes only as PartialObjectMetadata: the
-		// record is there, without its body.
-		var listed metav1.PartialObjectMetadataList
-		listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(hubServer.groupVersion, "EvidenceList"))
-		Expect(k8s.List(context.Background(), &listed)).To(Succeed())
-		Expect(listed.Items).To(ContainElement(HaveField("Name", "sbom-48mib")))
+			// An informer relists as a list of metadata alone, which client-go takes only as PartialObjectMetadata: the
+			// record is there, without its body.
+			var listed metav1.PartialObjectMetadataList
+			listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(r.server.groupVersion, "EvidenceList"))
+			Expect(k8s.List(context.Background(), &listed)).To(Succeed())
+			Expect(listed.Items).To(ContainElement(HaveField("Name", r.name)))
 
-		var evidence fleetv1alpha1.Evidence
-		Expect(k8s.Get(context.Background(), client.ObjectKey{Name: "sbom-48mib"}, &evidence)).To(Succeed())
-		Expect(reflect.DeepEqual(dataOf(&evidence), data)).To(BeTrue(),
-			"the get gives other data than the %d bytes of JSON that were sent", len(manifest))
+			Expect(k8s.Get(context.Background(), client.ObjectKey{Name: r.name}, r.evidence)).To(Succeed())
+			Expect(reflect.DeepEqual(dataOf(r.evidence), data)).To(BeTrue(),
+				"the get gives other data than the %d bytes of JSON that were sent", len(manifest))
+		}
 	})
 })
 
