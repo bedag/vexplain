@@ -1,0 +1,198 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package registry holds the generic registry of every kind that the API servers serve. One strategy serves them all:
+// it validates an object against the OpenAPI that the server publishes, so that the bounds live in one place, and
+// against the invariants of its kind, which the OpenAPI can't state.
+package registry
+
+import (
+	"context"
+	"sync"
+
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
+	"k8s.io/apimachinery/pkg/api/meta"
+	apimachineryvalidation "k8s.io/apimachinery/pkg/api/validation"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/apiserver/pkg/cel/openapi/resolver"
+	"k8s.io/apiserver/pkg/registry/generic"
+	genericregistry "k8s.io/apiserver/pkg/registry/generic/registry"
+	"k8s.io/apiserver/pkg/registry/rest"
+	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/storage/names"
+	"k8s.io/kube-openapi/pkg/validation/spec"
+
+	"github.com/bedag/vexplain/internal/apiserver/openapi"
+)
+
+// Kind is what the registry needs of a kind that an API server serves.
+type Kind struct {
+	// Resource is the kind's resource, such as evidences in cluster.vexplain.bedag.ch.
+	Resource schema.GroupResource
+	// Singular is the resource's singular name, such as evidence.
+	Singular string
+	// Namespaced says whether each object of the kind is in a namespace.
+	Namespaced bool
+	// New returns an empty object of the kind.
+	New func() runtime.Object
+	// NewList returns an empty list of the kind.
+	NewList func() runtime.Object
+	// Definition is the kind's key in openapi.GetOpenAPIDefinitions.
+	Definition string
+	// Invariants returns what is wrong with an object of the kind that the OpenAPI can't say; nil when there is
+	// nothing to check.
+	Invariants func(obj runtime.Object) field.ErrorList
+}
+
+// Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
+// subdomain, and k's invariants.
+func Validate(k Kind, obj runtime.Object) field.ErrorList {
+	v, err := schemaValidator(k.Definition)
+	if err != nil {
+		return field.ErrorList{field.InternalError(nil, err)}
+	}
+	// shortcut: the converter parses all of an Evidence's data, about 7 times its size in memory for an SBOM (339 MiB
+	// for 48 MiB), though the schema asks only that it is an object; give the validator a stand-in of data's JSON type
+	// if the live run shows the hub short of memory.
+	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	if err != nil {
+		return field.ErrorList{field.InternalError(nil, err)}
+	}
+	errs := validation.ValidateCustomResource(nil, u, v)
+	accessor, err := meta.Accessor(obj)
+	if err != nil {
+		return append(errs, field.InternalError(field.NewPath("metadata"), err))
+	}
+	// The registry checks only that a name is a path segment, and reports a missing one itself; a name of these kinds
+	// is a DNS subdomain, as a custom resource's is.
+	if name := accessor.GetName(); name != "" {
+		for _, msg := range apimachineryvalidation.NameIsDNSSubdomain(name, false) {
+			errs = append(errs, field.Invalid(field.NewPath("metadata", "name"), name, msg))
+		}
+	}
+	if k.Invariants != nil {
+		errs = append(errs, k.Invariants(obj)...)
+	}
+	return errs
+}
+
+// validators holds the schema validator of each definition that Validate has met, by its name, so that each
+// definition is expanded once.
+var validators sync.Map
+
+// schemaValidator returns the validator of the definition name, in which each reference is replaced by the
+// definition that it names, and metadata may be any object: the registry validates metadata itself.
+func schemaValidator(name string) (validation.SchemaValidator, error) {
+	if v, ok := validators.Load(name); ok {
+		return v.(validation.SchemaValidator), nil
+	}
+	defs := openapi.GetOpenAPIDefinitions(func(key string) spec.Ref { return spec.MustCreateRef(key) })
+	s, err := resolver.PopulateRefs(func(ref string) (*spec.Schema, bool) {
+		if ref == (metav1.ObjectMeta{}).OpenAPIModelName() {
+			return &spec.Schema{SchemaProps: spec.SchemaProps{Type: []string{"object"}}}, true
+		}
+		def, ok := defs[ref]
+		return &def.Schema, ok
+	}, name)
+	if err != nil {
+		return nil, err
+	}
+	v, _ := validators.LoadOrStore(name, validation.NewSchemaValidatorFromOpenAPI(s))
+	return v.(validation.SchemaValidator), nil
+}
+
+// NewStore returns k's generic registry over options, with a strategy that validates by Validate on create and
+// update.
+func NewStore(k Kind, typer runtime.ObjectTyper, options generic.RESTOptionsGetter) (*genericregistry.Store, error) {
+	s := strategy{ObjectTyper: typer, NameGenerator: names.SimpleNameGenerator, kind: k}
+	store := &genericregistry.Store{
+		NewFunc:                   k.New,
+		NewListFunc:               k.NewList,
+		DefaultQualifiedResource:  k.Resource,
+		SingularQualifiedResource: schema.GroupResource{Group: k.Resource.Group, Resource: k.Singular},
+		CreateStrategy:            s,
+		UpdateStrategy:            s,
+		DeleteStrategy:            s,
+		TableConvertor:            rest.NewDefaultTableConvertor(k.Resource),
+	}
+	if err := store.CompleteWithOptions(&generic.StoreOptions{RESTOptions: options}); err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+// AddInternalKinds registers each kind's types as gv's internal version too: the same Go types, which the scheme
+// converts by copying.
+func AddInternalKinds(scheme *runtime.Scheme, gv schema.GroupVersion, kinds []Kind) {
+	internal := schema.GroupVersion{Group: gv.Group, Version: runtime.APIVersionInternal}
+	for _, k := range kinds {
+		scheme.AddKnownTypes(internal, k.New(), k.NewList())
+	}
+}
+
+// APIGroupInfo returns gv's group with each kind's registry at gv.Version.
+func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, scheme *runtime.Scheme, codecs serializer.CodecFactory,
+	options generic.RESTOptionsGetter) (*genericapiserver.APIGroupInfo, error) {
+	info := genericapiserver.NewDefaultAPIGroupInfo(gv.Group, scheme, metav1.ParameterCodec, codecs)
+	resources := make(map[string]rest.Storage, len(kinds))
+	for _, k := range kinds {
+		s, err := NewStore(k, scheme, options)
+		if err != nil {
+			return nil, err
+		}
+		resources[k.Resource.Resource] = s
+	}
+	info.VersionedResourcesStorageMap[gv.Version] = resources
+	return &info, nil
+}
+
+// strategy is the strategy of every kind: it validates by Validate, changes nothing and warns of nothing. An update
+// needs no resource version, and never creates.
+type strategy struct {
+	runtime.ObjectTyper
+	names.NameGenerator
+	kind Kind
+}
+
+func (s strategy) NamespaceScoped() bool { return s.kind.Namespaced }
+
+func (strategy) PrepareForCreate(context.Context, runtime.Object) {}
+
+func (strategy) PrepareForUpdate(context.Context, runtime.Object, runtime.Object) {}
+
+func (s strategy) Validate(_ context.Context, obj runtime.Object) field.ErrorList {
+	return Validate(s.kind, obj)
+}
+
+func (s strategy) ValidateUpdate(_ context.Context, obj, _ runtime.Object) field.ErrorList {
+	return Validate(s.kind, obj)
+}
+
+func (strategy) WarningsOnCreate(context.Context, runtime.Object) []string { return nil }
+
+func (strategy) WarningsOnUpdate(context.Context, runtime.Object, runtime.Object) []string {
+	return nil
+}
+
+func (strategy) Canonicalize(runtime.Object) {}
+
+func (strategy) AllowCreateOnUpdate(context.Context) bool { return false }
+
+func (strategy) AllowUnconditionalUpdate(context.Context) bool { return true }

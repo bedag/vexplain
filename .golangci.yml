@@ -66,6 +66,23 @@ linters:
           deny:
             - pkg: sort
               desc: Should be replaced with slices package
+        # Hub and spoke stay separate: the fleet and cluster packages never import each other, and
+        # the spoke's versioned API is the only contract between them. The hub's and the spoke's
+        # controller packages join these rules when they exist.
+        spoke-imports-no-hub-code:
+          files:
+            - "**/internal/apiserver/cluster/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/apiserver/fleet
+              desc: the spoke never imports the hub's code
+            - pkg: github.com/bedag/vexplain/api/fleet
+              desc: the spoke never imports the hub's API
+        hub-imports-no-spoke-code:
+          files:
+            - "**/internal/apiserver/fleet/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
+              desc: the hub reaches the spoke only through the spoke's versioned API
     revive:
       rules:
         - name: comment-spacings
@@ -97,13 +114,23 @@ linters:
       - linters:
           - kubeapilinter
         text: '"notimestamp": field ReportResult\.Timestamp'
-      # The cluster and fleet groups are served by API servers, not CRDs: their bounds are openapi-gen's
-      # +k8s:validation markers and the servers' strategies, which kube-api-linter does not know, so
-      # it can't see that a required string has a minimum length or that a zero struct is refused.
+      # The cluster and fleet groups are served by API servers, not CRDs. kube-api-linter reads no
+      # openapi-gen markers, so it can't see their bounds; the servers validate every object against
+      # the OpenAPI, and TestEveryStringAndListOfTheGroupsHasABound pins that each string and list
+      # there has a bound.
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
-        text: "(maxlength|requiredfields): "
+        text: "maxlength: "
+      # Nor can it see that the servers refuse the zero value of these required fields: a minimum
+      # length, a pattern or an enum refuses an empty string, and the required list a zero time or
+      # data, which omitzero drops before the servers validate an object.
+      # TestValidateRefusesWhatTheOpenAPIRefuses shows both. A required field joins the list only if
+      # the servers refuse its zero value; every other field stays under requiredfields.
+      - linters:
+          - kubeapilinter
+        path: ^api/(cluster|fleet)/
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time|Data)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)) '
       - linters:
           - lll
         path: api/*

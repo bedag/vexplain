@@ -1,0 +1,77 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package fleet declares the kinds that the hub's API server serves, fleet.vexplain.bedag.ch, and their invariants.
+// It never imports the spoke's code: the spoke's versioned API is the only contract between them.
+package fleet
+
+import (
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
+
+	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
+)
+
+// Kinds returns the kinds of the group, evidences and results, both cluster-scoped.
+func Kinds() []registry.Kind {
+	group := v1alpha1.SchemeGroupVersion.Group
+	return []registry.Kind{{
+		Resource:   schema.GroupResource{Group: group, Resource: "evidences"},
+		Singular:   "evidence",
+		New:        func() runtime.Object { return &v1alpha1.Evidence{} },
+		NewList:    func() runtime.Object { return &v1alpha1.EvidenceList{} },
+		Definition: v1alpha1.Evidence{}.OpenAPIModelName(),
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			// A record holds what one cluster delivered, so each cluster that it names is its own.
+			e := obj.(*v1alpha1.Evidence)
+			var errs field.ErrorList
+			check := func(path *field.Path, cluster *string) {
+				if cluster != nil && *cluster != ptr.Deref(e.Cluster, "") {
+					errs = append(errs, field.Invalid(path, *cluster, "must be the record's cluster"))
+				}
+			}
+			check(field.NewPath("subject", "cluster"), e.Subject.Cluster)
+			for i, r := range e.Resources {
+				check(field.NewPath("resources").Index(i).Child("cluster"), r.Cluster)
+			}
+			return errs
+		},
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "results"},
+		Singular:   "result",
+		New:        func() runtime.Object { return &v1alpha1.Result{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ResultList{} },
+		Definition: v1alpha1.Result{}.OpenAPIModelName(),
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			if obj.(*v1alpha1.Result).Resource.Cluster == nil {
+				return field.ErrorList{field.Required(field.NewPath("resource", "cluster"), "a result reaches a resource in one cluster")}
+			}
+			return nil
+		},
+	}}
+}
+
+// Install adds the group to scheme at v1alpha1 and at the internal version, and prefers v1alpha1.
+func Install(scheme *runtime.Scheme) error {
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	registry.AddInternalKinds(scheme, v1alpha1.SchemeGroupVersion, Kinds())
+	return scheme.SetVersionPriority(v1alpha1.SchemeGroupVersion)
+}
