@@ -20,6 +20,7 @@ limitations under the License.
 package registry
 
 import (
+	"bytes"
 	"context"
 	"sync"
 
@@ -59,6 +60,9 @@ type Kind struct {
 	// Invariants returns what is wrong with an object of the kind that the OpenAPI can't say; nil when there is
 	// nothing to check.
 	Invariants func(obj runtime.Object) field.ErrorList
+	// StandIn returns a copy of an object of the kind for the OpenAPI to validate in its place, and what is wrong with
+	// the object that the copy hides; nil when the OpenAPI validates the object itself. It never changes the object.
+	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -68,14 +72,16 @@ func Validate(k Kind, obj runtime.Object) field.ErrorList {
 	if err != nil {
 		return field.ErrorList{field.InternalError(nil, err)}
 	}
-	// shortcut: the converter parses all of an Evidence's data, about 7 times its size in memory for an SBOM (339 MiB
-	// for 48 MiB), though the schema asks only that it is an object; give the validator a stand-in of data's JSON type
-	// if the live run shows the hub short of memory.
-	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
-	if err != nil {
-		return field.ErrorList{field.InternalError(nil, err)}
+	var errs field.ErrorList
+	schemaObj := obj
+	if k.StandIn != nil {
+		schemaObj, errs = k.StandIn(obj)
 	}
-	errs := validation.ValidateCustomResource(nil, u, v)
+	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(schemaObj)
+	if err != nil {
+		return append(errs, field.InternalError(nil, err))
+	}
+	errs = append(errs, validation.ValidateCustomResource(nil, u, v)...)
 	accessor, err := meta.Accessor(obj)
 	if err != nil {
 		return append(errs, field.InternalError(field.NewPath("metadata"), err))
@@ -91,6 +97,21 @@ func Validate(k Kind, obj runtime.Object) field.ErrorList {
 		errs = append(errs, k.Invariants(obj)...)
 	}
 	return errs
+}
+
+// StandInData returns a stand-in for data, the free-form field of that name, which must be a JSON object, and what is
+// wrong with data. The stand-in is an empty object: the schema places nothing inside data, and the OpenAPI validation
+// would otherwise parse all of it, many times its size in memory for an SBOM of tens of MiB. Absent data stays
+// absent, for the OpenAPI to require.
+func StandInData(data runtime.RawExtension) (runtime.RawExtension, field.ErrorList) {
+	if len(data.Raw) == 0 {
+		return data, nil
+	}
+	var errs field.ErrorList
+	if value := bytes.TrimLeft(data.Raw, " \t\r\n"); len(value) == 0 || value[0] != '{' {
+		errs = field.ErrorList{field.TypeInvalid(field.NewPath("data"), field.OmitValueType{}, "must be of type object")}
+	}
+	return runtime.RawExtension{Raw: []byte("{}")}, errs
 }
 
 // validators holds the schema validator of each definition that Validate has met, by its name, so that each

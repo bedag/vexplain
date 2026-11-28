@@ -41,6 +41,12 @@ func Kinds() []registry.Kind {
 		New:        func() runtime.Object { return &v1alpha1.Evidence{} },
 		NewList:    func() runtime.Object { return &v1alpha1.EvidenceList{} },
 		Definition: v1alpha1.Evidence{}.OpenAPIModelName(),
+		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
+			e := *obj.(*v1alpha1.Evidence)
+			var errs field.ErrorList
+			e.Data, errs = registry.StandInData(e.Data)
+			return &e, errs
+		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "resourcereports"},
 		Singular:   "resourcereport",

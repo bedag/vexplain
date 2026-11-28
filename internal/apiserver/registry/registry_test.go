@@ -17,7 +17,9 @@ limitations under the License.
 package registry_test
 
 import (
+	"bytes"
 	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -59,15 +61,17 @@ var groups = []struct {
 	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(), map[string]bool{"evidences": false, "results": false}},
 }
 
-// kindOf returns the kind of the cluster group that obj is.
+// kindOf returns the kind, of either group, that obj is.
 func kindOf(t *testing.T, obj runtime.Object) registry.Kind {
 	t.Helper()
-	for _, k := range cluster.Kinds() {
-		if reflect.TypeOf(k.New()) == reflect.TypeOf(obj) {
-			return k
+	for _, g := range groups {
+		for _, k := range g.kinds {
+			if reflect.TypeOf(k.New()) == reflect.TypeOf(obj) {
+				return k
+			}
 		}
 	}
-	t.Fatalf("the cluster group has no kind %T", obj)
+	t.Fatalf("no group has a kind %T", obj)
 	return registry.Kind{}
 }
 
@@ -84,6 +88,29 @@ func evidence() *clusterv1alpha1.Evidence {
 		Resources:       []clusterv1alpha1.ObjectRef{deployment},
 		Data:            runtime.RawExtension{Raw: []byte(`{"packages":[]}`)},
 	}
+}
+
+// record is an Evidence of either group, beside a pointer to its data.
+type record struct {
+	obj  runtime.Object
+	data *runtime.RawExtension
+}
+
+// evidenceOfEachGroup returns a valid Evidence of each group, whose data is raw.
+func evidenceOfEachGroup(raw []byte) []record {
+	c := evidence()
+	f := &fleetv1alpha1.Evidence{
+		ObjectMeta: c.ObjectMeta,
+		Cluster:    ptr.To("cluster-a"),
+		Type:       c.Type,
+		Source:     c.Source,
+		Time:       c.Time,
+		Subject: fleetv1alpha1.ObjectRef{
+			Cluster: ptr.To("cluster-a"), Group: c.Subject.Group, Kind: c.Subject.Kind, Namespace: c.Subject.Namespace, Name: c.Subject.Name,
+		},
+	}
+	c.Data.Raw, f.Data.Raw = raw, raw
+	return []record{{c, &c.Data}, {f, &f.Data}}
 }
 
 // report returns a valid report in team-a about the Deployment shop there.
@@ -144,6 +171,56 @@ func TestAReportResultSpeaksOpenReportsResults(t *testing.T) {
 	require.Equal(t, field.ErrorTypeNotSupported, errs[0].Type, errs[0].Error())
 	require.True(t, strings.HasPrefix(errs[0].Field, "results"), errs[0].Field)
 	require.True(t, strings.HasSuffix(errs[0].Field, "result"), errs[0].Field)
+}
+
+// An Evidence's own check refuses data that isn't a JSON object, in place of the OpenAPI, which sees a stand-in.
+func TestEvidenceDataMustBeAJSONObject(t *testing.T) {
+	const notAnObject = "must be of type object"
+	for _, tc := range []struct {
+		data    []byte
+		errType field.ErrorType // empty when the data passes
+		detail  string
+	}{
+		{[]byte(`{"packages":[]}`), "", ""},
+		{[]byte(" \n{}"), "", ""},
+		{nil, field.ErrorTypeRequired, ""},
+		{[]byte(`"text"`), field.ErrorTypeTypeInvalid, notAnObject},
+		{[]byte(`[{}]`), field.ErrorTypeTypeInvalid, notAnObject},
+		{[]byte(`1`), field.ErrorTypeTypeInvalid, notAnObject},
+		{[]byte(`null`), field.ErrorTypeTypeInvalid, notAnObject},
+	} {
+		for _, e := range evidenceOfEachGroup(tc.data) {
+			errs := registry.Validate(kindOf(t, e.obj), e.obj)
+			if tc.errType == "" {
+				require.Empty(t, errs, "%T %q", e.obj, tc.data)
+				continue
+			}
+			require.Len(t, errs, 1, "%T %q: %v", e.obj, tc.data, errs)
+			require.Equal(t, tc.errType, errs[0].Type, errs[0].Error())
+			require.Equal(t, "data", errs[0].Field, errs[0].Error())
+			require.Equal(t, tc.detail, errs[0].Detail, errs[0].Error())
+		}
+	}
+}
+
+// The OpenAPI sees a stand-in for an Evidence's data, so validating a large one parses none of it, and leaves it as
+// it was.
+func TestValidatingALargeEvidenceAllocatesFarLessThanItsSize(t *testing.T) {
+	entry := []byte(`{"name":"pkg","version":"1.2.3"},`)
+	data := slices.Concat([]byte(`{"packages":[`), bytes.Repeat(entry, (8<<20)/len(entry)), []byte(`{}]}`))
+	want := bytes.Clone(data)
+	small := evidenceOfEachGroup([]byte(`{}`))
+	for i, e := range evidenceOfEachGroup(data) {
+		k := kindOf(t, e.obj)
+		require.Empty(t, registry.Validate(k, small[i].obj), "a small one first, which expands the schema")
+		var before, after goruntime.MemStats
+		goruntime.ReadMemStats(&before)
+		errs := registry.Validate(k, e.obj)
+		goruntime.ReadMemStats(&after)
+		require.Empty(t, errs, "%T", e.obj)
+		require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(len(data)/8), "%T allocated", e.obj)
+		require.True(t, bytes.Equal(want, e.data.Raw), "%T: Validate changed the object's data", e.obj)
+	}
 }
 
 func TestInstallRegistersTheExternalAndTheInternalKinds(t *testing.T) {
