@@ -97,6 +97,7 @@ type Readiness struct {
 // Record is one evidence record, as the judgement reads it.
 type Record struct {
 	Name, Source, ResourceVersion string
+	Type                          string // the evidence type, by which the engine indexes the record
 	Cluster                       string // the cluster that the record came from; "" for what the hub produces
 	Time                          time.Time
 	CoveragePercent               *int32
