@@ -304,6 +304,9 @@ func winner(t *testing.T, errs []error) int {
 	return won[0]
 }
 
+// copies checks that what a store takes and returns is the caller's: what a write took, and what a write, Get and List
+// returned, is shared neither with the objects that the store holds nor with the events of its watches. The events'
+// objects themselves are shared between the watches, and nobody changes them.
 func copies(t *testing.T, s store.Store) {
 	// stored returns, built anew, what the store must hold after a write of app, at version.
 	stored := func(app string, version uint64) store.Object {
@@ -316,6 +319,8 @@ func copies(t *testing.T, s store.Store) {
 		require.Equal(t, want, get(t, s, want.Key))
 	}
 
+	start := current(t, s)
+	live := watchOf(t, s, reports, store.WatchOptions{})
 	in := report(teamA, shop, shop)
 	created := create(t, s, in)
 	scribble(in)
@@ -332,25 +337,16 @@ func copies(t *testing.T, s store.Store) {
 	scribble(list(t, s, reports, store.ListOptions{}).Objects[0])
 	unchanged(stored(cart, updated.ResourceVersion))
 
-	// The watch replays the update, and then sends the next one as it happens. Scribbling an event, its previous state
-	// included, changes neither what Get returns nor what a later watch replays.
-	first := modified(stored(shop, created.ResourceVersion), stored(cart, updated.ResourceVersion))
-	w := watchOf(t, s, reports, store.WatchOptions{ResourceVersion: created.ResourceVersion})
-	e := next(t, w)
-	require.Equal(t, first, e)
-	scribble(e.Object)
-	scribble(*e.Previous)
-	unchanged(stored(cart, updated.ResourceVersion))
-	last := update(t, s, stored(shop, updated.ResourceVersion))
-	second := modified(stored(cart, updated.ResourceVersion), stored(shop, last.ResourceVersion))
-	e = next(t, w)
-	require.Equal(t, second, e)
-	scribble(e.Object)
-	scribble(*e.Previous)
-	unchanged(stored(shop, last.ResourceVersion))
-	w = watchOf(t, s, reports, store.WatchOptions{ResourceVersion: created.ResourceVersion})
-	require.Equal(t, first, next(t, w))
-	require.Equal(t, second, next(t, w))
+	// The scribbles changed neither the events that a watch holds already nor those that a later watch replays.
+	want := []store.Event{
+		added(stored(shop, created.ResourceVersion)),
+		modified(stored(shop, created.ResourceVersion), stored(cart, updated.ResourceVersion)),
+	}
+	for _, w := range []<-chan store.Event{live, watchOf(t, s, reports, store.WatchOptions{ResourceVersion: start})} {
+		for _, e := range want {
+			require.Equal(t, e, next(t, w))
+		}
+	}
 }
 
 func listFiltersAndOrders(t *testing.T, s store.Store) {

@@ -57,7 +57,8 @@ type Key struct {
 }
 
 // Object is what a store holds of one object: Data is its encoded form, which a store never reads, and Labels its
-// labels, which a selector reads. A store keeps copies, and what it returns is the caller's.
+// labels, which a selector reads. A store keeps copies, and what Get, List and the writes return is the caller's; the
+// objects of a watch's events are shared, and nobody changes them.
 type Object struct {
 	Key
 	Labels          map[string]string
@@ -106,7 +107,7 @@ type Options struct {
 	History      int   // how many of the last changes a watch can start from; at least 1
 	HistoryBytes int64 // the most bytes of Data that those changes hold, before and after each; 0: no bound. The newest change always stays
 	Buffer       int   // how many events a watch holds beyond those it replays at its start; at least 1
-	BufferBytes  int64 // the most bytes of Data, of Object and Previous, that those events hold; 0: no bound. A watch that holds none takes one of any size
+	BufferBytes  int64 // the most bytes of Data, of Object and Previous, that those events hold, a deletion's object once; 0: no bound. A watch that holds none takes one of any size
 }
 
 // Event is a change that a watch sends.
@@ -150,7 +151,8 @@ type Event struct {
 // A watch from a version older than the history is ErrExpired, and so is one from a version that the store hasn't
 // reached. Writes never wait for a watcher: beyond what it replays, a watch's channel holds Buffer events, and as many
 // bytes of their Data as BufferBytes allows, or one event of any size; a watch that falls further behind is closed, so
-// that its caller watches again.
+// that its caller watches again. The objects of an event are shared with the store's history and its other watches, so
+// that a write costs one copy of its data however many watch it: the caller reads them and never changes them.
 type Store interface {
 	Get(ctx context.Context, key Key) (Object, error)
 	List(ctx context.Context, resource schema.GroupResource, opts ListOptions) (ListResult, error)

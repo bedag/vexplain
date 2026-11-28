@@ -31,9 +31,10 @@ import (
 // of the watches between a commit and its publish. One mutex guards the feed, so that a watch joins the live changes
 // where its replay ends, and no change falls between them.
 //
-// shortcut: each watch holds its own copies of whole objects, at worst a replay of the history, about HistoryBytes,
-// and live events up to BufferBytes, or one that alone is larger, so a server's memory grows with its watches; share
-// one copy of each event between the watches when a live run shows it.
+// The history and every watch share the objects of each change, as kube-apiserver's watch cache shares its events, so
+// a write costs one copy of its data however many watch it. A watch keeps the objects of the events in its channel
+// after the history lets go of them: at worst a replay of the history, about HistoryBytes, and live events up to
+// BufferBytes, or one that alone is larger.
 type Feed struct {
 	opts     Options
 	mu       sync.Mutex
@@ -81,7 +82,7 @@ func (f *Feed) Version() uint64 {
 }
 
 // Publish keeps the change at version from before to after, nil where there is none, and sends it to the watches. The
-// feed keeps before and after as they are, so the store never changes them afterwards, and it sends copies.
+// feed keeps before and after as they are, and its watches share them, so the store never changes them afterwards.
 func (f *Feed) Publish(version uint64, before, after *Object) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -142,13 +143,13 @@ func (f *Feed) Watch(ctx context.Context, resource schema.GroupResource, opts Wa
 func (w *watcher) see(c change) (Event, bool) {
 	switch was, is := w.has(c.before), w.has(c.after); {
 	case was && is:
-		before := c.before.clone()
-		return Event{Type: watch.Modified, Object: c.after.clone(), Previous: &before}, true
+		before := *c.before
+		return Event{Type: watch.Modified, Object: *c.after, Previous: &before}, true
 	case is:
-		return Event{Type: watch.Added, Object: c.after.clone()}, true
+		return Event{Type: watch.Added, Object: *c.after}, true
 	case was:
-		before := c.before.clone()
-		e := Event{Type: watch.Deleted, Object: c.before.clone(), Previous: &before}
+		before := *c.before
+		e := Event{Type: watch.Deleted, Object: before, Previous: &before}
 		e.Object.ResourceVersion = c.version
 		return e, true
 	default:
@@ -166,7 +167,10 @@ func (f *Feed) send(w *watcher, e Event) {
 		w.bytes -= n
 	}
 	w.sizes = w.sizes[received:]
-	size := dataSize(&e.Object) + dataSize(e.Previous)
+	size := dataSize(&e.Object)
+	if e.Type != watch.Deleted { // a deletion's object is the one before it
+		size += dataSize(e.Previous)
+	}
 	if f.opts.BufferBytes > 0 && w.bytes > 0 && w.bytes+size > f.opts.BufferBytes {
 		f.closeWatch(w)
 		return

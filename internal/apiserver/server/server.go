@@ -68,8 +68,8 @@ const (
 
 // StoreOptions size what a server keeps for its watches. A thousand changes, of at most 64 MiB, cover a watch that
 // bookmarks keep current and that reconnects. Sixteen events, within 64 MiB unless one alone is larger, bound what a
-// client that falls behind holds before its watch is closed and it watches again: sixteen updates of a 48 MiB record,
-// each with the record before it, would otherwise hold about 1.5 GiB.
+// client that falls behind holds before its watch is closed and it watches again: sixteen updates of a 48 MiB record
+// would otherwise keep seventeen of its versions alive, about 800 MiB.
 var StoreOptions = store.Options{History: 1000, HistoryBytes: 64 << 20, Buffer: 16, BufferBytes: 64 << 20}
 
 var (

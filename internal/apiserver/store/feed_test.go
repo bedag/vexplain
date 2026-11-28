@@ -103,6 +103,34 @@ func TestAnOversizedEventIntoAnEmptyBufferIsDelivered(t *testing.T) {
 	require.False(t, open)
 }
 
+// Every watch, and every replay, sends the objects that the history holds, not copies of them: a large write costs one
+// copy of its data whatever the number of watches.
+func TestTheWatchesShareTheHistorysObjects(t *testing.T) {
+	f := store.NewFeed(store.Options{History: 100, Buffer: 100}, s)
+	live := []<-chan store.Event{watchOf(t, f, 0), watchOf(t, f, 0)}
+	created := publish(f, s+1, nil, "large", 1<<20)
+	updated := publish(f, s+2, created, "large", 1<<20)
+	replays := []<-chan store.Event{watchOf(t, f, s), watchOf(t, f, s)}
+	for _, w := range append(live, replays...) {
+		e := <-w
+		require.Same(t, &created.Data[0], &e.Object.Data[0], "the create's object")
+		e = <-w
+		require.Same(t, &updated.Data[0], &e.Object.Data[0], "the update's object")
+		require.Same(t, &created.Data[0], &e.Previous.Data[0], "the object before the update")
+	}
+}
+
+// A deletion's event holds the deleted object once, as its object and as the one before it.
+func TestADeletionCountsItsObjectOnce(t *testing.T) {
+	f := store.NewFeed(store.Options{History: 100, Buffer: 100, BufferBytes: 250}, s)
+	w := watchOf(t, f, 0)
+	created := publish(f, s+1, nil, "evidence", 100)
+	f.Publish(s+2, created, nil) // 100 bytes more: 200 in all
+	got, open := drain(w)
+	require.Equal(t, []uint64{s + 1, s + 2}, got)
+	require.True(t, open, "a watch that holds 200 bytes, with a bound of 250")
+}
+
 func TestAReplayLargerThanTheBoundKeepsTheWatchOpen(t *testing.T) {
 	f := store.NewFeed(store.Options{History: 100, Buffer: 100, BufferBytes: 250}, s)
 	for v := uint64(s + 1); v <= s+3; v++ {
