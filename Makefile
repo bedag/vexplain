@@ -136,9 +136,9 @@ test-postgres: ## Run the SQL store's suite and the API server's tests against a
 		go test -race -count=3 -run '$(POSTGRES_TESTS)' ./internal/apiserver/sqlstore/ ./internal/apiserver/server/
 
 # The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
-# with its kubeconfig. It builds and loads the manager's image, installs the CRDs, the RBAC and the manager from
-# test/e2e/config, without the built-in collectors, and its own aggregated API server from test/aggregation, and runs
-# the scenarios of the current phase.
+# with its kubeconfig. It builds and loads the images of the manager and the API servers, installs the CRDs, the RBAC,
+# the manager and both API servers from test/e2e/config, without the built-in collectors, and its own aggregated API
+# server from test/aggregation, and runs the scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e

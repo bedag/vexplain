@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os/exec"
 	"reflect"
 
@@ -46,17 +47,19 @@ const (
 	aggregationNamespace    = "vexplain-aggregation-test"
 	aggregationGroupVersion = "aggregation.vexplain.bedag.ch/v1alpha1"
 	aggregationAPIService   = "apiservice/v1alpha1.aggregation.vexplain.bedag.ch"
+	aggregationEvidences    = "evidences.aggregation.vexplain.bedag.ch"
 	aggregationDeployment   = "deployment/aggregation-apiserver"
 	aggregationInstall      = "test/aggregation/install.yaml"
-	// maxRequestBytes is the request limit of vexplain's API servers: the evidence of a large image's SBOM can pass
-	// 12 MiB as JSON.
+	// maxRequestBytes is the request limit of vexplain's API servers: the SBOM of a large image passes tens of MiB as
+	// JSON.
 	maxRequestBytes = 64 << 20
 )
 
 // The aggregation layer proves, with a server of the suite's own, that kube-apiserver proxies objects far larger than
 // etcd allows to a server on k8s.io/apiserver: that server's request limit is the only one. It also pins what
 // client-go can't do with them: decode a watch event above 16 MiB. So a client of bulky evidence watches metadata
-// only, and reads a body with a get.
+// only, and reads a body with a get. Its specs run in the order written: the second raises the server's limit to
+// 64 MiB, which the two after it need.
 var _ = Describe("The aggregation layer", Ordered, func() {
 	BeforeAll(func() {
 		By("building and loading the image of the suite's aggregated API server")
@@ -67,8 +70,9 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 
 		By("installing it, with a serving certificate that its APIService trusts")
 		// Cleanups run last in, first out: the APIService goes first, so that discovery never names a server that is
-		// gone.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", aggregationInstall)
+		// gone. The cleanup doesn't wait for the namespace to go: that hangs while any API server fails to delete what a
+		// namespace holds, which the API servers' spec of a namespace's deletion pins within a bound.
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "--wait=false", "-f", aggregationInstall)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", aggregationAPIService)
 		out, err := kubectl("", "apply", "-f", aggregationInstall)
 		Expect(err).NotTo(HaveOccurred(), out)
@@ -85,7 +89,7 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		out, err = kubectl("", "patch", aggregationAPIService, "--type=merge", "-p", string(bundle))
 		Expect(err).NotTo(HaveOccurred(), out)
-		waitForTheAPIService()
+		waitForTheAPIService(aggregationAPIService, aggregationEvidences)
 	})
 
 	AfterEach(func() {
@@ -96,7 +100,7 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 	})
 
 	It("refuses a 5 MiB object at the API server's default request limit of 3 MiB", func() {
-		manifest, _ := bigEvidence("big-5mib", 5<<20)
+		manifest, _ := bigEvidence(aggregationGroupVersion, "big-5mib", 5<<20, nil)
 		out, err := kubectl(manifest, "create", "-f", "-")
 		Expect(err).To(HaveOccurred())
 		Expect(out).To(ContainSubstring("Request entity too large: limit is 3145728"))
@@ -111,12 +115,12 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 		out, err = kubectl("", "rollout", "status", aggregationDeployment, "-n", aggregationNamespace,
 			"--timeout=180s")
 		Expect(err).NotTo(HaveOccurred(), out)
-		waitForTheAPIService()
+		waitForTheAPIService(aggregationAPIService, aggregationEvidences)
 
-		events := watchEvidence("big-5mib", &unstructured.UnstructuredList{})
-		manifest, data := bigEvidence("big-5mib", 5<<20)
+		events := watchEvidence(aggregationGroupVersion, "big-5mib", &unstructured.UnstructuredList{})
+		manifest, data := bigEvidence(aggregationGroupVersion, "big-5mib", 5<<20, nil)
 		createEvidence(manifest)
-		Expect(reflect.DeepEqual(getData("big-5mib"), data)).To(BeTrue(),
+		Expect(reflect.DeepEqual(getData(aggregationEvidences, "big-5mib"), data)).To(BeTrue(),
 			"kubectl get gives other data than the %d bytes of JSON that were sent", len(manifest))
 
 		var event watch.Event
@@ -132,10 +136,10 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 	It("passes a 48 MiB object, which kubectl creates and gets, and which a metadata-only watch reports", func() {
 		// The request that client-go's metadata informer makes: it asks for PartialObjectMetadata, which the server
 		// gives by content negotiation, so each event carries the object's metadata alone.
-		events := watchEvidence("big-48mib", &metav1.PartialObjectMetadataList{})
-		manifest, data := bigEvidence("big-48mib", 48<<20)
+		events := watchEvidence(aggregationGroupVersion, "big-48mib", &metav1.PartialObjectMetadataList{})
+		manifest, data := bigEvidence(aggregationGroupVersion, "big-48mib", 48<<20, nil)
 		createEvidence(manifest)
-		Expect(reflect.DeepEqual(getData("big-48mib"), data)).To(BeTrue(),
+		Expect(reflect.DeepEqual(getData(aggregationEvidences, "big-48mib"), data)).To(BeTrue(),
 			"kubectl get gives other data than the %d bytes of JSON that were sent", len(manifest))
 
 		var event watch.Event
@@ -147,8 +151,8 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 	})
 
 	It("passes a 20 MiB object that a full-object watch can't decode in client-go", func() {
-		events := watchEvidence("big-20mib", &unstructured.UnstructuredList{})
-		manifest, _ := bigEvidence("big-20mib", 20<<20)
+		events := watchEvidence(aggregationGroupVersion, "big-20mib", &unstructured.UnstructuredList{})
+		manifest, _ := bigEvidence(aggregationGroupVersion, "big-20mib", 20<<20, nil)
 		createEvidence(manifest)
 
 		var event watch.Event
@@ -159,20 +163,21 @@ var _ = Describe("The aggregation layer", Ordered, func() {
 	})
 })
 
-// waitForTheAPIService waits until kube-apiserver finds the suite's aggregated API server available, and then until
-// its discovery names the server's resources, which it learns a moment later, and the server answers.
-func waitForTheAPIService() {
-	out, err := kubectl("", "wait", "--for=condition=Available", aggregationAPIService, "--timeout=180s")
+// waitForTheAPIService waits until kube-apiserver finds the aggregated API server of apiService available, and then
+// until its discovery names resource, which it learns a moment later, and the server answers.
+func waitForTheAPIService(apiService, resource string) {
+	out, err := kubectl("", "wait", "--for=condition=Available", apiService, "--timeout=180s")
 	Expect(err).NotTo(HaveOccurred(), out)
 	Eventually(func() error {
-		_, err := kubectl("", "get", "evidences.aggregation.vexplain.bedag.ch")
+		_, err := kubectl("", "get", resource)
 		return err
 	}).Should(Succeed())
 }
 
-// bigEvidence returns an Evidence named name of the suite's aggregated group, as JSON, whose data passes size bytes as
-// JSON, and that data as a JSON decoder gives it. The data has the shape of an SBOM: a list of packages.
-func bigEvidence(name string, size int) (string, any) {
+// bigEvidence returns an Evidence of groupVersion named name, with fields besides those of every group's Evidence, as
+// JSON, whose data passes size bytes as JSON, and that data as a JSON decoder gives it. The data has the shape of an
+// SBOM: a list of packages.
+func bigEvidence(groupVersion, name string, size int, fields map[string]any) (string, any) {
 	var data bytes.Buffer
 	data.WriteString(`{"packages":[`)
 	for i := 0; data.Len() <= size; i++ {
@@ -184,8 +189,8 @@ func bigEvidence(name string, size int) (string, any) {
 	data.WriteString(`]}`)
 	var decoded any
 	Expect(json.Unmarshal(data.Bytes(), &decoded)).To(Succeed())
-	manifest, err := json.Marshal(map[string]any{
-		"apiVersion": aggregationGroupVersion,
+	evidence := map[string]any{
+		"apiVersion": groupVersion,
 		"kind":       "Evidence",
 		"metadata":   map[string]any{"name": name},
 		"type":       "example.sbom.v1alpha1",
@@ -193,15 +198,17 @@ func bigEvidence(name string, size int) (string, any) {
 		"time":       "2026-11-28T00:00:00Z",
 		"subject":    map[string]any{"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:aa11"},
 		"data":       json.RawMessage(data.Bytes()),
-	})
+	}
+	maps.Copy(evidence, fields)
+	manifest, err := json.Marshal(evidence)
 	Expect(err).NotTo(HaveOccurred())
 	return string(manifest), decoded
 }
 
-// watchEvidence starts a watch of the Evidence named name through k8s, in the form of list, and stops it after the
-// spec. Started before the create, it gives the create's event first.
-func watchEvidence(name string, list client.ObjectList) <-chan watch.Event {
-	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(aggregationGroupVersion, "EvidenceList"))
+// watchEvidence starts a watch of the Evidence of groupVersion named name through k8s, in the form of list, and stops
+// it after the spec. Started before the create, it gives the create's event first.
+func watchEvidence(groupVersion, name string, list client.ObjectList) <-chan watch.Event {
+	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(groupVersion, "EvidenceList"))
 	w, err := k8s.Watch(context.Background(), list, client.MatchingFields{"metadata.name": name})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(w.Stop)
@@ -215,10 +222,9 @@ func createEvidence(manifest string) {
 	Expect(err).NotTo(HaveOccurred(), out)
 }
 
-// getData gets the Evidence named name with kubectl, through the aggregation layer, and returns its data.
-func getData(name string) any {
-	out, err := utils.RunStdout(exec.Command("kubectl", "get", "evidences.aggregation.vexplain.bedag.ch", name,
-		"-o", "json"))
+// getData gets the Evidence named name, of resource, with kubectl, through the aggregation layer, and returns its data.
+func getData(resource, name string) any {
+	out, err := utils.RunStdout(exec.Command("kubectl", "get", resource, name, "-o", "json"))
 	Expect(err).NotTo(HaveOccurred())
 	var evidence struct {
 		Data any `json:"data"`

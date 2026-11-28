@@ -25,13 +25,13 @@ import (
 )
 
 // The scenarios of section 9 of docs/design/data-plane.md, worded as there. Each is skipped until the phase that
-// it names writes its spec and removes it from this list: phase 2 stores the SBOM, phase 4 brings the rules'
-// scenarios and phase 5 the reports'.
+// it names writes its spec and removes it from this list: phase 4 brings the rules' scenarios and phase 5 the reports'.
+// Phase 5 runs "a namespace's users read only their own namespace's reports" on the reports that the hub writes, where
+// phase 2's spec of the API servers reads hand-written ones.
 var scenarios = []struct {
 	phase int
 	name  string
 }{
-	{2, "an SBOM larger than etcd allows is stored and served"},
 	{4, "a rule that fails while it runs shows error, and no later rule settles the finding"},
 	{4, "a mitigation in one workload passes there and fails in the other workload of the same image"},
 	{4, "in the role review, a read-only role passes, a platform default is skipped and a broad role stays open"},

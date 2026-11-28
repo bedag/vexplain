@@ -32,14 +32,17 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/test/internal/localcluster"
 	"github.com/bedag/vexplain/test/utils"
 )
 
 const (
-	managerImage = "example.com/vexplain-manager:e2e"
-	namespace    = "vexplain-system"
+	managerImage   = "example.com/vexplain-manager:e2e"
+	apiServerImage = "example.com/vexplain-apiserver:e2e"
+	namespace      = "vexplain-system"
 )
 
 // k8s talks to the kind cluster of the suite, which localcluster.Connect has checked.
@@ -58,6 +61,8 @@ var _ = BeforeSuite(func() {
 	scheme := runtime.NewScheme()
 	Expect(clientgoscheme.AddToScheme(scheme)).To(Succeed())
 	Expect(configv1alpha1.AddToScheme(scheme)).To(Succeed())
+	Expect(clusterv1alpha1.AddToScheme(scheme)).To(Succeed())
+	Expect(fleetv1alpha1.AddToScheme(scheme)).To(Succeed())
 	var err error
 	k8s, err = localcluster.Connect(scheme)
 	Expect(err).NotTo(HaveOccurred(), "the suite runs only on a local kind cluster with its own kubeconfig")
@@ -67,7 +72,12 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(utils.LoadImageToKindClusterWithName(managerImage)).To(Succeed())
 
-	By("installing the CRDs and the manager")
+	By("building and loading the API servers' image")
+	_, err = utils.Run(exec.Command("docker", "build", "--target", "apiserver", "-t", apiServerImage, "."))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(utils.LoadImageToKindClusterWithName(apiServerImage)).To(Succeed())
+
+	By("installing the CRDs, the manager and the API servers")
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
 		kustomize = "bin/kustomize"
@@ -80,4 +90,9 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	_, err = utils.Run(exec.Command("kubectl", "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s"))
 	Expect(err).NotTo(HaveOccurred())
+
+	By("waiting until the aggregator finds both API servers available")
+	for _, s := range apiServers {
+		waitForTheAPIService(s.apiService, s.evidences)
+	}
 })

@@ -1,14 +1,20 @@
-# The install of the end-to-end suite: the CRDs, the RBAC and the manager, in the namespace of the default install.
-# The built-in collectors are left out, as the suite builds only the manager's image. Their images, and the
-# collectors, join the harness with phase 3.
+# The install of the end-to-end suite, in the namespace of the default install: the CRDs, the RBAC, the manager, and
+# both API servers, the spoke's and the hub's, as the default install runs them. The built-in collectors are left out,
+# as the suite builds only the images of the manager and the API servers. Their images, and the collectors, join the
+# harness with phase 3.
 namespace: vexplain-system
 resources:
 - ../../../config/crd
 - ../../../config/rbac
 - ../../../config/manager
+- ../../../config/apiserver/spoke
+- ../../../config/apiserver/hub
 components:
 - ../../../config/default/name-prefix
 images:
 - name: controller
   newName: example.com/vexplain-manager
+  newTag: e2e
+- name: apiserver
+  newName: example.com/vexplain-apiserver
   newTag: e2e

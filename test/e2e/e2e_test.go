@@ -111,13 +111,19 @@ var _ = Describe("Phase 1", Ordered, func() {
 	})
 
 	It("has not restarted the manager", func() {
-		var pods corev1.PodList
-		Expect(k8s.List(context.Background(), &pods, client.InNamespace(namespace),
-			client.MatchingLabels{"control-plane": "controller-manager"})).To(Succeed())
-		Expect(pods.Items).NotTo(BeEmpty())
-		for _, p := range pods.Items {
-			for _, c := range p.Status.ContainerStatuses {
-				Expect(c.RestartCount).To(BeZero(), "container %s of pod %s", c.Name, p.Name)
+		// Nor the API servers: a spec misses a crash that a restart recovered from, such as one out of memory.
+		for _, labels := range []client.MatchingLabels{
+			{"control-plane": "controller-manager"},
+			{"app.kubernetes.io/component": "spoke-apiserver"},
+			{"app.kubernetes.io/component": "hub-apiserver"},
+		} {
+			var pods corev1.PodList
+			Expect(k8s.List(context.Background(), &pods, client.InNamespace(namespace), labels)).To(Succeed())
+			Expect(pods.Items).NotTo(BeEmpty(), "no pod has the labels %v", labels)
+			for _, p := range pods.Items {
+				for _, c := range p.Status.ContainerStatuses {
+					Expect(c.RestartCount).To(BeZero(), "container %s of pod %s", c.Name, p.Name)
+				}
 			}
 		}
 	})
