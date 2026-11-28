@@ -17,6 +17,7 @@ limitations under the License.
 package rules_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -37,6 +38,7 @@ var (
 	role     = configv1alpha1.RuleInput{Name: "role", Type: "example.grants.v1alpha1"}
 	exposure = configv1alpha1.RuleInput{Name: "exposure", Type: "example.exposure.v1alpha1"}
 	contents = configv1alpha1.RuleInput{Name: "contents", Type: "example.image-contents.v1alpha1"}
+	hosts    = configv1alpha1.RuleInput{Name: "hosts", Type: "example.hosts.v1alpha1"}
 )
 
 // answers is an input about host names, which takes key or keys.
@@ -94,6 +96,11 @@ func decoded(t *testing.T, s string) any {
 	return v
 }
 
+// sourced is the meta of a record that source delivered.
+func sourced(source string) map[string]any {
+	return map[string]any{"source": source}
+}
+
 func mustCompile(t *testing.T, rule configv1alpha1.RuleSpec, decls rules.Declarations) *rules.Rule {
 	t.Helper()
 	r, err := rules.Compile(rule, decls)
@@ -143,8 +150,7 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 			"spec.variables[a].expression", []string{"undefined field 'b'"}},
 		{"keys that read an input listed after their own",
 			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
-				r.Inputs = append(r.Inputs, answers(nil, ptr.To("hosts.items")),
-					configv1alpha1.RuleInput{Name: "hosts", Type: "example.hosts.v1alpha1"})
+				r.Inputs = append(r.Inputs, answers(nil, ptr.To("hosts.items")), hosts)
 			},
 			"spec.inputs[answers].keys", []string{"undeclared reference to 'hosts'"}},
 		{"a key that reads the finding without one",
@@ -256,18 +262,82 @@ func TestVariablesAreEvaluatedOnlyWhenRead(t *testing.T) {
 	require.ErrorContains(t, err, "spec.variables[broken].expression: no such key: noSuchField")
 }
 
-func TestTheCostLimitStopsAnExpression(t *testing.T) {
+// dyn passes the check, so only the evaluation keeps a variable to those before it. One that read itself would recurse
+// without end.
+func TestAVariableReadsOnlyTheVariablesBeforeIt(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		variables []configv1alpha1.RuleVariable
+		condition string
+		want      string
+	}{
+		{"one listed after it",
+			[]configv1alpha1.RuleVariable{{Name: "a", Expression: "dyn(variables).b"}, {Name: "b", Expression: "'later'"}},
+			"variables.a == 'later'", "spec.variables[a].expression: no such key: b"},
+		{"itself",
+			[]configv1alpha1.RuleVariable{{Name: "a", Expression: "dyn(variables).a"}},
+			"variables.a == 1", "spec.variables[a].expression: no such key: a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := configv1alpha1.RuleSpec{Variables: tc.variables, Condition: tc.condition}
+			_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, nil)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// costly costs more than the cost limit over the items of bigRole.
+const costly = "role.items.all(a, role.items.all(b, role.items.all(c, a + b + c >= 0)))"
+
+// bigRole binds role to a thousand items, and to yes and no, which let || and && decide without the items.
+func bigRole() map[string]rules.Value {
 	items := make([]any, 1000)
 	for i := range items {
 		items[i] = float64(i) // as JSON decodes a number
 	}
-	rule := configv1alpha1.RuleSpec{
-		Inputs:    []configv1alpha1.RuleInput{role},
-		Condition: "role.items.all(a, role.items.all(b, role.items.all(c, a + b + c >= 0)))",
-	}
-	_, err := mustCompile(t, rule, rules.Declarations{}).
-		Evaluate(t.Context(), nil, map[string]rules.Value{role.Name: {Data: map[string]any{"items": items}}})
+	return map[string]rules.Value{role.Name: {Data: map[string]any{"items": items, "yes": true, "no": false}}}
+}
+
+func TestTheCostLimitStopsAnExpression(t *testing.T) {
+	rule := configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{role}, Condition: costly}
+	_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bigRole())
 	require.ErrorIs(t, err, rules.ErrCostLimit)
+}
+
+// Inline, the cost limit stops the whole expression. A variable that it stopped stops the rule too, rather than being
+// an error that || and && could decide without.
+func TestTheCostLimitStopsTheRuleInAVariable(t *testing.T) {
+	for _, condition := range []string{"variables.big || role.yes", "variables.big && role.no"} {
+		t.Run(condition, func(t *testing.T) {
+			rule := configv1alpha1.RuleSpec{
+				Inputs:    []configv1alpha1.RuleInput{role},
+				Variables: []configv1alpha1.RuleVariable{{Name: "big", Expression: costly}},
+				Condition: condition,
+			}
+			_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bigRole())
+			require.ErrorIs(t, err, rules.ErrCostLimit)
+			require.ErrorContains(t, err, "spec.condition: spec.variables[big].expression: ")
+		})
+	}
+}
+
+// A cancelled context interrupts a comprehension with an error, which || could decide without.
+func TestACancelledContextStopsTheRule(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, rule := range map[string]configv1alpha1.RuleSpec{
+		"inline": {Inputs: []configv1alpha1.RuleInput{role}, Condition: "role.items.all(i, i >= 0) || role.yes"},
+		"in a variable": {
+			Inputs:    []configv1alpha1.RuleInput{role},
+			Variables: []configv1alpha1.RuleVariable{{Name: "nonNegative", Expression: "role.items.all(i, i >= 0)"}},
+			Condition: "variables.nonNegative || role.yes",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(ctx, nil, bigRole())
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
 }
 
 func TestKeysReadTheFindingAndTheInputsBefore(t *testing.T) {
@@ -302,6 +372,35 @@ func TestKeysReadTheFindingAndTheInputsBefore(t *testing.T) {
 	})
 }
 
+// dyn passes the check, so only the evaluation keeps a key from the meta of an input after its own.
+func TestAKeySeesNoInputAfterItsOwn(t *testing.T) {
+	rule := configv1alpha1.RuleSpec{
+		Inputs:    []configv1alpha1.RuleInput{answers(ptr.To("dyn(meta).hosts.source"), nil), hosts},
+		Condition: always,
+	}
+	_, err := mustCompile(t, rule, rules.Declarations{}).Keys(t.Context(), "answers", nil,
+		map[string]rules.Value{hosts.Name: {Data: map[string]any{}, Meta: sourced("later")}})
+	require.ErrorContains(t, err, "spec.inputs[answers].key: no such key: hosts")
+}
+
+// A rule never sees a missing input. As an error, || could decide without it.
+func TestAnInputThatIsNotBoundIsRefused(t *testing.T) {
+	bound := map[string]rules.Value{exposure.Name: {Data: map[string]any{}}}
+	t.Run("by Evaluate", func(t *testing.T) {
+		rule := configv1alpha1.RuleSpec{Inputs: []configv1alpha1.RuleInput{exposure, role}, Condition: "role.yes || true"}
+		_, err := mustCompile(t, rule, rules.Declarations{}).Evaluate(t.Context(), nil, bound)
+		require.ErrorContains(t, err, "spec.inputs[role]: is not bound")
+	})
+	t.Run("by Keys, before the key's own", func(t *testing.T) {
+		rule := configv1alpha1.RuleSpec{
+			Inputs:    []configv1alpha1.RuleInput{role, exposure, answers(ptr.To("'a.example'"), nil)},
+			Condition: always,
+		}
+		_, err := mustCompile(t, rule, rules.Declarations{}).Keys(t.Context(), "answers", nil, bound)
+		require.ErrorContains(t, err, "spec.inputs[role]: is not bound")
+	})
+}
+
 func TestMetaHoldsTheEnvelope(t *testing.T) {
 	envelope := map[string]any{
 		"source":          "grants",
@@ -330,7 +429,7 @@ func TestMetaHoldsTheEnvelope(t *testing.T) {
 
 func TestAKeysInputIsAList(t *testing.T) {
 	answer := func(internet bool, source string) rules.Value {
-		return rules.Value{Data: map[string]any{"internet": internet}, Meta: map[string]any{"source": source}}
+		return rules.Value{Data: map[string]any{"internet": internet}, Meta: sourced(source)}
 	}
 	bound := map[string]rules.Value{"answers": {List: []rules.Value{answer(false, "proxy-a"), answer(true, "proxy-b")}}}
 	for _, condition := range []string{"answers.exists(a, a.internet)", "meta.answers[1].source == 'proxy-b'"} {

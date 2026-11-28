@@ -23,6 +23,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
@@ -70,6 +72,7 @@ type Evaluation struct {
 
 // Rule is a compiled Rule.
 type Rule struct {
+	order         []string              // the inputs, in list order
 	inputs        map[string]input      // how each input binds, by its name
 	keys          map[string]expression // the key or keys of an input, by its name
 	finding       *input                // nil: not declared
@@ -123,6 +126,7 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 			inputTypes[i] = cel.ListType(inputTypes[i])
 		}
 		r.inputs[in.Name] = input{schema: schema, list: in.Keys != nil}
+		r.order = append(r.order, in.Name)
 	}
 	set, err := base.Extend(environment.VersionedOptions{
 		IntroducedVersion: version.MajorMinor(1, 0), EnvOptions: opts, DeclTypes: declTypes,
@@ -216,17 +220,21 @@ func fits(got, want *cel.Type) bool {
 	return true
 }
 
-// Keys returns the key, or the keys, that the input names, over the finding and the inputs bound before it.
+// Keys returns the key, or the keys, that the input names, over the finding and the inputs bound before it. Each
+// input before it must be bound, and no other is read.
 func (r *Rule) Keys(ctx context.Context, input string, finding any, bound map[string]Value) ([]string, error) {
 	k, ok := r.keys[input]
 	if !ok {
 		return nil, fmt.Errorf("spec.inputs[%s]: has no key or keys", input)
 	}
-	act := r.activation(finding, bound)
-	if r.inputs[input].list {
-		return k.texts(ctx, act)
+	ev, err := r.newEvaluation(ctx, finding, bound, r.order[:slices.Index(r.order, input)])
+	if err != nil {
+		return nil, err
 	}
-	key, err := k.text(ctx, act)
+	if r.inputs[input].list {
+		return ev.texts(k)
+	}
+	key, err := ev.text(k)
 	if err != nil {
 		return nil, err
 	}
@@ -234,33 +242,25 @@ func (r *Rule) Keys(ctx context.Context, input string, finding any, bound map[st
 }
 
 // Evaluate evaluates the condition, and, when it holds, the message and the properties. finding is nil without one.
+// Each input must be bound.
 func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value) (Evaluation, error) {
-	act := r.activation(finding, bound)
-	// A variable is evaluated when an expression first reads it, and at most once per evaluation.
-	variables := lazy.NewMapValue(r.variablesType)
-	for _, v := range r.variables {
-		variables.Append(v.name, func(*lazy.MapValue) ref.Val {
-			value, err := v.eval(ctx, act)
-			if err != nil {
-				return types.WrapErr(err)
-			}
-			return value
-		})
+	ev, err := r.newEvaluation(ctx, finding, bound, r.order)
+	if err != nil {
+		return Evaluation{}, err
 	}
-	act["variables"] = variables
-
-	held, err := r.condition.held(ctx, act)
+	ev.act["variables"] = ev.view(len(r.variables))
+	held, err := ev.held(r.condition)
 	if err != nil || !held {
 		return Evaluation{}, err
 	}
 	out := Evaluation{Held: true}
 	if r.message != nil {
-		if out.Message, err = r.message.text(ctx, act); err != nil {
+		if out.Message, err = ev.text(*r.message); err != nil {
 			return Evaluation{}, err
 		}
 	}
 	for _, p := range r.properties {
-		value, err := p.text(ctx, act)
+		value, err := ev.text(p.expression)
 		if err != nil {
 			return Evaluation{}, err
 		}
@@ -272,14 +272,29 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 	return out, nil
 }
 
-// activation binds the finding, the inputs in bound and their meta.
-func (r *Rule) activation(finding any, bound map[string]Value) map[string]any {
-	meta := make(map[string]any, len(bound))
+// evaluation is one evaluation of a rule's expressions.
+type evaluation struct {
+	ctx     context.Context
+	rule    *Rule
+	act     map[string]any   // the finding, the inputs and their meta, and for Evaluate every variable
+	values  []ref.Val        // each variable's value, once it was read
+	views   []*lazy.MapValue // views[n]: variables as an expression sees it that reads the first n
+	stopped error            // the error of a variable that the cost limit stopped
+}
+
+// newEvaluation binds the finding and the named inputs with their meta. It refuses an input that isn't bound: a rule
+// never sees a missing input, and as an error, && and || could decide without it.
+func (r *Rule) newEvaluation(ctx context.Context, finding any, bound map[string]Value, names []string) (*evaluation, error) {
+	meta := make(map[string]any, len(names))
 	act := map[string]any{"meta": meta}
 	if r.finding != nil {
 		act["finding"] = bind(finding, r.finding.schema)
 	}
-	for name, v := range bound {
+	for _, name := range names {
+		v, ok := bound[name]
+		if !ok {
+			return nil, fmt.Errorf("spec.inputs[%s]: is not bound", name)
+		}
 		in := r.inputs[name]
 		if !in.list {
 			act[name], meta[name] = bind(v.Data, in.schema), v.Meta
@@ -291,7 +306,43 @@ func (r *Rule) activation(finding any, bound map[string]Value) map[string]any {
 		}
 		act[name], meta[name] = data, metas
 	}
-	return act
+	return &evaluation{
+		ctx: ctx, rule: r, act: act,
+		values: make([]ref.Val, len(r.variables)), views: make([]*lazy.MapValue, len(r.variables)+1),
+	}, nil
+}
+
+// view returns variables as an expression sees it that reads the first n variables. The views share each variable's
+// value, so that a variable runs when it is first read, and at most once per evaluation.
+func (ev *evaluation) view(n int) *lazy.MapValue {
+	if ev.views[n] == nil {
+		ev.views[n] = lazy.NewMapValue(ev.rule.variablesType)
+		for i, v := range ev.rule.variables[:n] {
+			ev.views[n].Append(v.name, func(*lazy.MapValue) ref.Val { return ev.variable(i) })
+		}
+	}
+	return ev.views[n]
+}
+
+// variable evaluates the i-th variable over a view of the variables before it. dyn passes the check, so a view of all
+// would let a variable read those after it, and itself without end.
+func (ev *evaluation) variable(i int) ref.Val {
+	if ev.stopped != nil {
+		return types.WrapErr(ev.stopped)
+	}
+	if ev.values[i] == nil {
+		act := maps.Clone(ev.act)
+		act["variables"] = ev.view(i)
+		value, err := ev.eval(ev.rule.variables[i].expression, act)
+		if err != nil {
+			if errors.Is(err, ErrCostLimit) {
+				ev.stopped = err
+			}
+			value = types.WrapErr(err)
+		}
+		ev.values[i] = value
+	}
+	return ev.values[i]
 }
 
 // bind gives the CEL value of data: typed by its schema, as Kubernetes binds an object, or as it is when untyped.
@@ -302,21 +353,28 @@ func bind(data any, schema common.Schema) any {
 	return common.UnstructuredToVal(data, schema)
 }
 
-func (e expression) eval(ctx context.Context, act map[string]any) (ref.Val, error) {
-	value, _, err := e.program.ContextEval(ctx, act)
-	if err != nil {
-		var cancelled interpreter.EvalCancelledError
-		if errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded {
-			err = ErrCostLimit
-		}
-		return nil, fmt.Errorf("%s: %w", e.field, err)
+// eval evaluates e over act. A variable that the cost limit stopped, and a comprehension that a cancelled context
+// interrupted, are error values, which && and || could decide without; so both stop the expression here, as the cost
+// limit does inline.
+func (ev *evaluation) eval(e expression, act map[string]any) (ref.Val, error) {
+	value, _, err := e.program.ContextEval(ev.ctx, act)
+	var cancelled interpreter.EvalCancelledError
+	switch {
+	case ev.ctx.Err() != nil:
+		err = context.Cause(ev.ctx)
+	case ev.stopped != nil:
+		err = ev.stopped
+	case errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded:
+		err = ErrCostLimit
+	case err == nil:
+		return value, nil
 	}
-	return value, nil
+	return nil, fmt.Errorf("%s: %w", e.field, err)
 }
 
 // held evaluates a condition. Its type, when dyn, is checked here.
-func (e expression) held(ctx context.Context, act map[string]any) (bool, error) {
-	value, err := e.eval(ctx, act)
+func (ev *evaluation) held(e expression) (bool, error) {
+	value, err := ev.eval(e, ev.act)
 	if err != nil {
 		return false, err
 	}
@@ -328,8 +386,8 @@ func (e expression) held(ctx context.Context, act map[string]any) (bool, error) 
 }
 
 // text evaluates an expression that gives a string. Its type, when dyn, is checked here.
-func (e expression) text(ctx context.Context, act map[string]any) (string, error) {
-	value, err := e.eval(ctx, act)
+func (ev *evaluation) text(e expression) (string, error) {
+	value, err := ev.eval(e, ev.act)
 	if err != nil {
 		return "", err
 	}
@@ -341,8 +399,8 @@ func (e expression) text(ctx context.Context, act map[string]any) (string, error
 }
 
 // texts evaluates an expression that gives a list of strings. Its type, when dyn, is checked here.
-func (e expression) texts(ctx context.Context, act map[string]any) ([]string, error) {
-	value, err := e.eval(ctx, act)
+func (ev *evaluation) texts(e expression) ([]string, error) {
+	value, err := ev.eval(e, ev.act)
 	if err != nil {
 		return nil, err
 	}
