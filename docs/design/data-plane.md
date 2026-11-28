@@ -409,6 +409,7 @@ build on them later **[call]**.
 - **Watch and resource versions** come from the store: a version that rises with every write, and watchers fed in
   the process. Watching across replicas comes with PostgreSQL.
 - **Objects may be larger than etcd allows.** The servers set their own request limit, large enough for an SBOM.
+  client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each body.
 
 ### 8.2 Availability
 

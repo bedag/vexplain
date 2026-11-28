@@ -37,7 +37,7 @@ Before changing anything, read the architecture and the decision index. For evid
 | `make proto-check` | Check that `sdk/api` is what `sdk/proto` generates, as CI does |
 | `make lint` | golangci-lint, including kube-api-linter, and the comment check (`hack/check-comments.sh`) |
 | `make test` | Unit and envtest tests |
-| `make test-postgres` | The SQL store's suite against a throwaway PostgreSQL in docker |
+| `make test-postgres` | The SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker |
 | `make test-e2e` | End-to-end tests on a local kind cluster |
 
 Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
