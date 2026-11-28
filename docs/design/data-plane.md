@@ -336,7 +336,7 @@ A run that starts while another runs for the same playbook and subject waits for
 - **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
   the message `held open: the finding comes only from stale records of <type>`.
 - **A source has only stale records beside fresh ones:** the subject's own result is warn, naming the source,
-  unless an error row above applies.
+  unless the subject's own result is an error (section 4.2).
 - **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
   is error, and its message names the missing type. Until the first scan has landed, the error says that too.
 - **A limit is hit,** such as the evaluation cost of a CEL expression: error, with the limit named.
