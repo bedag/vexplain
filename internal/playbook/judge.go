@@ -35,9 +35,12 @@ import (
 // the hub a fleet-wide subject has a record per cluster for each type that the spokes deliver.
 const MaxCombinations = 256
 
-// Judge evaluates the rules for each finding of in.Subject on each of in.Resources. Its error is in.Evidence's, or the
-// context's when the judgement was cancelled; a rule that fails is a verdict.
+// Judge evaluates the rules for each finding of in.Subject on each of in.Resources. Its error is in.Evidence's, the
+// context's when the judgement was cancelled, or a refusal of a zero in.Now; a rule that fails is a verdict.
 func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
+	if in.Now.IsZero() {
+		return Judgement{}, errors.New("the judgement needs Input.Now, without which every record would read as fresh")
+	}
 	verdicts := make([]Verdict, 0, len(in.Resources))
 	if !p.readiness.Ready {
 		// Each resource says why, in place of its findings' results, so that its report neither keeps stale passes nor
@@ -90,6 +93,9 @@ type result struct {
 func (j *judgement) walk(ctx context.Context, finding any, resource Ref, once map[int]result) (Verdict, error) {
 	v := Verdict{Resource: resource}
 	settled := false
+	// The notes' properties, each key with its first value among them, are all that a walk ending as error keeps: the
+	// properties of a rule that settled would contradict the error, as a pass's vex.status would.
+	var notes map[string]string
 	// The first rule towards Fail or Warn that couldn't run, and the type it lacked. It holds the finding open, since
 	// the evidence that it lacks could have settled the finding towards caution: missing evidence never moves an
 	// outcome towards pass.
@@ -111,14 +117,16 @@ func (j *judgement) walk(ctx context.Context, finding any, resource Ref, once ma
 		switch {
 		case r.failed != "":
 			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
-			v.Outcome, v.Rule, v.Message = fleetv1alpha1.OutcomeError, s.name, r.failed
-			return v, nil
+			return Verdict{
+				Resource: resource, Outcome: fleetv1alpha1.OutcomeError, Rule: s.name, Message: r.failed, Properties: notes,
+			}, nil
 		case !r.held:
 			if blind == "" && r.lacking != "" && towardsFailOrWarn(s.outcome) {
 				blind, lacked = s.name, r.lacking
 			}
 		case s.outcome == "":
 			v.Properties = addNew(v.Properties, r.properties)
+			notes = addNew(notes, r.properties)
 		case blind != "" && !towardsFailOrWarn(s.outcome):
 			// A pass or skip held open leaves out its properties, which would contradict an open finding.
 			settled = true
@@ -226,9 +234,13 @@ func (cs *combinations) add(c combination) {
 	cs.list = append(cs.list, c)
 }
 
+// errTooMany stops a rule's combinations at the first past MaxCombinations, before it is built.
+var errTooMany = errors.New("too many combinations of records")
+
 // combine binds the inputs of rule s for finding on resource, in list order: each record of an input extends each
 // combination of the inputs before it, and a keyed input's keys are computed in each. It returns the message of a rule
-// that failed, as failure does, or that has more than MaxCombinations; its error is in.Evidence's or the context's.
+// that failed, as failure does, or that would have more than MaxCombinations; its error is in.Evidence's or the
+// context's.
 func (j *judgement) combine(ctx context.Context, s step, finding any, resource Ref) (combinations, string, error) {
 	var cs combinations
 	cs.add(combination{bound: map[string]rules.Value{}})
@@ -246,15 +258,13 @@ func (j *judgement) combine(ctx context.Context, s step, finding any, resource R
 					failed, err := failure(ctx, s.name, err)
 					return combinations{}, failed, err
 				}
-				grown, err := j.byKeys(ctx, b, resource, c, keys)
+				// The combinations that extend c have the room that those of the combinations before it left.
+				grown, err := j.byKeys(ctx, b, resource, c, keys, MaxCombinations-next.complete)
 				if err != nil {
-					return combinations{}, "", err
+					return stop(s, err)
 				}
 				for _, g := range grown.list {
 					next.add(g)
-				}
-				if next.complete > MaxCombinations {
-					break
 				}
 			}
 			cs = next
@@ -263,12 +273,9 @@ func (j *judgement) combine(ctx context.Context, s step, finding any, resource R
 			if err != nil {
 				return combinations{}, "", err
 			}
-			cs = j.grow(cs, b, records)
-		}
-		// The limit holds as the combinations grow, so that the work stays bounded before the last input.
-		if cs.complete > MaxCombinations {
-			return combinations{}, fmt.Sprintf("the rule %s hit the limit of %d combinations of records", s.name,
-				MaxCombinations), nil
+			if cs, err = j.grow(cs, b, records, MaxCombinations); err != nil {
+				return stop(s, err)
+			}
 		}
 		if cs.complete == 0 {
 			break // every combination lacks an input, and none binds more
@@ -277,9 +284,23 @@ func (j *judgement) combine(ctx context.Context, s step, finding any, resource R
 	return cs, "", nil
 }
 
+// stop returns what combine gives for err: the message of a rule past MaxCombinations, or err, the evidence's.
+func stop(s step, err error) (combinations, string, error) {
+	if errors.Is(err, errTooMany) {
+		return combinations{}, fmt.Sprintf("the rule %s hit the limit of %d combinations of records", s.name,
+			MaxCombinations), nil
+	}
+	return combinations{}, "", err
+}
+
 // byKeys returns the combinations that extend c with the records that keys name, each key once: one record, or for a
 // keys input a list of one record per key, the product over the keys. A key with no record leaves the input lacking.
-func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combination, keys []string) (combinations, error) {
+// It builds at most room combinations that lack nothing, c counting as one until it is extended; past that, its error
+// is errTooMany.
+func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combination, keys []string, room int) (combinations, error) {
+	if room == 0 {
+		return combinations{}, errTooMany
+	}
 	if b.list {
 		bound := maps.Clone(c.bound)
 		bound[b.name] = rules.Value{List: []rules.Value{}} // no keys bind an empty list
@@ -297,9 +318,9 @@ func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combi
 		if err != nil {
 			return combinations{}, err
 		}
-		// Nothing more binds once every combination lacks the input, and combine stops at too many.
-		if cs = j.grow(cs, b, records); cs.complete == 0 || cs.complete > MaxCombinations {
-			break
+		// Past the room, or once every combination lacks the input, nothing more binds.
+		if cs, err = j.grow(cs, b, records, room); err != nil || cs.complete == 0 {
+			return cs, err
 		}
 	}
 	return cs, nil
@@ -307,8 +328,9 @@ func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combi
 
 // grow returns the combinations that extend each of cs that lacks nothing with each of records, in their order: a
 // fresh record binds input b, or the next entry of its list for a keys input; a stale one, or none at all, leaves b
-// lacking.
-func (j *judgement) grow(cs combinations, b binding, records []Record) combinations {
+// lacking. It builds at most room combinations that lack nothing, so that the work stays bounded before the last
+// input; past that, its error is errTooMany.
+func (j *judgement) grow(cs combinations, b binding, records []Record, room int) (combinations, error) {
 	var out combinations
 	for _, c := range cs.list {
 		if c.lacking != "" {
@@ -323,6 +345,9 @@ func (j *judgement) grow(cs combinations, b binding, records []Record) combinati
 				out.add(combination{lacking: b.evidenceType})
 				continue
 			}
+			if out.complete == room {
+				return combinations{}, errTooMany
+			}
 			bound := maps.Clone(c.bound)
 			if b.list {
 				bound[b.name] = rules.Value{List: append(slices.Clip(bound[b.name].List), value(r))}
@@ -332,7 +357,7 @@ func (j *judgement) grow(cs combinations, b binding, records []Record) combinati
 			out.add(combination{bound: bound})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // fresh says whether record r of input b is current: it stays so for its maximum age, when that isn't 0. The earliest

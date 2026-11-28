@@ -56,8 +56,11 @@ const (
 // digest names the image of the fixtures.
 const digest = "sha256:aa11"
 
-// urgency is the key that the notes set.
-const urgency = "urgency"
+// The keys that the notes set.
+const (
+	urgency = "urgency"
+	team    = "team"
+)
 
 // exposure is a type about a Deployment, {hosts: [...]}: the host names that the workload answers to.
 const exposure = "example.exposure.v1alpha1"
@@ -166,6 +169,7 @@ const (
 	attestedBad         = "attested-bad"
 	underReview         = "under-review"
 	attestedAndReadOnly = "attested-and-read-only"
+	allVerbs            = "all-verbs"
 	knownExploited      = "known-exploited"
 	exploited           = "exploited"
 	outOfScope          = "out-of-scope"
@@ -189,16 +193,21 @@ func testRules() map[string]*configv1alpha1.Rule {
 		attestedAndReadOnly: ruleOf(configv1alpha1.RuleOutcomePass,
 			"attest.verdict == 'good' && role.rules.all(r, r.verbs.all(v, v in ['get', 'list']))", "'attested, read only'",
 			attestInput, grantsInput),
+		allVerbs: ruleOf(configv1alpha1.RuleOutcomeFail, "role.rules.exists(r, '*' in r.verbs)",
+			"'every verb, from ' + meta.role.source", grantsInput),
 		knownExploited: ruleOf(configv1alpha1.RuleOutcomeWarn, "true", "'known to be exploited'"),
 		exploited: ruleOf(configv1alpha1.RuleOutcomeWarn, "exploitation.exploited",
 			"'advisory ' + role.advisory + ' is exploited'", grantsInput, exploitationInput),
 		outOfScope: ruleOf(configv1alpha1.RuleOutcomeSkip, "true", "'out of scope'"),
 		urgent:     noteOf(nil, "true", property(urgency, "'high'")),
-		calm:       noteOf(nil, "true", property(urgency, "'low'"), property("team", "'a'")),
+		calm:       noteOf(nil, "true", property(urgency, "'low'"), property(team, "'a'")),
 		quiet:      noteOf(nil, "false", property("owner", "'nobody'")),
 	})
 	return all
 }
+
+// urgentThenCalm is what the notes urgent and then calm set: each key with its first value.
+func urgentThenCalm() map[string]string { return map[string]string{urgency: "high", team: "a"} }
 
 // review is the role review with the rules named, in order, of testRules.
 func review(names ...string) fixtures {
@@ -282,6 +291,22 @@ func TestARuleThatFailsSettlesAsErrorAndNoLaterRuleDecides(t *testing.T) {
 	}, got)
 }
 
+// The properties of a rule that settled would contradict the error, as a pass's vex.status would; the notes' stay, each
+// key with its first value among the notes.
+func TestAFailingNoteEndsTheWalkAndKeepsOnlyTheNotesProperties(t *testing.T) {
+	f := review(urgent, playbooktest.ReadOnly, calm, "broken-note")
+	f.rules[playbooktest.ReadOnly].Spec.Properties = []configv1alpha1.RuleProperty{
+		property("vex.status", "'not_affected'"), property(team, "'platform'"),
+	}
+	f.rules["broken-note"] = noteOf([]configv1alpha1.RuleInput{grantsInput}, "role.noSuchField == 'x'",
+		property("never", "'set'"))
+	require.Equal(t, playbook.Verdict{
+		Resource: viewer, Outcome: failure, Rule: "broken-note",
+		Message:    "the rule broken-note failed: spec.condition: no such key: noSuchField",
+		Properties: urgentThenCalm(),
+	}, f.verdict(t, viewerEvidence(t), viewer))
+}
+
 func TestAMissingOrStaleInputDoesntSettle(t *testing.T) {
 	f := review(attested, playbooktest.Affected)
 	f.catalog.SetMaxAge(playbooktest.Attest, time.Hour)
@@ -327,7 +352,7 @@ func TestAMissingOrStaleInputDoesntSettle(t *testing.T) {
 
 func TestNotesAlwaysRunAndTheFirstToSetAKeyKeepsIt(t *testing.T) {
 	want := viewerPasses
-	want.Properties = map[string]string{urgency: "high", "team": "a"}
+	want.Properties = urgentThenCalm()
 	require.Equal(t, want, review(urgent, quiet, playbooktest.ReadOnly, calm).verdict(t, viewerEvidence(t), viewer))
 }
 
@@ -365,7 +390,7 @@ func TestMissingEvidenceNeverMovesAnOutcomeTowardsPass(t *testing.T) {
 		{"the first blind rule names why", []string{attestedBad, underReview, playbooktest.ReadOnly}, false,
 			heldOpen(attestedBad, nil)},
 		{"no rule settling after a blind rule", []string{attestedBad, calm}, false,
-			heldOpen(attestedBad, map[string]string{urgency: "low", "team": "a"})},
+			heldOpen(attestedBad, map[string]string{urgency: "low", team: "a"})},
 		{"a pass rule that can't run holds nothing open", []string{attested, playbooktest.ReadOnly}, false, reviewed},
 	}
 	for _, tc := range tests {
@@ -440,10 +465,8 @@ func TestEveryRecordForPassOrSkipAnyRecordForFailOrWarn(t *testing.T) {
 	require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: warn, Message: "no rule settled the finding"},
 		review(playbooktest.ReadOnly).verdict(t, ev, viewer), "a pass that holds for a alone settles nothing")
 
-	f := review("all-verbs")
-	f.rules["all-verbs"] = ruleOf(configv1alpha1.RuleOutcomeFail, "role.rules.exists(r, '*' in r.verbs)",
-		"'every verb, from ' + meta.role.source", grantsInput)
-	fromB := playbook.Verdict{Resource: viewer, Outcome: fail, Rule: "all-verbs", Message: "every verb, from b"}
+	f := review(allVerbs)
+	fromB := playbook.Verdict{Resource: viewer, Outcome: fail, Rule: allVerbs, Message: "every verb, from b"}
 	require.Equal(t, fromB, f.verdict(t, ev, viewer), "a fail that holds for b alone settles, with b's message")
 
 	// The records come in the order of their cluster, then their source and name.
@@ -451,6 +474,24 @@ func TestEveryRecordForPassOrSkipAnyRecordForFailOrWarn(t *testing.T) {
 	fromClusterB.Cluster = clusterB
 	ev.Set(playbooktest.Grants, fromClusterB, record(t, viewer, "b", broadGrants))
 	require.Equal(t, fromB, f.verdict(t, ev, viewer), "the message of the first record that held")
+}
+
+// Every complete combination is evaluated, even once one decides the outcome, so that an error in another never hides:
+// a record that a rule can't read from a second source would otherwise let a later rule pass.
+func TestAnErrorInAnyCombinationFailsTheRule(t *testing.T) {
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.Grants, record(t, viewer, "a", broadGrants), record(t, viewer, "b", `{"platformDefault": false}`))
+	ev.Set(playbooktest.Attest, record(t, viewer, "attest", `{"verdict": "good"}`))
+
+	require.Equal(t, playbook.Verdict{
+		Resource: viewer, Outcome: failure, Rule: playbooktest.ReadOnly,
+		Message: "the rule read-only failed: spec.condition: no such key: rules",
+	}, review(playbooktest.ReadOnly, attested).verdict(t, ev, viewer), "a pass that a doesn't hold for, and b fails")
+
+	require.Equal(t, playbook.Verdict{
+		Resource: viewer, Outcome: failure, Rule: allVerbs,
+		Message: "the rule all-verbs failed: spec.condition: no such key: rules",
+	}, review(allVerbs).verdict(t, ev, viewer), "a fail that holds for a, and b fails")
 }
 
 func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {
@@ -484,6 +525,37 @@ func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {
 			require.Equal(t, tc.want, review(attestedAndReadOnly).verdict(t, ev, viewer))
 		})
 	}
+
+	// The limit holds as the combinations grow, before they are built: a later input that every combination lacks
+	// doesn't undo it.
+	t.Run("before a later input that every combination lacks", func(t *testing.T) {
+		f := review("grants-then-attest")
+		f.rules["grants-then-attest"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'never'", grantsInput, attestInput)
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.Grants, records(playbooktest.Grants, playbook.MaxCombinations+1, viewerGrants)...)
+		require.Equal(t, playbook.Verdict{
+			Resource: viewer, Outcome: failure, Rule: "grants-then-attest",
+			Message: "the rule grants-then-attest hit the limit of 256 combinations of records",
+		}, f.verdict(t, ev, viewer))
+	})
+
+	// The first of 256 grants names a host that two answers are about, and the others none: 257 combinations.
+	t.Run("of a keyed input, across the combinations before it", func(t *testing.T) {
+		byHosts := answersInput
+		byHosts.Keys = ptr.To("role.hosts")
+		f := review("hosts-answered")
+		f.rules["hosts-answered"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'never'", grantsInput, byHosts)
+		grants := records(playbooktest.Grants, playbook.MaxCombinations, `{"hosts": []}`)
+		grants[0] = record(t, viewer, grants[0].Source, `{"hosts": ["a.example"]}`)
+		host := playbook.Ref{Group: playbooktest.Host.Group, Kind: playbooktest.Host.Kind, Name: "a.example"}
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.Grants, grants...)
+		ev.Set(playbooktest.HostAnswers, record(t, host, "proxy-a", `{}`), record(t, host, "proxy-b", `{}`))
+		require.Equal(t, playbook.Verdict{
+			Resource: viewer, Outcome: failure, Rule: "hosts-answered",
+			Message: "the rule hosts-answered hit the limit of 256 combinations of records",
+		}, f.verdict(t, ev, viewer))
+	})
 }
 
 func TestTheCostLimitIsAnErrorThatNamesIt(t *testing.T) {
@@ -697,6 +769,18 @@ func TestAnEvidenceErrorFailsTheJudgement(t *testing.T) {
 		require.ErrorIs(t, err, errDown)
 		require.Equal(t, 1, ev.KeyedCalls(playbooktest.HostAnswers))
 	})
+}
+
+// Without the time of the judgement, every record would read as fresh.
+func TestAJudgementWithoutATimeIsRefused(t *testing.T) {
+	f := roleReview()
+	ev := viewerEvidence(t)
+	in := f.input(ev, viewer, viewer)
+	in.Now = time.Time{}
+	got, err := f.compile(t).Judge(t.Context(), in)
+	require.EqualError(t, err, "the judgement needs Input.Now, without which every record would read as fresh")
+	require.Empty(t, got.Verdicts)
+	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
 }
 
 // A judgement that was cancelled isn't a rule that failed: it gives no verdict that could be stored as an error.
