@@ -249,7 +249,7 @@ func TestWhatTheAPITakesIsCut(t *testing.T) {
 	echoes.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: echo.Name}}
 	rules := playbooktest.Rules()
 	rules[echo.Name] = echo
-	plan, err := playbook.Compile(echoes, rules, playbooktest.NewCatalog(), playbooktest.NewKinds())
+	plan, err := playbook.Compile(echoes, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
 	require.NoError(t, err)
 	r := newRig(t, playbooktest.CVEs())
 	r.SetPlan(plan)
@@ -327,9 +327,11 @@ func TestASubjectOfAnotherKindHasItsResultsRemoved(t *testing.T) {
 	r.MarkSynced()
 	require.Len(t, r.run(t, adminReview), 1)
 
-	// Still reported on Roles, it would judge admin as a resource, and pass it, if it ran admin as a subject.
+	// Still reported on Roles, it would judge admin as a resource, and pass it, if it ran admin as a subject. The changed
+	// spec has a new generation, as the API server gives it.
 	ofClusterRoles := playbooktest.RoleReview()
 	ofClusterRoles.Spec.Subject = playbooktest.APIKind(playbooktest.ClusterRole)
+	ofClusterRoles.Generation = 1
 	require.Contains(t, r.SetPlan(compile(t, ofClusterRoles)), adminReview, "a subject of the kind it had")
 	require.Empty(t, r.run(t, adminReview))
 	require.Empty(t, r.Put(grants).Keys, "what its runs read went with its results")
@@ -519,7 +521,7 @@ func guardedRig(t *testing.T) *rig {
 	guarded.Spec.Rules = slices.Concat([]configv1alpha1.PlaybookRule{{Rule: exploited}}, guarded.Spec.Rules)
 	rules := playbooktest.Rules()
 	rules[exploited] = guard
-	plan, err := playbook.Compile(guarded, rules, playbooktest.NewCatalog(), playbooktest.NewKinds())
+	plan, err := playbook.Compile(guarded, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
 	require.NoError(t, err)
 	r := newRig(t)
 	r.SetPlan(plan)

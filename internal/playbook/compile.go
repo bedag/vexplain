@@ -49,6 +49,7 @@ type Plan struct {
 	// silent while the playbook isn't Ready.
 	clusters, namespaces labels.Selector
 	readiness            Readiness
+	fingerprint          string
 }
 
 // step is a rule as the plan runs it.
@@ -81,8 +82,10 @@ const (
 	byKey                     // the records that key or keys name
 )
 
-// Compile compiles pb with the rules it names, found in byName. Its error is only Kinds'.
-func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule, catalog Catalog, kinds Kinds) (*Plan, error) {
+// Compile compiles pb with the rules it names, found in byName, and catalog as it answers at catalogGeneration: a
+// number that moves with each change of the catalog that can change a plan. Its error is only Kinds'.
+func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule, catalog Catalog,
+	catalogGeneration uint64, kinds Kinds) (*Plan, error) {
 	p := &Plan{
 		name: pb.Name,
 		owner: metav1.OwnerReference{
@@ -147,6 +150,14 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		if why.message != "" {
 			p.readiness = Readiness{Reason: why.reason, Message: why.message, Unfed: unfedRules}
 			break
+		}
+	}
+	p.fingerprint = fmt.Sprintf("%s/%d %d %t %q %q %q", pb.UID, pb.Generation, catalogGeneration, p.readiness.Ready,
+		p.readiness.Reason, p.readiness.Message, p.readiness.Unfed)
+	for _, entry := range pb.Spec.Rules {
+		p.fingerprint += " " + entry.Rule + "="
+		if rule, ok := byName[entry.Rule]; ok {
+			p.fingerprint += fmt.Sprintf("%s/%d", rule.UID, rule.Generation)
 		}
 	}
 	return p, nil
@@ -329,6 +340,12 @@ func (p *Plan) Subject() schema.GroupKind { return p.subject }
 
 // NamesKind says whether the playbook names gk, as its subject kind or a report kind.
 func (p *Plan) NamesKind(gk schema.GroupKind) bool { return gk == p.subject || p.report[gk] }
+
+// Fingerprint returns what the plan was compiled from, as far as that can change it: the Playbook and each Rule that it
+// names, by UID and generation, since one deleted and created again under its name starts at generation 1 again, and a
+// missing Rule as none; the catalog's generation; and the readiness, which also holds what the platform's kinds
+// answered.
+func (p *Plan) Fingerprint() string { return p.fingerprint }
 
 // Readiness returns whether the plan can run, and why not. Its Unfed is a copy, since runs share the plan unchanged.
 func (p *Plan) Readiness() Readiness {

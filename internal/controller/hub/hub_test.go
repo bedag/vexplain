@@ -639,7 +639,7 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog
 		Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
 		MessageExpression: ptr.To("'under review'"),
 	}}
-	plan, err := playbook.Compile(pb, rules, catalog, playbooktest.NewKinds())
+	plan, err := playbook.Compile(pb, rules, catalog, 0, playbooktest.NewKinds())
 	require.NoError(t, err)
 	require.True(t, plan.Readiness().Ready, plan.Readiness().Message)
 	return plan

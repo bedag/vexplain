@@ -121,14 +121,20 @@ func (e *Engine) MarkSynced() []Key {
 
 // SetPlan holds p in place of its playbook's last plan, and returns the keys of the subjects of its kind, and of the
 // kind that the last plan had, so that the runs of a playbook whose subject kind changed remove the old kind's results.
+// A plan with the last plan's fingerprint returns none: compiled from what the last was compiled from, as when the
+// Playbook controller looks at a playbook again after a while, it judges every subject as the last did.
 func (e *Engine) SetPlan(p *playbook.Plan) []Key {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	last, held := e.plans[p.Name()]
+	e.plans[p.Name()] = p
+	if held && last.Fingerprint() == p.Fingerprint() {
+		return nil
+	}
 	byKind := map[schema.GroupKind][]string{p.Subject(): {p.Name()}}
-	if last, ok := e.plans[p.Name()]; ok {
+	if held {
 		byKind[last.Subject()] = []string{p.Name()}
 	}
-	e.plans[p.Name()] = p
 	return e.subjects(byKind)
 }
 

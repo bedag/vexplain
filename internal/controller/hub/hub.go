@@ -123,10 +123,10 @@ func (h *Hub) Catalog() playbook.Catalog { return h.engine.Catalog() }
 // CatalogGeneration returns the engine's, which moves with every change of the stand-in that can change a plan.
 func (h *Hub) CatalogGeneration() uint64 { return h.engine.CatalogGeneration() }
 
-// SetPlan holds p in place of its playbook's last plan, and queues the runs of its subjects, which start once the hub
-// has loaded its records. At a playbook's first plan, it also queues the playbook's results in the hub, whose subjects
-// a run worker queues in turn: a subject whose records went while no plan was held, as before a start of the manager,
-// has results that no record queues any more, and its run removes them.
+// SetPlan holds p in place of its playbook's last plan, and queues the runs of its subjects, unless the last plan has
+// p's fingerprint; they start once the hub has loaded its records. At a playbook's first plan, it also queues the
+// playbook's results in the hub, whose subjects a run worker queues in turn: a subject whose records went while no plan
+// was held, as before a start of the manager, has results that no record queues any more, and its run removes them.
 func (h *Hub) SetPlan(p *playbook.Plan) {
 	h.queue(h.engine.SetPlan(p))
 	if _, listed := h.listed.LoadOrStore(p.Name(), true); !listed {

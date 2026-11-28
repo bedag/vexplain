@@ -36,6 +36,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
+	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 )
@@ -308,6 +309,34 @@ func TestAPlaybookIsCompiledAgainWhenTheCatalogMovedMeanwhile(t *testing.T) {
 		require.Equal(t, configv1alpha1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason)
 		require.Equal(t, ctrl.Result{RequeueAfter: 5 * time.Second}, result)
 	})
+}
+
+// queuing is a PlanSink over an engine, which keeps the runs that each plan queued.
+type queuing struct {
+	*engine.Engine
+	queued [][]engine.Key
+}
+
+func (q *queuing) SetPlan(p *playbook.Plan) { q.queued = append(q.queued, q.Engine.SetPlan(p)) }
+
+// The controller compiles a playbook again after a while, as one that names a kind which isn't found: from the same
+// Playbook, Rules and catalog, its plan queues no run. A type's first record moves the catalog, after which the plan
+// queues them again.
+func TestARequeueThatCompilesTheSamePlanQueuesNoRun(t *testing.T) {
+	f := newFixtures(playbooktest.RoleReview())
+	e := newPlaybookEnv(t, f)
+	sink := &queuing{Engine: engine.New(engine.Options{})}
+	e.r.Plans = sink
+	admin := playbook.Ref{Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Name: "admin"}
+	sink.Put(playbook.Record{Name: "grants-admin", Type: playbooktest.Grants, Subject: admin})
+
+	e.reconcile(t, f.pb.Name)
+	e.reconcile(t, f.pb.Name)
+	sink.Put(playbook.Record{Name: "attest-admin", Type: playbooktest.Attest, Subject: admin})
+	e.reconcile(t, f.pb.Name)
+
+	adminReview := []engine.Key{{Playbook: f.pb.Name, Subject: admin}}
+	require.Equal(t, [][]engine.Key{adminReview, nil, adminReview}, sink.queued)
 }
 
 // failingKinds is a playbook.Kinds whose discovery of the API fails.

@@ -125,7 +125,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 	}
-	plan, err := playbook.Compile(&pb, byName, r.Catalog, r.Kinds)
+	plan, err := playbook.Compile(&pb, byName, r.Catalog, generation, r.Kinds)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

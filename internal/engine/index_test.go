@@ -77,7 +77,7 @@ func record(name, evidenceType string, subject playbook.Ref) playbook.Record {
 // compile compiles pb with the Rules, the catalog and the kinds of playbooktest.
 func compile(t *testing.T, pb *configv1alpha1.Playbook) *playbook.Plan {
 	t.Helper()
-	plan, err := playbook.Compile(pb, playbooktest.Rules(), playbooktest.NewCatalog(), playbooktest.NewKinds())
+	plan, err := playbook.Compile(pb, playbooktest.Rules(), playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
 	require.NoError(t, err)
 	return plan
 }
@@ -312,13 +312,57 @@ func TestSetPlanQueuesItsSubjectsAndThoseOfTheKindItHad(t *testing.T) {
 	images := []engine.Key{{Playbook: cves, Subject: image}, {Playbook: cves, Subject: otherImage}}
 	require.ElementsMatch(t, images, e.SetPlan(compile(t, playbooktest.CVEs())), "every image, each once")
 
+	// Each change of the spec gives the playbook a new generation, as the API server does.
 	aboutRoles := playbooktest.CVEs()
 	aboutRoles.Spec.Subject = playbooktest.APIKind(playbooktest.Role)
+	aboutRoles.Generation = 1
 	roles := []engine.Key{{Playbook: cves, Subject: admin}}
 	require.ElementsMatch(t, slices.Concat(images, roles), e.SetPlan(compile(t, aboutRoles)), "the images and the roles")
+	aboutRoles.Generation = 2
 	require.ElementsMatch(t, roles, e.SetPlan(compile(t, aboutRoles)), "the roles alone, once it was about roles")
 	require.Empty(t, e.Put(record("presence-a", playbooktest.Presence, image)).Keys,
 		"an image's record no longer queues it")
+}
+
+// A plan compiled from what the last plan was compiled from, as when the Playbook controller looks at a playbook again
+// after a while, judges every subject as the last did, so it queues no run. Any change of what it is compiled from
+// queues its subjects.
+func TestSetPlanQueuesNothingForAPlanCompiledFromTheSameInputs(t *testing.T) {
+	type inputs struct {
+		pb         *configv1alpha1.Playbook
+		rules      map[string]*configv1alpha1.Rule
+		generation uint64 // the catalog's
+		kinds      playbooktest.Kinds
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(in *inputs)
+		queued bool
+	}{
+		{"nothing", func(*inputs) {}, false},
+		{"the Playbook's generation", func(in *inputs) { in.pb.Generation++ }, true},
+		{"the Playbook, deleted and created again", func(in *inputs) { in.pb.UID = "role-review-uid-2" }, true},
+		{"a Rule's generation", func(in *inputs) { in.rules[playbooktest.ReadOnly].Generation++ }, true},
+		{"a Rule, deleted and created again", func(in *inputs) { in.rules[playbooktest.ReadOnly].UID = "read-only-uid-2" }, true},
+		{"a Rule gone", func(in *inputs) { delete(in.rules, playbooktest.ReadOnly) }, true},
+		{"the catalog's generation", func(in *inputs) { in.generation++ }, true},
+		{"what the platform's kinds answer", func(in *inputs) { delete(in.kinds, playbooktest.Role) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine(t)
+			e.Put(record("grants", playbooktest.Grants, admin))
+			in := &inputs{pb: playbooktest.RoleReview(), rules: playbooktest.Rules(), generation: 1, kinds: playbooktest.NewKinds()}
+			in.pb.Generation = 1
+			compiled := func() *playbook.Plan {
+				plan, err := playbook.Compile(in.pb, in.rules, playbooktest.NewCatalog(), in.generation, in.kinds)
+				require.NoError(t, err)
+				return plan
+			}
+			require.NotEmpty(t, e.SetPlan(compiled()), "the first plan")
+			tc.change(in)
+			require.Equal(t, tc.queued, len(e.SetPlan(compiled())) > 0)
+		})
+	}
 }
 
 func TestMarkSyncedQueuesEverySubjectOfEveryPlan(t *testing.T) {

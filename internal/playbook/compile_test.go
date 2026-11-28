@@ -60,7 +60,7 @@ func nothing(fixtures) {}
 // compile compiles the fixtures with the Kinds of playbooktest.
 func (f fixtures) compile(t *testing.T) *playbook.Plan {
 	t.Helper()
-	plan, err := playbook.Compile(f.pb, f.rules, f.catalog, playbooktest.NewKinds())
+	plan, err := playbook.Compile(f.pb, f.rules, f.catalog, 0, playbooktest.NewKinds())
 	require.NoError(t, err)
 	return plan
 }
@@ -222,7 +222,7 @@ func TestReadiness(t *testing.T) {
 
 	t.Run("a Kinds that fails", func(t *testing.T) {
 		f := roleReview()
-		_, err := playbook.Compile(f.pb, f.rules, f.catalog, failingKinds{})
+		_, err := playbook.Compile(f.pb, f.rules, f.catalog, 0, failingKinds{})
 		require.ErrorIs(t, err, errNoDiscovery)
 	})
 }
@@ -462,7 +462,7 @@ func TestTheFixturesMayChangeWhileCodeReadsThem(t *testing.T) {
 	t.Run("the catalog", func(t *testing.T) {
 		catalog := playbooktest.NewCatalog()
 		concurrently(func() { catalog.SetType(playbooktest.Grants, playbook.Type{Subject: playbooktest.Role}) }, func() {
-			_, err := playbook.Compile(playbooktest.RoleReview(), playbooktest.Rules(), catalog, playbooktest.NewKinds())
+			_, err := playbook.Compile(playbooktest.RoleReview(), playbooktest.Rules(), catalog, 0, playbooktest.NewKinds())
 			require.NoError(t, err)
 		})
 	})
