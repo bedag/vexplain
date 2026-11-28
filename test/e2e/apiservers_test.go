@@ -31,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -73,7 +74,9 @@ subjects:
 // apiServer is one of vexplain's API servers, as the suite installs it, and the Evidence of its group.
 type apiServer struct {
 	// deployment is the server's Deployment, in the namespace of the install.
-	deployment   string
+	deployment string
+	// pods are the labels of its pods.
+	pods         client.MatchingLabels
 	apiService   string
 	groupVersion string
 	// evidences is the resource of its Evidence, as kubectl names it.
@@ -87,6 +90,7 @@ type apiServer struct {
 var (
 	spokeServer = apiServer{
 		deployment:   "vexplain-spoke-apiserver",
+		pods:         client.MatchingLabels{"app.kubernetes.io/component": "spoke-apiserver"},
 		apiService:   "apiservice/v1alpha1.cluster.vexplain.bedag.ch",
 		groupVersion: clusterv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "evidences.cluster.vexplain.bedag.ch",
@@ -94,6 +98,7 @@ var (
 	}
 	hubServer = apiServer{
 		deployment:   "vexplain-hub-apiserver",
+		pods:         client.MatchingLabels{"app.kubernetes.io/component": "hub-apiserver"},
 		apiService:   "apiservice/v1alpha1.fleet.vexplain.bedag.ch",
 		groupVersion: fleetv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "evidences.fleet.vexplain.bedag.ch",
@@ -156,6 +161,9 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 
 	It("keeps its objects across a restart", func() {
 		for _, s := range apiServers {
+			// The restart replaces the pods and their restart counts: these pods are checked now, the new ones at the
+			// suite's end.
+			requireNoRestarts(s.pods)
 			By("restarting " + s.deployment)
 			out, err := kubectl("", "rollout", "restart", "deployment/"+s.deployment, "-n", namespace)
 			Expect(err).NotTo(HaveOccurred(), out)
@@ -216,6 +224,13 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		metadata, ok := event.Object.(*metav1.PartialObjectMetadata)
 		Expect(ok).To(BeTrue(), "a metadata-only watch gives PartialObjectMetadata, not %T", event.Object)
 		Expect(metadata.Name).To(Equal("sbom-48mib"))
+
+		// An informer relists as a list of metadata alone, which client-go takes only as PartialObjectMetadata: the
+		// record is there, without its body.
+		var listed metav1.PartialObjectMetadataList
+		listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(hubServer.groupVersion, "EvidenceList"))
+		Expect(k8s.List(context.Background(), &listed)).To(Succeed())
+		Expect(listed.Items).To(ContainElement(HaveField("Name", "sbom-48mib")))
 
 		var evidence fleetv1alpha1.Evidence
 		Expect(k8s.Get(context.Background(), client.ObjectKey{Name: "sbom-48mib"}, &evidence)).To(Succeed())

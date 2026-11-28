@@ -57,6 +57,9 @@ spec:
 `
 )
 
+// managerPods are the labels of the manager's pods.
+var managerPods = client.MatchingLabels{"control-plane": "controller-manager"}
+
 // kubectl runs kubectl with the suite's kubeconfig, which the Makefile exports, and feeds it stdin.
 func kubectl(stdin string, args ...string) (string, error) {
 	cmd := exec.Command("kubectl", args...)
@@ -64,6 +67,22 @@ func kubectl(stdin string, args ...string) (string, error) {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 	return utils.Run(cmd)
+}
+
+// requireNoRestarts fails if no pod in the namespace of the install has one of the sets of labels, or if a container of
+// such a pod has restarted: a spec misses a crash that a restart recovered from, such as one out of memory.
+func requireNoRestarts(sets ...client.MatchingLabels) {
+	for _, labels := range sets {
+		var pods corev1.PodList
+		Expect(k8s.List(context.Background(), &pods, client.InNamespace(namespace), labels)).To(Succeed())
+		Expect(pods.Items).NotTo(BeEmpty(), "no pod has the labels %v", labels)
+		for _, p := range pods.Items {
+			for _, c := range p.Status.ContainerStatuses {
+				Expect(c.RestartCount).To(BeZero(), "container %s of pod %s, last terminated: %+v", c.Name, p.Name,
+					c.LastTerminationState.Terminated)
+			}
+		}
+	}
 }
 
 var _ = Describe("Phase 1", Ordered, func() {
@@ -108,23 +127,5 @@ var _ = Describe("Phase 1", Ordered, func() {
 		out, err := kubectl(ruleNamedTwice, "apply", "-f", "-")
 		Expect(err).To(HaveOccurred())
 		Expect(out).To(ContainSubstring("a playbook names each rule once"))
-	})
-
-	It("has not restarted the manager", func() {
-		// Nor the API servers: a spec misses a crash that a restart recovered from, such as one out of memory.
-		for _, labels := range []client.MatchingLabels{
-			{"control-plane": "controller-manager"},
-			{"app.kubernetes.io/component": "spoke-apiserver"},
-			{"app.kubernetes.io/component": "hub-apiserver"},
-		} {
-			var pods corev1.PodList
-			Expect(k8s.List(context.Background(), &pods, client.InNamespace(namespace), labels)).To(Succeed())
-			Expect(pods.Items).NotTo(BeEmpty(), "no pod has the labels %v", labels)
-			for _, p := range pods.Items {
-				for _, c := range p.Status.ContainerStatuses {
-					Expect(c.RestartCount).To(BeZero(), "container %s of pod %s", c.Name, p.Name)
-				}
-			}
-		}
 	})
 })

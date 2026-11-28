@@ -96,3 +96,12 @@ var _ = BeforeSuite(func() {
 		waitForTheAPIService(s.apiService, s.evidences)
 	}
 })
+
+// AfterSuite checks the pods of the manager and the API servers once every spec has run, in whatever order Ginkgo ran
+// the containers.
+var _ = AfterSuite(func() {
+	if k8s == nil {
+		return // BeforeSuite refused the cluster, which is never touched
+	}
+	requireNoRestarts(managerPods, spokeServer.pods, hubServer.pods)
+})
