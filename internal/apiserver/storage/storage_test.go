@@ -890,6 +890,88 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 	require.Equal(t, twoPages, bs.lists(), "the state, read in two pages")
 }
 
+// A watch's state is read page by page while writes go on: an object that a later page shows at a version above the
+// state's is left out of the state, and the store's watch from the state's version sends its changes, in order.
+func TestAWatchsStateLeavesOutWhatChangedAfterItsVersion(t *testing.T) {
+	mem := store.NewMemory(opts)
+	bs := &budgetedStore{Store: mem, scale: 1}
+	s := newEvidences(bs, 0)
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/"+name, evidence(name, workloads), nil, 0))
+	}
+	// One record a page: the store sees the storage's budget scaled down to one and a half of them.
+	stored, err := mem.Get(t.Context(), store.Key{Resource: evidences, Name: "a"})
+	require.NoError(t, err)
+	bs.scale = (32 << 20) / (int64(len(stored.Data)) * 3 / 2)
+	listed, err := mem.CurrentVersion(t.Context())
+	require.NoError(t, err)
+	// setSource changes c's source, and returns c as stored.
+	setSource := func(source string) *clusterv1alpha1.Evidence {
+		t.Helper()
+		out := &clusterv1alpha1.Evidence{}
+		require.NoError(t, s.GuaranteedUpdate(t.Context(), evidencesPrefix+"/c", out, false, nil,
+			apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
+				in.(*clusterv1alpha1.Evidence).Source = source
+				return in, nil
+			}), nil))
+		return out
+	}
+
+	w := watchAt(t, s, evidencesPrefix, apistorage.ListOptions{Predicate: withBookmarks, Recursive: true, SendInitialEvents: ptr.To(true)})
+	// The watch has read its first page, and waits to send it: c changes twice before its page is read.
+	changes := []*clusterv1alpha1.Evidence{setSource("first"), setSource("second")}
+	for _, want := range []string{"ADDED a", "ADDED b", fmt.Sprintf("BOOKMARK %d", listed)} {
+		require.Equal(t, want, describe(next(t, w)))
+	}
+	for _, want := range changes {
+		e := next(t, w)
+		require.Equal(t, "MODIFIED c", describe(e))
+		require.Equal(t, want.ResourceVersion, e.Object.(*clusterv1alpha1.Evidence).ResourceVersion)
+	}
+	nothing(t, w)
+}
+
+// writeBeforeGet makes write once, at the first Get after it is set: a write that comes between a read of the store's
+// version and a read of an object.
+type writeBeforeGet struct {
+	store.Store
+	write func()
+}
+
+func (w *writeBeforeGet) Get(ctx context.Context, key store.Key) (store.Object, error) {
+	if write := w.write; write != nil {
+		w.write = nil
+		write()
+	}
+	return w.Store.Get(ctx, key)
+}
+
+// A watch of one object reads the store's version, then the object: a write between the two reads is left out of its
+// state, and the store's watch from that version sends it.
+func TestAWatchOfOneObjectLeavesOutAWriteAfterItsVersion(t *testing.T) {
+	mem := store.NewMemory(opts)
+	wg := &writeBeforeGet{Store: mem}
+	s := newEvidences(wg, 0)
+	require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/"+shop, evidence(shop, workloads), nil, 0))
+	listed, err := mem.CurrentVersion(t.Context())
+	require.NoError(t, err)
+	var written store.Object
+	wg.write = func() {
+		o, err := mem.Get(t.Context(), store.Key{Resource: evidences, Name: shop})
+		require.NoError(t, err)
+		o.ResourceVersion = 0
+		written, err = mem.Update(t.Context(), o)
+		require.NoError(t, err)
+	}
+
+	w := watchAt(t, s, evidencesPrefix+"/"+shop, apistorage.ListOptions{Predicate: withBookmarks, SendInitialEvents: ptr.To(true)})
+	require.Equal(t, fmt.Sprintf("BOOKMARK %d", listed), describe(next(t, w)))
+	e := next(t, w)
+	require.Equal(t, "MODIFIED "+shop, describe(e))
+	require.Equal(t, written.ResourceVersion, versionOf(t, e.Object))
+	nothing(t, w)
+}
+
 func TestRESTOptionsGetterGivesEachResourceItsStorage(t *testing.T) {
 	g := storage.RESTOptionsGetter{Store: store.NewMemory(opts), Codec: codec}
 	o, err := g.GetRESTOptions(reports, &clusterv1alpha1.ResourceReport{})

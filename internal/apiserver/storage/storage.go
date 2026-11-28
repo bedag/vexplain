@@ -159,8 +159,9 @@ func (s *Storage) Delete(ctx context.Context, key string, out runtime.Object, pr
 // A watch at resource version "" or "0" starts with the state, unless SendInitialEvents is false, and so does one
 // with SendInitialEvents true at any version: an Added event for each object, read from a list page by page, and
 // then, with SendInitialEvents true and AllowWatchBookmarks, a bookmark at the list's version that marks the end of
-// the state. Its changes come from the list's version, the first page's. A watch without the state sends the changes
-// after its version, or from now at version 0.
+// the state. Its changes come from the list's version, the first page's. An object that a page shows at a version
+// above the list's, written while the state was read, stays out of the state: the changes after the list's version
+// send it, in their order. A watch without the state sends the changes after its version, or from now at version 0.
 //
 // A watch that allows bookmarks gets one every bookmarkInterval. Once a watch has its resource version, a failure is
 // an event of type Error that ends it, as the etcd storage of k8s.io/apiserver sends.
@@ -528,6 +529,9 @@ func (w *watcher) run() {
 	for {
 		for i, o := range w.state {
 			w.state[i] = store.Object{}
+			if o.ResourceVersion > w.last {
+				continue // the store's watch from the state's version sends it
+			}
 			obj, err := w.s.object(o)
 			if err != nil {
 				w.fail(err)
