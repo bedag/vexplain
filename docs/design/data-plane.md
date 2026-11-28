@@ -176,8 +176,10 @@ spec:
 - **A rule never sees a missing input.** When a record is missing or older than its type's maximum age, the rule
   isn't evaluated (section 6.4).
 - **A rule that fails while it runs,** such as on a field a record lacks, settles the finding as error and names the
-  rule. The list never falls through to a later rule **[call]**. A note that fails does the same, even after a rule
-  settled the finding, since its properties would otherwise be missing without a word.
+  rule. A field that a record lacks fails the rule unless the rest of the expression decides without it, as CEL's
+  `&&` and `||` do: `true || role.noSuchField` holds. A limit never decides that way: a rule that hits one, in any of
+  its expressions, fails. The list never falls through to a later rule **[call]**. A note that fails does the same,
+  even after a rule settled the finding, since its properties would otherwise be missing without a word.
 - **When several collectors deliver one input** for a subject, the rule is evaluated once per record. A rule towards
   pass or skip settles only when it holds for every record; a rule towards fail or warn settles when it holds for any
   **[call]**. A record that leaves another input missing, such as a key with no record, keeps a rule towards pass or
