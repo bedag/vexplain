@@ -256,7 +256,9 @@ spec:
   findings. So a misspelt `each` never reads as clean.
 - **Several producers of the findings type** add up: the findings are the union by `key`. A finding that several
   sources deliver is judged once per source's entry, and the most cautious outcome stands, in the order fail, warn,
-  error, pass, skip **[call]**.
+  error, pass, skip **[call]**. A stale record still lists its findings, but adds no coverage: a finding that only
+  stale records list is held open, its pass or skip turning into warn. A source whose every record is stale, beside
+  fresh records, makes the subject's own result warn, naming it.
 - **Without a findings line,** the subject itself is the one finding, as in the role review.
 - **Rules never raise findings.** They settle them or add notes.
 
