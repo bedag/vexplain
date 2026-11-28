@@ -35,11 +35,14 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
@@ -220,7 +223,34 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		Namespace: opts.OperatorNamespace, HTTPClient: opts.HTTPClient}
 	// What vexplain tells its collectors about the cluster, which each fire of the scheduler carries.
 	clusterContext := collectorclient.ClusterContext(mgr.GetClient(), opts.OperatorNamespace)
+	if err := registerAPIServers(mgr, opts, authority); err != nil {
+		return err
+	}
 	return registerDeployer(mgr, opts, collectorResync, authority, pool, mcpPool, clusterContext)
+}
+
+// apiServerResync is how often the manager looks again at the API servers' certificates and APIServices.
+const apiServerResync = time.Minute
+
+// registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
+// caBundle, at once and every minute. It runs on the leader. Every cluster runs a spoke server, and the hub
+// install includes the default one; the hub server only where the mode runs the hub role.
+func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
+	servers := []APIServer{SpokeAPIServer}
+	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
+		servers = append(servers, HubAPIServer)
+	}
+	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		wait.UntilWithContext(ctx, func(ctx context.Context) {
+			if err := EnsureAPIServers(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, servers); err != nil {
+				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
+			}
+		}, apiServerResync)
+		return nil
+	})); err != nil {
+		return fmt.Errorf("add the registration of the API servers: %w", err)
+	}
+	return nil
 }
 
 // registerDeployer sets up the Collector controller, the deployer, which runs each collector from

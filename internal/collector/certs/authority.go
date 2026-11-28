@@ -298,6 +298,24 @@ func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed
 		serverNames(collector, a.namespace))
 }
 
+// EnsureAPIServer writes the Secret <service>-tls of the API server behind the Service service, or renews what it holds,
+// as EnsureServer does for a collector: a certificate for a server only, for service.<namespace>.svc and
+// .svc.cluster.local. The API servers' Services never start with vexplain-collector-, so no collector's certificate
+// names one, and theirs can't call a collector.
+func (a *Authority) EnsureAPIServer(ctx context.Context, service string) (renewed bool, err error) {
+	name := service + "." + a.namespace + ".svc"
+	return a.ensureLeaf(ctx, service+"-tls", service, x509.ExtKeyUsageServerAuth, []string{name, name + ".cluster.local"})
+}
+
+// CABundle returns the authority's certificate in PEM, which the aggregator trusts for the API servers.
+func (a *Authority) CABundle(ctx context.Context) ([]byte, error) {
+	ca, err := a.ensureCA(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Clone(ca.certPEM), nil
+}
+
 // ensureLeaf writes the TLS Secret of the name with a certificate that the authority issues under the name commonName,
 // for usage alone and for dnsNames, or renews it, as EnsureServer says.
 func (a *Authority) ensureLeaf(ctx context.Context, secretName, commonName string, usage x509.ExtKeyUsage,

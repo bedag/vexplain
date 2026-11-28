@@ -979,3 +979,36 @@ func TestTheAuthorityServesClientsWhileItEnsuresSecrets(t *testing.T) {
 	require.NoError(t, verify(config.Certificates[0].Leaf, e.caCert(t, workloads), "", x509.ExtKeyUsageClientAuth,
 		t0.Add(61*day)))
 }
+
+func TestEnsureAPIServerIssuesAServingCertificateForTheService(t *testing.T) {
+	e := newEnv(t)
+	const service = "vexplain-spoke-apiserver"
+	renewed, err := e.authority.EnsureAPIServer(e.ctx, service)
+	require.NoError(t, err)
+	require.True(t, renewed)
+
+	s := e.secret(t, service+"-tls")
+	require.Equal(t, corev1.SecretTypeTLS, s.Type)
+	require.Equal(t, []string{caKey, certKey, keyKey}, slices.Sorted(maps.Keys(s.Data)))
+	pair, err := tls.X509KeyPair(s.Data[certKey], s.Data[keyKey])
+	require.NoError(t, err, "tls.key is the key of tls.crt")
+	cert := pair.Leaf
+	if cert == nil {
+		cert = parseCert(t, s.Data[certKey])
+	}
+	name := service + "." + namespace + ".svc"
+	require.Equal(t, []string{name, name + ".cluster.local"}, cert.DNSNames)
+	require.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, cert.ExtKeyUsage, "for a server only")
+	ca := parseCert(t, s.Data[caKey])
+	require.NoError(t, verify(cert, ca, name, x509.ExtKeyUsageServerAuth, t0))
+
+	written := e.versions(t)
+	renewed, err = e.authority.EnsureAPIServer(e.ctx, service)
+	require.NoError(t, err)
+	require.False(t, renewed, "a second call renews nothing")
+	require.Equal(t, written, e.versions(t))
+
+	bundle, err := e.authority.CABundle(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, s.Data[caKey], bundle)
+}

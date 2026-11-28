@@ -323,3 +323,19 @@ func TestTheInstallRunsNoAgentWorkers(t *testing.T) {
 		}
 	}
 }
+
+// The manager reads and patches its own two APIServices to set their caBundle, and no other.
+func TestTheManagersRoleReachesOnlyItsTwoAPIServices(t *testing.T) {
+	role := rolesIn(t, "role.yaml")["ClusterRole/manager-role"]
+	var rules []rbacv1.PolicyRule
+	for _, rule := range role.Rules {
+		if slices.Contains(rule.Resources, "apiservices") {
+			rules = append(rules, rule)
+		}
+	}
+	require.Equal(t, []rbacv1.PolicyRule{{
+		APIGroups: []string{"apiregistration.k8s.io"}, Resources: []string{"apiservices"},
+		ResourceNames: []string{"v1alpha1.cluster.vexplain.bedag.ch", "v1alpha1.fleet.vexplain.bedag.ch"},
+		Verbs:         []string{"get", "patch"},
+	}}, rules)
+}
