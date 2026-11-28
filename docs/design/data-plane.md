@@ -12,8 +12,9 @@ Collectors deliver **evidence**, each record about one **subject** and naming th
 concerns. A **playbook** names the kind of subject it judges, the kinds of resources it reports on, and an ordered
 list of **rules**. The **engine** on the hub runs the playbook once per subject: rules that read only the subject's
 evidence run once and hold for every resource, and rules that read a resource's evidence run per resource. The first
-rule that settles a finding decides its **outcome**. At the end of a run, the engine rebuilds the **report** of each
-touched resource from all of its results, and writes it into the resource's cluster.
+rule that settles a finding decides its **outcome**. Once a run's results are stored, the **report builder** beside the
+engine rebuilds the **report** of each touched resource from all of its results, and writes it into the resource's
+cluster.
 
 ## 2. Evidence
 
@@ -238,7 +239,7 @@ spec:
   playbook's report kinds. A subject that is itself of a report kind is reported on itself.
 - **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
   labels come from the Spoke objects on the hub, and namespace labels from the hub's watch of each spoke's
-  Namespaces. A resource whose namespace the hub doesn't know yet waits until it does **[call]**.
+  Namespaces and, for the hub's own cluster, from the manager's own cache. A resource whose namespace the hub doesn't know yet waits until it does **[call]**.
 - **`match.namespaces` never leaves out a cluster-scoped resource,** such as a ClusterRole, as an admission webhook's
   `namespaceSelector` never skips one. A Namespace is matched on its own labels.
 
@@ -323,8 +324,9 @@ For one playbook and one subject:
 4. **Evaluate** per finding and resource, in the playbook's order, until a rule settles. Rules that read only the
    subject's evidence are evaluated once, and their outcome is reused for every resource.
 5. **Store** the results in the hub API server: one per playbook, subject, finding and resource.
-6. **Rebuild the report** of each touched resource from all of its results, of every playbook and subject, and write
-   it into the resource's cluster when it changed.
+6. **The reports follow.** The report builder, a controller of its own beside the engine that reads the stored results
+   alone, rebuilds the report of each touched resource from all of its results, of every playbook and subject, and
+   writes it into the resource's cluster when it changed (section 7.2) **[call]**.
 
 A run that starts while another runs for the same playbook and subject waits for it.
 
@@ -360,7 +362,8 @@ A run that starts while another runs for the same playbook and subject waits for
 ### 6.5 Removal
 
 - When the last record about a subject goes, its results go, and the reports that held them are rebuilt.
-- When no record names a resource any more, its report is deleted from its cluster.
+- When no record names a resource any more, its results go, and the report builder deletes its report from its
+  cluster.
 
 ### 6.6 A cluster out of reach
 
@@ -380,8 +383,9 @@ can move to OpenReports once that API leaves alpha.
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
 kind: ResourceReport
 metadata:
-  name: deployment-shop
+  name: deployment-shop-821af51496
   namespace: team-a
+  labels: {app.kubernetes.io/managed-by: vexplain}
 scope: {apiVersion: apps/v1, kind: Deployment, namespace: team-a, name: shop}
 summary: {pass: 31, fail: 4, warn: 2, error: 0, skip: 1}
 results:
@@ -391,7 +395,7 @@ results:
   result: pass
   message: the vulnerable feature is turned off in this workload's configuration
   properties:
-    subject: Image/sha256:aa11…
+    subject: Image.vexplain.bedag.ch/sha256:aa11…
     vulnerabilityID: CVE-2026-1111
     packageID: pkg:deb/debian/openssl@3.0.13
     vex.status: not_affected
@@ -399,8 +403,25 @@ results:
     urgency: high
 ```
 
-- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterResourceReport` **[call]**.
-- **A report lists every result,** passes included, so that it shows what was checked. Its `summary` counts them.
+- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterResourceReport` **[call]**. The discovery of the
+  resource's cluster says which kinds are cluster-scoped, and gives the report's `apiVersion`, since a result names a
+  resource by group and kind. A resource whose kind the cluster doesn't serve, whose namespace disagrees with its kind,
+  or whose report name another resource shares, gets no new report, and a report it has becomes one error row that
+  says why, such as "the kind Widget.example.com isn't served by the cluster's API", keeping its scope: so it neither
+  keeps a stale pass nor falls silent. A discovery that fails writes nothing **[call]**.
+- **A report's name** is its resource's kind and name, lowercased, with a dash for every character but a–z and 0–9,
+  and the first 10 hex digits of the SHA-256 of `<group>/<kind>/<name>`, cut to fit 253 characters: so two resources
+  of one kind and name in two groups get two reports **[call]**.
+- **Each row is one result:** `source` vexplain, `policy` the playbook, `rule`, `result`, `message`, `timestamp` when
+  the result last changed, and `properties`: the rule's properties, the finding's key fields, and `subject`, written
+  `Kind.group/namespace/name`, without the group or the namespace where the subject has none. A rule's property gives
+  way to a finding's field or `subject` of the same key **[call]**.
+- **A report lists every result,** passes included, so that it shows what was checked. Its `summary` counts them. A
+  report holds at most 10000 results, and 8 MiB of them, what the spoke's memory allows for one write; past either it
+  keeps the most cautious first, in the order fail, warn, error, pass, skip, and its `summary` still counts every result
+  **[call]**.
+- **The hub labels each report it writes** `app.kubernetes.io/managed-by: vexplain`, and never deletes or rewrites a
+  report without the label, unless it needs that report's name **[call]**.
 - **Resource owners read their reports** through a ClusterRole that aggregates into the built-in `view` role.
 
 ### 7.2 Built whole, never merged
@@ -413,6 +434,22 @@ The hub lists each spoke's reports only to compare them with what it holds, as a
 actual state: it writes the ones that differ or are missing, and deletes the ones whose resource it no longer reports
 on. So a spoke whose store was wiped, and reports left behind after the hub lost its own store, both come right on
 the next comparison.
+
+The report builder compares one cluster at a time **[call]**:
+
+- **After a change:** it watches the hub's results, and compares a cluster once that cluster's results have stayed
+  unchanged for 5 seconds, and at least once a minute while they keep changing, so that a run's burst of writes
+  becomes one write of each report, as the EndpointSlice controller batches a burst of pod changes into fewer writes.
+- **Every minute** it lists each cluster's reports by their metadata, and compares the cluster again when a report
+  went, appeared or changed since its last comparison, so that a wiped or edited report comes right within a minute.
+- **Two comparisons before a delete:** it deletes a report only when two successful comparisons in a row find no
+  result for its resource, so that a list that reads past a run's writes never deletes a report it would write again.
+- **Nothing on an error:** a comparison that can't read the results, the cluster's discovery or its reports writes and
+  deletes nothing; one in which the spoke refuses a report goes on with the other reports, and deletes nothing. A
+  report whose namespace is gone or ending is left out until the namespace is back.
+- **One way into every cluster:** it reaches each cluster through one interface. Until remote spokes are built on this
+  path, the hub's own cluster is the only one, under the name that the OperatorConfig's `clusterName` gives it, and the
+  results of other clusters wait.
 
 ### 7.3 The fleet view
 
@@ -485,7 +522,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 2. **The API servers and their storage,** in both modes.
 3. **Collectors on the new contract,** after the collector API's design.
 4. **Rules, playbooks and the engine.**
-5. **Reports, and the fleet view** after its short design.
+5. **Reports;** the fleet view follows its short design.
 6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before.
 7. **The triage plane,** after its design.
 8. **Metrics.**
@@ -496,7 +533,7 @@ goes in phase 1. The triage plane stays broken until phase 7; its code is parked
 ## 11. Left to the builder
 
 - The SQL schema, and the indexes the fleet view needs.
-- How a subject is written as a string, where one is needed, such as in a CloudEvent's `subject`.
-- How a report's name is derived from its resource's kind and name.
+- How a subject is written as a string outside a report, such as in a CloudEvent's `subject` (a report's rows write
+  it as section 7.1 says).
 - How results are cached between runs, so that rules on a subject's evidence aren't evaluated again for an unchanged
   subject.

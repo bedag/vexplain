@@ -16,6 +16,8 @@
 
 - One path for every cluster, so no second renderer for remote clusters.
 - The hub holds write access to the spokes' reports.
+- Until remote spokes are built on this path, the hub writes its own cluster's reports with the manager's credential,
+  which holds the report writes in every install, and lists those reports to compare them rather than watching them.
 
 **Precedents:** Red Hat ACM's `local-cluster` and RHACS's secured cluster beside Central treat the hub's cluster like
 any other; Argo CD, Karmada's push mode and Cluster API connect from the center to each cluster.

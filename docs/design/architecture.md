@@ -93,7 +93,8 @@ playbooks, to be read when the triage plane is designed.
 | Spoke controller | data | every cluster | Runs its cluster's collectors and keeps their evidence in the spoke API server |
 | Spoke API server | data | every cluster | Serves that cluster's evidence and its reports (`cluster.vexplain.bedag.ch`) |
 | Hub controller | data | hub | Copies each spoke's evidence, runs operation collectors such as the scanner, runs the engine, writes reports into each spoke |
-| Engine | data | hub, in the hub controller | Runs each playbook once per subject and turns the results into reports |
+| Engine | data | hub, in the hub controller | Runs each playbook once per subject and stores the results |
+| Report builder | data | hub, in the hub controller | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
 | Hub API server | data | hub | Serves the fleet's evidence, the results and the fleet view (`fleet.vexplain.bedag.ch`) |
 | Investigations, agent workers | triage | hub | Take open findings to the agent; designed in the triage plane |
 
@@ -124,6 +125,9 @@ flowchart TB
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports and namespaces,
   and writes each spoke's reports. Its credential on a spoke allows exactly that. No spoke holds a credential for the
   hub.
+- **Until remote spokes are built on this path,** the hub writes its own cluster's reports with the manager's
+  credential, which holds the report writes in every install, and lists those reports to compare them rather than
+  watching them **[call]**.
 - **The hub decides.** It runs every playbook, so each subject is judged once for the fleet and the engine runs in one
   place.
 - **Collectors run where their data is:** stream collectors on each spoke, watching its cluster; operation
@@ -165,9 +169,9 @@ sequenceDiagram
   Hub->>SA: rewrite the report of each touched resource
 ```
 
-A run covers one subject, such as one image, and every resource it touches. The report of each touched resource is
-rebuilt whole from all of that resource's results at the end of the run, and written only when it changed. The
-[data plane](data-plane.md) designs the run.
+A run covers one subject, such as one image, and every resource it touches. Once the run's results are stored, the
+report builder rebuilds the report of each touched resource whole from all of that resource's results, and writes it
+only when it changed. The [data plane](data-plane.md) designs the run and the reports.
 
 ## 8. API groups
 

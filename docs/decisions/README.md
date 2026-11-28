@@ -16,7 +16,7 @@ One short file per decision, numbered in order.
 | [0006](0006-playbook-subject-report-findings.md) | A playbook names its subject, its report kinds and its findings |
 | [0007](0007-rule-order-and-priority.md) | Rules run in list order, unless a priority says otherwise; the first that settles wins |
 | [0008](0008-missing-evidence.md) | Missing evidence never settles; only the findings source is required |
-| [0009](0009-runs-on-the-hub.md) | The hub runs every playbook, once per subject, and rebuilds reports at the end of a run |
+| [0009](0009-runs-on-the-hub.md) | The hub runs every playbook, once per subject, and rebuilds reports from the stored results |
 | [0010](0010-one-report-per-resource.md) | One report per resource, in OpenReports' shape, on the resource's cluster |
 | [0011](0011-aggregated-api-servers.md) | Evidence, results and reports live in vexplain's own aggregated API servers |
 | [0012](0012-hub-and-spoke.md) | Hub and spoke are separate everywhere; the hub connects to each spoke |
