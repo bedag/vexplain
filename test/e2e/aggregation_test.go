@@ -1,0 +1,237 @@
+//go:build e2e
+
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"reflect"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/runtime/serializer/streaming"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/util/cert"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bedag/vexplain/test/utils"
+)
+
+const (
+	aggregationImage        = "example.com/vexplain-aggregation-apiserver:e2e"
+	aggregationNamespace    = "vexplain-aggregation-test"
+	aggregationGroupVersion = "aggregation.vexplain.bedag.ch/v1alpha1"
+	aggregationAPIService   = "apiservice/v1alpha1.aggregation.vexplain.bedag.ch"
+	aggregationDeployment   = "deployment/aggregation-apiserver"
+	aggregationInstall      = "test/aggregation/install.yaml"
+	// maxRequestBytes is the request limit of vexplain's API servers: the evidence of a large image's SBOM can pass
+	// 12 MiB as JSON.
+	maxRequestBytes = 64 << 20
+)
+
+// The aggregation layer proves, with a server of the suite's own, that kube-apiserver proxies objects far larger than
+// etcd allows to a server on k8s.io/apiserver: that server's request limit is the only one. It also pins what
+// client-go can't do with them: decode a watch event above 16 MiB. So a client of bulky evidence watches metadata
+// only, and reads a body with a get.
+var _ = Describe("The aggregation layer", Ordered, func() {
+	BeforeAll(func() {
+		By("building and loading the image of the suite's aggregated API server")
+		_, err := utils.Run(exec.Command("docker", "build", "--target", "aggregation-apiserver",
+			"-t", aggregationImage, "."))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(utils.LoadImageToKindClusterWithName(aggregationImage)).To(Succeed())
+
+		By("installing it, with a serving certificate that its APIService trusts")
+		// Cleanups run last in, first out: the APIService goes first, so that discovery never names a server that is
+		// gone.
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", aggregationInstall)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", aggregationAPIService)
+		out, err := kubectl("", "apply", "-f", aggregationInstall)
+		Expect(err).NotTo(HaveOccurred(), out)
+		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey(
+			"aggregation-apiserver."+aggregationNamespace+".svc", nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8s.Create(context.Background(), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "aggregation-apiserver-tls", Namespace: aggregationNamespace},
+			Type:       corev1.SecretTypeTLS,
+			Data:       map[string][]byte{corev1.TLSCertKey: certPEM, corev1.TLSPrivateKeyKey: keyPEM},
+		})).To(Succeed())
+		// JSON gives a []byte as base64, which is what caBundle holds.
+		bundle, err := json.Marshal(map[string]any{"spec": map[string]any{"caBundle": certPEM}})
+		Expect(err).NotTo(HaveOccurred())
+		out, err = kubectl("", "patch", aggregationAPIService, "--type=merge", "-p", string(bundle))
+		Expect(err).NotTo(HaveOccurred(), out)
+		waitForTheAPIService()
+	})
+
+	AfterEach(func() {
+		if CurrentSpecReport().Failed() {
+			logs, _ := kubectl("", "logs", "-n", aggregationNamespace, aggregationDeployment, "--tail=200")
+			AddReportEntry("aggregation-apiserver logs", logs)
+		}
+	})
+
+	It("refuses a 5 MiB object at the API server's default request limit of 3 MiB", func() {
+		manifest, _ := bigEvidence("big-5mib", 5<<20)
+		out, err := kubectl(manifest, "create", "-f", "-")
+		Expect(err).To(HaveOccurred())
+		Expect(out).To(ContainSubstring("Request entity too large: limit is 3145728"))
+	})
+
+	It("passes a 5 MiB object to an API server whose limit is 64 MiB: create, get and watch", func() {
+		By("raising the server's limit to 64 MiB")
+		out, err := kubectl("", "patch", aggregationDeployment, "-n", aggregationNamespace, "--type=json", "-p",
+			fmt.Sprintf(`[{"op":"add","path":"/spec/template/spec/containers/0/args/-",`+
+				`"value":"--max-request-bytes=%d"}]`, maxRequestBytes))
+		Expect(err).NotTo(HaveOccurred(), out)
+		out, err = kubectl("", "rollout", "status", aggregationDeployment, "-n", aggregationNamespace,
+			"--timeout=180s")
+		Expect(err).NotTo(HaveOccurred(), out)
+		waitForTheAPIService()
+
+		events := watchEvidence("big-5mib", &unstructured.UnstructuredList{})
+		manifest, data := bigEvidence("big-5mib", 5<<20)
+		createEvidence(manifest)
+		Expect(reflect.DeepEqual(getData("big-5mib"), data)).To(BeTrue(),
+			"kubectl get gives other data than the %d bytes of JSON that were sent", len(manifest))
+
+		var event watch.Event
+		Eventually(events).Should(Receive(&event))
+		Expect(event.Type).To(Equal(watch.Added), "%v", errorOf(event))
+		evidence, ok := event.Object.(*unstructured.Unstructured)
+		Expect(ok).To(BeTrue(), "an unstructured watch gives Unstructured, not %T", event.Object)
+		Expect(evidence.GetName()).To(Equal("big-5mib"))
+		Expect(reflect.DeepEqual(evidence.Object["data"], data)).To(BeTrue(),
+			"the watch gives other data than the %d bytes of JSON that were sent", len(manifest))
+	})
+
+	It("passes a 48 MiB object, which kubectl creates and gets, and which a metadata-only watch reports", func() {
+		// The request that client-go's metadata informer makes: it asks for PartialObjectMetadata, which the server
+		// gives by content negotiation, so each event carries the object's metadata alone.
+		events := watchEvidence("big-48mib", &metav1.PartialObjectMetadataList{})
+		manifest, data := bigEvidence("big-48mib", 48<<20)
+		createEvidence(manifest)
+		Expect(reflect.DeepEqual(getData("big-48mib"), data)).To(BeTrue(),
+			"kubectl get gives other data than the %d bytes of JSON that were sent", len(manifest))
+
+		var event watch.Event
+		Eventually(events).Should(Receive(&event))
+		Expect(event.Type).To(Equal(watch.Added), "%v", errorOf(event))
+		evidence, ok := event.Object.(*metav1.PartialObjectMetadata)
+		Expect(ok).To(BeTrue(), "a metadata-only watch gives PartialObjectMetadata, not %T", event.Object)
+		Expect(evidence.Name).To(Equal("big-48mib"))
+	})
+
+	It("passes a 20 MiB object that a full-object watch can't decode in client-go", func() {
+		events := watchEvidence("big-20mib", &unstructured.UnstructuredList{})
+		manifest, _ := bigEvidence("big-20mib", 20<<20)
+		createEvidence(manifest)
+
+		var event watch.Event
+		Eventually(events).Should(Receive(&event))
+		Expect(event.Type).To(Equal(watch.Error))
+		// client-go's error: it decodes a watch event of at most 16 MiB, and ends the watch.
+		Expect(errorOf(event)).To(MatchError(ContainSubstring(streaming.ErrObjectTooLarge.Error())))
+	})
+})
+
+// waitForTheAPIService waits until kube-apiserver finds the suite's aggregated API server available, and then until
+// its discovery names the server's resources, which it learns a moment later, and the server answers.
+func waitForTheAPIService() {
+	out, err := kubectl("", "wait", "--for=condition=Available", aggregationAPIService, "--timeout=180s")
+	Expect(err).NotTo(HaveOccurred(), out)
+	Eventually(func() error {
+		_, err := kubectl("", "get", "evidences.aggregation.vexplain.bedag.ch")
+		return err
+	}).Should(Succeed())
+}
+
+// bigEvidence returns an Evidence named name of the suite's aggregated group, as JSON, whose data passes size bytes as
+// JSON, and that data as a JSON decoder gives it. The data has the shape of an SBOM: a list of packages.
+func bigEvidence(name string, size int) (string, any) {
+	var data bytes.Buffer
+	data.WriteString(`{"packages":[`)
+	for i := 0; data.Len() <= size; i++ {
+		if i > 0 {
+			data.WriteByte(',')
+		}
+		_, _ = fmt.Fprintf(&data, `{"name":"pkg-%06d","version":"1.0.%d"}`, i, i)
+	}
+	data.WriteString(`]}`)
+	var decoded any
+	Expect(json.Unmarshal(data.Bytes(), &decoded)).To(Succeed())
+	manifest, err := json.Marshal(map[string]any{
+		"apiVersion": aggregationGroupVersion,
+		"kind":       "Evidence",
+		"metadata":   map[string]any{"name": name},
+		"type":       "example.sbom.v1alpha1",
+		"source":     "e2e",
+		"time":       "2026-11-28T00:00:00Z",
+		"subject":    map[string]any{"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:aa11"},
+		"data":       json.RawMessage(data.Bytes()),
+	})
+	Expect(err).NotTo(HaveOccurred())
+	return string(manifest), decoded
+}
+
+// watchEvidence starts a watch of the Evidence named name through k8s, in the form of list, and stops it after the
+// spec. Started before the create, it gives the create's event first.
+func watchEvidence(name string, list client.ObjectList) <-chan watch.Event {
+	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(aggregationGroupVersion, "EvidenceList"))
+	w, err := k8s.Watch(context.Background(), list, client.MatchingFields{"metadata.name": name})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(w.Stop)
+	return w.ResultChan()
+}
+
+// createEvidence creates the Evidence of manifest with kubectl, through the aggregation layer.
+func createEvidence(manifest string) {
+	By(fmt.Sprintf("creating an Evidence of %d bytes as JSON", len(manifest)))
+	out, err := kubectl(manifest, "create", "-f", "-")
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
+// getData gets the Evidence named name with kubectl, through the aggregation layer, and returns its data.
+func getData(name string) any {
+	out, err := utils.RunStdout(exec.Command("kubectl", "get", "evidences.aggregation.vexplain.bedag.ch", name,
+		"-o", "json"))
+	Expect(err).NotTo(HaveOccurred())
+	var evidence struct {
+		Data any `json:"data"`
+	}
+	Expect(json.Unmarshal([]byte(out), &evidence)).To(Succeed())
+	return evidence.Data
+}
+
+// errorOf returns the error that an Error event carries, and nil for any other event: its object can be megabytes,
+// which a failure message must not print.
+func errorOf(event watch.Event) error {
+	if event.Type != watch.Error {
+		return nil
+	}
+	return apierrors.FromObject(event.Object)
+}

@@ -105,8 +105,9 @@ test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
 # The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
-# with its kubeconfig. It builds and loads the manager's image only, installs the CRDs, the RBAC and the manager
-# from test/e2e/config, without the built-in collectors, and runs the scenarios of the current phase.
+# with its kubeconfig. It builds and loads the manager's image, installs the CRDs, the RBAC and the manager from
+# test/e2e/config, without the built-in collectors, and its own aggregated API server from test/aggregation, and runs
+# the scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e

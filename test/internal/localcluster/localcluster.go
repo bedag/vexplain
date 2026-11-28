@@ -53,8 +53,8 @@ var (
 // kindContextPrefix starts the name of the context that kind writes for each of its clusters: kind-<cluster>.
 const kindContextPrefix = "kind-"
 
-// Connect returns a client for the current context of the kubeconfig that KUBECONFIG names, if that is a local
-// kind cluster. It refuses unless all four hold:
+// Connect returns a client, which watches too, for the current context of the kubeconfig that KUBECONFIG names, if
+// that is a local kind cluster. It refuses unless all four hold:
 //   - KUBECONFIG is set, and not to nothing (ErrNoKubeconfig). Connect never falls back, as kubectl does, to
 //     the default kubeconfig of a developer, whose current context can be any cluster, nor to the configuration
 //     of a pod. A kind cluster has a kubeconfig of its own, such as the one that make setup-test-e2e writes.
@@ -65,14 +65,14 @@ const kindContextPrefix = "kind-"
 //
 // A cluster that is refused is never touched. tune, if given, changes the configuration of the client, such as
 // its rate limit, once every check has passed: it never sees the configuration of a cluster that is refused.
-func Connect(scheme *runtime.Scheme, tune ...func(*rest.Config)) (client.Client, error) {
+func Connect(scheme *runtime.Scheme, tune ...func(*rest.Config)) (client.WithWatch, error) {
 	return ConnectTo(os.Getenv(clientcmd.RecommendedConfigPathEnvVar), scheme, tune...)
 }
 
 // ConnectTo is Connect for the kubeconfig that paths names, in the form of KUBECONFIG, rather than the one that
 // KUBECONFIG names: a tool that works on several clusters names the kubeconfig of each. It refuses as Connect does, and
 // an empty paths with ErrNoKubeconfig.
-func ConnectTo(paths string, scheme *runtime.Scheme, tune ...func(*rest.Config)) (client.Client, error) {
+func ConnectTo(paths string, scheme *runtime.Scheme, tune ...func(*rest.Config)) (client.WithWatch, error) {
 	if strings.TrimSpace(paths) == "" {
 		return nil, ErrNoKubeconfig
 	}
@@ -100,7 +100,7 @@ func ConnectTo(paths string, scheme *runtime.Scheme, tune ...func(*rest.Config))
 	for _, change := range tune {
 		change(cfg)
 	}
-	return client.New(cfg, client.Options{Scheme: scheme})
+	return client.NewWithWatch(cfg, client.Options{Scheme: scheme})
 }
 
 // IsLoopback reports whether the address of an API server, a URL or a host with a port as a client config has it,

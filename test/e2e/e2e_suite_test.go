@@ -43,7 +43,7 @@ const (
 )
 
 // k8s talks to the kind cluster of the suite, which localcluster.Connect has checked.
-var k8s client.Client
+var k8s client.WithWatch
 
 // TestE2E runs the end-to-end suite on the kind cluster that the Makefile creates, with its own kubeconfig.
 func TestE2E(t *testing.T) {
