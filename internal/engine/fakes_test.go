@@ -18,28 +18,50 @@ package engine_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
-// Bodies is an engine.Bodies over the records that a test sets; the zero Bodies holds none. Envelope is Record with
-// Data nil, and the calls of each are counted, so that a test can tell which one a path used. Its methods hold a lock,
-// so that the engine's workers may call it at once.
+// Bodies is an engine.Bodies over the records that a test puts; the zero Bodies holds none. Envelope is Record with
+// Data nil, and the calls of each are counted, so that a test can tell which one a path used. A test can make every
+// read fail, and act while Record reads a record, as a record that lands in the index meanwhile. Its methods hold a
+// lock, so that the engine's workers may call it at once.
 type Bodies struct {
-	mu      sync.Mutex
-	records map[string]playbook.Record // by name
-	calls   map[string]int             // by method
+	mu       sync.Mutex
+	records  map[string]playbook.Record // by name
+	calls    map[string]int             // by method
+	err      error                      // what every read returns once Fail set it
+	onRecord func(name string)          // what Record calls before it reads the record of name
 }
 
-// Set makes records the records that b holds, by name.
-func (b *Bodies) Set(records ...playbook.Record) {
+// Put holds records in b, each in place of the record of its name.
+func (b *Bodies) Put(records ...playbook.Record) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.records = map[string]playbook.Record{}
+	if b.records == nil {
+		b.records = map[string]playbook.Record{}
+	}
 	for _, r := range records {
 		b.records[r.Name] = r
 	}
+}
+
+// Fail makes every read fail with err from now on, or, with nil, succeed again.
+func (b *Bodies) Fail(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.err = err
+}
+
+// OnRecord makes Record call f with the name of the record before it reads it, outside b's lock, so that f may change
+// the engine and b.
+func (b *Bodies) OnRecord(f func(name string)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onRecord = f
 }
 
 // Calls returns how often method, Record or Envelope, was called.
@@ -51,25 +73,70 @@ func (b *Bodies) Calls(method string) int {
 
 // Record returns the record of name whole.
 func (b *Bodies) Record(_ context.Context, name string) (playbook.Record, bool, error) {
-	r, ok := b.read("Record", name)
-	return r, ok, nil
+	b.mu.Lock()
+	f := b.onRecord
+	b.mu.Unlock()
+	if f != nil {
+		f(name)
+	}
+	return b.read("Record", name)
 }
 
 // Envelope returns the record of name without its data.
 func (b *Bodies) Envelope(_ context.Context, name string) (playbook.Record, bool, error) {
-	r, ok := b.read("Envelope", name)
+	r, ok, err := b.read("Envelope", name)
 	r.Data = nil
-	return r, ok, nil
+	return r, ok, err
 }
 
-// read counts a call of method, and returns the record of name.
-func (b *Bodies) read(method, name string) (playbook.Record, bool) {
+// read counts a call of method, and returns the record of name, or the error that Fail set.
+func (b *Bodies) read(method, name string) (playbook.Record, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.calls == nil {
 		b.calls = map[string]int{}
 	}
 	b.calls[method]++
+	if b.err != nil {
+		return playbook.Record{}, false, b.err
+	}
 	r, ok := b.records[name]
-	return r, ok
+	return r, ok, nil
+}
+
+// Results is an engine.Results that records each call of Replace; the zero Results has recorded none. A test can make
+// Replace fail. Its methods hold a lock, so that the engine's workers may call it at once.
+type Results struct {
+	mu    sync.Mutex
+	calls []Call
+	err   error
+}
+
+// Call is a call of Replace: the playbook's name, the subject and the results.
+type Call struct {
+	Playbook string
+	Subject  playbook.Ref
+	Results  []fleetv1alpha1.Result
+}
+
+// Replace records the call, and returns the error that Fail set.
+func (r *Results) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, Call{Playbook: name, Subject: subject, Results: results})
+	return r.err
+}
+
+// Fail makes Replace fail with err from now on, or, with nil, succeed again.
+func (r *Results) Fail(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+}
+
+// Calls returns the calls of Replace, in order.
+func (r *Results) Calls() []Call {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.calls)
 }
