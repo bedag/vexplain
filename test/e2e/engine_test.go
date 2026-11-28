@@ -241,6 +241,29 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 		}).Should(Succeed())
 	})
 
+	It("gives a playbook deleted and created again its results back, owned by the new playbook", func() {
+		ctx := context.Background()
+		var pb configv1alpha1.Playbook
+		Expect(k8s.Get(ctx, client.ObjectKey{Name: roleReview}, &pb)).To(Succeed())
+		before := verdicts(resultsOf(Default, roleReview))
+		Expect(before).To(HaveLen(2), "viewer and platform-view")
+
+		Expect(k8s.Delete(ctx, &pb)).To(Succeed())
+		// At once, so that its runs meet the results of the one before while the garbage collector removes them.
+		again := &configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: roleReview}, Spec: pb.Spec}
+		Expect(k8s.Create(ctx, again)).To(Succeed())
+		ownedByAgain := func(g Gomega) {
+			results := resultsOf(g, roleReview)
+			g.Expect(verdicts(results)).To(ConsistOf(before))
+			for _, r := range results {
+				g.Expect(r.OwnerReferences).To(ConsistOf(HaveField("UID", again.UID)), r.Name)
+			}
+		}
+		Eventually(ownedByAgain).Should(Succeed())
+		// The garbage collector deletes no result that names the new playbook, also one that it read before.
+		Consistently(ownedByAgain).WithTimeout(10 * time.Second).WithPolling(time.Second).Should(Succeed())
+	})
+
 	It("deletes a playbook's results with the playbook", func() {
 		Expect(k8s.Delete(context.Background(),
 			&configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: roleReview}})).To(Succeed())

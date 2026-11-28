@@ -40,6 +40,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllertest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -226,6 +227,47 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 			require.Zero(t, lists.left(), "a list of the results that was to fail didn't run")
 		})
 	}
+}
+
+// A playbook deleted and created again under its name runs while the garbage collector still removes the results of the
+// one before, which its runs list and update to their new owner. A result that the collector removes after the list
+// answers its update with NotFound, and is created again, so every subject's results come back.
+func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
+	config, c := serveHub(t)
+	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	var collecting atomic.Bool
+	collector := interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if collecting.Load() {
+				assert.NoError(t, c.Delete(ctx, obj), "the garbage collector removes the result first")
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	}
+	h, _ := startOn(t, newManager(t, config, collector), Options{})
+	want := map[string]verdict{viewer: readOnly, platformView: platformDefault}
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	requireVerdicts(t, c, want)
+
+	h.DeletePlan(roleReview)
+	again := playbooktest.RoleReview()
+	again.UID = "role-review-uid-2"
+	collecting.Store(true)
+	h.SetPlan(compile(t, again, playbooktest.NewCatalog()))
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var list fleetv1alpha1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: roleReview})) {
+			return
+		}
+		got := make(map[string]verdict, len(list.Items))
+		for _, r := range list.Items {
+			got[r.Subject.Name] = verdict{r.Outcome, ptr.Deref(r.Rule, ""), ptr.Deref(r.Message, "")}
+			assert.Equal(collect, again.UID, r.OwnerReferences[0].UID, "the owner of %s", r.Name)
+		}
+		assert.Equal(collect, want, got)
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 // The stand-in catalog follows the records in the hub: a type's first record can feed a rule or make a playbook Ready,
@@ -419,16 +461,20 @@ func TestAVersionIsAtLeastAnotherAsANumber(t *testing.T) {
 	}
 }
 
-// startHub runs a manager on the hub API server of config with a Hub of opts until the test ends, and returns the Hub
-// and a function that stops the manager, which the test's end calls too. The Hub has playbooktest's places unless opts
-// names others, since the hub API server holds no Spokes. prepare changes the Hub before the manager starts it. A test
-// that fails shows what was logged since.
+// startHub runs a manager on the hub API server of config with a Hub of opts until the test ends, as startOn does.
 func startHub(t *testing.T, config *rest.Config, opts Options, prepare ...func(*Hub)) (*Hub, func()) {
+	t.Helper()
+	return startOn(t, newManager(t, config), opts, prepare...)
+}
+
+// startOn runs mgr with a Hub of opts until the test ends, and returns the Hub and a function that stops the manager,
+// which the test's end calls too. The Hub has playbooktest's places unless opts names others, since the hub API server
+// holds no Spokes. prepare changes the Hub before the manager starts it. A test that fails shows what was logged since.
+func startOn(t *testing.T, mgr ctrl.Manager, opts Options, prepare ...func(*Hub)) (*Hub, func()) {
 	t.Helper()
 	if opts.Places == nil {
 		opts.Places = playbooktest.Places{}
 	}
-	mgr := newManager(t, config)
 	h := New(mgr, opts)
 	for _, f := range prepare {
 		f(h)
@@ -559,14 +605,25 @@ func (v envelopeAt) Record(ctx context.Context, name string) (playbook.Record, b
 }
 
 // newManager returns a manager on config that it doesn't start, with client-go's kinds, the config group's and the
-// fleet group's, and neither leader election, metrics nor probes.
-func newManager(t *testing.T, config *rest.Config) ctrl.Manager {
+// fleet group's, and neither leader election, metrics nor probes. Its client, through which the hub writes its results,
+// meets writes, when given.
+func newManager(t *testing.T, config *rest.Config, writes ...interceptor.Funcs) ctrl.Manager {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
-	mgr, err := ctrl.NewManager(config, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}})
+	options := ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}}
+	if len(writes) > 0 {
+		options.NewClient = func(config *rest.Config, opts client.Options) (client.Client, error) {
+			c, err := client.NewWithWatch(config, opts)
+			if err != nil {
+				return nil, err
+			}
+			return interceptor.NewClient(c, writes[0]), nil
+		}
+	}
+	mgr, err := ctrl.NewManager(config, options)
 	require.NoError(t, err)
 	return mgr
 }

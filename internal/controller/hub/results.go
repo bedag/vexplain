@@ -51,8 +51,8 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 // name order, before it deletes; the first error ends it. It writes one result at a time, so that the hub's run worker
 // holds at most one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten
 // times, and then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can
-// read newer data than the first: a NotFound on an update or a delete is not an error, as when the Playbook's garbage
-// collection came first, and an AlreadyExists on a create adopts the result that the list missed.
+// read newer data than the first: a result that is gone by its update is created, a NotFound on a delete is not an
+// error, and an AlreadyExists on a create adopts the result that the list missed.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result) error {
 	stored, err := r.list(ctx, name, subject)
 	if err != nil {
@@ -96,25 +96,35 @@ func (r results) list(ctx context.Context, name string, subject playbook.Ref) (m
 }
 
 // write creates want when old is nil, and updates old to want, at old's version, unless they say the same: a result
-// that changed since it was read fails the update, and the run, which lists again when it retries. A create that
-// answers AlreadyExists adopts the result of want's name that the list missed, as one whose labels were changed, since
-// every retry's create would meet it again: write reads it, and updates it as old.
+// that changed since it was read fails the update, and the run, which lists again when it retries. An update that
+// answers NotFound creates want instead, since nothing else would bring the result back: the old one went after the
+// list, as when a Playbook created again under its name runs while the garbage collector removes the results of the
+// one before. A create that answers AlreadyExists adopts the result of want's name that the list missed, as one whose
+// labels were changed, since every retry's create would meet it again: write reads it, and updates it as old.
 func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) error {
-	if old == nil {
-		if err := r.writer.Create(ctx, want.DeepCopy()); !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-		old = &fleetv1alpha1.Result{}
-		if err := r.reader.Get(ctx, client.ObjectKeyFromObject(want), old); err != nil {
+	if old != nil {
+		if err := r.update(ctx, old, want); !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
+	if err := r.writer.Create(ctx, want.DeepCopy()); !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	old = &fleetv1alpha1.Result{}
+	if err := r.reader.Get(ctx, client.ObjectKeyFromObject(want), old); err != nil {
+		return err
+	}
+	return r.update(ctx, old, want)
+}
+
+// update updates old to want, at old's version, unless they say the same.
+func (r results) update(ctx context.Context, old, want *fleetv1alpha1.Result) error {
 	if unchanged(old, want) {
 		return nil
 	}
 	update := want.DeepCopy()
 	update.ResourceVersion = old.ResourceVersion
-	return client.IgnoreNotFound(r.writer.Update(ctx, update))
+	return r.writer.Update(ctx, update)
 }
 
 // unchanged says whether old says what want says: the same playbook, subject, finding, resource, outcome, rule,

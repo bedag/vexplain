@@ -80,9 +80,10 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 		name: "the server holds the results of the second call",
 		want: []fleetv1alpha1.Result{kept, changed, added},
 	}, {
+		// The update of changed answers NotFound, so it is created instead: a run must leave no wanted result out.
 		name:   "an update or a delete that answers NotFound is not an error",
 		writes: deletedFirst,
-		want:   []fleetv1alpha1.Result{kept, added},
+		want:   []fleetv1alpha1.Result{kept, changed, added},
 	}, {
 		name:   "an update that answers Conflict fails the run",
 		writes: changedFirst,
