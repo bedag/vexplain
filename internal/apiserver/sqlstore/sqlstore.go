@@ -140,7 +140,10 @@ func (s *Store) Get(ctx context.Context, key store.Key) (store.Object, error) {
 
 // List implements store.Store. It reads the store's version before the rows, so that every write up to it shows in
 // them. It filters labels once it has read a page of rows, so a page may hold fewer objects than the limit, or none,
-// and still have another after it.
+// and still have another after it. It stops reading rows where the next object would pass the page's byte budget.
+//
+// shortcut: on PostgreSQL, a page that stops at its byte budget still receives the rest of the query's rows, which the
+// driver discards; read through a cursor, or in batches, when PostgreSQL serves the API servers.
 func (s *Store) List(ctx context.Context, resource schema.GroupResource, opts store.ListOptions) (store.ListResult, error) {
 	version := s.feed.Version()
 	res := store.ListResult{ResourceVersion: version}
@@ -163,7 +166,7 @@ func (s *Store) List(ctx context.Context, resource schema.GroupResource, opts st
 		return store.ListResult{}, err
 	}
 	defer func() { _ = rows.Close() }()
-	last, read := after, int64(0)
+	last, read, size := after, int64(0), int64(0)
 	for rows.Next() {
 		if opts.Limit > 0 && read == opts.Limit {
 			res.Continue = store.ContinueToken(res.ResourceVersion, last)
@@ -178,9 +181,15 @@ func (s *Store) List(ctx context.Context, resource schema.GroupResource, opts st
 			return store.ListResult{}, fmt.Errorf("the database sorts %s/%s after %s/%s: its key columns must compare bytes",
 				o.Namespace, o.Name, last.Namespace, last.Name)
 		}
+		match := store.Match(o, opts.Namespace, opts.Selector)
+		if match && opts.Full(len(res.Objects), size, int64(len(o.Data))) {
+			res.Continue = store.ContinueToken(res.ResourceVersion, last) // the next page starts with this row
+			break
+		}
 		last, read = o.Key, read+1
-		if store.Match(o, opts.Namespace, opts.Selector) {
+		if match {
 			res.Objects = append(res.Objects, o)
+			size += int64(len(o.Data))
 		}
 	}
 	return res, rows.Err()

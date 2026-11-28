@@ -74,9 +74,12 @@ func (m *Memory) List(_ context.Context, resource schema.GroupResource, opts Lis
 		}
 	}
 	slices.SortFunc(all, func(a, b Object) int { return Compare(a.Key, b.Key) })
-	n := len(all)
-	if opts.Limit > 0 && int64(n) > opts.Limit {
-		n = int(opts.Limit)
+	n, size := 0, int64(0)
+	for n < len(all) && (opts.Limit <= 0 || int64(n) < opts.Limit) && !opts.Full(n, size, int64(len(all[n].Data))) {
+		size += int64(len(all[n].Data))
+		n++
+	}
+	if n < len(all) {
 		res.Continue = ContinueToken(res.ResourceVersion, all[n-1].Key)
 	}
 	res.Objects = make([]Object, n)

@@ -76,6 +76,7 @@ func Run(t *testing.T, opts store.Options, newStore func(t *testing.T) store.Sto
 		{"list filters and orders", listFiltersAndOrders},
 		{"list pages", listPages},
 		{"list pages under a filter", listPagesUnderAFilter},
+		{"list pages under a byte budget", listPagesUnderAByteBudget},
 		{"foreign continue token", func(t *testing.T, s store.Store) { foreignContinueToken(t, s, newStore(t)) }},
 		{"large object", largeObject},
 		{"watch from now", watchFromNow},
@@ -399,6 +400,38 @@ func listPages(t *testing.T, s store.Store) {
 	whole := list(t, s, reports, store.ListOptions{Limit: 5})
 	require.Equal(t, all, whole.Objects)
 	require.Empty(t, whole.Continue)
+}
+
+// listPagesUnderAByteBudget pages under a budget of bytes of Data: a page holds the objects that fit in it, and an
+// object above it alone, so that the pages together are the whole list, each object once.
+func listPagesUnderAByteBudget(t *testing.T, s store.Store) {
+	sizes := []int{3, 5, 2, 20, 1, 4, 4} // bytes of Data of a to g
+	want := make([]store.Object, 0, len(sizes))
+	for i, size := range sizes {
+		o := report(teamA, string(rune('a'+i)), shop)
+		o.Data = make([]byte, size)
+		want = append(want, create(t, s, o))
+	}
+	opts := store.ListOptions{MaxBytes: 8}
+	var (
+		paged []store.Object
+		pages []int // the number of objects of each page
+	)
+	// No more pages than objects, so that pages that never end fail the test.
+	for range len(want) {
+		page := list(t, s, reports, opts)
+		require.NotEmpty(t, page.Objects, "a page holds at least one object")
+		paged = append(paged, page.Objects...)
+		pages = append(pages, len(page.Objects))
+		if page.Continue == "" {
+			require.Equal(t, want, paged, "the pages together are the whole list, each object once")
+			// 3+5 fit in 8 and 2 more don't; the 20 bytes come alone, then 1+4, and the last 4.
+			require.Equal(t, []int{2, 1, 1, 2, 1}, pages)
+			return
+		}
+		opts.Continue = page.Continue
+	}
+	require.FailNow(t, "the pages don't end")
 }
 
 // listPagesUnderAFilter pages through a namespace and a selector that match few of the objects. A store may return

@@ -77,7 +77,14 @@ type ListOptions struct {
 	Namespace string          // empty: every namespace
 	Selector  labels.Selector // nil: everything
 	Limit     int64           // 0: no limit
+	MaxBytes  int64           // the most bytes of Data that a page holds, as Full says; 0: no bound
 	Continue  string          // a token from the page before, of a list with the same options
+}
+
+// Full says whether a page that holds n objects, with size bytes of Data, ends before an object of next bytes, by
+// MaxBytes. A page takes its first object however large it is, so that a list makes progress.
+func (o ListOptions) Full(n int, size, next int64) bool {
+	return o.MaxBytes > 0 && n > 0 && size+next > o.MaxBytes
 }
 
 // ListResult is a page of a list.
@@ -129,10 +136,11 @@ type Event struct {
 // version of its deletion. Get, Update and Delete of a missing object are ErrNotFound, whatever the version they
 // expect.
 //
-// A continue token carries the version of the first page, and the pages after it show objects as they are when they
-// are read. A watch from the list's version therefore sees every change since the first page, of which the later
-// pages may show some already. A continue token that the store didn't give, or can't read, is ErrExpired, so that
-// the caller lists anew; so is one with a version below the store's start, or above its current version.
+// A page ends, with a continue token, at its limit, or where the next object would take its Data past MaxBytes, as
+// Full says. A continue token carries the version of the first page, and the pages after it show objects as they are
+// when they are read. A watch from the list's version therefore sees every change since the first page, of which the
+// later pages may show some already. A continue token that the store didn't give, or can't read, is ErrExpired, so
+// that the caller lists anew; so is one with a version below the store's start, or above its current version.
 //
 // Watch sends the changes in the order of their versions, until ctx ends, and then closes its channel. A Modified or
 // Deleted event carries the object before the change as Previous. With a selector, a change that moves an object out

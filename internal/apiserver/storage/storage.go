@@ -49,6 +49,11 @@ var versioner = apistorage.APIObjectVersioner{}
 // bookmarkInterval is how often a watch that allows bookmarks gets one.
 var bookmarkInterval = time.Minute
 
+// pageBytes bounds the Data of the objects that the storage reads from the store at a time, for a page of a list or of
+// a watch's state, beside an object that is larger alone: a page of a few hundred records of bulky evidence would
+// otherwise hold gigabytes.
+const pageBytes = 32 << 20
+
 // errTTL refuses a time to live: a store keeps every object until it is deleted, and no strategy sets one.
 var errTTL = errors.New("the store keeps objects until they are deleted: a time to live must be 0")
 
@@ -147,10 +152,10 @@ func (s *Storage) Delete(ctx context.Context, key string, out runtime.Object, pr
 // Watch implements storage.Interface.
 //
 // A watch at resource version "" or "0" starts with the state, unless SendInitialEvents is false, and so does one
-// with SendInitialEvents true at any version: an Added event for each object, read from a list, and then, with
-// SendInitialEvents true and AllowWatchBookmarks, a bookmark at the list's version that marks the end of the state.
-// Its changes come from the list's version. A watch without the state sends the changes after its version, or from
-// now at version 0.
+// with SendInitialEvents true at any version: an Added event for each object, read from a list page by page, and
+// then, with SendInitialEvents true and AllowWatchBookmarks, a bookmark at the list's version that marks the end of
+// the state. Its changes come from the list's version, the first page's. A watch without the state sends the changes
+// after its version, or from now at version 0.
 //
 // A watch that allows bookmarks gets one every bookmarkInterval. Once a watch has its resource version, a failure is
 // an event of type Error that ends it, as the etcd storage of k8s.io/apiserver sends.
@@ -172,7 +177,7 @@ func (s *Storage) Watch(ctx context.Context, key string, opts apistorage.ListOpt
 	// The state, or the store's watch, is taken before Watch returns: a write after it is a change that the watch
 	// sends.
 	if (opts.SendInitialEvents == nil && rv == 0) || (opts.SendInitialEvents != nil && *opts.SendInitialEvents) {
-		w.state, w.last, _, err = s.read(ctx, key, k, opts.Recursive, opts.Predicate)
+		w.state, w.last, w.next, err = s.read(ctx, key, k, opts.Recursive, opts.Predicate)
 		if err == nil {
 			err = checkVersion(rv, false, w.last)
 		}
@@ -221,7 +226,9 @@ func (s *Storage) Get(ctx context.Context, key string, opts apistorage.GetOption
 }
 
 // GetList implements storage.Interface. A page holds the objects of the store's page that the predicate selects,
-// which may be fewer than its limit, none even, with a continue token for the rest.
+// which may be fewer than its limit, none even, with a continue token for the rest; the store's page ends at the
+// limit or at pageBytes. A list without a limit is read page by page and returned whole, since its client reads no
+// continue token.
 func (s *Storage) GetList(ctx context.Context, key string, opts apistorage.ListOptions, listObj runtime.Object) error {
 	k, err := s.key(key, opts.Recursive)
 	if err != nil {
@@ -237,31 +244,43 @@ func (s *Storage) GetList(ctx context.Context, key string, opts apistorage.ListO
 	// A page at a version, with no match given, is a list at exactly that version, as the API defines it.
 	exact := opts.ResourceVersionMatch == metav1.ResourceVersionMatchExact ||
 		(opts.ResourceVersionMatch == "" && opts.Recursive && opts.Predicate.Limit > 0 && rv > 0)
-	objs, version, next, err := s.read(ctx, key, k, opts.Recursive, opts.Predicate)
-	if err != nil {
-		return err
-	}
-	if err := checkVersion(rv, exact, version); err != nil {
-		return err
-	}
-	items := make([]runtime.Object, 0, len(objs))
-	for _, o := range objs {
-		obj, err := s.object(o)
+	var (
+		items   []runtime.Object
+		version uint64 // the first page's
+	)
+	for p := opts.Predicate; ; {
+		objs, v, next, err := s.read(ctx, key, k, opts.Recursive, p)
 		if err != nil {
 			return err
 		}
-		if matches(opts.Predicate, obj) {
-			items = append(items, obj)
+		if version == 0 {
+			if err := checkVersion(rv, exact, v); err != nil {
+				return err
+			}
+			version = v
 		}
+		for i, o := range objs {
+			objs[i] = store.Object{} // lets go of its data once decoded
+			obj, err := s.object(o)
+			if err != nil {
+				return err
+			}
+			if matches(opts.Predicate, obj) {
+				items = append(items, obj)
+			}
+		}
+		if next == "" || opts.Predicate.Limit > 0 {
+			if err := meta.SetList(listObj, items); err != nil {
+				return err
+			}
+			if err := versioner.UpdateList(listObj, version, next, nil); err != nil {
+				return err
+			}
+			opts.Predicate.SetShardInfoOnList(listObj)
+			return nil
+		}
+		p.Continue = next
 	}
-	if err := meta.SetList(listObj, items); err != nil {
-		return err
-	}
-	if err := versioner.UpdateList(listObj, version, next, nil); err != nil {
-		return err
-	}
-	opts.Predicate.SetShardInfoOnList(listObj)
-	return nil
 }
 
 // GuaranteedUpdate implements storage.Interface: it compares and swaps, until no other write comes between its read
@@ -381,14 +400,14 @@ func (s *Storage) keyOf(k store.Key) string {
 }
 
 // read returns the stored objects of k, as the store holds them, with the store's version at which they were read.
-// When recursive, those are the objects of k's namespace, or of every namespace, that p's label selector takes, a
-// page of them when p has a limit, after p's continue token, with the token of the rest. Else, it is k's object, if
-// any, read after the version, so that a watch from the version misses none of its changes.
+// When recursive, those are a page of the objects of k's namespace, or of every namespace, that p's label selector
+// takes, within p's limit and pageBytes, after p's continue token, with the token of the rest. Else, it is k's object,
+// if any, read after the version, so that a watch from the version misses none of its changes.
 func (s *Storage) read(ctx context.Context, key string, k store.Key, recursive bool, p apistorage.SelectionPredicate) (
 	objs []store.Object, version uint64, next string, err error) {
 	if recursive {
 		res, err := s.store.List(ctx, s.resource, store.ListOptions{
-			Namespace: k.Namespace, Selector: p.Label, Limit: p.Limit, Continue: p.Continue,
+			Namespace: k.Namespace, Selector: p.Label, Limit: p.Limit, MaxBytes: pageBytes, Continue: p.Continue,
 		})
 		return res.Objects, res.ResourceVersion, res.Continue, storeError(key, err)
 	}
@@ -472,7 +491,8 @@ type watcher struct {
 	s           *Storage
 	key         store.Key
 	predicate   apistorage.SelectionPredicate
-	state       []store.Object     // the objects that the watch sends first, each released once sent
+	state       []store.Object     // the page of the state that the watch sends next, each object released once sent
+	next        string             // the continue token of the rest of the state, read once the page before is sent
 	endBookmark bool               // whether a bookmark marks the end of the state
 	events      <-chan store.Event // the store's watch: nil until the state is sent
 	last        uint64             // the version of the last change that the watch passed on or left out, or of its start
@@ -487,14 +507,26 @@ type watcher struct {
 func (w *watcher) run() {
 	defer close(w.result)
 	defer w.cancel()
-	for i, o := range w.state {
-		w.state[i] = store.Object{}
-		obj, err := w.s.object(o)
-		if err != nil {
-			w.fail(err)
-			return
+	for {
+		for i, o := range w.state {
+			w.state[i] = store.Object{}
+			obj, err := w.s.object(o)
+			if err != nil {
+				w.fail(err)
+				return
+			}
+			if matches(w.predicate, obj) && !w.send(watch.Event{Type: watch.Added, Object: obj}) {
+				return
+			}
 		}
-		if matches(w.predicate, obj) && !w.send(watch.Event{Type: watch.Added, Object: obj}) {
+		if w.next == "" {
+			break
+		}
+		p := w.predicate
+		p.Continue = w.next
+		var err error
+		if w.state, _, w.next, err = w.s.read(w.ctx, w.s.keyOf(w.key), w.key, true, p); err != nil {
+			w.fail(err)
 			return
 		}
 	}

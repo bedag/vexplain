@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -755,19 +756,111 @@ func TestStopAndTheContextEndTheWatch(t *testing.T) {
 	s := newReports(store.NewMemory(opts))
 	create(t, s, report(teamA, shop, shop))
 	create(t, s, report(teamA, cart, cart))
-	// Each watch starts with the state, which nobody reads: it waits to send it when it ends.
+	// Each watch starts with the state, which nobody reads: it waits to send it when it is told to end, and must end
+	// without the reader's help, its channel closed and empty when the test reads it.
 	o := apistorage.ListOptions{Predicate: everything, Recursive: true}
+	ended := func(w watch.Interface) {
+		t.Helper()
+		time.Sleep(quiet)
+		select {
+		case e, ok := <-w.ResultChan():
+			require.False(t, ok, "an event after the watch was told to end: %s", describe(e))
+		default:
+			require.FailNow(t, "the watch didn't end")
+		}
+	}
 
 	w, err := s.Watch(t.Context(), reportsPrefix, o)
 	require.NoError(t, err)
 	w.Stop()
-	rest(t, w)
+	ended(w)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	w, err = s.Watch(ctx, reportsPrefix, o)
 	require.NoError(t, err)
 	cancel()
-	rest(t, w)
+	ended(w)
+}
+
+// budgetedStore records the byte budget of each list that reaches it, and lists the store in it under that budget
+// divided by scale, so that small objects come in the pages that bulky ones would.
+type budgetedStore struct {
+	store.Store
+	scale   int64
+	mu      sync.Mutex
+	budgets []int64
+}
+
+func (b *budgetedStore) List(ctx context.Context, resource schema.GroupResource, o store.ListOptions) (store.ListResult, error) {
+	b.mu.Lock()
+	b.budgets = append(b.budgets, o.MaxBytes)
+	b.mu.Unlock()
+	o.MaxBytes /= b.scale
+	return b.Store.List(ctx, resource, o)
+}
+
+// lists returns the byte budgets of the lists since it was last called.
+func (b *budgetedStore) lists() []int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	budgets := b.budgets
+	b.budgets = nil
+	return budgets
+}
+
+func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
+	mem := store.NewMemory(opts)
+	bs := &budgetedStore{Store: mem, scale: 1}
+	s := newEvidences(bs)
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/"+name, evidence(name, workloads), nil, 0))
+	}
+	// The three records are of one size. The store sees the storage's budget scaled down to two and a half of them, as
+	// if they were records of 13 MiB under 32 MiB: a page holds two.
+	stored, err := mem.Get(t.Context(), store.Key{Resource: evidences, Name: "a"})
+	require.NoError(t, err)
+	const budget = 32 << 20
+	bs.scale = budget / (int64(len(stored.Data)) * 5 / 2)
+	twoPages := []int64{budget, budget}
+	namesOf := func(l *clusterv1alpha1.EvidenceList) []string {
+		n := make([]string, 0, len(l.Items))
+		for _, e := range l.Items {
+			n = append(n, e.Name)
+		}
+		return n
+	}
+
+	whole := &clusterv1alpha1.EvidenceList{}
+	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true}, whole))
+	require.Equal(t, []string{"a", "b", "c"}, namesOf(whole), "a list without a limit comes whole")
+	require.Empty(t, whole.Continue)
+	require.Equal(t, twoPages, bs.lists())
+
+	paged := everything
+	paged.Limit = 10
+	first := &clusterv1alpha1.EvidenceList{}
+	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: paged, Recursive: true}, first))
+	require.Equal(t, []string{"a", "b"}, namesOf(first), "a page ends at the budget, before its limit")
+	require.NotEmpty(t, first.Continue)
+	paged.Continue = first.Continue
+	second := &clusterv1alpha1.EvidenceList{}
+	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: paged, Recursive: true}, second))
+	require.Equal(t, []string{"c"}, namesOf(second))
+	require.Empty(t, second.Continue)
+	require.Equal(t, twoPages, bs.lists())
+
+	listed, err := bs.CurrentVersion(t.Context())
+	require.NoError(t, err)
+	w := watchAt(t, s, evidencesPrefix, apistorage.ListOptions{Predicate: withBookmarks, Recursive: true, SendInitialEvents: ptr.To(true)})
+	for _, name := range []string{"a", "b", "c"} {
+		require.Equal(t, "ADDED "+name, describe(next(t, w)), "each object of the state once, in order")
+	}
+	e := next(t, w)
+	require.Equal(t, fmt.Sprintf("BOOKMARK %d", listed), describe(e), "the end of the state, at the first page's version")
+	end, err := apistorage.HasInitialEventsEndBookmarkAnnotation(e.Object)
+	require.NoError(t, err)
+	require.True(t, end)
+	require.Equal(t, twoPages, bs.lists(), "the state, read in two pages")
 }
 
 func TestRESTOptionsGetterGivesEachResourceItsStorage(t *testing.T) {
