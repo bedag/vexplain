@@ -56,6 +56,9 @@ const (
 // digest names the image of the fixtures.
 const digest = "sha256:aa11"
 
+// unsettled is the message of a finding that no rule settled.
+const unsettled = "no rule settled the finding"
+
 // The keys that the notes set.
 const (
 	urgency = "urgency"
@@ -265,7 +268,7 @@ func TestTheFirstRuleThatSettlesDecides(t *testing.T) {
 		viewerPasses,
 		{Resource: platformView, Outcome: skip, Rule: playbooktest.PlatformDefault,
 			Message: "a role that the platform puts into every namespace"},
-		{Resource: broad, Outcome: warn, Message: "no rule settled the finding"},
+		{Resource: broad, Outcome: warn, Message: unsettled},
 	} {
 		t.Run(want.Resource.Name, func(t *testing.T) {
 			require.Equal(t, want, roleReview().verdict(t, ev, want.Resource))
@@ -462,7 +465,7 @@ func TestEveryRecordForPassOrSkipAnyRecordForFailOrWarn(t *testing.T) {
 	ev := &playbooktest.Evidence{}
 	ev.Set(playbooktest.Grants, record(t, viewer, "a", viewerGrants), record(t, viewer, "b", broadGrants))
 
-	require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: warn, Message: "no rule settled the finding"},
+	require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: warn, Message: unsettled},
 		review(playbooktest.ReadOnly).verdict(t, ev, viewer), "a pass that holds for a alone settles nothing")
 
 	f := review(allVerbs)
@@ -539,22 +542,56 @@ func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {
 		}, f.verdict(t, ev, viewer))
 	})
 
-	// The first of 256 grants names a host that two answers are about, and the others none: 257 combinations.
-	t.Run("of a keyed input, across the combinations before it", func(t *testing.T) {
-		byHosts := answersInput
-		byHosts.Keys = ptr.To("role.hosts")
-		f := review("hosts-answered")
-		f.rules["hosts-answered"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'never'", grantsInput, byHosts)
-		grants := records(playbooktest.Grants, playbook.MaxCombinations, `{"hosts": []}`)
-		grants[0] = record(t, viewer, grants[0].Source, `{"hosts": ["a.example"]}`)
-		host := playbook.Ref{Group: playbooktest.Host.Group, Kind: playbooktest.Host.Kind, Name: "a.example"}
+	byHosts := answersInput
+	byHosts.Keys = ptr.To("role.hosts")
+	hostsAnswered := review("hosts-answered")
+	hostsAnswered.rules["hosts-answered"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'never'", grantsInput, byHosts)
+	tooManyAnswered := playbook.Verdict{
+		Resource: viewer, Outcome: failure, Rule: "hosts-answered",
+		Message: "the rule hosts-answered hit the limit of 256 combinations of records",
+	}
+	// answers returns n answers about host, from as many sources.
+	answers := func(t *testing.T, host string, n int) []playbook.Record {
+		about := playbook.Ref{Group: playbooktest.Host.Group, Kind: playbooktest.Host.Kind, Name: host}
+		out := make([]playbook.Record, n)
+		for i := range out {
+			out[i] = record(t, about, fmt.Sprintf("proxy-%02d", i), `{}`)
+		}
+		return out
+	}
+
+	// The first of 256 grants names a host that two answers are about, and the others none but the last: 256
+	// combinations before the last grant's.
+	for _, tc := range []struct {
+		name  string
+		hosts string // that the last grant names
+		want  playbook.Verdict
+	}{
+		{"of a keyed input, across the combinations before it", `[]`, tooManyAnswered},
+		// A combination whose keyed input comes back lacking is not one past the limit; it keeps the pass from settling.
+		{"not of a keyed input that comes back lacking", `["c.example"]`,
+			playbook.Verdict{Resource: viewer, Outcome: warn, Message: unsettled}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grants := records(playbooktest.Grants, playbook.MaxCombinations, `{"hosts": []}`)
+			grants[0] = record(t, viewer, grants[0].Source, `{"hosts": ["a.example"]}`)
+			last := len(grants) - 1
+			grants[last] = record(t, viewer, grants[last].Source, `{"hosts": `+tc.hosts+`}`)
+			ev := &playbooktest.Evidence{}
+			ev.Set(playbooktest.Grants, grants...)
+			ev.Set(playbooktest.HostAnswers, answers(t, "a.example", 2)...)
+			require.Equal(t, tc.want, hostsAnswered.verdict(t, ev, viewer))
+		})
+	}
+
+	// The limit stops the lookups: no key after the one whose records pass it is looked up, not even one that would
+	// leave the input lacking.
+	t.Run("before the next key is looked up", func(t *testing.T) {
 		ev := &playbooktest.Evidence{}
-		ev.Set(playbooktest.Grants, grants...)
-		ev.Set(playbooktest.HostAnswers, record(t, host, "proxy-a", `{}`), record(t, host, "proxy-b", `{}`))
-		require.Equal(t, playbook.Verdict{
-			Resource: viewer, Outcome: failure, Rule: "hosts-answered",
-			Message: "the rule hosts-answered hit the limit of 256 combinations of records",
-		}, f.verdict(t, ev, viewer))
+		ev.Set(playbooktest.Grants, record(t, viewer, rbac, `{"hosts": ["a.example", "b.example", "c.example"]}`))
+		ev.Set(playbooktest.HostAnswers, append(answers(t, "a.example", 17), answers(t, "b.example", 16)...)...)
+		require.Equal(t, tooManyAnswered, hostsAnswered.verdict(t, ev, viewer))
+		require.Equal(t, 2, ev.KeyedCalls(playbooktest.HostAnswers))
 	})
 }
 
@@ -779,6 +816,19 @@ func TestAJudgementWithoutATimeIsRefused(t *testing.T) {
 	in.Now = time.Time{}
 	got, err := f.compile(t).Judge(t.Context(), in)
 	require.EqualError(t, err, "the judgement needs Input.Now, without which every record would read as fresh")
+	require.Empty(t, got.Verdicts)
+	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
+}
+
+// Without the maximum ages, the judgement couldn't tell a stale record; it refuses, since a panic in the hub's own run
+// workers isn't recovered as a reconciler's is.
+func TestAJudgementWithoutMaximumAgesIsRefused(t *testing.T) {
+	f := roleReview()
+	ev := viewerEvidence(t)
+	in := f.input(ev, viewer, viewer)
+	in.MaxAge = nil
+	got, err := f.compile(t).Judge(t.Context(), in)
+	require.EqualError(t, err, "the judgement needs Input.MaxAge, without which it can't tell a stale record")
 	require.Empty(t, got.Verdicts)
 	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
 }

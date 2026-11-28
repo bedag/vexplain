@@ -35,11 +35,16 @@ import (
 // the hub a fleet-wide subject has a record per cluster for each type that the spokes deliver.
 const MaxCombinations = 256
 
-// Judge evaluates the rules for each finding of in.Subject on each of in.Resources. Its error is in.Evidence's, the
-// context's when the judgement was cancelled, or a refusal of a zero in.Now; a rule that fails is a verdict.
+// Judge evaluates the rules for each finding of in.Subject on each of in.Resources: each entry of the findings line, or
+// the subject itself as its one finding; with a findings line, each resource also gets the subject's own result. Its
+// error is in.Evidence's, the context's when the judgement was cancelled, or a refusal of a zero in.Now or a nil
+// in.MaxAge; a rule that fails is a verdict.
 func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 	if in.Now.IsZero() {
 		return Judgement{}, errors.New("the judgement needs Input.Now, without which every record would read as fresh")
+	}
+	if in.MaxAge == nil {
+		return Judgement{}, errors.New("the judgement needs Input.MaxAge, without which it can't tell a stale record")
 	}
 	verdicts := make([]Verdict, 0, len(in.Resources))
 	if !p.readiness.Ready {
@@ -53,15 +58,17 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 		}
 		return Judgement{Verdicts: verdicts}, nil
 	}
-	if p.findings != nil {
-		// shortcut: a playbook with a findings line gives no verdict until its findings are listed; list them before such
-		// a playbook runs.
-		return Judgement{}, nil
-	}
 	j := &judgement{plan: p, in: in}
+	if p.findings != nil {
+		found, err := j.judgeFindings(ctx)
+		if err != nil {
+			return Judgement{}, err
+		}
+		return Judgement{Verdicts: found, NextExpiry: j.nextExpiry}, nil
+	}
 	once := map[int]result{} // for the one finding, which is the subject itself
 	for _, resource := range in.Resources {
-		v, err := j.walk(ctx, nil, resource, once)
+		v, err := j.walk(ctx, nil, nil, resource, once)
 		if err != nil {
 			return Judgement{}, err
 		}
@@ -89,9 +96,10 @@ type result struct {
 }
 
 // walk runs the rules in order for one finding on one resource, until the first that settles, and the notes after it.
-// once holds the results of the rules that run once per finding, by their place in the order.
-func (j *judgement) walk(ctx context.Context, finding any, resource Ref, once map[int]result) (Verdict, error) {
-	v := Verdict{Resource: resource}
+// key is the finding's key, which the verdict holds; nil for the subject as its one finding. once holds the results of
+// the rules that run once per finding, by their place in the order.
+func (j *judgement) walk(ctx context.Context, finding any, key map[string]string, resource Ref, once map[int]result) (Verdict, error) {
+	v := Verdict{Finding: maps.Clone(key), Resource: resource}
 	settled := false
 	// The notes' properties, each key with its first value among them, are all that a walk ending as error keeps: the
 	// properties of a rule that settled would contradict the error, as a pass's vex.status would.
@@ -117,9 +125,8 @@ func (j *judgement) walk(ctx context.Context, finding any, resource Ref, once ma
 		switch {
 		case r.failed != "":
 			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
-			return Verdict{
-				Resource: resource, Outcome: fleetv1alpha1.OutcomeError, Rule: s.name, Message: r.failed, Properties: notes,
-			}, nil
+			v.Outcome, v.Rule, v.Message, v.Properties = fleetv1alpha1.OutcomeError, s.name, r.failed, notes
+			return v, nil
 		case !r.held:
 			if blind == "" && r.lacking != "" && towardsFailOrWarn(s.outcome) {
 				blind, lacked = s.name, r.lacking
@@ -295,10 +302,12 @@ func stop(s step, err error) (combinations, string, error) {
 
 // byKeys returns the combinations that extend c with the records that keys name, each key once: one record, or for a
 // keys input a list of one record per key, the product over the keys. A key with no record leaves the input lacking.
-// It builds at most room combinations that lack nothing, c counting as one until it is extended; past that, its error
-// is errTooMany.
+// It builds at most room combinations that lack nothing, c counting as one when no key extends it; past that, its error
+// is errTooMany, before the combination past it is built and before the next key is looked up.
 func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combination, keys []string, room int) (combinations, error) {
-	if room == 0 {
+	// Without keys, c itself would be the combination past the room. With keys, only their records extend c, which grow
+	// refuses past the room, and a key without a fresh record leaves c lacking, which is no combination past it.
+	if room == 0 && len(keys) == 0 {
 		return combinations{}, errTooMany
 	}
 	if b.list {
@@ -341,7 +350,7 @@ func (j *judgement) grow(cs combinations, b binding, records []Record, room int)
 			out.add(combination{lacking: b.evidenceType})
 		}
 		for _, r := range records {
-			if !j.fresh(b, r) {
+			if !j.fresh(b.evidenceType, r) {
 				out.add(combination{lacking: b.evidenceType})
 				continue
 			}
@@ -360,10 +369,10 @@ func (j *judgement) grow(cs combinations, b binding, records []Record, room int)
 	return out, nil
 }
 
-// fresh says whether record r of input b is current: it stays so for its maximum age, when that isn't 0. The earliest
-// time that a fresh record stops being current is when the judgement has to run again.
-func (j *judgement) fresh(b binding, r Record) bool {
-	maxAge := j.in.MaxAge(b.evidenceType, r.Source)
+// fresh says whether record r of evidenceType is current: it stays so for its maximum age, when that isn't 0. The
+// earliest time that a fresh record stops being current is when the judgement has to run again.
+func (j *judgement) fresh(evidenceType string, r Record) bool {
+	maxAge := j.in.MaxAge(evidenceType, r.Source)
 	if maxAge == 0 {
 		return true
 	}
