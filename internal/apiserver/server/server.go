@@ -1,0 +1,209 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package server runs vexplain's aggregated API server, one binary in two modes: the spoke's serves
+// cluster.vexplain.bedag.ch, and the hub's fleet.vexplain.bedag.ch, each over a store of its own.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/spf13/pflag"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle"
+	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
+	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/server/healthz"
+	genericoptions "k8s.io/apiserver/pkg/server/options"
+	"k8s.io/apiserver/pkg/util/compatibility"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/cluster"
+	"github.com/bedag/vexplain/internal/apiserver/fleet"
+	"github.com/bedag/vexplain/internal/apiserver/openapi"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
+	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
+	"github.com/bedag/vexplain/internal/apiserver/storage"
+	"github.com/bedag/vexplain/internal/apiserver/store"
+)
+
+// What delegated authentication and the admission plugin NamespaceLifecycle read of the cluster: the namespaces, and the
+// ConfigMap in kube-system that says how to trust the requests that kube-apiserver passes on. A ClusterRole reads that
+// ConfigMap by its name, in place of the Role extension-apiserver-authentication-reader: kustomize moves each namespaced
+// object of an install into the install's namespace, a RoleBinding in kube-system included.
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,resourceNames=extension-apiserver-authentication,verbs=get;list;watch
+
+// Mode is the group that a server serves.
+type Mode string
+
+const (
+	// ModeSpoke serves cluster.vexplain.bedag.ch.
+	ModeSpoke Mode = "spoke"
+	// ModeHub serves fleet.vexplain.bedag.ch.
+	ModeHub Mode = "hub"
+)
+
+// StoreOptions size what a server keeps for its watches. A thousand changes, of at most 64 MiB, cover a watch that
+// bookmarks keep current and that reconnects. Sixteen events, within 64 MiB unless one alone is larger, bound what a
+// client that falls behind holds before its watch is closed and it watches again: sixteen updates of a 48 MiB record,
+// each with the record before it, would otherwise hold about 1.5 GiB.
+var StoreOptions = store.Options{History: 1000, HistoryBytes: 64 << 20, Buffer: 16, BufferBytes: 64 << 20}
+
+var (
+	// Scheme holds both groups, and what every generic server needs.
+	Scheme = runtime.NewScheme()
+	// Codecs encodes and decodes the objects of Scheme.
+	Codecs = serializer.NewCodecFactory(Scheme)
+)
+
+func init() {
+	utilruntime.Must(cluster.Install(Scheme))
+	utilruntime.Must(fleet.Install(Scheme))
+	// The options of a request, which the generic server decodes as v1 of the empty group. This also registers the
+	// unversioned Status and discovery types.
+	metav1.AddToGroupVersion(Scheme, schema.GroupVersion{Version: "v1"})
+}
+
+// Options are the options of a server.
+type Options struct {
+	// Mode is the group that the server serves.
+	Mode Mode
+	// SQLitePath is the SQLite database that holds the server's objects.
+	SQLitePath string
+	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
+	MaxRequestBytes int64
+	// Recommended are the generic server's options.
+	Recommended *genericoptions.RecommendedOptions
+}
+
+// NewOptions returns the options of a server in a cluster, which serves on port 8443.
+func NewOptions() *Options {
+	r := genericoptions.NewRecommendedOptions("", nil)
+	// The server keeps its objects in a store of its own.
+	r.Etcd = nil
+	// kube-apiserver applies priority and fairness before it passes a request on, and the server then needs no RBAC on
+	// their configuration.
+	r.Features.EnablePriorityAndFairness = false
+	// Admission runs NamespaceLifecycle alone, so that no report is created in a namespace that is gone or going. The
+	// webhook and policy plugins would read their configurations from the cluster, which the server's role doesn't grant.
+	r.Admission.DefaultOffPlugins = sets.New(r.Admission.Plugins.Registered()...).Delete(lifecycle.PluginName)
+	r.SecureServing.BindPort = 8443
+	// The SBOM of a large image passes tens of MiB as JSON, far above the generic server's 3 MiB. A watch event of that
+	// size passes the 16 MiB that client-go decodes, so clients of bulky evidence watch its metadata alone and get each
+	// body.
+	return &Options{MaxRequestBytes: 64 << 20, Recommended: r}
+}
+
+// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --max-request-bytes, and the generic server's.
+func (o *Options) AddFlags(fs *pflag.FlagSet) {
+	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
+		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
+	fs.StringVar(&o.SQLitePath, "sqlite-path", o.SQLitePath,
+		"The SQLite database that holds the server's objects, which the server creates when it is missing.")
+	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
+		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
+	o.Recommended.AddFlags(fs)
+}
+
+// Validate returns what is wrong with the options.
+func (o *Options) Validate() []error {
+	var errs []error
+	if o.Mode != ModeSpoke && o.Mode != ModeHub {
+		errs = append(errs, fmt.Errorf("--mode must be %q or %q, not %q", ModeSpoke, ModeHub, o.Mode))
+	}
+	if o.SQLitePath == "" {
+		errs = append(errs, errors.New("--sqlite-path is required"))
+	}
+	return append(errs, o.Recommended.Validate()...)
+}
+
+// Config returns the configuration of the generic server that the options describe.
+func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
+	config := genericapiserver.NewRecommendedConfig(Codecs)
+	config.EffectiveVersion = compatibility.DefaultBuildEffectiveVersion()
+	// The OpenAPI comes before the options, since delegated authentication adds its security definitions to it.
+	namer := openapinamer.NewDefinitionNamer(Scheme)
+	config.OpenAPIConfig = genericapiserver.DefaultOpenAPIConfig(openapi.GetOpenAPIDefinitions, namer)
+	config.OpenAPIConfig.Info.Title = "vexplain"
+	config.OpenAPIV3Config = genericapiserver.DefaultOpenAPIV3Config(openapi.GetOpenAPIDefinitions, namer)
+	config.OpenAPIV3Config.Info.Title = "vexplain"
+	if err := o.Recommended.ApplyTo(config); err != nil {
+		return nil, err
+	}
+	config.MaxRequestBodyBytes = o.MaxRequestBytes
+	config.JSONPatchMaxCopyBytes = o.MaxRequestBytes
+	return config, nil
+}
+
+// New returns a server of mode's group over s, as config configures it. A store with an Err method, as the SQL store
+// has, fails the server's readiness and liveness while Err reports an error: a store that refuses writes after a commit
+// that it couldn't settle does so until it is opened again, so its pod is restarted, and its clients list again.
+func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (*genericapiserver.GenericAPIServer, error) {
+	var gv schema.GroupVersion
+	var kinds []registry.Kind
+	switch mode {
+	case ModeSpoke:
+		gv, kinds = clusterv1alpha1.SchemeGroupVersion, cluster.Kinds()
+	case ModeHub:
+		gv, kinds = fleetv1alpha1.SchemeGroupVersion, fleet.Kinds()
+	default:
+		return nil, fmt.Errorf("unknown mode %q", mode)
+	}
+	if e, ok := s.(interface{ Err() error }); ok {
+		config.AddHealthChecks(healthz.NamedCheck("store", func(*http.Request) error { return e.Err() }))
+	}
+	srv, err := config.Complete().New("vexplain-apiserver", genericapiserver.NewEmptyDelegate())
+	if err != nil {
+		return nil, err
+	}
+	info, err := registry.APIGroupInfo(gv, kinds, Scheme, Codecs,
+		storage.RESTOptionsGetter{Store: s, Codec: Codecs.LegacyCodec(gv)})
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.InstallAPIGroup(info); err != nil {
+		return nil, err
+	}
+	return srv, nil
+}
+
+// Run opens the store at SQLitePath with StoreOptions, serves from it until ctx ends, and closes it.
+func (o *Options) Run(ctx context.Context) (err error) {
+	config, err := o.Config()
+	if err != nil {
+		return err
+	}
+	s, err := sqlstore.OpenSQLite(ctx, o.SQLitePath, StoreOptions)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.Close()) }()
+	srv, err := New(o.Mode, config, s)
+	if err != nil {
+		return err
+	}
+	return srv.PrepareRun().RunWithContext(ctx)
+}

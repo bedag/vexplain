@@ -1,6 +1,6 @@
 # The stage builder holds the modules and the source, and builds nothing. Each binary has a build stage of its own,
-# and a final stage that holds it alone: make docker-build builds the target manager, and the end-to-end suite the
-# target aggregation-apiserver too. BuildKit builds only the stages that a target needs.
+# and a final stage that holds it alone: make docker-build builds the targets manager and apiserver, and the end-to-end
+# suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs.
 FROM golang:1.26 AS builder
 
 WORKDIR /workspace
@@ -45,6 +45,19 @@ COPY --from=aggregation-apiserver-build /workspace/aggregation-apiserver .
 USER 65532:65532
 
 ENTRYPOINT ["/aggregation-apiserver"]
+
+FROM builder AS apiserver-build
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o apiserver ./cmd/apiserver
+
+# vexplain's API servers, one image in two modes: --mode=spoke and --mode=hub.
+FROM gcr.io/distroless/static:nonroot AS apiserver
+WORKDIR /
+COPY --from=apiserver-build /workspace/apiserver .
+USER 65532:65532
+
+ENTRYPOINT ["/apiserver"]
 
 # Use distroless as minimal base image to package the binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details

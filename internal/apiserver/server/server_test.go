@@ -1,0 +1,589 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle"
+	genericoptions "k8s.io/apiserver/pkg/server/options"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/rest"
+	netutils "k8s.io/utils/net"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/server"
+	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
+	"github.com/bedag/vexplain/internal/apiserver/store"
+)
+
+const (
+	teamA, teamB, shop, cart = "team-a", "team-b", "shop", "cart"
+	clusterA                 = "cluster-a"
+	appLabel                 = "app"
+	big                      = "big" // the name of the large Evidence
+	module                   = "github.com/bedag/vexplain"
+	fieldOwner               = client.FieldOwner("test")
+)
+
+var (
+	opts = store.Options{History: 100, Buffer: 100}
+	// scheme is a client's: each kind at its version alone. The server's scheme also holds each kind at the internal
+	// version, and a typed client can't tell from it which version an object is.
+	scheme = runtime.NewScheme()
+	// databases opens a store in each database: SQLite, and the PostgreSQL of make test-postgres, without which the
+	// test skips.
+	databases = []struct {
+		name string
+		open func(t *testing.T) store.Store
+	}{{"SQLite", newSQLite}, {"PostgreSQL", newPostgres}}
+	// modes are the two servers, each with a valid Evidence of its group.
+	modes = []struct {
+		mode     server.Mode
+		evidence func(name string, data []byte) client.Object
+		list     func() client.ObjectList
+	}{
+		{server.ModeSpoke, func(name string, data []byte) client.Object { return clusterEvidence(name, data) },
+			func() client.ObjectList { return &clusterv1alpha1.EvidenceList{} }},
+		{server.ModeHub, func(name string, data []byte) client.Object { return fleetEvidence(name, data) },
+			func() client.ObjectList { return &fleetv1alpha1.EvidenceList{} }},
+	}
+)
+
+func init() {
+	utilruntime.Must(clusterv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(fleetv1alpha1.AddToScheme(scheme))
+}
+
+func TestTheSpokeServesTheClusterGroup(t *testing.T) {
+	_, config := start(t, server.ModeSpoke, newSQLite(t))
+	requireServes(t, config, clusterv1alpha1.SchemeGroupVersion,
+		map[string]bool{"evidences": false, "resourcereports": true, "clusterresourcereports": false},
+		fleetv1alpha1.SchemeGroupVersion.Group)
+}
+
+func TestTheHubServesTheFleetGroup(t *testing.T) {
+	_, config := start(t, server.ModeHub, newSQLite(t))
+	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion, map[string]bool{"evidences": false, "results": false},
+		clusterv1alpha1.SchemeGroupVersion.Group)
+}
+
+func TestA5MiBEvidenceRoundTrips(t *testing.T) {
+	data := sbom(5 << 20)
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			for _, m := range modes {
+				t.Run(string(m.mode), func(t *testing.T) {
+					c, _ := start(t, m.mode, db.open(t))
+					w, err := c.Watch(t.Context(), m.list(), client.MatchingFields{"metadata.name": big})
+					require.NoError(t, err)
+					defer w.Stop()
+					require.NoError(t, c.Create(t.Context(), m.evidence(big, data)))
+					got := m.evidence("", nil)
+					require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, got))
+					require.True(t, bytes.Equal(data, dataOf(got)), "the data that Get returns differs")
+					e := next(t, w)
+					require.Equal(t, watch.Added, e.Type)
+					require.True(t, bytes.Equal(data, dataOf(e.Object)), "the data that the watch sends differs")
+				})
+			}
+		})
+	}
+}
+
+func TestAnObjectAboveTheRequestLimitIsRefusedWhole(t *testing.T) {
+	// A limit of 1 MiB keeps the test cheap; TestTheRequestLimitComesFromItsFlag pins the default.
+	c, _ := start(t, server.ModeSpoke, newSQLite(t), func(o *server.Options) { o.MaxRequestBytes = 1 << 20 })
+	err := c.Create(t.Context(), clusterEvidence(big, sbom(1<<20)))
+	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
+	require.ErrorContains(t, err, "limit is 1048576")
+	var list clusterv1alpha1.EvidenceList
+	require.NoError(t, c.List(t.Context(), &list))
+	require.Empty(t, list.Items)
+}
+
+func TestListsAndWatchesSelectByLabelAndName(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			c, _ := start(t, server.ModeSpoke, db.open(t))
+			w, err := c.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, client.InNamespace(teamA),
+				client.MatchingLabels{appLabel: shop})
+			require.NoError(t, err)
+			defer w.Stop()
+			for _, r := range []*clusterv1alpha1.ResourceReport{report(teamA, cart), report(teamB, shop), report(teamA, shop)} {
+				require.NoError(t, c.Create(t.Context(), r))
+			}
+			// The report created last is the only one that the watch selects, and its first event: none of the others
+			// came before it.
+			e := next(t, w)
+			require.Equal(t, watch.Added, e.Type)
+			require.Equal(t, teamA+"/deployment-shop", key(e.Object.(client.Object)))
+
+			var selected, named clusterv1alpha1.ResourceReportList
+			require.NoError(t, c.List(t.Context(), &selected, client.InNamespace(teamA), client.MatchingLabels{appLabel: shop}))
+			require.Equal(t, []string{teamA + "/deployment-shop"}, keys(selected.Items))
+			require.NoError(t, c.List(t.Context(), &named, client.MatchingFields{"metadata.name": "deployment-shop"}))
+			require.Equal(t, []string{teamA + "/deployment-shop", teamB + "/deployment-shop"}, keys(named.Items))
+		})
+	}
+}
+
+// The strategies refuse an object that breaks an invariant on every path that writes it: a create, a server-side
+// apply, and a patch.
+func TestTheServerRefusesWhatItsStrategyRefuses(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			spoke, _ := start(t, server.ModeSpoke, db.open(t))
+			hub, _ := start(t, server.ModeHub, db.open(t))
+
+			elsewhere := report(teamA, shop)
+			elsewhere.Scope.Namespace = ptr.To(teamB)
+			requireInvalid(t, spoke.Create(t.Context(), elsewhere.DeepCopy()), "scope.namespace")
+			requireInvalid(t, spoke.Apply(t.Context(), applyConfiguration(t, elsewhere), fieldOwner), "scope.namespace")
+
+			e := fleetEvidence("shop-sbom", []byte(`{"packages":[]}`))
+			require.NoError(t, hub.Create(t.Context(), e))
+			moved := client.RawPatch(types.JSONPatchType, []byte(`[{"op":"replace","path":"/subject/cluster","value":"cluster-b"}]`))
+			requireInvalid(t, hub.Patch(t.Context(), e, moved), "subject.cluster")
+		})
+	}
+}
+
+func TestServerSideApply(t *testing.T) {
+	c, _ := start(t, server.ModeSpoke, newSQLite(t))
+
+	t.Run("of the same object again writes nothing", func(t *testing.T) {
+		r := report(teamA, shop)
+		require.NoError(t, c.Apply(t.Context(), applyConfiguration(t, r), fieldOwner))
+		var first, second clusterv1alpha1.ResourceReport
+		require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(r), &first))
+		w, err := c.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, client.InNamespace(teamA),
+			&client.ListOptions{Raw: &metav1.ListOptions{ResourceVersion: first.ResourceVersion}})
+		require.NoError(t, err)
+		defer w.Stop()
+
+		require.NoError(t, c.Apply(t.Context(), applyConfiguration(t, r), fieldOwner))
+		require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(r), &second))
+		require.Equal(t, first.ResourceVersion, second.ResourceVersion)
+		// A report created after the second apply is the watch's first event: the apply sent none.
+		require.NoError(t, c.Create(t.Context(), report(teamA, cart)))
+		require.Equal(t, teamA+"/deployment-cart", key(next(t, w).Object.(client.Object)))
+	})
+
+	t.Run("manages the data of a 5 MiB Evidence as one field", func(t *testing.T) {
+		require.NoError(t, c.Apply(t.Context(), applyConfiguration(t, clusterEvidence(big, sbom(5<<20))), fieldOwner))
+		var stored clusterv1alpha1.Evidence
+		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, &stored))
+		managed, err := json.Marshal(stored.ManagedFields)
+		require.NoError(t, err)
+		require.Contains(t, string(managed), `"f:data":{}`)
+		require.Less(t, len(managed), 10<<10, "managed fields that track each key of the data")
+	})
+}
+
+func TestTheServerServesItsOpenAPI(t *testing.T) {
+	_, config := start(t, server.ModeSpoke, newSQLite(t))
+	type definition struct {
+		Properties map[string]struct {
+			MaxLength *int64 `json:"maxLength"`
+		} `json:"properties"`
+	}
+	var v2 struct {
+		Definitions map[string]definition `json:"definitions"`
+	}
+	var v3 struct {
+		Components struct {
+			Schemas map[string]definition `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v2"), &v2))
+	require.NoError(t, json.Unmarshal(read(t, config, "/openapi/v3/apis/cluster.vexplain.bedag.ch/v1alpha1"), &v3))
+	name := clusterv1alpha1.Evidence{}.OpenAPIModelName()
+	for _, def := range []definition{v2.Definitions[name], v3.Components.Schemas[name]} {
+		require.Equal(t, ptr.To[int64](63), def.Properties["source"].MaxLength)
+	}
+}
+
+// A store that refuses writes does so until it is opened again: the server is neither ready nor live, so that its pod
+// is restarted.
+func TestTheServerIsNeitherReadyNorLiveWhileItsStoreRefusesWrites(t *testing.T) {
+	s := &refusingStore{Store: store.NewMemory(opts)}
+	_, config := start(t, server.ModeSpoke, s)
+	s.refuses.Store(true)
+	for _, path := range []string{"/readyz", "/livez"} {
+		code, body, err := get(t.Context(), config, path)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusInternalServerError, code, path)
+		require.Contains(t, string(body), "[-]store failed", path)
+	}
+}
+
+func TestEachBinaryLinksOnlyItsOwnCode(t *testing.T) {
+	for binary, others := range map[string][]string{
+		module + "/cmd/apiserver": {module + "/internal/controller", module + "/internal/setup", module + "/internal/collector"},
+		module + "/cmd":           {module + "/internal/apiserver"},
+	} {
+		packages := deps(t, binary)
+		require.Contains(t, packages, binary)
+		for _, p := range packages {
+			for _, other := range others {
+				require.False(t, p == other || strings.HasPrefix(p, other+"/"), "%s links %s", binary, p)
+			}
+		}
+	}
+}
+
+func TestOptionsRefuseAModeOrStoreThatIsNotOne(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		flag string
+	}{
+		{[]string{"--mode=both", "--sqlite-path=store.db"}, "--mode"},
+		{[]string{"--mode=spoke"}, "--sqlite-path"},
+	} {
+		require.ErrorContains(t, errors.Join(validate(t, tc.args...)...), tc.flag, tc.args)
+	}
+}
+
+func TestOptionsAcceptAModeAndAStore(t *testing.T) {
+	require.Empty(t, validate(t, "--mode=spoke", "--sqlite-path=store.db"))
+}
+
+// The tests run without admission, which reads the cluster; this pins the plugins that a server in a cluster runs.
+func TestAdmissionRunsNamespaceLifecycleAlone(t *testing.T) {
+	a := server.NewOptions().Recommended.Admission
+	require.Equal(t, []string{lifecycle.PluginName},
+		slices.DeleteFunc(slices.Clone(a.RecommendedPluginOrder), a.DefaultOffPlugins.Has))
+}
+
+func TestTheRequestLimitComesFromItsFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want int64
+	}{
+		{nil, 67108864},
+		{[]string{"--max-request-bytes=1024"}, 1024},
+	} {
+		o := options(t)
+		fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
+		o.AddFlags(fs)
+		require.NoError(t, fs.Parse(tc.args))
+		config, err := o.Config()
+		require.NoError(t, err)
+		require.Equal(t, tc.want, config.MaxRequestBodyBytes, tc.args)
+		require.Equal(t, tc.want, config.JSONPatchMaxCopyBytes, tc.args)
+	}
+}
+
+// start runs a server in mode over s until the test ends, with the options of options once configure has changed
+// them, and returns a client of it and its loopback configuration. The test's cleanup waits for the server to stop
+// before it closes s, which was opened first.
+func start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*server.Options)) (client.WithWatch, *rest.Config) {
+	t.Helper()
+	o := options(t)
+	for _, f := range configure {
+		f(o)
+	}
+	config, err := o.Config()
+	require.NoError(t, err)
+	srv, err := server.New(mode, config, s)
+	require.NoError(t, err)
+	stopped := make(chan error, 1)
+	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()
+	t.Cleanup(func() { require.NoError(t, <-stopped) })
+	loopback := config.LoopbackClientConfig
+	require.Eventually(t, func() bool {
+		code, _, err := get(t.Context(), loopback, "/readyz")
+		return err == nil && code == http.StatusOK
+	}, 30*time.Second, 20*time.Millisecond, "the server isn't ready")
+	c, err := client.NewWithWatch(loopback, client.Options{Scheme: scheme})
+	require.NoError(t, err)
+	return c, loopback
+}
+
+// options returns the options of a server in a test: on a port of its own, with a certificate of its own, and without
+// the cluster that delegated authentication, delegated authorization and admission read.
+func options(t *testing.T) *server.Options {
+	t.Helper()
+	o := server.NewOptions()
+	r := o.Recommended
+	r.Authentication, r.Authorization, r.CoreAPI, r.Admission = nil, nil, nil, nil
+	listener, port, err := genericoptions.CreateListener("tcp", "127.0.0.1:0", net.ListenConfig{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() }) // a server closes it already; a test that serves nothing doesn't
+	r.SecureServing.Listener, r.SecureServing.BindPort = listener, port
+	r.SecureServing.ServerCert.CertDirectory = t.TempDir()
+	require.NoError(t, r.SecureServing.MaybeDefaultWithSelfSignedCerts("localhost", nil,
+		[]net.IP{netutils.ParseIPSloppy("127.0.0.1")}))
+	return o
+}
+
+// validate returns what Validate finds wrong with NewOptions once args are parsed.
+func validate(t *testing.T, args ...string) []error {
+	t.Helper()
+	o := server.NewOptions()
+	fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
+	o.AddFlags(fs)
+	require.NoError(t, fs.Parse(args))
+	return o.Validate()
+}
+
+// newSQLite returns a store in a new SQLite file.
+func newSQLite(t *testing.T) store.Store {
+	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
+
+// newPostgres returns a store in a new schema of the PostgreSQL server that make test-postgres starts, which it drops
+// afterwards, and skips t without that server.
+func newPostgres(t *testing.T) store.Store {
+	dsn := os.Getenv("VEXPLAIN_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("make test-postgres sets VEXPLAIN_TEST_POSTGRES_DSN")
+	}
+	admin, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	name := fmt.Sprintf("server_%016x", rand.Uint64())
+	_, err = admin.ExecContext(t.Context(), "CREATE SCHEMA "+name)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := admin.Exec("DROP SCHEMA " + name + " CASCADE") // without t.Context(), which has ended by now
+		require.NoError(t, err)
+		require.NoError(t, admin.Close())
+	})
+	s, err := sqlstore.OpenPostgres(t.Context(), dsn+"&search_path="+name, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
+
+// refusingStore is a store whose Err reports an error once refuses is set, as the SQL store's does once it refuses
+// writes.
+type refusingStore struct {
+	store.Store
+	refuses atomic.Bool
+}
+
+func (s *refusingStore) Err() error {
+	if s.refuses.Load() {
+		return errors.New("the store refuses writes")
+	}
+	return nil
+}
+
+// requireServes checks that the server of config serves gv with resources, each namespaced or not, with every verb of
+// the generic registry, and that it doesn't serve the group other.
+func requireServes(t *testing.T, config *rest.Config, gv schema.GroupVersion, resources map[string]bool, other string) {
+	t.Helper()
+	d, err := discovery.NewDiscoveryClientForConfig(config)
+	require.NoError(t, err)
+	list, err := d.ServerResourcesForGroupVersion(gv.String())
+	require.NoError(t, err)
+	served := map[string]bool{}
+	for _, r := range list.APIResources {
+		served[r.Name] = r.Namespaced
+		require.ElementsMatch(t, []string{"create", "get", "list", "watch", "update", "patch", "delete", "deletecollection"},
+			[]string(r.Verbs), r.Name)
+	}
+	require.Equal(t, resources, served)
+	groups, err := d.ServerGroups()
+	require.NoError(t, err)
+	for _, g := range groups.Groups {
+		require.NotEqual(t, other, g.Name)
+	}
+}
+
+// requireInvalid checks that err refuses an object as invalid, with 422, at field.
+func requireInvalid(t *testing.T, err error, field string) {
+	t.Helper()
+	require.True(t, apierrors.IsInvalid(err), "%v", err)
+	require.ErrorContains(t, err, field)
+}
+
+// applyConfiguration returns obj as the configuration that server-side apply sends: the fields that obj sets, with its
+// apiVersion and kind.
+func applyConfiguration(t *testing.T, obj client.Object) runtime.ApplyConfiguration {
+	t.Helper()
+	gvk, err := apiutil.GVKForObject(obj, scheme)
+	require.NoError(t, err)
+	fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	require.NoError(t, err)
+	u := &unstructured.Unstructured{Object: fields}
+	u.SetGroupVersionKind(gvk)
+	return client.ApplyConfigurationFromUnstructured(u)
+}
+
+// next returns w's next event.
+func next(t *testing.T, w watch.Interface) watch.Event {
+	t.Helper()
+	select {
+	case e, ok := <-w.ResultChan():
+		require.True(t, ok, "the watch ended")
+		return e
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "no event within 30 seconds")
+		return watch.Event{}
+	}
+}
+
+// get sends GET path to the server of config, and returns the response's status code and body.
+func get(ctx context.Context, config *rest.Config, path string) (int, []byte, error) {
+	c, err := rest.HTTPClientFor(config)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, config.Host+path, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, err
+}
+
+// read returns the body of GET path from the server of config, which answers 200.
+func read(t *testing.T, config *rest.Config, path string) []byte {
+	t.Helper()
+	code, body, err := get(t.Context(), config, path)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	return body
+}
+
+// deps returns the packages that the binary pkg links, as go list names them in the module's root.
+func deps(t *testing.T, pkg string) []string {
+	t.Helper()
+	gomod, err := exec.Command("go", "env", "GOMOD").Output()
+	require.NoError(t, err)
+	list := exec.Command("go", "list", "-deps", pkg)
+	list.Dir = filepath.Dir(strings.TrimSpace(string(gomod)))
+	out, err := list.Output()
+	require.NoError(t, err)
+	return strings.Fields(string(out))
+}
+
+// sbom returns the data of an Evidence of more than size bytes: an object of many keys, as an SBOM's packages are, so
+// that managed fields that tracked each key would be large.
+func sbom(size int) []byte {
+	b := []byte("{")
+	for i := 0; len(b) < size; i++ {
+		b = fmt.Appendf(b, `"package-%07d":"%0100d",`, i, i)
+	}
+	b[len(b)-1] = '}'
+	return b
+}
+
+// clusterEvidence returns a valid Evidence of the cluster group about the Deployment shop in team-a.
+func clusterEvidence(name string, data []byte) *clusterv1alpha1.Evidence {
+	return &clusterv1alpha1.Evidence{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Type:       "example.sbom.v1alpha1",
+		Source:     "workloads",
+		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		Subject:    clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
+		Data:       runtime.RawExtension{Raw: data},
+	}
+}
+
+// fleetEvidence returns a valid Evidence of the fleet group from cluster-a about the Deployment shop in team-a there.
+func fleetEvidence(name string, data []byte) *fleetv1alpha1.Evidence {
+	c := clusterEvidence(name, data)
+	return &fleetv1alpha1.Evidence{
+		ObjectMeta: c.ObjectMeta,
+		Cluster:    ptr.To(clusterA),
+		Type:       c.Type,
+		Source:     c.Source,
+		Time:       c.Time,
+		Subject: fleetv1alpha1.ObjectRef{
+			Cluster: ptr.To(clusterA), Group: c.Subject.Group, Kind: c.Subject.Kind, Namespace: c.Subject.Namespace, Name: c.Subject.Name,
+		},
+		Data: c.Data,
+	}
+}
+
+// dataOf returns the data of an Evidence of either group.
+func dataOf(obj runtime.Object) []byte {
+	switch e := obj.(type) {
+	case *clusterv1alpha1.Evidence:
+		return e.Data.Raw
+	case *fleetv1alpha1.Evidence:
+		return e.Data.Raw
+	}
+	return nil
+}
+
+// report returns a valid ResourceReport deployment-<app> in namespace, labelled app=<app>, about the Deployment app
+// there.
+func report(namespace, app string) *clusterv1alpha1.ResourceReport {
+	zero := ptr.To[int32](0)
+	return &clusterv1alpha1.ResourceReport{
+		ObjectMeta: metav1.ObjectMeta{Name: "deployment-" + app, Namespace: namespace, Labels: map[string]string{appLabel: app}},
+		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(namespace), Name: app},
+		Summary:    clusterv1alpha1.ReportSummary{Pass: zero, Fail: zero, Warn: zero, Error: zero, Skip: zero},
+	}
+}
+
+// key returns obj's namespace and name, as namespace/name.
+func key(obj client.Object) string {
+	return client.ObjectKeyFromObject(obj).String()
+}
+
+// keys returns the key of each report.
+func keys(reports []clusterv1alpha1.ResourceReport) []string {
+	k := make([]string, 0, len(reports))
+	for i := range reports {
+		k = append(k, key(&reports[i]))
+	}
+	return k
+}

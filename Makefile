@@ -1,5 +1,8 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
+# The API servers are one image in two modes: --mode=spoke serves cluster.vexplain.bedag.ch, and --mode=hub
+# fleet.vexplain.bedag.ch. It is the root Dockerfile's target apiserver.
+APISERVER_IMG ?= apiserver:latest
 # Each built-in collector is an image of its own, which its Collector installs as its package, as it installs any
 # other collector: the built-ins take the path that other collectors depend on. The scanner's image also runs its scan
 # Jobs.
@@ -74,13 +77,17 @@ UNWIRED_PACKAGES = ./internal/agent/models
 # The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
 # ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES))" | paste -sd ';' -)
+# The API servers run with a ServiceAccount of their own, so their markers make their own role too, apiserver in
+# config/apiserver/base, which the manager doesn't hold.
+APISERVER_PACKAGES = ./internal/apiserver/...
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="$(MANAGER_PACKAGES)" \
 		output:crd:artifacts:config=config/crd/bases
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
+	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 
 .PHONY: generate
 generate: controller-gen openapi-gen ## Generate the DeepCopy methods and the OpenAPI definitions of the API groups.
@@ -108,14 +115,15 @@ test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
-# test-postgres runs the SQL store's tests against PostgreSQL: a throwaway server in a container, which it removes
-# afterwards, failure included. A test server needs no durability, so it neither syncs nor waits for its log. Its
-# default collation ignores punctuation, as libc's once did, so that a key column which doesn't compare bytes fails
-# TestKeysSortAsBytes: the image's own, musl's, compares bytes anyway. The server is ready once it answers over TCP,
-# which the image's first, temporary server doesn't serve.
+# test-postgres runs the SQL store's tests, and the API server's that run on both databases, against PostgreSQL: a
+# throwaway server in a container, which it removes afterwards, failure included. A test server needs no durability,
+# so it neither syncs nor waits for its log. Its default collation ignores punctuation, as libc's once did, so that a
+# key column which doesn't compare bytes fails TestKeysSortAsBytes: the image's own, musl's, compares bytes anyway. The
+# server is ready once it answers over TCP, which the image's first, temporary server doesn't serve.
 POSTGRES_IMAGE ?= postgres:18-alpine
+POSTGRES_TESTS = TestPostgres|TestKeysSortAsBytes|TestAWriteWhoseCommitFailsIsSettled|TestA5MiBEvidenceRoundTrips|TestListsAndWatchesSelectByLabelAndName|TestTheServerRefusesWhatItsStrategyRefuses
 .PHONY: test-postgres
-test-postgres: ## Run the SQL store's suite against a throwaway PostgreSQL in docker
+test-postgres: ## Run the SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker
 	@name=vexplain-test-postgres-$$$$; trap '$(CONTAINER_TOOL) rm -f "$$name" >/dev/null 2>&1' EXIT; \
 	$(CONTAINER_TOOL) run -d --rm --name "$$name" -e POSTGRES_PASSWORD=test \
 		-e POSTGRES_INITDB_ARGS='--locale-provider=icu --icu-locale=und-u-ka-shifted' -p 127.0.0.1::5432 \
@@ -125,8 +133,7 @@ test-postgres: ## Run the SQL store's suite against a throwaway PostgreSQL in do
 		[ $$((tries += 1)) -lt 60 ] || { echo "PostgreSQL is not ready after 60 seconds" >&2; exit 1; }; sleep 1; \
 	done; \
 	VEXPLAIN_TEST_POSTGRES_DSN="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
-		go test -race -count=3 -run 'TestPostgres|TestKeysSortAsBytes|TestAWriteWhoseCommitFailsIsSettled' \
-		./internal/apiserver/sqlstore/
+		go test -race -count=3 -run '$(POSTGRES_TESTS)' ./internal/apiserver/sqlstore/ ./internal/apiserver/server/
 
 # The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
 # with its kubeconfig. It builds and loads the manager's image, installs the CRDs, the RBAC and the manager from
@@ -211,8 +218,9 @@ proto-check: buf protoc-gen-go protoc-gen-go-grpc ## Fail when sdk/api is not wh
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the manager.
+build: manifests generate fmt vet ## Build the manager and the API server.
 	go build -o bin/manager cmd/main.go
+	go build -o bin/apiserver ./cmd/apiserver
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -222,11 +230,12 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # A collector's image builds from the root of the repository, since the collector's module replaces the SDK with
-# the directory sdk. Each collector reports VERSION as its version. The manager's image is
-# the target of the root Dockerfile.
+# the directory sdk. Each collector reports VERSION as its version. The images of the manager and
+# the API server are targets of the root Dockerfile.
 .PHONY: docker-build
-docker-build: check-version ## Build docker images with the manager and every built-in collector.
+docker-build: check-version ## Build docker images with the manager, the API server and every built-in collector.
 	$(CONTAINER_TOOL) build --target manager -t ${IMG} .
+	$(CONTAINER_TOOL) build --target apiserver -t ${APISERVER_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/vulnerabilities/Dockerfile --build-arg VERSION=${VERSION} \
 		--build-arg WITH_DB=${VULNERABILITIES_DB} -t ${VULNERABILITIES_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/scanner/Dockerfile --build-arg VERSION=${VERSION} -t ${SCANNER_IMG} .
@@ -247,8 +256,9 @@ check-version:
 	fi
 
 .PHONY: docker-push
-docker-push: ## Push docker images with the manager and every built-in collector.
+docker-push: ## Push docker images with the manager, the API server and every built-in collector.
 	$(CONTAINER_TOOL) push ${IMG}
+	$(CONTAINER_TOOL) push ${APISERVER_IMG}
 	$(CONTAINER_TOOL) push ${VULNERABILITIES_IMG}
 	$(CONTAINER_TOOL) push ${SCANNER_IMG}
 	$(CONTAINER_TOOL) push ${WORKLOADS_IMG}
