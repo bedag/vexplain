@@ -30,6 +30,7 @@ import (
 	"maps"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the driver pgx
@@ -44,15 +45,22 @@ import (
 //
 // One mutex orders the writes. Each write is one transaction: it compares and swaps its row in one statement, so that
 // a write that another has overtaken changes nothing, sets the clock to its version and commits, and the store then
-// publishes the change to its feed, before it lets go of the mutex. Reads take no lock.
+// publishes the change to its feed, before it lets go of the mutex. A commit that fails is settled first: the clock
+// tells whether it took place. A store that can't tell refuses every later write, and Err says why. Reads take no lock.
 //
 // shortcut: watchers are fed in the process, so one server process writes a database; feed them from the database when PostgreSQL serves several replicas
 type Store struct {
-	db    *sql.DB
-	mu    sync.Mutex
-	start uint64 // the version before the first write
-	feed  *store.Feed
+	db     *sql.DB
+	mu     sync.Mutex
+	start  uint64 // the version before the first write
+	feed   *store.Feed
+	commit func(*sql.Tx) error   // commits a write's transaction; tests fail around it
+	broken atomic.Pointer[error] // why the store refuses writes, once it couldn't settle a commit
 }
+
+// writeTimeout bounds a write's transaction, and the settling of its commit when that fails: a request that ends cuts
+// neither short, so a database that doesn't answer would otherwise hold the write lock for ever.
+const writeTimeout = 30 * time.Second
 
 var _ store.Store = (*Store)(nil)
 
@@ -86,7 +94,7 @@ func open(ctx context.Context, driver, dsn, keyType, dataType string, opts store
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, start: start, feed: store.NewFeed(opts, start)}, nil
+	return &Store{db: db, start: start, feed: store.NewFeed(opts, start), commit: (*sql.Tx).Commit}, nil
 }
 
 // initialize creates the tables and the clock's row when they are missing, and returns the store's start:
@@ -249,31 +257,79 @@ func (s *Store) CurrentVersion(context.Context) (uint64, error) {
 	return s.feed.Version(), nil
 }
 
+// Err returns nil while the store writes, and why it refuses to once it couldn't settle a commit: its watchers may have
+// missed that write. A server's readiness check reports it, so that the server restarts and its clients list again.
+func (s *Store) Err() error {
+	if err := s.broken.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
 // write runs change in a transaction at the next version, sets the clock to it, commits, and publishes the change
 // from before to after that change returns, nil where there is none, all under the write lock. The change of an
 // Update or a Delete reads its row first: for before, for the version to expect when the caller expects none, and for
 // ErrNotFound when the row is missing. That of a Create reads none: its insert does nothing when the row is there.
+//
+// The transaction runs on ctx without its end, so that a request that ends can't cut a commit short, and the outcome
+// of a commit stays the store's to know; its statements take ctx, so that a request that ends before the commit
+// writes nothing.
 func (s *Store) write(ctx context.Context, change func(tx *sql.Tx, version uint64) (before, after *store.Object, err error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	version := store.NextVersion(s.feed.Version(), time.Now())
-	tx, err := s.db.BeginTx(ctx, nil)
+	if err := s.Err(); err != nil {
+		return err
+	}
+	previous := s.feed.Version()
+	version := store.NextVersion(previous, time.Now())
+	txCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	tx, err := s.db.BeginTx(txCtx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // after a commit, a no-op
 	before, after, err := change(tx, version)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `UPDATE clock SET version = $1`, version)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE clock SET version = $1`, version); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
+	if err := s.commit(tx); err != nil {
+		if err := s.settle(ctx, err, previous, version); err != nil {
+			return err
+		}
 	}
 	s.feed.Publish(version, before, after)
 	return nil
+}
+
+// settle tells whether the write at version took place after all, once its commit failed with commitErr: the clock
+// holds version if it did, and previous if it didn't. An UPDATE reads it, since on PostgreSQL it waits for a commit
+// that the server hasn't decided yet, which a SELECT would read past. It returns nil when the write took place, and
+// commitErr when it didn't. When the clock can't tell, the store refuses every later write.
+func (s *Store) settle(ctx context.Context, commitErr error, previous, version uint64) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	var clock uint64
+	err := s.db.QueryRowContext(ctx, `UPDATE clock SET version = version RETURNING version`).Scan(&clock)
+	if err == nil {
+		switch clock {
+		case version:
+			return nil
+		case previous:
+			return commitErr
+		}
+		err = fmt.Errorf("the clock holds %d, neither %d nor %d", clock, previous, version)
+	}
+	broken := fmt.Errorf("sqlstore: refusing every write until the store is opened again: the write at version %d "+
+		"failed to commit (%w), and whether it took place is unknown (%w)", version, commitErr, err)
+	s.broken.Store(&broken)
+	return broken
 }
 
 // changed returns err, or lost when the statement changed no row: the row was there already, or had another version.

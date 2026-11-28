@@ -125,7 +125,8 @@ test-postgres: ## Run the SQL store's suite against a throwaway PostgreSQL in do
 		[ $$((tries += 1)) -lt 60 ] || { echo "PostgreSQL is not ready after 60 seconds" >&2; exit 1; }; sleep 1; \
 	done; \
 	VEXPLAIN_TEST_POSTGRES_DSN="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
-		go test -race -count=3 -run 'TestPostgres|TestKeysSortAsBytes' ./internal/apiserver/sqlstore/
+		go test -race -count=3 -run 'TestPostgres|TestKeysSortAsBytes|TestAWriteWhoseCommitFailsIsSettled' \
+		./internal/apiserver/sqlstore/
 
 # The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
 # with its kubeconfig. It builds and loads the manager's image, installs the CRDs, the RBAC and the manager from

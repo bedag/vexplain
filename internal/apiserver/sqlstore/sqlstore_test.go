@@ -17,7 +17,9 @@ limitations under the License.
 package sqlstore_test
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -27,6 +29,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -36,10 +39,19 @@ import (
 var (
 	opts    = store.Options{History: 100, Buffer: 100}
 	reports = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "resourcereports"}
+	// databases opens a store in each database: SQLite, and the PostgreSQL of make test-postgres, without which the
+	// test skips.
+	databases = []struct {
+		name string
+		open func(t *testing.T) *sqlstore.Store
+	}{
+		{"SQLite", newSQLite},
+		{"PostgreSQL", func(t *testing.T) *sqlstore.Store { return newPostgres(t, postgresDSN(t)) }},
+	}
 )
 
 func TestSQLitePassesTheConformanceSuite(t *testing.T) {
-	storetest.Run(t, opts, newSQLite)
+	storetest.Run(t, opts, func(t *testing.T) store.Store { return newSQLite(t) })
 }
 
 func TestPostgresPassesTheConformanceSuite(t *testing.T) {
@@ -89,15 +101,9 @@ func TestSQLiteKeepsItsObjectsAndRaisesItsVersionAcrossAReopen(t *testing.T) {
 // TestKeysSortAsBytes lists keys that a collation which ignores punctuation sorts otherwise, as make test-postgres
 // sets up its server's default.
 func TestKeysSortAsBytes(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		newStore func(t *testing.T) store.Store
-	}{
-		{"SQLite", newSQLite},
-		{"PostgreSQL", func(t *testing.T) store.Store { return newPostgres(t, postgresDSN(t)) }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := tc.newStore(t)
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			s := db.open(t)
 			for _, name := range []string{"ab", "a.b", "a", "a-c"} {
 				_, err := s.Create(t.Context(), report(name))
 				require.NoError(t, err)
@@ -113,8 +119,86 @@ func TestKeysSortAsBytes(t *testing.T) {
 	}
 }
 
+// TestAWriteWhoseCommitFailsIsSettled ends requests around a write's commit, and fails the commits. A request that has
+// ended writes nothing, and one that ends during the commit doesn't stop it. A write whose commit lands while the
+// store already holds its error is published, and succeeds; one whose commit doesn't land returns the error and
+// publishes nothing; and once the store can't tell, it refuses every later write, and says so.
+func TestAWriteWhoseCommitFailsIsSettled(t *testing.T) {
+	lost := errors.New("the answer to the commit was lost")
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			s := db.open(t)
+			w, err := s.Watch(t.Context(), reports, store.WatchOptions{})
+			require.NoError(t, err)
+
+			ended, end := context.WithCancel(t.Context())
+			end()
+			_, err = s.Create(ended, report("ended"))
+			require.ErrorIs(t, err, context.Canceled)
+			require.Empty(t, received(w))
+
+			ending, end := context.WithCancel(t.Context())
+			s.SetCommit(func(tx *sql.Tx) error {
+				end()
+				return tx.Commit()
+			})
+			during, err := s.Create(ending, report("during"))
+			require.NoError(t, err)
+			require.Equal(t, []store.Event{{Type: watch.Added, Object: during}}, received(w))
+
+			// The commit lands a moment after the store has its error, while the transaction still holds its locks.
+			committed := make(chan struct{})
+			s.SetCommit(func(tx *sql.Tx) error {
+				go func() {
+					defer close(committed)
+					time.Sleep(100 * time.Millisecond)
+					_ = tx.Commit() // its answer may be lost too, as in the case it stands for
+				}()
+				return lost
+			})
+			landed, err := s.Create(t.Context(), report("landed"))
+			<-committed
+			require.NoError(t, err)
+			require.Equal(t, []store.Event{{Type: watch.Added, Object: landed}}, received(w))
+			require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
+			got, err := s.Get(t.Context(), landed.Key)
+			require.NoError(t, err)
+			require.Equal(t, landed, got)
+
+			// The commit doesn't land.
+			s.SetCommit(func(tx *sql.Tx) error {
+				require.NoError(t, tx.Rollback())
+				return lost
+			})
+			o := report("rolled-back")
+			_, err = s.Create(t.Context(), o)
+			require.ErrorIs(t, err, lost)
+			_, err = s.Get(t.Context(), o.Key)
+			require.ErrorIs(t, err, store.ErrNotFound)
+			require.Empty(t, received(w))
+			require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
+			require.NoError(t, s.Err())
+
+			// The commit doesn't land, and the store can't find out: its database is gone.
+			s.SetCommit(func(tx *sql.Tx) error {
+				require.NoError(t, tx.Rollback())
+				require.NoError(t, s.Close())
+				return lost
+			})
+			_, err = s.Create(t.Context(), report("unsettled"))
+			require.ErrorIs(t, err, lost)
+			require.ErrorIs(t, s.Err(), lost)
+			// Refused: a write that reached the closed database would fail with another error.
+			_, err = s.Create(t.Context(), report("refused"))
+			require.ErrorIs(t, err, lost)
+			require.Empty(t, received(w))
+			require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
+		})
+	}
+}
+
 // newSQLite returns a store in a new SQLite file.
-func newSQLite(t *testing.T) store.Store {
+func newSQLite(t *testing.T) *sqlstore.Store {
 	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
@@ -131,7 +215,7 @@ func postgresDSN(t *testing.T) string {
 }
 
 // newPostgres returns a store in a new schema of the database at dsn, which it drops afterwards.
-func newPostgres(t *testing.T, dsn string) store.Store {
+func newPostgres(t *testing.T, dsn string) *sqlstore.Store {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	name := fmt.Sprintf("store_%016x", rand.Uint64())
@@ -154,4 +238,27 @@ func report(name string) store.Object {
 		Labels: map[string]string{"app": "shop"},
 		Data:   []byte("team-a/" + name),
 	}
+}
+
+// received returns the events that w holds, without waiting for more.
+func received(w <-chan store.Event) []store.Event {
+	var events []store.Event
+	for {
+		select {
+		case e, ok := <-w:
+			if !ok {
+				return events
+			}
+			events = append(events, e)
+		default:
+			return events
+		}
+	}
+}
+
+func currentVersion(t *testing.T, s store.Store) uint64 {
+	t.Helper()
+	v, err := s.CurrentVersion(t.Context())
+	require.NoError(t, err)
+	return v
 }
