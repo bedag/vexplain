@@ -20,7 +20,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -118,9 +117,7 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		}
 		s, err := p.compileRule(entry.Rule, rule.Spec, catalog, findingSchema)
 		if err != nil {
-			// CEL shows a compile error with the expression and a caret under it, on lines of their own; a condition's
-			// message and a result's are read on one line.
-			ruleInvalid = cmp.Or(ruleInvalid, fmt.Sprintf("the rule %s doesn't compile: %s", entry.Rule, oneLine(err.Error())))
+			ruleInvalid = cmp.Or(ruleInvalid, fmt.Sprintf("the rule %s doesn't compile: %s", entry.Rule, err))
 		}
 		if slices.ContainsFunc(s.inputs, func(b binding) bool { return b.from == unfed }) {
 			unfedRules = append(unfedRules, entry.Rule)
@@ -153,15 +150,6 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		}
 	}
 	return p, nil
-}
-
-// oneLine returns the lines of s joined by "; ", each without the spaces around it.
-func oneLine(s string) string {
-	lines := strings.Split(s, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSpace(lines[i])
-	}
-	return strings.Join(lines, "; ")
 }
 
 // kindNotFound returns why a kind that the playbook names doesn't exist: a subject kind is a Kubernetes kind or one

@@ -198,6 +198,7 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 			_, err := rules.Compile(rule, decls)
 			require.Error(t, err)
 			require.True(t, strings.HasPrefix(err.Error(), tc.field+": "), "%q starts with %s", err, tc.field)
+			require.NotContains(t, err.Error(), "\n", "a condition's message and a result's are read on one line")
 			for _, part := range tc.holds {
 				require.ErrorContains(t, err, part)
 			}

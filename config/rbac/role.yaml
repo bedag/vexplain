@@ -59,6 +59,8 @@ rules:
   resources:
   - collectors/status
   - operatorconfigs/status
+  - playbooks/status
+  - rules/status
   verbs:
   - get
   - patch
@@ -68,6 +70,8 @@ rules:
   resources:
   - modelconfigs
   - operatorconfigs
+  - playbooks
+  - rules
   - spokes
   verbs:
   - get

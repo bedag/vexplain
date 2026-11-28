@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
@@ -101,7 +102,7 @@ type named struct {
 	expression
 }
 
-// Compile compiles a rule's expressions as a ValidatingAdmissionPolicy compiles its own.
+// Compile compiles a rule's expressions as a ValidatingAdmissionPolicy compiles its own. Its error is one line.
 func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 	r := &Rule{
 		inputs:        make(map[string]input, len(spec.Inputs)),
@@ -191,7 +192,7 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 func compile(env *cel.Env, field, expr string, want *cel.Type) (expression, *cel.Type, error) {
 	ast, issues := env.Compile(expr)
 	if err := issues.Err(); err != nil {
-		return expression{}, nil, fmt.Errorf("%s: %w", field, err)
+		return expression{}, nil, fmt.Errorf("%s: %s", field, oneLine(err.Error()))
 	}
 	if !fits(ast.OutputType(), want) {
 		return expression{}, nil, fmt.Errorf("%s: gives %s, not %s", field, ast.OutputType(), want)
@@ -201,6 +202,16 @@ func compile(env *cel.Env, field, expr string, want *cel.Type) (expression, *cel
 		return expression{}, nil, fmt.Errorf("%s: %w", field, err)
 	}
 	return expression{field: field, program: program}, ast.OutputType(), nil
+}
+
+// oneLine returns the lines of s joined by "; ", each without the spaces around it. CEL shows a compile error with the
+// expression and a caret under it, on lines of their own; a condition's message and a result's are read on one line.
+func oneLine(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return strings.Join(lines, "; ")
 }
 
 // fits says whether an expression that gives got gives want. dyn fits either way, at any depth, and is checked when
