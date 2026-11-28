@@ -366,6 +366,26 @@ func TestPlaybooksReadingNamesThePlansThatReadATypes(t *testing.T) {
 	}
 }
 
+func TestPlaybooksNamingNamesThePlansOfAKind(t *testing.T) {
+	e := newEngine(t, playbooktest.RoleReview(), playbooktest.CVEs())
+	for _, tc := range []struct {
+		name  string
+		kinds []schema.GroupKind
+		want  []string
+	}{
+		{"a subject kind that is also a report kind", []schema.GroupKind{playbooktest.Role}, []string{roleReview}},
+		{"a subject kind alone", []schema.GroupKind{playbooktest.Image}, []string{cves}},
+		{"a report kind alone", []schema.GroupKind{playbooktest.Deployment}, []string{cves}},
+		{"a kind of each", []schema.GroupKind{playbooktest.Image, playbooktest.Role}, []string{roleReview, cves}},
+		{"a kind that no playbook names", []schema.GroupKind{playbooktest.Namespace}, nil},
+		{"no kind", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ElementsMatch(t, tc.want, e.PlaybooksNaming(tc.kinds))
+		})
+	}
+}
+
 func TestALookupFindsTheRightRecordsAfterAMoveOrADelete(t *testing.T) {
 	e := newEngine(t)
 	shopInA, shopInB, canaryInA := deployment(clusterA, shop), deployment(clusterB, shop), deployment(clusterA, shopCanary)

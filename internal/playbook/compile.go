@@ -327,6 +327,9 @@ func (p *Plan) Owner() metav1.OwnerReference { return p.owner }
 // Subject returns the kind of the playbook's subjects.
 func (p *Plan) Subject() schema.GroupKind { return p.subject }
 
+// NamesKind says whether the playbook names gk, as its subject kind or a report kind.
+func (p *Plan) NamesKind(gk schema.GroupKind) bool { return gk == p.subject || p.report[gk] }
+
 // Readiness returns whether the plan can run, and why not. Its Unfed is a copy, since runs share the plan unchanged.
 func (p *Plan) Readiness() Readiness {
 	r := p.readiness

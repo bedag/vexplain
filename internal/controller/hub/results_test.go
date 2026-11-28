@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -254,17 +255,30 @@ func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 // newHub returns a client of a hub API server over a memory store, which runs until the test ends.
 func newHub(t *testing.T) client.WithWatch {
 	t.Helper()
-	return hubOver(t, store.NewMemory(store.Options{History: 100, Buffer: 100}))
+	_, c := serveHub(t)
+	return c
 }
 
-// hubOver returns a client of a hub API server over s, which runs until the test ends. Its scheme holds the fleet group
-// at v1alpha1 alone: the server's own also holds the internal version, and a typed client can't tell from it which
-// version an object is.
+// serveHub starts a hub API server over a memory store, which runs until the test ends, and returns its config and a
+// client of it.
+func serveHub(t *testing.T) (*rest.Config, client.WithWatch) {
+	t.Helper()
+	config := servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}))
+	return config, clientOf(t, config)
+}
+
+// hubOver returns a client of a hub API server over s, which runs until the test ends.
 func hubOver(t *testing.T, s store.Store) client.WithWatch {
+	t.Helper()
+	return clientOf(t, servertest.Start(t, server.ModeHub, s))
+}
+
+// clientOf returns a client of the hub API server of config. Its scheme holds the fleet group at v1alpha1 alone: the
+// server's own also holds the internal version, and a typed client can't tell from it which version an object is.
+func clientOf(t *testing.T, config *rest.Config) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
-	config := servertest.Start(t, server.ModeHub, s)
 	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	return c

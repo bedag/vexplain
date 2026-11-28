@@ -158,6 +158,20 @@ func (e *Engine) PlaybooksReading(types []string) []string {
 	return names
 }
 
+// PlaybooksNaming returns the names of the plans whose subject kind or a report kind is among kinds, whose playbooks
+// compile anew when the catalog's answer about one changes: a playbook is Ready only when the kinds it names exist.
+func (e *Engine) PlaybooksNaming(kinds []schema.GroupKind) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var names []string
+	for name, p := range e.plans {
+		if slices.ContainsFunc(kinds, p.NamesKind) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // ClusterChanged returns the key of every subject of every plan that matches clusters, since the labels of a cluster
 // decide which resources such a plan covers. It queues them whichever cluster changed: a cluster's labels change
 // rarely.

@@ -74,6 +74,7 @@ func TestTheManagersRoleWatchesNoSecret(t *testing.T) {
 const (
 	verbCreate = "create"
 	verbGet    = "get"
+	verbPatch  = "patch"
 	// installDefault is the directory of the single-cluster install.
 	installDefault = "default"
 	installHub     = "hub"
@@ -133,7 +134,7 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 // admins allows: a patch of their status.
 func TestTheSpokesAdminMayClearTheRecordedIdentity(t *testing.T) {
 	admin := rolesIn(t, "config_spoke_admin_role.yaml")["ClusterRole/config-spoke-admin-role"]
-	require.Equal(t, []string{verbGet, "patch"}, verbsOn(admin.Rules, "config.vexplain.bedag.ch", "spokes/status"))
+	require.Equal(t, []string{verbGet, verbPatch}, verbsOn(admin.Rules, "config.vexplain.bedag.ch", "spokes/status"))
 }
 
 // render builds the install in config/<dir> with the kustomize that the Makefile pins, and returns its objects by
@@ -343,7 +344,7 @@ func TestTheManagersRoleReachesOnlyItsTwoAPIServices(t *testing.T) {
 	require.Equal(t, []rbacv1.PolicyRule{{
 		APIGroups: []string{"apiregistration.k8s.io"}, Resources: []string{"apiservices"},
 		ResourceNames: []string{"v1alpha1.cluster.vexplain.bedag.ch", "v1alpha1.fleet.vexplain.bedag.ch"},
-		Verbs:         []string{"get", "patch"},
+		Verbs:         []string{verbGet, verbPatch},
 	}}, rules)
 }
 
@@ -543,16 +544,66 @@ func TestResourceOwnersReadOnlyTheirReports(t *testing.T) {
 	require.Contains(t, render(t, installSpoke), "ClusterRole/vexplain-spoke-report-viewer")
 }
 
-// Evidence, results and the cluster-scoped reports reach admins, who hold every right, and the SOC, which an admin binds
-// to a soc-reader role: no other role of an install grants a verb on them.
+// grantsOnTheGroups returns the verbs that rules grant on the API groups of the two servers, sorted, by group and
+// resource.
+func grantsOnTheGroups(rules []rbacv1.PolicyRule) map[string][]string {
+	grants := map[string][]string{}
+	for _, rule := range rules {
+		if !reachesTheGroups(rule) {
+			continue
+		}
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				grants[group+"/"+resource] = append(grants[group+"/"+resource], rule.Verbs...)
+			}
+		}
+	}
+	for key, verbs := range grants {
+		slices.Sort(verbs)
+		grants[key] = slices.Compact(verbs)
+	}
+	return grants
+}
+
+// managerGrants are what the manager's role holds on the two servers' groups: the engine reads the hub's evidence and
+// keeps its results there, and reads nothing of a spoke's.
+var managerGrants = map[string][]string{
+	groupHub + "/evidences": readVerbs,
+	groupHub + "/results":   {verbCreate, "delete", verbGet, "list", "update", "watch"},
+}
+
+// The engine reads the evidence in the hub API server and stores its results there, and the Rule and Playbook
+// controllers write the status of what they compile.
+func TestTheManagerReadsEvidenceAndWritesResultsOfTheFleetGroupAlone(t *testing.T) {
+	roles := rolesIn(t, "role.yaml")
+	role := roles["ClusterRole/manager-role"]
+	require.Equal(t, managerGrants, grantsOnTheGroups(role.Rules))
+	for _, resource := range []string{"playbooks", "rules"} {
+		require.Equal(t, readVerbs, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource), resource)
+		require.Equal(t, []string{verbGet, verbPatch, "update"}, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource+"/status"), resource)
+	}
+	for name, r := range roles {
+		for _, rule := range r.Rules {
+			require.NotContains(t, rule.APIGroups, groupSpoke, name)
+		}
+	}
+}
+
+// Evidence, results and the cluster-scoped reports reach admins, who hold every right, the SOC, which an admin binds
+// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results: no other role of
+// an install grants a verb on them. One role.yaml makes the manager's role of every install, a spoke's included.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	guarded := []string{"evidences", "results", "clusterresourcereports"}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
-		for key, object := range render(t, dir) {
+		objects := render(t, dir)
+		require.Equal(t, managerGrants,
+			grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-role"]).Rules), dir)
+		for key, object := range objects {
 			if kind, _, _ := strings.Cut(key, "/"); kind != kindClusterRole && kind != kindRole {
 				continue
 			}
-			if key == "ClusterRole/vexplain-spoke-soc-reader" || key == "ClusterRole/vexplain-hub-soc-reader" {
+			if key == "ClusterRole/vexplain-spoke-soc-reader" || key == "ClusterRole/vexplain-hub-soc-reader" ||
+				key == "ClusterRole/vexplain-manager-role" {
 				continue
 			}
 			for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {

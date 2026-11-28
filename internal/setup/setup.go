@@ -45,9 +45,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
+	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/remote"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 )
@@ -62,6 +64,7 @@ var (
 	schemeBuilder = runtime.NewSchemeBuilder(
 		clientgoscheme.AddToScheme,
 		configv1alpha1.AddToScheme,
+		fleetv1alpha1.AddToScheme,
 	)
 	// AddToScheme adds every API that the operator uses to a scheme: the built-in kinds and the
 	// operator's own groups. cmd/main.go and the envtest suites build their schemes with it, so a
@@ -163,8 +166,10 @@ const (
 )
 
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
-// Collector controller with its scheduler, and, with the hub role, the AgentProfile and Spoke controllers. It creates
-// no Collector: the install does. It runs no ModelConfig controller. It checks opts before it uses the manager.
+// Collector controller with its scheduler, and, with the hub role, the AgentProfile and Spoke controllers, and the
+// engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile them.
+// It creates no Collector: the install does. It runs no ModelConfig controller. It checks opts before it uses the
+// manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -206,6 +211,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}
+		if err := registerEngine(mgr); err != nil {
+			return err
+		}
 	}
 	// One certificate authority for the process, which its first use loads from its Secret, whether the
 	// deployer's or the pool's, and one pool of connections to the collectors, which presents the client
@@ -227,6 +235,33 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		return err
 	}
 	return registerDeployer(mgr, opts, collectorResync, authority, pool, mcpPool, clusterContext)
+}
+
+// registerEngine adds the engine, which runs on the leader and waits for the hub API server, the Rule controller, and
+// the Playbook controller, which hands the engine each playbook's plan and compiles again the playbooks that a change
+// of the engine's catalog concerns.
+func registerEngine(mgr ctrl.Manager) error {
+	engine := hub.New(mgr, hub.Options{})
+	if err := mgr.Add(engine); err != nil {
+		return fmt.Errorf("add the engine: %w", err)
+	}
+	if err := (&configcontroller.RuleReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Rule controller: %w", err)
+	}
+	if err := (&configcontroller.PlaybookReconciler{
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Catalog: engine.Catalog(),
+		Kinds:   configcontroller.NewKinds(mgr.GetRESTMapper()),
+		Plans:   engine,
+		Changes: engine.PlaybookChanges(),
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Playbook controller: %w", err)
+	}
+	return nil
 }
 
 // apiServerResync is how often the manager looks again at the API servers' certificates and APIServices.

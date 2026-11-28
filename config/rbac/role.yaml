@@ -85,6 +85,25 @@ rules:
   - create
   - patch
 - apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - evidences
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - results
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
   - rbac.authorization.k8s.io
   resources:
   - clusterrolebindings
