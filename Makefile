@@ -107,12 +107,12 @@ fmt: ## Run go fmt against the code of every module.
 vet: ## Run go vet against code.
 	go vet ./...
 
-# test runs the stores' suites a second time, under the race detector and three times over: their concurrency shows
-# only under the race detector, and seldom in one run.
+# test runs the suites of the stores, of the engine and of the playbooks a second time, under the race detector and
+# three times over: their concurrency shows only under the race detector, and seldom in one run.
 .PHONY: test
 test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
-	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/
+	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
 # test-postgres runs the SQL store's tests, and the API server's that run on both databases, against PostgreSQL: a

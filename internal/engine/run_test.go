@@ -386,6 +386,28 @@ func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
 		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never a pass on another workload's config")
 		require.Equal(t, playbooktest.Affected, *results[1].Rule)
 	})
+	t.Run("a record that has moved to a workload of the same name in another namespace", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), configOf(t, shop, false))
+		moved := configOf(t, shop, true)
+		moved.Subject.Namespace = "team-b"
+		r.bodies.Put(moved) // the same read as the index's envelope, about team-a/shop, but another subject
+		r.MarkSynced()
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 2, "the image's own result and its finding")
+		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never a pass on team-b's config")
+		require.Equal(t, playbooktest.Affected, *results[1].Rule)
+	})
+	t.Run("a keyed record that has moved to another key", func(t *testing.T) {
+		r := guardedRig(t)
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), kevOf(t, cve1))
+		r.bodies.Put(kevOf(t, cve2)) // the index holds it about CVE-1; the hub about CVE-2
+		r.MarkSynced()
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 2, "the image's own result and its finding")
+		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never held open by CVE-2's record")
+		require.Equal(t, playbooktest.Affected, *results[1].Rule)
+	})
 }
 
 func TestABodyErrorFailsTheRun(t *testing.T) {
@@ -478,9 +500,14 @@ func TestAResourceReadsItsOwnRecordsAlone(t *testing.T) {
 	require.Equal(t, 2, r.bodies.Calls("Record"), "the findings and shop's config in cluster-a; not cluster-b's")
 }
 
-func TestAKeyedInputReadsTheRecordsOfItsKey(t *testing.T) {
-	// exploited holds a finding open while the record about its vulnerability says that it is exploited.
-	exploited := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "exploited"}, Spec: configv1alpha1.RuleSpec{
+// exploited is the guard of guardedRig.
+const exploited = "exploited"
+
+// guardedRig returns a rig that holds cves with the guard exploited before its rules: it holds a finding open while
+// the record about its vulnerability, keyed by the finding's vulnerabilityID, says that it is exploited.
+func guardedRig(t *testing.T) *rig {
+	t.Helper()
+	guard := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploited}, Spec: configv1alpha1.RuleSpec{
 		Inputs: []configv1alpha1.RuleInput{
 			{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
 		},
@@ -489,21 +516,33 @@ func TestAKeyedInputReadsTheRecordsOfItsKey(t *testing.T) {
 		MessageExpression: ptr.To("'known to be exploited'"),
 	}}
 	guarded := playbooktest.CVEs()
-	guarded.Spec.Rules = slices.Concat([]configv1alpha1.PlaybookRule{{Rule: exploited.Name}}, guarded.Spec.Rules)
+	guarded.Spec.Rules = slices.Concat([]configv1alpha1.PlaybookRule{{Rule: exploited}}, guarded.Spec.Rules)
 	rules := playbooktest.Rules()
-	rules[exploited.Name] = exploited
+	rules[exploited] = guard
 	plan, err := playbook.Compile(guarded, rules, playbooktest.NewCatalog(), playbooktest.NewKinds())
 	require.NoError(t, err)
 	r := newRig(t)
 	r.SetPlan(plan)
-	kev := withData(t, record("kev", playbooktest.KnownExploited, ref("", playbooktest.Vulnerability, "", cve1)),
+	return r
+}
+
+// kevOf is the record kev of example.known-exploited.v1alpha1 about the vulnerability id, which says that it is
+// exploited.
+func kevOf(t *testing.T, id string) playbook.Record {
+	t.Helper()
+	return withData(t, record("kev", playbooktest.KnownExploited, ref("", playbooktest.Vulnerability, "", id)),
 		`{"exploited": true}`)
+}
+
+func TestAKeyedInputReadsTheRecordsOfItsKey(t *testing.T) {
+	r := guardedRig(t)
+	kev := kevOf(t, cve1)
 	r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), kev)
 	r.MarkSynced()
 
 	results := r.run(t, imageCVEs)
 	require.Equal(t, fleetv1alpha1.OutcomeWarn, results[1].Outcome)
-	require.Equal(t, exploited.Name, *results[1].Rule)
+	require.Equal(t, exploited, *results[1].Rule)
 	require.Equal(t, "known to be exploited", *results[1].Message)
 	require.Equal(t, []engine.Key{imageCVEs}, r.Put(kev).Keys, "a change of the record that the key named")
 }

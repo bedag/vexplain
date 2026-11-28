@@ -42,7 +42,8 @@ const maxChars = 1024
 // so that results go with a subject's last record, and with a kind that the playbook no longer judges. It returns how
 // long until a record that it read stops being current, when it has to run again; 0 when none does. Without a plan of
 // k's playbook it does nothing. Before MarkSynced its error is ErrNotSynced; an error of Bodies, or a judgement that
-// fails, fails it before it stores anything, and an error of Results fails it too.
+// fails, fails it before it stores anything, and an error of Results fails it too. Two runs of one key must not
+// overlap: each forgets the key's reads at its start, so one would drop what the other read.
 func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter time.Duration, err error) {
 	plan, records, err := e.begin(k)
 	if err != nil || plan == nil {
