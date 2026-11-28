@@ -84,7 +84,8 @@ linters:
             - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
               desc: the hub reaches the spoke only through the spoke's versioned API
         # The engine reaches Kubernetes only through its interfaces, and evidence and results only
-        # through the API servers, so that its semantics are tested without any server.
+        # through the API servers, so that its semantics are tested without any server. depguard
+        # sees only direct imports, so the operator's packages that hold clients are denied too.
         the-engine-holds-no-kubernetes-client:
           files:
             - "**/internal/rules/**"
@@ -99,6 +100,14 @@ linters:
               desc: controllers call the engine, never the reverse
             - pkg: github.com/bedag/vexplain/internal/apiserver
               desc: evidence and results go only through the API servers
+            - pkg: github.com/bedag/vexplain/internal/remote
+              desc: it holds the spokes' clients, and the engine reaches Kubernetes only through its interfaces
+            - pkg: github.com/bedag/vexplain/internal/settings
+              desc: it holds a Kubernetes client, and the engine reaches Kubernetes only through its interfaces
+            - pkg: github.com/bedag/vexplain/internal/setup
+              desc: it wires the manager, which calls the engine, never the reverse
+            - pkg: github.com/bedag/vexplain/internal/collectorclient
+              desc: it holds the collectors' clients, and the engine reaches collectors only through its interfaces
     revive:
       rules:
         - name: comment-spacings
