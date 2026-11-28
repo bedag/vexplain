@@ -53,9 +53,11 @@ var (
 )
 
 // Run runs the conformance suite. newStore returns a new, empty store with opts, independent of every store that it
-// returned before: a write to one never shows in another. It registers its own cleanup. opts.HistoryBytes is 0.
+// returned before: a write to one never shows in another. It registers its own cleanup. opts.HistoryBytes and
+// opts.BufferBytes are 0.
 func Run(t *testing.T, opts store.Options, newStore func(t *testing.T) store.Store) {
 	require.Zero(t, opts.HistoryBytes, "the suite counts the history in changes, not in bytes")
+	require.Zero(t, opts.BufferBytes, "the suite counts a watch's buffer in events, not in bytes")
 	tests := []struct {
 		name string
 		test func(t *testing.T, s store.Store)

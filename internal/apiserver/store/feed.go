@@ -26,14 +26,14 @@ import (
 )
 
 // Feed keeps a store's last changes and sends them to its watches. A store gives each write its version with
-// NextVersion, commits it and publishes it, all under its own write lock, so that changes reach the feed in order.
-// One mutex guards the feed, so that a watch joins the live changes where its replay ends, and no change falls
-// between them.
+// NextVersion, commits it and publishes it, all under its own write lock, so that changes reach the feed in order. A
+// store with a Feed returns the Feed's version from CurrentVersion: a version read from the store's data can run ahead
+// of the watches between a commit and its publish. One mutex guards the feed, so that a watch joins the live changes
+// where its replay ends, and no change falls between them.
 //
-// shortcut: the history and each watch's buffer hold whole objects, so a server's memory grows with HistoryBytes and
-// with Buffer times its largest objects: at worst, a watch that nobody reads holds, beyond its replay, Buffer events
-// of an object and its previous state, each twice the largest object; bound the buffer in bytes too when a live run
-// shows it.
+// shortcut: each watch holds its own copies of whole objects, at worst a replay of the history, about HistoryBytes,
+// and live events up to BufferBytes, or one that alone is larger, so a server's memory grows with its watches; share
+// one copy of each event between the watches when a live run shows it.
 type Feed struct {
 	opts     Options
 	mu       sync.Mutex
@@ -52,12 +52,14 @@ type change struct {
 	size          int64
 }
 
-// watcher is a watch: the objects that it takes, and its channel.
+// watcher is a watch: the objects that it takes, and its channel, with the bytes of Data of the events in it.
 type watcher struct {
 	resource  schema.GroupResource
 	namespace string
 	selector  labels.Selector
 	events    chan Event
+	sizes     []int64     // the bytes of each event sent that may not have been received yet, 0 for those replayed
+	bytes     int64       // the sum of sizes
 	stop      func() bool // stops waiting for the end of the watch's context
 }
 
@@ -95,7 +97,9 @@ func (f *Feed) Publish(version uint64, before, after *Object) {
 		f.history = f.history[1:]
 	}
 	for w := range f.watchers {
-		f.send(w, c)
+		if e, ok := w.see(c); ok {
+			f.send(w, e)
+		}
 	}
 }
 
@@ -125,30 +129,52 @@ func (f *Feed) Watch(ctx context.Context, resource schema.GroupResource, opts Wa
 	})
 	f.watchers[w] = struct{}{}
 	for _, c := range f.history[i:] {
-		f.send(w, c)
+		if e, ok := w.see(c); ok {
+			w.events <- e                // never waits: the channel has room for the whole replay
+			w.sizes = append(w.sizes, 0) // HistoryBytes bounds the replay, so BufferBytes leaves it out
+		}
 	}
 	return w.events, nil
 }
 
-// send sends w what it sees of c, if anything: a change that moves an object out of w's selection is a deletion, of
-// its last state in the selection at the change's version, and one that moves it in is an addition.
-func (f *Feed) send(w *watcher, c change) {
-	var e Event
+// see returns the event that w sees of c, if any: a change that moves an object out of w's selection is a deletion,
+// of its last state in the selection at the change's version, and one that moves it in is an addition.
+func (w *watcher) see(c change) (Event, bool) {
 	switch was, is := w.has(c.before), w.has(c.after); {
 	case was && is:
 		before := c.before.clone()
-		e = Event{Type: watch.Modified, Object: c.after.clone(), Previous: &before}
+		return Event{Type: watch.Modified, Object: c.after.clone(), Previous: &before}, true
 	case is:
-		e = Event{Type: watch.Added, Object: c.after.clone()}
+		return Event{Type: watch.Added, Object: c.after.clone()}, true
 	case was:
 		before := c.before.clone()
-		e = Event{Type: watch.Deleted, Object: c.before.clone(), Previous: &before}
+		e := Event{Type: watch.Deleted, Object: c.before.clone(), Previous: &before}
 		e.Object.ResourceVersion = c.version
+		return e, true
 	default:
+		return Event{}, false
+	}
+}
+
+// send sends e to w, or closes w when it is too far behind: when its channel is full, or when the live events in it
+// would hold more than BufferBytes of Data with e, which it takes anyway when they hold none.
+func (f *Feed) send(w *watcher, e Event) {
+	// The events sent that have left the channel were received, and leave the count. The watch may receive more
+	// meanwhile, which leaves the count too high for a moment, never too low.
+	received := len(w.sizes) - len(w.events)
+	for _, n := range w.sizes[:received] {
+		w.bytes -= n
+	}
+	w.sizes = w.sizes[received:]
+	size := dataSize(&e.Object) + dataSize(e.Previous)
+	if f.opts.BufferBytes > 0 && w.bytes > 0 && w.bytes+size > f.opts.BufferBytes {
+		f.closeWatch(w)
 		return
 	}
 	select {
 	case w.events <- e:
+		w.sizes = append(w.sizes, size)
+		w.bytes += size
 	default:
 		// shortcut: a slow watcher is closed and watches again, upgrade to a queue per watcher if clients complain
 		f.closeWatch(w)

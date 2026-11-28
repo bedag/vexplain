@@ -99,6 +99,7 @@ type Options struct {
 	History      int   // how many of the last changes a watch can start from; at least 1
 	HistoryBytes int64 // the most bytes of Data that those changes hold, before and after each; 0: no bound. The newest change always stays
 	Buffer       int   // how many events a watch holds beyond those it replays at its start; at least 1
+	BufferBytes  int64 // the most bytes of Data, of Object and Previous, that those events hold; 0: no bound. A watch that holds none takes one of any size
 }
 
 // Event is a change that a watch sends.
@@ -139,8 +140,9 @@ type Event struct {
 // arrives as Added, with no Previous. A watch from a version replays the changes after it from the store's history:
 // its last History changes, fewer when their Data passes HistoryBytes, keeping the newest, as the store's Options say.
 // A watch from a version older than the history is ErrExpired, and so is one from a version that the store hasn't
-// reached. Writes never wait for a watcher: a watch's channel holds what it replays and Buffer events more, and one
-// that falls further behind is closed, so that its caller watches again.
+// reached. Writes never wait for a watcher: beyond what it replays, a watch's channel holds Buffer events, and as many
+// bytes of their Data as BufferBytes allows, or one event of any size; a watch that falls further behind is closed, so
+// that its caller watches again.
 type Store interface {
 	Get(ctx context.Context, key Key) (Object, error)
 	List(ctx context.Context, resource schema.GroupResource, opts ListOptions) (ListResult, error)
@@ -150,7 +152,9 @@ type Store interface {
 	Watch(ctx context.Context, resource schema.GroupResource, opts WatchOptions) (<-chan Event, error)
 	// CurrentVersion returns the store's version: every write at or below it has committed, and is already in the
 	// channel of every watch that was open when it was written, unless the store has closed that watch. A bookmark at
-	// it, sent after what a watch's channel already holds, therefore passes no event.
+	// it, sent after what a watch's channel already holds, therefore passes no event. A store with a Feed returns the
+	// Feed's version: a version read from the store's data can run ahead of the watches between a commit and its
+	// publish.
 	CurrentVersion(ctx context.Context) (uint64, error)
 }
 
