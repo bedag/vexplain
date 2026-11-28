@@ -19,10 +19,18 @@ package store_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/apiserver/store/storetest"
 )
 
 func TestMemoryPassesTheConformanceSuite(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) store.Store { return store.NewMemory(100) })
+	opts := store.Options{History: 100, Buffer: 100}
+	storetest.Run(t, opts, func(t *testing.T) store.Store { return store.NewMemory(opts) })
+}
+
+func TestNewMemoryRefusesNoHistoryOrNoBuffer(t *testing.T) {
+	require.Panics(t, func() { store.NewMemory(store.Options{Buffer: 1}) })
+	require.Panics(t, func() { store.NewMemory(store.Options{History: 1}) })
 }

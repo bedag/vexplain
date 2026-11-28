@@ -1,0 +1,178 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package store
+
+import (
+	"context"
+	"sync"
+
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
+)
+
+// Feed keeps a store's last changes and sends them to its watches. A store gives each write its version with
+// NextVersion, commits it and publishes it, all under its own write lock, so that changes reach the feed in order.
+// One mutex guards the feed, so that a watch joins the live changes where its replay ends, and no change falls
+// between them.
+//
+// shortcut: the history and each watch's buffer hold whole objects, so a server's memory grows with HistoryBytes and
+// with Buffer times its largest objects: at worst, a watch that nobody reads holds, beyond its replay, Buffer events
+// of an object and its previous state, each twice the largest object; bound the buffer in bytes too when a live run
+// shows it.
+type Feed struct {
+	opts     Options
+	mu       sync.Mutex
+	version  uint64   // the version of the last change, or the start
+	oldest   uint64   // the oldest version that a watch can start from: every change after it is in history
+	history  []change // the last changes, the oldest first
+	bytes    int64    // the bytes of Data that history holds
+	watchers map[*watcher]struct{}
+}
+
+// change is a write: the object before it and after it, nil where there is none, and the bytes of their Data. Neither
+// object changes afterwards.
+type change struct {
+	version       uint64
+	before, after *Object
+	size          int64
+}
+
+// watcher is a watch: the objects that it takes, and its channel.
+type watcher struct {
+	resource  schema.GroupResource
+	namespace string
+	selector  labels.Selector
+	events    chan Event
+	stop      func() bool // stops waiting for the end of the watch's context
+}
+
+// NewFeed returns the feed of a store whose version is start before its first write. It panics when opts.History or
+// opts.Buffer is below 1.
+func NewFeed(opts Options, start uint64) *Feed {
+	if opts.History < 1 || opts.Buffer < 1 {
+		panic("store: a store keeps at least one change for its watches, and a watch holds at least one event more")
+	}
+	return &Feed{opts: opts, version: start, oldest: start, watchers: map[*watcher]struct{}{}}
+}
+
+// Version returns the version of the last change published, or the start. Each change at or below it is in the
+// channel of every watch that was open when it was published, unless the feed has closed that watch.
+func (f *Feed) Version() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.version
+}
+
+// Publish keeps the change at version from before to after, nil where there is none, and sends it to the watches. The
+// feed keeps before and after as they are, so the store never changes them afterwards, and it sends copies.
+func (f *Feed) Publish(version uint64, before, after *Object) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := change{version: version, before: before, after: after, size: dataSize(before) + dataSize(after)}
+	f.version = version
+	f.history = append(f.history, c)
+	f.bytes += c.size
+	for len(f.history) > f.opts.History ||
+		(f.opts.HistoryBytes > 0 && f.bytes > f.opts.HistoryBytes && len(f.history) > 1) {
+		f.oldest = f.history[0].version
+		f.bytes -= f.history[0].size
+		f.history[0] = change{} // lets go of its objects, which the array behind history would keep
+		f.history = f.history[1:]
+	}
+	for w := range f.watchers {
+		f.send(w, c)
+	}
+}
+
+// Watch implements Store's Watch for the changes published to f. What a watch from a version replays is in its
+// channel when Watch returns.
+func (f *Feed) Watch(ctx context.Context, resource schema.GroupResource, opts WatchOptions) (<-chan Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	from := opts.ResourceVersion
+	if from != 0 && (from < f.oldest || from > f.version) {
+		return nil, ErrExpired
+	}
+	i := len(f.history) // a watch from now replays nothing
+	for from != 0 && i > 0 && f.history[i-1].version > from {
+		i--
+	}
+	w := &watcher{
+		resource:  resource,
+		namespace: opts.Namespace,
+		selector:  opts.Selector,
+		events:    make(chan Event, len(f.history)-i+f.opts.Buffer), // the replay always fits
+	}
+	w.stop = context.AfterFunc(ctx, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.closeWatch(w)
+	})
+	f.watchers[w] = struct{}{}
+	for _, c := range f.history[i:] {
+		f.send(w, c)
+	}
+	return w.events, nil
+}
+
+// send sends w what it sees of c, if anything: a change that moves an object out of w's selection is a deletion, of
+// its last state in the selection at the change's version, and one that moves it in is an addition.
+func (f *Feed) send(w *watcher, c change) {
+	var e Event
+	switch was, is := w.has(c.before), w.has(c.after); {
+	case was && is:
+		before := c.before.clone()
+		e = Event{Type: watch.Modified, Object: c.after.clone(), Previous: &before}
+	case is:
+		e = Event{Type: watch.Added, Object: c.after.clone()}
+	case was:
+		before := c.before.clone()
+		e = Event{Type: watch.Deleted, Object: c.before.clone(), Previous: &before}
+		e.Object.ResourceVersion = c.version
+	default:
+		return
+	}
+	select {
+	case w.events <- e:
+	default:
+		// shortcut: a slow watcher is closed and watches again, upgrade to a queue per watcher if clients complain
+		f.closeWatch(w)
+	}
+}
+
+// closeWatch forgets w and closes its channel, once.
+func (f *Feed) closeWatch(w *watcher) {
+	if _, ok := f.watchers[w]; ok {
+		delete(f.watchers, w)
+		w.stop()
+		close(w.events)
+	}
+}
+
+// has says whether o, which may be nil, is one of the objects that w takes.
+func (w *watcher) has(o *Object) bool {
+	return o != nil && o.Resource == w.resource && Match(*o, w.namespace, w.selector)
+}
+
+// dataSize is the length of o's Data, or 0 when o is nil.
+func dataSize(o *Object) int64 {
+	if o == nil {
+		return 0
+	}
+	return int64(len(o.Data))
+}
