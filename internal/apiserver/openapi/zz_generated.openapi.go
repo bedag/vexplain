@@ -21,6 +21,8 @@ limitations under the License.
 package openapi
 
 import (
+	v1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	version "k8s.io/apimachinery/pkg/version"
@@ -31,75 +33,75 @@ import (
 
 func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPIDefinition {
 	return map[string]common.OpenAPIDefinition{
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ClusterResourceReport":     schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ClusterResourceReportList": schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.Evidence":                  schema_vexplain_api_cluster_v1alpha1_Evidence(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.EvidenceList":              schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ObjectRef":                 schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ReportResult":              schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ReportScope":               schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ReportSummary":             schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ResourceReport":            schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref),
-		"github.com/bedag/vexplain/api/cluster/v1alpha1.ResourceReportList":        schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref),
-		"github.com/bedag/vexplain/api/fleet/v1alpha1.Evidence":                    schema_vexplain_api_fleet_v1alpha1_Evidence(ref),
-		"github.com/bedag/vexplain/api/fleet/v1alpha1.EvidenceList":                schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref),
-		"github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef":                   schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
-		"github.com/bedag/vexplain/api/fleet/v1alpha1.Result":                      schema_vexplain_api_fleet_v1alpha1_Result(ref),
-		"github.com/bedag/vexplain/api/fleet/v1alpha1.ResultList":                  schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
-		v1.APIGroup{}.OpenAPIModelName():                                           schema_pkg_apis_meta_v1_APIGroup(ref),
-		v1.APIGroupList{}.OpenAPIModelName():                                       schema_pkg_apis_meta_v1_APIGroupList(ref),
-		v1.APIResource{}.OpenAPIModelName():                                        schema_pkg_apis_meta_v1_APIResource(ref),
-		v1.APIResourceList{}.OpenAPIModelName():                                    schema_pkg_apis_meta_v1_APIResourceList(ref),
-		v1.APIVersions{}.OpenAPIModelName():                                        schema_pkg_apis_meta_v1_APIVersions(ref),
-		v1.ApplyOptions{}.OpenAPIModelName():                                       schema_pkg_apis_meta_v1_ApplyOptions(ref),
-		v1.Condition{}.OpenAPIModelName():                                          schema_pkg_apis_meta_v1_Condition(ref),
-		v1.CreateOptions{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_CreateOptions(ref),
-		v1.DeleteOptions{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_DeleteOptions(ref),
-		v1.Duration{}.OpenAPIModelName():                                           schema_pkg_apis_meta_v1_Duration(ref),
-		v1.FieldSelectorRequirement{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
-		v1.FieldsV1{}.OpenAPIModelName():                                           schema_pkg_apis_meta_v1_FieldsV1(ref),
-		v1.GetOptions{}.OpenAPIModelName():                                         schema_pkg_apis_meta_v1_GetOptions(ref),
-		v1.GroupKind{}.OpenAPIModelName():                                          schema_pkg_apis_meta_v1_GroupKind(ref),
-		v1.GroupResource{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_GroupResource(ref),
-		v1.GroupVersion{}.OpenAPIModelName():                                       schema_pkg_apis_meta_v1_GroupVersion(ref),
-		v1.GroupVersionForDiscovery{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
-		v1.GroupVersionKind{}.OpenAPIModelName():                                   schema_pkg_apis_meta_v1_GroupVersionKind(ref),
-		v1.GroupVersionResource{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_GroupVersionResource(ref),
-		v1.InternalEvent{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_InternalEvent(ref),
-		v1.LabelSelector{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_LabelSelector(ref),
-		v1.LabelSelectorRequirement{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
-		v1.List{}.OpenAPIModelName():                                               schema_pkg_apis_meta_v1_List(ref),
-		v1.ListMeta{}.OpenAPIModelName():                                           schema_pkg_apis_meta_v1_ListMeta(ref),
-		v1.ListOptions{}.OpenAPIModelName():                                        schema_pkg_apis_meta_v1_ListOptions(ref),
-		v1.ManagedFieldsEntry{}.OpenAPIModelName():                                 schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
-		v1.MicroTime{}.OpenAPIModelName():                                          schema_pkg_apis_meta_v1_MicroTime(ref),
-		v1.ObjectMeta{}.OpenAPIModelName():                                         schema_pkg_apis_meta_v1_ObjectMeta(ref),
-		v1.OwnerReference{}.OpenAPIModelName():                                     schema_pkg_apis_meta_v1_OwnerReference(ref),
-		v1.PartialObjectMetadata{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
-		v1.PartialObjectMetadataList{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
-		v1.Patch{}.OpenAPIModelName():                                              schema_pkg_apis_meta_v1_Patch(ref),
-		v1.PatchOptions{}.OpenAPIModelName():                                       schema_pkg_apis_meta_v1_PatchOptions(ref),
-		v1.Preconditions{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_Preconditions(ref),
-		v1.RootPaths{}.OpenAPIModelName():                                          schema_pkg_apis_meta_v1_RootPaths(ref),
-		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
-		v1.ShardInfo{}.OpenAPIModelName():                                          schema_pkg_apis_meta_v1_ShardInfo(ref),
-		v1.Status{}.OpenAPIModelName():                                             schema_pkg_apis_meta_v1_Status(ref),
-		v1.StatusCause{}.OpenAPIModelName():                                        schema_pkg_apis_meta_v1_StatusCause(ref),
-		v1.StatusDetails{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_StatusDetails(ref),
-		v1.Table{}.OpenAPIModelName():                                              schema_pkg_apis_meta_v1_Table(ref),
-		v1.TableColumnDefinition{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
-		v1.TableOptions{}.OpenAPIModelName():                                       schema_pkg_apis_meta_v1_TableOptions(ref),
-		v1.TableRow{}.OpenAPIModelName():                                           schema_pkg_apis_meta_v1_TableRow(ref),
-		v1.TableRowCondition{}.OpenAPIModelName():                                  schema_pkg_apis_meta_v1_TableRowCondition(ref),
-		v1.Time{}.OpenAPIModelName():                                               schema_pkg_apis_meta_v1_Time(ref),
-		v1.Timestamp{}.OpenAPIModelName():                                          schema_pkg_apis_meta_v1_Timestamp(ref),
-		v1.TypeMeta{}.OpenAPIModelName():                                           schema_pkg_apis_meta_v1_TypeMeta(ref),
-		v1.UpdateOptions{}.OpenAPIModelName():                                      schema_pkg_apis_meta_v1_UpdateOptions(ref),
-		v1.WatchEvent{}.OpenAPIModelName():                                         schema_pkg_apis_meta_v1_WatchEvent(ref),
-		runtime.RawExtension{}.OpenAPIModelName():                                  schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
-		runtime.TypeMeta{}.OpenAPIModelName():                                      schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
-		runtime.Unknown{}.OpenAPIModelName():                                       schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
-		version.Info{}.OpenAPIModelName():                                          schema_k8sio_apimachinery_pkg_version_Info(ref),
+		v1alpha1.ClusterResourceReport{}.OpenAPIModelName():     schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref),
+		v1alpha1.ClusterResourceReportList{}.OpenAPIModelName(): schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref),
+		v1alpha1.Evidence{}.OpenAPIModelName():                  schema_vexplain_api_cluster_v1alpha1_Evidence(ref),
+		v1alpha1.EvidenceList{}.OpenAPIModelName():              schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref),
+		v1alpha1.ObjectRef{}.OpenAPIModelName():                 schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
+		v1alpha1.ReportResult{}.OpenAPIModelName():              schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
+		v1alpha1.ReportScope{}.OpenAPIModelName():               schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
+		v1alpha1.ReportSummary{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
+		v1alpha1.ResourceReport{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref),
+		v1alpha1.ResourceReportList{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref),
+		fleetv1alpha1.Evidence{}.OpenAPIModelName():             schema_vexplain_api_fleet_v1alpha1_Evidence(ref),
+		fleetv1alpha1.EvidenceList{}.OpenAPIModelName():         schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref),
+		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
+		fleetv1alpha1.Result{}.OpenAPIModelName():               schema_vexplain_api_fleet_v1alpha1_Result(ref),
+		fleetv1alpha1.ResultList{}.OpenAPIModelName():           schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
+		v1.APIGroup{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_APIGroup(ref),
+		v1.APIGroupList{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_APIGroupList(ref),
+		v1.APIResource{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_APIResource(ref),
+		v1.APIResourceList{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_APIResourceList(ref),
+		v1.APIVersions{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_APIVersions(ref),
+		v1.ApplyOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_ApplyOptions(ref),
+		v1.Condition{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Condition(ref),
+		v1.CreateOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_CreateOptions(ref),
+		v1.DeleteOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_DeleteOptions(ref),
+		v1.Duration{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_Duration(ref),
+		v1.FieldSelectorRequirement{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
+		v1.FieldsV1{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_FieldsV1(ref),
+		v1.GetOptions{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_GetOptions(ref),
+		v1.GroupKind{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_GroupKind(ref),
+		v1.GroupResource{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_GroupResource(ref),
+		v1.GroupVersion{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_GroupVersion(ref),
+		v1.GroupVersionForDiscovery{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
+		v1.GroupVersionKind{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_GroupVersionKind(ref),
+		v1.GroupVersionResource{}.OpenAPIModelName():            schema_pkg_apis_meta_v1_GroupVersionResource(ref),
+		v1.InternalEvent{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_InternalEvent(ref),
+		v1.LabelSelector{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_LabelSelector(ref),
+		v1.LabelSelectorRequirement{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
+		v1.List{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_List(ref),
+		v1.ListMeta{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_ListMeta(ref),
+		v1.ListOptions{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_ListOptions(ref),
+		v1.ManagedFieldsEntry{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
+		v1.MicroTime{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_MicroTime(ref),
+		v1.ObjectMeta{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_ObjectMeta(ref),
+		v1.OwnerReference{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_OwnerReference(ref),
+		v1.PartialObjectMetadata{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
+		v1.PartialObjectMetadataList{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
+		v1.Patch{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_Patch(ref),
+		v1.PatchOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_PatchOptions(ref),
+		v1.Preconditions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_Preconditions(ref),
+		v1.RootPaths{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_RootPaths(ref),
+		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
+		v1.ShardInfo{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_ShardInfo(ref),
+		v1.Status{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_Status(ref),
+		v1.StatusCause{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_StatusCause(ref),
+		v1.StatusDetails{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_StatusDetails(ref),
+		v1.Table{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_Table(ref),
+		v1.TableColumnDefinition{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
+		v1.TableOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_TableOptions(ref),
+		v1.TableRow{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_TableRow(ref),
+		v1.TableRowCondition{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_TableRowCondition(ref),
+		v1.Time{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_Time(ref),
+		v1.Timestamp{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Timestamp(ref),
+		v1.TypeMeta{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_TypeMeta(ref),
+		v1.UpdateOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_UpdateOptions(ref),
+		v1.WatchEvent{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_WatchEvent(ref),
+		runtime.RawExtension{}.OpenAPIModelName():               schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
+		runtime.TypeMeta{}.OpenAPIModelName():                   schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
+		runtime.Unknown{}.OpenAPIModelName():                    schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
+		version.Info{}.OpenAPIModelName():                       schema_k8sio_apimachinery_pkg_version_Info(ref),
 	}
 }
 
@@ -107,7 +109,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.Refer
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped.",
+				Description: "ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -133,16 +135,16 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.Refer
 					},
 					"scope": {
 						SchemaProps: spec.SchemaProps{
-							Description: "scope is the resource that the report is about. Required.",
+							Description: "scope is the resource that the report is about: a cluster-scoped resource, so it sets no namespace. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ReportScope"),
+							Ref:         ref(v1alpha1.ReportScope{}.OpenAPIModelName()),
 						},
 					},
 					"summary": {
 						SchemaProps: spec.SchemaProps{
 							Description: "summary counts the results. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ReportSummary"),
+							Ref:         ref(v1alpha1.ReportSummary{}.OpenAPIModelName()),
 						},
 					},
 					"results": {
@@ -158,7 +160,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.Refer
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ReportResult"),
+										Ref: ref(v1alpha1.ReportResult{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -169,7 +171,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.Refer
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/cluster/v1alpha1.ReportResult", "github.com/bedag/vexplain/api/cluster/v1alpha1.ReportScope", "github.com/bedag/vexplain/api/cluster/v1alpha1.ReportSummary", v1.ObjectMeta{}.OpenAPIModelName()},
+			v1alpha1.ReportResult{}.OpenAPIModelName(), v1alpha1.ReportScope{}.OpenAPIModelName(), v1alpha1.ReportSummary{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -207,7 +209,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref common.R
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ClusterResourceReport"),
+										Ref: ref(v1alpha1.ClusterResourceReport{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -217,7 +219,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref common.R
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/cluster/v1alpha1.ClusterResourceReport", v1.ListMeta{}.OpenAPIModelName()},
+			v1alpha1.ClusterResourceReport{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -225,7 +227,7 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Evidence is one record that a collector delivered about a subject. It is cluster-scoped.",
+				Description: "Evidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -253,6 +255,7 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 						SchemaProps: spec.SchemaProps{
 							Description: "type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.",
 							MaxLength:   ptr.To[int64](253),
+							Pattern:     "^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -285,7 +288,7 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 						SchemaProps: spec.SchemaProps{
 							Description: "subject is what the record is about. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ObjectRef"),
+							Ref:         ref(v1alpha1.ObjectRef{}.OpenAPIModelName()),
 						},
 					},
 					"resources": {
@@ -301,15 +304,20 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ObjectRef"),
+										Ref: ref(v1alpha1.ObjectRef{}.OpenAPIModelName()),
 									},
 								},
 							},
 						},
 					},
 					"data": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-map-type": "atomic",
+							},
+						},
 						SchemaProps: spec.SchemaProps{
-							Description: "data is the type's own data. Required.",
+							Description: "data is the type's own data. Required. It is atomic for server-side apply: managed fields track it as one field, not every key inside it.",
 							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
 						},
 					},
@@ -318,7 +326,7 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/cluster/v1alpha1.ObjectRef", v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
+			v1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
 	}
 }
 
@@ -356,7 +364,7 @@ func schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref common.ReferenceCallb
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/cluster/v1alpha1.Evidence"),
+										Ref: ref(v1alpha1.Evidence{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -366,7 +374,7 @@ func schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref common.ReferenceCallb
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/cluster/v1alpha1.Evidence", v1.ListMeta{}.OpenAPIModelName()},
+			v1alpha1.Evidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -609,7 +617,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCal
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced.",
+				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -635,16 +643,16 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCal
 					},
 					"scope": {
 						SchemaProps: spec.SchemaProps{
-							Description: "scope is the resource that the report is about. Required.",
+							Description: "scope is the resource that the report is about, in the report's own namespace. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ReportScope"),
+							Ref:         ref(v1alpha1.ReportScope{}.OpenAPIModelName()),
 						},
 					},
 					"summary": {
 						SchemaProps: spec.SchemaProps{
 							Description: "summary counts the results. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ReportSummary"),
+							Ref:         ref(v1alpha1.ReportSummary{}.OpenAPIModelName()),
 						},
 					},
 					"results": {
@@ -660,7 +668,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCal
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ReportResult"),
+										Ref: ref(v1alpha1.ReportResult{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -671,7 +679,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCal
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/cluster/v1alpha1.ReportResult", "github.com/bedag/vexplain/api/cluster/v1alpha1.ReportScope", "github.com/bedag/vexplain/api/cluster/v1alpha1.ReportSummary", v1.ObjectMeta{}.OpenAPIModelName()},
+			v1alpha1.ReportResult{}.OpenAPIModelName(), v1alpha1.ReportScope{}.OpenAPIModelName(), v1alpha1.ReportSummary{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -709,7 +717,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref common.Referenc
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/cluster/v1alpha1.ResourceReport"),
+										Ref: ref(v1alpha1.ResourceReport{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -719,7 +727,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref common.Referenc
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/cluster/v1alpha1.ResourceReport", v1.ListMeta{}.OpenAPIModelName()},
+			v1alpha1.ResourceReport{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -727,7 +735,7 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.",
+				Description: "Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -753,7 +761,7 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 					},
 					"cluster": {
 						SchemaProps: spec.SchemaProps{
-							Description: "cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key. 1-63 characters.",
+							Description: "cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key. A subject or resource that sets a cluster sets this one too, to the same. 1-63 characters.",
 							MinLength:   ptr.To[int64](1),
 							MaxLength:   ptr.To[int64](63),
 							Type:        []string{"string"},
@@ -764,6 +772,7 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 						SchemaProps: spec.SchemaProps{
 							Description: "type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.",
 							MaxLength:   ptr.To[int64](253),
+							Pattern:     "^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -796,7 +805,7 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 						SchemaProps: spec.SchemaProps{
 							Description: "subject is what the record is about. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef"),
+							Ref:         ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
 						},
 					},
 					"resources": {
@@ -812,15 +821,20 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef"),
+										Ref: ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
 									},
 								},
 							},
 						},
 					},
 					"data": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-map-type": "atomic",
+							},
+						},
 						SchemaProps: spec.SchemaProps{
-							Description: "data is the type's own data. Required.",
+							Description: "data is the type's own data. Required. It is atomic for server-side apply: managed fields track it as one field, not every key inside it.",
 							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
 						},
 					},
@@ -829,7 +843,7 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef", v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
+			fleetv1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
 	}
 }
 
@@ -867,7 +881,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref common.ReferenceCallbac
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/fleet/v1alpha1.Evidence"),
+										Ref: ref(fleetv1alpha1.Evidence{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -877,7 +891,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref common.ReferenceCallbac
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/fleet/v1alpha1.Evidence", v1.ListMeta{}.OpenAPIModelName()},
+			fleetv1alpha1.Evidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -944,7 +958,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped.",
+				Description: "Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -981,7 +995,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 						SchemaProps: spec.SchemaProps{
 							Description: "subject is what the result is about. Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef"),
+							Ref:         ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
 						},
 					},
 					"finding": {
@@ -1001,9 +1015,9 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 					},
 					"resource": {
 						SchemaProps: spec.SchemaProps{
-							Description: "resource is the resource that the result reaches, with its cluster set. Required.",
+							Description: "resource is the resource that the result reaches, with its cluster set (the strategy rejects a result without it). Required.",
 							Default:     map[string]interface{}{},
-							Ref:         ref("github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef"),
+							Ref:         ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
 						},
 					},
 					"outcome": {
@@ -1058,7 +1072,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/fleet/v1alpha1.ObjectRef", v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
+			fleetv1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
 	}
 }
 
@@ -1096,7 +1110,7 @@ func schema_vexplain_api_fleet_v1alpha1_ResultList(ref common.ReferenceCallback)
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref("github.com/bedag/vexplain/api/fleet/v1alpha1.Result"),
+										Ref: ref(fleetv1alpha1.Result{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -1106,7 +1120,7 @@ func schema_vexplain_api_fleet_v1alpha1_ResultList(ref common.ReferenceCallback)
 			},
 		},
 		Dependencies: []string{
-			"github.com/bedag/vexplain/api/fleet/v1alpha1.Result", v1.ListMeta{}.OpenAPIModelName()},
+			fleetv1alpha1.Result{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 

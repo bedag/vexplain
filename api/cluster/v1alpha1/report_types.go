@@ -118,7 +118,7 @@ type ReportResult struct {
 	Timestamp *metav1.Timestamp `json:"timestamp,omitempty"`
 }
 
-// ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced.
+// ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.
 // +kubebuilder:object:root=true
 type ResourceReport struct {
 	metav1.TypeMeta `json:",inline"`
@@ -126,7 +126,7 @@ type ResourceReport struct {
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitzero"`
 
-	// scope is the resource that the report is about. Required.
+	// scope is the resource that the report is about, in the report's own namespace. Required.
 	// +required
 	Scope ReportScope `json:"scope,omitzero"`
 	// summary counts the results. Required.
@@ -150,7 +150,7 @@ type ResourceReportList struct {
 	Items []ResourceReport `json:"items,omitempty"`
 }
 
-// ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped.
+// ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.
 // +kubebuilder:object:root=true
 type ClusterResourceReport struct {
 	metav1.TypeMeta `json:",inline"`
@@ -158,7 +158,7 @@ type ClusterResourceReport struct {
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitzero"`
 
-	// scope is the resource that the report is about. Required.
+	// scope is the resource that the report is about: a cluster-scoped resource, so it sets no namespace. Required.
 	// +required
 	Scope ReportScope `json:"scope,omitzero"`
 	// summary counts the results. Required.

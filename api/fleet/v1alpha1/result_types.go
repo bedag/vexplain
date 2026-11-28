@@ -37,7 +37,7 @@ const (
 	OutcomeSkip Outcome = "skip"
 )
 
-// Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped.
+// Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.
 // +kubebuilder:object:root=true
 type Result struct {
 	metav1.TypeMeta `json:",inline"`
@@ -56,7 +56,7 @@ type Result struct {
 	// finding holds the fields and values of the playbook's findings key; absent for the subject's own result.
 	// +optional
 	Finding map[string]string `json:"finding,omitempty"`
-	// resource is the resource that the result reaches, with its cluster set. Required.
+	// resource is the resource that the result reaches, with its cluster set (the strategy rejects a result without it). Required.
 	// +required
 	Resource ObjectRef `json:"resource,omitzero"`
 	// outcome is what the rule said. Required.

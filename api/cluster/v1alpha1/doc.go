@@ -19,5 +19,6 @@ limitations under the License.
 // +kubebuilder:object:generate=true
 // +kubebuilder:skip
 // +k8s:openapi-gen=true
+// +k8s:openapi-model-package=ch.bedag.vexplain.cluster.v1alpha1
 // +groupName=cluster.vexplain.bedag.ch
 package v1alpha1

@@ -17,19 +17,25 @@ limitations under the License.
 package openapi_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
+	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
 	"k8s.io/kube-openapi/pkg/common"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 
+	clusterv1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/openapi"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
 	fKind, fName, fSource, fSubject = "kind", "name", "source", "subject"
-	clusterPkg                      = "github.com/bedag/vexplain/api/cluster/v1alpha1."
-	fleetPkg                        = "github.com/bedag/vexplain/api/fleet/v1alpha1."
+	clusterPkg                      = "ch.bedag.vexplain.cluster.v1alpha1."
+	fleetPkg                        = "ch.bedag.vexplain.fleet.v1alpha1."
 )
 
 func definitions() map[string]common.OpenAPIDefinition {
@@ -76,5 +82,56 @@ func TestEachKindRequiresItsFields(t *testing.T) {
 	for name, want := range requiredFields {
 		require.Contains(t, defs, name)
 		require.ElementsMatch(t, want, defs[name].Schema.Required, name)
+	}
+}
+
+func TestTheTypeOfEvidenceFollowsTheSDKsPattern(t *testing.T) {
+	defs := definitions()
+	for _, pkg := range []string{clusterPkg, fleetPkg} {
+		require.Equal(t, evidence.TypePattern, defs[pkg+"Evidence"].Schema.Properties["type"].Pattern, pkg)
+	}
+}
+
+func TestEveryStringAndListOfTheGroupsHasABound(t *testing.T) {
+	for name, def := range definitions() {
+		if !strings.HasPrefix(name, clusterPkg) && !strings.HasPrefix(name, fleetPkg) {
+			continue
+		}
+		_, hasMeta := def.Schema.Properties["metadata"]
+		for prop, s := range def.Schema.Properties {
+			switch {
+			case hasMeta && (prop == "apiVersion" || prop == "kind"), strings.HasSuffix(name, "List") && prop == "items":
+			case s.Type.Contains("string"):
+				require.True(t, s.MaxLength != nil || len(s.Enum) > 0, "%s.%s needs maxLength or enum", name, prop)
+			case s.Type.Contains("array"):
+				require.NotNil(t, s.MaxItems, "%s.%s needs maxItems", name, prop)
+			}
+		}
+	}
+}
+
+// The server's definition namer looks definitions up by the scheme's model name, so each kind must resolve through it.
+func TestTheServersNamerFindsEveryKind(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, clusterv1.AddToScheme(scheme))
+	require.NoError(t, fleetv1.AddToScheme(scheme))
+	defs := definitions()
+	namer := openapinamer.NewDefinitionNamer(scheme)
+	for gvk := range scheme.AllKnownTypes() {
+		if gvk.Group == "" || !strings.HasSuffix(gvk.Group, "vexplain.bedag.ch") {
+			continue
+		}
+		model, err := scheme.ToOpenAPIDefinitionName(gvk)
+		require.NoError(t, err)
+		name, ext := namer.GetDefinitionName(model)
+		require.Contains(t, defs, name, gvk.String())
+		require.NotNil(t, ext["x-kubernetes-group-version-kind"], gvk.String())
+	}
+}
+
+func TestEvidenceDataIsAtomicForMerge(t *testing.T) {
+	for _, pkg := range []string{clusterPkg, fleetPkg} {
+		data := definitions()[pkg+"Evidence"].Schema.Properties["data"]
+		require.Equal(t, "atomic", data.Extensions["x-kubernetes-map-type"], pkg)
 	}
 }

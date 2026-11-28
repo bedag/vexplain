@@ -51,6 +51,9 @@ type ObjectRef struct {
 }
 
 // Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.
+//
+// Its name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster
+// sets the same one as the record.
 // +kubebuilder:object:root=true
 type Evidence struct {
 	metav1.TypeMeta `json:",inline"`
@@ -59,7 +62,7 @@ type Evidence struct {
 	metav1.ObjectMeta `json:"metadata,omitzero"`
 
 	// cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key.
-	// 1-63 characters.
+	// A subject or resource that sets a cluster sets this one too, to the same. 1-63 characters.
 	// +optional
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=63
@@ -67,6 +70,7 @@ type Evidence struct {
 	// type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.
 	// +required
 	// +k8s:validation:maxLength=253
+	// +k8s:validation:pattern="^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$"
 	Type string `json:"type,omitempty"`
 	// source is the name of the Collector that delivered the record. Required, 1-63 characters.
 	// +required
@@ -89,8 +93,10 @@ type Evidence struct {
 	// +listType=atomic
 	// +k8s:validation:maxItems=4096
 	Resources []ObjectRef `json:"resources,omitempty"`
-	// data is the type's own data. Required.
+	// data is the type's own data. Required. It is atomic for server-side apply: managed fields track it as one field,
+	// not every key inside it.
 	// +required
+	// +mapType=atomic
 	Data runtime.RawExtension `json:"data,omitzero"`
 }
 
