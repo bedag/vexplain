@@ -83,6 +83,22 @@ linters:
           deny:
             - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
               desc: the hub reaches the spoke only through the spoke's versioned API
+        # The engine reaches Kubernetes only through its interfaces, and evidence and results only
+        # through the API servers, so that its semantics are tested without any server.
+        the-engine-holds-no-kubernetes-client:
+          files:
+            - "**/internal/rules/**"
+            - "**/internal/playbook/**"
+            - "**/internal/engine/**"
+          deny:
+            - pkg: sigs.k8s.io/controller-runtime
+              desc: the engine reaches Kubernetes only through its interfaces
+            - pkg: k8s.io/client-go
+              desc: the engine reaches Kubernetes only through its interfaces
+            - pkg: github.com/bedag/vexplain/internal/controller
+              desc: controllers call the engine, never the reverse
+            - pkg: github.com/bedag/vexplain/internal/apiserver
+              desc: evidence and results go only through the API servers
     revive:
       rules:
         - name: comment-spacings
