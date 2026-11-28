@@ -257,8 +257,9 @@ spec:
 - **Several producers of the findings type** add up: the findings are the union by `key`. A finding that several
   sources deliver is judged once per source's entry, and the most cautious outcome stands, in the order fail, warn,
   error, pass, skip **[call]**. A stale record still lists its findings, but adds no coverage: a finding that only
-  stale records list is held open, its pass or skip turning into warn. A source whose every record is stale, beside
-  fresh records, makes the subject's own result warn, naming it.
+  stale records list is held open, its pass or skip turning into warn. A finding that a fresh record lists is judged on
+  the fresh records' entries alone: a stale record's entry for it is not walked. A source whose every record is stale,
+  beside fresh records, makes the subject's own result warn, naming the first such source in record order.
 - **Without a findings line,** the subject itself is the one finding, as in the role review.
 - **Rules never raise findings.** They settle them or add notes.
 
@@ -332,6 +333,9 @@ A run that starts while another runs for the same playbook and subject waits for
 - **No rule settles a finding:** warn.
 - **A rule towards fail or warn couldn't run,** and the first later rule that settles the finding gives pass or skip,
   or none settles it: warn, naming that rule and the input it lacked (section 6.4).
+- **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
+  the message `held open: the finding comes only from stale records of <type>`.
+- **A source has only stale records beside fresh ones:** the subject's own result is warn, naming the source.
 - **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
   is error, and its message names the missing type. Until the first scan has landed, the error says that too.
 - **A limit is hit,** such as the evaluation cost of a CEL expression: error, with the limit named.

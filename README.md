@@ -18,12 +18,15 @@ API groups, the storage contract of the API servers, and an end-to-end harness o
 servers: the spoke's serves `cluster.vexplain.bedag.ch` in every cluster, and the hub's `fleet.vexplain.bedag.ch`. Both
 keep their objects in SQLite on a volume claim, with certificates from vexplain's own authority. A request may carry up
 to 32 MiB on the spoke's server and 50 MiB on the hub's, as their memory allows (`--max-request-bytes`), and so may a
-stored object. The groups offer no protobuf, so clients that ask for it get JSON. Nothing writes evidence or reports yet
-but a person, with kubectl.
+stored object. The groups offer no protobuf, so clients that ask for it get JSON. Phase 4 added rules, playbooks and the
+engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
+readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`. The engine
+writes results; evidence is still written by hand until collectors move to the new contract, and nothing writes reports
+yet.
 
 - The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
   hub role, the default, it also runs those of `AgentProfile` and `Spoke`.
-- `Rule` and `Playbook` validate, and nothing runs them before phase 4.
+- `Rule` and `Playbook` report Ready once the engine has loaded them.
 - The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build.
 - [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md) describe the system
   as it was before V1, and phases 3 and 6 rewrite them.

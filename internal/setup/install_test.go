@@ -330,7 +330,7 @@ func TestTheInstallsRolesDontTakeTheNamesOfCollectorGrants(t *testing.T) {
 	}
 }
 
-// The installs ship the config group's CRDs alone, and no Rule or Playbook: phase 4 brings the engine that runs them.
+// The installs ship the config group's CRDs alone, and no Rule or Playbook: rules and playbooks belong to use cases, which no install ships yet.
 func TestTheInstallShipsOnlyTheConfigGroup(t *testing.T) {
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		for key, object := range render(t, dir) {
