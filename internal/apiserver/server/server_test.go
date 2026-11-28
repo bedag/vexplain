@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -48,11 +47,9 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle"
-	genericoptions "k8s.io/apiserver/pkg/server/options"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
-	netutils "k8s.io/utils/net"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
@@ -60,6 +57,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
+	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
@@ -368,7 +366,7 @@ func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 		{nil, 67108864, 400, 200},
 		{[]string{"--max-request-bytes=1024", "--max-requests-inflight=8", "--max-mutating-requests-inflight=2"}, 1024, 8, 2},
 	} {
-		o := options(t)
+		o := servertest.Options(t)
 		fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
 		o.AddFlags(fs)
 		require.NoError(t, fs.Parse(tc.args))
@@ -381,47 +379,13 @@ func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 	}
 }
 
-// start runs a server in mode over s until the test ends, with the options of options once configure has changed
-// them, and returns a client of it and its loopback configuration. The test's cleanup waits for the server to stop
-// before it closes s, which was opened first.
+// start runs a server as servertest.Start does, and returns a client of it over scheme, and its loopback configuration.
 func start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*server.Options)) (client.WithWatch, *rest.Config) {
 	t.Helper()
-	o := options(t)
-	for _, f := range configure {
-		f(o)
-	}
-	config, err := o.Config()
+	config := servertest.Start(t, mode, s, configure...)
+	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
-	srv, err := server.New(mode, config, s)
-	require.NoError(t, err)
-	stopped := make(chan error, 1)
-	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()
-	t.Cleanup(func() { require.NoError(t, <-stopped) })
-	loopback := config.LoopbackClientConfig
-	require.Eventually(t, func() bool {
-		code, _, err := get(t.Context(), loopback, "/readyz")
-		return err == nil && code == http.StatusOK
-	}, 30*time.Second, 20*time.Millisecond, "the server isn't ready")
-	c, err := client.NewWithWatch(loopback, client.Options{Scheme: scheme})
-	require.NoError(t, err)
-	return c, loopback
-}
-
-// options returns the options of a server in a test: on a port of its own, with a certificate of its own, and without
-// the cluster that delegated authentication, delegated authorization and admission read.
-func options(t *testing.T) *server.Options {
-	t.Helper()
-	o := server.NewOptions()
-	r := o.Recommended
-	r.Authentication, r.Authorization, r.CoreAPI, r.Admission = nil, nil, nil, nil
-	listener, port, err := genericoptions.CreateListener("tcp", "127.0.0.1:0", net.ListenConfig{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() }) // a server closes it already; a test that serves nothing doesn't
-	r.SecureServing.Listener, r.SecureServing.BindPort = listener, port
-	r.SecureServing.ServerCert.CertDirectory = t.TempDir()
-	require.NoError(t, r.SecureServing.MaybeDefaultWithSelfSignedCerts("localhost", nil,
-		[]net.IP{netutils.ParseIPSloppy("127.0.0.1")}))
-	return o
+	return c, config
 }
 
 // validate returns what Validate finds wrong with NewOptions once args are parsed.

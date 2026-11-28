@@ -67,8 +67,9 @@ linters:
             - pkg: sort
               desc: Should be replaced with slices package
         # Hub and spoke stay separate: the fleet and cluster packages never import each other, and
-        # the spoke's versioned API is the only contract between them. The hub's and the spoke's
-        # controller packages join these rules when they exist.
+        # the spoke's versioned API is the only contract between them. The hub's controller package,
+        # internal/controller/hub, joins the hub's rule; the spoke's controller package joins the
+        # spoke's rule when it exists.
         spoke-imports-no-hub-code:
           files:
             - "**/internal/apiserver/cluster/**"
@@ -80,6 +81,7 @@ linters:
         hub-imports-no-spoke-code:
           files:
             - "**/internal/apiserver/fleet/**"
+            - "**/internal/controller/hub/**"
           deny:
             - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
               desc: the hub reaches the spoke only through the spoke's versioned API
