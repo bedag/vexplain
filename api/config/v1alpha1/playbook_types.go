@@ -64,7 +64,7 @@ type PlaybookFindings struct {
 	// +kubebuilder:validation:items:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
 	Key []string `json:"key,omitempty"`
 	// minCoveragePercent is the coverage, from 0 to 100, below which the subject reads as partly
-	// checked.
+	// checked. Absent, it is 100: the subject reads as checked only when its findings source covers all of it.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
@@ -107,6 +107,7 @@ type PlaybookSpec struct {
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.kind == x.kind && (has(y.group) ? y.group : '') == (has(x.group) ? x.group : '')))",message="a playbook names each report kind once"
 	Report []GroupKind `json:"report,omitempty"`
 	// findings says where the findings come from. Without it, the subject itself is the one finding.
 	// +optional
@@ -135,6 +136,15 @@ type PlaybookStatus struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
+	// unfedRules are the rules that no installed collector feeds: a type of their inputs has no producer, so they never
+	// settle a finding. The playbook stays Ready.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	UnfedRules []string `json:"unfedRules,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -92,7 +92,7 @@ func TestTheTypeOfEvidenceFollowsTheSDKsPattern(t *testing.T) {
 	}
 }
 
-func TestEveryStringAndListOfTheGroupsHasABound(t *testing.T) {
+func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 	for name, def := range definitions() {
 		if !strings.HasPrefix(name, clusterPkg) && !strings.HasPrefix(name, fleetPkg) {
 			continue
@@ -105,6 +105,20 @@ func TestEveryStringAndListOfTheGroupsHasABound(t *testing.T) {
 				require.True(t, s.MaxLength != nil || len(s.Enum) > 0, "%s.%s needs maxLength or enum", name, prop)
 			case s.Type.Contains("array"):
 				require.NotNil(t, s.MaxItems, "%s.%s needs maxItems", name, prop)
+			case s.Type.Contains("object") && s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil:
+				// The report builder bounds a row's properties itself.
+				if name == clusterPkg+"ReportResult" && prop == "properties" {
+					continue
+				}
+				require.NotNil(t, s.MaxProperties, "%s.%s needs maxProperties", name, prop)
+				// openapi-gen writes the values' bound in an allOf entry of the property.
+				bounded := s.AdditionalProperties.Schema.MaxLength != nil
+				for _, entry := range s.AllOf {
+					if ap := entry.AdditionalProperties; ap != nil && ap.Schema != nil {
+						bounded = bounded || ap.Schema.MaxLength != nil
+					}
+				}
+				require.True(t, bounded, "%s.%s needs its values' maxLength", name, prop)
 			}
 		}
 	}

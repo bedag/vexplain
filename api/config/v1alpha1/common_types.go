@@ -69,6 +69,15 @@ const (
 	// ReasonUnknownValue means a field holds a value of an open enum that this version of the
 	// operator does not know. Ready is False. The operator reports it and never panics.
 	ReasonUnknownValue = "UnknownValue"
+	// ReasonRuleNotFound means a playbook names a Rule that does not exist. Ready is False.
+	ReasonRuleNotFound = "RuleNotFound"
+	// ReasonRuleInvalid means a playbook names a Rule that is not Ready. Ready is False.
+	ReasonRuleInvalid = "RuleInvalid"
+	// ReasonKindNotFound means a playbook names a kind that the platform's API does not serve. Ready is False.
+	ReasonKindNotFound = "KindNotFound"
+	// ReasonFindingsNotProduced means no installed collector produces the type of a playbook's findings. Ready is
+	// False.
+	ReasonFindingsNotProduced = "FindingsNotProduced"
 	// ReasonHealthy means the collector answers its standard gRPC health check with SERVING, and
 	// nothing keeps it from being used. Ready is True.
 	ReasonHealthy = "Healthy"

@@ -78,7 +78,7 @@ spec:
                   minCoveragePercent:
                     description: |-
                       minCoveragePercent is the coverage, from 0 to 100, below which the subject reads as partly
-                      checked.
+                      checked. Absent, it is 100: the subject reads as checked only when its findings source covers all of it.
                     format: int32
                     maximum: 100
                     minimum: 0
@@ -222,6 +222,10 @@ spec:
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: a playbook names each report kind once
+                  rule: 'self.all(x, self.exists_one(y, y.kind == x.kind && (has(y.group)
+                    ? y.group : '''') == (has(x.group) ? x.group : '''')))'
               rules:
                 description: rules are the rules that the playbook runs, in order
                   unless a priority says otherwise.
@@ -347,6 +351,18 @@ spec:
                 format: int64
                 minimum: 0
                 type: integer
+              unfedRules:
+                description: |-
+                  unfedRules are the rules that no installed collector feeds: a type of their inputs has no producer, so they never
+                  settle a finding. The playbook stays Ready.
+                items:
+                  maxLength: 63
+                  minLength: 1
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                  type: string
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: set
             type: object
         required:
         - spec

@@ -65,6 +65,20 @@ var _ = Describe("Playbook API", func() {
 		Expect(k8sClient.Create(ctx, playbook)).To(refusedWith("a playbook names each rule once"))
 	})
 
+	It("refuses a playbook that names a report kind twice", func() {
+		playbook := playbookNamed(apiName("kind-twice"))
+		playbook.Spec.Report = append(playbook.Spec.Report, playbook.Spec.Report[0])
+		Expect(k8sClient.Create(ctx, playbook)).To(refusedWith("a playbook names each report kind once"))
+	})
+
+	It("accepts one kind in two groups", func() {
+		playbook := playbookNamed(apiName("two-groups"))
+		playbook.Spec.Report = []configv1alpha1.GroupKind{
+			{Group: ptr.To("apps"), Kind: "Deployment"}, {Group: ptr.To("example.com"), Kind: "Deployment"},
+		}
+		createObject(playbook)
+	})
+
 	It("refuses a minCoveragePercent above 100", func() {
 		playbook := playbookNamed(apiName("coverage"))
 		playbook.Spec.Findings = &configv1alpha1.PlaybookFindings{

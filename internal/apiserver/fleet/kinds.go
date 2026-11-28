@@ -28,6 +28,9 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
 
+// maxKeyLength is the longest key of a result's properties or finding.
+const maxKeyLength = 63
+
 // Kinds returns the kinds of the group, evidences and results, both cluster-scoped.
 func Kinds() []registry.Kind {
 	group := v1alpha1.SchemeGroupVersion.Group
@@ -66,10 +69,20 @@ func Kinds() []registry.Kind {
 		NewList:    func() runtime.Object { return &v1alpha1.ResultList{} },
 		Definition: v1alpha1.Result{}.OpenAPIModelName(),
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			if obj.(*v1alpha1.Result).Resource.Cluster == nil {
-				return field.ErrorList{field.Required(field.NewPath("resource", "cluster"), "a result reaches a resource in one cluster")}
+			r := obj.(*v1alpha1.Result)
+			var errs field.ErrorList
+			if r.Resource.Cluster == nil {
+				errs = append(errs, field.Required(field.NewPath("resource", "cluster"), "a result reaches a resource in one cluster"))
 			}
-			return nil
+			// openapi-gen writes no propertyNames, so the keys' bound, the Rule's and the Playbook's own, is held here.
+			for name, m := range map[string]map[string]string{"properties": r.Properties, "finding": r.Finding} {
+				for k := range m {
+					if len(k) > maxKeyLength {
+						errs = append(errs, field.TooLong(field.NewPath(name), k, maxKeyLength))
+					}
+				}
+			}
+			return errs
 		},
 	}}
 }

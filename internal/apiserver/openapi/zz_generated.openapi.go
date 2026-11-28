@@ -464,7 +464,7 @@ func schema_vexplain_api_cluster_v1alpha1_ReportResult(ref common.ReferenceCallb
 					},
 					"result": {
 						SchemaProps: spec.SchemaProps{
-							Description: "result is what the check found. Required.\n\nPossible enum values:\n - `\"error\"` is a check that could not run.\n - `\"fail\"` is a check that failed.\n - `\"pass\"` is a check that passed.\n - `\"skip\"` is a check that did not apply.\n - `\"warn\"` is a check that passed with a warning.",
+							Description: "result is what the check found. Required.\n\nPossible enum values:\n - `\"error\"` is a check that could not run.\n - `\"fail\"` is a check that failed.\n - `\"pass\"` is a check that passed.\n - `\"skip\"` is a check that did not apply.\n - `\"warn\"` is a check that is open, for the triage plane: no rule settled it.",
 							Type:        []string{"string"},
 							Format:      "",
 							Enum:        []interface{}{"error", "fail", "pass", "skip", "warn"},
@@ -958,7 +958,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.",
+				Description: "Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThere is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels LabelPlaybook, LabelSubject and LabelResource let a reader list the results of a playbook, a subject or a resource. It has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a run that changes nothing writes nothing.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -1000,8 +1000,23 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 					},
 					"finding": {
 						SchemaProps: spec.SchemaProps{
-							Description: "finding holds the fields and values of the playbook's findings key; absent for the subject's own result.",
-							Type:        []string{"object"},
+							Description:   "finding holds the fields and values of the playbook's findings key; absent for the subject's own result.",
+							MaxProperties: ptr.To[int64](8),
+							AllOf: []spec.Schema{
+								{
+									SchemaProps: spec.SchemaProps{
+										AdditionalProperties: &spec.SchemaOrBool{
+											Allows: true,
+											Schema: &spec.Schema{
+												SchemaProps: spec.SchemaProps{
+													MaxLength: ptr.To[int64](1024),
+												},
+											},
+										},
+									},
+								},
+							},
+							Type: []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,
 								Schema: &spec.Schema{
@@ -1022,7 +1037,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 					},
 					"outcome": {
 						SchemaProps: spec.SchemaProps{
-							Description: "outcome is what the rule said. Required.\n\nPossible enum values:\n - `\"error\"` is a finding that could not be judged.\n - `\"fail\"` is a finding that failed.\n - `\"pass\"` is a finding that passed.\n - `\"skip\"` is a finding that did not apply.\n - `\"warn\"` is a finding that passed with a warning.",
+							Description: "outcome is what the rule said. Required.\n\nPossible enum values:\n - `\"error\"` is a finding that could not be judged.\n - `\"fail\"` is a finding that failed.\n - `\"pass\"` is a finding that passed.\n - `\"skip\"` is a finding that did not apply.\n - `\"warn\"` is a finding that is open, for the triage plane: no rule settled it. Outcome is what a playbook decided, and warn decides nothing.",
 							Type:        []string{"string"},
 							Format:      "",
 							Enum:        []interface{}{"error", "fail", "pass", "skip", "warn"},
@@ -1048,8 +1063,23 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 					},
 					"properties": {
 						SchemaProps: spec.SchemaProps{
-							Description: "properties are the result's own facts.",
-							Type:        []string{"object"},
+							Description:   "properties are the result's own facts.",
+							MaxProperties: ptr.To[int64](512),
+							AllOf: []spec.Schema{
+								{
+									SchemaProps: spec.SchemaProps{
+										AdditionalProperties: &spec.SchemaOrBool{
+											Allows: true,
+											Schema: &spec.Schema{
+												SchemaProps: spec.SchemaProps{
+													MaxLength: ptr.To[int64](1024),
+												},
+											},
+										},
+									},
+								},
+							},
+							Type: []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,
 								Schema: &spec.Schema{
@@ -1063,7 +1093,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 					},
 					"time": {
 						SchemaProps: spec.SchemaProps{
-							Description: "time is when the result was made. Required.",
+							Description: "time is when the result last changed. Required.",
 							Ref:         ref(v1.Time{}.OpenAPIModelName()),
 						},
 					},

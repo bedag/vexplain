@@ -20,6 +20,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// The labels of every Result, by which a reader lists the results of a playbook, a subject or a resource.
+const (
+	// LabelPlaybook holds the playbook's name.
+	LabelPlaybook = "fleet.vexplain.bedag.ch/playbook"
+	// LabelSubject holds the subject's LabelValue.
+	LabelSubject = "fleet.vexplain.bedag.ch/subject"
+	// LabelResource holds the resource's LabelValue.
+	LabelResource = "fleet.vexplain.bedag.ch/resource"
+)
+
 // Outcome is what a rule said about a finding, in OpenReports' words.
 // +enum
 type Outcome string
@@ -29,7 +39,8 @@ const (
 	OutcomePass Outcome = "pass"
 	// OutcomeFail is a finding that failed.
 	OutcomeFail Outcome = "fail"
-	// OutcomeWarn is a finding that passed with a warning.
+	// OutcomeWarn is a finding that is open, for the triage plane: no rule settled it. Outcome is what a playbook
+	// decided, and warn decides nothing.
 	OutcomeWarn Outcome = "warn"
 	// OutcomeError is a finding that could not be judged.
 	OutcomeError Outcome = "error"
@@ -37,7 +48,14 @@ const (
 	OutcomeSkip Outcome = "skip"
 )
 
-// Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.
+// Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is
+// a DNS subdomain.
+//
+// There is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex
+// digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels
+// LabelPlaybook, LabelSubject and LabelResource let a reader list the results of a playbook, a subject or a resource.
+// It has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a
+// run that changes nothing writes nothing.
 // +kubebuilder:object:root=true
 type Result struct {
 	metav1.TypeMeta `json:",inline"`
@@ -55,6 +73,8 @@ type Result struct {
 	Subject ObjectRef `json:"subject,omitzero"`
 	// finding holds the fields and values of the playbook's findings key; absent for the subject's own result.
 	// +optional
+	// +k8s:validation:maxProperties=8
+	// +k8s:validation:additionalProperties:maxLength=1024
 	Finding map[string]string `json:"finding,omitempty"`
 	// resource is the resource that the result reaches, with its cluster set (the strategy rejects a result without it). Required.
 	// +required
@@ -74,8 +94,10 @@ type Result struct {
 	Message *string `json:"message,omitempty"`
 	// properties are the result's own facts.
 	// +optional
+	// +k8s:validation:maxProperties=512
+	// +k8s:validation:additionalProperties:maxLength=1024
 	Properties map[string]string `json:"properties,omitempty"`
-	// time is when the result was made. Required.
+	// time is when the result last changed. Required.
 	// +required
 	Time metav1.Time `json:"time,omitzero"`
 }

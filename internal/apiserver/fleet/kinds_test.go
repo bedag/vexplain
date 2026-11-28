@@ -17,7 +17,9 @@ limitations under the License.
 package fleet_test
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,4 +126,66 @@ func TestAResultReachesAResourceInACluster(t *testing.T) {
 	require.Equal(t, field.ErrorTypeRequired, errs[0].Type, errs[0].Error())
 	require.Equal(t, "resource.cluster", errs[0].Field)
 	require.Equal(t, "a result reaches a resource in one cluster", errs[0].Detail)
+}
+
+func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
+	// full returns a result at the bounds: 512 properties and 8 finding fields, each value of 1024 characters.
+	full := func() *fleetv1alpha1.Result {
+		r := &fleetv1alpha1.Result{}
+		require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
+		r.Properties, r.Finding = map[string]string{}, map[string]string{}
+		for i := range 512 {
+			r.Properties[fmt.Sprintf("p%d", i)] = strings.Repeat("v", 1024)
+		}
+		for i := range 8 {
+			r.Finding[fmt.Sprintf("f%d", i)] = strings.Repeat("v", 1024)
+		}
+		return r
+	}
+	require.Empty(t, validate(t, full()))
+
+	// refused wants an error of typ at path; the schema's allOf adds a second one about a too long value.
+	refused := func(t *testing.T, r *fleetv1alpha1.Result, typ field.ErrorType, path string) {
+		t.Helper()
+		errs := validate(t, r)
+		for _, err := range errs {
+			if err.Type == typ && strings.HasPrefix(err.Field, path) {
+				return
+			}
+		}
+		t.Fatalf("want %s at %s, got %v", typ, path, errs)
+	}
+	t.Run("a 513th property", func(t *testing.T) {
+		r := full()
+		r.Properties["extra"] = "v"
+		refused(t, r, field.ErrorTypeTooMany, "properties")
+	})
+	t.Run("a ninth finding field", func(t *testing.T) {
+		r := full()
+		r.Finding["extra"] = "v"
+		refused(t, r, field.ErrorTypeTooMany, "finding")
+	})
+	t.Run("a property value of 1025 characters", func(t *testing.T) {
+		r := full()
+		r.Properties["p0"] = strings.Repeat("v", 1025)
+		refused(t, r, field.ErrorTypeTooLong, "properties")
+	})
+	t.Run("a finding value of 1025 characters", func(t *testing.T) {
+		r := full()
+		r.Finding["f0"] = strings.Repeat("v", 1025)
+		refused(t, r, field.ErrorTypeTooLong, "finding")
+	})
+	for _, m := range []string{"properties", "finding"} {
+		t.Run("a key of 64 characters in "+m, func(t *testing.T) {
+			r := &fleetv1alpha1.Result{}
+			require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
+			key := strings.Repeat("k", 64)
+			if m == "properties" {
+				r.Properties = map[string]string{key: "v"}
+			} else {
+				r.Finding = map[string]string{key: "v"}
+			}
+			refused(t, r, field.ErrorTypeTooLong, m)
+		})
+	}
 }

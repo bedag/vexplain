@@ -116,8 +116,8 @@ linters:
         text: '"notimestamp": field ReportResult\.Timestamp'
       # The cluster and fleet groups are served by API servers, not CRDs. kube-api-linter reads no
       # openapi-gen markers, so it can't see their bounds; the servers validate every object against
-      # the OpenAPI, and TestEveryStringAndListOfTheGroupsHasABound pins that each string and list
-      # there has a bound.
+      # the OpenAPI, and TestEveryStringListAndMapOfTheGroupsHasABound pins that each string, list
+      # and map there has a bound.
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/

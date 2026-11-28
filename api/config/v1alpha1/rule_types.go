@@ -57,14 +57,15 @@ type RuleInput struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$`
 	Type string `json:"type,omitempty"`
-	// key is CEL, over the inputs bound before this one, that gives the key of the one record to read.
+	// key is CEL that gives the key of the one record to read. It reads the finding, when the playbook has a findings
+	// line, and the inputs bound before this one.
 	// Without key and keys, the record follows from the subject kind of the type.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	Key *string `json:"key,omitempty"`
-	// keys is CEL, over the inputs bound before this one, that gives the list of keys of the records to
-	// read.
+	// keys is CEL that gives the list of keys of the records to read. It reads the finding, when the playbook has a
+	// findings line, and the inputs bound before this one.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096

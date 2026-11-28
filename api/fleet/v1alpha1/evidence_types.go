@@ -17,6 +17,10 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -48,6 +52,14 @@ type ObjectRef struct {
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=253
 	Name string `json:"name,omitempty"`
+}
+
+// LabelValue is the value of LabelSubject and LabelResource for r: the first 40 hex digits of the SHA-256 of r's JSON.
+// It is a valid label value, whatever the length of the names in r.
+func (r ObjectRef) LabelValue() string {
+	b, _ := json.Marshal(r) // a struct of strings cannot fail to marshal
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:40]
 }
 
 // Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.

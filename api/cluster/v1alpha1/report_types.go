@@ -29,7 +29,7 @@ const (
 	ResultPass Result = "pass"
 	// ResultFail is a check that failed.
 	ResultFail Result = "fail"
-	// ResultWarn is a check that passed with a warning.
+	// ResultWarn is a check that is open, for the triage plane: no rule settled it.
 	ResultWarn Result = "warn"
 	// ResultError is a check that could not run.
 	ResultError Result = "error"
