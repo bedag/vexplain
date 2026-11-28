@@ -28,13 +28,20 @@ limitations under the License.
 // get Secrets in the operator's namespace by name could read it, as the scanner may get any Secret by
 // name, for the pull secrets across the cluster, and RBAC can't keep a grant across the cluster out of
 // one namespace. With the key, a collector could sign a client certificate and call every other
-// collector. Where the cluster encrypts Secrets at rest, the key is encrypted on disk.
+// collector, and a serving certificate for the Service of an API server, which the cluster's aggregator
+// accepts, so it could answer the aggregator's requests, which carry the identity of every user, in the
+// API server's place. Where the cluster encrypts Secrets at rest, the key is encrypted on disk.
 //
 // The authority gives each collector a server certificate in the Secret vexplain-collector-<name>-tls,
 // beside the authority's own certificate, and the collector's Deployment mounts it. It gives the
 // manager a client certificate, which the manager holds in memory. A
 // new authority issues every certificate again, and a collector loads its new files once its mounted
 // Secret has changed.
+//
+// The authority also gives each API server a serving certificate, in the Secret <service>-tls of its Service
+// in the operator's namespace, for a server only, and the Deployment of the API server mounts it. The manager
+// sets the authority's certificate as the caBundle of the API server's APIService, so the aggregator trusts the
+// authority for the API servers.
 //
 // Every key is ECDSA on P-256. The authority is valid for 10 years, and the certificates that it issues
 // for 90 days. Each certificate is renewed once it has 30 days left, and the authority is replaced once
@@ -98,9 +105,9 @@ const (
 // binds the Role.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
 
-// Authority is the certificate authority of the collectors, which a process of the operator loads
-// from its Secret. It keeps the TLS Secret of each collector, and the operator's client certificate in
-// memory.
+// Authority is the certificate authority of the collectors and of the API servers, which a process of the operator loads
+// from its Secret. It keeps the TLS Secret of each collector and of each API server, and the operator's client
+// certificate in memory.
 //
 // Its methods are safe for concurrent use: the collector client asks for its TLS at each connection,
 // while the deployer ensures the Secrets of the collectors.
@@ -114,8 +121,8 @@ type Authority struct {
 
 	// mu guards ca and clientCert.
 	mu sync.Mutex
-	// ca is the authority, which the first call of EnsureCA, EnsureServer or ClientTLS loads, and a
-	// call loads again once it has 90 days left.
+	// ca is the authority, which the first call that needs it loads (EnsureCA, EnsureServer, EnsureAPIServer,
+	// CABundle or ClientTLS), and a call loads again once it has 90 days left.
 	ca *keyPair
 	// clientCert is the operator's client certificate; nil until ClientTLS first issues it.
 	clientCert *tls.Certificate
