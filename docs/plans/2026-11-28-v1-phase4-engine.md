@@ -30,7 +30,7 @@ The controller's rulings for phase 4, and what each seam does until its phase bu
 |---|---|---|
 | `internal/rules` | one Rule's CEL | `Compile(spec, Declarations)`, `Rule.Keys`, `Rule.Evaluate`; no Kubernetes client |
 | `internal/playbook` | a Playbook's semantics | `Compile(playbook, rules, Catalog, Kinds)`, `Plan.ResourcesOf`, `Plan.Judge` over an `Evidence` accessor; no Kubernetes client |
-| `internal/playbook/playbooktest` | what the tests of five packages share | the design's role review and `cves`, a settable `Catalog`, `Kinds`, `Places`, an `Evidence`; only tests import it |
+| `internal/playbook/playbooktest` | what the tests of four packages share | the design's role review and `cves`, a settable `Catalog`, `Kinds`, `Places`, an `Evidence`; only tests import it |
 | `internal/engine` | which runs to make, and each run | an index of envelopes and read sets; `Engine.Run` over `Bodies`, `Results`, `Places`, `Catalog`; no Kubernetes client |
 | `internal/controller/config` | Rule and Playbook status | thin reconcilers: compile, write kstatus conditions, hand each plan to a `PlanSink` |
 | `internal/controller/hub` | the engine in the hub controller | a leader-elected runnable: waits for the hub API server, watches Evidence metadata-only, reads with Get, writes Results |
@@ -53,6 +53,7 @@ flowchart LR
 - Branch `feat/v1-phase4-engine`, cut from the branch that holds phase 2 and this plan; never `main`, never pushed by the implementer.
 - Commits: Conventional Commits, staged by path, no AI attribution and no `Co-authored-by`.
 - Tests that need a cluster run on kind with `bin/kind-e2e.kubeconfig` (`make test-e2e`); never another cluster. No test calls a model.
+- Tests write Evidence with Create and Update, never server-side apply: it keeps no managed fields.
 - Evidence and results go only through the hub API server. The manager watches Evidence as `metav1.PartialObjectMetadata`, and reads records and results through `mgr.GetAPIReader()`: no fleet object enters its cache whole.
 - `internal/rules`, `internal/playbook` and `internal/engine` import no Kubernetes client (depguard `the-engine-holds-no-kubernetes-client`). Hub code never imports spoke code.
 - CEL: `environment.MustBaseEnvSet(environment.DefaultCompatibilityVersion())`, its `StoredExpressions` environment; vexplain adds no function. The cost limit of one expression is 1000000 (`k8s.io/apiserver/pkg/apis/cel.PerCallLimit`).
@@ -708,7 +709,7 @@ How a run works:
 - [ ] **Step 1: Write the failing tests**
 
 `run_test.go`, with fakes of `Bodies` and `Results` (records each `Replace`), and `playbooktest`'s `Places`, plans and catalog, whose `MaxAge` a test sets:
-- `TestARunStoresOneResultPerPlaybookSubjectFindingAndResource`: the role review over grants of `admin` in `team-a` of `cluster-a`: one Result named `role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419`, `LabelSubject` and `LabelResource` `ba39e4dba806ea1ad72cd15494adb4c8ab294d92`, an ownerReference to `role-review` with its UID, outcome pass, rule `read-only`, `time` `now`.
+- `TestARunStoresOneResultPerPlaybookSubjectFindingAndResource`: the role review over grants of `admin` in `team-a` of `cluster-a`: one Result named `role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419`, `LabelSubject` and `LabelResource` `ba39e4dba806ea1ad72cd15494adb4c8ab294d92`, an ownerReference to `role-review` with its UID, outcome pass, rule `read-only`, `time` `now`; the fake `Bodies`' counts show that the run called `Record` and never `Envelope`.
 - `TestResultNamesAreStableDNSSubdomains`: the same run twice gives the same names; another finding or resource another name; every name passes `validation.IsDNS1123Subdomain`, that of a playbook named with 63 characters included, whose name is also a valid `LabelPlaybook` value.
 - `TestWhatTheAPITakesIsCut` (Review Focus 3): a message of 2000 characters and a property value of 5000 are 1024 characters ending `...`; a finding value of 2000 is cut, and two findings that differ after it keep two names; a message `''` leaves `message` absent; a message holding a line break and an escape character holds U+FFFD in their place.
 - `TestTheLastRecordGoneRemovesTheResults`: deleting the subject's records: `Replace` with none.
@@ -744,7 +745,7 @@ git commit -m "feat: run a playbook for a subject and store its results"
 
 **Files:**
 - Create: `internal/controller/config/rule_controller.go`, `internal/controller/config/rule_controller_test.go`, `internal/controller/config/playbook_controller.go`, `internal/controller/config/playbook_controller_test.go`, `internal/controller/config/status.go`
-- Modify: `internal/controller/config/export_test.go`, `internal/conditions/crds_test.go`
+- Modify: `internal/controller/config/export_test.go`, `internal/conditions/crds_test.go`, and the OperatorConfig controller only if it moves onto `writeReady` as a straight swap
 - Generated: `config/rbac/role.yaml`
 - Test: `internal/controller/config/rule_controller_test.go`, `internal/controller/config/playbook_controller_test.go`
 
@@ -873,7 +874,7 @@ How they work:
 
 `bodies_test.go`: `TestRecordReadsTheRecordWhole` (an Evidence whose `data` passes `5 << 20` bytes comes back with its data and its envelope); `TestEnvelopeReadsNoData` (the same record: the envelope is the same, `Data` is nil); `TestTheRecordOfAGoneEvidenceIsNotFound`, for both methods.
 
-`TestReplaceCreatesUpdatesAndDeletes` gains two rows: a delete that answers NotFound is not an error; a create that answers AlreadyExists fails the run.
+`TestReplaceCreatesUpdatesAndDeletes` gains two rows: an update or a delete that answers NotFound is not an error; a create that answers AlreadyExists fails the run.
 
 `spokes_test.go`, over the fake client: `TestClusterLabelsComeFromTheSpokes` (`cluster-a` with `env: prod`; no Spoke: false).
 
@@ -948,7 +949,7 @@ How `Start` works:
 
 `hub_test.go`: a manager on the config of `servertest.Start` in hub mode over a memory store, with client-go's, the config group's and the fleet group's kinds, no leader election, no metrics or probes, and a `Hub` with `playbooktest`'s places. Plans are `playbooktest`'s, compiled with its kinds and its catalog, so that the order of the load can't change a plan; `TestRecordsInTheHubBecomeResults` compiles with `h.Catalog()` once it is synced. The grants are Task 4's, every Evidence and every ref with `cluster: cluster-a`. Records are created and changed with Create and Update, never server-side apply, since Evidence keeps no managed fields and an apply that changes a record would need `force`. `TestTheIndexTakesEnvelopesOnly`: a record of `5 << 20` bytes of data reaches the index through `Bodies.Envelope`, and `Record` is called for it only when a plan reads its type.
 - `TestTheEngineWaitsForTheHubAPIServer` (Review Focus 4): a probe that fails three times, with `APIPoll` 10ms: `Start` returns no error, and grants written afterwards become results.
-- `TestNoRunStartsBeforeTheEvidenceIsLoaded` (Review Focus 1): grants of `viewer` and a guard's record `example.kev.v1alpha1` that holds `viewer` open; a `Bodies` that holds back the guard's record until released; `SetPlan` before the release; at the release, once the other record is indexed, `RunsStarted()` is 0; after it, `viewer` is warn by the guard with the guard's own message, not held open.
+- `TestNoRunStartsBeforeTheEvidenceIsLoaded` (Review Focus 1): grants of `viewer` and a guard's record `example.attest.v1alpha1` that holds `viewer` open; a `Bodies` that holds back the guard's record until released; `SetPlan` before the release; at the release, once the other record is indexed, `RunsStarted()` is 0; after it, `viewer` is warn by the guard with the guard's own message, not held open.
 - `TestRecordsInTheHubBecomeResults`: the role review over grants of `viewer`, `platform-view` and `broad`: pass, skip and warn within 10 seconds; `broad`'s grants changed to read-only: pass; `broad`'s grants deleted: its result goes.
 
 `setup_test.go`: `TestTheSchemeKnowsTheFleetGroup`: `fleet.vexplain.bedag.ch` is registered, `cluster.vexplain.bedag.ch` isn't.
@@ -985,7 +986,7 @@ git commit -m "feat: run the engine in the hub controller"
 
 **Files:**
 - Create: `test/e2e/engine_test.go`
-- Modify: `test/e2e/scenarios_test.go`, `config/manager/manager.yaml` (Step 4: the measured memory limit and `GOMEMLIMIT`)
+- Modify: `test/e2e/scenarios_test.go`, `config/manager/manager.yaml` (Step 4: the measured memory limit and `GOMEMLIMIT`), `internal/controller/hub/hub.go` (Step 4, only if the peak asks for one record worker)
 - Test: `test/e2e/engine_test.go`
 
 **Interfaces:**
@@ -1033,7 +1034,7 @@ Expected: PASS: every spec of phase 1, of the aggregation layer and of phase 2, 
 
 ```bash
 make manifests generate && make proto-check && make lint && make test && make test-postgres
-git add test/e2e
+git add test/e2e config/manager/manager.yaml internal/controller/hub
 git commit -m "test: judge a role review and a mitigation in one workload on kind"
 ```
 
@@ -1042,7 +1043,8 @@ git commit -m "test: judge a role review and a mitigation in one workload on kin
 ### Task 12: AGENTS.md and the README describe the engine
 
 **Files:**
-- Modify: `AGENTS.md`, `README.md`, `internal/setup/install_test.go`- Test: the link check of phase 1's Task 8
+- Modify: `AGENTS.md`, `README.md`, `internal/setup/install_test.go`
+- Test: the link check of phase 1's Task 8
 
 **Interfaces:**
 - Consumes: the names of Tasks 1 to 11.
