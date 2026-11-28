@@ -68,7 +68,7 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 	}
 	once := map[int]result{} // for the one finding, which is the subject itself
 	for _, resource := range in.Resources {
-		v, err := j.walk(ctx, nil, nil, resource, once)
+		v, _, err := j.walk(ctx, nil, nil, resource, once)
 		if err != nil {
 			return Judgement{}, err
 		}
@@ -97,8 +97,9 @@ type result struct {
 
 // walk runs the rules in order for one finding on one resource, until the first that settles, and the notes after it.
 // key is the finding's key, which the verdict holds; nil for the subject as its one finding. once holds the results of
-// the rules that run once per finding, by their place in the order.
-func (j *judgement) walk(ctx context.Context, finding any, key map[string]string, resource Ref, once map[int]result) (Verdict, error) {
+// the rules that run once per finding, by their place in the order. Besides the verdict, it returns the notes'
+// properties, which are all that a verdict held open keeps.
+func (j *judgement) walk(ctx context.Context, finding any, key map[string]string, resource Ref, once map[int]result) (Verdict, map[string]string, error) {
 	v := Verdict{Finding: maps.Clone(key), Resource: resource}
 	settled := false
 	// The notes' properties, each key with its first value among them, are all that a walk ending as error keeps: the
@@ -116,7 +117,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		if !ok {
 			var err error
 			if r, err = j.evaluate(ctx, s, finding, resource); err != nil {
-				return Verdict{}, err
+				return Verdict{}, nil, err
 			}
 			if s.once {
 				once[i] = r
@@ -126,7 +127,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		case r.failed != "":
 			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
 			v.Outcome, v.Rule, v.Message, v.Properties = fleetv1alpha1.OutcomeError, s.name, r.failed, notes
-			return v, nil
+			return v, notes, nil
 		case !r.held:
 			if blind == "" && r.lacking != "" && towardsFailOrWarn(s.outcome) {
 				blind, lacked = s.name, r.lacking
@@ -149,7 +150,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 	} else if v.Outcome == "" {
 		v.Outcome, v.Message = fleetv1alpha1.OutcomeWarn, "no rule settled the finding"
 	}
-	return v, nil
+	return v, notes, nil
 }
 
 // towardsFailOrWarn says whether a rule towards outcome settles a finding as one that needs a look.

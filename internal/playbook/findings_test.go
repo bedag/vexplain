@@ -110,6 +110,11 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 		r.Time = now.Add(-age).In(time.FixedZone("UTC+1", 60*60))
 		return r
 	}
+	// from makes r a record that came from cluster, as a copy of its source there.
+	from := func(cluster string, r playbook.Record) playbook.Record {
+		r.Cluster, r.Name = cluster, r.Name+"-"+cluster
+		return r
+	}
 	tests := []struct {
 		name     string
 		minimum  *int32 // the playbook's minCoveragePercent
@@ -136,16 +141,26 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 			aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour),
 			aged(findingsOf(t, "c", ptr.To[int32](100), one), 4*time.Hour),
 		}, ownResult(shop, failure, "the findings source example.vulnerable-packages.v1alpha1 is stale: its newest record is "+
-			"from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s", nil), 0},
-		// A stale record, whatever it covered, could no longer say what it found.
-		{"a stale record beside a fresh one adds neither its findings nor its coverage", ptr.To[int32](90),
+			"from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s", nil), 1},
+		// A stale record still lists its findings, but what it covered it could no longer say; the warn names its source
+		// before the coverage below the minimum.
+		{"a stale source beside a fresh one: its findings, not its coverage", ptr.To[int32](90),
 			[]playbook.Record{
 				aged(findingsOf(t, "a", ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB))), 2*time.Hour),
 				findingsOf(t, "b", ptr.To[int32](50), one),
-			}, ownResult(shop, warn, "the findings source covers 50% of the subject, below the playbook's minimum of 90%",
-				listedProps("1", "50")), 1},
+			}, ownResult(shop, warn, "the findings source a is stale: its newest record is from 2026-11-28T08:00:00Z, past "+
+				"its maximum age of 1h0m0s", listedProps("2", "50")), 2},
+		{"a stale source named by its newest copy", nil, []playbook.Record{
+			findingsOf(t, "a", ptr.To[int32](100), one),
+			from(clusterA, aged(findingsOf(t, "b", ptr.To[int32](100), one), 3*time.Hour)),
+			from(clusterB, aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour)),
+		}, ownResult(shop, warn, "the findings source b is stale: its newest record is from 2026-11-28T08:00:00Z, past its "+
+			"maximum age of 1h0m0s", listedProps("1", "100")), 1},
 		{"the highest coverage of the fresh records, one without it as 0", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, "a", nil, one), findingsOf(t, "b", ptr.To[int32](95), one)},
+			ownResult(shop, pass, "1 finding; the findings source covers 95% of the subject", listedProps("1", "95")), 1},
+		{"the highest coverage, not the last", ptr.To[int32](90),
+			[]playbook.Record{findingsOf(t, "a", ptr.To[int32](95), one), findingsOf(t, "b", ptr.To[int32](80), one)},
 			ownResult(shop, pass, "1 finding; the findings source covers 95% of the subject", listedProps("1", "95")), 1},
 		{"no coverage and a minimum of 0", ptr.To[int32](0), []playbook.Record{findingsOf(t, scanner, nil, one)},
 			ownResult(shop, pass, "1 finding; the findings source covers 0% of the subject", listedProps("1", "")), 1},
@@ -176,10 +191,73 @@ func TestTheFindingsSourceExpiresTheJudgement(t *testing.T) {
 	require.Equal(t, now.Add(40*time.Minute), f.judge(t, ev, image, deploymentRef(clusterA, "shop")).NextExpiry)
 }
 
+// A stale record still lists its findings, so that none vanishes, and one that only stale records list ends no better
+// than warn, since their source could no longer say it is still there.
+func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
+	const cve9, pkgZ = "CVE-9", "pkg-z"
+	shop, canary := deploymentRef(clusterA, "shop"), deploymentRef(clusterA, "shop-canary")
+	f := cves()
+	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
+	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: "noted"})
+	f.rules[playbooktest.MitigatedByConfig].Spec.Properties = []configv1alpha1.RuleProperty{
+		property("vex.status", "'not_affected'"),
+	}
+	f.rules["noted"] = noteOf(nil, "true", property("note", "'kept'"))
+	stale := func(r playbook.Record) playbook.Record {
+		r.Time = now.Add(-2 * time.Hour)
+		return r
+	}
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.WorkloadConfig, record(t, shop, "config", `{"featureDisabled": true}`),
+		record(t, canary, "config", `{"featureDisabled": false}`))
+
+	notes := map[string]string{"note": "kept"}
+	mitigated := mitigatedOn(shop)
+	mitigated.Finding, mitigated.Properties = findingKey(cve1, pkgA), map[string]string{"vex.status": "not_affected", "note": "kept"}
+	affected := func(id, pkg string) playbook.Verdict {
+		v := holdsOn(canary, id, pkg)
+		v.Properties = notes
+		return v
+	}
+	// The pass that the stale finding would have, without its properties; the notes' stay.
+	heldOpen := playbook.Verdict{
+		Finding: findingKey(cve9, pkgZ), Resource: shop, Outcome: warn, Properties: notes,
+		Message: "held open: the finding comes only from stale records of example.vulnerable-packages.v1alpha1",
+	}
+
+	// The fresh record judges CVE-1 as before; CVE-9 is judged, and its fail stands where its pass is held open.
+	t.Run("of a stale source beside a fresh one", func(t *testing.T) {
+		ev.Set(playbooktest.VulnerablePackages,
+			findingsOf(t, "scanner-a", ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA))),
+			stale(findingsOf(t, "scanner-b", ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA), vulnerable(cve9, pkgZ)))))
+		own := "the findings source scanner-b is stale: its newest record is from 2026-11-28T08:00:00Z, past its maximum " +
+			"age of 1h0m0s"
+		require.Equal(t, []playbook.Verdict{
+			ownResult(shop, warn, own, listedProps("2", "100")), ownResult(canary, warn, own, listedProps("2", "100")),
+			mitigated, affected(cve1, pkgA),
+			heldOpen, affected(cve9, pkgZ),
+		}, f.judge(t, ev, image, shop, canary).Verdicts)
+	})
+
+	// Copies of one source from several clusters are one source, which a fresh copy keeps fresh.
+	t.Run("of a stale copy beside a fresh copy of one source", func(t *testing.T) {
+		fresh := findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA)))
+		fresh.Cluster = clusterA
+		staleCopy := stale(findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA), vulnerable(cve9, pkgZ))))
+		staleCopy.Cluster, staleCopy.Name = clusterB, staleCopy.Name+"-"+clusterB
+		ev.Set(playbooktest.VulnerablePackages, fresh, staleCopy)
+		require.Equal(t, []playbook.Verdict{
+			ownResult(shop, pass, "2 findings; the findings source covers 100% of the subject", listedProps("2", "100")),
+			mitigated, heldOpen,
+		}, f.judge(t, ev, image, shop).Verdicts)
+	})
+}
+
 func TestFindingsOfSeveralSourcesAddUp(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
 	// Each says-<outcome> rule gives its outcome for an entry that says it; says-error fails on one that says error.
 	f := cves()
+	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
 	f.pb.Spec.Rules = entries([]string{"says-fail", "says-warn", "says-error", "says-pass", "says-skip"})
 	for _, outcome := range []configv1alpha1.RuleOutcome{
 		configv1alpha1.RuleOutcomeFail, configv1alpha1.RuleOutcomeWarn, configv1alpha1.RuleOutcomePass,
@@ -212,6 +290,27 @@ func TestFindingsOfSeveralSourcesAddUp(t *testing.T) {
 			said(cve2, pkgB, fail, "a"),
 			said(cve3, pkgC, skip, "b"),
 		}, f.judge(t, ev, image, shop).Verdicts)
+	})
+
+	t.Run("two entries of one finding in one record, each judged", func(t *testing.T) {
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "a", ptr.To[int32](100),
+			vulnerabilities(saying(cve2, pkgB, pass, "a"), saying(cve2, pkgB, fail, "a"))))
+		got := f.judge(t, ev, image, shop).Verdicts
+		require.Len(t, got, 2)
+		require.Equal(t, said(cve2, pkgB, fail, "a"), got[1])
+	})
+
+	// A finding that a fresh record delivers is judged on what the fresh records say, as if the stale ones were gone.
+	t.Run("a stale entry beside a fresh one, not judged", func(t *testing.T) {
+		staleB := findingsOf(t, "b", ptr.To[int32](100), vulnerabilities(saying(cve2, pkgB, fail, "b")))
+		staleB.Time = now.Add(-2 * time.Hour)
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.VulnerablePackages,
+			findingsOf(t, "a", ptr.To[int32](100), vulnerabilities(saying(cve2, pkgB, pass, "a"))), staleB)
+		got := f.judge(t, ev, image, shop).Verdicts
+		require.Len(t, got, 2)
+		require.Equal(t, said(cve2, pkgB, pass, "a"), got[1])
 	})
 
 	// The most cautious verdict stands, in the order fail, warn, error, pass, skip; on a tie, the first in record order.
@@ -250,30 +349,35 @@ func TestFindingsOfSeveralSourcesAddUp(t *testing.T) {
 func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
 	noList := "the data of example.vulnerable-packages.v1alpha1 holds no list vulnerabilities"
-	lacks := func(i int, field string) string {
-		return fmt.Sprintf("vulnerabilities[%d] in example.vulnerable-packages.v1alpha1 lacks a value for the key field %s",
-			i, field)
+	// lacks names entry i of the record of source, delivered from cluster-a, that lacks field.
+	lacks := func(source string, i int, field string) string {
+		return fmt.Sprintf("vulnerabilities[%d] in the record sha256:aa11-%s of example.vulnerable-packages.v1alpha1, from "+
+			"%s in cluster-a, lacks a value for the key field %s", i, source, source, field)
 	}
 	tests := []struct {
 		name    string
-		data    []string    // the data of the findings records, one per source
+		data    []string    // the data of the findings records, of the sources source-0, source-1, …
 		message string      // the subject's own result's
 		judged  [][2]string // the findings judged, each a vulnerability and its package
 	}{
 		{"an entry without packageID", []string{vulnerabilities(vulnerable(cve1, pkgA), `{"vulnerabilityID": "CVE-2"}`)},
-			lacks(1, "packageID"), [][2]string{{cve1, pkgA}}},
+			lacks("source-0", 1, "packageID"), [][2]string{{cve1, pkgA}}},
 		{"data without the list", []string{`{"vulns": []}`}, noList, nil},
 		{"an object as a key value", []string{vulnerabilities(`{"vulnerabilityID": {"id": "CVE-1"}, "packageID": "pkg-a"}`)},
-			lacks(0, "vulnerabilityID"), nil},
+			lacks("source-0", 0, "vulnerabilityID"), nil},
 		{"null as a key value", []string{vulnerabilities(`{"vulnerabilityID": "CVE-1", "packageID": null}`)},
-			lacks(0, "packageID"), nil},
+			lacks("source-0", 0, "packageID"), nil},
 		{"a list as a key value", []string{vulnerabilities(`{"vulnerabilityID": "CVE-1", "packageID": ["pkg-a"]}`)},
-			lacks(0, "packageID"), nil},
-		{"an entry that isn't an object", []string{vulnerabilities(`"CVE-1"`)}, lacks(0, "vulnerabilityID"), nil},
+			lacks("source-0", 0, "packageID"), nil},
+		{"an entry that isn't an object", []string{vulnerabilities(`"CVE-1"`)}, lacks("source-0", 0, "vulnerabilityID"), nil},
 		{"a list that isn't one", []string{`{"vulnerabilities": {"CVE-1": "pkg-a"}}`}, noList, nil},
 		{"data that isn't an object", []string{`[]`}, noList, nil},
 		{"the first entry without its key is named", []string{vulnerabilities(vulnerable(cve1, pkgA),
-			`{"packageID": "pkg-b"}`, `{"vulnerabilityID": "CVE-3"}`)}, lacks(1, "vulnerabilityID"), [][2]string{{cve1, pkgA}}},
+			`{"packageID": "pkg-b"}`, `{"vulnerabilityID": "CVE-3"}`)}, lacks("source-0", 1, "vulnerabilityID"),
+			[][2]string{{cve1, pkgA}}},
+		{"an entry without its key named by its record", []string{
+			vulnerabilities(vulnerable(cve1, pkgA)), vulnerabilities(`{"vulnerabilityID": "CVE-2"}`),
+		}, lacks("source-1", 0, "packageID"), [][2]string{{cve1, pkgA}}},
 		{"a record without the list beside one with it", []string{vulnerabilities(vulnerable(cve1, pkgA)), `{}`}, noList,
 			[][2]string{{cve1, pkgA}}},
 		{"a record without the list before an entry without its key", []string{
@@ -285,6 +389,7 @@ func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 			records := make([]playbook.Record, len(tc.data))
 			for i, data := range tc.data {
 				records[i] = findingsOf(t, fmt.Sprintf("source-%d", i), ptr.To[int32](100), data)
+				records[i].Cluster = clusterA
 			}
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, records...)
@@ -295,6 +400,14 @@ func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 			require.Equal(t, want, cves().judge(t, ev, image, shop).Verdicts)
 		})
 	}
+
+	t.Run("an entry without its key in a record that the hub produced", func(t *testing.T) {
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(`{}`)))
+		require.Equal(t, []playbook.Verdict{ownResult(shop, failure, "vulnerabilities[0] in the record sha256:aa11-scanner of "+
+			"example.vulnerable-packages.v1alpha1, from scanner, lacks a value for the key field vulnerabilityID", nil)},
+			cves().judge(t, ev, image, shop).Verdicts)
+	})
 }
 
 func TestKeyValuesAreText(t *testing.T) {
@@ -303,23 +416,26 @@ func TestKeyValuesAreText(t *testing.T) {
 	f.pb.Spec.Findings.Key = []string{id, fixed}
 	f.pb.Spec.Rules = entries([]string{"listed"})
 	f.rules["listed"] = ruleOf(configv1alpha1.RuleOutcomeFail, "true", "'listed'")
+	// Each entry is fixed: true beside its id.
 	for _, tc := range []struct {
-		name              string
-		id, fixed         any // as a record's data holds them
-		wantID, wantFixed string
+		name   string
+		id     any    // as a record's data holds it
+		wantID string // its JSON text
 	}{
-		{"a number and a boolean, as JSON decodes them", float64(7), true, "7", "true"},
-		{"an integer, as the hub decodes it", int64(7), false, "7", "false"},
-		{"a fraction", 7.5, false, "7.5", "false"},
+		{"a number, as JSON decodes it", float64(7), "7"},
+		{"an integer, as the hub decodes it", int64(7), "7"},
+		{"a fraction", 7.5, "7.5"},
+		{"a large number, which JSON writes out", 1e20, "100000000000000000000"},
+		{"a small number, with JSON's exponent", 1e-7, "1e-7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			findings := findingsOf(t, scanner, ptr.To[int32](100), `{}`)
-			findings.Data = map[string]any{"vulnerabilities": []any{map[string]any{id: tc.id, fixed: tc.fixed}}}
+			findings.Data = map[string]any{"vulnerabilities": []any{map[string]any{id: tc.id, fixed: true}}}
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, findings)
 			got := f.judge(t, ev, image, deploymentRef(clusterA, "shop")).Verdicts
 			require.Len(t, got, 2)
-			require.Equal(t, map[string]string{id: tc.wantID, fixed: tc.wantFixed}, got[1].Finding)
+			require.Equal(t, map[string]string{id: tc.wantID, fixed: "true"}, got[1].Finding)
 		})
 	}
 }
