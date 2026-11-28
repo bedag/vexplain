@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -234,16 +235,26 @@ func TestServerSideApply(t *testing.T) {
 		require.NoError(t, c.Create(t.Context(), report(teamA, cart)))
 		require.Equal(t, teamA+"/deployment-cart", key(next(t, w).Object.(client.Object)))
 	})
+}
 
-	t.Run("manages the data of a 5 MiB Evidence as one field", func(t *testing.T) {
-		require.NoError(t, c.Apply(t.Context(), applyConfiguration(t, clusterEvidence(big, sbom(5<<20))), fieldOwner))
-		var stored clusterv1alpha1.Evidence
-		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, &stored))
-		managed, err := json.Marshal(stored.ManagedFields)
-		require.NoError(t, err)
-		require.Contains(t, string(managed), `"f:data":{}`)
-		require.Less(t, len(managed), 10<<10, "managed fields that track each key of the data")
-	})
+// Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
+// an update or a patch: that walk allocates many times the data's size on each write. A create still walks it, and its
+// bound pins that it does so once.
+func TestTheFieldManagerWalksALargeEvidenceOnceAsOneValue(t *testing.T) {
+	data := sbom(8 << 20)
+	for _, m := range modes {
+		t.Run(string(m.mode), func(t *testing.T) {
+			c, _ := start(t, m.mode, newSQLite(t))
+			e := m.evidence(big, data)
+			requireAllocatesLess(t, 50*len(data), "a create", func() error { return c.Create(t.Context(), e) })
+			// An update sends back what the create returned, as a client does that reads before it writes.
+			e.SetLabels(map[string]string{"updated": "yes"})
+			requireAllocatesLess(t, 35*len(data), "an update", func() error { return c.Update(t.Context(), e) })
+			patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"patched":"yes"}}}`))
+			requireAllocatesLess(t, 35*len(data), "a merge patch", func() error { return c.Patch(t.Context(), e, patch) })
+			require.Empty(t, e.GetManagedFields())
+		})
+	}
 }
 
 // The kinds have no protobuf encoding, and the cluster's controllers ask for protobuf first: the namespace controller
@@ -514,6 +525,17 @@ func next(t *testing.T, w watch.Interface) watch.Event {
 		require.FailNow(t, "no event within 30 seconds")
 		return watch.Event{}
 	}
+}
+
+// requireAllocatesLess checks that write succeeds, and allocates fewer than limit bytes in the process meanwhile, the
+// client's share included.
+func requireAllocatesLess(t *testing.T, limit int, what string, write func() error) {
+	t.Helper()
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
+	require.NoError(t, write(), what)
+	goruntime.ReadMemStats(&after)
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(limit), "%s allocated", what)
 }
 
 // get sends GET path to the server of config, and returns the response's status code and body.

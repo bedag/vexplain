@@ -64,6 +64,11 @@ type Kind struct {
 	// StandIn returns a copy of an object of the kind for the OpenAPI to validate in its place, and what is wrong with
 	// the object that the copy hides; nil when the OpenAPI validates the object itself. It never changes the object.
 	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
+	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data:
+	// the field manager skips an update or a patch of an object without them, where it would walk all of the data, and
+	// a create walks it once. A server-side apply that changes such an object needs force, since the field manager
+	// first gives the fields that it finds to a manager of its own.
+	KeepsNoManagedFields bool
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -199,8 +204,10 @@ func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
 	})
 }
 
-// strategy is the strategy of every kind: it validates by Validate, changes nothing and warns of nothing. An update
-// needs no resource version, and never creates.
+// strategy is the strategy of every kind: it validates by Validate and warns of nothing. It clears the managed fields
+// of a kind that keeps none, as Evidence does, on every create, update and patch: writers create or update such
+// objects, and a server-side apply that changes one needs force. It changes nothing else. An update needs no resource
+// version, and never creates.
 type strategy struct {
 	runtime.ObjectTyper
 	names.NameGenerator
@@ -209,9 +216,18 @@ type strategy struct {
 
 func (s strategy) NamespaceScoped() bool { return s.kind.Namespaced }
 
-func (strategy) PrepareForCreate(context.Context, runtime.Object) {}
+func (s strategy) PrepareForCreate(_ context.Context, obj runtime.Object) { s.clearManagedFields(obj) }
 
-func (strategy) PrepareForUpdate(context.Context, runtime.Object, runtime.Object) {}
+func (s strategy) PrepareForUpdate(_ context.Context, obj, _ runtime.Object) {
+	s.clearManagedFields(obj)
+}
+
+// clearManagedFields clears the managed fields of obj when its kind keeps none.
+func (s strategy) clearManagedFields(obj runtime.Object) {
+	if m, err := meta.Accessor(obj); err == nil && s.kind.KeepsNoManagedFields {
+		m.SetManagedFields(nil)
+	}
+}
 
 func (s strategy) Validate(_ context.Context, obj runtime.Object) field.ErrorList {
 	return Validate(s.kind, obj)

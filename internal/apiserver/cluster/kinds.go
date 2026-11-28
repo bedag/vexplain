@@ -47,6 +47,7 @@ func Kinds() []registry.Kind {
 			e.Data, errs = registry.StandInData(e.Data)
 			return &e, errs
 		},
+		KeepsNoManagedFields: true,
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "resourcereports"},
 		Singular:   "resourcereport",

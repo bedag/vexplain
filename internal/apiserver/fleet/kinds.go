@@ -43,6 +43,7 @@ func Kinds() []registry.Kind {
 			e.Data, errs = registry.StandInData(e.Data)
 			return &e, errs
 		},
+		KeepsNoManagedFields: true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			// A record holds what one cluster delivered, so each cluster that it names is its own.
 			e := obj.(*v1alpha1.Evidence)

@@ -47,7 +47,9 @@ type ObjectRef struct {
 
 // Evidence is one record that a collector delivered about a subject. It is cluster-scoped.
 //
-// Its name is a DNS subdomain.
+// Its name is a DNS subdomain. Evidence keeps no managed fields, so that the API server never walks bulky data to
+// track them on an update or a patch: writers create or update bulky evidence, and a server-side apply that changes an
+// Evidence needs force.
 // +kubebuilder:object:root=true
 type Evidence struct {
 	metav1.TypeMeta `json:",inline"`
@@ -81,8 +83,8 @@ type Evidence struct {
 	// +listType=atomic
 	// +k8s:validation:maxItems=4096
 	Resources []ObjectRef `json:"resources,omitempty"`
-	// data is the type's own data. Required. It is atomic for server-side apply: managed fields track it as one field,
-	// not every key inside it.
+	// data is the type's own data. Required. It is atomic for server-side apply, which replaces it whole rather than
+	// merging the keys inside it.
 	// +required
 	// +mapType=atomic
 	Data runtime.RawExtension `json:"data,omitzero"`
