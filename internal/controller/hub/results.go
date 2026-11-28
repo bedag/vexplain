@@ -23,6 +23,7 @@ import (
 	"slices"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -51,7 +52,7 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 // workers hold at most two of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to
 // ten times, and then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can
 // read newer data than the first: a NotFound on an update or a delete is not an error, as when the Playbook's garbage
-// collection came first, and an AlreadyExists on a create fails the run, which lists again when it retries.
+// collection came first, and an AlreadyExists on a create adopts the result that the list missed.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result) error {
 	stored, err := r.list(ctx, name, subject)
 	if err != nil {
@@ -95,12 +96,20 @@ func (r results) list(ctx context.Context, name string, subject playbook.Ref) (m
 }
 
 // write creates want when old is nil, and updates old to want, at old's version, unless they say the same: a result
-// that changed since the list fails the update, and the run, which lists again when it retries.
+// that changed since it was read fails the update, and the run, which lists again when it retries. A create that
+// answers AlreadyExists adopts the result of want's name that the list missed, as one whose labels were changed, since
+// every retry's create would meet it again: write reads it, and updates it as old.
 func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) error {
-	switch {
-	case old == nil:
-		return r.writer.Create(ctx, want.DeepCopy())
-	case unchanged(old, want):
+	if old == nil {
+		if err := r.writer.Create(ctx, want.DeepCopy()); !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		old = &fleetv1alpha1.Result{}
+		if err := r.reader.Get(ctx, client.ObjectKeyFromObject(want), old); err != nil {
+			return err
+		}
+	}
+	if unchanged(old, want) {
 		return nil
 	}
 	update := want.DeepCopy()

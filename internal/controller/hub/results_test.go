@@ -19,6 +19,7 @@ package hub
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
+	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -49,42 +51,46 @@ const (
 
 var (
 	image = playbook.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:aa11"}
-	shop  = playbook.Ref{Cluster: clusterA, Group: "apps", Kind: "Deployment", Namespace: "team-a", Name: "shop"}
-	made  = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) // when the fixtures were made
+	// otherImage's results sort before image's: their names start with the first digits of their subject's LabelValue,
+	// 2e98f17f against 5284d4bc.
+	otherImage = playbook.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:bb22"}
+	shop       = playbook.Ref{Cluster: clusterA, Group: "apps", Kind: "Deployment", Namespace: "team-a", Name: "shop"}
+	made       = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) // when the fixtures were made
 )
 
 func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 	first := []fleetv1alpha1.Result{
 		result(cves, image, cve1, pass),
-		result(cves, image, cve2, fail),
+		judged(result(cves, image, cve2, fail), "affected", "the vulnerable function is called", "affected"),
 		result(cves, image, cve3, warn),
 	}
 	kept, gone := first[0], first[2]
-	changed, added := result(cves, image, cve2, pass), result(cves, image, cve4, warn)
+	// changed says something else in all but its finding: its outcome, rule, message and property.
+	changed := judged(result(cves, image, cve2, pass), "mitigated-by-config", "the vulnerable feature is turned off", "not_affected")
+	added := result(cves, image, cve4, warn)
 	// The names sort as the CVEs do: the update of changed comes before the creation of added, whatever the order of the
 	// second call.
 	for _, tc := range []struct {
 		name   string
 		writes func(t *testing.T) interceptor.Funcs // what the second call's writes meet; nil: the server alone
 		err    func(error) bool                     // nil: none
-		want   map[string]fleetv1alpha1.Outcome     // the results that the server holds then, by name
+		want   []fleetv1alpha1.Result               // what the server holds then
 	}{{
 		name: "the server holds the results of the second call",
-		want: map[string]fleetv1alpha1.Outcome{kept.Name: pass, changed.Name: pass, added.Name: warn},
+		want: []fleetv1alpha1.Result{kept, changed, added},
 	}, {
 		name:   "an update or a delete that answers NotFound is not an error",
 		writes: deletedFirst,
-		want:   map[string]fleetv1alpha1.Outcome{kept.Name: pass, added.Name: warn},
+		want:   []fleetv1alpha1.Result{kept, added},
 	}, {
 		name:   "an update that answers Conflict fails the run",
 		writes: changedFirst,
 		err:    apierrors.IsConflict,
-		want:   map[string]fleetv1alpha1.Outcome{kept.Name: pass, changed.Name: fail, gone.Name: warn},
+		want:   []fleetv1alpha1.Result{kept, first[1], gone},
 	}, {
-		name:   "a create that answers AlreadyExists fails the run before its deletions",
+		name:   "a create that answers AlreadyExists adopts the result",
 		writes: createdFirst,
-		err:    apierrors.IsAlreadyExists,
-		want:   map[string]fleetv1alpha1.Outcome{kept.Name: pass, changed.Name: pass, gone.Name: warn, added.Name: warn},
+		want:   []fleetv1alpha1.Result{kept, changed, added},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newHub(t)
@@ -95,16 +101,72 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 			}
 			err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image,
 				[]fleetv1alpha1.Result{added, kept, changed})
-			if tc.err == nil {
-				require.NoError(t, err)
-			} else {
-				require.True(t, tc.err(err), "%v", err)
+			requireError(t, tc.err, err)
+			require.Equal(t, said(tc.want...), said(held(t, c)...))
+		})
+	}
+}
+
+// A result that the list missed, as one whose labels were changed so that no list of its subject finds it, answers its
+// create with AlreadyExists. The run adopts it: else every retry would meet it again, and the subject would be stuck.
+func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
+	want := result(cves, image, cve1, fail)
+	stray := *want.DeepCopy()
+	delete(stray.Labels, fleetv1alpha1.LabelSubject)
+	stray.Outcome = pass
+	for _, tc := range []struct {
+		name   string
+		writes func(t *testing.T) interceptor.Funcs // nil: the server alone
+		err    func(error) bool                     // nil: none
+		holds  fleetv1alpha1.Result                 // what the server holds then
+	}{
+		{name: "it is updated to the wanted result", holds: want},
+		{name: "a Conflict on its update fails the run", writes: changedFirst, err: apierrors.IsConflict, holds: stray},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newHub(t)
+			require.NoError(t, c.Create(t.Context(), stray.DeepCopy()))
+			var writes interceptor.Funcs
+			if tc.writes != nil {
+				writes = tc.writes(t)
 			}
-			got := map[string]fleetv1alpha1.Outcome{}
-			for name, r := range held(t, c) {
-				got[name] = r.Outcome
-			}
-			require.Equal(t, tc.want, got)
+			err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want})
+			requireError(t, tc.err, err)
+			require.Equal(t, said(tc.holds), said(held(t, c)...))
+		})
+	}
+}
+
+// unchanged decides which results a run writes: what the engine says counts, its time and the server's metadata don't.
+func TestUnchangedComparesAllButTheTime(t *testing.T) {
+	base := judged(result(cves, image, cve1, fail), "affected", "the vulnerable function is called", "affected")
+	for _, tc := range []struct {
+		name      string
+		change    func(old, want *fleetv1alpha1.Result)
+		unchanged bool
+	}{
+		{"another playbook", func(_, w *fleetv1alpha1.Result) { w.Playbook = roleReview }, false},
+		{"another subject", func(_, w *fleetv1alpha1.Result) { w.Subject = otherImage.ObjectRef() }, false},
+		{"another finding", func(_, w *fleetv1alpha1.Result) { w.Finding["vulnerabilityID"] = cve2 }, false},
+		{"another resource", func(_, w *fleetv1alpha1.Result) { w.Resource.Name = "shop-canary" }, false},
+		{"another outcome", func(_, w *fleetv1alpha1.Result) { w.Outcome = pass }, false},
+		{"another rule", func(_, w *fleetv1alpha1.Result) { w.Rule = ptr.To("mitigated-by-config") }, false},
+		{"another message", func(_, w *fleetv1alpha1.Result) { w.Message = ptr.To("the vulnerable feature is turned off") }, false},
+		{"another property", func(_, w *fleetv1alpha1.Result) { w.Properties["vex.status"] = "not_affected" }, false},
+		{"a label less", func(_, w *fleetv1alpha1.Result) { delete(w.Labels, fleetv1alpha1.LabelResource) }, false},
+		{"another owner", func(_, w *fleetv1alpha1.Result) { w.OwnerReferences[0].UID = "cves-uid-2" }, false},
+		{"another time", func(_, w *fleetv1alpha1.Result) { w.Time = metav1.NewTime(made.Add(time.Hour)) }, true},
+		{"the metadata that the server sets", func(o, _ *fleetv1alpha1.Result) {
+			o.ResourceVersion, o.UID, o.CreationTimestamp = "42", "cves-result-uid", metav1.NewTime(made)
+		}, true},
+		{"empty properties where there were none", func(o, w *fleetv1alpha1.Result) {
+			o.Properties, w.Properties = nil, map[string]string{}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old, want := base.DeepCopy(), base.DeepCopy()
+			tc.change(old, want)
+			require.Equal(t, tc.unchanged, unchanged(old, want))
 		})
 	}
 }
@@ -126,23 +188,47 @@ func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 	for i := range want {
 		want[i].Time = metav1.NewTime(made.Add(time.Hour))
 	}
-	require.NoError(t, r.Replace(t.Context(), cves, image, want))
+	var pages []page
+	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), cves, image, want))
 	require.Equal(t, before, versions(held(t, c)))
+	require.Equal(t, []page{{limit: 500, items: 500, continues: true}, {limit: 500, items: 1}}, pages)
+}
+
+// The SQL store filters labels once it has read a page of rows, so a page can hold none of a subject's results and
+// still have more after it. Here the results of another subject, which sort first, fill the first page.
+func TestReplaceReadsPastAPageWithNoneOfTheSubjectsResults(t *testing.T) {
+	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), store.Options{History: 100, Buffer: 100})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	c := hubOver(t, s)
+	r := newResults(c, c)
+	others := make([]fleetv1alpha1.Result, pageSize)
+	for i := range others {
+		others[i] = result(cves, otherImage, fmt.Sprintf("CVE-2026-%05d", i), fail)
+	}
+	require.NoError(t, r.Replace(t.Context(), cves, otherImage, others))
+	kept, gone := result(cves, image, cve1, fail), result(cves, image, cve2, fail)
+	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{kept, gone}))
+	stay := versions(held(t, c))
+	delete(stay, gone.Name)
+	var pages []page
+	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{kept}))
+	require.Equal(t, []page{{limit: 500, continues: true}, {limit: 500, items: 2}}, pages)
+	require.Equal(t, stay, versions(held(t, c)))
 }
 
 func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
 	c := newHub(t)
 	r := newResults(c, c)
 	own := result(cves, image, cve1, fail)
-	otherImage := playbook.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:bb22"}
 	for _, res := range []fleetv1alpha1.Result{own, result(cves, otherImage, cve1, fail), result(roleReview, image, cve1, fail)} {
 		require.NoError(t, r.Replace(t.Context(), res.Playbook, playbook.RefOf(res.Subject), []fleetv1alpha1.Result{res}))
 	}
-	stay := held(t, c)
+	stay := versions(held(t, c))
 	require.Len(t, stay, 3)
 	delete(stay, own.Name)
 	require.NoError(t, r.Replace(t.Context(), cves, image, nil))
-	require.Equal(t, stay, held(t, c))
+	require.Equal(t, stay, versions(held(t, c)))
 }
 
 // The engine cuts what it writes to what a Result takes. The hub must take a result at each of those bounds, or a run
@@ -162,21 +248,23 @@ func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 		r.Properties[fmt.Sprintf("%063d", i)] = strings.Repeat("v", 1024)
 	}
 	require.NoError(t, newResults(c, c).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}))
-	got, ok := held(t, c)[r.Name]
-	require.True(t, ok)
-	require.Equal(t, r.Finding, got.Finding)
-	require.Equal(t, r.Properties, got.Properties)
-	require.Equal(t, r.Message, got.Message)
+	require.Equal(t, said(r), said(held(t, c)...))
 }
 
-// newHub returns a client of a hub API server over a memory store, which runs until the test ends. Its scheme holds the
-// fleet group at v1alpha1 alone: the server's own also holds the internal version, and a typed client can't tell from
-// it which version an object is.
+// newHub returns a client of a hub API server over a memory store, which runs until the test ends.
 func newHub(t *testing.T) client.WithWatch {
+	t.Helper()
+	return hubOver(t, store.NewMemory(store.Options{History: 100, Buffer: 100}))
+}
+
+// hubOver returns a client of a hub API server over s, which runs until the test ends. Its scheme holds the fleet group
+// at v1alpha1 alone: the server's own also holds the internal version, and a typed client can't tell from it which
+// version an object is.
+func hubOver(t *testing.T, s store.Store) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
-	config := servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}))
+	config := servertest.Start(t, server.ModeHub, s)
 	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	return c
@@ -205,26 +293,73 @@ func result(pb string, subject playbook.Ref, id string, outcome fleetv1alpha1.Ou
 	}
 }
 
-// held returns the results that the hub holds, by name.
-func held(t *testing.T, c client.Reader) map[string]fleetv1alpha1.Result {
+// judged returns r with a rule, a message and the property vex.status, as a rule that decided writes them.
+func judged(r fleetv1alpha1.Result, rule, message, status string) fleetv1alpha1.Result {
+	r.Rule, r.Message, r.Properties = ptr.To(rule), ptr.To(message), map[string]string{"vex.status": status}
+	return r
+}
+
+// held returns the results that the hub holds.
+func held(t *testing.T, c client.Reader) []fleetv1alpha1.Result {
 	t.Helper()
 	var list fleetv1alpha1.ResultList
 	require.NoError(t, c.List(t.Context(), &list))
-	byName := make(map[string]fleetv1alpha1.Result, len(list.Items))
-	for _, r := range list.Items {
-		byName[r.Name] = r
+	return list.Items
+}
+
+// said returns what each of results says, by name: all that the engine writes but the time, without the metadata that
+// the server sets.
+func said(results ...fleetv1alpha1.Result) map[string]fleetv1alpha1.Result {
+	byName := make(map[string]fleetv1alpha1.Result, len(results))
+	for _, r := range results {
+		byName[r.Name] = fleetv1alpha1.Result{
+			ObjectMeta: metav1.ObjectMeta{Name: r.Name, Labels: r.Labels, OwnerReferences: r.OwnerReferences},
+			Playbook:   r.Playbook, Subject: r.Subject, Finding: r.Finding, Resource: r.Resource, Outcome: r.Outcome,
+			Rule: r.Rule, Message: r.Message, Properties: r.Properties,
+		}
 	}
 	return byName
 }
 
-// versions returns the resource version and the time of each of results, by name: a diff of the results themselves
+// versions returns the resource version and the time of each of results, by name: a diff of hundreds of whole results
 // would take testify minutes.
-func versions(results map[string]fleetv1alpha1.Result) map[string]string {
+func versions(results []fleetv1alpha1.Result) map[string]string {
 	v := make(map[string]string, len(results))
-	for name, r := range results {
-		v[name] = r.ResourceVersion + " " + r.Time.UTC().Format(time.RFC3339)
+	for _, r := range results {
+		v[r.Name] = r.ResourceVersion + " " + r.Time.UTC().Format(time.RFC3339)
 	}
 	return v
+}
+
+// requireError checks that err is nil when is is, and else that is accepts it.
+func requireError(t *testing.T, is func(error) bool, err error) {
+	t.Helper()
+	if is == nil {
+		require.NoError(t, err)
+		return
+	}
+	require.True(t, is(err), "%v", err)
+}
+
+// page is what a list of results asked for and got.
+type page struct {
+	limit     int64
+	items     int
+	continues bool
+}
+
+// recording returns c with each list of results that it makes recorded in pages.
+func recording(c client.WithWatch, pages *[]page) client.WithWatch {
+	return interceptor.NewClient(c, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if err := c.List(ctx, list, opts...); err != nil {
+				return err
+			}
+			got := list.(*fleetv1alpha1.ResultList)
+			*pages = append(*pages, page{(&client.ListOptions{}).ApplyOptions(opts).Limit, len(got.Items), got.Continue != ""})
+			return nil
+		},
+	})
 }
 
 // deletedFirst returns writes whose updates and deletes meet their object deleted, as when the garbage collection of a
@@ -242,11 +377,12 @@ func deletedFirst(t *testing.T) interceptor.Funcs {
 	}
 }
 
-// changedFirst returns writes whose updates meet their object changed since the list, as by another writer.
+// changedFirst returns writes whose updates meet their object changed since it was read, as by another writer: in an
+// annotation, which leaves what it says alone.
 func changedFirst(t *testing.T) interceptor.Funcs {
 	return interceptor.Funcs{
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"changed":"yes"}}}`))
+			patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"changed":"yes"}}}`))
 			require.NoError(t, c.Patch(ctx, obj.DeepCopyObject().(client.Object), patch))
 			return c.Update(ctx, obj, opts...)
 		},
