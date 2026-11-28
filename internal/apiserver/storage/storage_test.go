@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -87,13 +88,14 @@ func newCodec() runtime.Codec {
 }
 
 func newReports(s store.Store) *storage.Storage {
-	return storage.New(s, reports, reportsPrefix, codec,
+	return storage.New(s, reports, reportsPrefix, codec, 0,
 		func() runtime.Object { return &clusterv1alpha1.ResourceReport{} },
 		func() runtime.Object { return &clusterv1alpha1.ResourceReportList{} })
 }
 
-func newEvidences(s store.Store) *storage.Storage {
-	return storage.New(s, evidences, evidencesPrefix, codec,
+// newEvidences returns the storage of Evidence in s, which stores objects of at most maxObjectBytes; 0 sets no bound.
+func newEvidences(s store.Store, maxObjectBytes int64) *storage.Storage {
+	return storage.New(s, evidences, evidencesPrefix, codec, maxObjectBytes,
 		func() runtime.Object { return &clusterv1alpha1.Evidence{} },
 		func() runtime.Object { return &clusterv1alpha1.EvidenceList{} })
 }
@@ -448,6 +450,31 @@ func TestGuaranteedUpdateCreatesWhenTheRegistryAllows(t *testing.T) {
 	require.True(t, apistorage.IsNotFound(err), err)
 }
 
+func TestAnObjectPastTheLimitIsNotStored(t *testing.T) {
+	const limit = 1 << 10
+	s := newEvidences(store.NewMemory(opts), limit)
+	large := evidence("large", workloads)
+	large.Data.Raw = []byte(`{"blob":"` + strings.Repeat("x", limit) + `"}`)
+	err := s.Create(t.Context(), evidencesPrefix+"/large", large, &clusterv1alpha1.Evidence{}, 0)
+	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
+	require.ErrorContains(t, err, "limit is 1024")
+	err = s.Get(t.Context(), evidencesPrefix+"/large", apistorage.GetOptions{}, &clusterv1alpha1.Evidence{})
+	require.True(t, apistorage.IsNotFound(err), err)
+
+	small := &clusterv1alpha1.Evidence{}
+	require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/small", evidence("small", workloads), small, 0))
+	err = s.GuaranteedUpdate(t.Context(), evidencesPrefix+"/small", &clusterv1alpha1.Evidence{}, false, nil,
+		apistorage.SimpleUpdate(func(in runtime.Object) (runtime.Object, error) {
+			in.(*clusterv1alpha1.Evidence).Data = large.Data
+			return in, nil
+		}), nil)
+	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
+	require.ErrorContains(t, err, "limit is 1024")
+	got := &clusterv1alpha1.Evidence{}
+	require.NoError(t, s.Get(t.Context(), evidencesPrefix+"/small", apistorage.GetOptions{}, got))
+	require.Equal(t, small, got)
+}
+
 func TestPreconditionsGuardUpdateAndDelete(t *testing.T) {
 	mem := store.NewMemory(opts)
 	s := newReports(mem)
@@ -587,7 +614,7 @@ func TestAWatchOfOneObjectSendsOnlyItsChanges(t *testing.T) {
 }
 
 func TestWatchFollowsAFieldSelectorAcrossChanges(t *testing.T) {
-	s := newEvidences(store.NewMemory(opts))
+	s := newEvidences(store.NewMemory(opts), 0)
 	fromWorkloads := apistorage.SelectionPredicate{
 		Label: labels.Everything(),
 		Field: fields.OneTermEqualSelector("source", workloads),
@@ -811,7 +838,7 @@ func (b *budgetedStore) lists() []int64 {
 func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 	mem := store.NewMemory(opts)
 	bs := &budgetedStore{Store: mem, scale: 1}
-	s := newEvidences(bs)
+	s := newEvidences(bs, 0)
 	for _, name := range []string{"a", "b", "c"} {
 		require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/"+name, evidence(name, workloads), nil, 0))
 	}

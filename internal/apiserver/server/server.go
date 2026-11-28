@@ -158,9 +158,10 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 	return config, nil
 }
 
-// New returns a server of mode's group over s, as config configures it. A store with an Err method, as the SQL store
-// has, fails the server's readiness and liveness while Err reports an error: a store that refuses writes after a commit
-// that it couldn't settle does so until it is opened again, so its pod is restarted, and its clients list again.
+// New returns a server of mode's group over s, as config configures it. It stores no object whose encoding passes the
+// request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL store has, fails the server's
+// readiness and liveness while Err reports an error: a store that refuses writes after a commit that it couldn't settle
+// does so until it is opened again, so its pod is restarted, and its clients list again.
 func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion
 	var kinds []registry.Kind
@@ -180,7 +181,7 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (
 		return nil, err
 	}
 	info, err := registry.APIGroupInfo(gv, kinds, Scheme, Codecs,
-		storage.RESTOptionsGetter{Store: s, Codec: Codecs.LegacyCodec(gv)})
+		storage.RESTOptionsGetter{Store: s, Codec: Codecs.LegacyCodec(gv), MaxObjectBytes: config.MaxRequestBodyBytes})
 	if err != nil {
 		return nil, err
 	}

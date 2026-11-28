@@ -59,21 +59,23 @@ var errTTL = errors.New("the store keeps objects until they are deleted: a time 
 
 // Storage is the storage of one resource in a store.Store.
 type Storage struct {
-	store    store.Store
-	resource schema.GroupResource
-	prefix   string
-	codec    runtime.Codec
-	newFunc  func() runtime.Object
+	store          store.Store
+	resource       schema.GroupResource
+	prefix         string
+	codec          runtime.Codec
+	maxObjectBytes int64
+	newFunc        func() runtime.Object
 }
 
 var _ apistorage.Interface = (*Storage)(nil)
 
-// New returns the storage of one resource in s, under the registry's prefix, encoded with codec. newFunc returns an
-// empty object of the resource. The registry hands a newListFunc too, which the storage doesn't need: a list's
-// caller passes the list.
-func New(s store.Store, resource schema.GroupResource, prefix string, codec runtime.Codec,
+// New returns the storage of one resource in s, under the registry's prefix, encoded with codec. It stores no object
+// whose encoding takes more than maxObjectBytes, unless that is 0. newFunc returns an empty object of the resource. The
+// registry hands a newListFunc too, which the storage doesn't need: a list's caller passes the list.
+func New(s store.Store, resource schema.GroupResource, prefix string, codec runtime.Codec, maxObjectBytes int64,
 	newFunc, _ func() runtime.Object) *Storage {
-	return &Storage{store: s, resource: resource, prefix: prefix, codec: codec, newFunc: newFunc}
+	return &Storage{store: s, resource: resource, prefix: prefix, codec: codec, maxObjectBytes: maxObjectBytes,
+		newFunc: newFunc}
 }
 
 // Versioner implements storage.Interface.
@@ -95,6 +97,9 @@ func (s *Storage) Create(ctx context.Context, key string, obj, out runtime.Objec
 	}
 	o, err := s.encode(k, obj)
 	if err != nil {
+		return err
+	}
+	if err := s.fits(o); err != nil {
 		return err
 	}
 	created, err := s.store.Create(ctx, o)
@@ -321,6 +326,9 @@ func (s *Storage) GuaranteedUpdate(ctx context.Context, key string, destination 
 		if !missing && bytes.Equal(u.Data, o.Data) {
 			return s.decode(o, destination)
 		}
+		if err := s.fits(u); err != nil {
+			return err
+		}
 		var stored store.Object
 		if missing {
 			stored, err = s.store.Create(ctx, u)
@@ -438,6 +446,16 @@ func (s *Storage) encode(k store.Key, obj runtime.Object) (store.Object, error) 
 		return store.Object{}, err
 	}
 	return store.Object{Key: k, Labels: m.GetLabels(), Data: data}, nil
+}
+
+// fits refuses o, encoded, when it takes more than the most that s stores, with the 413 that a request of that size
+// gets. A patch could otherwise grow an object over several requests past what one request carries, and the stores
+// have no bound of their own, as etcd's limit on a value gives kube-apiserver.
+func (s *Storage) fits(o store.Object) error {
+	if s.maxObjectBytes > 0 && int64(len(o.Data)) > s.maxObjectBytes {
+		return apierrors.NewRequestEntityTooLargeError(fmt.Sprintf("limit is %d", s.maxObjectBytes))
+	}
+	return nil
 }
 
 // decode decodes o into the empty object into, at o's version.
@@ -701,10 +719,12 @@ func storeError(key string, err error) error {
 }
 
 // RESTOptionsGetter gives each resource's generic registry a Storage over Store, encoded with Codec, with no watch
-// cache in between.
+// cache in between. Each Storage stores no object whose encoding takes more than MaxObjectBytes, the server's request
+// limit; 0 sets no bound.
 type RESTOptionsGetter struct {
-	Store store.Store
-	Codec runtime.Codec
+	Store          store.Store
+	Codec          runtime.Codec
+	MaxObjectBytes int64
 }
 
 // GetRESTOptions implements generic.RESTOptionsGetter. CountMetricPollPeriod stays 0, so that the registry never asks
@@ -715,7 +735,7 @@ func (g RESTOptionsGetter) GetRESTOptions(resource schema.GroupResource, _ runti
 		Decorator: func(config *storagebackend.ConfigForResource, prefix string, _ func(runtime.Object) (string, error),
 			newFunc, newListFunc func() runtime.Object, _ apistorage.AttrFunc, _ apistorage.IndexerFuncs, _ *cache.Indexers,
 		) (apistorage.Interface, factory.DestroyFunc, error) {
-			return New(g.Store, config.GroupResource, prefix, config.Codec, newFunc, newListFunc), nil, nil
+			return New(g.Store, config.GroupResource, prefix, config.Codec, g.MaxObjectBytes, newFunc, newListFunc), nil, nil
 		},
 		ResourcePrefix: resource.Group + "/" + resource.Resource,
 	}, nil

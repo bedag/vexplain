@@ -147,6 +147,23 @@ func TestAnObjectAboveTheRequestLimitIsRefusedWhole(t *testing.T) {
 	require.Empty(t, list.Items)
 }
 
+// Each request of a patch fits the limit, but the object that it would make doesn't.
+func TestAPatchThatWouldGrowAnObjectPastTheRequestLimitIsRefused(t *testing.T) {
+	c, _ := start(t, server.ModeSpoke, newSQLite(t), func(o *server.Options) { o.MaxRequestBytes = 1 << 20 })
+	e := clusterEvidence(big, sbom(600<<10))
+	require.NoError(t, c.Create(t.Context(), e))
+	var before, after clusterv1alpha1.Evidence
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, &before))
+
+	grow := client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"data":{"more":"%s"}}`, strings.Repeat("x", 600<<10)))
+	err := c.Patch(t.Context(), e, grow)
+	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
+	require.ErrorContains(t, err, "limit is 1048576")
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, &after))
+	require.Equal(t, before.ResourceVersion, after.ResourceVersion)
+	require.True(t, bytes.Equal(before.Data.Raw, after.Data.Raw), "the data changed")
+}
+
 func TestListsAndWatchesSelectByLabelAndName(t *testing.T) {
 	for _, db := range databases {
 		t.Run(db.name, func(t *testing.T) {
