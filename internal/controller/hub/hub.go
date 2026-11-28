@@ -134,8 +134,12 @@ func (h *Hub) SetPlan(p *playbook.Plan) {
 	}
 }
 
-// DeletePlan drops the plan of the playbook name. Its results go with the Playbook, which owns them.
-func (h *Hub) DeletePlan(name string) { h.engine.DeletePlan(name) }
+// DeletePlan drops the plan of the playbook name. Its results go with the Playbook, which owns them, unless the delete
+// orphaned them: a playbook created again under its name has its results in the hub queued again at its first plan.
+func (h *Hub) DeletePlan(name string) {
+	h.engine.DeletePlan(name)
+	h.listed.Delete(name)
+}
 
 // PlaybookChanges returns the playbooks to compile again, since the catalog's entry of a type that they read, or of a
 // kind that they name, changed.

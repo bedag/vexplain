@@ -229,6 +229,36 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 	}
 }
 
+// The results in the hub of a playbook deleted and created again under its name can name subjects that no record queues,
+// as those that a delete which orphans the dependents leaves: the first plan of the new playbook queues them again, as a
+// start of the manager does, and a later plan doesn't.
+func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
+	config, _ := serveHub(t)
+	h := idleHub(t, config, Options{})
+	stored := engine.Key{Playbook: roleReview} // no subject: the playbook's results in the hub
+	for _, step := range []struct {
+		name            string
+		deleted, queued bool // deleted: the playbook is deleted before the plan
+	}{
+		{"its first plan", false, true},
+		{"a later plan", false, false},
+		{"its first plan once deleted and created again", true, true},
+	} {
+		if step.deleted {
+			h.DeletePlan(roleReview)
+		}
+		h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+		if !step.queued {
+			require.Zero(t, h.runs.Len(), step.name)
+			continue
+		}
+		require.Equal(t, 1, h.runs.Len(), step.name)
+		k, _ := h.runs.Get()
+		h.runs.Done(k)
+		require.Equal(t, stored, k, step.name)
+	}
+}
+
 // A playbook deleted and created again under its name runs while the garbage collector still removes the results of the
 // one before, which its runs list and update to their new owner. A result that the collector removes after the list
 // answers its update with NotFound, and is created again, so every subject's results come back.
