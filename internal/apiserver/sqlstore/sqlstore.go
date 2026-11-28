@@ -109,7 +109,9 @@ func open(ctx context.Context, driver, dsn, keyType, dataType, settleQuery strin
 
 // initialize creates the tables and the clock's row when they are missing, and returns the store's start:
 // NextVersion of the clock, which it writes back at once, so that a store opened again behind a clock that stepped
-// back still starts above every version handed out.
+// back still starts above every version handed out. Opening therefore writes: on a full volume it fails until the
+// volume has room, and so does the start of a server's pod. A store that runs when its volume fills refuses the writes
+// that fail, and keeps serving.
 func initialize(ctx context.Context, db *sql.DB, keyType, dataType string) (uint64, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
