@@ -240,7 +240,7 @@ func TestServerSideApply(t *testing.T) {
 // Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
 // an update or a patch: that walk allocates many times the data's size on each write. A create still walks it, and its
 // bound pins that it does so once.
-func TestTheFieldManagerWalksALargeEvidenceOnceAsOneValue(t *testing.T) {
+func TestTheFieldManagerWalksALargeEvidenceOnce(t *testing.T) {
 	data := sbom(8 << 20)
 	for _, m := range modes {
 		t.Run(string(m.mode), func(t *testing.T) {
