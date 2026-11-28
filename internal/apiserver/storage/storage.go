@@ -161,7 +161,10 @@ func (s *Storage) Delete(ctx context.Context, key string, out runtime.Object, pr
 // then, with SendInitialEvents true and AllowWatchBookmarks, a bookmark at the list's version that marks the end of
 // the state. Its changes come from the list's version, the first page's. An object that a page shows at a version
 // above the list's, written while the state was read, stays out of the state: the changes after the list's version
-// send it, in their order. A watch without the state sends the changes after its version, or from now at version 0.
+// send it, in their order, after the bookmark, so the first of them can be a Modified event of an object that the state
+// didn't send. client-go's informers take an update of an object they don't hold as an add. A state complete at one
+// version would need reads at a snapshot, which the store doesn't offer. A watch without the state sends the changes
+// after its version, or from now at version 0.
 //
 // A watch that allows bookmarks gets one every bookmarkInterval. Once a watch has its resource version, a failure is
 // an event of type Error that ends it, as the etcd storage of k8s.io/apiserver sends.
