@@ -100,10 +100,32 @@ fmt: ## Run go fmt against the code of every module.
 vet: ## Run go vet against code.
 	go vet ./...
 
+# test runs the stores' suites a second time, under the race detector and three times over: their concurrency shows
+# only under the race detector, and seldom in one run.
 .PHONY: test
 test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
+
+# test-postgres runs the SQL store's tests against PostgreSQL: a throwaway server in a container, which it removes
+# afterwards, failure included. A test server needs no durability, so it neither syncs nor waits for its log. Its
+# default collation ignores punctuation, as libc's once did, so that a key column which doesn't compare bytes fails
+# TestKeysSortAsBytes: the image's own, musl's, compares bytes anyway. The server is ready once it answers over TCP,
+# which the image's first, temporary server doesn't serve.
+POSTGRES_IMAGE ?= postgres:18-alpine
+.PHONY: test-postgres
+test-postgres: ## Run the SQL store's suite against a throwaway PostgreSQL in docker
+	@name=vexplain-test-postgres-$$$$; trap '$(CONTAINER_TOOL) rm -f "$$name" >/dev/null 2>&1' EXIT; \
+	$(CONTAINER_TOOL) run -d --rm --name "$$name" -e POSTGRES_PASSWORD=test \
+		-e POSTGRES_INITDB_ARGS='--locale-provider=icu --icu-locale=und-u-ka-shifted' -p 127.0.0.1::5432 \
+		$(POSTGRES_IMAGE) -c fsync=off -c synchronous_commit=off >/dev/null; \
+	port=$$($(CONTAINER_TOOL) port "$$name" 5432/tcp | sed 's/.*://'); \
+	until $(CONTAINER_TOOL) exec "$$name" pg_isready -q -h 127.0.0.1 -U postgres; do \
+		[ $$((tries += 1)) -lt 60 ] || { echo "PostgreSQL is not ready after 60 seconds" >&2; exit 1; }; sleep 1; \
+	done; \
+	VEXPLAIN_TEST_POSTGRES_DSN="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
+		go test -race -count=3 -run 'TestPostgres|TestKeysSortAsBytes' ./internal/apiserver/sqlstore/
 
 # The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
 # with its kubeconfig. It builds and loads the manager's image, installs the CRDs, the RBAC and the manager from
