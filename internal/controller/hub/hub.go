@@ -168,7 +168,7 @@ func (h *Hub) Start(ctx context.Context) error {
 	h.queue(h.engine.MarkSynced())
 	// The runs go through one workqueue, which hands a key to one worker at a time, so two runs of one key never
 	// overlap: each forgets at its start what the key's last run read.
-	// shortcut: one run worker, since a run keeps every record that it read, decoded to about ten times its JSON, and two runs that each decode a bulky record pass the manager's 1Gi; a per-run evidence budget, or compressed bulky evidence, lifts it
+	// shortcut: one run worker, since a run keeps every record that it read, decoded to about ten times its JSON, and two runs that each decode a bulky record pass the manager's 1Gi; so does one run that reads two bulky records, such as two sources' SBOMs of one image, or a keyed type with records in many clusters; a per-run evidence budget, or compressed bulky evidence, lifts both
 	for range runWorkers {
 		workers.Go(func() { work(ctx, h.runs, "A run failed, trying again", h.run) })
 	}
