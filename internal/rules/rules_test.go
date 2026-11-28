@@ -224,7 +224,7 @@ func TestTheKubernetesLibrariesAreThere(t *testing.T) {
 }
 
 func TestEvaluate(t *testing.T) {
-	got, err := mustCompile(t, readOnly(), rules.Declarations{Finding: true}).
+	got, err := mustCompile(t, readOnly(), rules.Declarations{}).
 		Evaluate(t.Context(), nil, map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": [{"verbs": ["get", "list"]}]}`)}})
 	require.NoError(t, err)
 	require.Equal(t, rules.Evaluation{Held: true, Message: "only get, list and watch"}, got)
@@ -232,7 +232,7 @@ func TestEvaluate(t *testing.T) {
 	// A rule that doesn't hold evaluates neither its message nor its properties, which here would fail.
 	rule := readOnly()
 	rule.Properties = []configv1alpha1.RuleProperty{{Key: "missing", ValueExpression: "string(role.missing)"}}
-	got, err = mustCompile(t, rule, rules.Declarations{Finding: true}).
+	got, err = mustCompile(t, rule, rules.Declarations{}).
 		Evaluate(t.Context(), nil, map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": [{"verbs": ["*"]}]}`)}})
 	require.NoError(t, err)
 	require.Equal(t, rules.Evaluation{}, got)
@@ -398,6 +398,26 @@ func TestAnInputThatIsNotBoundIsRefused(t *testing.T) {
 		}
 		_, err := mustCompile(t, rule, rules.Declarations{}).Keys(t.Context(), "answers", nil, bound)
 		require.ErrorContains(t, err, "spec.inputs[role]: is not bound")
+	})
+}
+
+// A declared finding that isn't bound would be null, and an error that || could decide without.
+func TestAFindingThatIsNotBoundIsRefused(t *testing.T) {
+	declared := rules.Declarations{Finding: true}
+	t.Run("by Evaluate", func(t *testing.T) {
+		rule := configv1alpha1.RuleSpec{Condition: "finding.vulnerabilityID == 'CVE-2026-1111' || true"}
+		_, err := mustCompile(t, rule, declared).Evaluate(t.Context(), nil, nil)
+		require.ErrorContains(t, err, "finding: is not bound")
+	})
+	t.Run("by Keys", func(t *testing.T) {
+		rule := configv1alpha1.RuleSpec{
+			Inputs: []configv1alpha1.RuleInput{{
+				Name: "exploitation", Type: "example.known-exploited.v1alpha1", Key: ptr.To("finding.vulnerabilityID"),
+			}},
+			Condition: always,
+		}
+		_, err := mustCompile(t, rule, declared).Keys(t.Context(), "exploitation", nil, nil)
+		require.ErrorContains(t, err, "finding: is not bound")
 	})
 }
 

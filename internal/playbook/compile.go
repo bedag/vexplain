@@ -68,6 +68,7 @@ type binding struct {
 	name, evidenceType string
 	from               source
 	kind               schema.GroupKind // the subject kind of the type: a key names a record of this kind
+	list               bool             // a keys input binds a list, one record per key
 }
 
 // source is where the records of an input come from, by the subject kind of its type.
@@ -282,7 +283,7 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 // bind returns where the records of an input of type t come from, or why the input can't read them: the records of the
 // subject, the resource and the resource's namespace follow from the subject, and those of any other kind need a key.
 func (p *Plan) bind(in configv1alpha1.RuleInput, t Type) (binding, error) {
-	b := binding{name: in.Name, evidenceType: in.Type, from: byKey, kind: t.Subject}
+	b := binding{name: in.Name, evidenceType: in.Type, from: byKey, kind: t.Subject, list: in.Keys != nil}
 	switch {
 	case t.Subject == p.subject:
 		b.from = ofSubject

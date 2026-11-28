@@ -221,7 +221,7 @@ func fits(got, want *cel.Type) bool {
 }
 
 // Keys returns the key, or the keys, that the input names, over the finding and the inputs bound before it. Each
-// input before it must be bound, and no other is read.
+// input before it must be bound, and the finding when the rule declares it; no other input is read.
 func (r *Rule) Keys(ctx context.Context, input string, finding any, bound map[string]Value) ([]string, error) {
 	k, ok := r.keys[input]
 	if !ok {
@@ -241,8 +241,8 @@ func (r *Rule) Keys(ctx context.Context, input string, finding any, bound map[st
 	return []string{key}, nil
 }
 
-// Evaluate evaluates the condition, and, when it holds, the message and the properties. finding is nil without one.
-// Each input must be bound.
+// Evaluate evaluates the condition, and, when it holds, the message and the properties. finding is nil without one,
+// and must be bound when the rule declares it. Each input must be bound.
 func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value) (Evaluation, error) {
 	ev, err := r.newEvaluation(ctx, finding, bound, r.order)
 	if err != nil {
@@ -282,12 +282,15 @@ type evaluation struct {
 	stopped error            // the error of a variable that the cost limit stopped
 }
 
-// newEvaluation binds the finding and the named inputs with their meta. It refuses an input that isn't bound: a rule
-// never sees a missing input, and as an error, && and || could decide without it.
+// newEvaluation binds the finding and the named inputs with their meta. It refuses a declared finding or an input that
+// isn't bound: a rule never sees a missing input, and as an error, && and || could decide without it.
 func (r *Rule) newEvaluation(ctx context.Context, finding any, bound map[string]Value, names []string) (*evaluation, error) {
 	meta := make(map[string]any, len(names))
 	act := map[string]any{"meta": meta}
 	if r.finding != nil {
+		if finding == nil {
+			return nil, errors.New("finding: is not bound")
+		}
 		act["finding"] = bind(finding, r.finding.schema)
 	}
 	for _, name := range names {

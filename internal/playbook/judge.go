@@ -1,0 +1,424 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package playbook
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/rules"
+)
+
+// MaxCombinations is the most combinations of records that one evaluation of a rule may have. Each is evaluated, and on
+// the hub a fleet-wide subject has a record per cluster for each type that the spokes deliver.
+const MaxCombinations = 256
+
+// Judge evaluates the rules for each finding of in.Subject on each of in.Resources. Its error is in.Evidence's, or the
+// context's when the judgement was cancelled; a rule that fails is a verdict.
+func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
+	verdicts := make([]Verdict, 0, len(in.Resources))
+	if !p.readiness.Ready {
+		// Each resource says why, in place of its findings' results, so that its report neither keeps stale passes nor
+		// falls silent.
+		for _, resource := range in.Resources {
+			verdicts = append(verdicts, Verdict{
+				Resource: resource, Outcome: fleetv1alpha1.OutcomeError,
+				Message: "the playbook isn't Ready: " + p.readiness.Message,
+			})
+		}
+		return Judgement{Verdicts: verdicts}, nil
+	}
+	if p.findings != nil {
+		// shortcut: a playbook with a findings line gives no verdict until its findings are listed; list them before such
+		// a playbook runs.
+		return Judgement{}, nil
+	}
+	j := &judgement{plan: p, in: in}
+	once := map[int]result{} // for the one finding, which is the subject itself
+	for _, resource := range in.Resources {
+		v, err := j.walk(ctx, nil, resource, once)
+		if err != nil {
+			return Judgement{}, err
+		}
+		verdicts = append(verdicts, v)
+	}
+	return Judgement{Verdicts: verdicts, NextExpiry: j.nextExpiry}, nil
+}
+
+// judgement is one call of Judge.
+type judgement struct {
+	plan       *Plan
+	in         Input
+	nextExpiry time.Time // the earliest time that a record it bound stops being current; zero: none
+}
+
+// result is what one rule gives for one finding on one resource, over every combination of its records.
+type result struct {
+	held bool
+	// lacking is the type of the input that the first combination lacking one misses; "" when none lacks one.
+	lacking string
+	// failed is the message of a rule that failed: its CEL failed, or it hit a limit; "" when it didn't.
+	failed     string
+	message    string            // of the first combination that held
+	properties map[string]string // of the first combination that held
+}
+
+// walk runs the rules in order for one finding on one resource, until the first that settles, and the notes after it.
+// once holds the results of the rules that run once per finding, by their place in the order.
+func (j *judgement) walk(ctx context.Context, finding any, resource Ref, once map[int]result) (Verdict, error) {
+	v := Verdict{Resource: resource}
+	settled := false
+	// The first rule towards Fail or Warn that couldn't run, and the type it lacked. It holds the finding open, since
+	// the evidence that it lacks could have settled the finding towards caution: missing evidence never moves an
+	// outcome towards pass.
+	var blind, lacked string
+	for i, s := range j.plan.steps {
+		if settled && s.outcome != "" {
+			continue
+		}
+		r, ok := once[i]
+		if !ok {
+			var err error
+			if r, err = j.evaluate(ctx, s, finding, resource); err != nil {
+				return Verdict{}, err
+			}
+			if s.once {
+				once[i] = r
+			}
+		}
+		switch {
+		case r.failed != "":
+			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
+			v.Outcome, v.Rule, v.Message = fleetv1alpha1.OutcomeError, s.name, r.failed
+			return v, nil
+		case !r.held:
+			if blind == "" && r.lacking != "" && towardsFailOrWarn(s.outcome) {
+				blind, lacked = s.name, r.lacking
+			}
+		case s.outcome == "":
+			v.Properties = addNew(v.Properties, r.properties)
+		case blind != "" && !towardsFailOrWarn(s.outcome):
+			// A pass or skip held open leaves out its properties, which would contradict an open finding.
+			settled = true
+		default:
+			settled = true
+			v.Outcome, v.Rule, v.Message = fleetv1alpha1.Outcome(strings.ToLower(string(s.outcome))), s.name, r.message
+			v.Properties = addNew(v.Properties, r.properties)
+		}
+	}
+	if v.Outcome == "" && blind != "" {
+		v.Outcome, v.Rule = fleetv1alpha1.OutcomeWarn, blind
+		v.Message = fmt.Sprintf("held open: %s couldn't run: no fresh record of %s", blind, lacked)
+	} else if v.Outcome == "" {
+		v.Outcome, v.Message = fleetv1alpha1.OutcomeWarn, "no rule settled the finding"
+	}
+	return v, nil
+}
+
+// towardsFailOrWarn says whether a rule towards outcome settles a finding as one that needs a look.
+func towardsFailOrWarn(outcome configv1alpha1.RuleOutcome) bool {
+	return outcome == configv1alpha1.RuleOutcomeFail || outcome == configv1alpha1.RuleOutcomeWarn
+}
+
+// addNew adds to properties the keys of more that it lacks, since the first rule that sets a key keeps it.
+func addNew(properties, more map[string]string) map[string]string {
+	for key, v := range more {
+		if _, ok := properties[key]; ok {
+			continue
+		}
+		if properties == nil {
+			properties = make(map[string]string, len(more))
+		}
+		properties[key] = v
+	}
+	return properties
+}
+
+// evaluate evaluates rule s for finding on resource over every combination of its records. A rule towards Pass or Skip
+// holds when it holds for every combination and none lacks an input; a rule towards Fail or Warn, and a note, when it
+// holds for any. Its error is in.Evidence's or the context's: a rule that fails gives a result.
+func (j *judgement) evaluate(ctx context.Context, s step, finding any, resource Ref) (result, error) {
+	cs, failed, err := j.combine(ctx, s, finding, resource)
+	if failed != "" || err != nil {
+		return result{failed: failed}, err
+	}
+	var r result
+	every := true
+	for _, c := range cs.list {
+		if c.lacking != "" {
+			r.lacking = c.lacking
+			continue
+		}
+		// Every combination is evaluated, even once the outcome is clear, so that an error is never hidden.
+		got, err := s.rule.Evaluate(ctx, finding, c.bound)
+		if err != nil {
+			failed, err := failure(ctx, s.name, err)
+			return result{failed: failed}, err
+		}
+		if got.Held && !r.held {
+			r.held, r.message, r.properties = true, got.Message, got.Properties
+		}
+		every = every && got.Held
+	}
+	if s.outcome == configv1alpha1.RuleOutcomePass || s.outcome == configv1alpha1.RuleOutcomeSkip {
+		r.held = every && r.lacking == ""
+	}
+	return r, nil
+}
+
+// failure returns the message of a rule that failed with err, naming the limit it hit; or, when the judgement was
+// cancelled, the context's error, since that is no rule failing.
+func failure(ctx context.Context, rule string, err error) (string, error) {
+	switch {
+	case ctx.Err() != nil:
+		return "", context.Cause(ctx)
+	case errors.Is(err, rules.ErrCostLimit):
+		return fmt.Sprintf("the rule %s hit the limit of %d on the cost of one expression", rule, rules.CostLimit), nil
+	default:
+		return fmt.Sprintf("the rule %s failed: %v", rule, err), nil
+	}
+}
+
+// combination is one combination of records: what it binds to the inputs so far, or the type of the input it lacks.
+type combination struct {
+	bound   map[string]rules.Value
+	lacking string
+}
+
+// combinations are combinations of records in the order of their records. Of those that lack an input, they keep the
+// first: a combination that lacks one is never extended, so no later one comes before it, and only the first names
+// the type that a rule held open lacks.
+type combinations struct {
+	list     []combination
+	complete int // those that lack nothing
+}
+
+// add appends c, unless it lacks an input and one before it does too.
+func (cs *combinations) add(c combination) {
+	switch {
+	case c.lacking == "":
+		cs.complete++
+	case cs.complete < len(cs.list):
+		return
+	}
+	cs.list = append(cs.list, c)
+}
+
+// combine binds the inputs of rule s for finding on resource, in list order: each record of an input extends each
+// combination of the inputs before it, and a keyed input's keys are computed in each. It returns the message of a rule
+// that failed, as failure does, or that has more than MaxCombinations; its error is in.Evidence's or the context's.
+func (j *judgement) combine(ctx context.Context, s step, finding any, resource Ref) (combinations, string, error) {
+	var cs combinations
+	cs.add(combination{bound: map[string]rules.Value{}})
+	for _, b := range s.inputs {
+		if b.from == byKey {
+			var next combinations
+			for _, c := range cs.list {
+				if c.lacking != "" {
+					next.add(c)
+					continue
+				}
+				// c binds every input before b, which a key may read.
+				keys, err := s.rule.Keys(ctx, b.name, finding, c.bound)
+				if err != nil {
+					failed, err := failure(ctx, s.name, err)
+					return combinations{}, failed, err
+				}
+				grown, err := j.byKeys(ctx, b, resource, c, keys)
+				if err != nil {
+					return combinations{}, "", err
+				}
+				for _, g := range grown.list {
+					next.add(g)
+				}
+				if next.complete > MaxCombinations {
+					break
+				}
+			}
+			cs = next
+		} else {
+			records, err := j.records(ctx, b, resource)
+			if err != nil {
+				return combinations{}, "", err
+			}
+			cs = j.grow(cs, b, records)
+		}
+		// The limit holds as the combinations grow, so that the work stays bounded before the last input.
+		if cs.complete > MaxCombinations {
+			return combinations{}, fmt.Sprintf("the rule %s hit the limit of %d combinations of records", s.name,
+				MaxCombinations), nil
+		}
+		if cs.complete == 0 {
+			break // every combination lacks an input, and none binds more
+		}
+	}
+	return cs, "", nil
+}
+
+// byKeys returns the combinations that extend c with the records that keys name, each key once: one record, or for a
+// keys input a list of one record per key, the product over the keys. A key with no record leaves the input lacking.
+func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combination, keys []string) (combinations, error) {
+	if b.list {
+		bound := maps.Clone(c.bound)
+		bound[b.name] = rules.Value{List: []rules.Value{}} // no keys bind an empty list
+		c = combination{bound: bound}
+	}
+	var cs combinations
+	cs.add(c)
+	seen := map[string]bool{}
+	for _, key := range keys {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		records, err := j.keyed(ctx, b, resource, key)
+		if err != nil {
+			return combinations{}, err
+		}
+		// Nothing more binds once every combination lacks the input, and combine stops at too many.
+		if cs = j.grow(cs, b, records); cs.complete == 0 || cs.complete > MaxCombinations {
+			break
+		}
+	}
+	return cs, nil
+}
+
+// grow returns the combinations that extend each of cs that lacks nothing with each of records, in their order: a
+// fresh record binds input b, or the next entry of its list for a keys input; a stale one, or none at all, leaves b
+// lacking.
+func (j *judgement) grow(cs combinations, b binding, records []Record) combinations {
+	var out combinations
+	for _, c := range cs.list {
+		if c.lacking != "" {
+			out.add(c)
+			continue
+		}
+		if len(records) == 0 {
+			out.add(combination{lacking: b.evidenceType})
+		}
+		for _, r := range records {
+			if !j.fresh(b, r) {
+				out.add(combination{lacking: b.evidenceType})
+				continue
+			}
+			bound := maps.Clone(c.bound)
+			if b.list {
+				bound[b.name] = rules.Value{List: append(slices.Clip(bound[b.name].List), value(r))}
+			} else {
+				bound[b.name] = value(r)
+			}
+			out.add(combination{bound: bound})
+		}
+	}
+	return out
+}
+
+// fresh says whether record r of input b is current: it stays so for its maximum age, when that isn't 0. The earliest
+// time that a fresh record stops being current is when the judgement has to run again.
+func (j *judgement) fresh(b binding, r Record) bool {
+	maxAge := j.in.MaxAge(b.evidenceType, r.Source)
+	if maxAge == 0 {
+		return true
+	}
+	expiry := r.Time.Add(maxAge)
+	if !expiry.After(j.in.Now) {
+		return false
+	}
+	if j.nextExpiry.IsZero() || expiry.Before(j.nextExpiry) {
+		j.nextExpiry = expiry
+	}
+	return true
+}
+
+// records returns the records of input b, whose type is about the subject, the resource or its namespace, in their
+// order.
+func (j *judgement) records(ctx context.Context, b binding, resource Ref) ([]Record, error) {
+	var about Ref
+	switch b.from {
+	case ofSubject:
+		about = j.in.Subject
+	case ofResource:
+		about = resource
+	case ofNamespace:
+		if resource.Namespace == "" {
+			return nil, nil // a cluster-scoped resource has no namespace
+		}
+		about = Ref{Cluster: resource.Cluster, Kind: namespaceKind.Kind, Name: resource.Namespace}
+	default:
+		return nil, nil // nothing produces the type
+	}
+	records, err := j.in.Evidence.About(ctx, b.evidenceType, about)
+	if err != nil {
+		return nil, err
+	}
+	return inOrder(records), nil
+}
+
+// keyed returns the records of input b about key that name no cluster or resource's, and no namespace or resource's,
+// in their order.
+func (j *judgement) keyed(ctx context.Context, b binding, resource Ref, key string) ([]Record, error) {
+	records, err := j.in.Evidence.Keyed(ctx, b.evidenceType, b.kind, key)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(inOrder(records), func(r Record) bool {
+		return r.Subject.Cluster != "" && r.Subject.Cluster != resource.Cluster ||
+			r.Subject.Namespace != "" && r.Subject.Namespace != resource.Namespace
+	}), nil
+}
+
+// inOrder returns a sorted copy of records, the evidence's own: by the cluster that each came from, then its source and
+// its name, the order in which the first combination that held gives the message and the properties.
+func inOrder(records []Record) []Record {
+	return slices.SortedFunc(slices.Values(records), func(a, b Record) int {
+		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Source, b.Source), cmp.Compare(a.Name, b.Name))
+	})
+}
+
+// value is record r as a rule reads it: its data, and its envelope as meta.
+func value(r Record) rules.Value {
+	resources := make([]any, len(r.Resources))
+	for i, resource := range r.Resources {
+		resources[i] = refValue(resource)
+	}
+	meta := map[string]any{"source": r.Source, "time": r.Time, "subject": refValue(r.Subject), "resources": resources}
+	if r.CoveragePercent != nil {
+		meta["coveragePercent"] = *r.CoveragePercent
+	}
+	return rules.Value{Data: r.Data, Meta: meta}
+}
+
+// refValue is ref as meta holds one: its fields, without the empty ones.
+func refValue(ref Ref) map[string]any {
+	fields := map[string]any{}
+	for name, v := range map[string]string{
+		"cluster": ref.Cluster, "group": ref.Group, "kind": ref.Kind, "namespace": ref.Namespace, "name": ref.Name,
+	} {
+		if v != "" {
+			fields[name] = v
+		}
+	}
+	return fields
+}

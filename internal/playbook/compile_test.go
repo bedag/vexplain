@@ -331,7 +331,6 @@ func TestReadsNamesTheTypesItReads(t *testing.T) {
 }
 
 func TestResourcesOfFollowTheRecordsAndMatch(t *testing.T) {
-	const clusterA, teamA = "cluster-a", "team-a"
 	deployment := func(name string) playbook.Ref {
 		return playbook.Ref{
 			Cluster: clusterA, Group: playbooktest.Deployment.Group, Kind: playbooktest.Deployment.Kind, Namespace: teamA,
