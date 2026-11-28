@@ -24,18 +24,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-// The scenarios of section 9 of docs/design/data-plane.md, worded as there. Each is skipped until the phase that
-// it names writes its spec and removes it from this list: phase 4 brings the rules' scenarios and phase 5 the reports'.
-// Phase 5 runs "a namespace's users read only their own namespace's reports" on the reports that the hub writes, where
-// phase 2's spec of the API servers reads hand-written ones.
+// The scenarios of section 9 of docs/design/data-plane.md, worded as there. Each is skipped until phase 5, which
+// brings the reports, writes its spec and removes it from this list. Phase 5 runs "a namespace's users read only their
+// own namespace's reports" on the reports that the hub writes, where phase 2's spec of the API servers reads
+// hand-written ones.
 var scenarios = []struct {
 	phase int
 	name  string
 }{
-	{4, "a rule that fails while it runs shows error, and no later rule settles the finding"},
-	{4, "a mitigation in one workload passes there and fails in the other workload of the same image"},
-	{4, "in the role review, a read-only role passes, a platform default is skipped and a broad role stays open"},
-	{4, "a priority changes which rule decides"},
 	{5, "the workloads of an image that can't be scanned show error, never pass"},
 	{5, "an image scanned only in part, with no findings, reads as partly checked"},
 	{5, "with the hub stopped, owners still read their reports"},

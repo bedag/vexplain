@@ -75,7 +75,7 @@ spec:
               fieldPath: metadata.namespace
         # The soft limit of the Go runtime's memory, below the container's limit: the resources below say why.
         - name: GOMEMLIMIT
-          value: 400MiB
+          value: 800MiB
         ports:
         - containerPort: 8081
           name: health
@@ -101,10 +101,13 @@ spec:
             port: 8081
           initialDelaySeconds: 5
           periodSeconds: 10
-        # The resources come from the measurement in docs/measurements/2026-phase2a.md:
-        # - On the measurement's test set, the container peaked at 202 to 271 MiB before the evaluations shared a
-        #   budget of decoded evidence and the runtime had GOMEMLIMIT, and at 156 to 168 MiB with both.
-        # - Every start of the manager evaluates every manifest again, so the peak recurs.
+        # The resources come from the end-to-end suite on kind, with the engine running in the hub role:
+        # - Indexing a record of 48 MiB, the largest that the hub admits, the container peaked at 212 to 230 MiB: a
+        #   record worker reads the record whole, about three times its JSON at once, and keeps its envelope alone.
+        # - A run decodes each record that its rules read, about ten times its JSON, and keeps them until it ends: a
+        #   run over that record took the container to 574 MiB, measured without GOMEMLIMIT. The limit holds one such
+        #   run beside the index's reads, not one in each of the two run workers at once.
+        # - Every start of the manager indexes every record and runs every subject again, so the peak recurs.
         # - A memory request equal to the limit keeps the node from overcommitting the memory.
         # - GOMEMLIMIT, at about 78% of the limit, leaves room for the runtime's memory outside the heap, and
         #   for the binary's own pages, which the kernel otherwise evicts and reads again until the process
@@ -114,10 +117,10 @@ spec:
         #   least 1 CPU.
         resources:
           limits:
-            memory: 512Mi
+            memory: 1Gi
           requests:
             cpu: 100m
-            memory: 512Mi
+            memory: 1Gi
         volumeMounts: []
       volumes: []
       serviceAccountName: controller-manager
