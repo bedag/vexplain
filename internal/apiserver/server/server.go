@@ -137,6 +137,10 @@ func (o *Options) Validate() []error {
 	if o.SQLitePath == "" {
 		errs = append(errs, errors.New("--sqlite-path is required"))
 	}
+	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
+	if o.MaxRequestBytes <= 0 {
+		errs = append(errs, fmt.Errorf("--max-request-bytes must be above 0, not %d", o.MaxRequestBytes))
+	}
 	return append(errs, o.Recommended.Validate()...)
 }
 
@@ -157,6 +161,9 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 	config.JSONPatchMaxCopyBytes = o.MaxRequestBytes
 	return config, nil
 }
+
+// The store check of New finds the SQL store's Err by its signature, so a change of it would drop the check silently.
+var _ interface{ Err() error } = (*sqlstore.Store)(nil)
 
 // New returns a server of mode's group over s, as config configures it. It stores no object whose encoding passes the
 // request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL store has, fails the server's

@@ -70,6 +70,8 @@ const (
 	big                      = "big" // the name of the large Evidence
 	module                   = "github.com/bedag/vexplain"
 	fieldOwner               = client.FieldOwner("test")
+	// argSpoke and argStore are the flags of a valid mode and store.
+	argSpoke, argStore = "--mode=spoke", "--sqlite-path=store.db"
 )
 
 var (
@@ -317,20 +319,22 @@ func TestEachBinaryLinksOnlyItsOwnCode(t *testing.T) {
 	}
 }
 
-func TestOptionsRefuseAModeOrStoreThatIsNotOne(t *testing.T) {
+func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		flag string
 	}{
-		{[]string{"--mode=both", "--sqlite-path=store.db"}, "--mode"},
-		{[]string{"--mode=spoke"}, "--sqlite-path"},
+		{[]string{"--mode=both", argStore}, "--mode"},
+		{[]string{argSpoke}, "--sqlite-path"},
+		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
+		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
 	} {
 		require.ErrorContains(t, errors.Join(validate(t, tc.args...)...), tc.flag, tc.args)
 	}
 }
 
 func TestOptionsAcceptAModeAndAStore(t *testing.T) {
-	require.Empty(t, validate(t, "--mode=spoke", "--sqlite-path=store.db"))
+	require.Empty(t, validate(t, argSpoke, argStore))
 }
 
 // The tests run without admission, which reads the cluster; this pins the plugins that a server in a cluster runs.
