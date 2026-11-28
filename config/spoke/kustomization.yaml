@@ -1,5 +1,5 @@
 # A spoke's install: the manager in Spoke mode, which only collects in its own cluster, with the presence and network
-# reach collectors, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner and no rules,
+# reach collectors, the spoke's API server, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner and no rules,
 # since the hub judges what the spoke collects.
 namespace: vexplain-system
 

@@ -282,9 +282,9 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	- $(CONTAINER_TOOL) buildx rm vexplain-builder
 	rm Dockerfile.cross
 
-# set-images points the manifests at the images: the manager's, and the package of each built-in
-# collector, which its Collector names. It edits the kustomization.yaml of config/manager and config/collectors in
-# place, as kubebuilder's deploy always has. Don't commit the edit.
+# set-images points the manifests at the images: the manager's, the API server's, and the package of each built-in
+# collector, which its Collector names. It edits the kustomization.yaml of config/manager, config/apiserver/base and
+# config/collectors in place, as kubebuilder's deploy always has. Don't commit the edit.
 define set-images
 cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
 cd config/apiserver/base && "$(KUSTOMIZE)" edit set image apiserver=${APISERVER_IMG}

@@ -13,8 +13,12 @@ playbook. The [architecture](docs/design/architecture.md) has the whole picture.
 
 ## Status
 
-V1 is built layer by layer, and phase 1 has laid the contracts: the `config` kinds, the Go types of the `cluster` and
-`fleet` API groups, the storage contract of the API servers, and an end-to-end harness on kind.
+V1 is built layer by layer. Phase 1 laid the contracts: the `config` kinds, the Go types of the `cluster` and `fleet`
+API groups, the storage contract of the API servers, and an end-to-end harness on kind. Phase 2 added the aggregated
+API servers: the spoke's serves `cluster.vexplain.bedag.ch` in every cluster, and the hub's `fleet.vexplain.bedag.ch`.
+Both keep their objects in SQLite on a volume claim, with certificates from vexplain's own authority. A request may be
+up to 64 MiB (`--max-request-bytes`), and so may a stored object. The groups offer no protobuf, so clients that ask
+for it get JSON. Nothing writes evidence or reports yet but a person, with kubectl.
 
 - The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
   hub role, the default, it also runs those of `AgentProfile` and `Spoke`.
@@ -30,9 +34,13 @@ You need Go 1.26, docker, kind and kubectl.
 ```sh
 make test                      # unit and envtest tests
 make lint                      # golangci-lint and the comment check
+make test-postgres             # the SQL store's tests against a throwaway PostgreSQL in docker
 make test-e2e                  # end-to-end tests on their own kind cluster
-make deploy IMG=<image>        # deploy vexplain to the current cluster
+make deploy IMG=<image> APISERVER_IMG=<image>   # deploy vexplain to the current cluster
 ```
+
+The default and hub installs run both API servers, and the spoke install runs the spoke's. Each has a volume claim:
+1 GiB for the spoke's, 10 GiB for the hub's. `make undeploy` removes the APIServices first.
 
 `make deploy` also deploys the five built-in Collectors, under their default image names such as `scanner:latest`
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which

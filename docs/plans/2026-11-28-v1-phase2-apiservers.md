@@ -1004,6 +1004,5 @@ git commit -m "docs: describe the API servers after phase 2"
 **Skipped:**
 - A NetworkPolicy for the servers: none selects them, and the aggregator reaches them from the control plane.
 - Field selectors beyond `metadata.name` and `metadata.namespace`, until a phase uses them.
-- `make test-postgres` in CI.
 - Phase 6 extends the hub's role on a spoke (Evidence and reports) and `TestTheHubsAccessOnASpokeOnlyReads`, since only phase 6 uses that credential.
 - A check that a report's summary counts its results.

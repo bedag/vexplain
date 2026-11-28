@@ -1,6 +1,7 @@
-# The API server that the spoke and hub overlays run, with the names before the prefixes: kustomize renames the
-# references to them. The overlays set the mode, the TLS Secret and the size of the claim. make deploy's set-images
-# sets the image, as it does the manager's.
+# The API server that the spoke and hub overlays run, with the names before the prefixes. Kustomize renames the
+# references of the Deployment, but not the Service of an APIService, so the overlays name it in full. The overlays
+# set the mode, the TLS Secret and the size of the claim. make deploy's set-images sets the image, as it does the
+# manager's.
 resources:
 - role.yaml
 - role_binding.yaml

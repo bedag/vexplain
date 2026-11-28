@@ -188,8 +188,8 @@ func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, scheme *runtime.Scheme, 
 	return &info, nil
 }
 
-// withoutProtobuf is a codec factory that offers no protobuf. A list or watch of metadata alone, which the generic
-// server encodes with codecs of its own, is then JSON too.
+// withoutProtobuf is a codec factory that offers no protobuf. A watch of metadata alone is then JSON too. A get or
+// list of metadata is negotiated again against the generic server's metadata codecs, and stays protobuf.
 type withoutProtobuf struct{ serializer.CodecFactory }
 
 // SupportedMediaTypes returns the media types of the codec factory but protobuf.

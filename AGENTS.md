@@ -37,23 +37,26 @@ Before changing anything, read the architecture and the decision index. For evid
 | `make proto-check` | Check that `sdk/api` is what `sdk/proto` generates, as CI does |
 | `make lint` | golangci-lint, including kube-api-linter, and the comment check (`hack/check-comments.sh`) |
 | `make test` | Unit and envtest tests |
+| `make test-postgres` | The SQL store's suite against a throwaway PostgreSQL in docker |
 | `make test-e2e` | End-to-end tests on a local kind cluster |
 
-Run `make manifests generate && make proto-check && make lint && make test` before every commit.
+Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
 
 ## Code conventions
 
 - **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`.
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
+  - the API servers, `cmd/apiserver`, are one binary in two modes (`--mode=spoke`, `--mode=hub`): the root `Dockerfile`'s target `apiserver`, built as `APISERVER_IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
 - **Roles:**
-  - the markers of every package make `manager-role`, except the two below;
+  - the markers of every package make `manager-role`, except the three below;
   - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
+  - those of `internal/apiserver/...` make the API servers' role `apiserver`, in `config/apiserver/base`, and no other role takes them; the roles that carry an aggregation label are YAML;
   - those of `internal/agent/models` make no role, since no binary runs the ModelConfig controller until the triage plane returns.
 - **API groups** under `vexplain.bedag.ch`:
   - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
-  - `cluster` and `fleet`: evidence, results and reports (`api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served from phase 2
+  - `cluster` and `fleet`: evidence, results and reports (`api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served by the spoke and hub API servers, whose strategies validate against it
   - `triage`: the triage plane's records, as CRDs; its code is parked in `_parked/triage`, outside every build, until phase 7
 - **API rules** (architecture section 8):
   - the generated schema is the contract, and kube-api-linter must pass
@@ -63,8 +66,9 @@ Run `make manifests generate && make proto-check && make lint && make test` befo
   - strict validation with CEL from the start
 - **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`.
 - **Hub and spoke stay separate** (decision 0012). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them.
+- `internal/apiserver/cluster` and `internal/apiserver/fleet` never import each other; a depguard rule checks it.
 - **Evidence, results and reports** are read and written only through the aggregated API servers (decision 0011).
-- **Storage:** the API servers keep their objects behind `internal/apiserver/store.Store`, and every store passes `storetest.Run`.
+- **Storage:** the API servers keep their objects behind `internal/apiserver/store.Store`, and every store passes `storetest.Run`. Stores take `store.Options`.
 
 ## Safety rules
 

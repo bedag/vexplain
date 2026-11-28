@@ -267,7 +267,8 @@ func (s *Store) CurrentVersion(context.Context) (uint64, error) {
 }
 
 // Err returns nil while the store writes, and why it refuses to once it couldn't settle a commit: its watchers may have
-// missed that write. A server's readiness check reports it, so that the server restarts and its clients list again.
+// missed that write. A server's liveness and readiness checks report it, and the failed liveness check restarts the server, so that its
+// clients list again.
 func (s *Store) Err() error {
 	if err := s.broken.Load(); err != nil {
 		return *err
