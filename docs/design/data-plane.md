@@ -1,6 +1,6 @@
 # vexplain: the data plane
 
-- **Status:** approved by the owner on 2026-11-27.
+- **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation.
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.

@@ -1,6 +1,7 @@
 # 0014 Rules read plain evidence, and reach other kinds by key
 
-- **Status:** Accepted on 2026-11-27, from the owner's design session.
+- **Status:** Accepted on 2026-11-27, from the owner's design session; its amendments of 2026-11-28 await the owner's
+  confirmation.
 - **Design:** [data plane](../design/data-plane.md), sections 3 and 6.2.
 
 ## Context
