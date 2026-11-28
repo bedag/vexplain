@@ -49,6 +49,7 @@ import (
 	"k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	netutils "k8s.io/utils/net"
 	"k8s.io/utils/ptr"
@@ -241,6 +242,27 @@ func TestServerSideApply(t *testing.T) {
 		require.Contains(t, string(managed), `"f:data":{}`)
 		require.Less(t, len(managed), 10<<10, "managed fields that track each key of the data")
 	})
+}
+
+// The kinds have no protobuf encoding, and the cluster's controllers ask for protobuf first: the namespace controller
+// lists and deletes what a namespace holds with client-go's metadata client. A list of metadata is protobuf either way,
+// but a DeleteCollection answers with the deleted objects themselves: the server answers it in JSON, or it fails the
+// request, and no namespace of the cluster can be deleted.
+func TestTheServerAnswersAClientThatPrefersProtobuf(t *testing.T) {
+	c, config := start(t, server.ModeSpoke, newSQLite(t))
+	for _, name := range []string{shop, cart} {
+		require.NoError(t, c.Create(t.Context(), report(teamA, name)))
+	}
+	m, err := metadata.NewForConfig(config)
+	require.NoError(t, err)
+	reports := m.Resource(clusterv1alpha1.SchemeGroupVersion.WithResource("resourcereports")).Namespace(teamA)
+	listed, err := reports.List(t.Context(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, listed.Items, 2)
+	require.NoError(t, reports.DeleteCollection(t.Context(), metav1.DeleteOptions{}, metav1.ListOptions{}))
+	var left clusterv1alpha1.ResourceReportList
+	require.NoError(t, c.List(t.Context(), &left, client.InNamespace(teamA)))
+	require.Empty(t, left.Items)
 }
 
 func TestTheServerServesItsOpenAPI(t *testing.T) {

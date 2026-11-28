@@ -22,6 +22,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"slices"
 	"sync"
 
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
@@ -168,10 +169,13 @@ func AddInternalKinds(scheme *runtime.Scheme, gv schema.GroupVersion, kinds []Ki
 	}
 }
 
-// APIGroupInfo returns gv's group with each kind's registry at gv.Version.
+// APIGroupInfo returns gv's group with each kind's registry at gv.Version. The group offers the media types of codecs
+// but protobuf, which the kinds don't implement: a client that asks for protobuf first, as the cluster's controllers
+// do, gets JSON, where the server would fail to encode a response that holds the objects.
 func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, scheme *runtime.Scheme, codecs serializer.CodecFactory,
 	options generic.RESTOptionsGetter) (*genericapiserver.APIGroupInfo, error) {
 	info := genericapiserver.NewDefaultAPIGroupInfo(gv.Group, scheme, metav1.ParameterCodec, codecs)
+	info.NegotiatedSerializer = withoutProtobuf{codecs}
 	resources := make(map[string]rest.Storage, len(kinds))
 	for _, k := range kinds {
 		s, err := NewStore(k, scheme, options)
@@ -182,6 +186,17 @@ func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, scheme *runtime.Scheme, 
 	}
 	info.VersionedResourcesStorageMap[gv.Version] = resources
 	return &info, nil
+}
+
+// withoutProtobuf is a codec factory that offers no protobuf. A list or watch of metadata alone, which the generic
+// server encodes with codecs of its own, is then JSON too.
+type withoutProtobuf struct{ serializer.CodecFactory }
+
+// SupportedMediaTypes returns the media types of the codec factory but protobuf.
+func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
+	return slices.DeleteFunc(slices.Clone(w.CodecFactory.SupportedMediaTypes()), func(s runtime.SerializerInfo) bool {
+		return s.MediaType == runtime.ContentTypeProtobuf
+	})
 }
 
 // strategy is the strategy of every kind: it validates by Validate, changes nothing and warns of nothing. An update
