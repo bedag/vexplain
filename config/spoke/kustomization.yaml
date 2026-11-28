@@ -7,6 +7,7 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
+- ../apiserver/spoke
 - ../rbac/hub-access
 # Only the manager's pods may call the collectors' API.
 - ../network-policy

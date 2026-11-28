@@ -15,6 +15,9 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
+# Every cluster runs a spoke server, the hub's own included, and the hub server besides.
+- ../apiserver/spoke
+- ../apiserver/hub
 # The scanner's defaults of the collectors' ceilings, which a spoke has no use for.
 - ../rbac/scanner
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in

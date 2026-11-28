@@ -1,0 +1,17 @@
+# YAML because its bindings are YAML, and a marker would put its rules into the apiserver role in
+# config/apiserver/base, which the server holds. Admins hold it anyway, and an admin binds it to the SOC, whose group is
+# the platform's own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: soc-reader
+rules:
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - evidences
+  - results
+  verbs:
+  - get
+  - list
+  - watch

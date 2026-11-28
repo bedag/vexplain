@@ -287,6 +287,7 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 # place, as kubebuilder's deploy always has. Don't commit the edit.
 define set-images
 cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
+cd config/apiserver/base && "$(KUSTOMIZE)" edit set image apiserver=${APISERVER_IMG}
 cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG} scanner=${SCANNER_IMG} \
 	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} advisories=${ADVISORIES_IMG}
 endef
@@ -326,8 +327,12 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 # Collector left behind would hold the deletion of its CRD for ever. When the delete fails, as without the CRD, or takes
 # longer than the timeout, as when the manager doesn't run, the delete of the rest goes ahead, and waits for what is
 # left.
+#
+# The APIServices go before that: while one names a server that is gone, discovery fails, and the deletion of every
+# namespace waits, the install's own included.
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 

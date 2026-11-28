@@ -1,0 +1,54 @@
+# The hub API server, fleet.vexplain.bedag.ch.
+resources:
+- ../base
+- apiservice.yaml
+- roles.yaml
+
+namePrefix: hub-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: hub-apiserver
+  includeSelectors: true
+
+patches:
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mode=hub
+    - op: replace
+      path: /spec/template/spec/volumes/1/secret/secretName
+      value: vexplain-hub-apiserver-tls
+  target:
+    kind: Deployment
+    name: apiserver
+- patch: |-
+    - op: replace
+      path: /spec/resources/requests/storage
+      value: 10Gi
+  target:
+    kind: PersistentVolumeClaim
+    name: apiserver
+# The hub holds the fleet's SBOMs, and decodes 64 MiB bodies into several times that: a larger limit, with the
+# runtime's soft limit below it. The live run measures both.
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: apiserver
+    spec:
+      template:
+        spec:
+          containers:
+          - name: apiserver
+            env:
+            - name: GOMEMLIMIT
+              value: 800MiB
+            resources:
+              limits:
+                memory: 1Gi
+              requests:
+                memory: 1Gi
+  target:
+    kind: Deployment
+    name: apiserver

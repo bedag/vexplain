@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apiserver
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # SQLite takes one writer and its volume one pod, so one replica, and a new pod starts only once the old one has
+  # let go of the volume.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexplain
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: apiserver
+      labels:
+        app.kubernetes.io/name: vexplain
+    spec:
+      serviceAccountName: apiserver
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        # Whatever volume a provisioner gives is writable by the server's group.
+        fsGroup: 65532
+      containers:
+      - name: apiserver
+        image: apiserver:latest
+        args:
+        - --secure-port=8443
+        - --tls-cert-file=/etc/vexplain/tls/tls.crt
+        - --tls-private-key-file=/etc/vexplain/tls/tls.key
+        - --sqlite-path=/var/lib/vexplain/store.db
+        env:
+        # The soft limit of the Go runtime's memory, below the container's limit, as for the manager.
+        - name: GOMEMLIMIT
+          value: 400MiB
+        ports:
+        - containerPort: 8443
+          name: https
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+            - "ALL"
+        livenessProbe:
+          httpGet:
+            path: /livez
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        # No measurement of the server's memory exists yet: the live run measures it, and these are a start.
+        # There is no CPU limit, for the reason of the manager's.
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 512Mi
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/vexplain
+        - name: tls
+          mountPath: /etc/vexplain/tls
+          readOnly: true
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: apiserver
+      - name: tls
+        secret:
+          # The overlays set the name that the manager writes.
+          secretName: tls

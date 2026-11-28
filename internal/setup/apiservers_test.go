@@ -35,7 +35,7 @@ import (
 	"github.com/bedag/vexplain/internal/setup"
 )
 
-var apiServiceKind = schema.GroupVersionKind{Group: "apiregistration.k8s.io", Version: "v1", Kind: "APIService"}
+var apiServiceKind = schema.GroupVersionKind{Group: "apiregistration.k8s.io", Version: "v1", Kind: kindAPIService}
 
 // apiServers is a fake API server that knows APIServices as unstructured objects, as the manager reads them, with
 // the APIServices of the names, none of which has a caBundle.

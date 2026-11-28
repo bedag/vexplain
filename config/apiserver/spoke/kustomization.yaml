@@ -1,0 +1,31 @@
+# The spoke API server, cluster.vexplain.bedag.ch.
+resources:
+- ../base
+- apiservice.yaml
+- roles.yaml
+
+namePrefix: spoke-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: spoke-apiserver
+  includeSelectors: true
+
+patches:
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mode=spoke
+    - op: replace
+      path: /spec/template/spec/volumes/1/secret/secretName
+      value: vexplain-spoke-apiserver-tls
+  target:
+    kind: Deployment
+    name: apiserver
+- patch: |-
+    - op: replace
+      path: /spec/resources/requests/storage
+      value: 1Gi
+  target:
+    kind: PersistentVolumeClaim
+    name: apiserver

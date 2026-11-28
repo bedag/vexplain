@@ -1,0 +1,10 @@
+# The API server that the spoke and hub overlays run, with the names before the prefixes: kustomize renames the
+# references to them. The overlays set the mode, the TLS Secret and the size of the claim. make deploy's set-images
+# sets the image, as it does the manager's.
+resources:
+- role.yaml
+- role_binding.yaml
+- service_account.yaml
+- pvc.yaml
+- service.yaml
+- deployment.yaml

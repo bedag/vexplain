@@ -1,0 +1,16 @@
+# Kustomize gives an APIService no prefix, and, with both servers in one install, can't tell which Service it names
+# when it renames it, since both start as apiserver: the name is the final one, which every install's prefix
+# vexplain- gives. The manager sets the caBundle, from the authority that signs the server's certificate.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.cluster.vexplain.bedag.ch
+spec:
+  group: cluster.vexplain.bedag.ch
+  version: v1alpha1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  service:
+    name: vexplain-spoke-apiserver
+    namespace: system
+    port: 443
