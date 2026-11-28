@@ -26,7 +26,8 @@ yet.
 
 - The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
   hub role, the default, it also runs those of `AgentProfile` and `Spoke`.
-- `Rule` and `Playbook` report Ready once the engine has loaded them.
+- A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
+  it.
 - The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build.
 - [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md) describe the system
   as it was before V1, and phases 3 and 6 rewrite them.
