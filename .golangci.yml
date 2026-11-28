@@ -1,6 +1,9 @@
 version: "2"
 run:
   allow-parallel-runners: true
+  # The end-to-end suite builds only with its tag, and is linted like the rest.
+  build-tags:
+    - e2e
 linters:
   default: none
   enable:

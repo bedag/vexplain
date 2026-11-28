@@ -170,8 +170,30 @@ func as[T any](t *testing.T, object map[string]any) T {
 // managerArgs returns the arguments of the manager's container in a rendered install.
 func managerArgs(t *testing.T, objects map[string]map[string]any) []string {
 	t.Helper()
+	return managerOf(t, objects).Args
+}
+
+// managerOf returns the manager's container in a rendered install.
+func managerOf(t *testing.T, objects map[string]map[string]any) corev1.Container {
+	t.Helper()
 	require.Contains(t, objects, "Deployment/vexplain-controller-manager")
-	return as[appsv1.Deployment](t, objects["Deployment/vexplain-controller-manager"]).Spec.Template.Spec.Containers[0].Args
+	return as[appsv1.Deployment](t, objects["Deployment/vexplain-controller-manager"]).Spec.Template.Spec.Containers[0]
+}
+
+// Each manager's limits follow its memory: a hub's runs decode the records that their rules read, and a spoke's
+// manager runs no engine, so it keeps the limits it had before the engine.
+func TestEachManagerHasTheLimitsOfItsInstall(t *testing.T) {
+	withEngine := struct{ memory, goMemLimit string }{"1Gi", "800MiB"}
+	for dir, want := range map[string]struct{ memory, goMemLimit string }{
+		installDefault: withEngine,
+		installHub:     withEngine,
+		installSpoke:   {"512Mi", "400MiB"},
+	} {
+		manager := managerOf(t, render(t, dir))
+		require.Equal(t, want.memory, manager.Resources.Limits.Memory().String(), dir)
+		require.Equal(t, want.memory, manager.Resources.Requests.Memory().String(), dir)
+		require.Contains(t, manager.Env, corev1.EnvVar{Name: "GOMEMLIMIT", Value: want.goMemLimit}, dir)
+	}
 }
 
 // kinds returns the names of the rendered objects of a kind.

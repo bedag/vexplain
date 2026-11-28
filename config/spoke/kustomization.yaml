@@ -27,6 +27,29 @@ patches:
   target:
     kind: Deployment
     name: vexplain-controller-manager
+# The spoke's manager runs no engine, whose runs set the manager's memory in config/manager, so it keeps the limits it
+# had before the engine: 512Mi, with the runtime's soft limit at 400MiB.
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: controller-manager
+    spec:
+      template:
+        spec:
+          containers:
+          - name: manager
+            env:
+            - name: GOMEMLIMIT
+              value: 400MiB
+            resources:
+              limits:
+                memory: 512Mi
+              requests:
+                memory: 512Mi
+  target:
+    kind: Deployment
+    name: vexplain-controller-manager
 # The hub's own collectors stay out, by name, so that a new default has to be named here to stay out.
 - patch: |-
     $patch: delete

@@ -41,8 +41,9 @@ patches:
   target:
     kind: PersistentVolumeClaim
     name: apiserver
-# The hub admits data of about 48 MiB: a create of it holds about 700 MiB at its peak, as measured, under the runtime's
-# soft limit of 800MiB, and SQLite's allocations, about 130 MiB, take part of the rest of 1Gi.
+# The hub admits data of about 48 MiB. With the engine running, a create of it took the container's memory to at most
+# 969 MiB of 1Gi, as measured, with 701 to 847 MiB of it anonymous: the Go heap under the runtime's soft limit of
+# 800MiB, and SQLite's allocations, about 130 MiB, beside it. The rest is file cache, which the kernel reclaims.
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment

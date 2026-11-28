@@ -46,7 +46,7 @@ import (
 const (
 	// recordWorkers index the hub's records, and runWorkers make the runs.
 	recordWorkers = 2
-	runWorkers    = 2
+	runWorkers    = 1
 	// defaultAPIPoll is how often the hub probes its API server before it starts, unless Options says otherwise.
 	defaultAPIPoll = 10 * time.Second
 	// loadPoll is how often the load looks whether the index holds every record that the hub listed.
@@ -168,6 +168,7 @@ func (h *Hub) Start(ctx context.Context) error {
 	h.queue(h.engine.MarkSynced())
 	// The runs go through one workqueue, which hands a key to one worker at a time, so two runs of one key never
 	// overlap: each forgets at its start what the key's last run read.
+	// shortcut: one run worker, since a run keeps every record that it read, decoded to about ten times its JSON, and two runs that each decode a bulky record pass the manager's 1Gi; a per-run evidence budget, or compressed bulky evidence, lifts it
 	for range runWorkers {
 		workers.Go(func() { work(ctx, h.runs, "A run failed, trying again", h.run) })
 	}

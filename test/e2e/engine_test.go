@@ -39,6 +39,16 @@ import (
 const (
 	roleReview    = "e2e-role-review"
 	containerCVEs = "e2e-container-cves"
+	// The specs' Rules, which e2eRules holds.
+	platformDefault   = "e2e-platform-default"
+	readOnly          = "e2e-read-only"
+	readsSecrets      = "e2e-reads-secrets"
+	broken            = "e2e-broken"
+	mitigatedByConfig = "e2e-mitigated-by-config"
+	affected          = "e2e-affected"
+	// The Deployments in team-a of cluster-a that run the image.
+	shop       = "shop"
+	shopCanary = "shop-canary"
 	// The evidence types of the fixtures, which the engine's stand-in catalog takes from the records in the hub.
 	grantsType         = "example.grants.v1alpha1"
 	presenceType       = "example.presence.v1alpha1"
@@ -63,33 +73,30 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "e2e-grants-viewer",
 			"e2e-grants-platform-view", "e2e-grants-broad", "e2e-presence", "e2e-findings", "e2e-config-shop",
 			"e2e-config-shop-canary")
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch",
-			"e2e-platform-default", "e2e-read-only", "e2e-reads-secrets", "e2e-broken", "e2e-mitigated-by-config",
-			"e2e-affected")
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", platformDefault,
+			readOnly, readsSecrets, broken, mitigatedByConfig, affected)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", roleReview,
 			containerCVEs)
 
 		By("writing the records into the hub")
-		grants := func(platformDefault bool, verbs, resources []string) map[string]any {
+		grants := func(byPlatform bool, verbs, resources []string) map[string]any {
 			if verbs == nil {
-				return map[string]any{"platformDefault": platformDefault, "rules": []any{}}
+				return map[string]any{"platformDefault": byPlatform, "rules": []any{}}
 			}
-			return map[string]any{"platformDefault": platformDefault,
+			return map[string]any{"platformDefault": byPlatform,
 				"rules": []any{map[string]any{"verbs": verbs, "resources": resources}}}
 		}
-		findings := record("e2e-findings", findingsType, image, map[string]any{"vulnerabilities": []any{
-			map[string]any{"vulnerabilityID": cve["vulnerabilityID"], "packageID": cve["packageID"]},
-		}})
+		findings := record("e2e-findings", findingsType, image, map[string]any{"vulnerabilities": []any{cve}})
 		findings.CoveragePercent = ptr.To[int32](100)
 		for _, e := range []*fleetv1alpha1.Evidence{
 			record("e2e-grants-viewer", grantsType, role("viewer"),
 				grants(false, []string{"get", "list"}, []string{"pods", "secrets"})),
 			record("e2e-grants-platform-view", grantsType, role("platform-view"), grants(true, nil, nil)),
 			record("e2e-grants-broad", grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"})),
-			record("e2e-presence", presenceType, image, map[string]any{}, deployment("shop"), deployment("shop-canary")),
+			record("e2e-presence", presenceType, image, map[string]any{}, deployment(shop), deployment(shopCanary)),
 			findings,
-			record("e2e-config-shop", workloadConfigType, deployment("shop"), map[string]any{"featureDisabled": true}),
-			record("e2e-config-shop-canary", workloadConfigType, deployment("shop-canary"),
+			record("e2e-config-shop", workloadConfigType, deployment(shop), map[string]any{"featureDisabled": true}),
+			record("e2e-config-shop-canary", workloadConfigType, deployment(shopCanary),
 				map[string]any{"featureDisabled": false}),
 		} {
 			Expect(k8s.Create(ctx, e)).To(Succeed())
@@ -104,7 +111,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			Spec: configv1alpha1.PlaybookSpec{
 				Subject: groupKind("rbac.authorization.k8s.io", "Role"),
 				Report:  []configv1alpha1.GroupKind{groupKind("rbac.authorization.k8s.io", "Role")},
-				Rules:   entries("e2e-platform-default", "e2e-read-only"),
+				Rules:   entries(platformDefault, readOnly),
 			},
 		}, {
 			ObjectMeta: metav1.ObjectMeta{Name: containerCVEs},
@@ -114,7 +121,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 				Findings: &configv1alpha1.PlaybookFindings{
 					Type: findingsType, Each: "vulnerabilities", Key: []string{"vulnerabilityID", "packageID"},
 				},
-				Rules: entries("e2e-mitigated-by-config", "e2e-affected"),
+				Rules: entries(mitigatedByConfig, affected),
 			},
 		}} {
 			Expect(k8s.Create(ctx, pb)).To(Succeed())
@@ -140,16 +147,13 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 		Eventually(func(g Gomega) {
 			results := resultsOf(g, roleReview)
 			g.Expect(verdicts(results)).To(ConsistOf(
-				verdict{Resource: "viewer", Outcome: fleetv1alpha1.OutcomePass, Rule: "e2e-read-only",
-					Message: "only get, list and watch"},
-				verdict{Resource: "platform-view", Outcome: fleetv1alpha1.OutcomeSkip, Rule: "e2e-platform-default",
-					Message: "a role that the platform puts into every namespace"},
-				verdict{Resource: "broad", Outcome: fleetv1alpha1.OutcomeWarn, Message: noRuleSettled},
+				onRole("viewer", fleetv1alpha1.OutcomePass, readOnly, "only get, list and watch"),
+				onRole("platform-view", fleetv1alpha1.OutcomeSkip, platformDefault,
+					"a role that the platform puts into every namespace"),
+				onRole("broad", fleetv1alpha1.OutcomeWarn, "", noRuleSettled),
 			))
 			for _, r := range results {
-				// A Role is its own subject and its own resource.
 				ref := role(r.Resource.Name)
-				g.Expect(r.Resource).To(Equal(ref))
 				g.Expect(r.Labels).To(Equal(map[string]string{
 					fleetv1alpha1.LabelPlaybook: roleReview,
 					fleetv1alpha1.LabelSubject:  ref.LabelValue(),
@@ -161,42 +165,38 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 	})
 
 	It("a priority changes which rule decides", func() {
-		viewerFails := verdict{Resource: "viewer", Outcome: fleetv1alpha1.OutcomeFail, Rule: "e2e-reads-secrets",
-			Message: "reads secrets"}
-		viewerPasses := verdict{Resource: "viewer", Outcome: fleetv1alpha1.OutcomePass, Rule: "e2e-read-only",
-			Message: "only get, list and watch"}
-
 		By("adding e2e-reads-secrets after e2e-read-only, which settles viewer first")
-		setRoleReviewRules(entries("e2e-platform-default", "e2e-read-only", "e2e-reads-secrets")...)
-		// The engine took the plan before the status said so, and its runs follow within moments.
+		setRoleReviewRules(entries(platformDefault, readOnly, readsSecrets)...)
+		// The engine took the plan before the status said so, and runs it within moments, long before the window ends.
 		Consistently(func(g Gomega) {
-			g.Expect(verdicts(resultsOf(g, roleReview))).To(ContainElement(viewerPasses))
-		}).WithTimeout(5 * time.Second).Should(Succeed())
+			g.Expect(verdicts(resultsOf(g, roleReview))).To(ContainElement(
+				onRole("viewer", fleetv1alpha1.OutcomePass, readOnly, "only get, list and watch")))
+		}).WithTimeout(15 * time.Second).WithPolling(time.Second).Should(Succeed())
 
 		By("giving e2e-reads-secrets the priority 10, so that it runs first")
-		setRoleReviewRules(append(entries("e2e-platform-default", "e2e-read-only"),
-			configv1alpha1.PlaybookRule{Rule: "e2e-reads-secrets", Priority: ptr.To[int32](10)})...)
+		setRoleReviewRules(readsSecretsFirst()...)
 		Eventually(func(g Gomega) {
-			g.Expect(verdicts(resultsOf(g, roleReview))).To(ContainElement(viewerFails))
+			g.Expect(verdicts(resultsOf(g, roleReview))).To(ContainElement(
+				onRole("viewer", fleetv1alpha1.OutcomeFail, readsSecrets, "reads secrets")))
 		}).Should(Succeed())
 	})
 
 	It("a rule that fails while it runs shows error, and no later rule settles the finding", func() {
-		readsSecretsFirst := append(entries("e2e-platform-default", "e2e-read-only"),
-			configv1alpha1.PlaybookRule{Rule: "e2e-reads-secrets", Priority: ptr.To[int32](10)})
-		setRoleReviewRules(append(readsSecretsFirst,
-			configv1alpha1.PlaybookRule{Rule: "e2e-broken", Priority: ptr.To[int32](100)})...)
+		setRoleReviewRules(append(readsSecretsFirst(),
+			configv1alpha1.PlaybookRule{Rule: broken, Priority: ptr.To[int32](100)})...)
 		// Without the failure, platform-view would be skipped and viewer fail.
-		broken := func(resource string) types.GomegaMatcher {
-			return And(HaveField("Resource", resource), HaveField("Outcome", fleetv1alpha1.OutcomeError),
-				HaveField("Rule", "e2e-broken"), HaveField("Message", HavePrefix("the rule e2e-broken failed: ")))
+		brokenOn := func(name string) types.GomegaMatcher {
+			return And(HaveField("Subject", role(name)), HaveField("Resource", role(name)),
+				HaveField("Finding", BeNil()), HaveField("Outcome", fleetv1alpha1.OutcomeError),
+				HaveField("Rule", broken), HaveField("Message", HavePrefix("the rule e2e-broken failed: ")),
+				HaveField("Properties", BeNil()))
 		}
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, roleReview))).To(ConsistOf(
-				broken("viewer"), broken("platform-view"), broken("broad")))
+				brokenOn("viewer"), brokenOn("platform-view"), brokenOn("broad")))
 		}).Should(Succeed())
 
-		setRoleReviewRules(readsSecretsFirst...)
+		setRoleReviewRules(readsSecretsFirst()...)
 	})
 
 	It("a mitigation in one workload passes there and fails in the other workload of the same image", func() {
@@ -207,7 +207,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 
 	It("turns the results of a playbook whose Rule is gone to error, until the Rule is back", func() {
 		ctx := context.Background()
-		Expect(k8s.Delete(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "e2e-affected"}})).To(Succeed())
+		Expect(k8s.Delete(ctx, e2eRule(affected))).To(Succeed())
 		Eventually(func(g Gomega) {
 			var pb configv1alpha1.Playbook
 			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: containerCVEs}, &pb)).To(Succeed())
@@ -219,12 +219,14 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 		notReady := "the playbook isn't Ready: the Rule e2e-affected doesn't exist"
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, containerCVEs))).To(ConsistOf(
-				verdict{Resource: "shop", Outcome: fleetv1alpha1.OutcomeError, Message: notReady},
-				verdict{Resource: "shop-canary", Outcome: fleetv1alpha1.OutcomeError, Message: notReady},
+				verdict{Subject: image, Resource: deployment(shop), Outcome: fleetv1alpha1.OutcomeError,
+					Message: notReady},
+				verdict{Subject: image, Resource: deployment(shopCanary), Outcome: fleetv1alpha1.OutcomeError,
+					Message: notReady},
 			))
 		}).Should(Succeed())
 
-		Expect(k8s.Create(ctx, e2eRule("e2e-affected"))).To(Succeed())
+		Expect(k8s.Create(ctx, e2eRule(affected))).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, containerCVEs))).To(ConsistOf(mitigation()))
 		}).Should(Succeed())
@@ -235,7 +237,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			&fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: "e2e-grants-broad"}})).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, roleReview))).To(ConsistOf(
-				HaveField("Resource", "viewer"), HaveField("Resource", "platform-view")))
+				HaveField("Resource", role("viewer")), HaveField("Resource", role("platform-view"))))
 		}).Should(Succeed())
 	})
 
@@ -252,17 +254,17 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 // e2eRules are the specs' Rules, by name: the design's role review with a rule that reads secrets and one that fails
 // while it runs, and a mitigation of an image's finding in one workload.
 var e2eRules = map[string]configv1alpha1.RuleSpec{
-	"e2e-platform-default": ruleSpec(grantsInput, "role.platformDefault", configv1alpha1.RuleOutcomeSkip,
+	platformDefault: ruleSpec(grantsInput, "role.platformDefault", configv1alpha1.RuleOutcomeSkip,
 		"'a role that the platform puts into every namespace'"),
-	"e2e-read-only": ruleSpec(grantsInput, "role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))",
+	readOnly: ruleSpec(grantsInput, "role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))",
 		configv1alpha1.RuleOutcomePass, "'only get, list and watch'"),
-	"e2e-reads-secrets": ruleSpec(grantsInput, "role.rules.exists(r, 'secrets' in r.resources)",
+	readsSecrets: ruleSpec(grantsInput, "role.rules.exists(r, 'secrets' in r.resources)",
 		configv1alpha1.RuleOutcomeFail, "'reads secrets'"),
-	"e2e-broken": ruleSpec(grantsInput, "role.noSuchField == 'x'", configv1alpha1.RuleOutcomePass, "'never'"),
-	"e2e-mitigated-by-config": ruleSpec(
+	broken: ruleSpec(grantsInput, "role.noSuchField == 'x'", configv1alpha1.RuleOutcomePass, "'never'"),
+	mitigatedByConfig: ruleSpec(
 		[]configv1alpha1.RuleInput{{Name: "config", Type: workloadConfigType}}, "config.featureDisabled",
 		configv1alpha1.RuleOutcomePass, "'the vulnerable feature is turned off in this workload'"),
-	"e2e-affected": ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID"),
+	affected: ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID"),
 }
 
 // grantsInput is the one input of the role review's rules: the grants of the Role judged.
@@ -281,16 +283,26 @@ func e2eRule(name string) *configv1alpha1.Rule {
 }
 
 // mitigation is what the container CVEs say once every Rule is there: the finding passes on shop, whose
-// configuration turns the vulnerable feature off, and fails on shop-canary; the image's own result passes on both.
+// configuration turns the vulnerable feature off, and fails on shop-canary; the image's own result passes on both,
+// with the number of findings and the coverage as its properties.
 func mitigation() []verdict {
+	own := map[string]string{"findings": "1", "coveragePercent": "100"}
 	return []verdict{
-		{Resource: "shop", Finding: cve, Outcome: fleetv1alpha1.OutcomePass, Rule: "e2e-mitigated-by-config",
-			Message: "the vulnerable feature is turned off in this workload"},
-		{Resource: "shop-canary", Finding: cve, Outcome: fleetv1alpha1.OutcomeFail, Rule: "e2e-affected",
-			Message: "the image holds " + cve["packageID"]},
-		{Resource: "shop", Outcome: fleetv1alpha1.OutcomePass, Message: oneFinding},
-		{Resource: "shop-canary", Outcome: fleetv1alpha1.OutcomePass, Message: oneFinding},
+		{Subject: image, Resource: deployment(shop), Finding: cve, Outcome: fleetv1alpha1.OutcomePass,
+			Rule: mitigatedByConfig, Message: "the vulnerable feature is turned off in this workload"},
+		{Subject: image, Resource: deployment(shopCanary), Finding: cve, Outcome: fleetv1alpha1.OutcomeFail,
+			Rule: affected, Message: "the image holds pkg:deb/debian/openssl@3.0.13"},
+		{Subject: image, Resource: deployment(shop), Outcome: fleetv1alpha1.OutcomePass, Message: oneFinding,
+			Properties: own},
+		{Subject: image, Resource: deployment(shopCanary), Outcome: fleetv1alpha1.OutcomePass, Message: oneFinding,
+			Properties: own},
 	}
+}
+
+// onRole returns what a result of the role review says about the Role name, its own subject and resource: no
+// properties, since the review's rules set none.
+func onRole(name string, outcome fleetv1alpha1.Outcome, rule, message string) verdict {
+	return verdict{Subject: role(name), Resource: role(name), Outcome: outcome, Rule: rule, Message: message}
 }
 
 // entries returns the playbook's entries of the Rules named, in their order, without a priority.
@@ -300,6 +312,12 @@ func entries(names ...string) []configv1alpha1.PlaybookRule {
 		out[i] = configv1alpha1.PlaybookRule{Rule: name}
 	}
 	return out
+}
+
+// readsSecretsFirst returns the role review's Rules with e2e-reads-secrets at the priority 10, so that it runs first.
+func readsSecretsFirst() []configv1alpha1.PlaybookRule {
+	return append(entries(platformDefault, readOnly),
+		configv1alpha1.PlaybookRule{Rule: readsSecrets, Priority: ptr.To[int32](10)})
 }
 
 // setRoleReviewRules makes rules the Rules of the role review, and waits until the Playbook controller has compiled
@@ -324,7 +342,7 @@ func groupKind(group, name string) configv1alpha1.GroupKind {
 	return configv1alpha1.GroupKind{Group: ptr.To(group), Kind: name}
 }
 
-// image is the subject of the container CVEs: an image, a kind that a collector introduces, which belongs to no
+// image is the image that the suite's records are about: a kind that a collector introduces, which belongs to no
 // cluster.
 var image = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 
@@ -370,20 +388,22 @@ func resultsOf(g Gomega, name string) []fleetv1alpha1.Result {
 	return list.Items
 }
 
-// verdict is what a result says, by the name of the resource that it reaches, so that a failure prints it whole.
+// verdict is what a result says, so that a failure prints it whole.
 type verdict struct {
-	Resource string
-	Finding  map[string]string // nil for the subject's own result
-	Outcome  fleetv1alpha1.Outcome
-	Rule     string
-	Message  string
+	Subject    fleetv1alpha1.ObjectRef
+	Resource   fleetv1alpha1.ObjectRef
+	Finding    map[string]string // nil for the subject's own result
+	Outcome    fleetv1alpha1.Outcome
+	Rule       string
+	Message    string
+	Properties map[string]string // nil where neither the rules nor the engine set one
 }
 
 func verdicts(results []fleetv1alpha1.Result) []verdict {
 	out := make([]verdict, len(results))
 	for i, r := range results {
-		out[i] = verdict{Resource: r.Resource.Name, Finding: r.Finding, Outcome: r.Outcome,
-			Rule: ptr.Deref(r.Rule, ""), Message: ptr.Deref(r.Message, "")}
+		out[i] = verdict{Subject: r.Subject, Resource: r.Resource, Finding: r.Finding, Outcome: r.Outcome,
+			Rule: ptr.Deref(r.Rule, ""), Message: ptr.Deref(r.Message, ""), Properties: r.Properties}
 	}
 	return out
 }

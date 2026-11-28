@@ -196,7 +196,7 @@ func bigEvidence(groupVersion, name string, size int, fields map[string]any) (st
 		"type":       "example.sbom.v1alpha1",
 		"source":     "e2e",
 		"time":       "2026-11-28T00:00:00Z",
-		"subject":    map[string]any{"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:aa11"},
+		"subject":    image,
 		"data":       json.RawMessage(data.Bytes()),
 	}
 	maps.Copy(evidence, fields)

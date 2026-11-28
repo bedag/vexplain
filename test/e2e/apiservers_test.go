@@ -105,12 +105,7 @@ var (
 		list:         &fleetv1alpha1.EvidenceList{},
 		// The hub holds what each cluster delivered: here, what cluster-a delivered about an image that a Deployment
 		// there runs.
-		fields: map[string]any{
-			"cluster": "cluster-a",
-			"resources": []any{map[string]any{
-				"cluster": "cluster-a", "group": "apps", "kind": "Deployment", "namespace": "team-a", "name": "shop",
-			}},
-		},
+		fields: map[string]any{"cluster": "cluster-a", "resources": []any{deployment(shop)}},
 	}
 	// apiServers are both servers, which the suite installs, as the default install does.
 	apiServers = []apiServer{spokeServer, hubServer}

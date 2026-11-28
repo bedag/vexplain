@@ -48,9 +48,9 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 }
 
 // Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates, in
-// name order, before it deletes; the first error ends it. It writes one result at a time, so that the hub's two run
-// workers hold at most two of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to
-// ten times, and then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can
+// name order, before it deletes; the first error ends it. It writes one result at a time, so that the hub's run worker
+// holds at most one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten
+// times, and then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can
 // read newer data than the first: a NotFound on an update or a delete is not an error, as when the Playbook's garbage
 // collection came first, and an AlreadyExists on a create adopts the result that the list missed.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result) error {
