@@ -21,6 +21,7 @@ package playbooktest
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -140,18 +141,23 @@ func rule(name string, spec configv1alpha1.RuleSpec) *configv1alpha1.Rule {
 	return &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
 }
 
-// Catalog is a playbook.Catalog of what a test sets in it.
+// introduced are the kinds of the fixtures that collectors introduce.
+var introduced = map[schema.GroupKind]bool{Image: true, Host: true, Vulnerability: true}
+
+// Catalog is a playbook.Catalog that a test sets; NewCatalog makes one. Its methods hold a lock, so that a test may
+// change it while code reads it.
 type Catalog struct {
-	Types      map[string]playbook.Type  // what the collectors produce; nothing produces a type that isn't in it
-	Introduces map[schema.GroupKind]bool // the kinds that collectors introduce
-	MaxAges    map[string]time.Duration  // by type, for every source; absent: 0
-	Unsynced   bool                      // Synced is false, as before a catalog has loaded
+	mu       sync.Mutex
+	types    map[string]playbook.Type // what the collectors produce; nothing produces a type that isn't in it
+	maxAges  map[string]time.Duration // by type, for every source; absent: 0
+	unsynced bool
 }
 
-// NewCatalog returns a synced Catalog that knows the types of the fixtures, without schemas or maximum ages.
+// NewCatalog returns a synced Catalog that knows the types of the fixtures, without schemas or maximum ages. Collectors
+// introduce Image, Host and Vulnerability in it.
 func NewCatalog() *Catalog {
 	return &Catalog{
-		Types: map[string]playbook.Type{
+		types: map[string]playbook.Type{
 			Grants:             {Subject: Role},
 			Attest:             {Subject: Role},
 			Presence:           {Subject: Image},
@@ -161,24 +167,62 @@ func NewCatalog() *Catalog {
 			HostAnswers:        {Subject: Host},
 			KnownExploited:     {Subject: Vulnerability},
 		},
-		Introduces: map[schema.GroupKind]bool{Image: true, Host: true, Vulnerability: true},
+		maxAges: map[string]time.Duration{},
 	}
 }
 
-// Synced is false when the test set Unsynced.
-func (c *Catalog) Synced() bool { return !c.Unsynced }
+// SetType makes t what the collectors declare about evidenceType.
+func (c *Catalog) SetType(evidenceType string, t playbook.Type) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.types[evidenceType] = t
+}
 
-// Type returns what Types holds for evidenceType.
+// RemoveType makes evidenceType a type that nothing produces.
+func (c *Catalog) RemoveType(evidenceType string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.types, evidenceType)
+}
+
+// SetMaxAge makes d the maximum age of the records of evidenceType, whatever their source.
+func (c *Catalog) SetMaxAge(evidenceType string, d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.maxAges[evidenceType] = d
+}
+
+// SetSynced sets what Synced answers: false, as before a catalog has loaded.
+func (c *Catalog) SetSynced(synced bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unsynced = !synced
+}
+
+// Synced answers what SetSynced set, true until then.
+func (c *Catalog) Synced() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.unsynced
+}
+
+// Type returns what the test set for evidenceType.
 func (c *Catalog) Type(evidenceType string) (playbook.Type, bool) {
-	t, ok := c.Types[evidenceType]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.types[evidenceType]
 	return t, ok
 }
 
-// Introduced says whether Introduces holds gk.
-func (c *Catalog) Introduced(gk schema.GroupKind) bool { return c.Introduces[gk] }
+// Introduced says whether gk is Image, Host or Vulnerability.
+func (c *Catalog) Introduced(gk schema.GroupKind) bool { return introduced[gk] }
 
-// MaxAge returns what MaxAges holds for evidenceType, whatever the source.
-func (c *Catalog) MaxAge(evidenceType, _ string) time.Duration { return c.MaxAges[evidenceType] }
+// MaxAge returns what the test set for evidenceType, whatever the source.
+func (c *Catalog) MaxAge(evidenceType, _ string) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxAges[evidenceType]
+}
 
 // Kinds is a playbook.Kinds that knows the kinds it holds.
 type Kinds map[schema.GroupKind]bool
@@ -209,44 +253,74 @@ func (p Places) NamespaceLabels(cluster, namespace string) (labels.Set, bool) {
 	return set, ok
 }
 
-// Evidence is a playbook.Evidence over the records that it holds. It counts the calls of each method by type, so that a
-// test can tell what a judgement read, and Err, when set, fails every call.
+// Evidence is a playbook.Evidence over the records that a test sets; the zero Evidence holds none. It counts the calls
+// of each method by type, so that a test can tell what a judgement read. Its methods hold a lock, so that a test may
+// change it while code reads it.
 type Evidence struct {
-	Records    map[string][]playbook.Record // by type
-	Err        error
-	AboutCalls map[string]int // by type
-	KeyedCalls map[string]int // by type
+	mu      sync.Mutex
+	records map[string][]playbook.Record // by type
+	err     error
+	calls   map[call]int
+}
+
+// call is a call of a method of Evidence for a type.
+type call struct{ method, evidenceType string }
+
+// Set makes records the records of evidenceType.
+func (e *Evidence) Set(evidenceType string, records ...playbook.Record) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.records == nil {
+		e.records = map[string][]playbook.Record{}
+	}
+	e.records[evidenceType] = records
+}
+
+// Fail makes every call fail with err from now on, or, with nil, succeed again.
+func (e *Evidence) Fail(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.err = err
+}
+
+// AboutCalls returns how often About was asked for records of evidenceType.
+func (e *Evidence) AboutCalls(evidenceType string) int { return e.called(call{"About", evidenceType}) }
+
+// KeyedCalls returns how often Keyed was asked for records of evidenceType.
+func (e *Evidence) KeyedCalls(evidenceType string) int { return e.called(call{"Keyed", evidenceType}) }
+
+func (e *Evidence) called(c call) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.calls[c]
 }
 
 // About returns the records of evidenceType about exactly about.
 func (e *Evidence) About(_ context.Context, evidenceType string, about playbook.Ref) ([]playbook.Record, error) {
-	e.AboutCalls = count(e.AboutCalls, evidenceType)
-	return e.matching(evidenceType, func(r playbook.Ref) bool { return r == about })
+	return e.matching(call{"About", evidenceType}, func(r playbook.Ref) bool { return r == about })
 }
 
 // Keyed returns the records of evidenceType about name, of kind, in any cluster or namespace.
 func (e *Evidence) Keyed(_ context.Context, evidenceType string, kind schema.GroupKind, name string) ([]playbook.Record, error) {
-	e.KeyedCalls = count(e.KeyedCalls, evidenceType)
-	return e.matching(evidenceType, func(r playbook.Ref) bool { return r.GroupKind() == kind && r.Name == name })
+	return e.matching(call{"Keyed", evidenceType}, func(r playbook.Ref) bool { return r.GroupKind() == kind && r.Name == name })
 }
 
-func (e *Evidence) matching(evidenceType string, about func(playbook.Ref) bool) ([]playbook.Record, error) {
-	if e.Err != nil {
-		return nil, e.Err
+// matching counts c, and returns the records of its type whose subject about accepts.
+func (e *Evidence) matching(c call, about func(playbook.Ref) bool) ([]playbook.Record, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.calls == nil {
+		e.calls = map[call]int{}
+	}
+	e.calls[c]++
+	if e.err != nil {
+		return nil, e.err
 	}
 	var out []playbook.Record
-	for _, r := range e.Records[evidenceType] {
+	for _, r := range e.records[c.evidenceType] {
 		if about(r.Subject) {
 			out = append(out, r)
 		}
 	}
 	return out, nil
-}
-
-func count(calls map[string]int, evidenceType string) map[string]int {
-	if calls == nil {
-		calls = map[string]int{}
-	}
-	calls[evidenceType]++
-	return calls
 }

@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -116,7 +117,9 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		}
 		s, err := p.compileRule(entry.Rule, rule.Spec, catalog, findingSchema)
 		if err != nil {
-			ruleInvalid = cmp.Or(ruleInvalid, fmt.Sprintf("the rule %s doesn't compile: %v", entry.Rule, err))
+			// CEL shows a compile error with the expression and a caret under it, on lines of their own; a condition's
+			// message and a result's are read on one line.
+			ruleInvalid = cmp.Or(ruleInvalid, fmt.Sprintf("the rule %s doesn't compile: %s", entry.Rule, oneLine(err.Error())))
 		}
 		if slices.ContainsFunc(s.inputs, func(b binding) bool { return b.from == unfed }) {
 			unfedRules = append(unfedRules, entry.Rule)
@@ -149,6 +152,15 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		}
 	}
 	return p, nil
+}
+
+// oneLine returns the lines of s joined by "; ", each without the spaces around it.
+func oneLine(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return strings.Join(lines, "; ")
 }
 
 // kindNotFound returns why a kind that the playbook names doesn't exist: a subject kind is a Kubernetes kind or one
@@ -326,8 +338,12 @@ func (p *Plan) Owner() metav1.OwnerReference { return p.owner }
 // Subject returns the kind of the playbook's subjects.
 func (p *Plan) Subject() schema.GroupKind { return p.subject }
 
-// Readiness returns whether the plan can run, and why not.
-func (p *Plan) Readiness() Readiness { return p.readiness }
+// Readiness returns whether the plan can run, and why not. Its Unfed is a copy, since runs share the plan unchanged.
+func (p *Plan) Readiness() Readiness {
+	r := p.readiness
+	r.Unfed = slices.Clone(r.Unfed)
+	return r
+}
 
 // Order returns the rules, in the order they run.
 func (p *Plan) Order() []string {
@@ -339,8 +355,8 @@ func (p *Plan) Order() []string {
 }
 
 // Reads returns the types of the inputs and the findings line, sorted, those that nothing produces included: a type
-// that appears can make the plan Ready, or feed a rule.
-func (p *Plan) Reads() []string { return p.reads }
+// that appears can make the plan Ready, or feed a rule. It is a copy, since runs share the plan unchanged.
+func (p *Plan) Reads() []string { return slices.Clone(p.reads) }
 
 // MatchesClusters says whether match.clusters is set, so that the labels of a cluster can change the resources.
 func (p *Plan) MatchesClusters() bool { return p.matchesClusters }

@@ -71,7 +71,9 @@ const (
 	ReasonUnknownValue = "UnknownValue"
 	// ReasonRuleNotFound means a playbook names a Rule that does not exist. Ready is False.
 	ReasonRuleNotFound = "RuleNotFound"
-	// ReasonRuleInvalid means a playbook names a Rule that is not Ready. Ready is False.
+	// ReasonRuleInvalid means a playbook names a Rule that doesn't compile or bind in it: a Rule that is not Ready, or a
+	// Ready one that fails with the playbook's types, findings line or kinds, which a Rule on its own doesn't know. Ready
+	// is False.
 	ReasonRuleInvalid = "RuleInvalid"
 	// ReasonKindNotFound means a playbook names a kind that the platform's API does not serve. Ready is False.
 	ReasonKindNotFound = "KindNotFound"
