@@ -49,35 +49,55 @@ func (s standIn) Type(evidenceType string) (playbook.Type, bool) {
 func (s standIn) Introduced(gk schema.GroupKind) bool {
 	s.e.mu.Lock()
 	defer s.e.mu.Unlock()
-	for _, kinds := range s.e.produced {
-		if kinds[gk] > 0 {
-			return true
-		}
-	}
-	return false
+	return s.e.introduced(gk)
 }
 
 // MaxAge is 0: a record stays current until it is replaced.
 func (standIn) MaxAge(string, string) time.Duration { return 0 }
 
+// CatalogGeneration returns a number that moves with every change of the stand-in that a Change names in Types or
+// Kinds, and stays put otherwise; with Options.Catalog, whose changes the engine doesn't see, it stays 0. A plan
+// compiled at one generation and set at another may have missed such a change.
+func (e *Engine) CatalogGeneration() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.generation
+}
+
 // recount moves the stand-in's counts from before to after, nil where there is none, and returns the types whose entry
-// appeared, went or changed kind. e.mu is held.
-func (e *Engine) recount(before, after *playbook.Record) []string {
-	was := map[string]schema.GroupKind{}
+// appeared, went or changed kind, and the kinds that became or stopped being introduced. e.mu is held.
+func (e *Engine) recount(before, after *playbook.Record) (types []string, kinds []schema.GroupKind) {
+	wasType := map[string]schema.GroupKind{}
+	wasIntroduced := map[schema.GroupKind]bool{}
 	for _, r := range []*playbook.Record{before, after} {
 		if r != nil {
-			was[r.Type] = e.kindOf(r.Type)
+			wasType[r.Type] = e.kindOf(r.Type)
+			wasIntroduced[r.Subject.GroupKind()] = e.introduced(r.Subject.GroupKind())
 		}
 	}
 	e.count(before, -1)
 	e.count(after, 1)
-	var changed []string
-	for evidenceType, kind := range was {
+	for evidenceType, kind := range wasType {
 		if e.kindOf(evidenceType) != kind {
-			changed = append(changed, evidenceType)
+			types = append(types, evidenceType)
 		}
 	}
-	return changed
+	for kind, was := range wasIntroduced {
+		if e.introduced(kind) != was {
+			kinds = append(kinds, kind)
+		}
+	}
+	return types, kinds
+}
+
+// introduced says whether a record is about gk. e.mu is held.
+func (e *Engine) introduced(gk schema.GroupKind) bool {
+	for _, kinds := range e.produced {
+		if kinds[gk] > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // count adds n to the records of r's type about r's subject kind; nothing for a nil r. e.mu is held.

@@ -22,7 +22,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"sync"
 
@@ -65,8 +64,9 @@ type Options struct {
 
 // Change is what a record's change asks for.
 type Change struct {
-	Keys  []Key    // the runs to make again
-	Types []string // the types whose entry in the stand-in catalog changed
+	Keys  []Key              // the runs to make again
+	Types []string           // the types whose entry in the stand-in catalog changed
+	Kinds []schema.GroupKind // the kinds whose Introduced answer in the stand-in catalog changed
 }
 
 // ErrNotSynced is a run's error until the index holds every record of the hub, since a run over part of them would
@@ -78,21 +78,27 @@ var ErrNotSynced = errors.New("the engine hasn't loaded the hub's evidence yet")
 type Engine struct {
 	opts Options
 
-	mu      sync.Mutex
-	records map[string]playbook.Record // by name, without their data
-	plans   map[string]*playbook.Plan  // by playbook
-	reads   map[Key]map[read]bool      // what each run read
-	readers map[read]map[Key]bool      // the runs that read each
+	// mu guards what follows. Engine code never calls the catalog's methods while it holds mu: the stand-in's take it
+	// too, and a sync.Mutex isn't reentrant.
+	mu        sync.Mutex
+	records   map[string]playbook.Record       // by name, without their data
+	bySubject map[playbook.Ref]map[string]bool // the names of the records about each subject
+	byRead    map[read]map[string]bool         // the names of the records that each read matches
+	plans     map[string]*playbook.Plan        // by playbook
+	reads     map[Key]map[read]bool            // what each run read
+	readers   map[read]map[Key]bool            // the runs that read each
 	// produced counts, by type, its records about each kind: what the stand-in catalog answers from.
-	produced map[string]map[schema.GroupKind]int
-	synced   bool
+	produced   map[string]map[schema.GroupKind]int
+	generation uint64 // moves with each change of the stand-in that a Change names
+	synced     bool
 }
 
 // New returns an engine that holds no record and no plan.
 func New(opts Options) *Engine {
 	return &Engine{
-		opts: opts, records: map[string]playbook.Record{}, plans: map[string]*playbook.Plan{},
-		reads: map[Key]map[read]bool{}, readers: map[read]map[Key]bool{}, produced: map[string]map[schema.GroupKind]int{},
+		opts: opts, records: map[string]playbook.Record{}, bySubject: map[playbook.Ref]map[string]bool{},
+		byRead: map[read]map[string]bool{}, plans: map[string]*playbook.Plan{}, reads: map[Key]map[read]bool{},
+		readers: map[read]map[Key]bool{}, produced: map[string]map[schema.GroupKind]int{},
 	}
 }
 
@@ -172,14 +178,14 @@ func (e *Engine) plansBy(want func(*playbook.Plan) bool) map[schema.GroupKind][]
 	return byKind
 }
 
-// subjects returns, each once, the key of each playbook that byKind names for the kind of each subject that a record
-// is about. e.mu is held.
+// subjects returns the key of each playbook that byKind names for the kind of each subject that a record is about.
+// e.mu is held.
 func (e *Engine) subjects(byKind map[schema.GroupKind][]string) []Key {
-	keys := map[Key]bool{}
-	for _, r := range e.records {
-		for _, name := range byKind[r.Subject.GroupKind()] {
-			keys[Key{Playbook: name, Subject: r.Subject}] = true
+	var keys []Key
+	for subject := range e.bySubject {
+		for _, name := range byKind[subject.GroupKind()] {
+			keys = append(keys, Key{Playbook: name, Subject: subject})
 		}
 	}
-	return slices.Collect(maps.Keys(keys))
+	return keys
 }
