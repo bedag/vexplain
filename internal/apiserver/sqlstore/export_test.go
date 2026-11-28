@@ -22,3 +22,8 @@ import "database/sql"
 func (s *Store) SetCommit(commit func(tx *sql.Tx) error) {
 	s.commit = commit
 }
+
+// DB returns the database of s, so that a test can change how it answers.
+func (s *Store) DB() *sql.DB {
+	return s.db
+}

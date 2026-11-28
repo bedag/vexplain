@@ -121,8 +121,9 @@ func TestKeysSortAsBytes(t *testing.T) {
 
 // TestAWriteWhoseCommitFailsIsSettled ends requests around a write's commit, and fails the commits. A request that has
 // ended writes nothing, and one that ends during the commit doesn't stop it. A write whose commit lands while the
-// store already holds its error is published, and succeeds; one whose commit doesn't land returns the error and
-// publishes nothing; and once the store can't tell, it refuses every later write, and says so.
+// store already holds its error, which only PostgreSQL's can, is published, and succeeds; one whose commit doesn't
+// land returns the error and publishes nothing; and once the store can't tell, it refuses every later write, and says
+// so.
 func TestAWriteWhoseCommitFailsIsSettled(t *testing.T) {
 	lost := errors.New("the answer to the commit was lost")
 	for _, db := range databases {
@@ -146,24 +147,29 @@ func TestAWriteWhoseCommitFailsIsSettled(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []store.Event{{Type: watch.Added, Object: during}}, received(w))
 
-			// The commit lands a moment after the store has its error, while the transaction still holds its locks.
-			committed := make(chan struct{})
-			s.SetCommit(func(tx *sql.Tx) error {
-				go func() {
-					defer close(committed)
-					time.Sleep(100 * time.Millisecond)
-					_ = tx.Commit() // its answer may be lost too, as in the case it stands for
-				}()
-				return lost
-			})
-			landed, err := s.Create(t.Context(), report("landed"))
-			<-committed
-			require.NoError(t, err)
-			require.Equal(t, []store.Event{{Type: watch.Added, Object: landed}}, received(w))
-			require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
-			got, err := s.Get(t.Context(), landed.Key)
-			require.NoError(t, err)
-			require.Equal(t, landed, got)
+			// The commit lands a moment after the store has its error, while the transaction still holds its locks. The
+			// SQLite driver rolls back a commit that fails, so this happens on PostgreSQL alone.
+			last := during
+			if db.name == "PostgreSQL" {
+				committed := make(chan struct{})
+				s.SetCommit(func(tx *sql.Tx) error {
+					go func() {
+						defer close(committed)
+						time.Sleep(100 * time.Millisecond)
+						_ = tx.Commit() // its answer may be lost too, as in the case it stands for
+					}()
+					return lost
+				})
+				landed, err := s.Create(t.Context(), report("landed"))
+				<-committed
+				require.NoError(t, err)
+				require.Equal(t, []store.Event{{Type: watch.Added, Object: landed}}, received(w))
+				require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
+				got, err := s.Get(t.Context(), landed.Key)
+				require.NoError(t, err)
+				require.Equal(t, landed, got)
+				last = landed
+			}
 
 			// The commit doesn't land.
 			s.SetCommit(func(tx *sql.Tx) error {
@@ -176,7 +182,7 @@ func TestAWriteWhoseCommitFailsIsSettled(t *testing.T) {
 			_, err = s.Get(t.Context(), o.Key)
 			require.ErrorIs(t, err, store.ErrNotFound)
 			require.Empty(t, received(w))
-			require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
+			require.Equal(t, last.ResourceVersion, currentVersion(t, s))
 			require.NoError(t, s.Err())
 
 			// The commit doesn't land, and the store can't find out: its database is gone.
@@ -192,9 +198,41 @@ func TestAWriteWhoseCommitFailsIsSettled(t *testing.T) {
 			_, err = s.Create(t.Context(), report("refused"))
 			require.ErrorIs(t, err, lost)
 			require.Empty(t, received(w))
-			require.Equal(t, landed.ResourceVersion, currentVersion(t, s))
+			require.Equal(t, last.ResourceVersion, currentVersion(t, s))
 		})
 	}
+}
+
+// A volume that takes no more writes, such as a full one, fails the commit of a write on SQLite, and would fail an
+// UPDATE as well. The SQLite driver rolls back a commit that fails, and the store settles it by reading its clock: it
+// refuses that write alone, stays healthy, and writes again once the volume takes writes.
+func TestSQLiteRefusesAWriteThatAFullVolumeFails(t *testing.T) {
+	s := newSQLite(t)
+	db := s.DB()
+	db.SetMaxOpenConns(1) // so that what the test sets on the connection holds for every statement of the store
+	w, err := s.Watch(t.Context(), reports, store.WatchOptions{})
+	require.NoError(t, err)
+	full := errors.New("database or disk is full")
+	s.SetCommit(func(tx *sql.Tx) error {
+		require.NoError(t, tx.Rollback())
+		_, err := db.Exec(`PRAGMA query_only = ON`) // the volume takes no more writes
+		require.NoError(t, err)
+		return full
+	})
+	o := report("refused")
+	_, err = s.Create(t.Context(), o)
+	require.ErrorIs(t, err, full)
+	require.NoError(t, s.Err(), "a write that the volume refused broke the store")
+	_, err = s.Get(t.Context(), o.Key)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.Empty(t, received(w))
+
+	s.SetCommit((*sql.Tx).Commit)
+	_, err = db.Exec(`PRAGMA query_only = OFF`)
+	require.NoError(t, err)
+	created, err := s.Create(t.Context(), o)
+	require.NoError(t, err)
+	require.Equal(t, []store.Event{{Type: watch.Added, Object: created}}, received(w))
 }
 
 // newSQLite returns a store in a new SQLite file.

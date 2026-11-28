@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package sqlstore holds the store of the API servers in a SQL database: SQLite, or PostgreSQL through the same
 // statements, with placeholders that both drivers bind by their number. Only the schema differs, in the types of the
-// key and data columns.
+// key and data columns, and the statement that settles a commit that failed.
 package sqlstore
 
 import (
@@ -50,12 +50,13 @@ import (
 //
 // shortcut: watchers are fed in the process, so one server process writes a database; feed them from the database when PostgreSQL serves several replicas
 type Store struct {
-	db     *sql.DB
-	mu     sync.Mutex
-	start  uint64 // the version before the first write
-	feed   *store.Feed
-	commit func(*sql.Tx) error   // commits a write's transaction; tests fail around it
-	broken atomic.Pointer[error] // why the store refuses writes, once it couldn't settle a commit
+	db          *sql.DB
+	mu          sync.Mutex
+	start       uint64 // the version before the first write
+	feed        *store.Feed
+	settleQuery string                // the statement that reads the clock once a commit has failed
+	commit      func(*sql.Tx) error   // commits a write's transaction; tests fail around it
+	broken      atomic.Pointer[error] // why the store refuses writes, once it couldn't settle a commit
 }
 
 // writeTimeout bounds a write's transaction, and the settling of its commit when that fails: a request that ends cuts
@@ -71,20 +72,28 @@ var _ store.Store = (*Store)(nil)
 // write-ahead log, so that reads don't wait for writes, and syncs it only at checkpoints: a power loss may lose the
 // last writes, never the file, and nothing in the store needs more, since it is filled again from its sources.
 // Temporary files stay in memory, off a read-only root.
+//
+// A commit that fails is settled with a SELECT of the clock: the driver rolls back a commit that fails, so its
+// outcome is known by then, and a SELECT still reads on a full volume, where an UPDATE would fail as the commit did.
 func OpenSQLite(ctx context.Context, path string, opts store.Options) (*Store, error) {
 	return open(ctx, "sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"+
-		"&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_txlock=immediate", "TEXT", "BLOB", opts)
+		"&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_txlock=immediate", "TEXT", "BLOB",
+		`SELECT version FROM clock`, opts)
 }
 
 // OpenPostgres opens the store in the PostgreSQL database at dsn, in the first schema of its search_path. The keys
 // take the collation "C", so that they sort as bytes, as store.Compare orders them, whatever the database's default
 // collation. It panics when opts.History or opts.Buffer is below 1.
+//
+// A commit that fails is settled with an UPDATE of the clock, which waits for a commit that the server hasn't decided
+// yet, where a SELECT would read past it.
 func OpenPostgres(ctx context.Context, dsn string, opts store.Options) (*Store, error) {
-	return open(ctx, "pgx", dsn, `TEXT COLLATE "C"`, "BYTEA", opts)
+	return open(ctx, "pgx", dsn, `TEXT COLLATE "C"`, "BYTEA", `UPDATE clock SET version = version RETURNING version`, opts)
 }
 
-// open opens the store in the database at dsn, with keyType and dataType as the types of the key and data columns.
-func open(ctx context.Context, driver, dsn, keyType, dataType string, opts store.Options) (*Store, error) {
+// open opens the store in the database at dsn, with keyType and dataType as the types of the key and data columns,
+// and settleQuery as the statement that reads the clock once a commit has failed.
+func open(ctx context.Context, driver, dsn, keyType, dataType, settleQuery string, opts store.Options) (*Store, error) {
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, err
@@ -94,7 +103,8 @@ func open(ctx context.Context, driver, dsn, keyType, dataType string, opts store
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, start: start, feed: store.NewFeed(opts, start), commit: (*sql.Tx).Commit}, nil
+	return &Store{db: db, start: start, feed: store.NewFeed(opts, start), settleQuery: settleQuery,
+		commit: (*sql.Tx).Commit}, nil
 }
 
 // initialize creates the tables and the clock's row when they are missing, and returns the store's start:
@@ -318,15 +328,14 @@ func (s *Store) write(ctx context.Context, change func(tx *sql.Tx, version uint6
 	return nil
 }
 
-// settle tells whether the write at version took place after all, once its commit failed with commitErr: the clock
-// holds version if it did, and previous if it didn't. An UPDATE reads it, since on PostgreSQL it waits for a commit
-// that the server hasn't decided yet, which a SELECT would read past. It returns nil when the write took place, and
-// commitErr when it didn't. When the clock can't tell, the store refuses every later write.
+// settle tells whether the write at version took place after all, once its commit failed with commitErr: the clock,
+// as the store's settling statement reads it, holds version if it did, and previous if it didn't. It returns nil when
+// the write took place, and commitErr when it didn't. When the clock can't tell, the store refuses every later write.
 func (s *Store) settle(ctx context.Context, commitErr error, previous, version uint64) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
 	var clock uint64
-	err := s.db.QueryRowContext(ctx, `UPDATE clock SET version = version RETURNING version`).Scan(&clock)
+	err := s.db.QueryRowContext(ctx, s.settleQuery).Scan(&clock)
 	if err == nil {
 		switch clock {
 		case version:
