@@ -151,7 +151,11 @@ func (b *Builder) failed(cluster string, w *writer, err error) error {
 
 // refused marks the orphans that the comparison of w found, as a successful comparison does, since the spoke refused a
 // report only after the comparison had read every list whole. It drops what the last successful comparison left, so
-// that the drift check queues the cluster, and returns the refusals.
+// that the drift check queues the cluster, and returns the refusals, so that the rate limiter queues it again. The
+// second look can then come within milliseconds, not once the results have been quiet: at worst a report whose results
+// a run was writing goes, and the next comparison creates it again a few seconds later, but no report keeps a stale
+// pass. Queueing the cluster after Quiet too, as a successful comparison with new orphans does, would retry a report
+// refused for good every few seconds, whatever the backoff.
 func (b *Builder) refused(w *writer) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

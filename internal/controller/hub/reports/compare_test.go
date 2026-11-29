@@ -110,7 +110,7 @@ func TestAReportIsRebuiltWholeFromEveryPlaybookAndSubject(t *testing.T) {
 }
 
 // A paged list is no snapshot on these servers: a comparison that finds no result for a report may have read past a
-// run's writes, so only a second successful comparison in a row deletes it.
+// run's writes, so only a second look in a row deletes it.
 func TestAReportIsDeletedOnlyOnTheSecondLook(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
@@ -677,6 +677,9 @@ func TestAnOrphanGoesAfterTwoLooksThoughTheSpokeRefusesAReport(t *testing.T) {
 			b.opts.Clusters = fixed{clusterA: failing(spoke, shopKey, refusal)}
 			require.ErrorIs(t, b.compare(t.Context(), clusterA), refusal)
 			require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "after one look at viewer's")
+			require.Equal(t, map[client.ObjectKey]bool{viewerKey: true}, b.orphans[clusterA],
+				"its own orphans alone: shop's mark goes with its results' return")
+			require.NotContains(t, b.seen, clusterA, "the cluster is left to compare again")
 			require.ErrorIs(t, b.compare(t.Context(), clusterA), refusal)
 			require.Equal(t, []client.ObjectKey{adminKey, shopKey}, keysOn(t, spoke), "after the second")
 		})
