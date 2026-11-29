@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -43,6 +44,9 @@ type Options struct {
 	APIPoll  time.Duration // how often Start probes for the hub API server before it starts; 0: 10 seconds
 }
 
+// span is a cluster's changes not yet compared: the first and the last.
+type span struct{ first, last time.Time }
+
 // Builder keeps the reports of each cluster equal to what the hub's results say.
 type Builder struct {
 	opts  Options
@@ -53,6 +57,10 @@ type Builder struct {
 	seen map[string]map[client.ObjectKey]string
 	// orphans holds, by cluster, the reports that the cluster's last successful comparison found without results.
 	orphans map[string]map[client.ObjectKey]bool
+	// changes holds, by cluster, the changes of its results since its last comparison started.
+	changes map[string]span
+	// informer watches the hub's results, from Start on.
+	informer cache.SharedIndexInformer
 }
 
 // New returns a Builder of opts, with its rate-limited queue of cluster names.
@@ -66,5 +74,6 @@ func New(opts Options) *Builder {
 		queue:   workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
 		seen:    map[string]map[client.ObjectKey]string{},
 		orphans: map[string]map[client.ObjectKey]bool{},
+		changes: map[string]span{},
 	}
 }

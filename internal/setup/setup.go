@@ -50,6 +50,7 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub"
+	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/remote"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 )
@@ -166,10 +167,10 @@ const (
 )
 
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
-// Collector controller with its scheduler, and, with the hub role, the AgentProfile and Spoke controllers, and the
-// engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile them.
-// It creates no Collector: the install does. It runs no ModelConfig controller. It checks opts before it uses the
-// manager.
+// Collector controller with its scheduler, and, with the hub role, the AgentProfile and Spoke controllers, the engine,
+// which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile them, and the
+// report builder, which writes each resource's report from the engine's results. It creates no Collector: the install
+// does. It runs no ModelConfig controller. It checks opts before it uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -212,6 +213,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}
 		if err := registerEngine(mgr); err != nil {
+			return err
+		}
+		if err := registerReports(mgr); err != nil {
 			return err
 		}
 	}
@@ -260,6 +264,20 @@ func registerEngine(mgr ctrl.Manager) error {
 		Changes: engine.PlaybookChanges(),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Playbook controller: %w", err)
+	}
+	return nil
+}
+
+// registerReports adds the report builder, which runs on the leader and waits for the hub API server: it keeps the
+// reports of the hub's own cluster equal to the hub's results. Its one client of both API servers is uncached, so that
+// no result and no report enters the manager's cache.
+func registerReports(mgr ctrl.Manager) error {
+	c, err := reports.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
+	if err != nil {
+		return fmt.Errorf("build the report builder's client: %w", err)
+	}
+	if err := mgr.Add(reports.New(reports.Options{Results: c, Clusters: reports.Local{Settings: mgr.GetClient(), Client: c}})); err != nil {
+		return fmt.Errorf("add the report builder: %w", err)
 	}
 	return nil
 }

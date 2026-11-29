@@ -1,0 +1,318 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package reports
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr/funcr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/tools/cache"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+)
+
+func TestAComparisonWaitsForTheResultsToSettle(t *testing.T) {
+	now := time.Now()
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	for _, tc := range []struct {
+		name        string
+		first, last time.Time
+		want        time.Duration
+	}{
+		{"changed a second ago", ago(time.Second), ago(time.Second), 4 * time.Second},
+		{"quiet for longer than quiet", ago(6 * time.Second), ago(6 * time.Second), 0},
+		{"changing for a second less than the longest wait", ago(59 * time.Second), now, time.Second},
+		{"changing for longer than the longest wait", ago(61 * time.Second), now, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, due(now, tc.first, tc.last, 5*time.Second, time.Minute))
+		})
+	}
+}
+
+func TestTheBuilderFollowsTheResults(t *testing.T) {
+	hub, spoke := servers(t)
+	stop := start(t.Context(), t, New(Options{Results: hub, Clusters: fixed{clusterA: spoke},
+		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond, MaxWait: time.Second, Drift: 100 * time.Millisecond}))
+
+	put(t, hub, fixtures()...)
+	requireReports(t, spoke, adminKey, shopKey, viewerKey)
+
+	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		_, c, err := get(t.Context(), spoke, shopKey)
+		if assert.NoError(collect, err) {
+			assert.Equal(collect, summary(2, 0, 0, 0, 0), c.Summary)
+		}
+	}, 10*time.Second, 10*time.Millisecond, "CVE-2026-1111 passed")
+
+	remove(t, hub, viewerPassed)
+	requireReports(t, spoke, adminKey, shopKey)
+
+	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.ResourceReport{
+		ObjectMeta: metav1.ObjectMeta{Namespace: shopKey.Namespace, Name: shopKey.Name},
+	}))
+	requireReports(t, spoke, adminKey, shopKey)
+	require.NoError(t, stop(), "Start returns nil once its context ends")
+}
+
+// The manager issues the hub API server's certificate on a fresh install, so the server can come after the manager: the
+// builder waits for it, logs once while it waits, and neither stops the manager nor fills its log.
+func TestTheBuilderWaitsForTheHubAPIServer(t *testing.T) {
+	hub, spoke := servers(t)
+	unavailable := errors.New("the hub API server doesn't serve yet")
+	failing := func(fails int32) (client.WithWatch, *atomic.Int32) {
+		var lists atomic.Int32
+		return interceptor.NewClient(hub, interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if lists.Add(1) <= fails {
+					return unavailable
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}), &lists
+	}
+	t.Run("a context that ends while it waits ends it without an error", func(t *testing.T) {
+		results, _ := failing(1 << 30)
+		b := New(Options{Results: results, Clusters: fixed{clusterA: spoke}, APIPoll: 10 * time.Millisecond})
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		require.NoError(t, b.Start(ctx))
+	})
+
+	results, lists := failing(3)
+	var waits, failures atomic.Int32
+	logger := funcr.New(func(_, args string) {
+		if strings.Contains(args, "Waiting for the hub API server") {
+			waits.Add(1)
+		}
+		if strings.Contains(args, `"error"=`) {
+			failures.Add(1)
+		}
+	}, funcr.Options{})
+	start(logf.IntoContext(t.Context(), logger), t, New(Options{Results: results, Clusters: fixed{clusterA: spoke},
+		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond}))
+	require.Eventually(t, func() bool { return lists.Load() > 3 }, 10*time.Second, 5*time.Millisecond,
+		"three lists that fail, and one that answers")
+	put(t, hub, fixtures()...)
+	requireReports(t, spoke, adminKey, shopKey, viewerKey)
+	require.EqualValues(t, 1, waits.Load(), "it logs once while it waits")
+	require.Zero(t, failures.Load(), "nothing fails while it waits")
+}
+
+// A run writes its results one at a time, a large one for minutes: their burst becomes one write of each report, once
+// the results have settled.
+func TestABurstOfChangesWritesEachReportOnce(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	b := New(Options{Results: hub, Clusters: fixed{clusterA: spoke},
+		APIPoll: 10 * time.Millisecond, Quiet: 200 * time.Millisecond, MaxWait: 5 * time.Second, Drift: time.Hour})
+	start(t.Context(), t, b)
+	requireReports(t, spoke, adminKey, shopKey, viewerKey)
+	var report clusterv1alpha1.ResourceReport
+	require.NoError(t, spoke.Get(t.Context(), shopKey, &report))
+	w, err := spoke.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, &client.ListOptions{
+		Namespace: shopKey.Namespace, Raw: &metav1.ListOptions{ResourceVersion: report.ResourceVersion},
+	})
+	require.NoError(t, err)
+	defer w.Stop()
+
+	burst := shopFailed
+	for i := range 20 {
+		burst.Message = ptr.To(fmt.Sprintf("change %d", i))
+		change(t, hub, burst)
+		time.Sleep(20 * time.Millisecond)
+	}
+	modified, settled := 0, time.After(2*time.Second)
+watching:
+	for {
+		select {
+		case e := <-w.ResultChan():
+			if r, ok := e.Object.(*clusterv1alpha1.ResourceReport); ok && e.Type == watch.Modified && client.ObjectKeyFromObject(r) == shopKey {
+				modified++
+			}
+		case <-settled:
+			break watching
+		}
+	}
+	require.Equal(t, 1, modified)
+	_, c := reportAt(t, spoke, shopKey)
+	require.Equal(t, ptr.To("change 19"), c.Results[1].Message, "the one write holds the last change")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	require.Empty(t, b.changes, "a comparison drops the changes before it, so that the next starts a burst of its own")
+}
+
+// A comparison that fails, as while the spoke API server is away, is logged and comes again after the rate limiter's
+// wait, with no change of results and no drift check to queue it.
+func TestAFailedComparisonComesAgain(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	var lists atomic.Int32
+	away := interceptor.NewClient(spoke, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, reports := list.(*clusterv1alpha1.ResourceReportList); reports && lists.Add(1) <= 2 {
+				return errors.New("the spoke API server is away")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+	var failures atomic.Int32
+	logger := funcr.New(func(_, args string) {
+		if strings.Contains(args, "Could not compare the cluster's reports") {
+			failures.Add(1)
+		}
+	}, funcr.Options{})
+	start(logf.IntoContext(t.Context(), logger), t, New(Options{Results: hub, Clusters: fixed{clusterA: away},
+		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond, Drift: time.Hour}))
+	requireReports(t, spoke, adminKey, shopKey, viewerKey)
+	require.EqualValues(t, 2, failures.Load(), "each failed comparison is logged")
+}
+
+// A worker whose context ended compares no more: each comparison would only fail, and be logged, as the builder stops.
+func TestTheWorkerStopsQuietlyOnceTheContextEnds(t *testing.T) {
+	b := newBuilder(t, nil, unreachable{})
+	b.queue.Add(clusterA)
+	b.queue.ShutDown() // it still hands out what it holds
+	var logged atomic.Int32
+	ctx, cancel := context.WithCancel(logf.IntoContext(t.Context(), funcr.New(func(string, string) { logged.Add(1) }, funcr.Options{})))
+	cancel()
+	b.work(ctx)
+	require.Zero(t, logged.Load())
+}
+
+// An informer that missed a delete, as over a watch that broke, hands its handler a tombstone, whose object is the
+// result as the informer last held it.
+func TestATombstoneQueuesTheClusterOfItsResult(t *testing.T) {
+	b := newBuilder(t, nil, fixed{})
+	b.opts.Quiet = 10 * time.Millisecond
+	held, err := trim(shopBFailed.DeepCopy())
+	require.NoError(t, err)
+	b.changed(cache.DeletedFinalStateUnknown{Key: nameOf(shopBFailed), Obj: held})
+	require.Equal(t, clusterB, queued(t, b))
+}
+
+// Between its lists, the builder keeps of each result what tells which cluster changed, so that the results don't stay
+// in the manager's memory whole.
+func TestTheInformerKeepsNoResultBody(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	b := New(Options{Results: hub, Clusters: fixed{clusterA: spoke}, APIPoll: 10 * time.Millisecond})
+	start(t.Context(), t, b)
+	store := func() []any {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.informer == nil {
+			return nil
+		}
+		return b.informer.GetStore().List()
+	}
+	require.Eventually(t, func() bool { return len(store()) == len(fixtures()) }, 10*time.Second, 10*time.Millisecond)
+
+	clusters := map[string]string{}
+	for _, obj := range store() {
+		r := obj.(*fleetv1alpha1.Result)
+		require.NotEmpty(t, r.ResourceVersion, r.Name)
+		require.Equal(t, fleetv1alpha1.Result{
+			ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion},
+			Resource:   fleetv1alpha1.ObjectRef{Cluster: r.Resource.Cluster},
+		}, *r, "no playbook, subject, outcome, message or properties")
+		clusters[r.Name] = ptr.Deref(r.Resource.Cluster, "")
+	}
+	want := map[string]string{}
+	for _, r := range fixtures() {
+		want[nameOf(r)] = ptr.Deref(r.Resource.Cluster, "")
+	}
+	require.Equal(t, want, clusters)
+}
+
+// The informer's lists page as its reflector asks, so that a relist that the server can't stream reads the results in
+// pages of 500, and not all at once.
+func TestTheInformersListsKeepTheirPages(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	lw := newBuilder(t, hub, fixed{clusterA: spoke}).listWatch()
+	var names []string
+	options := metav1.ListOptions{Limit: 2}
+	for {
+		page, err := lw.ListWithContext(t.Context(), options)
+		require.NoError(t, err)
+		list := page.(*fleetv1alpha1.ResultList)
+		require.LessOrEqual(t, len(list.Items), 2)
+		for _, r := range list.Items {
+			names = append(names, r.Name)
+		}
+		if options.Continue = list.Continue; options.Continue == "" {
+			break
+		}
+	}
+	want := make([]string, 0, len(fixtures()))
+	for _, r := range fixtures() {
+		want = append(want, nameOf(r))
+	}
+	require.ElementsMatch(t, want, names, "each result once")
+}
+
+// start runs b until the test ends, or until stop, which returns what Start returned; ctx gives Start its logger.
+func start(ctx context.Context, t *testing.T, b *Builder) (stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	stopped := make(chan error, 1)
+	go func() { stopped <- b.Start(ctx) }()
+	stop = sync.OnceValue(func() error {
+		cancel()
+		return <-stopped
+	})
+	t.Cleanup(func() { require.NoError(t, stop(), "Start returns nil once its context ends") })
+	return stop
+}
+
+// requireReports waits until c holds the reports of keys, with the label or without, and no other.
+func requireReports(t *testing.T, c client.Reader, keys ...client.ObjectKey) {
+	t.Helper()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var namespaced clusterv1alpha1.ResourceReportList
+		var clustered clusterv1alpha1.ClusterResourceReportList
+		if !assert.NoError(collect, c.List(t.Context(), &namespaced)) || !assert.NoError(collect, c.List(t.Context(), &clustered)) {
+			return
+		}
+		held := make([]client.ObjectKey, 0, len(namespaced.Items)+len(clustered.Items))
+		for _, r := range namespaced.Items {
+			held = append(held, client.ObjectKeyFromObject(&r))
+		}
+		for _, r := range clustered.Items {
+			held = append(held, client.ObjectKeyFromObject(&r))
+		}
+		assert.ElementsMatch(collect, keys, held)
+	}, 10*time.Second, 10*time.Millisecond)
+}

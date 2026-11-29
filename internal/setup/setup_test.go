@@ -42,7 +42,8 @@ func TestTheSchemeKnowsNoGroupOfTheOldPlanes(t *testing.T) {
 	require.False(t, scheme.IsGroupRegistered("triage.vexplain.bedag.ch"))
 }
 
-// The engine reads the hub's evidence and writes its results, of the fleet group; the manager reads no spoke's own.
+// The engine reads the hub's evidence and writes its results, of the fleet group; the report builder reaches the cluster
+// group's reports through a client of its own, so the manager's scheme holds none of a spoke's kinds.
 func TestTheSchemeKnowsTheFleetGroup(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, setup.AddToScheme(scheme))

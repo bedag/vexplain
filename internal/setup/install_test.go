@@ -74,7 +74,9 @@ func TestTheManagersRoleWatchesNoSecret(t *testing.T) {
 const (
 	verbCreate = "create"
 	verbGet    = "get"
+	verbList   = "list"
 	verbPatch  = "patch"
+	verbUpdate = "update"
 	// installDefault is the directory of the single-cluster install.
 	installDefault = "default"
 	installHub     = "hub"
@@ -588,16 +590,23 @@ func grantsOnTheGroups(rules []rbacv1.PolicyRule) map[string][]string {
 	return grants
 }
 
+// reportWrites are the verbs with which the report builder keeps the reports of the hub's own cluster.
+var reportWrites = []string{verbCreate, "delete", verbGet, verbList, verbUpdate}
+
 // managerGrants are what the manager's role holds on the two servers' groups: the engine reads the hub's evidence and
-// keeps its results there, and reads nothing of a spoke's.
+// keeps its results there, and the report builder reads the results and keeps the reports of the hub's own cluster
+// through its spoke API server.
 var managerGrants = map[string][]string{
-	groupHub + "/evidences": readVerbs,
-	groupHub + "/results":   {verbCreate, "delete", verbGet, "list", "update", "watch"},
+	groupHub + "/evidences":                readVerbs,
+	groupHub + "/results":                  {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
+	groupSpoke + "/resourcereports":        reportWrites,
+	groupSpoke + "/clusterresourcereports": reportWrites,
 }
 
-// The engine reads the evidence in the hub API server and stores its results there, and the Rule and Playbook
-// controllers write the status of what they compile.
-func TestTheManagerReadsEvidenceAndWritesResultsOfTheFleetGroupAlone(t *testing.T) {
+// The engine reads the evidence in the hub API server and stores its results there, the report builder writes the
+// reports of the hub's own cluster, and the Rule and Playbook controllers write the status of what they compile. No
+// other role of role.yaml, the namespaced manager-role included, grants anything on the two servers' groups.
+func TestTheManagersRoleHoldsWhatTheEngineAndTheReportBuilderUse(t *testing.T) {
 	roles := rolesIn(t, "role.yaml")
 	role := roles["ClusterRole/manager-role"]
 	require.Equal(t, managerGrants, grantsOnTheGroups(role.Rules))
@@ -605,16 +614,18 @@ func TestTheManagerReadsEvidenceAndWritesResultsOfTheFleetGroupAlone(t *testing.
 		require.Equal(t, readVerbs, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource), resource)
 		require.Equal(t, []string{verbGet, verbPatch, "update"}, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource+"/status"), resource)
 	}
+	require.Contains(t, roles, "Role/manager-role")
 	for name, r := range roles {
-		for _, rule := range r.Rules {
-			require.NotContains(t, rule.APIGroups, groupSpoke, name)
+		if name != "ClusterRole/manager-role" {
+			require.Empty(t, grantsOnTheGroups(r.Rules), name)
 		}
 	}
 }
 
 // Evidence, results and the cluster-scoped reports reach admins, who hold every right, the SOC, which an admin binds
-// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results: no other role of
-// an install grants a verb on them. One role.yaml makes the manager's role of every install, a spoke's included.
+// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, and whose report
+// builder writes the reports: the manager's role holds managerGrants in each install, and no other role of an install
+// grants a verb on them. One role.yaml makes the manager's role of every install, a spoke's included.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	guarded := []string{"evidences", "results", "clusterresourcereports"}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
