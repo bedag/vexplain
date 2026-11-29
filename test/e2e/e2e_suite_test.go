@@ -78,6 +78,19 @@ var _ = BeforeSuite(func() {
 	Expect(utils.LoadImageToKindClusterWithName(apiServerImage)).To(Succeed())
 
 	By("installing the CRDs, the manager and the API servers")
+	applyTheInstall()
+	_, err = utils.Run(exec.Command("kubectl", "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s"))
+	Expect(err).NotTo(HaveOccurred())
+
+	By("waiting until the aggregator finds both API servers available")
+	for _, s := range apiServers {
+		waitForTheAPIService(s.apiService, s.evidences)
+	}
+})
+
+// applyTheInstall renders the suite's install with kustomize and applies it with kubectl: before the specs, and again
+// where a spec has taken part of it away.
+func applyTheInstall() {
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
 		kustomize = "bin/kustomize"
@@ -88,14 +101,7 @@ var _ = BeforeSuite(func() {
 	apply.Stdin = strings.NewReader(rendered)
 	_, err = utils.Run(apply)
 	Expect(err).NotTo(HaveOccurred())
-	_, err = utils.Run(exec.Command("kubectl", "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s"))
-	Expect(err).NotTo(HaveOccurred())
-
-	By("waiting until the aggregator finds both API servers available")
-	for _, s := range apiServers {
-		waitForTheAPIService(s.apiService, s.evidences)
-	}
-})
+}
 
 // AfterSuite checks the pods of the manager and the API servers once every spec has run, in whatever order Ginkgo ran
 // the containers.
