@@ -70,8 +70,8 @@ type Kind struct {
 	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
 	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data:
 	// the field manager skips an update or a patch of an object without them, where it would walk all of the data, and
-	// a create walks it once. A server-side apply of such an object is refused in the handler chain, since the field
-	// manager would first give the fields that it finds to a manager of its own.
+	// a create walks it once. The handler chain refuses a server-side apply of Evidence, the one such kind, since the
+	// field manager would first give the fields that it finds to a manager of its own.
 	KeepsNoManagedFields bool
 	// Fields returns the fields of an object of the kind that a list or a watch may select by, besides metadata.name and
 	// metadata.namespace, by their names, such as scope.kind. It returns the same names for every object, an empty one

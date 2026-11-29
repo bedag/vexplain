@@ -68,8 +68,10 @@ type AgentProfileReconciler struct {
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=modelconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles/status,verbs=update
 
-// The guidance is read from the cache of CacheOptions, which holds the ConfigMaps of the operator's namespace only.
-// No binary runs the controller yet, so no role is made of these markers.
+// The guidance is read from a cache that holds the ConfigMaps of the operator's namespace only, as CacheOptions has it,
+// so the rule is a Role in that namespace. No binary runs the controller yet, so no role is made of these markers; the
+// manager that runs it again must get the ConfigMap entry of CacheOptions back into setup.CacheOptions.
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch,namespace=vexplain-system
 
 // Reconcile checks the AgentProfile and records the result in its Ready condition and its worstCaseContextTokens. A
 // profile that isn't Ready is Stalled: each reason needs a change of the profile, of its ModelConfig or of its

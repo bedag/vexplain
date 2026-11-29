@@ -128,7 +128,7 @@ type syftPath struct {
 // an ID.
 //
 // The SBOM's document is Syft's JSON without its file lists (reduceSBOM), which the vulnerabilities
-// collector hands Grype as it is, as phase 2b did: Grype then matches all that the document holds. The
+// collector hands Grype as it is: Grype then matches all that the document holds. The
 // packages are the document's artifacts, under the document's IDs, by which a match names its package.
 //
 // The SBOM names the catalogers that failed (failedCatalogers), whose packages it may lack, each with its package types

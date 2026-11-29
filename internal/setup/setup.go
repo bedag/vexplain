@@ -82,7 +82,7 @@ var (
 //
 // It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
 // deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
-// read the pods of the cluster, and the operator doesn't (design 5.5).
+// read the pods of the cluster, and the operator doesn't.
 //
 // It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
 // operatorNamespace, that carry the collector label: those through which the deployer grants the

@@ -135,8 +135,10 @@ cluster.
 - **The hub's controllers have a package tree and a role of their own.** The controllers only the hub runs (Rule,
   Playbook, Spoke, the engine and the report builder) live apart, with the role `manager-hub`. What every mode runs,
   the OperatorConfig controller and the Collector deployer (a hub runs collectors too), keeps the manager's role, so
-  a spoke-only manager holds no hub rights. In phase 6 they run as two Deployments, and the hub's own cluster becomes
-  a cluster entry like any other, with labels of its own **[call]**.
+  a spoke-only manager holds no hub rights but one: until phase 6, the manager's role still grants get and patch on
+  the hub's APIService by name, since the code that sets the APIServices' CA bundles runs in every mode and names
+  both. In phase 6 they run as two Deployments, and the hub's own cluster becomes a cluster entry like any other, with
+  labels of its own **[call]**.
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports and namespaces,
   and writes each spoke's reports. Its credential on a spoke allows exactly that. No spoke holds a credential for the
   hub.

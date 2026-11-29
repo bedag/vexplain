@@ -54,7 +54,7 @@ type Firer interface {
 	Fire(ctx context.Context, collector string, req *collectorv1alpha1.FireRequest) error
 }
 
-// Scheduler runs the schedules of the collectors (design 5.2). For each Collector that is Ready for its
+// Scheduler runs the schedules of the collectors. For each Collector that is Ready for its
 // generation, it fires each schedule that the Collector's status lists at the times of its cron expression, in UTC,
 // and fires every schedule once for each new value of the Collector's run-now annotation. A fire calls the collector's
 // Fire, with the Collector's settings and the context of the cluster.

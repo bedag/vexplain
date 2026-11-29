@@ -41,7 +41,8 @@ the garbage collector never deletes a result that the engine has just given to a
   `CollectorRuntimeConfig`, with the role `manager-role`. In the modes that run the hub, the default `HubAndSpoke` and
   `Hub`, it also runs the controllers of `Spoke`, `Rule` and `Playbook`, the engine and the report builder, with the
   role `manager-hub`. The default and hub installs bind the manager both roles, and the spoke install only
-  `manager-role`, so a spoke's manager holds no hub rights.
+  `manager-role`, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and
+  patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
 - The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build, and the manager

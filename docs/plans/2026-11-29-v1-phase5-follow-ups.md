@@ -330,8 +330,8 @@ The Collector deployer runs in every mode, since a hub runs collectors too (`set
 - [ ] **Step 2: The docs.**
   - **README:** the report kinds and the lookup command; the manager's roles per install; no AgentProfile controller.
   - **AGENTS.md:**
-    - layout: `internal/controller/hub/config`, `internal/controller/spoke`, `internal/controller/hub/clusters`;
-    - roles: `manager-hub` and `manager-spoke`, and `internal/agent/profile` unwired;
+    - layout: `internal/controller/hub/config` and `internal/controller/hub/clusters`, and no spoke package;
+    - roles: `manager-role` and `manager-hub`, no spoke role, and `internal/agent/profile` unwired;
     - the depguard rules;
     - the reports bullet: kind names, and the clusters package.
   

@@ -805,7 +805,7 @@ func TestAScanThatWaitsForASlotEndsWithItsCall(t *testing.T) {
 	require.Len(t, runner.ran(), 1)
 }
 
-// The scan Job runs the collector's own image with the scan subcommand and 2a's arguments, in the collector's
+// The scan Job runs the collector's own image with the scan subcommand and the scan's flags, in the collector's
 // namespace, with the credentials of the pod, the settings, and the label of vexplain's own
 // pods, so that no presence collector takes its pod for a workload.
 func TestTheScanJobIsWhatTheSettingsSay(t *testing.T) {

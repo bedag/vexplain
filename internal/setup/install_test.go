@@ -225,7 +225,7 @@ func kinds(objects map[string]map[string]any, kind string) []string {
 	return names
 }
 
-// Each install sets the mode that it runs (design 5.1). A spoke ships the collectors that need its cluster and the
+// Each install sets the mode that it runs. A spoke ships the collectors that need its cluster and the
 // hub's access, and not the scanner. A hub ships no presence and no network reach. The single-cluster
 // install passes no mode, so it stays HubAndSpoke.
 func TestEachInstallRunsItsMode(t *testing.T) {
@@ -279,7 +279,7 @@ func TestEveryBindingOfAnInstallNamesItsOwnServiceAccount(t *testing.T) {
 
 // The manager holds the roles of what its install runs. Every install binds it manager-role, of what every mode runs,
 // and the installs that run the hub, the end-to-end suite's included, bind it manager-hub besides, each a ClusterRole
-// and a Role of the operator's namespace. A spoke's manager holds no right of the hub's.
+// and a Role of the operator's namespace. A spoke's manager holds no right of the hub's controllers.
 func TestEachInstallBindsTheManagerTheRolesOfWhatItRuns(t *testing.T) {
 	manager := rbacv1.Subject{Kind: kindServiceAccount, Name: "vexplain-controller-manager", Namespace: "vexplain-system"}
 	everyMode := []string{"ClusterRole/vexplain-collector", "ClusterRole/vexplain-collector-namespaced",
@@ -728,7 +728,7 @@ var (
 // Every mode runs the Collector deployer and the OperatorConfig controller, so manager-role keeps every rule that they
 // use. It holds nothing that only the hub's controllers use: nothing on the hub's group, nothing but reading on Rules,
 // Playbooks and Spokes, and no write of the reports, so that a spoke's manager, which binds it alone, holds no right of
-// the hub's.
+// the hub's controllers.
 func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 	roles := rolesIn(t, "role.yaml")
 	for name, want := range map[string]map[string][]string{

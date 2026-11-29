@@ -44,7 +44,7 @@ import (
 // counts routes to. It is exposed too when a pod of it is reached on its node's address, as a node port is: on the
 // node's network unless the host network is internal, and else through a host port unless the host ports are
 // internal. The settings say what counts. Each setting that is left out counts everything of its kind, which errs
-// towards urgency (design 6.4).
+// towards urgency.
 //
 // The settings also name the peers that the admin trusts, such as an ingress controller or monitoring: a peer of a
 // policy's rule that one of them matches doesn't widen a workload's internal reach. Trust narrows

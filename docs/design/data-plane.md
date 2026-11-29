@@ -234,8 +234,9 @@ spec:
 
 - **`subject`** is the kind of thing a finding belongs to, and what the triage plane judges once. For CVEs it is the
   image; for the role review it is the role. It is immutable: to change it, delete the playbook and create it again.
-- **`report`** lists the Kubernetes kinds whose objects get a report. They must be real Kubernetes kinds. A cluster
-  that doesn't serve one of them gets one error row in that resource's report (section 7.1).
+- **`report`** lists the Kubernetes kinds whose objects get a report. They must be real Kubernetes kinds. A resource
+  on a cluster that doesn't serve its kind gets no new report, and a report that it already has becomes one error row
+  that says why (section 7.1).
 - **Which resources a subject is reported on** comes from its evidence: the `resources` of its records, of the
   playbook's report kinds. A subject that is itself of a report kind is reported on itself.
 - **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
@@ -438,8 +439,10 @@ results:
   report without the label, unless it needs that report's name **[call]**.
 - **Resource owners read their reports** through a ClusterRole that aggregates into the built-in `view` role.
 - **Owners find the report of a resource** with field selectors on `scope.kind` and `scope.name`, as in
-  `kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop`.
-  Docs write the full resource name, since `reports` alone can mean another group's kind.
+  `kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop`,
+  rather than with labels: a label value holds at most 63 characters, while a resource's name can hold 253. A lookup
+  reads the namespace's reports to filter them. Docs write the full resource name, since `reports` alone can mean
+  another group's kind.
 
 ### 7.2 Built whole, never merged
 

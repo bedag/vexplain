@@ -44,7 +44,7 @@ func definitions() map[string]common.OpenAPIDefinition {
 
 var evidenceRequired = []string{"type", fSource, "time", fSubject, "data"}
 
-// requiredFields are the fields that each kind's schema requires; phase 2's strategies enforce the rest of the bounds.
+// requiredFields are the fields that each kind's schema requires; the API servers' strategies enforce the rest of the bounds.
 var requiredFields = map[string][]string{
 	clusterPkg + "ObjectRef":     {fKind, fName},
 	clusterPkg + "Evidence":      evidenceRequired,

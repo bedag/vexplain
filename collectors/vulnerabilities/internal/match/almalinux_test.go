@@ -34,7 +34,7 @@ import (
 // vulnerability that one of AlmaLinux's own advisories says a release fixed, by its unaffected records. Both are per
 // module stream: with an RPM's modularity label, only the records of its own stream apply to it; without the label,
 // those of every stream do, and a stream that fixed a vulnerability hides it in another stream that didn't. The
-// document gives Grype the label of the sbom evidence, as Syft's JSON gave it in phase 2b.
+// document gives Grype the label of the sbom evidence, as Syft's own JSON gives it.
 //
 // The records: one CVE that RHEL discloses for the streams nodejs:18 and nodejs:20, and AlmaLinux's advisories that
 // fix it in each stream. nodejs:18 has the fix in a version below any of nodejs:20.

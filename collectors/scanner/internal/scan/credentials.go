@@ -34,7 +34,7 @@ import (
 
 // The scanner reads the pull secrets that a pod names, its service account and that account's pull secrets, in whatever
 // namespace the pod runs, and the Secrets that the admin lists in adminPullSecrets, in the operator's, one at a time
-// with get (design 6.11). It never lists or watches either, so it can't enumerate the Secrets of the cluster. Its
+// with get. It never lists or watches either, so it can't enumerate the Secrets of the cluster. Its
 // capabilities declare the permission.
 
 // CredentialSource builds the credentials that a scan Job pulls its image with.

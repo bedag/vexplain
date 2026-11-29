@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package jobs runs a throwaway Job for a collector, and reads the one line that its pod prints: the pattern of
-// phase 2a's scans, which any collector can use, and none has to (the design of collectors,
+// the scanner's scans, which any collector can use, and none has to (the design of collectors,
 // evidence and rules gives the reasons, docs/design/2026-10-31-collectors-evidence-rules.md, section 5.4).
 //
 // The Job keeps its isolation, whatever its Spec says:

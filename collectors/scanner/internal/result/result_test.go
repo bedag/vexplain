@@ -303,7 +303,7 @@ func TestParseReturnsTheReasonOfAnErrorLine(t *testing.T) {
 }
 
 // TestErrorReasonsAreSpelledAsTheFactsRecordThem pins the spelling of the seven reasons, in the
-// wire format and in the failures that vexplain records, whose reasons are the scans' of phase 2a.
+// wire format and in the failures that vexplain records, which carry a scan's reason as it is.
 func TestErrorReasonsAreSpelledAsTheFactsRecordThem(t *testing.T) {
 	cases := []struct {
 		reason result.ErrorReason

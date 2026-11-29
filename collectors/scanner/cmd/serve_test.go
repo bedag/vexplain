@@ -51,7 +51,7 @@ import (
 // These tests cover the subcommands of the binary, and what serve reads from its environment and its own pod. The
 // tests of scan are in main_test.go, and those of the collector that serve serves in internal/scan.
 
-// A scan Job runs the binary with the subcommand scan, which is the scan of phase 2a.
+// A scan Job runs the binary with the subcommand scan, which scans one image.
 func TestTheSubcommandScanScans(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 

@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest, as phase 2a's
-// scan runner did, and returns what the Job found in each platform manifest of the image, two pieces
+// Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest,
+// and returns what the Job found in each platform manifest of the image, two pieces
 // of evidence per manifest: its SBOM, of the core type ch.bedag.vexplain.sbom.v1alpha1, which the
 // vulnerabilities collector matches, and its image contents, of the scanner's own type
 // ch.bedag.vexplain.scanner.image-contents.v1alpha1, which the rules read.
@@ -94,8 +94,8 @@ const (
 	defaultSlotWait = 30 * time.Second
 )
 
-// The reasons of the failures that the scanner gives, besides those of a scan's error line, which are phase 2a's, and
-// the reason of that line that the scanner explains.
+// The reasons of the failures that the scanner gives, besides those of a scan's error line, and the reason of that line
+// that the scanner explains.
 const (
 	internal     = string(result.ErrorReasonInternal)
 	tooLarge     = string(result.ErrorReasonTooLarge)
@@ -339,7 +339,7 @@ type scanCall struct {
 //   - It finds the collector's own image, which its Job runs.
 //   - It takes the pods that the parameters name and whose status says that they run the digest. Without any pod and
 //     without a platform in the parameters, it fails with NotRunning.
-//   - It builds the pull credentials from one of the pods, as phase 2a did: a pod that pulled the digest from one of
+//   - It builds the pull credentials from one of the pods: a pod that pulled the digest from one of
 //     the parameters' repositories, from that repository, or else the first pod, from the first repository. They are
 //     the logins of the pod's pull secrets and of its service account's, then those of the Secrets that
 //     adminPullSecrets names, each for the registry that the scan pulls from: the repository's, or
@@ -347,13 +347,13 @@ type scanCall struct {
 //     parameters' repositories in turn, until one pulls: see pullOrder.
 //   - It scans the platforms of the parameters, joined with those of the pods' nodes. Without any platform, it fails
 //     with Internal.
-//   - It runs the Job with its own image and the scan subcommand, with phase 2a's arguments.
-//   - It checks the Job's line as phase 2a did, and returns two events per manifest, about manifest/ and its digest:
+//   - It runs the Job with its own image and the scan subcommand, with the flags that jobSpec gives it.
+//   - It checks the Job's line, and returns two events per manifest, about manifest/ and its digest:
 //     its SBOM and its image contents, each with its platform, its completeness as the coverage, and the time the
 //     scan ended. An event whose data compresses above what vexplain's evidence store holds, or whose message is more
 //     than the collector API holds, fails the scan as TooLarge, and none of the evidence is returned.
 //
-// A Job that failed gives phase 2a's reasons: those of the scan's error line, TimedOut for a Job past its deadline,
+// A Job that failed gives these reasons: those of the scan's error line, TimedOut for a Job past its deadline,
 // and Internal for a scan that doesn't fit what was asked. Unauthorized, when the registry took none of the logins,
 // names the registry and the pull secrets that it tried, and nothing of their content. An error is for what keeps the
 // scan from running at all, such as the collector's own image, a pod or a pull secret that can't be read, or a Job
@@ -630,7 +630,7 @@ func pullSource(pods []corev1.Pod, digest string, repositories []string) (*corev
 	return &pods[0], repositories[0]
 }
 
-// jobSpec returns the scan Job of call: image, the collector's own, with the scan subcommand and phase 2a's arguments,
+// jobSpec returns the scan Job of call: image, the collector's own, with the scan subcommand and the scan's flags,
 // in the collector's namespace, with a Docker config for each of logins, in their order, and the settings. Its
 // environment is scanPod's env and nothing else: the collector's own proxy is not copied.
 //

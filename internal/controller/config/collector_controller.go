@@ -97,7 +97,7 @@ const (
 )
 
 // CollectorReconciler is the deployer: it runs the collector that each Collector installs, from its package, and
-// keeps its Ready condition, as design 5.2 to 5.4, 5.8 and 5.9 describe.
+// keeps its Ready condition.
 //
 // For each Collector it keeps, in the operator's namespace, the collector's TLS Secret through the Authority, its
 // service account, its Service and its Deployment, all labelled with the Collector's name and owned by the Collector,

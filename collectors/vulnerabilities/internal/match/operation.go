@@ -17,7 +17,7 @@ limitations under the License.
 // Package match is the vulnerabilities collector: the hub's one vulnerability database. Its operation match turns the
 // SBOM of a manifest, evidence of the core type sbom that any producer can deliver, into findings, by
 // running the Grype CLI on the SBOM's document, or on a document of Syft's JSON that it makes of the SBOM's packages
-// when the producer sent none (which phase 2a built as an HTTP service). Its operation describe, which
+// when the producer sent none. Its operation describe, which
 // package describe holds, says what the database holds for one vulnerability. Its Watch sends no evidence: it only
 // says when the database has changed, so that vexplain matches the manifests again.
 //
@@ -262,11 +262,11 @@ func settingsOf(raw json.RawMessage) (settings, []string) {
 // Invoke runs describe when it is asked for, and else match for a manifest, manifest/ and its digest, with the SBOM of
 // the manifest as the input:
 //   - Without a database it fails with NotReady, and runs nothing.
-//   - It waits for one of maxConcurrent places, and runs Grype on the SBOM's document as it is, as phase 2b did with
-//     Syft's JSON. An SBOM without a document gets one of Syft's JSON that match makes of its
+//   - It waits for one of maxConcurrent places, and runs Grype on the SBOM's document as it is. An SBOM without a
+//     document gets one of Syft's JSON that match makes of its
 //     packages (documentOf). Grype reads the document from a file of match's own, which it removes afterwards.
 //   - It returns one findings event about the manifest, with the input's platform, and the database's version as the
-//     findings' version. The matches are 2a's: severities, fix states and fixed versions, and known exploitation from
+//     findings' version. The matches carry severities, fix states and fixed versions, and known exploitation from
 //     Grype's own field, with the CVSS vectors besides. Each names its package by the package's ID in the SBOM.
 //
 // Input that holds no SBOM that match can match fails with InvalidInput, and Grype's matches that no evidence can hold

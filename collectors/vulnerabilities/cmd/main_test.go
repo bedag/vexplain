@@ -49,7 +49,8 @@ func TestTheCollectorIsNamedForItsCollector(t *testing.T) {
 	require.Equal(t, version, newCollector(func(string) string { return "" }).Info().Version)
 }
 
-// The settings come from the Collector, so the binary takes no arguments: the flags that it had in phase 2a are gone.
+// The settings come from the Collector, so the binary takes no arguments, not even --listen, which it took as an HTTP
+// service.
 func TestTheCollectorTakesNoArguments(t *testing.T) {
 	quietLogs(t)
 

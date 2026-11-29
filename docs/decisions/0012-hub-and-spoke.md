@@ -12,9 +12,10 @@
   contract between them.
 - **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine and the
   report builder run only on the hub, under the role `manager-hub`. What every mode runs, the OperatorConfig
-  controller and the Collector deployer, keeps the manager's role, so a spoke-only manager holds no hub rights. In
-  phase 6 they run as two Deployments, and the hub's own cluster becomes a cluster entry like any other, as Red Hat
-  ACM's `local-cluster`, with labels of its own.
+  controller and the Collector deployer, keeps the manager's role, so a spoke-only manager holds no hub rights but one:
+  until phase 6, the manager's role still grants get and patch on the hub's APIService by name. In phase 6 they run as
+  two Deployments, and the hub's own cluster becomes a cluster entry like any other, as Red Hat ACM's `local-cluster`,
+  with labels of its own.
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports and namespaces,
   and writes its reports; its credential on a spoke allows that and the renewal of its own token, nothing else.
 

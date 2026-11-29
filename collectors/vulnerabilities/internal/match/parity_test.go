@@ -35,8 +35,8 @@ import (
 // distribution, so a document that gives it the same packages gets the same matches, and the tests need no
 // vulnerability database to tell.
 //
-// Phase 2b handed Grype Syft's JSON. The sbom type keeps of each package its ID, name, version, type, purl and CPEs,
-// and Grype reads more of Syft's JSON than that:
+// Before the sbom type, the scanner handed Grype Syft's JSON. The sbom type keeps of each package its ID, name, version,
+// type, purl and CPEs, and Grype reads more of Syft's JSON than that:
 //   - an OS package's source package, from its metadata: the document carries it, from the purl's qualifier upstream;
 //   - the distribution, from Syft's: the document carries the SBOM's;
 //   - more metadata, which the document doesn't carry, and whose absence can only make Grype more lenient, as lenient
@@ -174,9 +174,9 @@ func withoutDocument(t *testing.T, root string) evidence.SBOM {
 	return sbom
 }
 
-// withoutFileLists returns the path of a file that holds Syft's JSON at path without its file lists, as phase 2b
-// handed it to Grype: without artifactRelationships and the top-level files, and without the files in each package's
-// metadata.
+// withoutFileLists returns the path of a file that holds Syft's JSON at path without its file lists, as the scanner
+// handed it to Grype before the sbom type: without artifactRelationships and the top-level files, and without the files
+// in each package's metadata.
 func withoutFileLists(t *testing.T, path string) string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -319,12 +319,12 @@ func TestTheDocumentGivesGrypeTheDistributionOfTheSBOM(t *testing.T) {
 	}
 }
 
-// With its document, the scanner's sbom evidence gives Grype Syft's JSON as phase 2b gave it, without its file lists
-// and otherwise as Syft wrote it. Grype reads the very same packages from it, with no difference at all, metadata,
-// source packages and distribution included, so it finds what it found in phase 2b, also when a later Grype reads
-// more of the document. From Syft's full JSON, Grype reads the same but for the file lists of apk packages, which
-// Grype reads only to drop a package that another owns (lenient).
-func TestTheSBOMsDocumentGivesGrypeWhatPhase2bGaveIt(t *testing.T) {
+// With its document, the scanner's sbom evidence gives Grype Syft's JSON as the scanner gave it before the sbom type,
+// without its file lists and otherwise as Syft wrote it. Grype reads the very same packages from it, with no
+// difference at all, metadata, source packages and distribution included, so it finds what it found before, also when
+// a later Grype reads more of the document. From Syft's full JSON, Grype reads the same but for the file lists of apk
+// packages, which Grype reads only to drop a package that another owns (lenient).
+func TestTheSBOMsDocumentGivesGrypeWhatItGotBeforeTheSBOMType(t *testing.T) {
 	for _, root := range []string{rootAPK, rootDpkg, rootRPM} {
 		t.Run(root, func(t *testing.T) {
 			sbom, err := os.ReadFile(filepath.Join(scannerTestdata, "sbom-"+root+".json"))
@@ -347,9 +347,9 @@ func TestTheSBOMsDocumentGivesGrypeWhatPhase2bGaveIt(t *testing.T) {
 	}
 }
 
-// Phase 2b's input, as the document of the sbom evidence: Grype reads it as it is, so it gets the matches of the Grype
-// wrapper's golden output, which Grype v0.121.0 found in it in phase 2b, and each names a package of the SBOM.
-func TestADocumentGetsTheMatchesThatPhase2bsInputGot(t *testing.T) {
+// The Grype wrapper's input, as the document of the sbom evidence: Grype reads it as it is, so it gets the matches of
+// the wrapper's golden output, which Grype v0.121.0 found in it, and each names a package of the SBOM.
+func TestADocumentGetsTheMatchesThatTheGrypeWrappersInputGot(t *testing.T) {
 	old := filepath.Join("..", "grype", "testdata", "sbom.json")
 	content, err := os.ReadFile(old)
 	require.NoError(t, err)
@@ -360,7 +360,7 @@ func TestADocumentGetsTheMatchesThatPhase2bsInputGot(t *testing.T) {
 
 	handed, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.JSONEq(t, string(content), string(handed), "Grype reads phase 2b's input as it is")
+	require.JSONEq(t, string(content), string(handed), "Grype reads the wrapper's input as it is")
 	requireIdenticalPackages(t, old, path)
 	requireGoldenMatchesNamePackagesOf(t, sbom)
 }
@@ -436,11 +436,11 @@ func TestTheDocumentGivesGrypeTheModularityLabelOfEachRPM(t *testing.T) {
 	require.Equal(t, []pkg.UpstreamPackage{{Name: "app-src", Version: "1.0-1"}}, pkgs[pkg3].Upstreams)
 }
 
-// The Grype wrapper's golden output is what Grype v0.121.0 found, on 2026-10-30, in the SBOM that phase 2b's image
-// contents carried for two packages of Alpine 3.12 (internal/grype/testdata). The sbom evidence of the same packages
-// gets a document from which Grype reads the same packages, with the same IDs, so it gets the same matches, and each
-// match names a package of the SBOM.
-func TestAnSBOMGetsTheMatchesThatPhase2bsInputGot(t *testing.T) {
+// The Grype wrapper's golden output is what Grype v0.121.0 found, on 2026-10-30, in the SBOM that the image contents
+// carried for two packages of Alpine 3.12 before the sbom type (internal/grype/testdata). The sbom evidence of the same
+// packages gets a document from which Grype reads the same packages, with the same IDs, so it gets the same matches,
+// and each match names a package of the SBOM.
+func TestAnSBOMGetsTheMatchesThatTheGrypeWrappersInputGot(t *testing.T) {
 	old := filepath.Join("..", "grype", "testdata", "sbom.json")
 	sbom := sbomOfSyftJSON(t, old)
 

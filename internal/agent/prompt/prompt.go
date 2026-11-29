@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package prompt holds the agent's system prompt (main design 6.6.1). The core is the operator's: the role, the tool
+// Package prompt holds the agent's system prompt. The core is the operator's: the role, the tool
 // contract, the evidence rules and the rule that "not affected" needs strong evidence, which the loop and the validator
 // depend on. The guidance follows it, and an AgentProfile can replace the guidance shipped here with its own. The
 // guidance of the case's Investigation comes last.

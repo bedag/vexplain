@@ -21,8 +21,8 @@ limitations under the License.
 package hubaccess
 
 // What the hub's check of a spoke reads: the namespaces, for the cluster's identity, and the OperatorConfigs, for the
-// name that the spoke gives its cluster. The read of the OperatorConfigs serves that check alone, until phase 6 brings
-// the hub's reads of a spoke on the new path.
+// name that the spoke gives its cluster. The read of the OperatorConfigs serves that check alone, until the hub also
+// watches the spoke's evidence and reports with this access.
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 

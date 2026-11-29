@@ -29,12 +29,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// HubAccount is the ServiceAccount of the hub on a spoke, in the operator's namespace (design 5.4).
+// HubAccount is the ServiceAccount of the hub on a spoke, in the operator's namespace.
 const HubAccount = "vexplain-hub"
 
 // GrantHub creates the hub's ServiceAccount in namespace of the cluster that c writes, with what the spoke's install
 // grants it, as the role hub-reader of config/rbac/hub-access has it: the reads of the namespaces, for the cluster's
-// identity, and of the OperatorConfigs, for its name, and the renewal of its own token (design 5.4). It stands in for a
+// identity, and of the OperatorConfigs, for its name, and the renewal of its own token. It stands in for a
 // spoke's install in the tests that connect the hub to a spoke.
 func GrantHub(ctx context.Context, c client.Client, namespace string) error {
 	subjects := []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Namespace: namespace, Name: HubAccount}}

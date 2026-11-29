@@ -82,7 +82,7 @@ HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
 # config/apiserver/base, which the manager doesn't hold.
 APISERVER_PACKAGES = ./internal/apiserver/...
 # The controllers that only the hub runs make a role of their own, manager-hub in config/rbac/hub, which the installs
-# that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's.
+# that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's controllers.
 HUB_PACKAGES = ./internal/controller/hub/...
 MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES))" | paste -sd ';' -)
 
