@@ -303,6 +303,23 @@ func TestDiscoveryIsAskedOncePerKind(t *testing.T) {
 		discovery.asked)
 }
 
+// A comparison's plan takes each resource's results out of their grouping as it builds the resource's report, so that
+// the comparison doesn't hold the results and the reports built of them together.
+func TestThePlanLetsGoOfEachResourcesResults(t *testing.T) {
+	resources := map[playbook.Ref][]fleetv1alpha1.Result{}
+	for _, r := range append(fixtures(), on(widget("w1"), shopPassed)) {
+		if ptr.Deref(r.Resource.Cluster, "") == clusterA {
+			ref := playbook.RefOf(r.Resource)
+			resources[ref] = append(resources[ref], r)
+		}
+	}
+	p, err := newPlan(mapper(), resources)
+	require.NoError(t, err)
+	require.Len(t, p.want, 3, "shop's, viewer's and admin's")
+	require.Len(t, p.unplaced, 1, "widget's, of a kind that mapper doesn't know")
+	require.Empty(t, resources)
+}
+
 func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	w1, shopX, adminInTeamA := widget("w1"), *shop.DeepCopy(), *admin.DeepCopy()
 	shopX.Namespace, shopX.Name = nil, "shop-x"

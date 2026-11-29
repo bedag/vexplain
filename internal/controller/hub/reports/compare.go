@@ -108,7 +108,7 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 
 // results returns the hub's results about the resources of cluster, by resource.
 //
-// shortcut: a comparison lists every result of the hub and holds those of its cluster at once; list one cluster's, or build one resource at a time, when a live run or remote clusters show it
+// shortcut: a comparison lists every result of the hub and holds those of its cluster at once, until it has built each resource's report; list one cluster's, or read one resource's at a time, when a live run or remote clusters show it
 func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref][]fleetv1alpha1.Result, error) {
 	byResource := map[playbook.Ref][]fleetv1alpha1.Result{}
 	var next string
@@ -242,7 +242,9 @@ func keyOf(ref playbook.Ref) client.ObjectKey {
 }
 
 // newPlan builds the report of each of resources, whose kind and scope mapper, the cluster's discovery, gives. It asks
-// for each kind once, and returns the first error but a NoMatch, which says that the cluster doesn't serve the kind.
+// for each kind once, and returns the first error but a NoMatch, which says that the cluster doesn't serve the kind. It
+// takes each resource's results out of resources as it builds the resource's report, so that a comparison doesn't hold
+// the results and the reports built of them together.
 func newPlan(mapper meta.RESTMapper, resources map[playbook.Ref][]fleetv1alpha1.Result) (plan, error) {
 	byKey := map[client.ObjectKey][]playbook.Ref{}
 	for ref := range resources {
@@ -256,6 +258,7 @@ func newPlan(mapper meta.RESTMapper, resources map[playbook.Ref][]fleetv1alpha1.
 		var results []fleetv1alpha1.Result
 		for _, ref := range refs {
 			results = append(results, resources[ref]...)
+			delete(resources, ref)
 		}
 		// Two resources can share a key, by a collision of 40 bits of SHA-256 or by a slash in a kind or a name: neither
 		// gets a report, never one of both.
