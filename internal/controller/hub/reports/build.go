@@ -136,6 +136,22 @@ func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv
 	}
 }
 
+// reportResult names a result's outcome in a report row's words. A word it doesn't know is an error rather than a
+// pass, so that a value one API gains and the other lacks can't read as fine.
+func reportResult(o fleetv1alpha1.Outcome) clusterv1alpha1.Result {
+	switch o {
+	case fleetv1alpha1.OutcomePass:
+		return clusterv1alpha1.ResultPass
+	case fleetv1alpha1.OutcomeFail:
+		return clusterv1alpha1.ResultFail
+	case fleetv1alpha1.OutcomeWarn:
+		return clusterv1alpha1.ResultWarn
+	case fleetv1alpha1.OutcomeSkip:
+		return clusterv1alpha1.ResultSkip
+	}
+	return clusterv1alpha1.ResultError
+}
+
 // newRow returns the row of r. Its properties are r's own, then the fields of r's finding over them, then the subject
 // over both, so that no property of a rule makes the row lie about which finding or subject it is.
 func newRow(r fleetv1alpha1.Result) row {
@@ -146,7 +162,7 @@ func newRow(r fleetv1alpha1.Result) row {
 	properties["subject"] = subject
 	out := row{
 		ReportResult: clusterv1alpha1.ReportResult{
-			Source: Source, Policy: r.Playbook, Rule: clone(r.Rule), Result: clusterv1alpha1.Result(r.Outcome),
+			Source: Source, Policy: r.Playbook, Rule: clone(r.Rule), Result: reportResult(r.Outcome),
 			Message: clone(r.Message), Properties: properties, Timestamp: &metav1.Timestamp{Seconds: r.Time.Unix()},
 		},
 		subject: subject,

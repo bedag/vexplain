@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -140,7 +139,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 			settled = true
 		default:
 			settled = true
-			v.Outcome, v.Rule, v.Message = fleetv1alpha1.Outcome(strings.ToLower(string(s.outcome))), s.name, r.message
+			v.Outcome, v.Rule, v.Message = outcome(s.outcome), s.name, r.message
 			v.Properties = addNew(v.Properties, r.properties)
 		}
 	}
@@ -151,6 +150,22 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		v.Outcome, v.Message = fleetv1alpha1.OutcomeWarn, "no rule settled the finding"
 	}
 	return v, notes, nil
+}
+
+// outcome names a rule's outcome in a result's words. A word it doesn't know is an error rather than a pass, so that
+// a value one API gains and the other lacks can't settle a finding as fine.
+func outcome(o configv1alpha1.RuleOutcome) fleetv1alpha1.Outcome {
+	switch o {
+	case configv1alpha1.RuleOutcomePass:
+		return fleetv1alpha1.OutcomePass
+	case configv1alpha1.RuleOutcomeFail:
+		return fleetv1alpha1.OutcomeFail
+	case configv1alpha1.RuleOutcomeWarn:
+		return fleetv1alpha1.OutcomeWarn
+	case configv1alpha1.RuleOutcomeSkip:
+		return fleetv1alpha1.OutcomeSkip
+	}
+	return fleetv1alpha1.OutcomeError
 }
 
 // towardsFailOrWarn says whether a rule towards outcome settles a finding as one that needs a look.

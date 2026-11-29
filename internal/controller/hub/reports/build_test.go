@@ -288,3 +288,16 @@ func names(rows []clusterv1alpha1.ReportResult) []string {
 func summary(passed, failed, warned, errored, skipped int32) clusterv1alpha1.ReportSummary {
 	return clusterv1alpha1.ReportSummary{Pass: &passed, Fail: &failed, Warn: &warned, Error: &errored, Skip: &skipped}
 }
+
+func TestReportResultMapsEachWordAndAnUnknownOneToError(t *testing.T) {
+	for in, want := range map[fleetv1alpha1.Outcome]clusterv1alpha1.Result{
+		fleetv1alpha1.OutcomePass:  clusterv1alpha1.ResultPass,
+		fleetv1alpha1.OutcomeFail:  clusterv1alpha1.ResultFail,
+		fleetv1alpha1.OutcomeWarn:  clusterv1alpha1.ResultWarn,
+		fleetv1alpha1.OutcomeError: clusterv1alpha1.ResultError,
+		fleetv1alpha1.OutcomeSkip:  clusterv1alpha1.ResultSkip,
+		"bogus":                    clusterv1alpha1.ResultError,
+	} {
+		require.Equal(t, want, reportResult(in), string(in))
+	}
+}

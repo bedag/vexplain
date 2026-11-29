@@ -842,3 +842,16 @@ func TestACancelledJudgementGivesNoVerdict(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, got.Verdicts)
 }
+
+func TestOutcomeMapsEachWordAndAnUnknownOneToError(t *testing.T) {
+	for in, want := range map[configv1alpha1.RuleOutcome]fleetv1alpha1.Outcome{
+		configv1alpha1.RuleOutcomePass: fleetv1alpha1.OutcomePass,
+		configv1alpha1.RuleOutcomeFail: fleetv1alpha1.OutcomeFail,
+		configv1alpha1.RuleOutcomeWarn: fleetv1alpha1.OutcomeWarn,
+		configv1alpha1.RuleOutcomeSkip: fleetv1alpha1.OutcomeSkip,
+		"Unknown":                      fleetv1alpha1.OutcomeError,
+		"":                             fleetv1alpha1.OutcomeError,
+	} {
+		require.Equal(t, want, playbook.Outcome(in), string(in))
+	}
+}
