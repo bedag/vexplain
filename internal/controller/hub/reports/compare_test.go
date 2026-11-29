@@ -216,6 +216,47 @@ func TestAComparisonReadsEveryPageOfResults(t *testing.T) {
 	require.Equal(t, []client.ObjectKey{shopKey, viewerKey, keyOf(playbook.RefOf(statefulSet))}, keysOn(t, spoke))
 }
 
+// The builder reads a cluster's reports in pages: whole in pages of 50, and by their metadata in pages of 500. An
+// orphan past the first page goes on the second look, and a drift check finds every page as the comparison left it.
+func TestAComparisonReadsEveryPageOfReports(t *testing.T) {
+	hub, spoke := servers(t)
+	// The reports of 501 Deployments fill the first page of either list, and those of 51 ClusterRoles the first page of
+	// whole ClusterResourceReports; shop-500's and admin-050's sort last.
+	results := make([]fleetv1alpha1.Result, 0, metadataPage+reportPage+2)
+	for i := range metadataPage + 1 {
+		deployment := *shop.DeepCopy()
+		deployment.Name = fmt.Sprintf("shop-%03d", i)
+		results = append(results, on(deployment, shopPassed))
+	}
+	for i := range reportPage + 1 {
+		clusterRole := *admin.DeepCopy()
+		clusterRole.Name = fmt.Sprintf("admin-%03d", i)
+		results = append(results, on(clusterRole, adminWarned))
+	}
+	put(t, hub, results...)
+	b := newBuilder(t, hub, fixed{clusterA: spoke})
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.Len(t, versionsOn(t, spoke), len(results))
+	require.Empty(t, b.drifted(t.Context()), "right after a comparison")
+
+	lastShop, lastAdmin := results[metadataPage], results[len(results)-1]
+	remove(t, hub, lastShop)
+	remove(t, hub, lastAdmin)
+	orphans := []client.ObjectKey{keyOf(playbook.RefOf(lastShop.Resource)), keyOf(playbook.RefOf(lastAdmin.Resource))}
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	held := versionsOn(t, spoke)
+	for _, key := range orphans {
+		require.Contains(t, held, key, "after one look")
+	}
+	require.Empty(t, b.drifted(t.Context()), "right after a comparison that found orphans")
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	held = versionsOn(t, spoke)
+	require.Len(t, held, len(results)-len(orphans))
+	for _, key := range orphans {
+		require.NotContains(t, held, key, "after the second look")
+	}
+}
+
 func TestNothingIsWrittenWhenDiscoveryFails(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
