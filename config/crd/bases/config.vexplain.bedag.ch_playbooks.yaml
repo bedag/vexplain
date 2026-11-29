@@ -258,7 +258,7 @@ spec:
               subject:
                 description: |-
                   subject is the kind of thing that a finding belongs to, and that is judged once: a Kubernetes kind, or a kind
-                  that a collector introduces.
+                  that a collector introduces. It is immutable: to change it, delete the playbook and create it again.
                 properties:
                   group:
                     description: group is the API group of the kind. Absent, it is
@@ -276,6 +276,10 @@ spec:
                 required:
                 - kind
                 type: object
+                x-kubernetes-validations:
+                - message: 'subject is immutable: delete the playbook and create it
+                    again'
+                  rule: self == oldSelf
             required:
             - report
             - rules

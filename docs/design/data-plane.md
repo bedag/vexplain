@@ -233,7 +233,7 @@ spec:
 ### 4.1 Subject and report kinds
 
 - **`subject`** is the kind of thing a finding belongs to, and what the triage plane judges once. For CVEs it is the
-  image; for the role review it is the role.
+  image; for the role review it is the role. It is immutable: to change it, delete the playbook and create it again.
 - **`report`** lists the Kubernetes kinds whose objects get a report. They must be real Kubernetes kinds.
 - **Which resources a subject is reported on** comes from its evidence: the `resources` of its records, of the
   playbook's report kinds. A subject that is itself of a report kind is reported on itself.

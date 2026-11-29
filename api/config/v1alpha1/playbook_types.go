@@ -99,8 +99,9 @@ type PlaybookMatch struct {
 // PlaybookSpec is a use case: what is judged, where the results are reported, and the rules in order.
 type PlaybookSpec struct {
 	// subject is the kind of thing that a finding belongs to, and that is judged once: a Kubernetes kind, or a kind
-	// that a collector introduces.
+	// that a collector introduces. It is immutable: to change it, delete the playbook and create it again.
 	// +required
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="subject is immutable: delete the playbook and create it again"
 	Subject GroupKind `json:"subject,omitzero"`
 	// report lists the Kubernetes kinds whose objects get a report.
 	// +required

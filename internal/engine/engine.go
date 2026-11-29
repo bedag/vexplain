@@ -119,10 +119,10 @@ func (e *Engine) MarkSynced() []Key {
 	return e.subjects(e.plansBy(func(*playbook.Plan) bool { return true }))
 }
 
-// SetPlan holds p in place of its playbook's last plan, and returns the keys of the subjects of its kind, and of the
-// kind that the last plan had, so that the runs of a playbook whose subject kind changed remove the old kind's results.
-// A plan with the last plan's fingerprint returns none: compiled from what the last was compiled from, as when the
-// Playbook controller looks at a playbook again after a while, it judges every subject as the last did.
+// SetPlan holds p in place of its playbook's last plan, and returns the keys of the subjects of its kind: a Playbook's
+// subject can't change, and the hub queues the results of one created again under its name by its new UID, whatever
+// their kind. A plan with the last plan's fingerprint returns none: compiled from what the last was compiled from, as
+// when the Playbook controller looks at a playbook again after a while, it judges every subject as the last did.
 func (e *Engine) SetPlan(p *playbook.Plan) []Key {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -131,11 +131,7 @@ func (e *Engine) SetPlan(p *playbook.Plan) []Key {
 	if held && last.Fingerprint() == p.Fingerprint() {
 		return nil
 	}
-	byKind := map[schema.GroupKind][]string{p.Subject(): {p.Name()}}
-	if held {
-		byKind[last.Subject()] = []string{p.Name()}
-	}
-	return e.subjects(byKind)
+	return e.subjects(map[schema.GroupKind][]string{p.Subject(): {p.Name()}})
 }
 
 // DeletePlan drops the plan of the playbook name, and what its runs read, since none of them runs again.

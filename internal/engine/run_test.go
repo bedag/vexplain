@@ -320,6 +320,8 @@ func TestARunWithoutAPlanWritesNothing(t *testing.T) {
 	require.Zero(t, r.bodies.Calls("Record"))
 }
 
+// A playbook's subject can't change, but a Playbook created again under its name can have another, and the hub queues
+// the results of the one before by the new UID: the run of a subject of the kind that it had removes them.
 func TestASubjectOfAnotherKindHasItsResultsRemoved(t *testing.T) {
 	r := newRig(t, playbooktest.RoleReview())
 	grants := grantsOf(t, "admin", readOnlyGrants)
@@ -327,12 +329,11 @@ func TestASubjectOfAnotherKindHasItsResultsRemoved(t *testing.T) {
 	r.MarkSynced()
 	require.Len(t, r.run(t, adminReview), 1)
 
-	// Still reported on Roles, it would judge admin as a resource, and pass it, if it ran admin as a subject. The changed
-	// spec has a new generation, as the API server gives it.
+	// Still reported on Roles, it would judge admin as a resource, and pass it, if it ran admin as a subject.
 	ofClusterRoles := playbooktest.RoleReview()
+	ofClusterRoles.UID = "role-review-uid-2"
 	ofClusterRoles.Spec.Subject = playbooktest.APIKind(playbooktest.ClusterRole)
-	ofClusterRoles.Generation = 1
-	require.Contains(t, r.SetPlan(compile(t, ofClusterRoles)), adminReview, "a subject of the kind it had")
+	r.SetPlan(compile(t, ofClusterRoles))
 	require.Empty(t, r.run(t, adminReview))
 	require.Empty(t, r.Put(grants).Keys, "what its runs read went with its results")
 }

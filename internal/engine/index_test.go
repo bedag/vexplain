@@ -18,7 +18,6 @@ package engine_test
 
 import (
 	"fmt"
-	"slices"
 	"sync"
 	"testing"
 
@@ -297,7 +296,7 @@ func TestTheCatalogGenerationMovesWithEveryChangeOfTheStandIn(t *testing.T) {
 	}
 }
 
-func TestSetPlanQueuesItsSubjectsAndThoseOfTheKindItHad(t *testing.T) {
+func TestSetPlanQueuesTheSubjectsOfItsKind(t *testing.T) {
 	e := newEngine(t)
 	presenceInB := record("presence-b", playbooktest.Presence, image)
 	presenceInB.Cluster = clusterB
@@ -311,17 +310,6 @@ func TestSetPlanQueuesItsSubjectsAndThoseOfTheKindItHad(t *testing.T) {
 	}
 	images := []engine.Key{{Playbook: cves, Subject: image}, {Playbook: cves, Subject: otherImage}}
 	require.ElementsMatch(t, images, e.SetPlan(compile(t, playbooktest.CVEs())), "every image, each once")
-
-	// Each change of the spec gives the playbook a new generation, as the API server does.
-	aboutRoles := playbooktest.CVEs()
-	aboutRoles.Spec.Subject = playbooktest.APIKind(playbooktest.Role)
-	aboutRoles.Generation = 1
-	roles := []engine.Key{{Playbook: cves, Subject: admin}}
-	require.ElementsMatch(t, slices.Concat(images, roles), e.SetPlan(compile(t, aboutRoles)), "the images and the roles")
-	aboutRoles.Generation = 2
-	require.ElementsMatch(t, roles, e.SetPlan(compile(t, aboutRoles)), "the roles alone, once it was about roles")
-	require.Empty(t, e.Put(record("presence-a", playbooktest.Presence, image)).Keys,
-		"an image's record no longer queues it")
 }
 
 // A plan compiled from what the last plan was compiled from, as when the Playbook controller looks at a playbook again

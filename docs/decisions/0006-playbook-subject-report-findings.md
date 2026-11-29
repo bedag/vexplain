@@ -11,7 +11,7 @@ was fixed in code to images.
 ## Decision
 
 - **`subject`** is the kind of thing a case is about and judged once for the fleet: an image for CVEs, a role for the
-  role review.
+  role review. It is immutable: to change it, delete the playbook and create it again.
 - **`report`** lists the Kubernetes kinds that get the results, found through the subject's evidence's `resources`.
 - **`findings`,** when present, names a list in one type's data whose entries are the findings, and the fields that
   identify one. Without it, the subject itself is the one finding.

@@ -104,6 +104,30 @@ var _ = Describe("Playbook API", func() {
 		Expect(k8sClient.Create(ctx, playbook)).To(refusedWith("spec.report: Required value"))
 	})
 
+	It("refuses a change of the subject", func() {
+		playbook := playbookNamed(apiName("subject"))
+		createObject(playbook)
+		base := playbook.DeepCopy()
+		playbook.Spec.Subject.Kind = kindClusterRole
+
+		// A patch carries no resource version: the manager may bump it first, and an Update would then get a 409.
+		Expect(k8sClient.Patch(ctx, playbook, client.MergeFrom(base))).To(refusedWith(
+			"subject is immutable: delete the playbook and create it again"))
+	})
+
+	It("accepts a change of the report kinds, and of the rules", func() {
+		playbook := playbookNamed(apiName("changed"))
+		createObject(playbook)
+		base := playbook.DeepCopy()
+		playbook.Spec.Report = append(playbook.Spec.Report,
+			configv1alpha1.GroupKind{Group: ptr.To("rbac.authorization.k8s.io"), Kind: kindClusterRole})
+		Expect(k8sClient.Patch(ctx, playbook, client.MergeFrom(base))).To(Succeed())
+
+		base = playbook.DeepCopy()
+		playbook.Spec.Rules = append(playbook.Spec.Rules, configv1alpha1.PlaybookRule{Rule: "platform-default"})
+		Expect(k8sClient.Patch(ctx, playbook, client.MergeFrom(base))).To(Succeed())
+	})
+
 	It("defaults a rule's priority to 0", func() {
 		playbook := playbookNamed(apiName("priority"))
 		createObject(playbook)
