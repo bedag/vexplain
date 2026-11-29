@@ -23,10 +23,8 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -92,8 +90,8 @@ type PlaybookReconciler struct {
 // Until the catalog has loaded, it compiles nothing and looks again after catalogWait, since a type that the catalog
 // doesn't know yet reads as one that nothing produces. Meanwhile a Playbook without a status gets Ready Unknown, with
 // reason CatalogLoading, and Reconciling, since kstatus reads an object without a status as current; one that has a
-// status keeps it, so that a start of the manager changes no status. An error of Kinds, a failed discovery of the API,
-// says nothing of the kinds, so it is returned, and the playbook compiled again.
+// status keeps it, so that a start of the manager changes no status. An error of Kinds, such as a failed discovery of a
+// cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again.
 func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pb configv1alpha1.Playbook
 	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
@@ -204,20 +202,4 @@ func (r *PlaybookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		b = b.WatchesRawSource(source.Channel(r.Changes, &handler.EnqueueRequestForObject{}))
 	}
 	return b.Complete(r)
-}
-
-// NewKinds answers from the RESTMapper: a kind it maps is a Kubernetes kind.
-func NewKinds(mapper meta.RESTMapper) playbook.Kinds { return restMapperKinds{mapper} }
-
-// restMapperKinds is a playbook.Kinds over a RESTMapper.
-type restMapperKinds struct{ mapper meta.RESTMapper }
-
-// Kubernetes says whether the mapper maps gk. A kind that it doesn't know is no Kubernetes kind; any other error, such
-// as a failed discovery, says nothing of gk, and is returned.
-func (k restMapperKinds) Kubernetes(gk schema.GroupKind) (bool, error) {
-	_, err := k.mapper.RESTMapping(gk)
-	if meta.IsNoMatchError(err) {
-		return false, nil
-	}
-	return err == nil, err
 }

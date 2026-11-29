@@ -39,7 +39,6 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/playbook"
 )
 
 // aa11Row names the row of the own result of cves about the image, as names does.
@@ -223,10 +222,30 @@ func TestAComparisonReadsEveryPageOfItsClustersResults(t *testing.T) {
 	b := newBuilder(t, recorded, fixed{clusterA: spoke})
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.Equal(t, []client.ObjectKey{shopKey, viewerKey, keyOf(playbook.RefOf(statefulSet))}, keysOn(t, spoke))
+	require.Equal(t, []client.ObjectKey{shopKey, viewerKey, keyOf(refOf(statefulSet))}, keysOn(t, spoke))
 	page := fleetv1alpha1.LabelCluster + "=" + clusterA + ", 500"
 	require.Equal(t, []string{page, page, page, page}, lists, "two pages in each comparison")
 	require.Equal(t, map[string]int{clusterA: 2 * 501}, read, "no result of cluster-b")
+}
+
+// The cluster label filters in the hub's store: a result of another cluster that the store lets through all the same
+// stays out of the cluster's reports, as shopB's fail stays out of shop's report, whose name it shares.
+func TestAResultOfAnotherClusterStaysOutWhenTheStoreLetsItThrough(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	unfiltered := interceptor.NewClient(hub, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			o := (&client.ListOptions{}).ApplyOptions(opts)
+			o.LabelSelector = nil
+			return c.List(ctx, list, o)
+		},
+	})
+
+	require.NoError(t, newBuilder(t, unfiltered, fixed{clusterA: spoke}).compare(t.Context(), clusterA))
+
+	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke))
+	_, c := reportAt(t, spoke, shopKey)
+	require.Equal(t, summary(1, 1, 0, 0, 0), c.Summary)
 }
 
 // The builder reads a cluster's reports in pages: whole in pages of 50, and by their metadata in pages of 500. An
@@ -255,7 +274,7 @@ func TestAComparisonReadsEveryPageOfReports(t *testing.T) {
 	lastShop, lastAdmin := results[metadataPage], results[len(results)-1]
 	remove(t, hub, lastShop)
 	remove(t, hub, lastAdmin)
-	orphans := []client.ObjectKey{keyOf(playbook.RefOf(lastShop.Resource)), keyOf(playbook.RefOf(lastAdmin.Resource))}
+	orphans := []client.ObjectKey{keyOf(refOf(lastShop.Resource)), keyOf(refOf(lastAdmin.Resource))}
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	held := versionsOn(t, spoke)
 	for _, key := range orphans {
@@ -312,17 +331,17 @@ func TestDiscoveryIsAskedOncePerKind(t *testing.T) {
 	discovery := &asking{RESTMapper: mapper()}
 	b := newBuilder(t, hub, fixed{clusterA: mapped{Client: spoke, mapper: discovery}})
 	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.Equal(t, map[schema.GroupKind]int{playbook.RefOf(widget("w1")).GroupKind(): 1, playbook.RefOf(shop).GroupKind(): 1},
+	require.Equal(t, map[schema.GroupKind]int{refOf(widget("w1")).GroupKind(): 1, refOf(shop).GroupKind(): 1},
 		discovery.asked)
 }
 
 // A comparison's plan takes each resource's results out of their grouping as it builds the resource's report, so that
 // the comparison doesn't hold the results and the reports built of them together.
 func TestThePlanLetsGoOfEachResourcesResults(t *testing.T) {
-	resources := map[playbook.Ref][]fleetv1alpha1.Result{}
+	resources := map[resourceRef][]fleetv1alpha1.Result{}
 	for _, r := range append(fixtures(), on(widget("w1"), shopPassed)) {
 		if ptr.Deref(r.Resource.Cluster, "") == clusterA {
-			ref := playbook.RefOf(r.Resource)
+			ref := refOf(r.Resource)
 			resources[ref] = append(resources[ref], r)
 		}
 	}
@@ -337,7 +356,7 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	w1, shopX, adminInTeamA := widget("w1"), *shop.DeepCopy(), *admin.DeepCopy()
 	shopX.Namespace, shopX.Name = nil, "shop-x"
 	adminInTeamA.Namespace = shop.Namespace
-	w1Key, shopXKey, adminInTeamAKey := keyOf(playbook.RefOf(w1)), keyOf(playbook.RefOf(shopX)), keyOf(playbook.RefOf(adminInTeamA))
+	w1Key, shopXKey, adminInTeamAKey := keyOf(refOf(w1)), keyOf(refOf(shopX)), keyOf(refOf(adminInTeamA))
 	hub, spoke := servers(t)
 	put(t, hub, append(fixtures(), on(w1, shopPassed), on(shopX, shopPassed), on(adminInTeamA, shopPassed))...)
 	discovery := mapper()
@@ -403,8 +422,8 @@ func TestTwoResourcesOfOneReportNameGetNone(t *testing.T) {
 	sliced := widget("w/1")
 	other := *sliced.DeepCopy()
 	other.Kind, other.Name = "Widget/w", "1"
-	key := keyOf(playbook.RefOf(sliced))
-	require.Equal(t, key, keyOf(playbook.RefOf(other)), "the two share a report's name")
+	key := keyOf(refOf(sliced))
+	require.Equal(t, key, keyOf(refOf(other)), "the two share a report's name")
 	hub, spoke := servers(t)
 	put(t, hub, on(sliced, result(roleReview, image, "", pass)), on(other, shopPassed))
 	b := newBuilder(t, hub, fixed{clusterA: spoke})
@@ -537,7 +556,7 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 	inTeamB := *shop.DeepCopy()
 	inTeamB.Namespace = shopTeamB.Namespace
-	inTeamBKey, shopTeamBKey := keyOf(playbook.RefOf(inTeamB)), keyOf(playbook.RefOf(shopTeamB))
+	inTeamBKey, shopTeamBKey := keyOf(refOf(inTeamB)), keyOf(refOf(shopTeamB))
 	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("Report").GroupKind(), shopKey.Name,
 		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
 	for _, tc := range []struct {
@@ -758,7 +777,7 @@ func TestTheSpokeTakesTheLargestReportTheBuilderWrites(t *testing.T) {
 	}} {
 		c := Build(tc.resource, tc.apiVersion, tc.results)
 		tc.check(c)
-		key := keyOf(playbook.RefOf(tc.resource))
+		key := keyOf(refOf(tc.resource))
 		require.NoError(t, spoke.Create(t.Context(), newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, c)), key)
 	}
 }

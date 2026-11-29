@@ -33,11 +33,10 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
 
-// The builder reads the hub's results, the OperatorConfig, which names the hub's own cluster, and that cluster's reports,
-// which it writes with the manager's credential.
+// The builder reads the hub's results, and the reports of the hub's own cluster, which it writes with the manager's
+// credential.
 // +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=reports;clusterreports,verbs=get;list;create;update;delete
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=get;list;watch
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
 
 // NeedLeaderElection says that the Builder runs on the leader only, since two would write every report twice.
 func (b *Builder) NeedLeaderElection() bool { return true }

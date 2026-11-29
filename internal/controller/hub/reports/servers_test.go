@@ -42,6 +42,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 )
 
 const (
@@ -98,9 +99,9 @@ func fixtures() []fleetv1alpha1.Result {
 func servers(t *testing.T) (hub, spoke client.WithWatch) {
 	t.Helper()
 	newStore := func() store.Store { return store.NewMemory(store.Options{History: 100, Buffer: 100}) }
-	hub, err := NewClient(servertest.Start(t, server.ModeHub, newStore()), mapper())
+	hub, err := clusters.NewClient(servertest.Start(t, server.ModeHub, newStore()), mapper())
 	require.NoError(t, err)
-	spoke, err = NewClient(servertest.Start(t, server.ModeSpoke, newStore(), func(o *server.Options) {
+	spoke, err = clusters.NewClient(servertest.Start(t, server.ModeSpoke, newStore(), func(o *server.Options) {
 		o.MaxRequestBytes = 32 << 20
 	}), mapper())
 	require.NoError(t, err)
@@ -184,10 +185,11 @@ func counting(c client.WithWatch, writes *int) client.WithWatch {
 	})
 }
 
-// newBuilder returns a builder of the hub's results and of clusters, whose queue shuts down when the test ends.
-func newBuilder(t *testing.T, hub client.WithWatch, clusters Clusters) *Builder {
+// newBuilder returns a builder of the hub's results and of the clusters that of gives, whose queue shuts down when the
+// test ends.
+func newBuilder(t *testing.T, hub client.WithWatch, of clusters.Clusters) *Builder {
 	t.Helper()
-	b := New(Options{Results: hub, Clusters: clusters})
+	b := New(Options{Results: hub, Clusters: of})
 	t.Cleanup(b.queue.ShutDown)
 	return b
 }

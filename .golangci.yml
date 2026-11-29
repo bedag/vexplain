@@ -121,6 +121,21 @@ linters:
               desc: it wires the manager, which calls the engine, never the reverse
             - pkg: github.com/bedag/vexplain/internal/collectorclient
               desc: it holds the collectors' clients, and the engine reaches collectors only through its interfaces
+        # The report builder shares nothing with the engine but the results, which it reads through the hub API
+        # server, and reaches the hub's clusters, with the OperatorConfig that names the hub's own, only through
+        # internal/controller/hub/clusters.
+        the-report-builder-shares-only-the-results:
+          files:
+            - "**/internal/controller/hub/reports/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/playbook
+              desc: the report builder shares nothing with the engine but the results
+            - pkg: github.com/bedag/vexplain/internal/engine
+              desc: the report builder shares nothing with the engine but the results
+            - pkg: github.com/bedag/vexplain/internal/settings
+              desc: the report builder reaches the hub's clusters only through internal/controller/hub/clusters
+            - pkg: github.com/bedag/vexplain/internal/controller/hub/config
+              desc: the report builder shares nothing with the controllers that compile what the engine runs
     revive:
       rules:
         - name: comment-spacings

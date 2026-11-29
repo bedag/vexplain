@@ -50,6 +50,7 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/remote"
@@ -204,10 +205,18 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}
-		if err := registerEngine(mgr); err != nil {
+		// One client of the hub's own cluster, uncached, so that no result and no report enters the manager's cache,
+		// and one provider of the hub's clusters over it, which the report builder writes the reports through and the
+		// Playbook controller asks whether a kind exists.
+		c, err := clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
+		if err != nil {
+			return fmt.Errorf("build the client of the hub's own cluster: %w", err)
+		}
+		local := clusters.Local{Settings: mgr.GetClient(), Client: c}
+		if err := registerEngine(mgr, local); err != nil {
 			return err
 		}
-		if err := registerReports(mgr); err != nil {
+		if err := registerReports(mgr, c, local); err != nil {
 			return err
 		}
 	}
@@ -235,8 +244,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 
 // registerEngine adds the engine, which runs on the leader and waits for the hub API server, the Rule controller, and
 // the Playbook controller, which hands the engine each playbook's plan and compiles again the playbooks that a change
-// of the engine's catalog concerns.
-func registerEngine(mgr ctrl.Manager) error {
+// of the engine's catalog concerns. A kind exists for the Playbook controller when one of provider's clusters serves it.
+func registerEngine(mgr ctrl.Manager, provider clusters.Clusters) error {
 	engine := hub.New(mgr, hub.Options{})
 	if err := mgr.Add(engine); err != nil {
 		return fmt.Errorf("add the engine: %w", err)
@@ -251,7 +260,7 @@ func registerEngine(mgr ctrl.Manager) error {
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Catalog: engine.Catalog(),
-		Kinds:   hubconfig.NewKinds(mgr.GetRESTMapper()),
+		Kinds:   clusters.Kinds(provider),
 		Plans:   engine,
 		Changes: engine.PlaybookChanges(),
 	}).SetupWithManager(mgr); err != nil {
@@ -261,14 +270,9 @@ func registerEngine(mgr ctrl.Manager) error {
 }
 
 // registerReports adds the report builder, which runs on the leader and waits for the hub API server: it keeps the
-// reports of the hub's own cluster equal to the hub's results. Its one client of both API servers is uncached, so that
-// no result and no report enters the manager's cache.
-func registerReports(mgr ctrl.Manager) error {
-	c, err := reports.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
-	if err != nil {
-		return fmt.Errorf("build the report builder's client: %w", err)
-	}
-	if err := mgr.Add(reports.New(reports.Options{Results: c, Clusters: reports.Local{Settings: mgr.GetClient(), Client: c}})); err != nil {
+// reports of provider's clusters equal to the hub's results, which it reads through results.
+func registerReports(mgr ctrl.Manager, results client.WithWatch, provider clusters.Clusters) error {
+	if err := mgr.Add(reports.New(reports.Options{Results: results, Clusters: provider})); err != nil {
 		return fmt.Errorf("add the report builder: %w", err)
 	}
 	return nil

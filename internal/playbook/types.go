@@ -75,7 +75,7 @@ type Catalog interface {
 	MaxAge(evidenceType, source string) time.Duration // 0: a record stays current until it is replaced
 }
 
-// Kinds says whether a kind is one that the cluster's API serves.
+// Kinds says whether a kind is a Kubernetes kind: one that the API of at least one of the hub's clusters serves.
 type Kinds interface {
 	Kubernetes(gk schema.GroupKind) (bool, error)
 }

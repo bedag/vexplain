@@ -17,6 +17,7 @@ limitations under the License.
 package config_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,9 +34,11 @@ import (
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -375,26 +379,41 @@ func TestARuleReachesThePlaybooksThatNameIt(t *testing.T) {
 // errDiscovery is the error of a RESTMapper whose discovery of the API fails.
 var errDiscovery = errors.New("the discovery of the API failed")
 
-// failingMapper is a RESTMapper whose discovery of the API fails.
-type failingMapper struct{ meta.RESTMapper }
+// fixedClusters is a clusters.Clusters of a fixed map.
+type fixedClusters map[string]client.Client
 
-func (failingMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
-	return nil, errDiscovery
+func (f fixedClusters) Clients(context.Context) (map[string]client.Client, error) { return f, nil }
+
+// serving returns a cluster whose discovery maps kinds, as namespaced kinds, and no other.
+func serving(kinds ...schema.GroupVersionKind) client.Client {
+	versions := make([]schema.GroupVersion, len(kinds))
+	for i, kind := range kinds {
+		versions[i] = kind.GroupVersion()
+	}
+	m := meta.NewDefaultRESTMapper(versions)
+	for _, kind := range kinds {
+		m.Add(kind, meta.RESTScopeNamespace)
+	}
+	return fake.NewClientBuilder().WithRESTMapper(m).Build()
 }
 
-func TestKindsAskTheRESTMapper(t *testing.T) {
-	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{rbacv1.SchemeGroupVersion})
-	mapper.Add(rbacv1.SchemeGroupVersion.WithKind("Role"), meta.RESTScopeNamespace)
-	kinds := hubconfig.NewKinds(mapper)
+// The reports of a playbook go into the hub's clusters, so its report kinds are the kinds of all of them: one that the
+// hub's own cluster doesn't serve, but another of its clusters does, leaves the playbook Ready.
+func TestAReportKindThatAnotherClusterServesLeavesThePlaybookReady(t *testing.T) {
+	f := newFixtures(playbooktest.CVEs()) // of Images, which a collector introduces, reported on Deployments
+	e := newPlaybookEnv(t, f)
+	local := serving(rbacv1.SchemeGroupVersion.WithKind("Role"))
+	e.r.Kinds = clusters.Kinds(fixedClusters{"local": local})
 
-	ok, err := kinds.Kubernetes(playbooktest.Role)
-	require.NoError(t, err)
-	require.True(t, ok)
+	_, got := e.reconcile(t, f.pb.Name)
+	require.Equal(t, configv1alpha1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason,
+		"the hub's own cluster serves no Deployment")
 
-	ok, err = kinds.Kubernetes(unknownKind)
-	require.NoError(t, err)
-	require.False(t, ok)
-
-	_, err = hubconfig.NewKinds(failingMapper{mapper}).Kubernetes(playbooktest.Role)
-	require.ErrorIs(t, err, errDiscovery, "a failed discovery says nothing of the kind")
+	deployments := serving(appsv1.SchemeGroupVersion.WithKind("Deployment"))
+	e.r.Kinds = clusters.Kinds(fixedClusters{"local": local, "cluster-b": deployments})
+	_, got = e.reconcile(t, f.pb.Name)
+	ready := readyIn(t, got.Status.Conditions)
+	require.Equal(t, metav1.ConditionTrue, ready.Status)
+	require.Equal(t, configv1alpha1.ReasonValid, ready.Reason)
+	require.Equal(t, status.CurrentStatus, kstatus(t, got))
 }

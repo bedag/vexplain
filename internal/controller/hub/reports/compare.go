@@ -37,7 +37,6 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/playbook"
 )
 
 // The most objects that one list reads: results, and reports by their metadata, in pages of 500; whole reports in
@@ -107,11 +106,12 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 }
 
 // results returns the hub's results about the resources of cluster, by resource, listed by their cluster label, which
-// the hub API server keeps equal to their resource's cluster.
+// the hub API server keeps equal to their resource's cluster. It keeps only those whose resource names cluster, since
+// a store's label filter that let another cluster's result through would put it into this cluster's reports.
 //
 // shortcut: a comparison holds its cluster's results at once, until it has built each resource's report, and the SQL store filters labels in Go, so that its list reads every result of the hub; read one resource's at a time, or index the labels, when a live run or remote clusters show it
-func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref][]fleetv1alpha1.Result, error) {
-	byResource := map[playbook.Ref][]fleetv1alpha1.Result{}
+func (b *Builder) results(ctx context.Context, cluster string) (map[resourceRef][]fleetv1alpha1.Result, error) {
+	byResource := map[resourceRef][]fleetv1alpha1.Result{}
 	var next string
 	for {
 		var page fleetv1alpha1.ResultList
@@ -120,8 +120,9 @@ func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref
 			return nil, fmt.Errorf("list the hub's results: %w", err)
 		}
 		for _, r := range page.Items {
-			ref := playbook.RefOf(r.Resource)
-			byResource[ref] = append(byResource[ref], r)
+			if ref := refOf(r.Resource); ref.Cluster == cluster {
+				byResource[ref] = append(byResource[ref], r)
+			}
 		}
 		if next = page.Continue; next == "" {
 			return byResource, nil
@@ -236,8 +237,38 @@ type plan struct {
 	first    string                                            // the first resource that it can't place, in key order
 }
 
+// resourceRef names a result's resource comparably, so that a comparison groups the results by it; an empty string is
+// an absent field.
+type resourceRef struct{ Cluster, Group, Kind, Namespace, Name string }
+
+// refOf returns r as a resourceRef.
+func refOf(r fleetv1alpha1.ObjectRef) resourceRef {
+	return resourceRef{
+		Cluster: ptr.Deref(r.Cluster, ""), Group: ptr.Deref(r.Group, ""), Kind: r.Kind,
+		Namespace: ptr.Deref(r.Namespace, ""), Name: r.Name,
+	}
+}
+
+// ObjectRef returns r as the API names it, each empty field absent.
+func (r resourceRef) ObjectRef() fleetv1alpha1.ObjectRef {
+	absent := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
+	return fleetv1alpha1.ObjectRef{
+		Cluster: absent(r.Cluster), Group: absent(r.Group), Kind: r.Kind, Namespace: absent(r.Namespace), Name: r.Name,
+	}
+}
+
+// GroupKind returns the kind of r.
+func (r resourceRef) GroupKind() schema.GroupKind {
+	return schema.GroupKind{Group: r.Group, Kind: r.Kind}
+}
+
 // keyOf returns the key of the report about ref.
-func keyOf(ref playbook.Ref) client.ObjectKey {
+func keyOf(ref resourceRef) client.ObjectKey {
 	return client.ObjectKey{Namespace: ref.Namespace, Name: Name(ref.Group, ref.Kind, ref.Name)}
 }
 
@@ -245,8 +276,8 @@ func keyOf(ref playbook.Ref) client.ObjectKey {
 // for each kind once, and returns the first error but a NoMatch, which says that the cluster doesn't serve the kind. It
 // takes each resource's results out of resources as it builds the resource's report, so that a comparison doesn't hold
 // the results and the reports built of them together.
-func newPlan(mapper meta.RESTMapper, resources map[playbook.Ref][]fleetv1alpha1.Result) (plan, error) {
-	byKey := map[client.ObjectKey][]playbook.Ref{}
+func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]fleetv1alpha1.Result) (plan, error) {
+	byKey := map[client.ObjectKey][]resourceRef{}
 	for ref := range resources {
 		key := keyOf(ref)
 		byKey[key] = append(byKey[key], ref)
@@ -289,7 +320,7 @@ type discovery struct {
 }
 
 // place returns the version at which the cluster serves ref's kind, or why discovery can't place ref.
-func (d discovery) place(ref playbook.Ref) (apiVersion, reason string, err error) {
+func (d discovery) place(ref resourceRef) (apiVersion, reason string, err error) {
 	kind := ref.GroupKind()
 	mapping, err := d.mapping(kind)
 	switch {

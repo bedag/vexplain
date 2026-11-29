@@ -24,6 +24,8 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 )
 
 // The defaults of Options.
@@ -37,7 +39,7 @@ const (
 // Options are what a Builder reads and writes through, and how often it compares.
 type Options struct {
 	Results  client.WithWatch // the hub's results: listed whole, and watched
-	Clusters Clusters
+	Clusters clusters.Clusters
 	Quiet    time.Duration // how long a cluster's results stay unchanged before a comparison; 0: 5 seconds
 	MaxWait  time.Duration // the longest a change waits for its comparison; 0: one minute
 	Drift    time.Duration // how often each cluster's reports are listed by their metadata; 0: one minute

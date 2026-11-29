@@ -14,22 +14,31 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package reports
+package clusters
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
-// Clusters gives the builder the clusters whose reports it writes.
+// Local reads the OperatorConfig, which names the hub's own cluster.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
+
+// Clusters gives the hub's clusters: the report builder writes their reports, and their discovery says which kinds
+// exist.
 type Clusters interface {
 	// Clients returns a client of each cluster's API by the cluster's name: the cluster's spoke API server serves its
 	// reports, and the client's RESTMapper answers from the cluster's discovery. A cluster left out keeps its reports
@@ -54,8 +63,8 @@ func (l Local) Clients(ctx context.Context) (map[string]client.Client, error) {
 }
 
 // NewClient returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the
-// kinds that the builder reads and writes: fleet Results and the cluster group's reports, at v1alpha1 alone. The API
-// servers' own scheme also holds the internal version, from which a typed client can't tell an object's version.
+// kinds that the report builder reads and writes: fleet Results and the cluster group's reports, at v1alpha1 alone. The
+// API servers' own scheme also holds the internal version, from which a typed client can't tell an object's version.
 func NewClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
 	scheme := runtime.NewScheme()
 	if err := fleetv1alpha1.AddToScheme(scheme); err != nil {
@@ -65,4 +74,33 @@ func NewClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, e
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
+}
+
+// Kinds returns the playbook.Kinds of the clusters that c gives: a kind is a Kubernetes kind when one of them serves
+// it, not necessarily the hub's own, since a playbook's reports go into the clusters that serve their kinds.
+func Kinds(c Clusters) playbook.Kinds { return kinds{c} }
+
+// kinds is the playbook.Kinds of a Clusters.
+type kinds struct{ clusters Clusters }
+
+// Kubernetes says whether the RESTMapper of a cluster, of those that Clients gives at the call, maps gk. A cluster whose
+// discovery fails says nothing of gk: unless another cluster maps gk, the failure is returned, as is one of Clients.
+// Only a NoMatch of a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as
+// for an aggregated API that is restarting, and is a failure like any other.
+func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
+	// playbook.Kinds takes no context; Local reads the OperatorConfig from the manager's cache, which needs no deadline.
+	clients, err := k.clusters.Clients(context.Background())
+	if err != nil {
+		return false, err
+	}
+	var failures []error
+	for name, c := range clients {
+		switch _, err := c.RESTMapper().RESTMapping(gk); {
+		case err == nil:
+			return true, nil
+		case errors.As(err, new(*apiutil.ErrResourceDiscoveryFailed)) || !meta.IsNoMatchError(err):
+			failures = append(failures, fmt.Errorf("discover the kind %s in the cluster %s: %w", gk, name, err))
+		}
+	}
+	return false, errors.Join(failures...)
 }
