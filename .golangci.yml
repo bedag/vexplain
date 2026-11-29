@@ -128,6 +128,8 @@ linters:
           files:
             - "**/internal/controller/hub/reports/**"
           deny:
+            - pkg: github.com/bedag/vexplain/internal/rules
+              desc: the report builder shares nothing with the engine but the results
             - pkg: github.com/bedag/vexplain/internal/playbook
               desc: the report builder shares nothing with the engine but the results
             - pkg: github.com/bedag/vexplain/internal/engine
