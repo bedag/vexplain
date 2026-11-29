@@ -24,17 +24,21 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -78,6 +82,14 @@ var (
 	viewerKey = client.ObjectKey{Namespace: *viewer.Namespace, Name: "role-viewer-89c90ab50b"}
 	adminKey  = client.ObjectKey{Name: "clusterrole-admin-c67de78663"}
 )
+
+// TestMain discards the builder's log and the klog of the in-process API servers, so that the tests' output is theirs
+// alone.
+func TestMain(m *testing.M) {
+	logf.SetLogger(logr.Discard())
+	klog.SetLogger(logr.Discard())
+	os.Exit(m.Run())
+}
 
 // fixtures returns the results of the fixtures.
 func fixtures() []fleetv1alpha1.Result {

@@ -413,42 +413,123 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 	})
 
 	b := newBuilder(t, hub, fixed{clusterA: lifecycle})
-	b.opts.Drift = 10 * time.Millisecond
+	b.opts.Quiet, b.opts.Drift = time.Hour, 10*time.Millisecond // only a drift can queue the cluster again in time
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke))
 	require.Empty(t, b.drifted(t.Context()), "the cluster holds what its comparison left")
 	require.Equal(t, clusterA, queued(t, b), "compared again within a drift")
 }
 
-// A report that the spoke refuses for good, such as one it finds invalid, must neither leave the cluster's other
-// reports stale nor let the comparison delete anything.
+// A report that the spoke refuses must neither leave the cluster's other reports stale nor let the comparison delete
+// anything, nor keep a stale pass of its own: one found invalid or too large holds one error row that names the refusal,
+// and one changed since it was read keeps what it holds until the next comparison writes it.
 func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
-	hub, spoke := servers(t)
-	put(t, hub, viewerPassed, adminWarned)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	inTeamB := *shop.DeepCopy()
+	inTeamB.Namespace = shopTeamB.Namespace
+	inTeamBKey, shopTeamBKey := keyOf(playbook.RefOf(inTeamB)), keyOf(playbook.RefOf(shopTeamB))
+	resourceReports := schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
+	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), shopKey.Name,
+		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
+	for _, tc := range []struct {
+		name            string
+		refusal         error
+		refused         func(error) bool
+		holds           string // the message of the error row that a refused report then holds; "": it keeps what it holds
+		refusesErrorRow bool   // the spoke refuses the error row too
+	}{{
+		name: "invalid", refusal: invalid, refused: apierrors.IsInvalid,
+		holds: "the cluster's API refused the report (Invalid)",
+	}, {
+		name: "too large", refusal: apierrors.NewRequestEntityTooLargeError("limit is 33554432"),
+		refused: apierrors.IsRequestEntityTooLargeError, holds: "the cluster's API refused the report (RequestEntityTooLarge)",
+	}, {
+		name:    "changed since it was read",
+		refusal: apierrors.NewConflict(resourceReports, shopKey.Name, errors.New("the object has been modified")),
+		refused: apierrors.IsConflict,
+	}, {
+		name: "invalid, and its error row too", refusal: invalid, refused: apierrors.IsInvalid, refusesErrorRow: true,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, spoke := servers(t)
+			put(t, hub, shopPassed, viewerPassed, adminWarned)
+			b := newBuilder(t, hub, fixed{clusterA: spoke})
+			require.NoError(t, b.compare(t.Context(), clusterA))
+			remove(t, hub, viewerPassed)
+			require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
 
-	put(t, hub, shopPassed, shopFailed, on(shopTeamB, shopPassed))
-	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
-		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-			if obj.GetName() == shopKey.Name {
-				return apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), obj.GetName(),
-					field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
+			// shop's report holds a pass, under the scope of an older version of its kind, and is to hold a fail: its
+			// update is refused, and admin's comes after it. The report of shop in team-b is to be created and is
+			// refused, and shopTeamB's create comes after it.
+			var older clusterv1alpha1.ResourceReport
+			require.NoError(t, spoke.Get(t.Context(), shopKey, &older))
+			older.Scope.APIVersion = "apps/v1beta1"
+			require.NoError(t, spoke.Update(t.Context(), &older))
+			shopFails, adminFails := result(cves, image, "", fail), on(admin, result(roleReview, admin, "", fail))
+			change(t, hub, shopFails)
+			change(t, hub, adminFails)
+			put(t, hub, on(inTeamB, shopFailed), on(shopTeamB, shopPassed))
+			held := versionsOn(t, spoke)
+
+			refuses := func(obj client.Object) bool {
+				key := client.ObjectKeyFromObject(obj)
+				r, ok := obj.(*clusterv1alpha1.ResourceReport)
+				errorRow := ok && len(r.Results) == 1 && r.Results[0].Result == clusterv1alpha1.ResultError
+				return (key == shopKey || key == inTeamBKey) && (tc.refusesErrorRow || !errorRow)
 			}
-			return c.Create(ctx, obj, opts...)
-		},
-	})}
-	err := b.compare(t.Context(), clusterA)
-	require.True(t, apierrors.IsInvalid(err), "%v", err)
-	shopTeamBKey := keyOf(playbook.RefOf(shopTeamB))
-	require.Equal(t, []client.ObjectKey{adminKey, viewerKey, shopTeamBKey}, keysOn(t, spoke),
-		"the report after the refused one is written, and viewer's isn't deleted")
+			var writes int // that the spoke takes
+			b.opts.Clusters = fixed{clusterA: interceptor.NewClient(counting(spoke, &writes), interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					if refuses(obj) {
+						return tc.refusal
+					}
+					return c.Create(ctx, obj, opts...)
+				},
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if refuses(obj) {
+						return tc.refusal
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			})}
+			err := b.compare(t.Context(), clusterA)
+			require.True(t, tc.refused(err), "%v", err)
+			_, c := reportAt(t, spoke, adminKey)
+			require.Equal(t, Build(admin, rbacV1.String(), []fleetv1alpha1.Result{adminFails}), c, "the update after the refused one")
+			_, c = reportAt(t, spoke, shopTeamBKey)
+			require.Equal(t, Build(shopTeamB, appsV1.String(), []fleetv1alpha1.Result{on(shopTeamB, shopPassed)}), c,
+				"the create after the refused one")
+			require.Contains(t, versionsOn(t, spoke), viewerKey, "nothing is deleted")
+			if tc.holds == "" {
+				require.Equal(t, held[shopKey], versionsOn(t, spoke)[shopKey], "it keeps what it holds")
+				require.NotContains(t, versionsOn(t, spoke), inTeamBKey)
+			} else {
+				refusal := func(scope clusterv1alpha1.ReportScope) Content {
+					return Content{Scope: scope, Summary: summary(0, 0, 0, 1, 0), Results: []clusterv1alpha1.ReportResult{{
+						Source: Source, Policy: cves, Result: clusterv1alpha1.ResultError, Message: ptr.To(tc.holds),
+					}}}
+				}
+				_, c = reportAt(t, spoke, shopKey)
+				require.Equal(t, refusal(older.Scope), c, "under the scope that the spoke holds")
+				_, c = reportAt(t, spoke, inTeamBKey)
+				require.Equal(t, refusal(clusterv1alpha1.ReportScope{
+					APIVersion: appsV1.String(), Kind: inTeamB.Kind, Namespace: inTeamB.Namespace, Name: inTeamB.Name,
+				}), c, "under the scope it should have")
+			}
 
-	b.opts.Clusters = fixed{clusterA: spoke}
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.Equal(t, []client.ObjectKey{adminKey, shopKey, shopTeamBKey}, keysOn(t, spoke))
+			writes = 0
+			err = b.compare(t.Context(), clusterA)
+			require.True(t, tc.refused(err), "%v", err)
+			require.Zero(t, writes, "a report that holds what its refusal leaves is written no more")
+
+			b.opts.Clusters = fixed{clusterA: spoke}
+			require.NoError(t, b.compare(t.Context(), clusterA))
+			_, c = reportAt(t, spoke, shopKey)
+			require.Equal(t, Build(shop, appsV1.String(), []fleetv1alpha1.Result{shopFails}), c)
+			_, c = reportAt(t, spoke, inTeamBKey)
+			require.Equal(t, Build(inTeamB, appsV1.String(), []fleetv1alpha1.Result{on(inTeamB, shopFailed)}), c)
+			require.NotContains(t, versionsOn(t, spoke), viewerKey, "once nothing is refused, the second look deletes")
+		})
+	}
 }
 
 // A report that changes between the list and its delete, as one that someone takes over by removing the label, stays:

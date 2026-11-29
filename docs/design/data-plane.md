@@ -446,6 +446,8 @@ The report builder compares one cluster at a time **[call]**:
   result for its resource, so that a list that reads past a run's writes never deletes a report it would write again.
 - **Nothing on an error:** a comparison that can't read the results, the cluster's discovery or its reports writes and
   deletes nothing; one in which the spoke refuses a report goes on with the other reports, and deletes nothing. A
+  report that the spoke refuses as invalid or too large becomes one error row that names the refusal, so that it
+  neither keeps a stale pass nor falls silent; one changed since it was read is written at the next comparison. A
   report whose namespace is gone or ending is left out until the namespace is back.
 - **One way into every cluster:** it reaches each cluster through one interface. Until remote spokes are built on this
   path, the hub's own cluster is the only one, under the name that the OperatorConfig's `clusterName` gives it, and the

@@ -101,7 +101,7 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 
 // results returns the hub's results about the resources of cluster, by resource.
 //
-// shortcut: a comparison lists every result of the hub and holds those of its cluster at once; list one cluster's, or build one resource at a time, when the live run or phase 6's clusters show it
+// shortcut: a comparison lists every result of the hub and holds those of its cluster at once; list one cluster's, or build one resource at a time, when a live run or remote clusters show it
 func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref][]fleetv1alpha1.Result, error) {
 	byResource := map[playbook.Ref][]fleetv1alpha1.Result{}
 	var next string
@@ -254,7 +254,7 @@ func newPlan(mapper meta.RESTMapper, resources map[playbook.Ref][]fleetv1alpha1.
 			p.want[key] = Build(refs[0].ObjectRef(), apiVersion, results)
 			continue
 		}
-		p.unplaced[key] = errorRow(results, reason)
+		p.unplaced[key] = errorRow(firstPlaybook(results), reason)
 		p.first = cmp.Or(p.first, Subject(refs[0].ObjectRef()))
 	}
 	return p, nil
@@ -302,19 +302,36 @@ func (d discovery) mapping(kind schema.GroupKind) (*meta.RESTMapping, error) {
 	return m, nil
 }
 
-// errorRow returns the row of a report whose resource discovery can't place: the first playbook of results in name
-// order, and reason. It holds no rule, properties or timestamp, so that it stays the same from one comparison to the
-// next.
-func errorRow(results []fleetv1alpha1.Result, reason string) clusterv1alpha1.ReportResult {
+// firstPlaybook returns the first playbook of results, which aren't empty, in name order.
+func firstPlaybook(results []fleetv1alpha1.Result) string {
 	policy := results[0].Playbook
 	for _, r := range results {
 		policy = min(policy, r.Playbook)
 	}
-	return clusterv1alpha1.ReportResult{Source: Source, Policy: policy, Result: clusterv1alpha1.ResultError, Message: &reason}
+	return policy
 }
 
-// errorReport returns what the report of a resource that discovery can't place holds: row alone, under scope, the
-// report's own, which discovery can't give again.
+// errorRow returns the row that stands for the rows that a report can't hold: policy, the first playbook of those rows
+// in name order, and message, which says why. It holds no rule, properties or timestamp, so that it stays the same from
+// one comparison to the next.
+func errorRow(policy, message string) clusterv1alpha1.ReportResult {
+	return clusterv1alpha1.ReportResult{Source: Source, Policy: policy, Result: clusterv1alpha1.ResultError, Message: &message}
+}
+
+// refusalReport returns what a report that the spoke refused for reason holds in place of want: one error row, with
+// the first playbook of want's rows, that names the refusal and never the server's message, which can quote a value.
+// Its scope is the one that the spoke holds, or for a report that it doesn't hold, the one that want has.
+func refusalReport(scope clusterv1alpha1.ReportScope, want Content, reason metav1.StatusReason) Content {
+	var policy string
+	for i, r := range want.Results {
+		if i == 0 || r.Policy < policy {
+			policy = r.Policy
+		}
+	}
+	return errorReport(scope, errorRow(policy, fmt.Sprintf("the cluster's API refused the report (%s)", reason)))
+}
+
+// errorReport returns what a report holds that can't hold its rows: row alone, under scope, and a summary of one error.
 func errorReport(scope clusterv1alpha1.ReportScope, row clusterv1alpha1.ReportResult) Content {
 	return Content{
 		Scope: scope,
@@ -333,13 +350,19 @@ type writer struct {
 	last    map[client.ObjectKey]bool // the orphans that the last successful comparison found
 
 	listed  map[client.ObjectKey]bool   // the labelled reports that the cluster holds
-	updates []client.Object             // listed reports to write again, each with what it should hold
+	updates []rewrite                   // listed reports to write again
 	gone    map[client.ObjectKey]string // orphans to delete, at their listed versions
 	kept    map[client.ObjectKey]string // the reports that the cluster keeps, at their versions
 	orphans map[client.ObjectKey]bool   // the reports found without results for the first time
 
 	refused                            []error
 	updated, created, deleted, skipped int
+}
+
+// rewrite is a listed report to write again: its metadata, what it holds, and what it should hold.
+type rewrite struct {
+	metadata   metav1.ObjectMeta
+	held, want Content
 }
 
 // listAndUpdate lists the cluster's labelled reports and then updates each that holds something else than the plan
@@ -350,7 +373,7 @@ func (w *writer) listAndUpdate(ctx context.Context) error {
 		return err
 	}
 	for _, r := range w.updates {
-		if err := w.update(ctx, r); err != nil {
+		if err := w.update(ctx, r.metadata, r.held, r.want); err != nil {
 			return err
 		}
 	}
@@ -402,7 +425,12 @@ func (w *writer) found(metadata metav1.ObjectMeta, have Content) {
 	case wanted && current(metadata, have, want):
 		w.kept[key] = metadata.ResourceVersion
 	case wanted:
-		w.updates = append(w.updates, newReport(metadata, want))
+		// What the report holds matters again only if its update is refused: its scope, and whether it holds the error
+		// row of that refusal already, which a report of more rows doesn't. Their rows are left to go.
+		if len(have.Results) > 1 {
+			have.Results = nil
+		}
+		w.updates = append(w.updates, rewrite{metadata: metadata, held: have, want: want})
 	case w.last[key]:
 		w.gone[key] = metadata.ResourceVersion
 	default:
@@ -410,15 +438,22 @@ func (w *writer) found(metadata metav1.ObjectMeta, have Content) {
 	}
 }
 
-// update writes r, a listed or adopted report with what it should hold, at the version that it was read at.
-func (w *writer) update(ctx context.Context, r client.Object) error {
-	key := client.ObjectKeyFromObject(r)
-	if err := w.c.Update(ctx, r); err != nil {
-		return w.unlessRefused(ctx, key, fmt.Errorf("update the report %s: %w", key, err))
+// update writes want into the report of metadata, listed or read for adoption, which holds held, at the version that it
+// was read at. A report that the spoke refuses as invalid or too large holds its error row instead, under the scope that
+// it holds, unless it holds that already.
+func (w *writer) update(ctx context.Context, metadata metav1.ObjectMeta, held, want Content) error {
+	r := newReport(metadata, want)
+	reason, err := w.settle(ctx, r, w.c.Update(ctx, r), &w.updated)
+	if reason == "" {
+		return err
 	}
-	w.updated++
-	w.kept[key] = r.GetResourceVersion()
-	return nil
+	refusal := refusalReport(held.Scope, want, reason)
+	if current(metadata, held, refusal) {
+		return nil
+	}
+	r = newReport(metadata, refusal)
+	_, err = w.settle(ctx, r, w.c.Update(ctx, r), &w.updated)
+	return err
 }
 
 // createMissing creates, in key order, each report that the plan wants and that the cluster doesn't hold labelled.
@@ -435,22 +470,24 @@ func (w *writer) createMissing(ctx context.Context) error {
 }
 
 // create creates the report of key, holding want. A report of its name without the label, which the list didn't give,
-// is adopted. A namespace that is gone or ending refuses the create, and the report waits for the namespace.
+// is adopted. A namespace that is gone or ending refuses the create, and the report waits for the namespace. A report
+// that the spoke refuses as invalid or too large is created as its error row instead, under want's scope.
 func (w *writer) create(ctx context.Context, key client.ObjectKey, want Content) error {
-	r := newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, want)
-	err := w.c.Create(ctx, r)
+	metadata := metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}
+	r := newReport(metadata, want)
+	reason, err := w.settle(ctx, r, w.c.Create(ctx, r), &w.created)
 	switch {
-	case err == nil:
-		w.created++
-		w.kept[key] = r.GetResourceVersion()
-		return nil
 	case apierrors.IsAlreadyExists(err):
 		return w.adopt(ctx, key, want)
 	case namespaceGone(err):
 		w.skipped++
 		return nil
+	case reason == "":
+		return err
 	}
-	return w.unlessRefused(ctx, key, fmt.Errorf("create the report %s: %w", key, err))
+	r = newReport(metadata, refusalReport(want.Scope, want, reason))
+	_, err = w.settle(ctx, r, w.c.Create(ctx, r), &w.created)
+	return err
 }
 
 // adopt reads the report of key and updates it to want, so that it gains the label, unless it holds want and the label
@@ -464,7 +501,7 @@ func (w *writer) adopt(ctx context.Context, key client.ObjectKey, want Content) 
 		w.kept[key] = metadata.ResourceVersion
 		return nil
 	}
-	return w.update(ctx, newReport(metadata, want))
+	return w.update(ctx, metadata, have, want)
 }
 
 // deleteOrphans deletes, in key order, each listed report that the last successful comparison found without results
@@ -484,17 +521,28 @@ func (w *writer) deleteOrphans(ctx context.Context) error {
 	return nil
 }
 
-// unlessRefused returns err, a failed write of the report of key, unless the spoke refused the report for what it
-// holds: invalid, too large, or changed since it was read. Then it counts and logs err, and returns nil, so that the
-// comparison goes on with the next report, and deletes nothing.
-func (w *writer) unlessRefused(ctx context.Context, key client.ObjectKey, err error) error {
-	if !apierrors.IsInvalid(err) && !apierrors.IsRequestEntityTooLargeError(err) && !apierrors.IsConflict(err) {
-		return err
+// settle counts the create or update of r that answered err, in written when it succeeded, and keeps r's new version. A
+// report that the spoke refused for what it holds is counted and logged, so that the comparison goes on with the next
+// report and deletes nothing: settle returns the reason of one found invalid or too large, which should hold its error
+// row instead, and no reason for one changed since it was read, which the next comparison writes at its new version.
+// Any other error it returns.
+func (w *writer) settle(ctx context.Context, r client.Object, err error, written *int) (metav1.StatusReason, error) {
+	key := client.ObjectKeyFromObject(r)
+	switch {
+	case err == nil:
+		*written++
+		w.kept[key] = r.GetResourceVersion()
+		return "", nil
+	case !apierrors.IsInvalid(err) && !apierrors.IsRequestEntityTooLargeError(err) && !apierrors.IsConflict(err):
+		return "", fmt.Errorf("write the report %s: %w", key, err)
 	}
 	logf.FromContext(ctx).Error(err, "The cluster refused a report; the comparison goes on with the next",
 		"cluster", w.cluster, "report", key)
-	w.refused = append(w.refused, err)
-	return nil
+	w.refused = append(w.refused, fmt.Errorf("write the report %s: %w", key, err))
+	if apierrors.IsConflict(err) {
+		return "", nil
+	}
+	return apierrors.ReasonForError(err), nil
 }
 
 // log writes one line about the comparison: what it wrote, what the cluster refused or left for later, and the first
