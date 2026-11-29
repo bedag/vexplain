@@ -776,9 +776,10 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 					},
 					"cluster": {
 						SchemaProps: spec.SchemaProps{
-							Description: "cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key. A subject or resource that sets a cluster sets this one too, to the same. 1-63 characters.",
+							Description: "cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key. A subject or resource that sets a cluster sets this one too, to the same. A DNS label, of 1-63 characters, so that it is a label value.",
 							MinLength:   ptr.To[int64](1),
 							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -919,9 +920,10 @@ func schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref common.ReferenceCallback) 
 				Properties: map[string]spec.Schema{
 					"cluster": {
 						SchemaProps: spec.SchemaProps{
-							Description: "cluster is the cluster of the object; absent for a fleet-wide kind. 1-63 characters.",
+							Description: "cluster is the cluster of the object; absent for a fleet-wide kind. A DNS label, of 1-63 characters, so that it is a label value.",
 							MinLength:   ptr.To[int64](1),
 							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -973,7 +975,7 @@ func schema_vexplain_api_fleet_v1alpha1_Result(ref common.ReferenceCallback) com
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThere is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels LabelPlaybook, LabelSubject and LabelResource let a reader list the results of a playbook, a subject or a resource. It has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a run that changes nothing writes nothing.",
+				Description: "Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThere is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels LabelPlaybook, LabelSubject, LabelResource and LabelCluster, which DerivedLabels gives, let a reader list the results of a playbook, a subject, a resource or a cluster. The hub refuses a Result whose labels disagree with its fields, or whose name isn't its playbook's name, a dash and 40 lowercase hex digits; it can't recompute the digest, which the engine takes of the finding as the rule gave it. It has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a run that changes nothing writes nothing.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {

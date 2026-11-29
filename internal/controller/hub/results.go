@@ -99,8 +99,8 @@ func (r results) list(ctx context.Context, name string, subject playbook.Ref) (m
 // that changed since it was read fails the update, and the run, which lists again when it retries. An update that
 // answers NotFound creates want instead, since nothing else would bring the result back: the old one went after the
 // list, as when a Playbook created again under its name runs while the garbage collector removes the results of the
-// one before. A create that answers AlreadyExists adopts the result of want's name that the list missed, as one whose
-// labels were changed, since every retry's create would meet it again: write reads it, and updates it as old.
+// one before. A create that answers AlreadyExists adopts the result of want's name that the list missed, as one created
+// after the list had read past its name: write reads it, and updates it as old.
 func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) error {
 	if old != nil {
 		if err := r.update(ctx, old, want); !apierrors.IsNotFound(err) {

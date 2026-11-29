@@ -158,6 +158,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 					fleetv1alpha1.LabelPlaybook: roleReview,
 					fleetv1alpha1.LabelSubject:  ref.LabelValue(),
 					fleetv1alpha1.LabelResource: ref.LabelValue(),
+					fleetv1alpha1.LabelCluster:  "cluster-a",
 				}))
 				g.Expect(r.OwnerReferences).To(ConsistOf(owner))
 			}

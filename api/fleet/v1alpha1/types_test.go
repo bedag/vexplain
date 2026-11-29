@@ -100,18 +100,48 @@ func TestDeepCopySharesNothing(t *testing.T) {
 	})
 }
 
-func TestLabelValueIsAStableDigestOfTheRef(t *testing.T) {
-	a := v1alpha1.ObjectRef{
+var (
+	// image is an image by its digest, which no cluster holds alone.
+	image = v1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	// shop is the Deployment shop in team-a of cluster-a.
+	shop = v1alpha1.ObjectRef{
 		Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop",
 	}
-	image := v1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
-	b := a
+)
+
+// A Result's name and labels derive from its fields. The names are those that the engine gave before ResultName
+// moved here, so that the results that the hub holds keep theirs.
+func TestAResultsNameAndLabelsDeriveFromItsFields(t *testing.T) {
+	admin := v1alpha1.ObjectRef{
+		Cluster: ptr.To("cluster-a"), Group: ptr.To("rbac.authorization.k8s.io"), Kind: "Role", Namespace: ptr.To("team-a"),
+		Name: "admin",
+	}
+	finding := map[string]string{"vulnerabilityID": "CVE-1", "packageID": "pkg-a"}
+
+	require.Equal(t, "role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419", v1alpha1.ResultName("role-review", admin, nil, admin))
+	require.Equal(t, "role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419",
+		v1alpha1.ResultName("role-review", admin, map[string]string{}, admin), "an empty finding is left out as an absent one")
+	require.Equal(t, "cves-a77f3c8d7a99f7803e689fab1116909715efd48e", v1alpha1.ResultName("cves", image, finding, shop))
+
+	r := v1alpha1.Result{Playbook: "cves", Subject: image, Finding: finding, Resource: shop}
+	require.Equal(t, map[string]string{
+		v1alpha1.LabelPlaybook: "cves",
+		v1alpha1.LabelSubject:  "5284d4bcb9029d3664c1c7977a51496609b8725a",
+		v1alpha1.LabelResource: "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10",
+		v1alpha1.LabelCluster:  "cluster-a",
+	}, r.DerivedLabels())
+	r.Resource.Cluster = nil
+	require.NotContains(t, r.DerivedLabels(), v1alpha1.LabelCluster, "a resource in no cluster, which the server refuses")
+}
+
+func TestLabelValueIsAStableDigestOfTheRef(t *testing.T) {
+	b := shop
 	b.Cluster = ptr.To("cluster-b")
 
-	require.Equal(t, "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10", a.LabelValue())
+	require.Equal(t, "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10", shop.LabelValue())
 	require.Equal(t, "5284d4bcb9029d3664c1c7977a51496609b8725a", image.LabelValue())
-	require.NotEqual(t, a.LabelValue(), b.LabelValue())
-	for _, r := range []v1alpha1.ObjectRef{a, b, image} {
+	require.NotEqual(t, shop.LabelValue(), b.LabelValue())
+	for _, r := range []v1alpha1.ObjectRef{shop, b, image} {
 		require.Empty(t, validation.IsValidLabelValue(r.LabelValue()))
 	}
 }

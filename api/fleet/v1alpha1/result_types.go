@@ -17,10 +17,14 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// The labels of every Result, by which a reader lists the results of a playbook, a subject or a resource.
+// The labels of every Result, by which a reader lists the results of a playbook, a subject, a resource or a cluster.
 const (
 	// LabelPlaybook holds the playbook's name.
 	LabelPlaybook = "fleet.vexplain.bedag.ch/playbook"
@@ -28,7 +32,37 @@ const (
 	LabelSubject = "fleet.vexplain.bedag.ch/subject"
 	// LabelResource holds the resource's LabelValue.
 	LabelResource = "fleet.vexplain.bedag.ch/resource"
+	// LabelCluster holds the resource's cluster.
+	LabelCluster = "fleet.vexplain.bedag.ch/cluster"
 )
+
+// ResultName returns the name of the Result of the playbook for finding of subject on resource: the playbook's name
+// and the first 40 hex digits of the SHA-256 of the JSON of the three, the finding left out when absent, so that every
+// run names a result alike. The engine hashes the finding as the rule gave it, before it fits the finding into a
+// Result, so that two findings that read alike once they fit keep two names; a reader of a Result can't recompute it.
+func ResultName(playbook string, subject ObjectRef, finding map[string]string, resource ObjectRef) string {
+	b, _ := json.Marshal(struct { // two refs and a map of strings cannot fail to marshal
+		Subject  ObjectRef         `json:"subject"`
+		Finding  map[string]string `json:"finding,omitempty"`
+		Resource ObjectRef         `json:"resource"`
+	}{subject, finding, resource})
+	sum := sha256.Sum256(b)
+	return playbook + "-" + hex.EncodeToString(sum[:])[:40]
+}
+
+// DerivedLabels returns the labels that r's fields give it: LabelPlaybook, LabelSubject, LabelResource, and LabelCluster
+// when its resource names a cluster, as the resource of every Result that the hub takes does.
+func (r Result) DerivedLabels() map[string]string {
+	labels := map[string]string{
+		LabelPlaybook: r.Playbook,
+		LabelSubject:  r.Subject.LabelValue(),
+		LabelResource: r.Resource.LabelValue(),
+	}
+	if r.Resource.Cluster != nil {
+		labels[LabelCluster] = *r.Resource.Cluster
+	}
+	return labels
+}
 
 // Outcome is what a rule said about a finding, in OpenReports' words.
 // +enum
@@ -53,9 +87,11 @@ const (
 //
 // There is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex
 // digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels
-// LabelPlaybook, LabelSubject and LabelResource let a reader list the results of a playbook, a subject or a resource.
-// It has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a
-// run that changes nothing writes nothing.
+// LabelPlaybook, LabelSubject, LabelResource and LabelCluster, which DerivedLabels gives, let a reader list the results
+// of a playbook, a subject, a resource or a cluster. The hub refuses a Result whose labels disagree with its fields, or
+// whose name isn't its playbook's name, a dash and 40 lowercase hex digits; it can't recompute the digest, which the
+// engine takes of the finding as the rule gave it. It has one ownerReference, to its Playbook, so that it goes with it.
+// time is when the result last changed, since a run that changes nothing writes nothing.
 // +kubebuilder:object:root=true
 type Result struct {
 	metav1.TypeMeta `json:",inline"`

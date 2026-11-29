@@ -154,12 +154,13 @@ func configOf(t *testing.T, name string, disabled bool) playbook.Record {
 }
 
 // resultMeta is the metadata of the Result name of the playbook pb, of playbooktest, about the subject and the resource
-// whose LabelValues are given.
+// in cluster-a whose LabelValues are given.
 func resultMeta(name, pb, subject, resource string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{
 		Name: name,
 		Labels: map[string]string{
 			fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: subject, fleetv1alpha1.LabelResource: resource,
+			fleetv1alpha1.LabelCluster: clusterA,
 		},
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),

@@ -51,8 +51,8 @@ const (
 // managed selects the reports that the builder writes.
 var managed = client.MatchingLabels{ManagedByLabel: ManagedBy}
 
-// compare makes the reports of cluster equal to what the hub's results say: it lists every result, builds the report
-// of each of the cluster's resources, writes those that the cluster lacks or holds otherwise, and deletes a labelled
+// compare makes the reports of cluster equal to what the hub's results say: it lists the cluster's results, builds the
+// report of each of its resources, writes those that the cluster lacks or holds otherwise, and deletes a labelled
 // report that two successful comparisons in a row find without results. A comparison that can't read the results, the
 // cluster's discovery or its reports writes and deletes nothing; one in which the spoke refuses a report writes the
 // others, deletes nothing, and returns the refusals. A cluster that Clusters leaves out keeps its reports.
@@ -106,22 +106,22 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 	return nil
 }
 
-// results returns the hub's results about the resources of cluster, by resource.
+// results returns the hub's results about the resources of cluster, by resource, listed by their cluster label, which
+// the hub API server keeps equal to their resource's cluster.
 //
-// shortcut: a comparison lists every result of the hub and holds those of its cluster at once, until it has built each resource's report; list one cluster's, or read one resource's at a time, when a live run or remote clusters show it
+// shortcut: a comparison holds its cluster's results at once, until it has built each resource's report, and the SQL store filters labels in Go, so that its list reads every result of the hub; read one resource's at a time, or index the labels, when a live run or remote clusters show it
 func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref][]fleetv1alpha1.Result, error) {
 	byResource := map[playbook.Ref][]fleetv1alpha1.Result{}
 	var next string
 	for {
 		var page fleetv1alpha1.ResultList
-		if err := b.opts.Results.List(ctx, &page, client.Limit(resultPage), client.Continue(next)); err != nil {
+		if err := b.opts.Results.List(ctx, &page, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster},
+			client.Limit(resultPage), client.Continue(next)); err != nil {
 			return nil, fmt.Errorf("list the hub's results: %w", err)
 		}
 		for _, r := range page.Items {
-			if ptr.Deref(r.Resource.Cluster, "") == cluster {
-				ref := playbook.RefOf(r.Resource)
-				byResource[ref] = append(byResource[ref], r)
-			}
+			ref := playbook.RefOf(r.Resource)
+			byResource[ref] = append(byResource[ref], r)
 		}
 		if next = page.Continue; next == "" {
 			return byResource, nil

@@ -27,10 +27,12 @@ import (
 
 // ObjectRef names a Kubernetes object, or a thing that a collector introduces, with the cluster it is in.
 type ObjectRef struct {
-	// cluster is the cluster of the object; absent for a fleet-wide kind. 1-63 characters.
+	// cluster is the cluster of the object; absent for a fleet-wide kind. A DNS label, of 1-63 characters, so that it is
+	// a label value.
 	// +optional
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=63
+	// +k8s:validation:pattern="^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
 	Cluster *string `json:"cluster,omitempty"`
 	// group is the API group; absent for the core group. 1-253 characters.
 	// +optional
@@ -76,10 +78,12 @@ type Evidence struct {
 	metav1.ObjectMeta `json:"metadata,omitzero"`
 
 	// cluster is the cluster that the record came from, absent for what the hub produces; it is part of the record's key.
-	// A subject or resource that sets a cluster sets this one too, to the same. 1-63 characters.
+	// A subject or resource that sets a cluster sets this one too, to the same. A DNS label, of 1-63 characters, so that
+	// it is a label value.
 	// +optional
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=63
+	// +k8s:validation:pattern="^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
 	Cluster *string `json:"cluster,omitempty"`
 	// type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.
 	// +required

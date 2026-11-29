@@ -115,12 +115,22 @@ properties:
 time: "2026-11-27T10:00:00Z"
 `
 
-func TestAResultReachesAResourceInACluster(t *testing.T) {
+// example returns the Result of resultExample, with the name and the labels that the engine gives it.
+func example(t *testing.T) *fleetv1alpha1.Result {
+	t.Helper()
 	r := &fleetv1alpha1.Result{}
 	require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
+	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource)
+	r.Labels = r.DerivedLabels()
+	return r
+}
+
+func TestAResultReachesAResourceInACluster(t *testing.T) {
+	r := example(t)
 	require.Empty(t, validate(t, r))
 
 	r.Resource.Cluster = nil
+	r.Labels = r.DerivedLabels()
 	errs := validate(t, r)
 	require.Len(t, errs, 1, errs)
 	require.Equal(t, field.ErrorTypeRequired, errs[0].Type, errs[0].Error())
@@ -131,8 +141,7 @@ func TestAResultReachesAResourceInACluster(t *testing.T) {
 func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 	// full returns a result at the bounds: 512 properties and 8 finding fields, each value of 1024 characters.
 	full := func() *fleetv1alpha1.Result {
-		r := &fleetv1alpha1.Result{}
-		require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
+		r := example(t)
 		r.Properties, r.Finding = map[string]string{}, map[string]string{}
 		for i := range 512 {
 			r.Properties[fmt.Sprintf("p%d", i)] = strings.Repeat("v", 1024)
@@ -177,8 +186,7 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 	})
 	for _, m := range []string{"properties", "finding"} {
 		t.Run("a key of 64 characters in "+m, func(t *testing.T) {
-			r := &fleetv1alpha1.Result{}
-			require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
+			r := example(t)
 			key := strings.Repeat("k", 64)
 			if m == "properties" {
 				r.Properties = map[string]string{key: "v"}
@@ -187,5 +195,83 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 			}
 			refused(t, r, field.ErrorTypeTooLong, m)
 		})
+	}
+}
+
+// The engine lists a playbook's and subject's results by their labels, and deletes what a run didn't produce; the
+// report builder lists a cluster's by its label. A Result whose labels disagree with its fields would hide from the one
+// and show to the other, so the server refuses it, and one whose name isn't its playbook's and a digest. It can't check
+// the digest, which the engine takes of the finding as the rule gave it, before it fits the finding into the Result.
+func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
+	// change changes a Result as the engine writes it; typ and path are those of the one error that the change makes,
+	// typ "" when it makes none.
+	type change struct {
+		apply func(r *fleetv1alpha1.Result)
+		typ   field.ErrorType
+		path  string
+	}
+	digest := strings.Repeat("ab", 20)
+	named := func(name string) change {
+		return change{func(r *fleetv1alpha1.Result) { r.Name = strings.ReplaceAll(name, "<playbook>", r.Playbook) },
+			field.ErrorTypeInvalid, "metadata.name"}
+	}
+	cases := map[string]change{
+		"as the engine writes it":                {apply: func(*fleetv1alpha1.Result) {}},
+		"with another label besides":             {apply: func(r *fleetv1alpha1.Result) { r.Labels["example.com/team"] = "team-a" }},
+		"named by the digest of another finding": {apply: func(r *fleetv1alpha1.Result) { r.Name = r.Playbook + "-" + digest }},
+		"named for another playbook":             named("role-review-" + digest),
+		"named by 39 hex digits":                 named("<playbook>-" + digest[1:]),
+		"named by 41 hex digits":                 named("<playbook>-a" + digest),
+		"named by 40 digits that aren't hex":     named("<playbook>-" + strings.Repeat("g", 40)),
+		"named by its playbook alone":            named("<playbook>"),
+	}
+	for _, key := range []string{
+		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
+	} {
+		path := field.NewPath("metadata", "labels").Key(key).String()
+		cases["without "+key] = change{func(r *fleetv1alpha1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
+		cases["with another "+key] = change{func(r *fleetv1alpha1.Result) { r.Labels[key] = "other" }, field.ErrorTypeInvalid, path}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := example(t)
+			tc.apply(r)
+			errs := validate(t, r)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+// A cluster's name is a DNS label, as a Spoke's name and the OperatorConfig's clusterName are, so that it is always a
+// label value, such as that of a Result's cluster label: a record's cluster, and that of each object that a record or
+// a result names.
+func TestAClusterIsADNSLabel(t *testing.T) {
+	const notALabel = "cluster/a"
+	evidence := &fleetv1alpha1.Evidence{
+		ObjectMeta: metav1.ObjectMeta{Name: "image-sbom"},
+		Cluster:    ptr.To(notALabel),
+		Type:       "example.sbom.v1alpha1",
+		Source:     "workloads",
+		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		Subject:    fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+		Data:       runtime.RawExtension{Raw: []byte(`{}`)},
+	}
+	result := example(t)
+	result.Resource = shop(notALabel)
+	result.Labels = result.DerivedLabels()
+	for _, tc := range []struct {
+		obj  runtime.Object
+		path string
+	}{{evidence, "cluster"}, {result, "resource.cluster"}} {
+		errs := validate(t, tc.obj)
+		require.Len(t, errs, 1, errs)
+		require.Equal(t, field.ErrorTypeInvalid, errs[0].Type, errs[0].Error())
+		require.Equal(t, tc.path, errs[0].Field)
 	}
 }

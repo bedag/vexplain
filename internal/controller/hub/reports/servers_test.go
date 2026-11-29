@@ -19,9 +19,6 @@ package reports
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -207,20 +204,17 @@ func ruled(r fleetv1alpha1.Result, rule string) fleetv1alpha1.Result {
 	return r
 }
 
-// nameOf is the name of r: its own, or else the engine's, its playbook and the first 40 hex digits of the SHA-256 of the
-// JSON of its subject, finding and resource.
+// nameOf is the name of r: its own, or else the engine's.
 func nameOf(r fleetv1alpha1.Result) string {
-	b, _ := json.Marshal([]any{r.Subject, r.Finding, r.Resource}) // refs and a map of strings marshal
-	sum := sha256.Sum256(b)
-	return cmp.Or(r.Name, r.Playbook+"-"+hex.EncodeToString(sum[:])[:40])
+	return cmp.Or(r.Name, fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource))
 }
 
-// put stores results in the hub, each under nameOf.
+// put stores results in the hub, each under nameOf and with the labels of its fields, as the engine writes them.
 func put(t *testing.T, hub client.Client, results ...fleetv1alpha1.Result) {
 	t.Helper()
 	for _, r := range results {
 		stored := r.DeepCopy()
-		stored.Name = nameOf(r)
+		stored.Name, stored.Labels = nameOf(r), r.DerivedLabels()
 		require.NoError(t, hub.Create(t.Context(), stored))
 	}
 }

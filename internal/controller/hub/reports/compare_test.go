@@ -193,26 +193,40 @@ func TestNothingIsWrittenWhenTheResultsCantBeRead(t *testing.T) {
 	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the next comparison that reads is the second look")
 }
 
-func TestAComparisonReadsEveryPageOfResults(t *testing.T) {
+// A comparison lists its cluster's results by their cluster label, in pages of 500, and reads no other cluster's.
+func TestAComparisonReadsEveryPageOfItsClustersResults(t *testing.T) {
 	hub, spoke := servers(t)
 	statefulSet := *shopTeamB.DeepCopy()
 	statefulSet.Namespace = shop.Namespace
-	// The results of shop and of the StatefulSet fill the first page of 500; viewer's one result sorts last, alone on
-	// the second.
-	results := make([]fleetv1alpha1.Result, 0, 501)
+	// The results of cves on shop and on the StatefulSet fill the first page of 500; viewer's one result, of role-review,
+	// sorts after them, alone on the second. shopB's, of cves in cluster-b, sorts among them.
+	results := make([]fleetv1alpha1.Result, 0, 502)
 	for i := range 250 {
-		r, s := result(cves, image, vulnerability(i), pass), on(statefulSet, result(cves, image, vulnerability(i), pass))
-		r.Name, s.Name = fmt.Sprintf("cves-1-%03d", i), fmt.Sprintf("cves-2-%03d", i)
-		results = append(results, r, s)
+		r := result(cves, image, vulnerability(i), pass)
+		results = append(results, r, on(statefulSet, r))
 	}
-	last := viewerPassed
-	last.Name = "role-review"
-	put(t, hub, append(results, last)...)
+	put(t, hub, append(results, viewerPassed, shopBFailed)...)
+	var lists []string       // the selector and the limit of each list of results
+	read := map[string]int{} // the results that the lists read, by their resource's cluster
+	recorded := interceptor.NewClient(hub, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			o := (&client.ListOptions{}).ApplyOptions(opts)
+			lists = append(lists, fmt.Sprintf("%v, %d", o.LabelSelector, o.Limit))
+			err := c.List(ctx, list, opts...)
+			for _, r := range list.(*fleetv1alpha1.ResultList).Items {
+				read[ptr.Deref(r.Resource.Cluster, "")]++
+			}
+			return err
+		},
+	})
 
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
+	b := newBuilder(t, recorded, fixed{clusterA: spoke})
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.Equal(t, []client.ObjectKey{shopKey, viewerKey, keyOf(playbook.RefOf(statefulSet))}, keysOn(t, spoke))
+	page := fleetv1alpha1.LabelCluster + "=" + clusterA + ", 500"
+	require.Equal(t, []string{page, page, page, page}, lists, "two pages in each comparison")
+	require.Equal(t, map[string]int{clusterA: 2 * 501}, read, "no result of cluster-b")
 }
 
 // The builder reads a cluster's reports in pages: whole in pages of 50, and by their metadata in pages of 500. An

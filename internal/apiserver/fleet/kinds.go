@@ -19,6 +19,11 @@ limitations under the License.
 package fleet
 
 import (
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -30,6 +35,9 @@ import (
 
 // maxKeyLength is the longest key of a result's properties or finding.
 const maxKeyLength = 63
+
+// digest matches what follows the playbook's name and its dash in a result's name.
+var digest = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Kinds returns the kinds of the group, evidences and results, both cluster-scoped.
 func Kinds() []registry.Kind {
@@ -73,6 +81,25 @@ func Kinds() []registry.Kind {
 			var errs field.ErrorList
 			if r.Resource.Cluster == nil {
 				errs = append(errs, field.Required(field.NewPath("resource", "cluster"), "a result reaches a resource in one cluster"))
+			}
+			// The engine lists a playbook's and subject's results by their labels, and deletes those that a run didn't
+			// make; the report builder lists a cluster's by its label. A result whose labels disagreed with its fields
+			// would hide from the one and show to the other.
+			derived, labels := r.DerivedLabels(), field.NewPath("metadata", "labels")
+			for _, key := range slices.Sorted(maps.Keys(derived)) {
+				detail := "must be " + derived[key] + ", as the result's fields give it"
+				switch value, ok := r.Labels[key]; {
+				case !ok:
+					errs = append(errs, field.Required(labels.Key(key), detail))
+				case value != derived[key]:
+					errs = append(errs, field.Invalid(labels.Key(key), value, detail))
+				}
+			}
+			// Only the name's form: the engine hashes the finding as the rule gave it, before it fits the finding into
+			// the result, so that two findings that read alike once they fit keep two names.
+			if d, ok := strings.CutPrefix(r.Name, r.Playbook+"-"); !ok || !digest.MatchString(d) {
+				errs = append(errs, field.Invalid(field.NewPath("metadata", "name"), r.Name,
+					"must be the playbook's name, a dash and 40 lowercase hex digits"))
 			}
 			// openapi-gen writes no propertyNames, so the keys' bound, the Rule's and the Playbook's own, is held here.
 			for name, m := range map[string]map[string]string{"properties": r.Properties, "finding": r.Finding} {

@@ -51,9 +51,7 @@ const (
 )
 
 var (
-	image = playbook.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:aa11"}
-	// otherImage's results sort before image's: their names start with the first digits of their subject's LabelValue,
-	// 2e98f17f against 5284d4bc.
+	image      = playbook.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:aa11"}
 	otherImage = playbook.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:bb22"}
 	shop       = playbook.Ref{Cluster: clusterA, Group: "apps", Kind: "Deployment", Namespace: "team-a", Name: "shop"}
 	made       = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) // when the fixtures were made
@@ -69,8 +67,9 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 	// changed says something else in all but its finding: its outcome, rule, message and property.
 	changed := judged(result(cves, image, cve2, pass), "mitigated-by-config", "the vulnerable feature is turned off", "not_affected")
 	added := result(cves, image, cve4, warn)
-	// The names sort as the CVEs do: the update of changed comes before the creation of added, whatever the order of the
-	// second call.
+	// changed's name sorts before added's, 4cbfffaf against 9d4769bd: the update of changed comes before the creation of
+	// added, whatever the order of the second call.
+	require.Less(t, changed.Name, added.Name)
 	for _, tc := range []struct {
 		name   string
 		writes func(t *testing.T) interceptor.Funcs // what the second call's writes meet; nil: the server alone
@@ -109,13 +108,12 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 	}
 }
 
-// A result that the list missed, as one whose labels were changed so that no list of its subject finds it, answers its
-// create with AlreadyExists. The run adopts it: else every retry would meet it again, and the subject would be stuck.
-// An adoption that fails fails the run, whose retry lists again and leaves the wanted result.
+// A result that the list missed, as one created after the list had read past its name, answers its create with
+// AlreadyExists. The run adopts it. An adoption that fails fails the run, whose retry lists again and leaves the wanted
+// result.
 func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 	want := result(cves, image, cve1, fail)
 	stray := *want.DeepCopy()
-	delete(stray.Labels, fleetv1alpha1.LabelSubject)
 	stray.Outcome = pass
 	for _, tc := range []struct {
 		name   string
@@ -137,7 +135,7 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 			if tc.writes != nil {
 				writes = tc.writes(t)
 			}
-			err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want})
+			err := newResults(blind(c), interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want})
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.holds...), said(held(t, c)...))
 
@@ -205,7 +203,7 @@ func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 }
 
 // The SQL store filters labels once it has read a page of rows, so a page can hold none of a subject's results and
-// still have more after it. Here the results of another subject, which sort first, fill the first page.
+// still have more after it. Here the results of cves, which sort before role-review's, fill the first page.
 func TestReplaceReadsPastAPageWithNoneOfTheSubjectsResults(t *testing.T) {
 	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), store.Options{History: 100, Buffer: 100})
 	require.NoError(t, err)
@@ -217,12 +215,12 @@ func TestReplaceReadsPastAPageWithNoneOfTheSubjectsResults(t *testing.T) {
 		others[i] = result(cves, otherImage, fmt.Sprintf("CVE-2026-%05d", i), fail)
 	}
 	require.NoError(t, r.Replace(t.Context(), cves, otherImage, others))
-	kept, gone := result(cves, image, cve1, fail), result(cves, image, cve2, fail)
-	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{kept, gone}))
+	kept, gone := result(roleReview, image, cve1, fail), result(roleReview, image, cve2, fail)
+	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept, gone}))
 	stay := versions(held(t, c))
 	delete(stay, gone.Name)
 	var pages []page
-	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{kept}))
+	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}))
 	require.Equal(t, []page{{limit: 500, continues: true}, {limit: 500, items: 2}}, pages)
 	require.Equal(t, stay, versions(held(t, c)))
 }
@@ -242,7 +240,8 @@ func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
 }
 
 // The engine cuts what it writes to what a Result takes. The hub must take a result at each of those bounds, or a run
-// that writes one fails again on every retry.
+// that writes one fails again on every retry, and a name whose digest isn't of the finding that the result holds, since
+// the engine hashes the finding before it cuts it.
 func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 	c := newHub(t)
 	pb := strings.Repeat("p", 63) // the longest name of a Playbook
@@ -294,26 +293,23 @@ func clientOf(t *testing.T, config *rest.Config) client.WithWatch {
 }
 
 // result returns the Result of the playbook pb for the vulnerability id of subject on shop, as the engine writes it:
-// with a name of its own, its labels and its owner.
+// with its name, its labels and its owner.
 func result(pb string, subject playbook.Ref, id string, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
-	s, r := subject.ObjectRef(), shop.ObjectRef()
-	return fleetv1alpha1.Result{
+	r := fleetv1alpha1.Result{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: pb + "-" + s.LabelValue()[:8] + "-" + strings.ToLower(id),
-			Labels: map[string]string{
-				fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: s.LabelValue(), fleetv1alpha1.LabelResource: r.LabelValue(),
-			},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: configv1alpha1.GroupVersion.String(), Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
 			}},
 		},
 		Playbook: pb,
-		Subject:  s,
+		Subject:  subject.ObjectRef(),
 		Finding:  map[string]string{"vulnerabilityID": id},
-		Resource: r,
+		Resource: shop.ObjectRef(),
 		Outcome:  outcome,
 		Time:     metav1.NewTime(made),
 	}
+	r.Name, r.Labels = fleetv1alpha1.ResultName(pb, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+	return r
 }
 
 // judged returns r with a rule, a message and the property vex.status, as a rule that decided writes them.
@@ -382,6 +378,13 @@ func recording(c client.WithWatch, pages *[]page) client.WithWatch {
 			*pages = append(*pages, page{(&client.ListOptions{}).ApplyOptions(opts).Limit, len(got.Items), got.Continue != ""})
 			return nil
 		},
+	})
+}
+
+// blind returns c with lists of results that find none, as a list that read past their names before they were created.
+func blind(c client.WithWatch) client.WithWatch {
+	return interceptor.NewClient(c, interceptor.Funcs{
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return nil },
 	})
 }
 

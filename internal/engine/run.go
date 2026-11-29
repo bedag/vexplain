@@ -18,9 +18,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"maps"
 	"time"
 	"unicode/utf8"
@@ -161,12 +158,7 @@ func resultOf(plan *playbook.Plan, subject playbook.Ref, v playbook.Verdict, now
 	subjectRef, resourceRef := subject.ObjectRef(), v.Resource.ObjectRef()
 	result := fleetv1alpha1.Result{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: resultName(plan.Name(), subjectRef, v.Finding, resourceRef),
-			Labels: map[string]string{
-				fleetv1alpha1.LabelPlaybook: plan.Name(),
-				fleetv1alpha1.LabelSubject:  subjectRef.LabelValue(),
-				fleetv1alpha1.LabelResource: resourceRef.LabelValue(),
-			},
+			Name:            fleetv1alpha1.ResultName(plan.Name(), subjectRef, v.Finding, resourceRef),
 			OwnerReferences: []metav1.OwnerReference{plan.Owner()},
 		},
 		Playbook:   plan.Name(),
@@ -177,6 +169,7 @@ func resultOf(plan *playbook.Plan, subject playbook.Ref, v playbook.Verdict, now
 		Properties: fitValues(v.Properties),
 		Time:       metav1.NewTime(now),
 	}
+	result.Labels = result.DerivedLabels()
 	if v.Rule != "" {
 		result.Rule = ptr.To(v.Rule)
 	}
@@ -184,20 +177,6 @@ func resultOf(plan *playbook.Plan, subject playbook.Ref, v playbook.Verdict, now
 		result.Message = ptr.To(fit(v.Message))
 	}
 	return result
-}
-
-// resultName returns the name of the Result of the playbook for finding of subject on resource: the playbook's name
-// and the first 40 hex digits of the SHA-256 of the JSON of the three, the finding left out when absent, so that every
-// run names a result alike. It hashes the finding as the rule gave it, so that two findings that read alike once they
-// fit a Result keep two names.
-func resultName(playbookName string, subject fleetv1alpha1.ObjectRef, finding map[string]string, resource fleetv1alpha1.ObjectRef) string {
-	b, _ := json.Marshal(struct { // two refs and a map of strings cannot fail to marshal
-		Subject  fleetv1alpha1.ObjectRef `json:"subject"`
-		Finding  map[string]string       `json:"finding,omitempty"`
-		Resource fleetv1alpha1.ObjectRef `json:"resource"`
-	}{subject, finding, resource})
-	sum := sha256.Sum256(b)
-	return playbookName + "-" + hex.EncodeToString(sum[:])[:40]
 }
 
 // fitValues returns a copy of values, each made to fit a Result; nil for nil.
