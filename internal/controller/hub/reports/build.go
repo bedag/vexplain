@@ -94,7 +94,7 @@ type row struct {
 	clusterv1alpha1.ReportResult
 	subject string // the subject, as the row names it
 	finding string // the JSON of the finding; empty for the subject's own result, which comes before its findings
-	bytes   int    // the row's JSON, and a byte for the comma after it
+	encoded string // the row's JSON: the last key that orders it, and, with a comma, what it takes
 	at      int    // the row's place in row order
 }
 
@@ -103,7 +103,8 @@ type row struct {
 //
 // It writes a row per result, in the order of policy, subject and finding. Past MaxResults rows, or MaxResultBytes of
 // their JSON, it keeps the most cautious rows that fit, and the summary still counts every result, so that a report
-// cut short says so by its arithmetic.
+// cut short says so by its arithmetic. The content shares no pointer with the results, since a client that decodes a
+// server's reply into a report writes through the report's pointers.
 func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv1alpha1.Result) Content {
 	counts := map[fleetv1alpha1.Outcome]int32{}
 	rows := make([]row, 0, len(results))
@@ -111,13 +112,18 @@ func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv
 		counts[r.Outcome]++
 		rows = append(rows, newRow(r))
 	}
-	// Rows that sort alike keep the order of their results.
-	slices.SortStableFunc(rows, func(a, b row) int {
-		return cmp.Or(cmp.Compare(a.Policy, b.Policy), cmp.Compare(a.subject, b.subject), cmp.Compare(a.finding, b.finding))
+	// Rows of one policy, subject and finding, as of two subjects that a row names alike, are settled by their JSON, so
+	// that the report depends on its results and not on the order of a list. The JSON is long, so only a tie compares it.
+	slices.SortFunc(rows, func(a, b row) int {
+		order := cmp.Or(cmp.Compare(a.Policy, b.Policy), cmp.Compare(a.subject, b.subject), cmp.Compare(a.finding, b.finding))
+		if order != 0 {
+			return order
+		}
+		return cmp.Compare(a.encoded, b.encoded)
 	})
 	return Content{
 		Scope: clusterv1alpha1.ReportScope{
-			APIVersion: apiVersion, Kind: resource.Kind, Namespace: resource.Namespace, Name: resource.Name,
+			APIVersion: apiVersion, Kind: resource.Kind, Namespace: clone(resource.Namespace), Name: resource.Name,
 		},
 		Summary: clusterv1alpha1.ReportSummary{
 			Pass:  ptr.To(counts[fleetv1alpha1.OutcomePass]),
@@ -140,8 +146,8 @@ func newRow(r fleetv1alpha1.Result) row {
 	properties["subject"] = subject
 	out := row{
 		ReportResult: clusterv1alpha1.ReportResult{
-			Source: Source, Policy: r.Playbook, Rule: r.Rule, Result: clusterv1alpha1.Result(r.Outcome), Message: r.Message,
-			Properties: properties, Timestamp: &metav1.Timestamp{Seconds: r.Time.Unix()},
+			Source: Source, Policy: r.Playbook, Rule: clone(r.Rule), Result: clusterv1alpha1.Result(r.Outcome),
+			Message: clone(r.Message), Properties: properties, Timestamp: &metav1.Timestamp{Seconds: r.Time.Unix()},
 		},
 		subject: subject,
 	}
@@ -150,9 +156,17 @@ func newRow(r fleetv1alpha1.Result) row {
 		finding, _ := json.Marshal(r.Finding)
 		out.finding = string(finding)
 	}
-	b, _ := json.Marshal(out.ReportResult)
-	out.bytes = len(b) + 1
+	encoded, _ := json.Marshal(out.ReportResult)
+	out.encoded = string(encoded)
 	return out
+}
+
+// clone returns a pointer to a copy of what p points to, or nil.
+func clone[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return ptr.To(*p)
 }
 
 // mostCautious returns the rows that fit a report's limits, in row order. It takes them in the order of caution, each
@@ -167,11 +181,11 @@ func mostCautious(rows []row) []clusterv1alpha1.ReportResult {
 	})
 	size := 0
 	for i, r := range rows {
-		if i == MaxResults || size+r.bytes > MaxResultBytes {
+		size += len(r.encoded) + 1 // the row's JSON, and the comma after it
+		if i == MaxResults || size > MaxResultBytes {
 			rows = rows[:i]
 			break
 		}
-		size += r.bytes
 	}
 	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.at, b.at) })
 	kept := make([]clusterv1alpha1.ReportResult, len(rows))

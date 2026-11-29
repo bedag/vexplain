@@ -40,6 +40,7 @@ const (
 	cve1, cve2       = "CVE-2026-1111", "CVE-2026-2222"
 	openssl          = "pkg:deb/debian/openssl@3.0.13"
 	pass, fail       = fleetv1alpha1.OutcomePass, fleetv1alpha1.OutcomeFail
+	warn, skip       = fleetv1alpha1.OutcomeWarn, fleetv1alpha1.OutcomeSkip
 )
 
 var (
@@ -118,26 +119,28 @@ func TestARowIsItsResult(t *testing.T) {
 }
 
 // A rule's property of the same key as a field of the finding, or as subject, must not make the row lie about which
-// finding or subject it is: the row is the one that the result gives without them, packageID the finding's, subject
-// the subject's, and urgency as it was.
+// finding or subject it is, nor a field of the finding named subject: the row is the one that the result gives without
+// them, packageID the finding's, subject the subject's, and urgency as it was.
 func TestARulesPropertyGivesWayToTheFindingAndTheSubject(t *testing.T) {
-	r := mitigated()
-	r.Properties["packageID"], r.Properties["subject"] = "x", "y"
-	own := maps.Clone(r.Properties)
-	require.Equal(t, Build(shop, "apps/v1", []fleetv1alpha1.Result{mitigated()}).Results,
-		Build(shop, "apps/v1", []fleetv1alpha1.Result{r}).Results)
-	require.Equal(t, own, r.Properties, "the result's own properties are left as they were")
+	ruled, found := mitigated(), mitigated()
+	ruled.Properties["packageID"], ruled.Properties["subject"] = "x", "y"
+	found.Finding["subject"] = "z"
+	own := maps.Clone(ruled.Properties)
+	want := Build(shop, "apps/v1", []fleetv1alpha1.Result{mitigated()}).Results
+	require.Equal(t, want, Build(shop, "apps/v1", []fleetv1alpha1.Result{ruled}).Results)
+	require.Equal(t, want, Build(shop, "apps/v1", []fleetv1alpha1.Result{found}).Results)
+	require.Equal(t, own, ruled.Properties, "the result's own properties are left as they were")
 }
 
 func TestRowsAreSortedAndTheSummaryCountsThem(t *testing.T) {
 	ordered := []fleetv1alpha1.Result{
 		result(cves, image, "", pass),
 		result(cves, image, cve1, fail),
-		result(cves, image, cve2, fleetv1alpha1.OutcomeWarn),
+		result(cves, image, cve2, warn),
 		result(cves, otherImage, "", pass),
 		result(cves, otherImage, cve1, fleetv1alpha1.OutcomeError),
 		result(roleReview, image, "", pass),
-		result(roleReview, otherImage, "", fleetv1alpha1.OutcomeWarn),
+		result(roleReview, otherImage, "", warn),
 	}
 	ordered[3].Finding = map[string]string{} // an empty finding is none, as the server drops it
 	reversed := slices.Clone(ordered)
@@ -160,47 +163,65 @@ func TestRowsAreSortedAndTheSummaryCountsThem(t *testing.T) {
 		Build(admin, "rbac.authorization.k8s.io/v1", ordered).Scope)
 }
 
+// Two rows of one policy, subject and finding, as of an image named with a cluster and without, still come in one
+// order: a report depends on its results and not on the order in which a list returns them, so that an unchanged set of
+// results never rewrites it.
+func TestTheSameResultsInAnyOrderGiveTheSameReport(t *testing.T) {
+	clustered := image
+	clustered.Cluster = ptr.To(clusterA)
+	results := []fleetv1alpha1.Result{result(cves, image, cve1, pass), result(cves, clustered, cve1, fail)}
+	reversed := slices.Clone(results)
+	slices.Reverse(reversed)
+	require.Equal(t, Build(shop, "apps/v1", results), Build(shop, "apps/v1", reversed))
+}
+
+// A client that decodes a server's reply into a report writes through the report's pointers: they must not be the
+// results'.
+func TestAReportSharesNoPointerWithItsResults(t *testing.T) {
+	r, resource := mitigated(), *shop.DeepCopy()
+	c := Build(resource, "apps/v1", []fleetv1alpha1.Result{r})
+	require.NoError(t, json.Unmarshal([]byte(`{"rule": "edited", "message": "edited"}`), &c.Results[0]))
+	require.NoError(t, json.Unmarshal([]byte(`{"namespace": "edited"}`), &c.Scope))
+	require.Equal(t, mitigated(), r)
+	require.Equal(t, shop, resource)
+}
+
 // A resource can have more results than a report takes, as a workload of several large images: the spoke would refuse
 // the whole report. It keeps the most cautious rows that fit, and its summary still counts every result.
 func TestAReportPastItsLimitsKeepsTheMostCautiousRows(t *testing.T) {
 	t.Run("more rows than a report holds", func(t *testing.T) {
-		results := make([]fleetv1alpha1.Result, 0, MaxResults+1)
+		results := make([]fleetv1alpha1.Result, 0, MaxResults+4)
 		for i := range MaxResults {
 			results = append(results, result(cves, image, vulnerability(i), pass))
 		}
-		// The fail comes last in row order too, where a report cut in row order would lose it.
-		results = append(results, result(cves, image, vulnerability(99999), fail))
+		// The others come last in row order, where a report cut in row order would lose them.
+		for i, outcome := range []fleetv1alpha1.Outcome{fail, warn, fleetv1alpha1.OutcomeError, skip} {
+			results = append(results, result(cves, image, vulnerability(99996+i), outcome))
+		}
 		c := Build(shop, "apps/v1", results)
 		require.Len(t, c.Results, MaxResults)
-		require.Equal(t, []string{
-			"cves Image.vexplain.bedag.ch/sha256:aa11 CVE-2026-09998",
-			"cves Image.vexplain.bedag.ch/sha256:aa11 CVE-2026-99999",
-		}, names(c.Results[MaxResults-2:]), "the last pass in row order gives way to the fail, which keeps its place")
-		require.Equal(t, clusterv1alpha1.ResultFail, c.Results[MaxResults-1].Result)
-		require.Equal(t, summary(10000, 1, 0, 0, 0), c.Summary)
+		// The fail, the warn and the error keep their places; the last passes in row order and the skip give way.
+		require.Equal(t, []string{vulnerability(9996), vulnerability(99996), vulnerability(99997), vulnerability(99998)},
+			vulnerabilities(c.Results[MaxResults-4:]))
+		require.Equal(t, summary(10000, 1, 1, 1, 1), c.Summary)
 	})
 	t.Run("more bytes than a report holds", func(t *testing.T) {
 		c := Build(shop, "apps/v1", bulky())
-		require.Less(t, len(c.Results), 16)
-		// The passes are taken in row order until one doesn't fit, after the fails; the rows keep their order.
-		want := make([]string, 0, len(c.Results))
-		for i := range len(c.Results) - 4 {
+		// 15 rows fit: every fail, and every warn but the last; no error and no pass. The rows keep their order.
+		want := make([]string, 0, 15)
+		for _, i := range []int{4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 17, 19, 20, 21} {
 			want = append(want, vulnerability(i))
 		}
-		want = append(want, vulnerability(12), vulnerability(13), vulnerability(14), vulnerability(15))
 		require.Equal(t, want, vulnerabilities(c.Results))
 		all, err := json.Marshal(c.Results)
 		require.NoError(t, err)
 		require.LessOrEqual(t, len(all), MaxResultBytes)
-		require.Equal(t, summary(12, 4, 0, 0, 0), c.Summary)
+		require.Equal(t, summary(4, 8, 8, 4, 0), c.Summary)
 	})
 	t.Run("a smaller row after the first that doesn't fit is left out", func(t *testing.T) {
-		c := Build(shop, "apps/v1", append(bulky(), result(cves, otherImage, "", fleetv1alpha1.OutcomeSkip)))
-		require.Less(t, len(c.Results), 16)
-		for _, r := range c.Results {
-			require.NotEqual(t, clusterv1alpha1.ResultSkip, r.Result, "a skip would show while a pass is left out")
-		}
-		require.Equal(t, summary(12, 4, 0, 0, 1), c.Summary)
+		c := Build(shop, "apps/v1", append(bulky(), result(cves, otherImage, "", skip)))
+		require.Equal(t, Build(shop, "apps/v1", bulky()).Results, c.Results, "a skip would show while a warn is left out")
+		require.Equal(t, summary(4, 8, 8, 4, 1), c.Summary)
 	})
 }
 
@@ -223,19 +244,18 @@ func mitigated() fleetv1alpha1.Result {
 	return r
 }
 
-// bulky returns 12 passes and then 4 fails about the image, each with 512 properties of 1024 characters: their rows
-// take more than MaxResultBytes, and the fails come last in row order.
+// bulky returns results about the image, each with 512 properties of 1024 characters, of which 15 rows fit
+// MaxResultBytes: 4 passes, and then 8 fails, 8 warns and 4 errors, mixed, so that the cut falls among the warns.
 func bulky() []fleetv1alpha1.Result {
 	properties := make(map[string]string, 512)
 	for i := range 512 {
 		properties[fmt.Sprintf("p%03d", i)] = strings.Repeat("x", 1024)
 	}
-	results := make([]fleetv1alpha1.Result, 0, 16)
-	for i := range 16 {
-		r := result(cves, image, vulnerability(i), pass)
-		if i >= 12 {
-			r.Outcome = fail
-		}
+	outcomes := slices.Concat(slices.Repeat([]fleetv1alpha1.Outcome{pass}, 4),
+		slices.Repeat([]fleetv1alpha1.Outcome{fail, warn, fail, warn, fleetv1alpha1.OutcomeError}, 4))
+	results := make([]fleetv1alpha1.Result, 0, len(outcomes))
+	for i, outcome := range outcomes {
+		r := result(cves, image, vulnerability(i), outcome)
 		r.Properties = properties
 		results = append(results, r)
 	}
