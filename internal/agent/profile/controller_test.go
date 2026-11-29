@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package config_test
+package profile_test
 
 import (
 	"crypto/sha256"
@@ -34,11 +34,10 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/prompt"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 )
 
-// These specs run against the manager that the suite starts through setup.Register, so the controller, its watches
-// and the manager's cache of ConfigMaps are the production ones. Each spec names its profile, its ModelConfig and its
+// These specs run against the manager that the suite starts for the controller from CacheOptions, so the controller,
+// its watches and its cache of ConfigMaps are the real ones. Each spec names its profile, its ModelConfig and its
 // ConfigMap on its own, so no spec sees another's.
 var _ = Describe("AgentProfile", func() {
 	const (
@@ -56,7 +55,7 @@ var _ = Describe("AgentProfile", func() {
 	// createModel creates a ModelConfig with the context window tokens, or none for nil, and returns its name.
 	createModel := func(tokens *int32) string {
 		GinkgoHelper()
-		obj := newModelConfig(apiName("agent-model"), listedModel, "agent-model")
+		obj := newModelConfig(apiName("agent-model"))
 		obj.Spec.ContextWindowTokens = tokens
 		createObject(obj)
 		return obj.Name
@@ -145,7 +144,7 @@ var _ = Describe("AgentProfile", func() {
 		}
 		setMaxSteps(20)
 		DeferCleanup(func() { setMaxSteps(15) })
-		Expect(configcontroller.EnsureDefaultAgentProfile(ctx, k8sClient)).To(Succeed())
+		Expect(profile.EnsureDefaultAgentProfile(ctx, k8sClient)).To(Succeed())
 		var kept configv1alpha1.AgentProfile
 		Expect(k8sClient.Get(ctx, key, &kept)).To(Succeed())
 		Expect(kept.Spec.Limits.MaxSteps).To(Equal(ptr.To[int32](20)))
@@ -153,7 +152,7 @@ var _ = Describe("AgentProfile", func() {
 		By("creating it again when it is missing")
 		Expect(k8sClient.Delete(ctx, &kept)).To(Succeed())
 		Eventually(func() error {
-			return configcontroller.EnsureDefaultAgentProfile(ctx, k8sClient)
+			return profile.EnsureDefaultAgentProfile(ctx, k8sClient)
 		}, timeout, interval).Should(Succeed())
 		var again configv1alpha1.AgentProfile
 		Expect(k8sClient.Get(ctx, key, &again)).To(Succeed())

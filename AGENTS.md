@@ -65,7 +65,7 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
   - the markers of every package make `manager-role`, except the three below;
   - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
   - those of `internal/apiserver/...` make the API servers' role `apiserver`, in `config/apiserver/base`, and no other role takes them; the roles that carry an aggregation label are YAML;
-  - those of `internal/agent/models` make no role, since no binary runs the ModelConfig controller until the triage plane returns.
+  - those of `internal/agent/models` and `internal/agent/profile` make no role, since no binary runs the ModelConfig and AgentProfile controllers until the triage plane returns.
 - **API groups** under `vexplain.bedag.ch` ([architecture, section 8](docs/design/architecture.md#8-api-groups)):
   - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
   - `cluster` and `fleet`: evidence, results and reports (`api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served by the spoke and hub API servers, whose strategies validate against it

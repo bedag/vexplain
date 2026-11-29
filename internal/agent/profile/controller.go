@@ -14,22 +14,25 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package config
+package profile
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -38,9 +41,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/conditions"
 )
+
+// defaultRetry is how long the start of the controller waits before it tries again to create the default profile.
+const defaultRetry = 10 * time.Second
 
 // eventReasonAgentProfileInvalid is the reason of the Warning event that an AgentProfile gets when it turns to
 // Ready=False.
@@ -63,9 +68,8 @@ type AgentProfileReconciler struct {
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=modelconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles/status,verbs=update
 
-// The guidance is read from the manager's cache, which holds the ConfigMaps of the operator's namespace only
-// (setup.CacheOptions), so the rule is a Role in that namespace. config/rbac/manager_secrets_rolebinding.yaml binds it.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch,namespace=vexplain-system
+// The guidance is read from the cache of CacheOptions, which holds the ConfigMaps of the operator's namespace only.
+// No binary runs the controller yet, so no role is made of these markers.
 
 // Reconcile checks the AgentProfile and records the result in its Ready condition and its worstCaseContextTokens. A
 // profile that isn't Ready is Stalled: each reason needs a change of the profile, of its ModelConfig or of its
@@ -82,7 +86,7 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	effective, err := profile.Load(ctx, r.Client, r.OperatorNamespace, &obj)
+	effective, err := Load(ctx, r.Client, r.OperatorNamespace, &obj)
 	ready := metav1.Condition{
 		Type:               configv1alpha1.ConditionReady,
 		Status:             metav1.ConditionTrue,
@@ -91,7 +95,7 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		ObservedGeneration: obj.Generation,
 	}
 	progress := conditions.None
-	var problem *profile.Problem
+	var problem *Problem
 	switch {
 	case errors.As(err, &problem):
 		ready.Status = metav1.ConditionFalse
@@ -137,9 +141,9 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 // where advisories isn't installed, as in a cluster without internet.
 func ensureDefaultAgentProfile(ctx context.Context, c client.Client) error {
 	err := c.Create(ctx, &configv1alpha1.AgentProfile{
-		ObjectMeta: metav1.ObjectMeta{Name: profile.DefaultName},
+		ObjectMeta: metav1.ObjectMeta{Name: DefaultName},
 		Spec: configv1alpha1.AgentProfileSpec{
-			ModelRef: configv1alpha1.ModelConfigReference{Name: profile.DefaultName},
+			ModelRef: configv1alpha1.ModelConfigReference{Name: DefaultName},
 			Guidance: &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceEmbedded},
 			Tools: []configv1alpha1.AgentToolGrant{
 				{Collector: "vulnerabilities", Operations: []string{"describe"}},
@@ -151,6 +155,20 @@ func ensureDefaultAgentProfile(ctx context.Context, c client.Client) error {
 		return nil
 	}
 	return err
+}
+
+// createDefault runs ensureDefaultAgentProfile until it succeeds, or until ctx ends.
+func createDefault(ctx context.Context, c client.Client) error {
+	log := logf.FromContext(ctx).WithName("agent-profile")
+	// The condition never fails, so the poll ends with an error only when ctx ends, as the manager stops.
+	_ = wait.PollUntilContextCancel(ctx, defaultRetry, true, func(ctx context.Context) (bool, error) {
+		if err := ensureDefaultAgentProfile(ctx, c); err != nil {
+			log.Error(err, "Could not create the default object; trying again")
+			return false, nil
+		}
+		return true, nil
+	})
+	return nil
 }
 
 // profilesFor returns the requests of the profiles that refer to obj, a ModelConfig or a ConfigMap of the operator's
@@ -187,9 +205,7 @@ func usesConfigMap(p *configv1alpha1.AgentProfile, name string) bool {
 func (r *AgentProfileReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// A RunnableFunc runs on the leader only, once the caches have synced.
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		return createDefault(ctx, "agent-profile", func(ctx context.Context) error {
-			return ensureDefaultAgentProfile(ctx, r.Client)
-		})
+		return createDefault(ctx, r.Client)
 	})); err != nil {
 		return fmt.Errorf("add the creation of the default AgentProfile: %w", err)
 	}
@@ -203,4 +219,16 @@ func (r *AgentProfileReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.profilesFor(usesConfigMap))).
 		Named("config-agentprofile").
 		Complete(r)
+}
+
+// CacheOptions returns the options of a cache for the AgentProfile controller. Its cache of ConfigMaps holds those of
+// operatorNamespace only, where a profile's guidance must be.
+//
+// operatorNamespace must not be empty: to a cache, "" means every namespace.
+func CacheOptions(operatorNamespace string) cache.Options {
+	return cache.Options{
+		ByObject: map[client.Object]cache.ByObject{
+			&corev1.ConfigMap{}: {Namespaces: map[string]cache.Config{operatorNamespace: {}}},
+		},
+	}
 }

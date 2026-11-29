@@ -42,7 +42,6 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - agentprofiles
   - collectorruntimeconfigs
   verbs:
   - create
@@ -52,21 +51,20 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - agentprofiles/status
-  - collectors/finalizers
-  - spokes/finalizers
-  - spokes/status
-  verbs:
-  - update
-- apiGroups:
-  - config.vexplain.bedag.ch
-  resources:
   - collectors
   verbs:
   - get
   - list
   - update
   - watch
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - collectors/finalizers
+  - spokes/finalizers
+  - spokes/status
+  verbs:
+  - update
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
@@ -81,7 +79,6 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - modelconfigs
   - operatorconfigs
   - playbooks
   - rules
@@ -139,7 +136,6 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - configmaps
   - pods
   verbs:
   - get

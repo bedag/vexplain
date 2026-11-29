@@ -31,9 +31,9 @@ import (
 	"github.com/bedag/vexplain/internal/agent/profile"
 )
 
-// agentProfile returns an AgentProfile named name that uses the ModelConfig model, with spec as it is otherwise.
-func agentProfile(name, model string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.AgentProfile {
-	spec.ModelRef = configv1alpha1.ModelConfigReference{Name: model}
+// agentProfile returns an AgentProfile named name that uses the ModelConfig named default, with spec as it is otherwise.
+func agentProfile(name string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.AgentProfile {
+	spec.ModelRef = configv1alpha1.ModelConfigReference{Name: profile.DefaultName}
 	return &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
 }
 
@@ -42,7 +42,7 @@ func agentProfile(name, model string, spec configv1alpha1.AgentProfileSpec) *con
 var _ = Describe("AgentProfile API", func() {
 	Describe("the limits", func() {
 		It("default to the plan's values, and the guidance to the embedded text", func() {
-			obj := agentProfile(apiName("defaults"), profile.DefaultName, configv1alpha1.AgentProfileSpec{})
+			obj := agentProfile(apiName("defaults"), configv1alpha1.AgentProfileSpec{})
 			createObject(obj)
 
 			var got configv1alpha1.AgentProfile
@@ -80,7 +80,7 @@ var _ = Describe("AgentProfile API", func() {
 
 		DescribeTable("hold every limit at the ends of its range",
 			func(least bool) {
-				createObject(agentProfile(apiName("range"), profile.DefaultName, configv1alpha1.AgentProfileSpec{Limits: limits(least)}))
+				createObject(agentProfile(apiName("range"), configv1alpha1.AgentProfileSpec{Limits: limits(least)}))
 			},
 			Entry("the least", true),
 			Entry("the most", false),
@@ -90,7 +90,7 @@ var _ = Describe("AgentProfile API", func() {
 			func(field string, change func(*configv1alpha1.AgentLimits)) {
 				l := limits(true)
 				change(l)
-				obj := agentProfile(apiName("outside"), profile.DefaultName, configv1alpha1.AgentProfileSpec{Limits: l})
+				obj := agentProfile(apiName("outside"), configv1alpha1.AgentProfileSpec{Limits: l})
 				Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.limits." + field))
 			},
 			Entry("maxSteps below", "maxSteps", func(l *configv1alpha1.AgentLimits) { l.MaxSteps = ptr.To[int32](0) }),
@@ -121,13 +121,13 @@ var _ = Describe("AgentProfile API", func() {
 		ref := &configv1alpha1.ConfigMapKeyRef{Name: "agent-guidance", Key: "guidance.md"}
 
 		It("takes a ConfigMap with its reference", func() {
-			createObject(agentProfile(apiName("configmap"), profile.DefaultName, configv1alpha1.AgentProfileSpec{
+			createObject(agentProfile(apiName("configmap"), configv1alpha1.AgentProfileSpec{
 				Guidance: &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceConfigMap, ConfigMapRef: ref}}))
 		})
 
 		DescribeTable("refuses a reference that doesn't go with the type",
 			func(guidance *configv1alpha1.AgentGuidance) {
-				obj := agentProfile(apiName("union"), profile.DefaultName, configv1alpha1.AgentProfileSpec{Guidance: guidance})
+				obj := agentProfile(apiName("union"), configv1alpha1.AgentProfileSpec{Guidance: guidance})
 				Expect(k8sClient.Create(ctx, obj)).To(refusedWith("configMapRef is set exactly when type is ConfigMap"))
 			},
 			Entry("a ConfigMap without a reference", &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceConfigMap}),
@@ -142,7 +142,7 @@ var _ = Describe("AgentProfile API", func() {
 				{Collector: "vulnerabilities", Operations: []string{"describe"}},
 				{Collector: networkReachName},
 			}
-			obj := agentProfile(apiName("tools"), profile.DefaultName, configv1alpha1.AgentProfileSpec{Tools: tools})
+			obj := agentProfile(apiName("tools"), configv1alpha1.AgentProfileSpec{Tools: tools})
 			createObject(obj)
 
 			var got configv1alpha1.AgentProfile
@@ -173,7 +173,6 @@ var _ = Describe("AgentProfile API", func() {
 		Expect(sample.Name).To(Equal(profile.DefaultName))
 		Expect(sample.Spec.ModelRef.Name).To(Equal(profile.DefaultName))
 
-		// The operator has created its own profile named default.
 		sample.Name = apiName("sample")
 		Expect(k8sClient.Create(ctx, sample, client.DryRunAll)).To(Succeed())
 	})

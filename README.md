@@ -31,7 +31,7 @@ The hub writes the reports of its own cluster; remote spokes' come with phase 6.
 1.34 the garbage collector never deletes a result that the engine has just given to a re-created playbook.
 
 - The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
-  hub role, the default, it also runs those of `AgentProfile` and `Spoke`.
+  hub role, the default, it also runs that of `Spoke`.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
 - The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build.

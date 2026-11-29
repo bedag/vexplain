@@ -71,9 +71,10 @@ help: ## Display this help.
 ROOT_MODULE = $(shell sed -n 's/^module //p' go.mod)
 SUBMODULES = $(shell go list -m -f '{{if ne .Path "$(ROOT_MODULE)"}}{{.Dir}}{{end}}')
 
-# The ModelConfig controller runs in no binary until the triage plane returns, so its RBAC markers make no role.
+# The ModelConfig and AgentProfile controllers run in no binary until the triage plane returns, so their RBAC markers
+# make no role.
 # controller-gen takes a list of packages separated by semicolons.
-UNWIRED_PACKAGES = ./internal/agent/models
+UNWIRED_PACKAGES = ./internal/agent/models ./internal/agent/profile
 # The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
 # ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess

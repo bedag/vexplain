@@ -26,7 +26,7 @@ import (
 type Mode string
 
 const (
-	// ModeHub runs the hub's AgentProfile and Spoke controllers, and the collectors that take the hub role.
+	// ModeHub runs the hub's Spoke controller, and the collectors that take the hub role.
 	ModeHub Mode = "Hub"
 	// ModeSpoke runs the collectors that take the spoke role.
 	ModeSpoke Mode = "Spoke"

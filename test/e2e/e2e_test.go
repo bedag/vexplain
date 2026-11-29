@@ -27,10 +27,8 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/test/utils"
 )
 
@@ -93,18 +91,12 @@ var _ = Describe("Phase 1", Ordered, func() {
 		}
 	})
 
-	It("starts the manager and reconciles the default AgentProfile", func() {
+	It("starts the manager", func() {
 		Eventually(func(g Gomega) {
 			var d appsv1.Deployment
 			g.Expect(k8s.Get(context.Background(),
 				client.ObjectKey{Namespace: namespace, Name: "vexplain-controller-manager"}, &d)).To(Succeed())
 			g.Expect(d.Status.AvailableReplicas).To(BeEquivalentTo(1))
-
-			var p configv1alpha1.AgentProfile
-			g.Expect(k8s.Get(context.Background(), client.ObjectKey{Name: "default"}, &p)).To(Succeed())
-			ready := meta.FindStatusCondition(p.Status.Conditions, "Ready")
-			g.Expect(ready).NotTo(BeNil())
-			g.Expect(ready.ObservedGeneration).To(Equal(p.Generation))
 		}).Should(Succeed())
 	})
 

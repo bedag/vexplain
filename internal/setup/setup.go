@@ -80,8 +80,7 @@ var (
 //
 // It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
 // deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
-// read the pods of the cluster, and the operator doesn't (design 5.5). It holds the ConfigMaps of
-// operatorNamespace only, where an AgentProfile's guidance must be.
+// read the pods of the cluster, and the operator doesn't (design 5.5).
 //
 // It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
 // operatorNamespace, that carry the collector label: those through which the deployer grants the
@@ -101,7 +100,6 @@ func CacheOptions(operatorNamespace string) cache.Options {
 	}
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
-			&corev1.ConfigMap{}:          inOperatorNamespace,
 			&appsv1.Deployment{}:         inOperatorNamespace,
 			&corev1.Service{}:            inOperatorNamespace,
 			&corev1.ServiceAccount{}:     inOperatorNamespace,
@@ -167,10 +165,10 @@ const (
 )
 
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
-// Collector controller with its scheduler, and, with the hub role, the AgentProfile and Spoke controllers, the engine,
+// Collector controller with its scheduler, and, with the hub role, the Spoke controller, the engine,
 // which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile them, and the
 // report builder, which writes each resource's report from the engine's results. It creates no Collector: the install
-// does. It runs no ModelConfig controller. It checks opts before it uses the manager.
+// does. It runs no ModelConfig and no AgentProfile controller. It checks opts before it uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -191,17 +189,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the OperatorConfig controller: %w", err)
 	}
-	// The agent's profile is the hub's, and so is the connection to the spokes that the Spokes record, whose tokens the
-	// hub renews there.
+	// The connection to the spokes that the Spokes record, whose tokens the hub renews there, is the hub's.
 	if runsHub {
-		if err := (&configcontroller.AgentProfileReconciler{
-			Client:            mgr.GetClient(),
-			Scheme:            mgr.GetScheme(),
-			OperatorNamespace: opts.OperatorNamespace,
-			Recorder:          mgr.GetEventRecorder(eventSource),
-		}).SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("set up the AgentProfile controller: %w", err)
-		}
 		if err := (&configcontroller.SpokeReconciler{
 			Client:            mgr.GetClient(),
 			Scheme:            mgr.GetScheme(),

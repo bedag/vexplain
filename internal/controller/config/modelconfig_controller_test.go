@@ -81,7 +81,7 @@ func newModelConfig(name, model, secretName string) *configv1alpha1.ModelConfig 
 
 // These specs run against the manager of the ModelConfig controller that the suite starts from models.CacheOptions,
 // so the controller, its watches and its cache of Secrets are the real ones. Its specs stay in this suite, which runs
-// that manager next to the main one: the AgentProfile and kstatus specs need probed ModelConfigs too. The model
+// that manager next to the main one: the kstatus specs need probed ModelConfigs too. The model
 // endpoint answers by the key and the model of a request, so every spec uses a name, a Secret and
 // a key of its own.
 var _ = Describe("ModelConfig", func() {

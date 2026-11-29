@@ -347,6 +347,19 @@ func TestTheInstallShipsOnlyTheConfigGroup(t *testing.T) {
 	}
 }
 
+// The AgentProfile controller is parked with the triage plane, so the manager's roles hold none of its rules: not its
+// profiles, not the ModelConfigs that it reads, and not the ConfigMaps of its guidance.
+func TestTheManagersRoleHoldsNothingOfTheAgentProfileController(t *testing.T) {
+	roles := rolesIn(t, "role.yaml")
+	require.Contains(t, roles, "Role/manager-role")
+	for name, role := range roles {
+		for _, resource := range []string{"agentprofiles", "agentprofiles/status", "modelconfigs", "modelconfigs/status"} {
+			require.Empty(t, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource), "%s: %s", name, resource)
+		}
+		require.Empty(t, verbsOn(role.Rules, "", "configmaps"), "%s: configmaps", name)
+	}
+}
+
 // The agent workers are gone until the triage plane returns: no install runs them or grants them a role.
 func TestTheInstallRunsNoAgentWorkers(t *testing.T) {
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
