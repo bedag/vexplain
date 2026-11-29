@@ -67,7 +67,7 @@ var summary = clusterv1alpha1.ReportSummary{
 func TestAReportStaysInTheNamespaceOfItsResource(t *testing.T) {
 	for name, scope := range map[string]*string{"of team-b": ptr.To(teamB), "with no namespace": nil, "of team-a": ptr.To(teamA)} {
 		t.Run("a report in team-a about a resource "+name, func(t *testing.T) {
-			errs := validate(t, &clusterv1alpha1.ResourceReport{
+			errs := validate(t, &clusterv1alpha1.Report{
 				ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
 				Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: scope, Name: "shop"},
 				Summary:    summary,
@@ -81,15 +81,15 @@ func TestAReportStaysInTheNamespaceOfItsResource(t *testing.T) {
 	}
 }
 
-func TestAClusterResourceReportIsAboutAClusterScopedResource(t *testing.T) {
-	r := &clusterv1alpha1.ClusterResourceReport{
+func TestAClusterReportIsAboutAClusterScopedResource(t *testing.T) {
+	r := &clusterv1alpha1.ClusterReport{
 		ObjectMeta: metav1.ObjectMeta{Name: "clusterrole-admin"},
 		Scope:      clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
 		Summary:    summary,
 	}
 	require.Empty(t, validate(t, r))
 	r.Scope.Namespace = ptr.To(teamA)
-	requireOne(t, validate(t, r), field.ErrorTypeForbidden, scopeNS, "a ClusterResourceReport is about a cluster-scoped resource")
+	requireOne(t, validate(t, r), field.ErrorTypeForbidden, scopeNS, "a ClusterReport is about a cluster-scoped resource")
 }
 
 // The examples of the data plane's design, as the tests of api/cluster/v1alpha1 hold them.
@@ -111,7 +111,7 @@ data: {}
 
 const reportExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: ResourceReport
+kind: Report
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a
@@ -136,7 +136,7 @@ results:
 
 func TestTheDesignsExamplesPass(t *testing.T) {
 	for manifest, obj := range map[string]runtime.Object{
-		evidenceExample: &clusterv1alpha1.Evidence{}, reportExample: &clusterv1alpha1.ResourceReport{},
+		evidenceExample: &clusterv1alpha1.Evidence{}, reportExample: &clusterv1alpha1.Report{},
 	} {
 		require.NoError(t, yaml.UnmarshalStrict([]byte(manifest), obj))
 		require.Empty(t, validate(t, obj), "%T", obj)
@@ -148,12 +148,12 @@ func TestAReportRowTakesWhatTheBuilderWritesAndNoMore(t *testing.T) {
 	reports := func(props map[string]string) map[string]runtime.Object {
 		rows := []clusterv1alpha1.ReportResult{{Source: "vexplain", Policy: "container-cves", Result: clusterv1alpha1.ResultPass, Properties: props}}
 		return map[string]runtime.Object{
-			"ResourceReport": &clusterv1alpha1.ResourceReport{
+			"Report": &clusterv1alpha1.Report{
 				ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
 				Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: "shop"},
 				Summary:    summary, Results: rows,
 			},
-			"ClusterResourceReport": &clusterv1alpha1.ClusterResourceReport{
+			"ClusterReport": &clusterv1alpha1.ClusterReport{
 				ObjectMeta: metav1.ObjectMeta{Name: "clusterrole-admin"},
 				Scope:      clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
 				Summary:    summary, Results: rows,

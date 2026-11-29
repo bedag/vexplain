@@ -45,7 +45,7 @@ data: {}
 
 const reportExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: ResourceReport
+kind: Report
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a
@@ -72,29 +72,29 @@ func TestEvidenceKeepsTheDesignsExample(t *testing.T) {
 	apitest.RequireRoundTrip(t, evidenceExample, &v1alpha1.Evidence{})
 }
 
-func TestResourceReportKeepsTheDesignsExample(t *testing.T) {
-	apitest.RequireRoundTrip(t, reportExample, &v1alpha1.ResourceReport{})
+func TestReportKeepsTheDesignsExample(t *testing.T) {
+	apitest.RequireRoundTrip(t, reportExample, &v1alpha1.Report{})
 }
 
 func TestReportResultKeepsItsTimestamp(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: ClusterResourceReport
+kind: ClusterReport
 scope: {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, name: admin}
 summary: {pass: 1, fail: 0, warn: 0, error: 0, skip: 0}
 results:
 - {source: vexplain, policy: container-cves, result: pass, timestamp: {seconds: 1795773600, nanos: 5}}
-`, &v1alpha1.ClusterResourceReport{})
+`, &v1alpha1.ClusterReport{})
 }
 
 func TestAddToSchemeRegistersEveryKind(t *testing.T) {
 	apitest.RequireKinds(t, v1alpha1.SchemeGroupVersion, v1alpha1.AddToScheme, map[string]runtime.Object{
-		"Evidence":                  &v1alpha1.Evidence{},
-		"EvidenceList":              &v1alpha1.EvidenceList{},
-		"ResourceReport":            &v1alpha1.ResourceReport{},
-		"ResourceReportList":        &v1alpha1.ResourceReportList{},
-		"ClusterResourceReport":     &v1alpha1.ClusterResourceReport{},
-		"ClusterResourceReportList": &v1alpha1.ClusterResourceReportList{},
+		"Evidence":          &v1alpha1.Evidence{},
+		"EvidenceList":      &v1alpha1.EvidenceList{},
+		"Report":            &v1alpha1.Report{},
+		"ReportList":        &v1alpha1.ReportList{},
+		"ClusterReport":     &v1alpha1.ClusterReport{},
+		"ClusterReportList": &v1alpha1.ClusterReportList{},
 	})
 }
 
@@ -109,10 +109,10 @@ func TestDeepCopySharesNothing(t *testing.T) {
 		cp.Data.Raw[2] = 'b'
 		cp.Resources[0].Name = "other"
 	})
-	rr := &v1alpha1.ResourceReport{Results: []v1alpha1.ReportResult{{
+	rr := &v1alpha1.Report{Results: []v1alpha1.ReportResult{{
 		Source: "vexplain", Properties: map[string]string{"urgency": "high"}, Message: ptr.To("m"),
 	}}}
 	apitest.RequireDeepCopySharesNothing(t, rr, func(c runtime.Object) {
-		c.(*v1alpha1.ResourceReport).Results[0].Properties["urgency"] = "low"
+		c.(*v1alpha1.Report).Results[0].Properties["urgency"] = "low"
 	})
 }

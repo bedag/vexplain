@@ -38,7 +38,7 @@ import (
 
 var (
 	opts    = store.Options{History: 100, Buffer: 100}
-	reports = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "resourcereports"}
+	reports = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "reports"}
 	// databases opens a store in each database: SQLite, and the PostgreSQL of make test-postgres, without which the
 	// test skips.
 	databases = []struct {

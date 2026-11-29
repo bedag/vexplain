@@ -170,20 +170,20 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		}
 	})
 
-	It("lets a namespace's users read the ResourceReports of their namespace alone", func() {
+	It("lets a namespace's users read the Reports of their namespace alone", func() {
 		// The cleanup doesn't wait for the namespaces to go: the next spec pins that a namespace goes, within a bound.
 		DeferCleanup(kubectl, "", "delete", "namespace", "team-a", "team-b", "--ignore-not-found", "--wait=false")
-		out, err := kubectl(owners+resourceReport("team-a")+resourceReport("team-b"), "apply", "-f", "-")
+		out, err := kubectl(owners+report("team-a")+report("team-b"), "apply", "-f", "-")
 		Expect(err).NotTo(HaveOccurred(), out)
 
 		owner := "--as=system:serviceaccount:team-a:owner"
 		// The role view gains the reports by aggregation, which takes a moment after the install.
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "resourcereports", "-n", "team-a", owner)
+			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a", owner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			g.Expect(out).To(ContainSubstring("deployment-shop"))
 		}).Should(Succeed())
-		out, err = kubectl("", "get", "resourcereports", "-n", "team-b", owner)
+		out, err = kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-b", owner)
 		Expect(err).To(HaveOccurred())
 		Expect(out).To(ContainSubstring("Forbidden"))
 		out, err = kubectl("", "get", spokeServer.evidences, owner)
@@ -193,7 +193,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 
 	It("deletes a namespace with its reports while the servers run", func() {
 		out, err := kubectl("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: e2e-deletion\n"+
-			resourceReport("e2e-deletion"), "apply", "-f", "-")
+			report("e2e-deletion"), "apply", "-f", "-")
 		Expect(err).NotTo(HaveOccurred(), out)
 		out, err = kubectl("", "delete", "namespace", "e2e-deletion", "--wait=false")
 		Expect(err).NotTo(HaveOccurred(), out)
@@ -203,7 +203,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		// The namespace controller lets a namespace go once it has deleted what the namespace held, as discovery names
 		// it: a report that discovery missed would outlive its namespace.
 		Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: "e2e-deletion", Name: "deployment-shop"},
-			&clusterv1alpha1.ResourceReport{})).To(Satisfy(apierrors.IsNotFound))
+			&clusterv1alpha1.Report{})).To(Satisfy(apierrors.IsNotFound))
 	})
 
 	It("reports the largest Evidence each server admits to a metadata-only watch, and serves its body to a get", func() {
@@ -245,12 +245,12 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	})
 })
 
-// resourceReport returns, as a YAML document, a hand-written ResourceReport deployment-shop in the namespace ns,
+// report returns, as a YAML document, a hand-written Report deployment-shop in the namespace ns,
 // about the Deployment shop there.
-func resourceReport(ns string) string {
+func report(ns string) string {
 	return fmt.Sprintf(`---
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: ResourceReport
+kind: Report
 metadata:
   name: deployment-shop
   namespace: %[1]s

@@ -209,7 +209,7 @@ func (b *Builder) drifted(ctx context.Context) []string {
 // versions returns the version of each labelled report that c holds, by key, from lists of their metadata.
 func versions(ctx context.Context, c client.Client) (map[client.ObjectKey]string, error) {
 	held := map[client.ObjectKey]string{}
-	for _, kind := range []string{"ResourceReportList", "ClusterResourceReportList"} {
+	for _, kind := range []string{"ReportList", "ClusterReportList"} {
 		var next string
 		for {
 			page := &metav1.PartialObjectMetadataList{}
@@ -229,7 +229,7 @@ func versions(ctx context.Context, c client.Client) (map[client.ObjectKey]string
 }
 
 // plan is what a comparison wants of a cluster's reports, by key: a report's namespace, empty for a
-// ClusterResourceReport, and its name.
+// ClusterReport, and its name.
 type plan struct {
 	want     map[client.ObjectKey]Content                      // the report of each resource that discovery places
 	unplaced map[client.ObjectKey]clusterv1alpha1.ReportResult // the error row of each one that it can't place
@@ -386,14 +386,14 @@ type rewrite struct {
 	held, want Content
 }
 
-// list lists the cluster's labelled reports, ResourceReports of every namespace and then ClusterResourceReports, whole,
+// list lists the cluster's labelled reports, Reports of every namespace and then ClusterReports, whole,
 // in pages of 50, and sorts each with found.
 func (w *writer) list(ctx context.Context) error {
 	var next string
 	for {
-		var page clusterv1alpha1.ResourceReportList
+		var page clusterv1alpha1.ReportList
 		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
-			return fmt.Errorf("list the cluster's ResourceReports: %w", err)
+			return fmt.Errorf("list the cluster's Reports: %w", err)
 		}
 		for _, r := range page.Items {
 			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results})
@@ -403,9 +403,9 @@ func (w *writer) list(ctx context.Context) error {
 		}
 	}
 	for {
-		var page clusterv1alpha1.ClusterResourceReportList
+		var page clusterv1alpha1.ClusterReportList
 		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
-			return fmt.Errorf("list the cluster's ClusterResourceReports: %w", err)
+			return fmt.Errorf("list the cluster's ClusterReports: %w", err)
 		}
 		for _, r := range page.Items {
 			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results})
@@ -557,28 +557,28 @@ func (w *writer) log(ctx context.Context) {
 		"skipped", w.skipped, "unplaced", len(w.plan.unplaced), "firstUnplaced", w.plan.first)
 }
 
-// get reads the report of key, a ResourceReport when key names a namespace and else a ClusterResourceReport, and
+// get reads the report of key, a Report when key names a namespace and else a ClusterReport, and
 // returns its metadata and what it holds.
 func get(ctx context.Context, c client.Reader, key client.ObjectKey) (metav1.ObjectMeta, Content, error) {
 	if key.Namespace == "" {
-		var r clusterv1alpha1.ClusterResourceReport
+		var r clusterv1alpha1.ClusterReport
 		err := c.Get(ctx, key, &r)
 		return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
 	}
-	var r clusterv1alpha1.ResourceReport
+	var r clusterv1alpha1.Report
 	err := c.Get(ctx, key, &r)
 	return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
 }
 
 // newReport returns the report of metadata holding c, labelled as the builder's, with its other labels and its
-// annotations: a ResourceReport when metadata names a namespace, else a ClusterResourceReport.
+// annotations: a Report when metadata names a namespace, else a ClusterReport.
 func newReport(metadata metav1.ObjectMeta, c Content) client.Object {
 	metadata.Labels = maps.Clone(metadata.Labels)
 	metav1.SetMetaDataLabel(&metadata, ManagedByLabel, ManagedBy)
 	if metadata.Namespace == "" {
-		return &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+		return &clusterv1alpha1.ClusterReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 	}
-	return &clusterv1alpha1.ResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+	return &clusterv1alpha1.Report{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 }
 
 // current says whether a report of metadata holding have is the one that the builder wants: labelled, and holding

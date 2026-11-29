@@ -47,8 +47,8 @@ const (
 )
 
 var (
-	evidences = schema.GroupResource{Group: group, Resource: "evidences"}       // cluster-scoped
-	reports   = schema.GroupResource{Group: group, Resource: "resourcereports"} // namespaced
+	evidences = schema.GroupResource{Group: group, Resource: "evidences"} // cluster-scoped
+	reports   = schema.GroupResource{Group: group, Resource: "reports"}   // namespaced
 	shopOnly  = labels.SelectorFromSet(labels.Set{appLabel: shop})
 )
 

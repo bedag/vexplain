@@ -34,8 +34,8 @@ const maxKeyLength = 63
 // scopeNamespace is the field that names the namespace of a report's resource.
 var scopeNamespace = field.NewPath("scope", "namespace")
 
-// Kinds returns the kinds of the group: evidences and clusterresourcereports, which are cluster-scoped, and
-// resourcereports, which are namespaced.
+// Kinds returns the kinds of the group: evidences and clusterreports, which are cluster-scoped, and
+// reports, which are namespaced.
 func Kinds() []registry.Kind {
 	group := v1alpha1.SchemeGroupVersion.Group
 	return []registry.Kind{{
@@ -52,16 +52,16 @@ func Kinds() []registry.Kind {
 		},
 		KeepsNoManagedFields: true,
 	}, {
-		Resource:   schema.GroupResource{Group: group, Resource: "resourcereports"},
-		Singular:   "resourcereport",
+		Resource:   schema.GroupResource{Group: group, Resource: "reports"},
+		Singular:   "report",
 		Namespaced: true,
-		New:        func() runtime.Object { return &v1alpha1.ResourceReport{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ResourceReportList{} },
-		Definition: v1alpha1.ResourceReport{}.OpenAPIModelName(),
+		New:        func() runtime.Object { return &v1alpha1.Report{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ReportList{} },
+		Definition: v1alpha1.Report{}.OpenAPIModelName(),
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
 			// its own.
-			r := obj.(*v1alpha1.ResourceReport)
+			r := obj.(*v1alpha1.Report)
 			errs := rowKeys(r.Results)
 			if ns := ptr.Deref(r.Scope.Namespace, ""); ns != r.Namespace {
 				errs = append(errs, field.Invalid(scopeNamespace, ns, "must be the report's own namespace"))
@@ -69,16 +69,16 @@ func Kinds() []registry.Kind {
 			return errs
 		},
 	}, {
-		Resource:   schema.GroupResource{Group: group, Resource: "clusterresourcereports"},
-		Singular:   "clusterresourcereport",
-		New:        func() runtime.Object { return &v1alpha1.ClusterResourceReport{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ClusterResourceReportList{} },
-		Definition: v1alpha1.ClusterResourceReport{}.OpenAPIModelName(),
+		Resource:   schema.GroupResource{Group: group, Resource: "clusterreports"},
+		Singular:   "clusterreport",
+		New:        func() runtime.Object { return &v1alpha1.ClusterReport{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ClusterReportList{} },
+		Definition: v1alpha1.ClusterReport{}.OpenAPIModelName(),
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			r := obj.(*v1alpha1.ClusterResourceReport)
+			r := obj.(*v1alpha1.ClusterReport)
 			errs := rowKeys(r.Results)
 			if r.Scope.Namespace != nil {
-				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterResourceReport is about a cluster-scoped resource"))
+				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterReport is about a cluster-scoped resource"))
 			}
 			return errs
 		},

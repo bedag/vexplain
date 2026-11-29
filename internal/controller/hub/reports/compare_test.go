@@ -50,8 +50,8 @@ var shopTeamB = fleetv1alpha1.ObjectRef{
 	Cluster: ptr.To(clusterA), Group: ptr.To(appsV1.Group), Kind: "StatefulSet", Namespace: ptr.To("team-b"), Name: shop.Name,
 }
 
-// resourceReports is the resource of ResourceReports, which the spoke names in its refusals.
-var resourceReports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
+// reports is the resource of Reports, which the spoke names in its refusals.
+var reports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "reports"}
 
 // widget is a Widget of example.com in team-a of cluster-a: a kind that mapper doesn't know.
 func widget(name string) fleetv1alpha1.ObjectRef {
@@ -152,7 +152,7 @@ func TestAFailedComparisonKeepsOnlyTheOrphansItFindsAgain(t *testing.T) {
 	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 			if client.ObjectKeyFromObject(obj) == shopKey {
-				return apierrors.NewConflict(resourceReports, shopKey.Name, errors.New("the object has been modified"))
+				return apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified"))
 			}
 			return c.Update(ctx, obj, opts...)
 		},
@@ -220,7 +220,7 @@ func TestAComparisonReadsEveryPageOfResults(t *testing.T) {
 func TestAComparisonReadsEveryPageOfReports(t *testing.T) {
 	hub, spoke := servers(t)
 	// The reports of 501 Deployments fill the first page of either list, and those of 51 ClusterRoles the first page of
-	// whole ClusterResourceReports; shop-500's and admin-050's sort last.
+	// whole ClusterReports; shop-500's and admin-050's sort last.
 	results := make([]fleetv1alpha1.Result, 0, metadataPage+reportPage+2)
 	for i := range metadataPage + 1 {
 		deployment := *shop.DeepCopy()
@@ -416,7 +416,7 @@ func TestTwoResourcesOfOneReportNameGetNone(t *testing.T) {
 func TestAReportWithoutTheLabelIsLeftAlone(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	handWritten := &clusterv1alpha1.ResourceReport{
+	handWritten := &clusterv1alpha1.Report{
 		ObjectMeta: metav1.ObjectMeta{Namespace: shopKey.Namespace, Name: "deployment-shop"},
 		Scope:      shopScope,
 		Summary:    summary(0, 1, 0, 0, 0),
@@ -441,7 +441,7 @@ func TestAReportOfAWantedNameIsAdopted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			hub, spoke := servers(t)
 			put(t, hub, fixtures()...)
-			unlabelled := &clusterv1alpha1.ResourceReport{
+			unlabelled := &clusterv1alpha1.Report{
 				ObjectMeta: metav1.ObjectMeta{
 					Namespace: shopKey.Namespace, Name: shopKey.Name, Labels: map[string]string{"example.com/owner": "team-a"},
 					Annotations: map[string]string{"example.com/note": "written by hand"},
@@ -473,7 +473,7 @@ func TestAnEditedReportIsOverwritten(t *testing.T) {
 	b := newBuilder(t, hub, fixed{clusterA: spoke})
 	require.NoError(t, b.compare(t.Context(), clusterA))
 
-	var edited clusterv1alpha1.ResourceReport
+	var edited clusterv1alpha1.Report
 	require.NoError(t, spoke.Get(t.Context(), shopKey, &edited))
 	edited.Results[1].Result = clusterv1alpha1.ResultPass // a stale pass
 	edited.Labels["team"] = "a"
@@ -500,7 +500,7 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 			case "team-gone":
 				return apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "team-gone")
 			case "team-ending":
-				err := apierrors.NewForbidden(resourceReports, obj.GetName(),
+				err := apierrors.NewForbidden(reports, obj.GetName(),
 					errors.New("namespace team-ending is being terminated"))
 				err.ErrStatus.Details.Causes = []metav1.StatusCause{{Type: corev1.NamespaceTerminatingCause, Field: "metadata.namespace"}}
 				return err
@@ -524,7 +524,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 	inTeamB := *shop.DeepCopy()
 	inTeamB.Namespace = shopTeamB.Namespace
 	inTeamBKey, shopTeamBKey := keyOf(playbook.RefOf(inTeamB)), keyOf(playbook.RefOf(shopTeamB))
-	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), shopKey.Name,
+	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("Report").GroupKind(), shopKey.Name,
 		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
 	for _, tc := range []struct {
 		name            string
@@ -540,7 +540,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 		refused: apierrors.IsRequestEntityTooLargeError, holds: "the cluster's API refused the report (RequestEntityTooLarge)",
 	}, {
 		name:    "changed since it was read",
-		refusal: apierrors.NewConflict(resourceReports, shopKey.Name, errors.New("the object has been modified")),
+		refusal: apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified")),
 		refused: apierrors.IsConflict,
 	}, {
 		name: "invalid, and its error row too", refusal: invalid, refused: apierrors.IsInvalid, refusesErrorRow: true,
@@ -556,7 +556,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 			// shop's report holds a pass, under the scope of an older version of its kind, and is to hold a fail: its
 			// update is refused, and admin's comes after it. The report of shop in team-b is to be created and is
 			// refused, and shopTeamB's create comes after it.
-			var older clusterv1alpha1.ResourceReport
+			var older clusterv1alpha1.Report
 			require.NoError(t, spoke.Get(t.Context(), shopKey, &older))
 			older.Scope.APIVersion = "apps/v1beta1"
 			require.NoError(t, spoke.Update(t.Context(), &older))
@@ -568,7 +568,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 
 			refuses := func(obj client.Object) bool {
 				key := client.ObjectKeyFromObject(obj)
-				r, ok := obj.(*clusterv1alpha1.ResourceReport)
+				r, ok := obj.(*clusterv1alpha1.Report)
 				errorRow := ok && len(r.Results) == 1 && r.Results[0].Result == clusterv1alpha1.ResultError
 				return (key == shopKey || key == inTeamBKey) && (tc.refusesErrorRow || !errorRow)
 			}
@@ -640,7 +640,7 @@ func TestAReportChangedBeforeItsDeleteStays(t *testing.T) {
 
 	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-			var taken clusterv1alpha1.ResourceReport
+			var taken clusterv1alpha1.Report
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(obj), &taken))
 			delete(taken.Labels, ManagedByLabel)
 			require.NoError(t, c.Update(ctx, &taken))
@@ -666,10 +666,10 @@ func TestAClusterThatCantBeReadKeepsItsReports(t *testing.T) {
 	put(t, hub, on(shopTeamB, shopPassed))
 	held := versionsOn(t, spoke)
 
-	// The ResourceReports come first, and the ClusterResourceReports after them: a list of either that fails writes
+	// The Reports come first, and the ClusterReports after them: a list of either that fails writes
 	// nothing, whatever the other held.
 	failure := errors.New("the spoke API server is gone")
-	for _, failed := range []client.ObjectList{&clusterv1alpha1.ResourceReportList{}, &clusterv1alpha1.ClusterResourceReportList{}} {
+	for _, failed := range []client.ObjectList{&clusterv1alpha1.ReportList{}, &clusterv1alpha1.ClusterReportList{}} {
 		b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 				if reflect.TypeOf(list) == reflect.TypeOf(failed) {
@@ -757,7 +757,7 @@ func TestADriftCheckQueuesAClusterWhoseReportsChanged(t *testing.T) {
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.Empty(t, b.drifted(t.Context()), "after one")
 
-	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.ResourceReport{
+	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.Report{
 		ObjectMeta: metav1.ObjectMeta{Namespace: viewerKey.Namespace, Name: viewerKey.Name},
 	}))
 	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "a managed report deleted")
@@ -765,7 +765,7 @@ func TestADriftCheckQueuesAClusterWhoseReportsChanged(t *testing.T) {
 	require.Contains(t, versionsOn(t, spoke), viewerKey, "the next comparison writes it again")
 	require.Empty(t, b.drifted(t.Context()))
 
-	var relabelled clusterv1alpha1.ClusterResourceReport
+	var relabelled clusterv1alpha1.ClusterReport
 	require.NoError(t, spoke.Get(t.Context(), adminKey, &relabelled))
 	relabelled.Labels["example.com/reviewed"] = "yes"
 	require.NoError(t, spoke.Update(t.Context(), &relabelled))

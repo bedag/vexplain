@@ -71,7 +71,7 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
   - those of `internal/agent/models` and `internal/agent/profile` make no role, since no binary runs the ModelConfig and AgentProfile controllers until the triage plane returns.
 - **API groups** under `vexplain.bedag.ch` ([architecture, section 8](docs/design/architecture.md#8-api-groups)):
   - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
-  - `cluster` and `fleet`: evidence, results and reports (`api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served by the spoke and hub API servers, whose strategies validate against it
+  - `cluster` and `fleet`: evidence, results and the reports `Report` and `ClusterReport` (look them up as `reports.cluster.vexplain.bedag.ch`, since `reports` alone can resolve to another group; `api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served by the spoke and hub API servers, whose strategies validate against it
   - `triage`: the triage plane's records, as CRDs; its code is parked in `_parked/triage`, outside every build, until phase 7
 - **API rules:**
   - the generated schema is the contract, and kube-api-linter must pass

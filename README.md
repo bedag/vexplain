@@ -24,7 +24,7 @@ readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bed
 writes results; evidence is still written by hand until collectors move to the new contract.
 
 Phase 5 added the reports. The hub keeps one report per resource in the resource's namespace, readable by the
-namespace's viewers with `kubectl get resourcereports -n <namespace>`, and a `ClusterResourceReport` per cluster-scoped
+namespace's viewers with `kubectl get reports.cluster.vexplain.bedag.ch -n <namespace>`, and a `ClusterReport` per cluster-scoped
 resource for admins and the SOC. Each lists the resource's results with a summary that counts them. A report that would
 be too large for the spoke keeps the most cautious results, failures first, and its summary still counts every result.
 The hub writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from

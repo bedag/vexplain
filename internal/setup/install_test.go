@@ -443,8 +443,8 @@ const (
 	groupHub    = "fleet.vexplain.bedag.ch"
 	groupConfig = "config.vexplain.bedag.ch"
 	// The resources of the reports in the spoke's group.
-	resourceReports        = "resourcereports"
-	clusterResourceReports = "clusterresourcereports"
+	reports        = "reports"
+	clusterReports = "clusterreports"
 )
 
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
@@ -628,7 +628,7 @@ func TestResourceOwnersReadOnlyTheirReports(t *testing.T) {
 			}
 			require.Equal(t, "vexplain-spoke-report-viewer", role.Name, "%s: %s", dir, key)
 			require.Equal(t, []rbacv1.PolicyRule{{
-				APIGroups: []string{groupSpoke}, Resources: []string{resourceReports}, Verbs: readVerbs,
+				APIGroups: []string{groupSpoke}, Resources: []string{reports}, Verbs: readVerbs,
 			}}, role.Rules, dir)
 			require.Equal(t, "true", role.Labels["rbac.authorization.k8s.io/aggregate-to-view"], dir)
 		}
@@ -664,10 +664,10 @@ var reportWrites = []string{verbCreate, "delete", verbGet, verbList, verbUpdate}
 // evidence and keeps its results there, and the report builder reads the results and keeps the reports of the hub's
 // own cluster through its spoke API server.
 var managerGrants = map[string][]string{
-	groupHub + "/evidences":                   readVerbs,
-	groupHub + "/results":                     {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
-	groupSpoke + "/" + resourceReports:        reportWrites,
-	groupSpoke + "/" + clusterResourceReports: reportWrites,
+	groupHub + "/evidences":           readVerbs,
+	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
+	groupSpoke + "/" + reports:        reportWrites,
+	groupSpoke + "/" + clusterReports: reportWrites,
 }
 
 // The engine reads the evidence in the hub API server and stores its results there, the report builder writes the
@@ -749,7 +749,7 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 			"spokes/status", "spokes/finalizers"} {
 			require.Subset(t, readVerbs, verbsOn(role.Rules, groupConfig, resource), "%s: %s", name, resource)
 		}
-		for _, resource := range []string{resourceReports, clusterResourceReports} {
+		for _, resource := range []string{reports, clusterReports} {
 			require.Subset(t, readVerbs, verbsOn(role.Rules, groupSpoke, resource), "%s: %s", name, resource)
 		}
 	}
@@ -760,7 +760,7 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 // builder writes the reports: manager-hub holds managerGrants in the installs that run the hub, and no other role of an
 // install grants a verb on them. A spoke's install ships no manager-hub, so its manager holds none of them.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
-	guarded := []string{"evidences", "results", clusterResourceReports}
+	guarded := []string{"evidences", "results", clusterReports}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		if dir == installSpoke {
@@ -793,7 +793,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	require.Equal(t, readVerbs, verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, "evidences"))
 	require.Equal(t, readVerbs, verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, "results"))
 	socSpoke := as[rbacv1.ClusterRole](t, spoke["ClusterRole/vexplain-spoke-soc-reader"]).Rules
-	for _, resource := range []string{"evidences", resourceReports, clusterResourceReports} {
+	for _, resource := range []string{"evidences", reports, clusterReports} {
 		require.Equal(t, readVerbs, verbsOn(socSpoke, groupSpoke, resource), resource)
 	}
 }

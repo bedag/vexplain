@@ -118,8 +118,8 @@ func mapper() *meta.DefaultRESTMapper {
 		fleetv1alpha1.SchemeGroupVersion, clusterv1alpha1.SchemeGroupVersion, appsV1, exampleV1, rbacV1,
 	})
 	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport"), meta.RESTScopeNamespace)
-	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ClusterResourceReport"), meta.RESTScopeRoot)
+	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("Report"), meta.RESTScopeNamespace)
+	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ClusterReport"), meta.RESTScopeRoot)
 	m.Add(appsV1.WithKind("Deployment"), meta.RESTScopeNamespace)
 	m.Add(appsV1.WithKind("StatefulSet"), meta.RESTScopeNamespace)
 	m.Add(exampleV1.WithKind("Deployment"), meta.RESTScopeNamespace)
@@ -245,12 +245,12 @@ func remove(t *testing.T, hub client.Client, r fleetv1alpha1.Result) {
 func versionsOn(t *testing.T, c client.Reader) map[client.ObjectKey]string {
 	t.Helper()
 	held := map[client.ObjectKey]string{}
-	var namespaced clusterv1alpha1.ResourceReportList
+	var namespaced clusterv1alpha1.ReportList
 	require.NoError(t, c.List(t.Context(), &namespaced))
 	for _, r := range namespaced.Items {
 		held[client.ObjectKeyFromObject(&r)] = r.ResourceVersion
 	}
-	var clustered clusterv1alpha1.ClusterResourceReportList
+	var clustered clusterv1alpha1.ClusterReportList
 	require.NoError(t, c.List(t.Context(), &clustered))
 	for _, r := range clustered.Items {
 		held[client.ObjectKeyFromObject(&r)] = r.ResourceVersion

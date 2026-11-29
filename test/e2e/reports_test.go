@@ -208,7 +208,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}
 	})
 
-	It("writes one report per resource on the resource's cluster, a ClusterResourceReport for a cluster-scoped "+
+	It("writes one report per resource on the resource's cluster, a ClusterReport for a cluster-scoped "+
 		"one, each listing every result with a summary that counts them", func() {
 		for _, key := range []client.ObjectKey{scannedA, scannedB} {
 			Eventually(func(g Gomega) {
@@ -247,12 +247,12 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 	It("a namespace's users read only their own namespace's reports", func() {
 		// The role view gains the reports by aggregation, which takes a moment after the install.
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "resourcereports", "-n", "team-a", reportsOwner)
+			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			g.Expect(out).To(ContainSubstring(scannedA.Name))
 		}).Should(Succeed())
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "resourcereports", "-n", "team-b", reportsOwner)
+			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-b", reportsOwner)
 			g.Expect(err).To(HaveOccurred())
 			g.Expect(out).To(ContainSubstring("Forbidden"))
 		}).Should(Succeed())
@@ -277,7 +277,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 		By("reading team-a's reports as their owner")
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "resourcereports", "-n", "team-a", reportsOwner)
+			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			for _, key := range []client.ObjectKey{scannedA, legacy, partial} {
 				g.Expect(out).To(ContainSubstring(key.Name))
@@ -354,7 +354,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 				HaveField("Resource", reportsStatefulSet("team-a", "legacy"))))
 		}).Should(Succeed())
 		Eventually(func() error {
-			return k8s.Get(context.Background(), legacy, &clusterv1alpha1.ResourceReport{})
+			return k8s.Get(context.Background(), legacy, &clusterv1alpha1.Report{})
 		}).Should(Satisfy(apierrors.IsNotFound))
 	})
 
@@ -389,8 +389,9 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 		// Without the label, the report is none of the builder's, which leaves it alone. The spoke's memory follows the
 		// largest write that it takes: the suite's end checks that its server never restarted, out of memory or otherwise.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "resourcereports", key.Name, "-n", key.Namespace)
-		largest := &clusterv1alpha1.ResourceReport{
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "reports.cluster.vexplain.bedag.ch", key.Name,
+			"-n", key.Namespace)
+		largest := &clusterv1alpha1.Report{
 			ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
 			Scope: clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(key.Namespace),
 				Name: "largest"},
@@ -399,7 +400,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}
 		readsBack := func(want []clusterv1alpha1.ReportResult) {
 			Eventually(func(g Gomega) {
-				var got clusterv1alpha1.ResourceReport
+				var got clusterv1alpha1.Report
 				g.Expect(k8s.Get(ctx, key, &got)).To(Succeed())
 				g.Expect(got.Results).To(HaveLen(reports.MaxResults))
 				g.Expect(got.Results).To(Equal(want))
@@ -460,7 +461,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}).Should(Succeed())
 		for _, ns := range []string{absent, ending} {
 			Eventually(func(g Gomega) {
-				var list clusterv1alpha1.ResourceReportList
+				var list clusterv1alpha1.ReportList
 				g.Expect(k8s.List(ctx, &list, client.InNamespace(ns))).To(Succeed())
 				g.Expect(list.Items).To(BeEmpty(), "the reports in %s", ns)
 			}).Should(Succeed())
@@ -496,8 +497,8 @@ type reportsView struct {
 	Rows                              []reportsRow
 }
 
-// reportsRead reads the report of key, a ClusterResourceReport where key names no namespace and else a
-// ResourceReport, and returns its resource version and what it says.
+// reportsRead reads the report of key, a ClusterReport where key names no namespace and else a
+// Report, and returns its resource version and what it says.
 func reportsRead(g Gomega, key client.ObjectKey) (string, reportsView) {
 	var (
 		metadata metav1.ObjectMeta
@@ -506,11 +507,11 @@ func reportsRead(g Gomega, key client.ObjectKey) (string, reportsView) {
 		results  []clusterv1alpha1.ReportResult
 	)
 	if key.Namespace == "" {
-		var r clusterv1alpha1.ClusterResourceReport
+		var r clusterv1alpha1.ClusterReport
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	} else {
-		var r clusterv1alpha1.ResourceReport
+		var r clusterv1alpha1.Report
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	}

@@ -57,7 +57,7 @@ var groups = []struct {
 	scopes  map[string]bool // resource: namespaced
 }{
 	{clusterv1alpha1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
-		map[string]bool{"evidences": false, "resourcereports": true, "clusterresourcereports": false}},
+		map[string]bool{"evidences": false, "reports": true, "clusterreports": false}},
 	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(), map[string]bool{"evidences": false, "results": false}},
 }
 
@@ -114,8 +114,8 @@ func evidenceOfEachGroup(raw []byte) []record {
 }
 
 // report returns a valid report in team-a about the Deployment shop there.
-func report() *clusterv1alpha1.ResourceReport {
-	return &clusterv1alpha1.ResourceReport{
+func report() *clusterv1alpha1.Report {
+	return &clusterv1alpha1.Report{
 		ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
 		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
 		Summary: clusterv1alpha1.ReportSummary{
@@ -297,7 +297,7 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 	listed, err := reports.List(genericapirequest.WithNamespace(t.Context(), metav1.NamespaceAll),
 		&metainternalversion.ListOptions{FieldSelector: fields.OneTermEqualSelector("metadata.namespace", teamA)})
 	require.NoError(t, err)
-	items := listed.(*clusterv1alpha1.ResourceReportList).Items
+	items := listed.(*clusterv1alpha1.ReportList).Items
 	require.Len(t, items, 1)
 	require.Equal(t, map[string]string{"app": shop}, items[0].Labels)
 }

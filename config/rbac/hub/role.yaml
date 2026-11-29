@@ -15,8 +15,8 @@ rules:
 - apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
-  - clusterresourcereports
-  - resourcereports
+  - clusterreports
+  - reports
   verbs:
   - create
   - delete

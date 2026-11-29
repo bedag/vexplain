@@ -46,21 +46,21 @@ var evidenceRequired = []string{"type", fSource, "time", fSubject, "data"}
 
 // requiredFields are the fields that each kind's schema requires; phase 2's strategies enforce the rest of the bounds.
 var requiredFields = map[string][]string{
-	clusterPkg + "ObjectRef":             {fKind, fName},
-	clusterPkg + "Evidence":              evidenceRequired,
-	clusterPkg + "ReportScope":           {"apiVersion", fKind, fName},
-	clusterPkg + "ReportSummary":         {"pass", "fail", "warn", "error", "skip"},
-	clusterPkg + "ReportResult":          {fSource, "policy", "result"},
-	clusterPkg + "ResourceReport":        {"scope", "summary"},
-	clusterPkg + "ClusterResourceReport": {"scope", "summary"},
-	fleetPkg + "ObjectRef":               {fKind, fName},
-	fleetPkg + "Evidence":                evidenceRequired,
-	fleetPkg + "Result":                  {"playbook", fSubject, "resource", "outcome", "time"},
+	clusterPkg + "ObjectRef":     {fKind, fName},
+	clusterPkg + "Evidence":      evidenceRequired,
+	clusterPkg + "ReportScope":   {"apiVersion", fKind, fName},
+	clusterPkg + "ReportSummary": {"pass", "fail", "warn", "error", "skip"},
+	clusterPkg + "ReportResult":  {fSource, "policy", "result"},
+	clusterPkg + "Report":        {"scope", "summary"},
+	clusterPkg + "ClusterReport": {"scope", "summary"},
+	fleetPkg + "ObjectRef":       {fKind, fName},
+	fleetPkg + "Evidence":        evidenceRequired,
+	fleetPkg + "Result":          {"playbook", fSubject, "resource", "outcome", "time"},
 }
 
 func TestEveryKindHasADefinition(t *testing.T) {
 	defs := definitions()
-	for _, k := range []string{"Evidence", "EvidenceList", "ResourceReport", "ResourceReportList", "ClusterResourceReport", "ClusterResourceReportList"} {
+	for _, k := range []string{"Evidence", "EvidenceList", "Report", "ReportList", "ClusterReport", "ClusterReportList"} {
 		require.Contains(t, defs, clusterPkg+k)
 	}
 	for _, k := range []string{"Evidence", "EvidenceList", "Result", "ResultList"} {

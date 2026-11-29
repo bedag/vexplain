@@ -21,13 +21,13 @@ limitations under the License.
 package v1alpha1
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ClusterResourceReport) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterResourceReport"
+func (in ClusterReport) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterReport"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ClusterResourceReportList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterResourceReportList"
+func (in ClusterReportList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterReportList"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
@@ -46,6 +46,16 @@ func (in ObjectRef) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in Report) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.Report"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ReportList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ReportList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in ReportResult) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.cluster.v1alpha1.ReportResult"
 }
@@ -58,14 +68,4 @@ func (in ReportScope) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in ReportSummary) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.cluster.v1alpha1.ReportSummary"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ResourceReport) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ResourceReport"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ResourceReportList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ResourceReportList"
 }

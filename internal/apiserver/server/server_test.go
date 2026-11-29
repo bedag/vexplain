@@ -105,7 +105,7 @@ func init() {
 func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 	_, config := start(t, server.ModeSpoke, newSQLite(t))
 	requireServes(t, config, clusterv1alpha1.SchemeGroupVersion,
-		map[string]bool{"evidences": false, "resourcereports": true, "clusterresourcereports": false},
+		map[string]bool{"evidences": false, "reports": true, "clusterreports": false},
 		fleetv1alpha1.SchemeGroupVersion.Group)
 }
 
@@ -170,11 +170,11 @@ func TestListsAndWatchesSelectByLabelAndName(t *testing.T) {
 	for _, db := range databases {
 		t.Run(db.name, func(t *testing.T) {
 			c, _ := start(t, server.ModeSpoke, db.open(t))
-			w, err := c.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, client.InNamespace(teamA),
+			w, err := c.Watch(t.Context(), &clusterv1alpha1.ReportList{}, client.InNamespace(teamA),
 				client.MatchingLabels{appLabel: shop})
 			require.NoError(t, err)
 			defer w.Stop()
-			for _, r := range []*clusterv1alpha1.ResourceReport{report(teamA, cart), report(teamB, shop), report(teamA, shop)} {
+			for _, r := range []*clusterv1alpha1.Report{report(teamA, cart), report(teamB, shop), report(teamA, shop)} {
 				require.NoError(t, c.Create(t.Context(), r))
 			}
 			// The report created last is the only one that the watch selects, and its first event: none of the others
@@ -183,7 +183,7 @@ func TestListsAndWatchesSelectByLabelAndName(t *testing.T) {
 			require.Equal(t, watch.Added, e.Type)
 			require.Equal(t, teamA+"/deployment-shop", key(e.Object.(client.Object)))
 
-			var selected, named clusterv1alpha1.ResourceReportList
+			var selected, named clusterv1alpha1.ReportList
 			require.NoError(t, c.List(t.Context(), &selected, client.InNamespace(teamA), client.MatchingLabels{appLabel: shop}))
 			require.Equal(t, []string{teamA + "/deployment-shop"}, keys(selected.Items))
 			require.NoError(t, c.List(t.Context(), &named, client.MatchingFields{"metadata.name": "deployment-shop"}))
@@ -219,9 +219,9 @@ func TestServerSideApply(t *testing.T) {
 	t.Run("of the same object again writes nothing", func(t *testing.T) {
 		r := report(teamA, shop)
 		require.NoError(t, c.Apply(t.Context(), applyConfiguration(t, r), fieldOwner))
-		var first, second clusterv1alpha1.ResourceReport
+		var first, second clusterv1alpha1.Report
 		require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(r), &first))
-		w, err := c.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, client.InNamespace(teamA),
+		w, err := c.Watch(t.Context(), &clusterv1alpha1.ReportList{}, client.InNamespace(teamA),
 			&client.ListOptions{Raw: &metav1.ListOptions{ResourceVersion: first.ResourceVersion}})
 		require.NoError(t, err)
 		defer w.Stop()
@@ -266,12 +266,12 @@ func TestTheServerAnswersAClientThatPrefersProtobuf(t *testing.T) {
 	}
 	m, err := metadata.NewForConfig(config)
 	require.NoError(t, err)
-	reports := m.Resource(clusterv1alpha1.SchemeGroupVersion.WithResource("resourcereports")).Namespace(teamA)
+	reports := m.Resource(clusterv1alpha1.SchemeGroupVersion.WithResource("reports")).Namespace(teamA)
 	listed, err := reports.List(t.Context(), metav1.ListOptions{})
 	require.NoError(t, err)
 	require.Len(t, listed.Items, 2)
 	require.NoError(t, reports.DeleteCollection(t.Context(), metav1.DeleteOptions{}, metav1.ListOptions{}))
-	var left clusterv1alpha1.ResourceReportList
+	var left clusterv1alpha1.ReportList
 	require.NoError(t, c.List(t.Context(), &left, client.InNamespace(teamA)))
 	require.Empty(t, left.Items)
 }
@@ -599,11 +599,11 @@ func dataOf(obj runtime.Object) []byte {
 	return nil
 }
 
-// report returns a valid ResourceReport deployment-<app> in namespace, labelled app=<app>, about the Deployment app
+// report returns a valid Report deployment-<app> in namespace, labelled app=<app>, about the Deployment app
 // there.
-func report(namespace, app string) *clusterv1alpha1.ResourceReport {
+func report(namespace, app string) *clusterv1alpha1.Report {
 	zero := ptr.To[int32](0)
-	return &clusterv1alpha1.ResourceReport{
+	return &clusterv1alpha1.Report{
 		ObjectMeta: metav1.ObjectMeta{Name: "deployment-" + app, Namespace: namespace, Labels: map[string]string{appLabel: app}},
 		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(namespace), Name: app},
 		Summary:    clusterv1alpha1.ReportSummary{Pass: zero, Fail: zero, Warn: zero, Error: zero, Skip: zero},
@@ -616,7 +616,7 @@ func key(obj client.Object) string {
 }
 
 // keys returns the key of each report.
-func keys(reports []clusterv1alpha1.ResourceReport) []string {
+func keys(reports []clusterv1alpha1.Report) []string {
 	k := make([]string, 0, len(reports))
 	for i := range reports {
 		k = append(k, key(&reports[i]))

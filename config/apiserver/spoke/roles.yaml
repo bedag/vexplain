@@ -12,7 +12,7 @@ rules:
 - apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
-  - resourcereports
+  - reports
   verbs:
   - get
   - list
@@ -27,8 +27,8 @@ rules:
   - cluster.vexplain.bedag.ch
   resources:
   - evidences
-  - resourcereports
-  - clusterresourcereports
+  - reports
+  - clusterreports
   verbs:
   - get
   - list

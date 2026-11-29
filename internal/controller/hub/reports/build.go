@@ -82,7 +82,7 @@ func Subject(r fleetv1alpha1.ObjectRef) string {
 	return s + "/" + r.Name
 }
 
-// Content is what a report says about its resource, in a ResourceReport or a ClusterResourceReport alike.
+// Content is what a report says about its resource, in a Report or a ClusterReport alike.
 type Content struct {
 	Scope   clusterv1alpha1.ReportScope
 	Summary clusterv1alpha1.ReportSummary

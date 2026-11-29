@@ -35,7 +35,7 @@ import (
 
 // The builder reads the hub's results, the OperatorConfig, which names the hub's own cluster, and that cluster's reports,
 // which it writes with the manager's credential.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=resourcereports;clusterresourcereports,verbs=get;list;create;update;delete
+// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=reports;clusterreports,verbs=get;list;create;update;delete
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
 
