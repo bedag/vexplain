@@ -23,18 +23,29 @@ engine. The hub runs each playbook once per subject over the evidence in its API
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`. The engine
 writes results; evidence is still written by hand until collectors move to the new contract.
 
-Phase 5 added the reports. The hub keeps one report per resource in the resource's namespace, readable by the
-namespace's viewers with `kubectl get reports.cluster.vexplain.bedag.ch -n <namespace>`, and a `ClusterReport` per cluster-scoped
-resource for admins and the SOC. Each lists the resource's results with a summary that counts them. A report that would
-be too large for the spoke keeps the most cautious results, failures first, and its summary still counts every result.
-The hub writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from
-1.34 the garbage collector never deletes a result that the engine has just given to a re-created playbook.
+Phase 5 added the reports. The hub keeps a `Report` per resource in the resource's namespace, readable by the
+namespace's viewers with `kubectl get reports.cluster.vexplain.bedag.ch -n <namespace>`, and a `ClusterReport` per
+cluster-scoped resource for admins and the SOC. Each lists the resource's results with a summary that counts them. An
+owner finds the report of one resource by the resource's kind and name:
 
-- The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
-  hub role, the default, it also runs that of `Spoke`.
+```sh
+kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop
+```
+
+Write the full resource name, since `reports` alone can mean another group's kind. A report that would be too large
+for the spoke keeps the most cautious results, failures first, and its summary still counts every result. The hub
+writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from 1.34
+the garbage collector never deletes a result that the engine has just given to a re-created playbook.
+
+- In every mode, the manager runs the controllers of `OperatorConfig` and `Collector`, which reads
+  `CollectorRuntimeConfig`, with the role `manager-role`. In the modes that run the hub, the default `HubAndSpoke` and
+  `Hub`, it also runs the controllers of `Spoke`, `Rule` and `Playbook`, the engine and the report builder, with the
+  role `manager-hub`. The default and hub installs bind the manager both roles, and the spoke install only
+  `manager-role`, so a spoke's manager holds no hub rights.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
-- The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build.
+- The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build, and the manager
+  runs no `ModelConfig` and no `AgentProfile` controller until then.
 - [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md) describe the system
   as it was before V1, and phases 3 and 6 rewrite them.
 

@@ -459,8 +459,9 @@ The report builder compares one cluster at a time **[call]**:
   becomes one write of each report, as the EndpointSlice controller batches a burst of pod changes into fewer writes.
 - **Every minute** it lists each cluster's reports by their metadata, and compares the cluster again when a report
   went, appeared or changed since its last comparison, so that a wiped or edited report comes right within a minute.
-- **Two comparisons before a delete:** it deletes a report only when two successful comparisons in a row find no
-  result for its resource, so that a list that reads past a run's writes never deletes a report it would write again.
+- **Two comparisons before a delete:** it deletes a report only when two comparisons in a row whose lists completed
+  find no result for its resource, even if the spoke refused a report in them, so that a list that reads past a run's
+  writes never deletes a report it would write again.
 - **Nothing on an error:** a comparison that can't read the results, the cluster's discovery or its reports writes and
   deletes nothing; one in which the spoke refuses a report goes on with the other reports, and still deletes the reports
   whose resources no result names any more, after two looks, since its lists were complete. A comparison that can't read
@@ -502,7 +503,8 @@ build on them later **[call]**.
   body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:
   writers create or update evidence, and Evidence refuses server-side apply with a clear error: apply would track
   every field of a record that can be tens of MiB.
-- **The SQL store indexes every label,** so a label selector reads only the rows it selects.
+- **The SQL store indexes every label,** so a label selector reads only the rows it selects with `=`, `==`, `in` and
+  `exists`; `!=`, `notin`, `!`, `gt` and `lt` are still filtered after reading.
 
 ### 8.2 Availability
 

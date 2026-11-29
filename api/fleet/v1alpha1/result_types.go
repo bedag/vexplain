@@ -86,12 +86,14 @@ const (
 // a DNS subdomain.
 //
 // There is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex
-// digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels
-// LabelPlaybook, LabelSubject, LabelResource and LabelCluster, which DerivedLabels gives, let a reader list the results
-// of a playbook, a subject, a resource or a cluster. The hub refuses a Result whose labels disagree with its fields, or
-// whose name isn't its playbook's name, a dash and 40 lowercase hex digits; it can't recompute the digest, which the
-// engine takes of the finding as the rule gave it. It has one ownerReference, to its Playbook, so that it goes with it.
-// time is when the result last changed, since a run that changes nothing writes nothing.
+// digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels let a
+// reader list the results of a playbook, a subject, a resource or a cluster: fleet.vexplain.bedag.ch/playbook holds the
+// playbook's name, fleet.vexplain.bedag.ch/subject and fleet.vexplain.bedag.ch/resource the first 40 hex digits of the
+// SHA-256 of the JSON of the subject and of the resource, and fleet.vexplain.bedag.ch/cluster the resource's cluster.
+// The hub refuses a Result whose labels disagree with its fields, or whose name isn't its playbook's name, a dash and
+// 40 lowercase hex digits; it can't recompute the digest, which the engine takes of the finding as the rule gave it. It
+// has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a run
+// that changes nothing writes nothing.
 // +kubebuilder:object:root=true
 type Result struct {
 	metav1.TypeMeta `json:",inline"`

@@ -117,11 +117,13 @@ var (
 var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	// sbom is the data of the Evidence sbom that the first spec stores on each server.
 	var sbom any
+	// applied is the Evidence that the last spec applies, which each server refuses.
+	const applied = "e2e-applied"
 
 	BeforeAll(func() {
 		// The servers outlast these specs, so what the specs store goes once the last of them has run.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "sbom", "sbom-30mib")
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "sbom", "sbom-48mib")
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "sbom", "sbom-30mib", applied)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "sbom", "sbom-48mib", applied)
 	})
 
 	AfterEach(func() {
@@ -241,6 +243,17 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			Expect(k8s.Get(context.Background(), client.ObjectKey{Name: r.name}, r.evidence)).To(Succeed())
 			Expect(reflect.DeepEqual(dataOf(r.evidence), data)).To(BeTrue(),
 				"the get gives other data than the %d bytes of JSON that were sent", len(manifest))
+		}
+	})
+
+	It("refuses a server-side apply of Evidence, which writers create or update", func() {
+		for _, s := range apiServers {
+			By("applying an Evidence to " + s.deployment)
+			manifest, _ := bigEvidence(s.groupVersion, applied, 0, s.fields)
+			out, err := kubectl(manifest, "apply", "--server-side", "-f", "-")
+			Expect(err).To(HaveOccurred(), out)
+			Expect(out).To(ContainSubstring("Evidence takes create or update: server-side apply would track every " +
+				"field of a record that can be tens of MiB"))
 		}
 	})
 })

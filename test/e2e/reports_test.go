@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os/exec"
 	"strconv"
 	"strings"
 
@@ -39,6 +40,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/test/utils"
 )
 
 const (
@@ -191,6 +193,8 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 				Subject: groupKind("rbac.authorization.k8s.io", "ClusterRole"),
 				Report:  []configv1alpha1.GroupKind{groupKind("rbac.authorization.k8s.io", "ClusterRole")},
 				Rules:   entries(reportsReadOnly),
+				// An empty selector selects every cluster, the hub's own too, which has no labels.
+				Match: &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}},
 			},
 		}} {
 			Expect(k8s.Create(ctx, pb)).To(Succeed())
@@ -209,7 +213,8 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 	})
 
 	It("writes one report per resource on the resource's cluster, a ClusterReport for a cluster-scoped "+
-		"one, each listing every result with a summary that counts them", func() {
+		"one, also where the playbook matches clusters, each listing every result with a summary that "+
+		"counts them", func() {
 		for _, key := range []client.ObjectKey{scannedA, scannedB} {
 			Eventually(func(g Gomega) {
 				_, view := reportsRead(g, key)
@@ -255,6 +260,15 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-b", reportsOwner)
 			g.Expect(err).To(HaveOccurred())
 			g.Expect(out).To(ContainSubstring("Forbidden"))
+		}).Should(Succeed())
+	})
+
+	It("an owner finds the report of a resource by the resource's kind and name", func() {
+		Eventually(func(g Gomega) {
+			out, err := utils.RunStdout(exec.Command("kubectl", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a",
+				"--field-selector", "scope.kind=StatefulSet,scope.name=scanned", "-o", "name", reportsOwner))
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			g.Expect(strings.Fields(out)).To(ConsistOf("report.cluster.vexplain.bedag.ch/" + scannedA.Name))
 		}).Should(Succeed())
 	})
 

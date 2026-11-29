@@ -1,7 +1,7 @@
 # The install of the end-to-end suite, in the namespace of the default install: the CRDs, the RBAC, with the role of the
 # controllers that only the hub runs, the manager, and both API servers, the spoke's and the hub's, as the default
-# install runs them. The built-in collectors are left out, as the suite builds only the images of the manager and the
-# API servers. Their images, and the collectors, join the harness with phase 3.
+# install runs them. The built-in collectors are left out: the suite builds only the images of the manager and the API
+# servers, and its specs write their evidence themselves.
 namespace: vexplain-system
 resources:
 - ../../../config/crd

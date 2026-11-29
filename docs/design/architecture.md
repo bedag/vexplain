@@ -120,6 +120,10 @@ flowchart TB
   HC -->|pull evidence, write reports| SA1
 ```
 
+The diagram shows the target, which phase 6 builds. Until then the hub pulls evidence from no spoke, writes its own
+cluster's reports from the manager, as the bullet on the manager's credential says, and writes none into a remote
+cluster.
+
 - **Every cluster runs a spoke,** the hub's own cluster included. The hub reaches each cluster's spoke the same way:
   through that cluster's Kubernetes API, with the same client and the same credential. Red Hat ACM's `local-cluster`
   and RHACS's secured cluster beside Central work the same way. This is the target; it lands in phase 6, and the bullet
@@ -137,8 +141,8 @@ flowchart TB
   and writes each spoke's reports. Its credential on a spoke allows exactly that. No spoke holds a credential for the
   hub.
 - **Until phase 6 builds remote spokes on this path,** the hub writes its own cluster's reports with the manager's
-  credential, which holds the report writes in every install, and lists those reports to compare them rather than
-  watching them **[call]**.
+  credential, whose role `manager-hub` holds the report writes and is bound only by the installs that run the hub, not
+  by a spoke's, and lists those reports to compare them rather than watching them **[call]**.
 - **The hub decides.** It runs every playbook, so each subject is judged once for the fleet and the engine runs in one
   place.
 - **Collectors run where their data is:** stream collectors on each spoke, watching its cluster; operation

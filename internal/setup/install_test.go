@@ -141,7 +141,7 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 		ResourceNames: []string{hubName}, Verbs: []string{verbCreate},
 	}}, namespaced.Rules)
 
-	// The hub's package is left out of the manager's roles, which stay as they were.
+	// The markers of the hub-access package are in neither of the manager's roles.
 	for name, role := range managerRoles(t) {
 		require.Empty(t, verbsOn(role.Rules, "", "serviceaccounts/token"), name)
 	}
@@ -708,7 +708,7 @@ var (
 		groupConfig + "/collectorruntimeconfigs":        {verbCreate, verbGet, verbList, verbWatch},
 		groupConfig + "/operatorconfigs":                readVerbs,
 		groupConfig + "/operatorconfigs/status":         {verbGet, verbPatch, verbUpdate},
-		"/namespaces":                                   {verbGet},
+		"/namespaces":                                   {verbGet}, // the settings package's, which reads the cluster's ID
 		"authorization.k8s.io/subjectaccessreviews":     {verbCreate},
 		"events.k8s.io/events":                          {verbCreate, verbPatch},
 		"rbac.authorization.k8s.io/clusterroles":        grantWrites,
