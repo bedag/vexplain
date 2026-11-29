@@ -101,16 +101,18 @@ type row struct {
 // Build returns the content of the report about resource, whose kind its cluster serves at apiVersion, from the
 // resource's results.
 //
-// It writes a row per result, in the order of policy, subject and finding. Past MaxResults rows, or MaxResultBytes of
-// their JSON, it keeps the most cautious rows that fit, and the summary still counts every result, so that a report
-// cut short says so by its arithmetic. The content shares no pointer with the results, since a client that decodes a
-// server's reply into a report writes through the report's pointers.
+// It writes a row per result, in the order of policy, subject and finding. The summary counts each result as its row
+// names it. Past MaxResults rows, or MaxResultBytes of their JSON, it keeps the most cautious rows that fit, and the
+// summary still counts every result, so that a report cut short says so by its arithmetic. The content shares no
+// pointer with the results, since a client that decodes a server's reply into a report writes through the report's
+// pointers.
 func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv1alpha1.Result) Content {
-	counts := map[fleetv1alpha1.Outcome]int32{}
+	counts := map[clusterv1alpha1.Result]int32{}
 	rows := make([]row, 0, len(results))
 	for _, r := range results {
-		counts[r.Outcome]++
-		rows = append(rows, newRow(r))
+		next := newRow(r)
+		counts[next.Result]++
+		rows = append(rows, next)
 	}
 	// Rows of one policy, subject and finding, as of two subjects that a row names alike, are settled by their JSON, so
 	// that the report depends on its results and not on the order of a list. The JSON is long, so only a tie compares it.
@@ -126,11 +128,11 @@ func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv
 			APIVersion: apiVersion, Kind: resource.Kind, Namespace: clone(resource.Namespace), Name: resource.Name,
 		},
 		Summary: clusterv1alpha1.ReportSummary{
-			Pass:  ptr.To(counts[fleetv1alpha1.OutcomePass]),
-			Fail:  ptr.To(counts[fleetv1alpha1.OutcomeFail]),
-			Warn:  ptr.To(counts[fleetv1alpha1.OutcomeWarn]),
-			Error: ptr.To(counts[fleetv1alpha1.OutcomeError]),
-			Skip:  ptr.To(counts[fleetv1alpha1.OutcomeSkip]),
+			Pass:  ptr.To(counts[clusterv1alpha1.ResultPass]),
+			Fail:  ptr.To(counts[clusterv1alpha1.ResultFail]),
+			Warn:  ptr.To(counts[clusterv1alpha1.ResultWarn]),
+			Error: ptr.To(counts[clusterv1alpha1.ResultError]),
+			Skip:  ptr.To(counts[clusterv1alpha1.ResultSkip]),
 		},
 		Results: mostCautious(rows),
 	}

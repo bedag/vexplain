@@ -186,6 +186,15 @@ func TestAReportSharesNoPointerWithItsResults(t *testing.T) {
 	require.Equal(t, shop, resource)
 }
 
+// An outcome that a row has no word for is an error row, and the summary counts it as the row says, so that the report
+// adds up to its rows rather than to zeros.
+func TestAnUnknownOutcomeIsAnErrorRowAndTheSummaryCountsIt(t *testing.T) {
+	c := Build(shop, "apps/v1", []fleetv1alpha1.Result{result(cves, image, cve1, "bogus")})
+	require.Len(t, c.Results, 1)
+	require.Equal(t, clusterv1alpha1.ResultError, c.Results[0].Result)
+	require.Equal(t, summary(0, 0, 0, 1, 0), c.Summary)
+}
+
 // A resource can have more results than a report takes, as a workload of several large images: the spoke would refuse
 // the whole report. It keeps the most cautious rows that fit, and its summary still counts every result.
 func TestAReportPastItsLimitsKeepsTheMostCautiousRows(t *testing.T) {
