@@ -21,8 +21,12 @@ to 32 MiB on the spoke's server and 50 MiB on the hub's, as their memory allows 
 stored object. The groups offer no protobuf, so clients that ask for it get JSON. Phase 4 added rules, playbooks and the
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`. The engine
-writes results; evidence is still written by hand until collectors move to the new contract, and nothing writes reports
-yet.
+writes results; evidence is still written by hand until collectors move to the new contract. Phase 5 added the reports.
+The hub keeps one report per resource in the resource's namespace, readable by the namespace's viewers with
+`kubectl get resourcereports -n <namespace>`, and a ClusterResourceReport per cluster-scoped resource for admins and the
+SOC; each lists every result with a summary. It writes the reports of its own cluster; remote spokes' come with phase 6.
+The hub needs Kubernetes 1.34 or later: from 1.34 the garbage collector never deletes a result that the engine has just
+given to a re-created playbook.
 
 - The manager runs the controllers of `OperatorConfig` and `Collector`, which reads `CollectorRuntimeConfig`. With the
   hub role, the default, it also runs those of `AgentProfile` and `Spoke`.
