@@ -1,0 +1,553 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package reports
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/playbook"
+)
+
+// The most objects that one list reads: results, and reports by their metadata, in pages of 500; whole reports in
+// pages of 50, since one report can take 8 MiB, and a page of them would press on the spoke's server.
+const (
+	resultPage   = 500
+	metadataPage = 500
+	reportPage   = 50
+)
+
+// managed selects the reports that the builder writes.
+var managed = client.MatchingLabels{ManagedByLabel: ManagedBy}
+
+// compare makes the reports of cluster equal to what the hub's results say: it lists every result, builds the report
+// of each of the cluster's resources, writes those that the cluster lacks or holds otherwise, and deletes a labelled
+// report that two successful comparisons in a row find without results. A comparison that can't read the results, the
+// cluster's discovery or its reports writes and deletes nothing; one in which the spoke refuses a report writes the
+// others, deletes nothing, and returns the refusals. A cluster that Clusters leaves out keeps its reports.
+func (b *Builder) compare(ctx context.Context, cluster string) error {
+	clients, err := b.opts.Clusters.Clients(ctx)
+	if err != nil {
+		return b.failed(cluster, err)
+	}
+	c, ok := clients[cluster]
+	if !ok {
+		b.keepOnly(clients)
+		return nil
+	}
+	resources, err := b.results(ctx, cluster)
+	if err != nil {
+		return b.failed(cluster, err)
+	}
+	p, err := newPlan(c.RESTMapper(), resources)
+	if err != nil {
+		return b.failed(cluster, err)
+	}
+	b.mu.Lock()
+	w := &writer{
+		cluster: cluster, c: c, plan: p, last: b.orphans[cluster], listed: map[client.ObjectKey]bool{},
+		gone: map[client.ObjectKey]string{}, kept: map[client.ObjectKey]string{}, orphans: map[client.ObjectKey]bool{},
+	}
+	b.mu.Unlock()
+	if err := w.listAndUpdate(ctx); err != nil {
+		return b.failed(cluster, err)
+	}
+	if err := w.createMissing(ctx); err != nil {
+		return b.failed(cluster, err)
+	}
+	if len(w.refused) == 0 {
+		if err := w.deleteOrphans(ctx); err != nil {
+			return b.failed(cluster, err)
+		}
+	}
+	w.log(ctx)
+	if len(w.refused) > 0 {
+		return b.failed(cluster, errors.Join(w.refused...))
+	}
+	b.succeeded(w)
+	return nil
+}
+
+// results returns the hub's results about the resources of cluster, by resource.
+//
+// shortcut: a comparison lists every result of the hub and holds those of its cluster at once; list one cluster's, or build one resource at a time, when the live run or phase 6's clusters show it
+func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref][]fleetv1alpha1.Result, error) {
+	byResource := map[playbook.Ref][]fleetv1alpha1.Result{}
+	var next string
+	for {
+		var page fleetv1alpha1.ResultList
+		if err := b.opts.Results.List(ctx, &page, client.Limit(resultPage), client.Continue(next)); err != nil {
+			return nil, fmt.Errorf("list the hub's results: %w", err)
+		}
+		for _, r := range page.Items {
+			if ptr.Deref(r.Resource.Cluster, "") == cluster {
+				ref := playbook.RefOf(r.Resource)
+				byResource[ref] = append(byResource[ref], r)
+			}
+		}
+		if next = page.Continue; next == "" {
+			return byResource, nil
+		}
+	}
+}
+
+// failed drops what the last successful comparison of cluster left, so that the drift check queues the cluster, and
+// returns err. Its orphans stay as they were: two looks are two successful comparisons, and a failed one between them
+// counts for nothing.
+func (b *Builder) failed(cluster string, err error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.seen, cluster)
+	return err
+}
+
+// succeeded keeps what the comparison of w left. A new orphan queues the cluster again once its results have been
+// quiet, so that the second look comes soon; a report that waits for its namespace, once a drift has passed, so that
+// it comes within a drift of the namespace.
+func (b *Builder) succeeded(w *writer) {
+	b.mu.Lock()
+	b.seen[w.cluster], b.orphans[w.cluster] = w.kept, w.orphans
+	b.mu.Unlock()
+	if len(w.orphans) > 0 {
+		b.queue.AddAfter(w.cluster, b.opts.Quiet)
+	}
+	if w.skipped > 0 {
+		b.queue.AddAfter(w.cluster, b.opts.Drift)
+	}
+}
+
+// keepOnly drops the state of each cluster that clients leaves out.
+func (b *Builder) keepOnly(clients map[string]client.Client) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for cluster := range b.seen {
+		if _, ok := clients[cluster]; !ok {
+			delete(b.seen, cluster)
+		}
+	}
+	for cluster := range b.orphans {
+		if _, ok := clients[cluster]; !ok {
+			delete(b.orphans, cluster)
+		}
+	}
+}
+
+// drifted returns the clusters to compare again, sorted: each whose labelled reports went, came or changed since its
+// last successful comparison, that has had none, or whose reports can't be listed. It lists the reports by their
+// metadata, and drops the state of a cluster that is no longer there.
+func (b *Builder) drifted(ctx context.Context) []string {
+	log := logf.FromContext(ctx)
+	clients, err := b.opts.Clusters.Clients(ctx)
+	if err != nil {
+		log.Error(err, "Could not get the clusters whose reports to check")
+		return nil
+	}
+	b.keepOnly(clients)
+	var due []string
+	for _, cluster := range slices.Sorted(maps.Keys(clients)) {
+		held, err := versions(ctx, clients[cluster])
+		if err != nil {
+			log.Error(err, "Could not list the cluster's reports by their metadata", "cluster", cluster)
+		}
+		b.mu.Lock()
+		seen, ok := b.seen[cluster]
+		b.mu.Unlock()
+		if err != nil || !ok || !maps.Equal(held, seen) {
+			due = append(due, cluster)
+		}
+	}
+	return due
+}
+
+// versions returns the version of each labelled report that c holds, by key, from lists of their metadata.
+func versions(ctx context.Context, c client.Client) (map[client.ObjectKey]string, error) {
+	held := map[client.ObjectKey]string{}
+	for _, kind := range []string{"ResourceReportList", "ClusterResourceReportList"} {
+		var next string
+		for {
+			page := &metav1.PartialObjectMetadataList{}
+			page.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind(kind))
+			if err := c.List(ctx, page, managed, client.Limit(metadataPage), client.Continue(next)); err != nil {
+				return nil, err
+			}
+			for _, r := range page.Items {
+				held[client.ObjectKey{Namespace: r.Namespace, Name: r.Name}] = r.ResourceVersion
+			}
+			if next = page.Continue; next == "" {
+				break
+			}
+		}
+	}
+	return held, nil
+}
+
+// plan is what a comparison wants of a cluster's reports, by key: a report's namespace, empty for a
+// ClusterResourceReport, and its name.
+type plan struct {
+	want     map[client.ObjectKey]Content                      // the report of each resource that discovery places
+	unplaced map[client.ObjectKey]clusterv1alpha1.ReportResult // the error row of each one that it can't place
+	first    string                                            // the first resource that it can't place, in key order
+}
+
+// keyOf returns the key of the report about ref.
+func keyOf(ref playbook.Ref) client.ObjectKey {
+	return client.ObjectKey{Namespace: ref.Namespace, Name: Name(ref.Group, ref.Kind, ref.Name)}
+}
+
+// newPlan builds the report of each of resources, whose kind and scope mapper, the cluster's discovery, gives. It asks
+// for each kind once, and returns the first error but a NoMatch, which says that the cluster doesn't serve the kind.
+func newPlan(mapper meta.RESTMapper, resources map[playbook.Ref][]fleetv1alpha1.Result) (plan, error) {
+	byKey := map[client.ObjectKey][]playbook.Ref{}
+	for ref := range resources {
+		key := keyOf(ref)
+		byKey[key] = append(byKey[key], ref)
+	}
+	p := plan{want: map[client.ObjectKey]Content{}, unplaced: map[client.ObjectKey]clusterv1alpha1.ReportResult{}}
+	d := discovery{mapper: mapper, known: map[schema.GroupKind]*meta.RESTMapping{}}
+	for _, key := range slices.SortedFunc(maps.Keys(byKey), compareKeys) {
+		refs := byKey[key]
+		var results []fleetv1alpha1.Result
+		for _, ref := range refs {
+			results = append(results, resources[ref]...)
+		}
+		// Two resources can share a key, by a collision of 40 bits of SHA-256 or by a slash in a kind or a name: neither
+		// gets a report, never one of both.
+		apiVersion, reason := "", "two resources share the name of this report"
+		if len(refs) == 1 {
+			var err error
+			if apiVersion, reason, err = d.place(refs[0]); err != nil {
+				return plan{}, err
+			}
+		}
+		if reason == "" {
+			p.want[key] = Build(refs[0].ObjectRef(), apiVersion, results)
+			continue
+		}
+		p.unplaced[key] = errorRow(results, reason)
+		p.first = cmp.Or(p.first, Subject(refs[0].ObjectRef()))
+	}
+	return p, nil
+}
+
+// discovery asks a cluster's RESTMapper once per kind in a comparison, since the dynamic RESTMapper asks the server
+// again on every miss and keeps no miss.
+type discovery struct {
+	mapper meta.RESTMapper
+	known  map[schema.GroupKind]*meta.RESTMapping // nil: a kind that the cluster doesn't serve
+}
+
+// place returns the version at which the cluster serves ref's kind, or why discovery can't place ref.
+func (d discovery) place(ref playbook.Ref) (apiVersion, reason string, err error) {
+	kind := ref.GroupKind()
+	mapping, err := d.mapping(kind)
+	switch {
+	case err != nil:
+		return "", "", err
+	case mapping == nil:
+		return "", fmt.Sprintf("the kind %s isn't served by the cluster's API", kind), nil
+	case mapping.Scope.Name() == meta.RESTScopeNameNamespace && ref.Namespace == "":
+		return "", fmt.Sprintf("the kind %s is namespaced, and the resource names no namespace", kind), nil
+	case mapping.Scope.Name() != meta.RESTScopeNameNamespace && ref.Namespace != "":
+		return "", fmt.Sprintf("the kind %s is cluster-scoped, and the resource names a namespace", kind), nil
+	}
+	return mapping.GroupVersionKind.GroupVersion().String(), "", nil
+}
+
+// mapping returns the mapping of kind, nil when the cluster doesn't serve it. A discovery that failed can unwrap to a
+// NoMatch, as for an aggregated API that is restarting: it is an error like any other, and only a NoMatch of its own
+// says that the kind isn't served.
+func (d discovery) mapping(kind schema.GroupKind) (*meta.RESTMapping, error) {
+	if m, ok := d.known[kind]; ok {
+		return m, nil
+	}
+	m, err := d.mapper.RESTMapping(kind)
+	if err != nil {
+		if errors.As(err, new(*apiutil.ErrResourceDiscoveryFailed)) || !meta.IsNoMatchError(err) {
+			return nil, fmt.Errorf("discover the kind %s: %w", kind, err)
+		}
+		m = nil
+	}
+	d.known[kind] = m
+	return m, nil
+}
+
+// errorRow returns the row of a report whose resource discovery can't place: the first playbook of results in name
+// order, and reason. It holds no rule, properties or timestamp, so that it stays the same from one comparison to the
+// next.
+func errorRow(results []fleetv1alpha1.Result, reason string) clusterv1alpha1.ReportResult {
+	policy := results[0].Playbook
+	for _, r := range results {
+		policy = min(policy, r.Playbook)
+	}
+	return clusterv1alpha1.ReportResult{Source: Source, Policy: policy, Result: clusterv1alpha1.ResultError, Message: &reason}
+}
+
+// errorReport returns what the report of a resource that discovery can't place holds: row alone, under scope, the
+// report's own, which discovery can't give again.
+func errorReport(scope clusterv1alpha1.ReportScope, row clusterv1alpha1.ReportResult) Content {
+	return Content{
+		Scope: scope,
+		Summary: clusterv1alpha1.ReportSummary{
+			Pass: ptr.To[int32](0), Fail: ptr.To[int32](0), Warn: ptr.To[int32](0), Error: ptr.To[int32](1), Skip: ptr.To[int32](0),
+		},
+		Results: []clusterv1alpha1.ReportResult{row},
+	}
+}
+
+// writer makes one comparison's writes to a cluster, and keeps what they leave.
+type writer struct {
+	cluster string
+	c       client.Client
+	plan    plan
+	last    map[client.ObjectKey]bool // the orphans that the last successful comparison found
+
+	listed  map[client.ObjectKey]bool   // the labelled reports that the cluster holds
+	updates []client.Object             // listed reports to write again, each with what it should hold
+	gone    map[client.ObjectKey]string // orphans to delete, at their listed versions
+	kept    map[client.ObjectKey]string // the reports that the cluster keeps, at their versions
+	orphans map[client.ObjectKey]bool   // the reports found without results for the first time
+
+	refused                            []error
+	updated, created, deleted, skipped int
+}
+
+// listAndUpdate lists the cluster's labelled reports and then updates each that holds something else than the plan
+// says. It writes only once it has read them all, so that a comparison that can't read the cluster's reports writes
+// nothing.
+func (w *writer) listAndUpdate(ctx context.Context) error {
+	if err := w.list(ctx); err != nil {
+		return err
+	}
+	for _, r := range w.updates {
+		if err := w.update(ctx, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// list lists the cluster's labelled reports, ResourceReports of every namespace and then ClusterResourceReports, whole,
+// in pages of 50, and sorts each with found.
+func (w *writer) list(ctx context.Context) error {
+	var next string
+	for {
+		var page clusterv1alpha1.ResourceReportList
+		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
+			return fmt.Errorf("list the cluster's ResourceReports: %w", err)
+		}
+		for _, r := range page.Items {
+			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results})
+		}
+		if next = page.Continue; next == "" {
+			break
+		}
+	}
+	for {
+		var page clusterv1alpha1.ClusterResourceReportList
+		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
+			return fmt.Errorf("list the cluster's ClusterResourceReports: %w", err)
+		}
+		for _, r := range page.Items {
+			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results})
+		}
+		if next = page.Continue; next == "" {
+			return nil
+		}
+	}
+}
+
+// found sorts the listed report of metadata, which holds have. One that the plan wants, or whose resource discovery
+// can't place, is kept when it holds what it should, and else is to be updated, keeping its other labels and its
+// annotations; any other is an orphan, to be deleted when the last successful comparison found it too, and else
+// remembered.
+func (w *writer) found(metadata metav1.ObjectMeta, have Content) {
+	key := client.ObjectKey{Namespace: metadata.Namespace, Name: metadata.Name}
+	w.listed[key] = true
+	want, wanted := w.plan.want[key]
+	if row, unplaced := w.plan.unplaced[key]; unplaced {
+		want, wanted = errorReport(have.Scope, row), true
+	}
+	switch {
+	case wanted && current(metadata, have, want):
+		w.kept[key] = metadata.ResourceVersion
+	case wanted:
+		w.updates = append(w.updates, newReport(metadata, want))
+	case w.last[key]:
+		w.gone[key] = metadata.ResourceVersion
+	default:
+		w.orphans[key], w.kept[key] = true, metadata.ResourceVersion
+	}
+}
+
+// update writes r, a listed or adopted report with what it should hold, at the version that it was read at.
+func (w *writer) update(ctx context.Context, r client.Object) error {
+	key := client.ObjectKeyFromObject(r)
+	if err := w.c.Update(ctx, r); err != nil {
+		return w.unlessRefused(ctx, key, fmt.Errorf("update the report %s: %w", key, err))
+	}
+	w.updated++
+	w.kept[key] = r.GetResourceVersion()
+	return nil
+}
+
+// createMissing creates, in key order, each report that the plan wants and that the cluster doesn't hold labelled.
+func (w *writer) createMissing(ctx context.Context) error {
+	for _, key := range slices.SortedFunc(maps.Keys(w.plan.want), compareKeys) {
+		if w.listed[key] {
+			continue
+		}
+		if err := w.create(ctx, key, w.plan.want[key]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// create creates the report of key, holding want. A report of its name without the label, which the list didn't give,
+// is adopted. A namespace that is gone or ending refuses the create, and the report waits for the namespace.
+func (w *writer) create(ctx context.Context, key client.ObjectKey, want Content) error {
+	r := newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, want)
+	err := w.c.Create(ctx, r)
+	switch {
+	case err == nil:
+		w.created++
+		w.kept[key] = r.GetResourceVersion()
+		return nil
+	case apierrors.IsAlreadyExists(err):
+		return w.adopt(ctx, key, want)
+	case namespaceGone(err):
+		w.skipped++
+		return nil
+	}
+	return w.unlessRefused(ctx, key, fmt.Errorf("create the report %s: %w", key, err))
+}
+
+// adopt reads the report of key and updates it to want, so that it gains the label, unless it holds want and the label
+// already.
+func (w *writer) adopt(ctx context.Context, key client.ObjectKey, want Content) error {
+	metadata, have, err := get(ctx, w.c, key)
+	if err != nil {
+		return fmt.Errorf("read the report %s, which exists: %w", key, err)
+	}
+	if current(metadata, have, want) {
+		w.kept[key] = metadata.ResourceVersion
+		return nil
+	}
+	return w.update(ctx, newReport(metadata, want))
+}
+
+// deleteOrphans deletes, in key order, each listed report that the last successful comparison found without results
+// too. It deletes at the listed version, so that a report changed since, as one that lost the label, stays; one that
+// is gone already is no error.
+func (w *writer) deleteOrphans(ctx context.Context) error {
+	for _, key := range slices.SortedFunc(maps.Keys(w.gone), compareKeys) {
+		r := newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, Content{})
+		err := w.c.Delete(ctx, r, client.Preconditions{ResourceVersion: ptr.To(w.gone[key])})
+		if client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("delete the report %s: %w", key, err)
+		}
+		if err == nil {
+			w.deleted++
+		}
+	}
+	return nil
+}
+
+// unlessRefused returns err, a failed write of the report of key, unless the spoke refused the report for what it
+// holds: invalid, too large, or changed since it was read. Then it counts and logs err, and returns nil, so that the
+// comparison goes on with the next report, and deletes nothing.
+func (w *writer) unlessRefused(ctx context.Context, key client.ObjectKey, err error) error {
+	if !apierrors.IsInvalid(err) && !apierrors.IsRequestEntityTooLargeError(err) && !apierrors.IsConflict(err) {
+		return err
+	}
+	logf.FromContext(ctx).Error(err, "The cluster refused a report; the comparison goes on with the next",
+		"cluster", w.cluster, "report", key)
+	w.refused = append(w.refused, err)
+	return nil
+}
+
+// log writes one line about the comparison: what it wrote, what the cluster refused or left for later, and the first
+// resource that discovery can't place.
+func (w *writer) log(ctx context.Context) {
+	logf.FromContext(ctx).Info("Compared the cluster's reports with the hub's results", "cluster", w.cluster,
+		"updated", w.updated, "created", w.created, "deleted", w.deleted, "refused", len(w.refused),
+		"skipped", w.skipped, "unplaced", len(w.plan.unplaced), "firstUnplaced", w.plan.first)
+}
+
+// get reads the report of key, a ResourceReport when key names a namespace and else a ClusterResourceReport, and
+// returns its metadata and what it holds.
+func get(ctx context.Context, c client.Reader, key client.ObjectKey) (metav1.ObjectMeta, Content, error) {
+	if key.Namespace == "" {
+		var r clusterv1alpha1.ClusterResourceReport
+		err := c.Get(ctx, key, &r)
+		return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
+	}
+	var r clusterv1alpha1.ResourceReport
+	err := c.Get(ctx, key, &r)
+	return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
+}
+
+// newReport returns the report of metadata holding c, labelled as the builder's, with its other labels and its
+// annotations: a ResourceReport when metadata names a namespace, else a ClusterResourceReport.
+func newReport(metadata metav1.ObjectMeta, c Content) client.Object {
+	metadata.Labels = maps.Clone(metadata.Labels)
+	metav1.SetMetaDataLabel(&metadata, ManagedByLabel, ManagedBy)
+	if metadata.Namespace == "" {
+		return &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+	}
+	return &clusterv1alpha1.ResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+}
+
+// current says whether a report of metadata holding have is the one that the builder wants: labelled, and holding
+// want. A nil list or map and an empty one are alike, since the server drops an empty one.
+func current(metadata metav1.ObjectMeta, have, want Content) bool {
+	return metadata.Labels[ManagedByLabel] == ManagedBy && equality.Semantic.DeepEqual(have, want)
+}
+
+// namespaceGone says whether the namespace lifecycle refused a create because the report's namespace is gone, a
+// NotFound that names the kind namespaces, or ending, a cause NamespaceTerminating.
+func namespaceGone(err error) bool {
+	var status apierrors.APIStatus
+	if apierrors.IsNotFound(err) && errors.As(err, &status) {
+		if details := status.Status().Details; details != nil && details.Kind == "namespaces" {
+			return true
+		}
+	}
+	return apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause)
+}
+
+// compareKeys orders keys by namespace, then name.
+func compareKeys(a, b client.ObjectKey) int {
+	return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+}
