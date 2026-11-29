@@ -199,7 +199,7 @@ func TestAFailedComparisonComesAgain(t *testing.T) {
 	require.EqualValues(t, 2, failures.Load(), "each failed comparison is logged")
 }
 
-// A worker whose context ended compares no more: each comparison would only fail, and be logged, as the builder stops.
+// A worker whose context ended compares no more: each comparison would only fail, as the builder stops.
 func TestTheWorkerStopsQuietlyOnceTheContextEnds(t *testing.T) {
 	b := newBuilder(t, nil, unreachable{})
 	b.queue.Add(clusterA)
@@ -209,6 +209,30 @@ func TestTheWorkerStopsQuietlyOnceTheContextEnds(t *testing.T) {
 	cancel()
 	b.work(ctx)
 	require.Zero(t, logged.Load())
+}
+
+// A comparison that the end of its context cuts short, as the builder stops, would only fail again: it is neither
+// logged nor queued again.
+func TestAComparisonCutShortAsTheBuilderStopsIsNeitherLoggedNorQueued(t *testing.T) {
+	hub, spoke := servers(t)
+	var logged atomic.Int32
+	ctx, cancel := context.WithCancel(logf.IntoContext(t.Context(), funcr.New(func(_, args string) {
+		if strings.Contains(args, "Could not compare the cluster's reports") {
+			logged.Add(1)
+		}
+	}, funcr.Options{})))
+	defer cancel()
+	stopping := interceptor.NewClient(hub, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			cancel() // the builder stops while the comparison lists the results
+			return c.List(ctx, list, opts...)
+		},
+	})
+	b := newBuilder(t, stopping, fixed{clusterA: spoke})
+	b.process(ctx, clusterA)
+	require.Zero(t, logged.Load())
+	require.Zero(t, b.queue.NumRequeues(clusterA), "not queued again")
+	require.Zero(t, b.queue.Len())
 }
 
 // An informer that missed a delete, as over a watch that broke, hands its handler a tombstone, whose object is the

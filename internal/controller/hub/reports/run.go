@@ -157,7 +157,7 @@ func (b *Builder) changed(obj any) {
 }
 
 // work hands each queued cluster to process until the queue shuts down, or ctx ends, after which a comparison would only
-// fail, and be logged, as the builder stops.
+// fail, as the builder stops.
 func (b *Builder) work(ctx context.Context) {
 	for {
 		cluster, shutdown := b.queue.Get()
@@ -174,18 +174,21 @@ func (b *Builder) work(ctx context.Context) {
 }
 
 // process compares cluster once its changes have settled, and until then queues it again for when they are due. A
-// comparison that fails is logged, and comes again after the rate limiter's wait.
+// comparison that fails is logged, and comes again after the rate limiter's wait; one that the end of ctx cut short, as
+// the builder stops, is neither, since it would only fail again.
 func (b *Builder) process(ctx context.Context, cluster string) {
 	if after := b.settle(cluster); after > 0 {
 		b.queue.AddAfter(cluster, after)
 		return
 	}
-	if err := b.compare(ctx, cluster); err != nil {
+	err := b.compare(ctx, cluster)
+	switch {
+	case err == nil:
+		b.queue.Forget(cluster)
+	case ctx.Err() == nil:
 		logf.FromContext(ctx).Error(err, "Could not compare the cluster's reports, trying again", "cluster", cluster)
 		b.queue.AddRateLimited(cluster)
-		return
 	}
-	b.queue.Forget(cluster)
 }
 
 // settle returns how long the comparison of cluster still waits for the changes of its results to settle. At 0, it
