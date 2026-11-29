@@ -106,10 +106,6 @@ func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 			case s.Type.Contains("array"):
 				require.NotNil(t, s.MaxItems, "%s.%s needs maxItems", name, prop)
 			case s.Type.Contains("object") && s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil:
-				// The report builder bounds a row's properties itself.
-				if name == clusterPkg+"ReportResult" && prop == "properties" {
-					continue
-				}
 				require.NotNil(t, s.MaxProperties, "%s.%s needs maxProperties", name, prop)
 				// openapi-gen writes the values' bound in an allOf entry of the property.
 				bounded := s.AdditionalProperties.Schema.MaxLength != nil

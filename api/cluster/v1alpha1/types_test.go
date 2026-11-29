@@ -47,8 +47,10 @@ const reportExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
 kind: ResourceReport
 metadata:
-  name: deployment-shop
+  name: deployment-shop-821af51496
   namespace: team-a
+  labels:
+    app.kubernetes.io/managed-by: vexplain
 scope: {apiVersion: apps/v1, kind: Deployment, namespace: team-a, name: shop}
 summary: {pass: 31, fail: 4, warn: 2, error: 0, skip: 1}
 results:
@@ -58,7 +60,7 @@ results:
   result: pass
   message: the vulnerable feature is turned off in this workload's configuration
   properties:
-    subject: Image/sha256:aa11
+    subject: Image.vexplain.bedag.ch/sha256:aa11
     vulnerabilityID: CVE-2026-1111
     packageID: pkg:deb/debian/openssl@3.0.13
     vex.status: not_affected

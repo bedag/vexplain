@@ -17,7 +17,9 @@ limitations under the License.
 package cluster_test
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -111,8 +113,10 @@ const reportExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
 kind: ResourceReport
 metadata:
-  name: deployment-shop
+  name: deployment-shop-821af51496
   namespace: team-a
+  labels:
+    app.kubernetes.io/managed-by: vexplain
 scope: {apiVersion: apps/v1, kind: Deployment, namespace: team-a, name: shop}
 summary: {pass: 31, fail: 4, warn: 2, error: 0, skip: 1}
 results:
@@ -122,7 +126,7 @@ results:
   result: pass
   message: the vulnerable feature is turned off in this workload's configuration
   properties:
-    subject: Image/sha256:aa11
+    subject: Image.vexplain.bedag.ch/sha256:aa11
     vulnerabilityID: CVE-2026-1111
     packageID: pkg:deb/debian/openssl@3.0.13
     vex.status: not_affected
@@ -136,5 +140,63 @@ func TestTheDesignsExamplesPass(t *testing.T) {
 	} {
 		require.NoError(t, yaml.UnmarshalStrict([]byte(manifest), obj))
 		require.Empty(t, validate(t, obj), "%T", obj)
+	}
+}
+
+func TestAReportRowTakesWhatTheBuilderWritesAndNoMore(t *testing.T) {
+	// reports returns a namespaced and a cluster-scoped report whose first row holds props.
+	reports := func(props map[string]string) map[string]runtime.Object {
+		rows := []clusterv1alpha1.ReportResult{{Source: "vexplain", Policy: "container-cves", Result: clusterv1alpha1.ResultPass, Properties: props}}
+		return map[string]runtime.Object{
+			"ResourceReport": &clusterv1alpha1.ResourceReport{
+				ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
+				Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: "shop"},
+				Summary:    summary, Results: rows,
+			},
+			"ClusterResourceReport": &clusterv1alpha1.ClusterResourceReport{
+				ObjectMeta: metav1.ObjectMeta{Name: "clusterrole-admin"},
+				Scope:      clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole", Name: "admin"},
+				Summary:    summary, Results: rows,
+			},
+		}
+	}
+	// full returns the properties at the bounds: 521 of 1024 characters.
+	full := func() map[string]string {
+		props := map[string]string{}
+		for i := range 521 {
+			props[fmt.Sprintf("p%d", i)] = strings.Repeat("v", 1024)
+		}
+		return props
+	}
+	// refused wants an error of typ at results[0].properties; the schema's allOf adds a second one about a too long value.
+	refused := func(t *testing.T, errs field.ErrorList, typ field.ErrorType) {
+		t.Helper()
+		for _, err := range errs {
+			if err.Type == typ && strings.HasPrefix(err.Field, "results[0].properties") {
+				return
+			}
+		}
+		t.Fatalf("want %s at results[0].properties, got %v", typ, errs)
+	}
+	cases := map[string]struct {
+		change func(map[string]string)
+		typ    field.ErrorType
+	}{
+		"a 522nd property":           {func(p map[string]string) { p["extra"] = "v" }, field.ErrorTypeTooMany},
+		"a value of 1025 characters": {func(p map[string]string) { p["p0"] = strings.Repeat("v", 1025) }, field.ErrorTypeTooLong},
+		"a key of 64 characters":     {func(p map[string]string) { p[strings.Repeat("k", 64)] = "v" }, field.ErrorTypeTooLong},
+	}
+	for kind, obj := range reports(full()) {
+		require.Empty(t, validate(t, obj), kind)
+	}
+	for name, c := range cases {
+		props := full()
+		if name == "a key of 64 characters" {
+			delete(props, "p0")
+		}
+		c.change(props)
+		for kind, obj := range reports(props) {
+			t.Run(name+" in a "+kind, func(t *testing.T) { refused(t, validate(t, obj), c.typ) })
+		}
 	}
 }

@@ -110,8 +110,11 @@ type ReportResult struct {
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=1024
 	Message *string `json:"message,omitempty"`
-	// properties are the result's own facts.
+	// properties are the result's facts: the properties of the rule that judged it, the fields and values of its
+	// finding, and subject, the result's subject. At most 521; values of at most 1024 characters, keys of at most 63.
 	// +optional
+	// +k8s:validation:maxProperties=521
+	// +k8s:validation:additionalProperties:maxLength=1024
 	Properties map[string]string `json:"properties,omitempty"`
 	// timestamp is when the result was made.
 	// +optional
@@ -119,6 +122,9 @@ type ReportResult struct {
 }
 
 // ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.
+//
+// The hub names a report it writes after its resource's group, kind and name, and labels it
+// app.kubernetes.io/managed-by: vexplain.
 // +kubebuilder:object:root=true
 type ResourceReport struct {
 	metav1.TypeMeta `json:",inline"`
@@ -151,6 +157,9 @@ type ResourceReportList struct {
 }
 
 // ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.
+//
+// The hub names a report it writes after its resource's group, kind and name, and labels it
+// app.kubernetes.io/managed-by: vexplain.
 // +kubebuilder:object:root=true
 type ClusterResourceReport struct {
 	metav1.TypeMeta `json:",inline"`

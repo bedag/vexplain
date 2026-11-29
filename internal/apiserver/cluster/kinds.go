@@ -28,6 +28,9 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
 
+// maxKeyLength is the longest key of a report row's properties.
+const maxKeyLength = 63
+
 // scopeNamespace is the field that names the namespace of a report's resource.
 var scopeNamespace = field.NewPath("scope", "namespace")
 
@@ -59,10 +62,11 @@ func Kinds() []registry.Kind {
 			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
 			// its own.
 			r := obj.(*v1alpha1.ResourceReport)
+			errs := rowKeys(r.Results)
 			if ns := ptr.Deref(r.Scope.Namespace, ""); ns != r.Namespace {
-				return field.ErrorList{field.Invalid(scopeNamespace, ns, "must be the report's own namespace")}
+				errs = append(errs, field.Invalid(scopeNamespace, ns, "must be the report's own namespace"))
 			}
-			return nil
+			return errs
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "clusterresourcereports"},
@@ -71,12 +75,28 @@ func Kinds() []registry.Kind {
 		NewList:    func() runtime.Object { return &v1alpha1.ClusterResourceReportList{} },
 		Definition: v1alpha1.ClusterResourceReport{}.OpenAPIModelName(),
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			if obj.(*v1alpha1.ClusterResourceReport).Scope.Namespace != nil {
-				return field.ErrorList{field.Forbidden(scopeNamespace, "a ClusterResourceReport is about a cluster-scoped resource")}
+			r := obj.(*v1alpha1.ClusterResourceReport)
+			errs := rowKeys(r.Results)
+			if r.Scope.Namespace != nil {
+				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterResourceReport is about a cluster-scoped resource"))
 			}
-			return nil
+			return errs
 		},
 	}}
+}
+
+// rowKeys refuses a key of a row's properties above maxKeyLength: openapi-gen writes no propertyNames, so the schema
+// can't hold it.
+func rowKeys(results []v1alpha1.ReportResult) field.ErrorList {
+	var errs field.ErrorList
+	for i, r := range results {
+		for k := range r.Properties {
+			if len(k) > maxKeyLength {
+				errs = append(errs, field.TooLong(field.NewPath("results").Index(i).Child("properties"), k, maxKeyLength))
+			}
+		}
+	}
+	return errs
 }
 
 // Install adds the group to scheme at v1alpha1 and at the internal version, and prefers v1alpha1.

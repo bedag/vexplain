@@ -109,7 +109,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.Refer
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.",
+				Description: "ClusterResourceReport is a ResourceReport of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -481,8 +481,23 @@ func schema_vexplain_api_cluster_v1alpha1_ReportResult(ref common.ReferenceCallb
 					},
 					"properties": {
 						SchemaProps: spec.SchemaProps{
-							Description: "properties are the result's own facts.",
-							Type:        []string{"object"},
+							Description:   "properties are the result's facts: the properties of the rule that judged it, the fields and values of its finding, and subject, the result's subject. At most 521; values of at most 1024 characters, keys of at most 63.",
+							MaxProperties: ptr.To[int64](521),
+							AllOf: []spec.Schema{
+								{
+									SchemaProps: spec.SchemaProps{
+										AdditionalProperties: &spec.SchemaOrBool{
+											Allows: true,
+											Schema: &spec.Schema{
+												SchemaProps: spec.SchemaProps{
+													MaxLength: ptr.To[int64](1024),
+												},
+											},
+										},
+									},
+								},
+							},
+							Type: []string{"object"},
 							AdditionalProperties: &spec.SchemaOrBool{
 								Allows: true,
 								Schema: &spec.Schema{
@@ -617,7 +632,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCal
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.",
+				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
