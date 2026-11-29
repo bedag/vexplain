@@ -15,6 +15,8 @@ other in a loop, so the rules couldn't run without the agent's code.
 - **The triage plane** takes what no rule settled to the agent and keeps what people accept: Investigations, the
   agent, Assessments and accepted verdicts. Its name is the SOC's word for the first analyst's work on a case.
 - **The playbook joins them:** it decides which findings are open, and reports what the triage plane decided.
+- **The way back is evidence.** The triage plane's outcomes enter the data plane only as evidence that a collector
+  produces, which a playbook's rules read, never as Results.
 
 ## Consequences
 

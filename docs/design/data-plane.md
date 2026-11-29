@@ -234,7 +234,8 @@ spec:
 
 - **`subject`** is the kind of thing a finding belongs to, and what the triage plane judges once. For CVEs it is the
   image; for the role review it is the role. It is immutable: to change it, delete the playbook and create it again.
-- **`report`** lists the Kubernetes kinds whose objects get a report. They must be real Kubernetes kinds.
+- **`report`** lists the Kubernetes kinds whose objects get a report. They must be real Kubernetes kinds. A cluster
+  that doesn't serve one of them gets one error row in that resource's report (section 7.1).
 - **Which resources a subject is reported on** comes from its evidence: the `resources` of its records, of the
   playbook's report kinds. A subject that is itself of a report kind is reported on itself.
 - **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
@@ -288,10 +289,13 @@ spec:
 
 - **Every playbook speaks these five,** in the words of OpenReports' results. A use case's own words, such as VEX's,
   are properties of its results.
+- **Each API group keeps its own outcome words:** a rule's `Pass`, a Result's and a report's `pass`. The mappings
+  between them are explicit, and an unknown value maps to error, never to pass.
 - **A warn finding is open.** The triage plane may take it; how is its design.
-- **The triage plane's outcomes come back as results,** and only towards caution on their own: an agent's proposed
-  fail shows at once, a proposed pass only once a person accepts it. How they come back is designed with the triage
-  plane; the data plane is designed and built without it.
+- **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
+  rules read it. They move only towards caution on their own: an agent's proposed fail shows at once, a proposed pass
+  only once a person accepts it. How they come back is designed with the triage plane; the data plane is designed and
+  built without it.
 
 ## 6. The engine
 
@@ -332,6 +336,10 @@ For one playbook and one subject:
 
 A run that starts while another runs for the same playbook and subject waits for it.
 
+The engine is the only writer of Results. A Result's name and its labels (playbook, subject, resource and cluster)
+derive from its fields, and the hub API server refuses a Result whose name or labels disagree with them. The report
+builder lists a cluster's Results by the cluster label.
+
 ### 6.3 Results that rules don't set
 
 - **No rule settles a finding:** warn.
@@ -359,7 +367,9 @@ A run that starts while another runs for the same playbook and subject waits for
   fallback is always the cautious one.
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
-  type. Its status lists the rules no installed collector feeds, without turning it red.
+  type. Each of its report kinds, and a subject kind that is a Kubernetes kind, must be served by at least one of the
+  hub's clusters, not necessarily by the hub's own. Its status lists the rules no installed collector feeds, without
+  turning it red.
 
 ### 6.5 Removal
 
@@ -383,7 +393,7 @@ can move to OpenReports once that API leaves alpha.
 
 ```yaml
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: ResourceReport
+kind: Report
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a
@@ -405,7 +415,7 @@ results:
     urgency: high
 ```
 
-- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterResourceReport` **[call]**. The discovery of the
+- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterReport` **[call]**. The discovery of the
   resource's cluster says which kinds are cluster-scoped, and gives the report's `apiVersion`, since a result names a
   resource by group and kind. A resource whose kind the cluster doesn't serve, whose namespace disagrees with its kind,
   or whose report name another resource shares, gets no new report, and a report it has becomes one error row that
@@ -425,6 +435,9 @@ results:
 - **The hub labels each report it writes** `app.kubernetes.io/managed-by: vexplain`, and never deletes or rewrites a
   report without the label, unless it needs that report's name **[call]**.
 - **Resource owners read their reports** through a ClusterRole that aggregates into the built-in `view` role.
+- **Owners find the report of a resource** with field selectors on `scope.kind` and `scope.name`, as in
+  `kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop`.
+  Docs write the full resource name, since `reports` alone can mean another group's kind.
 
 ### 7.2 Built whole, never merged
 
@@ -447,10 +460,12 @@ The report builder compares one cluster at a time **[call]**:
 - **Two comparisons before a delete:** it deletes a report only when two successful comparisons in a row find no
   result for its resource, so that a list that reads past a run's writes never deletes a report it would write again.
 - **Nothing on an error:** a comparison that can't read the results, the cluster's discovery or its reports writes and
-  deletes nothing; one in which the spoke refuses a report goes on with the other reports, and deletes nothing. A
-  report that the spoke refuses as invalid or too large becomes one error row that names the refusal, so that it
-  neither keeps a stale pass nor falls silent; one changed since it was read is written at the next comparison. A
-  report whose namespace is gone or ending is left out until the namespace is back.
+  deletes nothing; one in which the spoke refuses a report goes on with the other reports, and still deletes the reports
+  whose resources no result names any more, after two looks, since its lists were complete. A comparison that can't read
+  its lists, or whose other writes fail, deletes nothing. A report that the spoke refuses as invalid or too large
+  becomes one error row that names the refusal, so that it neither keeps a stale pass nor falls silent; one changed
+  since it was read is written at the next comparison. A report whose namespace is gone or ending is left out until the
+  namespace is back.
 - **One way into every cluster:** it reaches each cluster through one interface. Until remote spokes are built on this
   path, the hub's own cluster is the only one, under the name that the OperatorConfig's `clusterName` gives it, and the
   results of other clusters wait.
@@ -468,7 +483,7 @@ build on them later **[call]**.
 
 | Mode | Runs on | Serves |
 |---|---|---|
-| spoke | every cluster | `cluster.vexplain.bedag.ch`: `Evidence`, `ResourceReport`, `ClusterResourceReport` |
+| spoke | every cluster | `cluster.vexplain.bedag.ch`: `Evidence`, `Report`, `ClusterReport` |
 | hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `Evidence`, `Result`, the fleet view |
 
 - **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
@@ -483,7 +498,9 @@ build on them later **[call]**.
 - **Objects may be larger than etcd allows.** The servers set their own request limit, large enough for an SBOM.
   client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each
   body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:
-  writers create or update evidence, and a server-side apply that changes an Evidence needs `force`.
+  writers create or update evidence, and Evidence refuses server-side apply with a clear error: apply would track
+  every field of a record that can be tens of MiB.
+- **The SQL store indexes every label,** so a label selector reads only the rows it selects.
 
 ### 8.2 Availability
 
@@ -527,7 +544,9 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 3. **Collectors on the new contract,** after the collector API's design.
 4. **Rules, playbooks and the engine.**
 5. **Reports;** the fleet view follows its short design.
-6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before.
+6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before. The
+   hub's controllers run as their own Deployment beside the spoke's, and the hub's own cluster becomes a cluster entry
+   like any other, with labels of its own.
 7. **The triage plane,** after its design.
 8. **Metrics.**
 

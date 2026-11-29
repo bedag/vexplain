@@ -79,7 +79,8 @@ flowchart LR
 - **The triage plane** takes the findings no rule settled, lets the agent investigate them, and keeps what people
   accept. Its records can't be rebuilt without model calls and reviews, so they live apart from the data plane.
 - **The playbook joins them.** It decides which findings are open and so may go to the agent, and it reports what
-  the triage plane decided.
+  the triage plane decided: what the triage plane decides comes back into the data plane only as evidence that a
+  collector produces, which a playbook's rules read, never as results.
 
 The names follow the SOC: triage is the first analyst's work on a case, and the agent does that work. TheHive's
 cases, observables and analyzers are the closest open model of it; OASIS CACAO is the standard for security
@@ -100,6 +101,9 @@ playbooks, to be read when the triage plane is designed.
 
 The spoke and hub API servers are one binary in two modes. Both are Kubernetes aggregated API servers: kubectl, RBAC
 and watch work as for any resource, while their data stays out of etcd.
+
+The controllers only the hub runs, which are Rule, Playbook, Spoke, the engine and the report builder, have a package
+tree and a role of their own, `manager-hub`; section 5 says why.
 
 ## 5. Where it runs: hub and spokes
 
@@ -122,6 +126,11 @@ flowchart TB
 - **Hub and spoke are separate controllers,** separate Deployments, each with its own API server and store. Hub code
   never imports spoke code; a lint rule checks it. The versioned API of the spoke's group is the only contract
   between them.
+- **The hub's controllers have a package tree and a role of their own.** The controllers only the hub runs (Rule,
+  Playbook, Spoke, the engine and the report builder) live apart, with the role `manager-hub`. What every mode runs,
+  the OperatorConfig controller and the Collector deployer (a hub runs collectors too), keeps the manager's role, so
+  a spoke-only manager holds no hub rights. In phase 6 they run as two Deployments, and the hub's own cluster becomes
+  a cluster entry like any other, with labels of its own **[call]**.
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports and namespaces,
   and writes each spoke's reports. Its credential on a spoke allows exactly that. No spoke holds a credential for the
   hub.
@@ -181,7 +190,7 @@ All under `vexplain.bedag.ch`:
 |---|---|---|
 | `config` | CRDs | Admin-owned configuration: Collectors, Rules, Playbooks, Spokes; the agent's settings |
 | `triage` | CRDs | The triage plane's records |
-| `cluster` | each spoke API server | `Evidence` of that cluster; `ResourceReport` and `ClusterResourceReport` **[call]** |
+| `cluster` | each spoke API server | `Evidence` of that cluster; `Report` and `ClusterReport` **[call]** |
 | `fleet` | the hub API server | The fleet's `Evidence`, `Result`, and the fleet view **[call]** |
 
 The API rules of the earlier designs stand: kubebuilder markers for CRDs, the generated schema as the contract,

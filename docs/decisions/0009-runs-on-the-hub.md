@@ -11,6 +11,9 @@
   results have stopped changing for a moment, it rebuilds the report of each touched resource from all of its results,
   of every playbook and subject, and writes it into the resource's cluster when it changed. Reports are never merged
   with what a spoke holds.
+- **The engine is the only writer of Results,** and the hub API server checks them: a Result's name and its labels
+  (playbook, subject, resource and cluster) must derive from its fields, or the server refuses it. The report
+  builder lists a cluster's Results by the cluster label.
 
 ## Consequences
 

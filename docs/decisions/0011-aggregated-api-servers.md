@@ -14,6 +14,8 @@ stored at any setting. Policy reports on large clusters press on etcd too.
   fleet's evidence, the results and the fleet view. They are one binary in two modes.
 - **Both build on `k8s.io/apiserver`** with vexplain's own storage in SQL: SQLite embedded first, PostgreSQL later
   through the same SQL, tested against both from the first day.
+- **Evidence refuses server-side apply** with a clear error, since apply would track every field of a record that
+  can be tens of MiB. Writers create or update it.
 - **Nothing in them needs a backup or a migration:** a store that is lost or replaced is filled again from its sources.
 
 ## Consequences
