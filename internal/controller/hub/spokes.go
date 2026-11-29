@@ -27,17 +27,28 @@ import (
 	"github.com/bedag/vexplain/internal/settings"
 )
 
-// spokes knows the labels of the clusters that the hub's Spokes record, and of the Namespaces of the hub's own cluster,
-// read through reader, the manager's cache.
+// spokes knows the labels of the clusters that the hub's Spokes record, of the hub's own cluster, which has none, and of
+// its Namespaces, read through reader, the manager's cache.
 type spokes struct{ reader client.Reader }
 
 func newSpokes(reader client.Reader) playbook.Places { return spokes{reader: reader} }
 
-// ClusterLabels returns the labels of the Spoke named cluster; false without one, or when it can't be read, so that the
-// cluster's resources wait.
+// ClusterLabels returns no labels for the hub's own cluster, under the name that its OperatorConfig gives it, which has
+// no Spoke, and the labels of the Spoke named cluster for any other; false for another cluster without a Spoke, and for
+// a read that fails, so that the cluster's resources wait.
 func (s spokes) ClusterLabels(cluster string) (labels.Set, bool) {
+	ctx := context.Background()
+	own, err := settings.Load(ctx, s.reader)
+	if err != nil {
+		return nil, false
+	}
+	if cluster == own.ClusterName {
+		// shortcut: the hub's own cluster has no labels, so a selector that requires one never covers it; give it labels
+		// once it is a cluster entry of its own.
+		return labels.Set{}, true
+	}
 	var spoke configv1alpha1.Spoke
-	if err := s.reader.Get(context.Background(), client.ObjectKey{Name: cluster}, &spoke); err != nil {
+	if err := s.reader.Get(ctx, client.ObjectKey{Name: cluster}, &spoke); err != nil {
 		return nil, false
 	}
 	set := make(labels.Set, len(spoke.Spec.Labels))

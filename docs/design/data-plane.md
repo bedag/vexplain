@@ -238,8 +238,10 @@ spec:
 - **Which resources a subject is reported on** comes from its evidence: the `resources` of its records, of the
   playbook's report kinds. A subject that is itself of a report kind is reported on itself.
 - **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
-  labels come from the Spoke objects on the hub, and namespace labels from the hub's watch of each spoke's
-  Namespaces and, for the hub's own cluster, from the manager's own cache. A resource whose namespace the hub doesn't know yet waits until it does **[call]**.
+  labels come from the Spoke objects on the hub; the hub's own cluster has no labels until it becomes a cluster entry
+  of its own, so `match.clusters: {}` covers it and a selector that requires a label does not. Namespace labels come
+  from the hub's watch of each spoke's Namespaces and, for the hub's own cluster, from the manager's own cache. A
+  resource whose namespace the hub doesn't know yet waits until it does **[call]**.
 - **`match.namespaces` never leaves out a cluster-scoped resource,** such as a ClusterRole, as an admission webhook's
   `namespaceSelector` never skips one. A Namespace is matched on its own labels.
 

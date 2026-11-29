@@ -462,6 +462,23 @@ func TestTheRunsWaitForTheNamespacesAndFollowTheirChanges(t *testing.T) {
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, auditor: readOnly})
 }
 
+// The hub's own cluster has no Spoke, and no labels: a playbook whose match.clusters is {} covers its resources, and one
+// whose selector requires a label covers none of them.
+func TestAPlaybookThatMatchesClustersCoversTheHubsOwnCluster(t *testing.T) {
+	config, c := serveHub(t)
+	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	h, _ := startHub(t, config, Options{Places: newSpokes(cacheOf(t, operatorConfigOf(clusterA)))})
+	everyCluster := playbooktest.RoleReview()
+	everyCluster.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}
+	h.SetPlan(compile(t, everyCluster, playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+
+	labelled := inProduction(playbooktest.RoleReview())
+	labelled.Generation = 1 // the changed spec has a new generation, as the API server gives it
+	h.SetPlan(compile(t, labelled, playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{})
+}
+
 // The load waits for each record at the version that the hub lists, also when the index holds an earlier one: on a
 // watch-list, a record that changed while the state was sent arrives after the bookmark.
 func TestTheLoadWaitsForTheListedVersion(t *testing.T) {

@@ -83,6 +83,32 @@ func TestPlacesKnowTheHubsOwnNamespaces(t *testing.T) {
 	require.False(t, known, "an OperatorConfig that can't be read names no cluster, the default neither")
 }
 
+// The hub's own cluster, under the name that its OperatorConfig gives it, has no Spoke, and no labels: match.clusters
+// {} covers it, and a selector that requires a label doesn't. Another cluster without a Spoke isn't known.
+func TestTheHubsOwnClusterHasNoLabels(t *testing.T) {
+	places := newSpokes(cacheOf(t, operatorConfigOf("cluster-b")))
+
+	set, known := places.ClusterLabels("cluster-b")
+	require.True(t, known)
+	require.Empty(t, set)
+	_, known = places.ClusterLabels(clusterA)
+	require.False(t, known, "another cluster without a Spoke")
+
+	_, known = newSpokes(cacheOf(t)).ClusterLabels(settings.DefaultClusterName)
+	require.True(t, known, "no OperatorConfig: the default name")
+
+	failing := interceptor.NewClient(cacheOf(t), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, operatorConfig := obj.(*configv1alpha1.OperatorConfig); operatorConfig {
+				return errors.New("the cache can't be read")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	_, known = newSpokes(failing).ClusterLabels(settings.DefaultClusterName)
+	require.False(t, known, "an OperatorConfig that can't be read names no cluster, the default neither")
+}
+
 // cacheOf returns a reader of objs, as the manager's cache holds them, with client-go's kinds and the config group's.
 func cacheOf(t *testing.T, objs ...client.Object) client.WithWatch {
 	t.Helper()
