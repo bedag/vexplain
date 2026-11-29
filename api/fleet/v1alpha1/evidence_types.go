@@ -68,8 +68,8 @@ func (r ObjectRef) LabelValue() string {
 //
 // Its name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster
 // sets the same one as the record. Evidence keeps no managed fields, so that the API server never walks bulky data to
-// track them on an update or a patch: writers create or update bulky evidence, and a server-side apply that changes an
-// Evidence needs force.
+// track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply
+// of an Evidence.
 // +kubebuilder:object:root=true
 type Evidence struct {
 	metav1.TypeMeta `json:",inline"`

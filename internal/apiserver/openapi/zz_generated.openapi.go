@@ -227,7 +227,7 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Evidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain. Evidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and a server-side apply that changes an Evidence needs force.",
+				Description: "Evidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain. Evidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an Evidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -750,7 +750,7 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record. Evidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and a server-side apply that changes an Evidence needs force.",
+				Description: "Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record. Evidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an Evidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {

@@ -70,8 +70,8 @@ type Kind struct {
 	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
 	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data:
 	// the field manager skips an update or a patch of an object without them, where it would walk all of the data, and
-	// a create walks it once. A server-side apply that changes such an object needs force, since the field manager
-	// first gives the fields that it finds to a manager of its own.
+	// a create walks it once. A server-side apply of such an object is refused in the handler chain, since the field
+	// manager would first give the fields that it finds to a manager of its own.
 	KeepsNoManagedFields bool
 	// Fields returns the fields of an object of the kind that a list or a watch may select by, besides metadata.name and
 	// metadata.namespace, by their names, such as scope.kind. It returns the same names for every object, an empty one
@@ -237,7 +237,7 @@ func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
 
 // strategy is the strategy of every kind: it validates by Validate and warns of nothing. It clears the managed fields
 // of a kind that keeps none, as Evidence does, on every create, update and patch: writers create or update such
-// objects, and a server-side apply that changes one needs force. It changes nothing else. An update needs no resource
+// objects, and the server refuses a server-side apply of one. It changes nothing else. An update needs no resource
 // version, and never creates.
 type strategy struct {
 	runtime.ObjectTyper

@@ -22,17 +22,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 
 	"github.com/spf13/pflag"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle"
+	"k8s.io/apiserver/pkg/endpoints/handlers/responsewriters"
 	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/apiserver/pkg/server/healthz"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
@@ -205,6 +210,9 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (
 	if e, ok := s.(interface{ Err() error }); ok {
 		config.AddHealthChecks(healthz.NamedCheck("store", func(*http.Request) error { return e.Err() }))
 	}
+	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
+		return genericapiserver.DefaultBuildHandlerChain(refuseEvidenceApply(h, gv.Group), c)
+	}
 	srv, err := config.Complete().New("vexplain-apiserver", genericapiserver.NewEmptyDelegate())
 	if err != nil {
 		return nil, err
@@ -218,6 +226,29 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (
 		return nil, err
 	}
 	return srv, nil
+}
+
+// refuseEvidenceApply answers a server-side apply of Evidence of group with 415 and leaves every other request to next.
+// Apply would track every field of a record that can be tens of MiB, and the field manager runs before the registry's
+// strategy, so only the handler chain can refuse it before the patch is processed. The chain sets the request info
+// before it reaches next's wrapper.
+func refuseEvidenceApply(next http.Handler, group string) http.Handler {
+	refusal := apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch",
+		schema.GroupResource{Group: group, Resource: "evidences"}, "",
+		"Evidence takes create or update: server-side apply would track every field of a record that can be tens of MiB",
+		0, false)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok && info.IsResourceRequest &&
+			info.Verb == "patch" && info.APIGroup == group && info.Resource == "evidences" {
+			// The content type may carry parameters.
+			if media, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err == nil &&
+				(types.PatchType(media) == types.ApplyYAMLPatchType || types.PatchType(media) == types.ApplyCBORPatchType) {
+				responsewriters.ErrorNegotiated(refusal, Codecs, schema.GroupVersion{Group: group, Version: info.APIVersion}, w, req)
+				return
+			}
+		}
+		next.ServeHTTP(w, req)
+	})
 }
 
 // Run opens the store at SQLitePath with StoreOptions, serves from it until ctx ends, and closes it.

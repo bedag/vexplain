@@ -271,6 +271,39 @@ func TestServerSideApply(t *testing.T) {
 	})
 }
 
+// Evidence takes create and update: a server-side apply would track every field of a record that can be tens of MiB,
+// and the field manager runs before the strategy, so the handler chain is where it is refused.
+func TestEvidenceRefusesServerSideApply(t *testing.T) {
+	for _, m := range modes {
+		t.Run(string(m.mode), func(t *testing.T) {
+			c, _ := start(t, m.mode, newSQLite(t))
+			e := m.evidence("shop-sbom", []byte(`{"packages":[]}`))
+			err := c.Apply(t.Context(), applyConfiguration(t, e), fieldOwner)
+			require.Error(t, err)
+			require.True(t, apierrors.ReasonForError(err) == metav1.StatusReasonUnsupportedMediaType, "%v", err)
+			require.Contains(t, err.Error(), "create or update")
+
+			require.NoError(t, c.Create(t.Context(), e))
+			patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"patched":"yes"}}}`))
+			require.NoError(t, c.Patch(t.Context(), e, patch))
+		})
+	}
+	t.Run("a report and a result still take it", func(t *testing.T) {
+		spoke, _ := start(t, server.ModeSpoke, newSQLite(t))
+		require.NoError(t, spoke.Apply(t.Context(), applyConfiguration(t, report(teamA, shop)), fieldOwner))
+		hub, _ := start(t, server.ModeHub, newSQLite(t))
+		subject := fleetv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop}
+		resource := subject
+		resource.Cluster = ptr.To(clusterA)
+		r := &fleetv1alpha1.Result{
+			Playbook: "cves", Subject: subject, Resource: resource, Outcome: fleetv1alpha1.Outcome("pass"),
+			Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		}
+		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		require.NoError(t, hub.Apply(t.Context(), applyConfiguration(t, r), fieldOwner))
+	})
+}
+
 // Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
 // an update or a patch: that walk allocates many times the data's size on each write. A create still walks it, and its
 // bound pins that it does so once.
