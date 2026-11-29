@@ -17,6 +17,7 @@ limitations under the License.
 package sqlstore_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -24,10 +25,12 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 
@@ -39,16 +42,39 @@ import (
 var (
 	opts    = store.Options{History: 100, Buffer: 100}
 	reports = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "reports"}
-	// databases opens a store in each database: SQLite, and the PostgreSQL of make test-postgres, without which the
-	// test skips.
-	databases = []struct {
-		name string
-		open func(t *testing.T) *sqlstore.Store
-	}{
-		{"SQLite", newSQLite},
-		{"PostgreSQL", func(t *testing.T) *sqlstore.Store { return newPostgres(t, postgresDSN(t)) }},
+	// databases are the databases that a test opens stores in: SQLite, and the PostgreSQL of make test-postgres,
+	// without which the test skips.
+	databases = []database{
+		{"SQLite", func(t *testing.T) func() (*sqlstore.Store, error) {
+			path := filepath.Join(t.TempDir(), "store.db")
+			return func() (*sqlstore.Store, error) { return sqlstore.OpenSQLite(t.Context(), path, opts) }
+		}},
+		{"PostgreSQL", func(t *testing.T) func() (*sqlstore.Store, error) {
+			dsn := postgresSchema(t, postgresDSN(t))
+			return func() (*sqlstore.Store, error) { return sqlstore.OpenPostgres(t.Context(), dsn, opts) }
+		}},
 	}
 )
+
+// The labels of the tests' reports, and their values.
+const (
+	app, tier  = "app", "tier"
+	shop, cart = "shop", "cart"
+)
+
+// database is a database that a test opens stores in.
+type database struct {
+	name string
+	at   func(t *testing.T) func() (*sqlstore.Store, error) // makes a new database, and returns what opens a store in it
+}
+
+// open returns a store in a new database, which it closes afterwards.
+func (db database) open(t *testing.T) *sqlstore.Store {
+	s, err := db.at(t)()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
 
 func TestSQLitePassesTheConformanceSuite(t *testing.T) {
 	storetest.Run(t, opts, func(t *testing.T) store.Store { return newSQLite(t) })
@@ -99,7 +125,7 @@ func TestSQLiteKeepsItsObjectsAndRaisesItsVersionAcrossAReopen(t *testing.T) {
 }
 
 // TestKeysSortAsBytes lists keys that a collation which ignores punctuation sorts otherwise, as make test-postgres
-// sets up its server's default.
+// sets up its server's default, from the objects and through the labels table.
 func TestKeysSortAsBytes(t *testing.T) {
 	for _, db := range databases {
 		t.Run(db.name, func(t *testing.T) {
@@ -108,15 +134,165 @@ func TestKeysSortAsBytes(t *testing.T) {
 				_, err := s.Create(t.Context(), report(name))
 				require.NoError(t, err)
 			}
-			list, err := s.List(t.Context(), reports, store.ListOptions{Namespace: "team-a"})
-			require.NoError(t, err)
-			names := make([]string, 0, len(list.Objects))
-			for _, o := range list.Objects {
-				names = append(names, o.Name)
+			for _, selector := range []labels.Selector{nil, labels.SelectorFromSet(labels.Set{app: shop})} {
+				list, err := s.List(t.Context(), reports, store.ListOptions{Namespace: "team-a", Selector: selector})
+				require.NoError(t, err)
+				require.Equal(t, []string{"team-a/a", "team-a/a-c", "team-a/a.b", "team-a/ab"}, keys(list.Objects), "%v", selector)
 			}
-			require.Equal(t, []string{"a", "a-c", "a.b", "ab"}, names)
 		})
 	}
+}
+
+// TestASelectorReadsOnlyTheRowsItSelects watches the rows that a list reads. By a selector's =, ==, in and exists
+// requirements it reads the rows of the objects that they take, and no other, so that a page fills up to its limit. A
+// requirement that an object without the label meets, as != does, narrows nothing: Match drops what it refuses of the
+// rows that the others take. Of the requirements of one value, the one that the fewest objects meet drives the list.
+func TestASelectorReadsOnlyTheRowsItSelects(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			s := db.open(t)
+			// Of 30 reports every third is a shop and every fifth other one a cart; every second has the tier web, and
+			// every tenth, from the ninth, the tier db.
+			objects := make([]store.Object, 0, 30)
+			for i := range 30 {
+				o := report(fmt.Sprintf("report-%02d", i))
+				o.Labels = map[string]string{}
+				switch {
+				case i%3 == 0:
+					o.Labels[app] = shop
+				case i%5 == 0:
+					o.Labels[app] = cart
+				}
+				switch {
+				case i%2 == 0:
+					o.Labels[tier] = "web"
+				case i%10 == 9:
+					o.Labels[tier] = "db"
+				}
+				created, err := s.Create(t.Context(), o)
+				require.NoError(t, err)
+				objects = append(objects, created)
+			}
+			var read []string
+			s.SetListed(func(k store.Key) { read = append(read, k.Namespace+"/"+k.Name) })
+			// reads selects the rows that a list reads, where the selector has a requirement that narrows nothing.
+			for _, tc := range []struct{ selector, reads, drives string }{
+				{"app=shop", "", app},
+				{"app==shop", "", app},
+				{"app in (cart,shop)", "", ""},
+				{"app", "", ""},
+				{"app=shop,tier=web", "", app}, // 10 shops, 15 of the tier web
+				{"app=shop,tier=db", "", tier}, // 10 shops, 3 of the tier db
+				{"app in (cart,shop),tier", "", ""},
+				{"app=shop,tier!=web", "app=shop", app},
+			} {
+				selector, err := labels.Parse(tc.selector)
+				require.NoError(t, err)
+				reads, err := labels.Parse(cmp.Or(tc.reads, tc.selector))
+				require.NoError(t, err)
+				drives, err := s.Drives(t.Context(), reports, selector)
+				require.NoError(t, err)
+				require.Equal(t, tc.drives, drives, "the label that drives %q", tc.selector)
+				read = []string{}
+				list, err := s.List(t.Context(), reports, store.ListOptions{Selector: selector})
+				require.NoError(t, err)
+				require.Equal(t, keys(selected(objects, selector)), keys(list.Objects), tc.selector)
+				require.Equal(t, keys(selected(objects, reads)), read, "the rows that %q reads", tc.selector)
+
+				// Every page but the last is full, when the requirements that narrow are all there are.
+				opts := store.ListOptions{Selector: selector, Limit: 2}
+				var paged []store.Object
+				for i := 0; ; i++ {
+					require.Less(t, i, len(objects), "the pages of %q don't end", tc.selector)
+					read = []string{}
+					page, err := s.List(t.Context(), reports, opts)
+					require.NoError(t, err)
+					if tc.reads == "" {
+						require.Equal(t, keys(page.Objects), read, "the rows that page %d of %q reads", i+1, tc.selector)
+						if page.Continue != "" {
+							require.Len(t, page.Objects, 2, "page %d of %q", i+1, tc.selector)
+						}
+					}
+					paged = append(paged, page.Objects...)
+					if page.Continue == "" {
+						break
+					}
+					opts.Continue = page.Continue
+				}
+				require.Equal(t, list.Objects, paged, tc.selector)
+			}
+		})
+	}
+}
+
+// TestTheLabelsTableHoldsTheLabelsOfEveryObject reads the labels table itself, which no list shows whole, since a
+// list drops a label row whose object is gone. The table holds a row for each label of each stored object after
+// creates, updates and deletes, and a write that the store refuses changes none of its rows. A store opened on a
+// database without the table, as one written before the store kept its labels there, fills it from its objects, so
+// that a selector finds them.
+func TestTheLabelsTableHoldsTheLabelsOfEveryObject(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			open := db.at(t)
+			first, err := open()
+			require.NoError(t, err)
+			write := func(o store.Object, set map[string]string, op func(context.Context, store.Object) (store.Object, error)) store.Object {
+				t.Helper()
+				o.Labels = set
+				written, err := op(t.Context(), o)
+				require.NoError(t, err)
+				return written
+			}
+			kept := write(report("kept"), map[string]string{app: shop}, first.Create)
+			relabelled := write(report("relabelled"), map[string]string{app: cart, tier: ""}, first.Create)
+			write(report("bare"), nil, first.Create)
+			gone := write(report("gone"), map[string]string{app: "gone"}, first.Create)
+			write(relabelled, map[string]string{app: cart, tier: "web"}, first.Update)
+			updated := write(kept, map[string]string{app: shop, tier: "db"}, first.Update)
+			_, err = first.Delete(t.Context(), gone.Key, 0)
+			require.NoError(t, err)
+			// Refused: a create of an object that is there, and an update and a delete at a version that it has no more.
+			_, err = first.Create(t.Context(), report("relabelled"))
+			require.ErrorIs(t, err, store.ErrAlreadyExists)
+			kept.Labels = map[string]string{app: "stale"}
+			_, err = first.Update(t.Context(), kept)
+			require.ErrorIs(t, err, store.ErrConflict)
+			_, err = first.Delete(t.Context(), kept.Key, kept.ResourceVersion)
+			require.ErrorIs(t, err, store.ErrConflict)
+			r := reports.String()
+			want := []string{r + " team-a/kept app=shop", r + " team-a/kept tier=db", r + " team-a/relabelled app=cart",
+				r + " team-a/relabelled tier=web"}
+			require.Equal(t, want, indexed(t, first))
+
+			_, err = first.DB().ExecContext(t.Context(), `DROP TABLE labels`)
+			require.NoError(t, err)
+			require.NoError(t, first.Close())
+			s, err := open()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, s.Close()) })
+			require.Equal(t, want, indexed(t, s), "the table that the store filled from its objects")
+			list, err := s.List(t.Context(), reports, store.ListOptions{Selector: labels.SelectorFromSet(labels.Set{app: shop})})
+			require.NoError(t, err)
+			require.Equal(t, []store.Object{updated}, list.Objects)
+		})
+	}
+}
+
+// indexed returns the rows of the labels table of s, in the order of their objects' keys and their labels.
+func indexed(t *testing.T, s *sqlstore.Store) []string {
+	t.Helper()
+	rows, err := s.DB().QueryContext(t.Context(), `SELECT resource, namespace, name, key, value FROM labels
+		ORDER BY namespace, name, key`)
+	require.NoError(t, err)
+	var got []string
+	for rows.Next() {
+		var resource, namespace, name, key, value string
+		require.NoError(t, rows.Scan(&resource, &namespace, &name, &key, &value))
+		got = append(got, fmt.Sprintf("%s %s/%s %s=%s", resource, namespace, name, key, value))
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	return got
 }
 
 // TestAWriteWhoseCommitFailsIsSettled ends requests around a write's commit, and fails the commits. A request that has
@@ -254,6 +430,15 @@ func postgresDSN(t *testing.T) string {
 
 // newPostgres returns a store in a new schema of the database at dsn, which it drops afterwards.
 func newPostgres(t *testing.T, dsn string) *sqlstore.Store {
+	s, err := sqlstore.OpenPostgres(t.Context(), postgresSchema(t, dsn), opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	return s
+}
+
+// postgresSchema creates a new schema in the database at dsn, which it drops afterwards, and returns the DSN of a
+// store in it.
+func postgresSchema(t *testing.T, dsn string) string {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	name := fmt.Sprintf("store_%016x", rand.Uint64())
@@ -264,18 +449,29 @@ func newPostgres(t *testing.T, dsn string) *sqlstore.Store {
 		require.NoError(t, err)
 		require.NoError(t, admin.Close())
 	})
-	s, err := sqlstore.OpenPostgres(t.Context(), dsn+"&search_path="+name, opts)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	return s
+	return dsn + "&search_path=" + name
 }
 
 func report(name string) store.Object {
 	return store.Object{
 		Key:    store.Key{Resource: reports, Namespace: "team-a", Name: name},
-		Labels: map[string]string{"app": "shop"},
+		Labels: map[string]string{app: shop},
 		Data:   []byte("team-a/" + name),
 	}
+}
+
+// keys returns the namespace and name of each of objects.
+func keys(objects []store.Object) []string {
+	k := make([]string, 0, len(objects))
+	for _, o := range objects {
+		k = append(k, o.Namespace+"/"+o.Name)
+	}
+	return k
+}
+
+// selected returns those of objects that selector selects.
+func selected(objects []store.Object, selector labels.Selector) []store.Object {
+	return slices.DeleteFunc(slices.Clone(objects), func(o store.Object) bool { return !store.Match(o, "", selector) })
 }
 
 // received returns the events that w holds, without waiting for more.

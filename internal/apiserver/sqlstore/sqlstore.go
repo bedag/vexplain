@@ -29,19 +29,24 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the driver pgx
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/selection"
 	_ "modernc.org/sqlite" // registers the driver sqlite
 
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
 
 // Store is a store.Store in a SQL database. It keeps each object as a row of the table objects, with its labels as
-// JSON, and the last version that it handed out in the one row of the table clock.
+// JSON, each label of an object also as a row of the table labels, through which a selector finds the objects, and the
+// last version that it handed out in the one row of the table clock.
 //
 // One mutex orders the writes. Each write is one transaction: it compares and swaps its row in one statement, so that
 // a write that another has overtaken changes nothing, sets the clock to its version and commits, and the store then
@@ -56,6 +61,7 @@ type Store struct {
 	feed        *store.Feed
 	settleQuery string                // the statement that reads the clock once a commit has failed
 	commit      func(*sql.Tx) error   // commits a write's transaction; tests fail around it
+	listed      func(store.Key)       // sees the key of each row that List reads; tests count them
 	broken      atomic.Pointer[error] // why the store refuses writes, once it couldn't settle a commit
 }
 
@@ -104,14 +110,17 @@ func open(ctx context.Context, driver, dsn, keyType, dataType, settleQuery strin
 		return nil, err
 	}
 	return &Store{db: db, start: start, feed: store.NewFeed(opts, start), settleQuery: settleQuery,
-		commit: (*sql.Tx).Commit}, nil
+		commit: (*sql.Tx).Commit, listed: func(store.Key) {}}, nil
 }
 
-// initialize creates the tables and the clock's row when they are missing, and returns the store's start:
-// NextVersion of the clock, which it writes back at once, so that a store opened again behind a clock that stepped
-// back still starts above every version handed out. Opening therefore writes: on a full volume it fails until the
-// volume has room, and so does the start of a server's pod. A store that runs when its volume fills refuses the writes
-// that fail, and keeps serving.
+// initialize creates the tables, the index of the labels and the clock's row when they are missing, fills the table
+// labels when it is empty, and returns the store's start: NextVersion of the clock, which it writes back at once, so
+// that a store opened again behind a clock that stepped back still starts above every version handed out. Opening
+// therefore writes: on a full volume it fails until the volume has room, and so does the start of a server's pod. A
+// store that runs when its volume fills refuses the writes that fail, and keeps serving.
+//
+// The index of the labels holds the namespace and name after the label, so that the rows of one label value sort as a
+// list returns their objects: a list by that value reads them in order, and stops where its page is full.
 func initialize(ctx context.Context, db *sql.DB, keyType, dataType string) (uint64, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -122,12 +131,19 @@ func initialize(ctx context.Context, db *sql.DB, keyType, dataType string) (uint
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS objects (resource %[1]s NOT NULL, namespace %[1]s NOT NULL,
 			name %[1]s NOT NULL, version BIGINT NOT NULL, labels TEXT NOT NULL, data %[2]s NOT NULL,
 			PRIMARY KEY (resource, namespace, name))`, keyType, dataType),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS labels (resource %[1]s NOT NULL, namespace %[1]s NOT NULL,
+			name %[1]s NOT NULL, key %[1]s NOT NULL, value %[1]s NOT NULL, PRIMARY KEY (resource, namespace, name, key))`,
+			keyType),
+		`CREATE INDEX IF NOT EXISTS labels_by_value ON labels (resource, key, value, namespace, name)`,
 		`CREATE TABLE IF NOT EXISTS clock (version BIGINT NOT NULL)`,
 		`INSERT INTO clock (version) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM clock)`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return 0, err
 		}
+	}
+	if err := fill(ctx, tx); err != nil {
+		return 0, err
 	}
 	var clock uint64
 	if err := tx.QueryRowContext(ctx, `SELECT version FROM clock`).Scan(&clock); err != nil {
@@ -151,8 +167,11 @@ func (s *Store) Get(ctx context.Context, key store.Key) (store.Object, error) {
 }
 
 // List implements store.Store. It reads the store's version before the rows, so that every write up to it shows in
-// them. It filters labels once it has read a page of rows, so a page may hold fewer objects than the limit, or none,
-// and still have another after it. It stops reading rows where the next object would pass the page's byte budget.
+// them. It reads only the rows of the objects that a selector's =, ==, in and exists requirements take, the ones that
+// only an object with the label meets, and checks each row with Match, which also applies the others: !=, notin and !,
+// which an object without the label meets too, and gt and lt. A page of a selector with those may therefore hold fewer
+// objects than the limit, or none, and still have another after it. It stops reading rows where the next object would
+// pass the page's byte budget.
 //
 // shortcut: on PostgreSQL, a page that stops at its byte budget still receives the rest of the query's rows, which the
 // driver discards; read through a cursor, or in batches, when PostgreSQL serves the API servers.
@@ -171,9 +190,12 @@ func (s *Store) List(ctx context.Context, resource schema.GroupResource, opts st
 	if opts.Limit > 0 && opts.Limit < limit {
 		limit = opts.Limit + 1 // a row after the page says that another page follows
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT namespace, name, version, labels, data FROM objects
-		WHERE resource = $1 AND ($2 = '' OR namespace = $2) AND (namespace > $3 OR (namespace = $3 AND name > $4))
-		ORDER BY namespace, name LIMIT $5`, resource.String(), opts.Namespace, after.Namespace, after.Name, limit)
+	query, args, err := s.query(ctx, opts.Selector,
+		[]any{resource.String(), opts.Namespace, after.Namespace, after.Name, limit})
+	if err != nil {
+		return store.ListResult{}, err
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return store.ListResult{}, err
 	}
@@ -188,6 +210,7 @@ func (s *Store) List(ctx context.Context, resource schema.GroupResource, opts st
 		if err := scan(rows, &o, &o.Namespace, &o.Name); err != nil {
 			return store.ListResult{}, err
 		}
+		s.listed(o.Key)
 		// A page continues after its last key, so the database's order must be the store's.
 		if store.Compare(last, o.Key) >= 0 {
 			return store.ListResult{}, fmt.Errorf("the database sorts %s/%s after %s/%s: its key columns must compare bytes",
@@ -207,16 +230,113 @@ func (s *Store) List(ctx context.Context, resource schema.GroupResource, opts st
 	return res, rows.Err()
 }
 
+// query returns the statement of a page of a list, and its arguments: args, which hold $1 to $5, the resource, the
+// namespace or "", the key that the page continues after and the most rows that it reads, and the values of the
+// requirements of selector that only an object with the label meets.
+//
+// A requirement of one value drives the statement: it reads the rows of that label value from the index of the table
+// labels, which sorts them as the list returns their objects, and the objects of those that the other requirements
+// take. Without one, the statement reads the objects in their order. Each other requirement asks the table labels for
+// the object's label in a subquery of its own, one object at a time: as a join, or as an EXISTS, which SQLite folds
+// into one, it let SQLite, which keeps no statistics of the tables, choose plans that read most of the table labels
+// for each object.
+func (s *Store) query(ctx context.Context, selector labels.Selector, args []any) (string, []any, error) {
+	drive, check, err := s.requirements(ctx, args[0], selector)
+	if err != nil {
+		return "", nil, err
+	}
+	// arg appends v to args, and returns its placeholder.
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	from, d, where := "objects AS o", "o", "" // d is the table that drives the statement
+	if drive != nil {
+		from, d = "labels AS l CROSS JOIN objects AS o", "l" // SQLite keeps the tables of a CROSS JOIN in their order
+		where = " AND l.key = " + arg(drive.Key()) + " AND l.value = " + arg(drive.ValuesUnsorted()[0]) +
+			" AND o.resource = l.resource AND o.namespace = l.namespace AND o.name = l.name"
+	}
+	for _, r := range check {
+		where += fmt.Sprintf(" AND (SELECT value FROM labels WHERE resource = %[1]s.resource"+
+			" AND namespace = %[1]s.namespace AND name = %[1]s.name AND key = %[2]s)", d, arg(r.Key()))
+		if r.Operator() == selection.Exists {
+			where += " IS NOT NULL"
+			continue
+		}
+		values := make([]string, 0, len(r.ValuesUnsorted()))
+		for _, v := range r.ValuesUnsorted() {
+			values = append(values, arg(v))
+		}
+		where += " IN (" + strings.Join(values, ", ") + ")"
+	}
+	return fmt.Sprintf(`SELECT o.namespace, o.name, o.version, o.labels, o.data FROM %[1]s
+		WHERE %[2]s.resource = $1 AND ($2 = '' OR %[2]s.namespace = $2) AND (%[2]s.namespace, %[2]s.name) > ($3, $4)%[3]s
+		ORDER BY %[2]s.namespace, %[2]s.name LIMIT $5`, from, d, where), args, nil
+}
+
+// requirements returns the requirements of selector that only an object with the label meets, =, ==, in and exists:
+// the one that drives a list of resource, and the others. A requirement of one value drives, since the rows of one
+// label value sort as the list returns their objects; of several, the one that the fewest objects meet, since the
+// list reads the rows of the one that drives it until its page is full. A count reads the rows that it counts, so
+// each is counted up to a bound that grows tenfold from a thousand rows, until a count stays below it; past a hundred
+// thousand, the first drives.
+func (s *Store) requirements(ctx context.Context, resource any, selector labels.Selector) (
+	drive *labels.Requirement, check []labels.Requirement, err error) {
+	if selector == nil {
+		return nil, nil, nil
+	}
+	all, _ := selector.Requirements()
+	var single []labels.Requirement // of one value
+	for _, r := range all {
+		switch r.Operator() {
+		case selection.Equals, selection.DoubleEquals, selection.In:
+			if len(r.ValuesUnsorted()) == 1 {
+				single = append(single, r)
+			} else {
+				check = append(check, r)
+			}
+		case selection.Exists:
+			check = append(check, r)
+		}
+	}
+	if len(single) == 0 {
+		return nil, check, nil
+	}
+	best := 0
+	for bound := int64(1000); len(single) > 1 && bound <= 100000; bound *= 10 {
+		fewest := bound
+		for i, r := range single {
+			var n int64
+			if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM labels
+				WHERE resource = $1 AND key = $2 AND value = $3 LIMIT $4) AS c`,
+				resource, r.Key(), r.ValuesUnsorted()[0], bound).Scan(&n); err != nil {
+				return nil, nil, err
+			}
+			if n < fewest {
+				best, fewest = i, n
+			}
+		}
+		if fewest < bound {
+			break
+		}
+	}
+	first := single[best]
+	return &first, append(check, slices.Delete(single, best, best+1)...), nil
+}
+
 // Create implements store.Store.
 func (s *Store) Create(ctx context.Context, obj store.Object) (store.Object, error) {
 	o := clone(obj) // the feed keeps it
 	err := s.write(ctx, func(tx *sql.Tx, version uint64) (*store.Object, *store.Object, error) {
 		o.ResourceVersion = version
-		labels, _ := json.Marshal(o.Labels) // a map of strings always marshals
+		encoded, _ := json.Marshal(o.Labels) // a map of strings always marshals
 		res, err := tx.ExecContext(ctx, `INSERT INTO objects (resource, namespace, name, version, labels, data)
 			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (resource, namespace, name) DO NOTHING`,
-			o.Resource.String(), o.Namespace, o.Name, version, string(labels), o.Data)
-		return nil, &o, changed(res, err, store.ErrAlreadyExists)
+			o.Resource.String(), o.Namespace, o.Name, version, string(encoded), o.Data)
+		if err = changed(res, err, store.ErrAlreadyExists); err != nil {
+			return nil, nil, err
+		}
+		return nil, &o, writeLabels(ctx, tx, o.Key, o.Labels)
 	})
 	if err != nil {
 		return store.Object{}, err
@@ -233,12 +353,15 @@ func (s *Store) Update(ctx context.Context, obj store.Object) (store.Object, err
 			return nil, nil, err
 		}
 		o.ResourceVersion = version
-		labels, _ := json.Marshal(o.Labels) // a map of strings always marshals
+		encoded, _ := json.Marshal(o.Labels) // a map of strings always marshals
 		res, err := tx.ExecContext(ctx, `UPDATE objects SET version = $1, labels = $2, data = $3
 			WHERE resource = $4 AND namespace = $5 AND name = $6 AND version = $7`,
-			version, string(labels), o.Data, o.Resource.String(), o.Namespace, o.Name,
+			version, string(encoded), o.Data, o.Resource.String(), o.Namespace, o.Name,
 			cmp.Or(obj.ResourceVersion, old.ResourceVersion))
-		return &old, &o, changed(res, err, store.ErrConflict)
+		if err = changed(res, err, store.ErrConflict); err != nil {
+			return nil, nil, err
+		}
+		return &old, &o, writeLabels(ctx, tx, o.Key, o.Labels)
 	})
 	if err != nil {
 		return store.Object{}, err
@@ -257,9 +380,12 @@ func (s *Store) Delete(ctx context.Context, key store.Key, resourceVersion uint6
 		res, err := tx.ExecContext(ctx, `DELETE FROM objects
 			WHERE resource = $1 AND namespace = $2 AND name = $3 AND version = $4`,
 			key.Resource.String(), key.Namespace, key.Name, cmp.Or(resourceVersion, old.ResourceVersion))
+		if err = changed(res, err, store.ErrConflict); err != nil {
+			return nil, nil, err
+		}
 		gone = clone(old)
 		gone.ResourceVersion = version
-		return &old, nil, changed(res, err, store.ErrConflict)
+		return &old, nil, writeLabels(ctx, tx, key, nil)
 	})
 	if err != nil {
 		return store.Object{}, err
@@ -380,11 +506,68 @@ func get(ctx context.Context, q interface {
 
 // scan reads a row into o: the columns before the version into keys, then the version, the labels and the data.
 func scan(row interface{ Scan(dest ...any) error }, o *store.Object, keys ...any) error {
-	var labels []byte
-	if err := row.Scan(append(keys, &o.ResourceVersion, &labels, &o.Data)...); err != nil {
+	var encoded []byte
+	if err := row.Scan(append(keys, &o.ResourceVersion, &encoded, &o.Data)...); err != nil {
 		return err
 	}
-	return json.Unmarshal(labels, &o.Labels)
+	return json.Unmarshal(encoded, &o.Labels)
+}
+
+// writeLabels replaces the label rows of the object of key with a row for each label of set: none once the object is
+// gone. A write calls it in its transaction once its change of the object's row has taken place, so that the label
+// rows change with that row or not at all.
+func writeLabels(ctx context.Context, tx *sql.Tx, key store.Key, set map[string]string) error {
+	args := []any{key.Resource.String(), key.Namespace, key.Name}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM labels WHERE resource = $1 AND namespace = $2 AND name = $3`,
+		args...); err != nil || len(set) == 0 {
+		return err
+	}
+	rows := make([]string, 0, len(set))
+	for k, v := range set {
+		args = append(args, k, v)
+		rows = append(rows, fmt.Sprintf("($1, $2, $3, $%d, $%d)", len(args)-1, len(args)))
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO labels (resource, namespace, name, key, value) VALUES `+
+		strings.Join(rows, ", "), args...)
+	return err
+}
+
+// fill writes the label rows of every object when the table labels holds none, as when the table is new in a
+// database whose objects were written before it: a list by a selector finds its objects through the table alone. A
+// store whose objects have no labels reads them again whenever it opens, and writes nothing.
+func fill(ctx context.Context, tx *sql.Tx) error {
+	var filled bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM labels)`).Scan(&filled); err != nil || filled {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT resource, namespace, name, version, labels, '' FROM objects`) // no data
+	if err != nil {
+		return err
+	}
+	var labelled []store.Object
+	for rows.Next() {
+		var (
+			o        store.Object
+			resource string
+		)
+		if err = scan(rows, &o, &resource, &o.Namespace, &o.Name); err != nil {
+			break
+		}
+		o.Resource = schema.ParseGroupResource(resource)
+		if len(o.Labels) > 0 {
+			labelled = append(labelled, o)
+		}
+	}
+	// A connection reads the rows of one statement at a time, so they are closed before the writes.
+	if err := errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, o := range labelled {
+		if err := writeLabels(ctx, tx, o.Key, o.Labels); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // clone returns a copy of o that shares nothing with it.

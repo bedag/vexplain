@@ -36,8 +36,6 @@ import (
 const pageSize = 500
 
 // results keeps the runs' results in the hub API server: it lists them through reader, and writes them through writer.
-//
-// shortcut: the SQL store filters labels in Go, so a list reads every result of the hub; index the labels when a live run shows it
 type results struct {
 	reader client.Reader
 	writer client.Writer

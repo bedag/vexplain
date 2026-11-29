@@ -202,9 +202,9 @@ func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 	require.Equal(t, []page{{limit: 500, items: 500, continues: true}, {limit: 500, items: 1}}, pages)
 }
 
-// The SQL store filters labels once it has read a page of rows, so a page can hold none of a subject's results and
-// still have more after it. Here the results of cves, which sort before role-review's, fill the first page.
-func TestReplaceReadsPastAPageWithNoneOfTheSubjectsResults(t *testing.T) {
+// The SQL store selects by labels through its labels table, so the list of a subject's results reads them alone: one
+// page, though the results of cves, which sort before role-review's, would fill a page of their own.
+func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), store.Options{History: 100, Buffer: 100})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
@@ -221,7 +221,7 @@ func TestReplaceReadsPastAPageWithNoneOfTheSubjectsResults(t *testing.T) {
 	delete(stay, gone.Name)
 	var pages []page
 	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}))
-	require.Equal(t, []page{{limit: 500, continues: true}, {limit: 500, items: 2}}, pages)
+	require.Equal(t, []page{{limit: 500, items: 2}}, pages)
 	require.Equal(t, stay, versions(held(t, c)))
 }
 

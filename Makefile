@@ -129,7 +129,7 @@ test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 # key column which doesn't compare bytes fails TestKeysSortAsBytes: the image's own, musl's, compares bytes anyway. The
 # server is ready once it answers over TCP, which the image's first, temporary server doesn't serve.
 POSTGRES_IMAGE ?= postgres:18-alpine
-POSTGRES_TESTS = TestPostgres|TestKeysSortAsBytes|TestAWriteWhoseCommitFailsIsSettled|TestA5MiBEvidenceRoundTrips|TestListsAndWatchesSelectByLabelAndName|TestTheServerRefusesWhatItsStrategyRefuses
+POSTGRES_TESTS = TestPostgres|TestKeysSortAsBytes|TestAWriteWhoseCommitFailsIsSettled|TestASelectorReadsOnlyTheRowsItSelects|TestTheLabelsTableHoldsTheLabelsOfEveryObject|TestA5MiBEvidenceRoundTrips|TestListsAndWatchesSelectByLabelAndName|TestTheServerRefusesWhatItsStrategyRefuses
 .PHONY: test-postgres
 test-postgres: ## Run the SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker
 	@name=vexplain-test-postgres-$$$$; trap '$(CONTAINER_TOOL) rm -f "$$name" >/dev/null 2>&1' EXIT; \

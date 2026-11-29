@@ -109,7 +109,7 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 // the hub API server keeps equal to their resource's cluster. It keeps only those whose resource names cluster, since
 // a store's label filter that let another cluster's result through would put it into this cluster's reports.
 //
-// shortcut: a comparison holds its cluster's results at once, until it has built each resource's report, and the SQL store filters labels in Go, so that its list reads every result of the hub; read one resource's at a time, or index the labels, when a live run or remote clusters show it
+// shortcut: a comparison holds its cluster's results at once, until it has built each resource's report; read one resource's at a time when a live run or remote clusters show it
 func (b *Builder) results(ctx context.Context, cluster string) (map[resourceRef][]fleetv1alpha1.Result, error) {
 	byResource := map[resourceRef][]fleetv1alpha1.Result{}
 	var next string

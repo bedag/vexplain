@@ -41,6 +41,7 @@ const (
 	group        = "cluster.vexplain.bedag.ch"
 	teamA, teamB = "team-a", "team-b"
 	appLabel     = "app"
+	tierLabel    = "tier"
 	shop, cart   = "shop", "cart"
 	// wait is how long a test waits for an event, or for a watch to end.
 	wait = 5 * time.Second
@@ -77,6 +78,7 @@ func Run(t *testing.T, opts store.Options, newStore func(t *testing.T) store.Sto
 		{"list pages", listPages},
 		{"list pages under a filter", listPagesUnderAFilter},
 		{"list pages under a byte budget", listPagesUnderAByteBudget},
+		{"list selects as Match does", listSelectsAsMatch},
 		{"foreign continue token", func(t *testing.T, s store.Store) { foreignContinueToken(t, s, newStore(t)) }},
 		{"large object", largeObject},
 		{"watch from now", watchFromNow},
@@ -470,6 +472,106 @@ func listPagesUnderAFilter(t *testing.T, s store.Store) {
 		opts.Continue = page.Continue
 	}
 	require.FailNow(t, "the pages don't end")
+}
+
+// listSelectsAsMatch lists with label selectors of every form, alone and together, in every namespace and in one,
+// whole and in pages, and checks that a list holds what Match selects of the stored objects. A write of another
+// resource after the first page raises the store's version, and every page keeps the first page's. It then relabels,
+// deletes and creates objects, and lists again.
+func listSelectsAsMatch(t *testing.T, s store.Store) {
+	stored := map[store.Key]store.Object{}
+	// Every combination of app (shop, cart, empty or none) and tier (1, 2 or none) in each namespace; the last has no
+	// labels at all.
+	for _, namespace := range []string{teamA, teamB} {
+		for i := range 12 {
+			set := map[string]string{}
+			if i%4 < 3 {
+				set[appLabel] = []string{shop, cart, ""}[i%4]
+			}
+			if i%3 < 2 {
+				set[tierLabel] = []string{"1", "2"}[i%3]
+			}
+			if len(set) == 0 {
+				set = nil
+			}
+			name := fmt.Sprintf("report-%02d", i)
+			o := store.Object{Key: store.Key{Resource: reports, Namespace: namespace, Name: name}, Labels: set,
+				Data: []byte(namespace + "/" + name)}
+			stored[o.Key] = create(t, s, o)
+		}
+	}
+	writes := 0 // the evidences written between pages, which name them
+	check := func() {
+		t.Helper()
+		for _, text := range []string{
+			// The forms that only an object with the label meets, those that one without it meets too, and those that
+			// compare numbers; alone and together.
+			"app=shop", "app==shop", "app in (cart,shop)", "app", "app=",
+			"app!=shop", "app notin (cart,shop)", "!app",
+			"tier>1", "tier<2",
+			"app=shop,tier=1", "app=shop,tier", "app in (cart,shop),tier!=2", "tier,!app", "app,tier notin (1)",
+		} {
+			selector, err := labels.Parse(text)
+			require.NoError(t, err)
+			for _, namespace := range []string{"", teamB} {
+				var want []store.Object
+				for _, o := range stored {
+					if store.Match(o, namespace, selector) {
+						want = append(want, o)
+					}
+				}
+				slices.SortFunc(want, func(a, b store.Object) int { return store.Compare(a.Key, b.Key) })
+				require.NotEmpty(t, want, "%q selects nothing in %q, so its list tells nothing", text, namespace)
+				opts := store.ListOptions{Namespace: namespace, Selector: selector}
+				require.Equal(t, want, list(t, s, reports, opts).Objects, "%q in %q", text, namespace)
+				// In pages of two objects, and of two objects' bytes: the data of each report has 16.
+				for _, paged := range []store.ListOptions{{Limit: 2}, {MaxBytes: 40}} {
+					paged.Namespace, paged.Selector = namespace, selector
+					var (
+						got     []store.Object
+						version uint64 // the first page's
+					)
+					for i := 0; ; i++ {
+						require.Less(t, i, 2*len(stored), "the pages of %q in %q don't end", text, namespace)
+						page := list(t, s, reports, paged)
+						if i == 0 {
+							version = page.ResourceVersion
+						}
+						require.Equal(t, version, page.ResourceVersion, "page %d of %q in %q", i+1, text, namespace)
+						require.LessOrEqual(t, len(page.Objects), 2)
+						got = append(got, page.Objects...)
+						if page.Continue == "" {
+							break
+						}
+						if i == 0 {
+							create(t, s, evidence(fmt.Sprintf("between-%d", writes))) // raises the store's version
+							writes++
+						}
+						paged.Continue = page.Continue
+					}
+					require.Equal(t, want, got, "%q in %q, in pages of %+v", text, namespace, paged)
+				}
+			}
+		}
+	}
+	check()
+
+	// Some objects move in and out of selections, one is deleted and one created.
+	relabel := func(namespace, name string, set map[string]string) {
+		o := stored[store.Key{Resource: reports, Namespace: namespace, Name: name}]
+		o.Labels = set
+		stored[o.Key] = update(t, s, o)
+	}
+	relabel(teamA, "report-00", map[string]string{appLabel: cart})                 // was a shop of tier 1
+	relabel(teamA, "report-03", map[string]string{appLabel: shop, tierLabel: "2"}) // had no app, and tier 1
+	relabel(teamA, "report-04", nil)                                               // was a shop of tier 2
+	gone := store.Key{Resource: reports, Namespace: teamA, Name: "report-08"}
+	remove(t, s, gone, 0)
+	delete(stored, gone)
+	created := create(t, s, store.Object{Key: store.Key{Resource: reports, Namespace: teamB, Name: "report-12"},
+		Labels: map[string]string{appLabel: shop, tierLabel: "1"}, Data: []byte(teamB + "/report-12")})
+	stored[created.Key] = created
+	check()
 }
 
 func foreignContinueToken(t *testing.T, s, other store.Store) {
