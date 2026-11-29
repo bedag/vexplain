@@ -120,12 +120,14 @@ flowchart TB
   HC -->|pull evidence, write reports| SA1
 ```
 
-- **Every cluster runs a spoke,** the hub's own cluster included. The hub reaches its own cluster's spoke the same
-  way it reaches a remote one: through that cluster's Kubernetes API, with the same client and the same credential.
-  Red Hat ACM's `local-cluster` and RHACS's secured cluster beside Central work the same way.
-- **Hub and spoke are separate controllers,** separate Deployments, each with its own API server and store. Hub code
-  never imports spoke code; a lint rule checks it. The versioned API of the spoke's group is the only contract
-  between them.
+- **Every cluster runs a spoke,** the hub's own cluster included. The hub reaches each cluster's spoke the same way:
+  through that cluster's Kubernetes API, with the same client and the same credential. Red Hat ACM's `local-cluster`
+  and RHACS's secured cluster beside Central work the same way. This is the target; it lands in phase 6, and the bullet
+  on the manager's credential says what holds until then.
+- **Hub and spoke are separate controllers,** each with its own API server and store. Hub code never imports spoke
+  code; a lint rule checks it. The versioned API of the spoke's group is the only contract between them. Today they
+  are separate packages with separate roles in one manager process by default; in phase 6 they become separate
+  Deployments.
 - **The hub's controllers have a package tree and a role of their own.** The controllers only the hub runs (Rule,
   Playbook, Spoke, the engine and the report builder) live apart, with the role `manager-hub`. What every mode runs,
   the OperatorConfig controller and the Collector deployer (a hub runs collectors too), keeps the manager's role, so
@@ -134,7 +136,7 @@ flowchart TB
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports and namespaces,
   and writes each spoke's reports. Its credential on a spoke allows exactly that. No spoke holds a credential for the
   hub.
-- **Until remote spokes are built on this path,** the hub writes its own cluster's reports with the manager's
+- **Until phase 6 builds remote spokes on this path,** the hub writes its own cluster's reports with the manager's
   credential, which holds the report writes in every install, and lists those reports to compare them rather than
   watching them **[call]**.
 - **The hub decides.** It runs every playbook, so each subject is judged once for the fleet and the engine runs in one

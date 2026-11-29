@@ -6,9 +6,10 @@
 ## Decision
 
 - **Every cluster runs a spoke,** the hub's own included, and the hub reaches each the same way: through the cluster's
-  Kubernetes API, with the same client and credential.
-- **Hub and spoke are separate controllers and Deployments,** each with its own API server and store. Hub code never
-  imports spoke code, and a lint rule checks it. The spoke's versioned API is the only contract between them.
+  Kubernetes API, with the same client and credential. Until phase 6, the consequences below say what holds.
+- **Hub and spoke are separate controllers,** each with its own API server and store, and in phase 6 separate
+  Deployments. Hub code never imports spoke code, and a lint rule checks it. The spoke's versioned API is the only
+  contract between them.
 - **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine and the
   report builder run only on the hub, under the role `manager-hub`. What every mode runs, the OperatorConfig
   controller and the Collector deployer, keeps the manager's role, so a spoke-only manager holds no hub rights. In

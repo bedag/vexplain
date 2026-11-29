@@ -293,9 +293,9 @@ spec:
   between them are explicit, and an unknown value maps to error, never to pass.
 - **A warn finding is open.** The triage plane may take it; how is its design.
 - **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
-  rules read it. They move only towards caution on their own: an agent's proposed fail shows at once, a proposed pass
-  only once a person accepts it. How they come back is designed with the triage plane; the data plane is designed and
-  built without it.
+  rules read it. The outcomes move only towards caution on their own: an agent's proposed fail shows at once, a
+  proposed pass only once a person accepts it. How they come back is designed with the triage plane; the data plane
+  is designed and built without it.
 
 ## 6. The engine
 
@@ -337,8 +337,10 @@ For one playbook and one subject:
 A run that starts while another runs for the same playbook and subject waits for it.
 
 The engine is the only writer of Results. A Result's name and its labels (playbook, subject, resource and cluster)
-derive from its fields, and the hub API server refuses a Result whose name or labels disagree with them. The report
-builder lists a cluster's Results by the cluster label.
+derive from its fields. The hub API server refuses a Result whose four labels disagree with its fields, or whose
+name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't recompute the hash, since the engine hashes
+the finding as the rule gave it, before fitting it into the Result's bounds. The report builder lists a cluster's
+Results by the cluster label.
 
 ### 6.3 Results that rules don't set
 
