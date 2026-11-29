@@ -88,7 +88,8 @@ type PlaybookRule struct {
 // PlaybookMatch says where a playbook applies: in the clusters and the namespaces whose labels its
 // selectors select. An absent selector selects everything.
 type PlaybookMatch struct {
-	// clusters selects clusters by the labels of their Spokes.
+	// clusters selects clusters by the labels of their Spokes. The hub's own cluster has no labels, so only an empty
+	// selector, or one whose requirements a cluster without labels meets, selects it.
 	// +optional
 	Clusters *metav1.LabelSelector `json:"clusters,omitempty"`
 	// namespaces selects namespaces by their labels.

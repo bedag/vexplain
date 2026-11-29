@@ -101,8 +101,9 @@ spec:
                   the playbook covers.
                 properties:
                   clusters:
-                    description: clusters selects clusters by the labels of their
-                      Spokes.
+                    description: |-
+                      clusters selects clusters by the labels of their Spokes. The hub's own cluster has no labels, so only an empty
+                      selector, or one whose requirements a cluster without labels meets, selects it.
                     properties:
                       matchExpressions:
                         description: matchExpressions is a list of label selector

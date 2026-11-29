@@ -34,8 +34,8 @@ type spokes struct{ reader client.Reader }
 func newSpokes(reader client.Reader) playbook.Places { return spokes{reader: reader} }
 
 // ClusterLabels returns no labels for the hub's own cluster, under the name that its OperatorConfig gives it, which has
-// no Spoke, and the labels of the Spoke named cluster for any other; false for another cluster without a Spoke, and for
-// a read that fails, so that the cluster's resources wait.
+// no Spoke, and the labels of the Spoke named cluster for any other; false for another cluster without a Spoke, for a
+// Spoke that can't be read, and for every cluster while the OperatorConfig can't be read, so that the resources wait.
 func (s spokes) ClusterLabels(cluster string) (labels.Set, bool) {
 	ctx := context.Background()
 	own, err := settings.Load(ctx, s.reader)
