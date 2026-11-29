@@ -45,14 +45,13 @@ import (
 // aa11Row names the row of the own result of cves about the image, as names does.
 const aa11Row = "cves Image.vexplain.bedag.ch/sha256:aa11"
 
-var (
-	// shopTeamB is a StatefulSet of cluster-a in team-b, whose report comes after shop's in key order.
-	shopTeamB = fleetv1alpha1.ObjectRef{
-		Cluster: ptr.To(clusterA), Group: ptr.To(appsV1.Group), Kind: "StatefulSet", Namespace: ptr.To("team-b"), Name: shop.Name,
-	}
-	// resourceReports is the resource of ResourceReports, which the spoke names in its refusals.
-	resourceReports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
-)
+// shopTeamB is a StatefulSet of cluster-a in team-b, whose report comes after shop's in key order.
+var shopTeamB = fleetv1alpha1.ObjectRef{
+	Cluster: ptr.To(clusterA), Group: ptr.To(appsV1.Group), Kind: "StatefulSet", Namespace: ptr.To("team-b"), Name: shop.Name,
+}
+
+// resourceReports is the resource of ResourceReports, which the spoke names in its refusals.
+var resourceReports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
 
 // widget is a Widget of example.com in team-a of cluster-a: a kind that mapper doesn't know.
 func widget(name string) fleetv1alpha1.ObjectRef {
@@ -501,7 +500,8 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 			case "team-gone":
 				return apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "team-gone")
 			case "team-ending":
-				err := apierrors.NewForbidden(resourceReports, obj.GetName(), errors.New("namespace team-ending is being terminated"))
+				err := apierrors.NewForbidden(resourceReports, obj.GetName(),
+					errors.New("namespace team-ending is being terminated"))
 				err.ErrStatus.Details.Causes = []metav1.StatusCause{{Type: corev1.NamespaceTerminatingCause, Field: "metadata.namespace"}}
 				return err
 			}

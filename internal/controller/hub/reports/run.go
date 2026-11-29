@@ -89,7 +89,7 @@ func (b *Builder) probed(ctx context.Context) bool {
 // watch returns the informer of the hub's results, b's from then on, which records each change of a cluster's results.
 // Between its lists, it keeps of each result what trim leaves.
 //
-// shortcut: each list and relist holds every Result whole until the transform trims it, as a comparison's list does; list smaller pages, or watch metadata alone, when the live run shows it
+// shortcut: the informer streams a watch-list, whose store trims each Result as it comes; on the list fallback, each list and relist holds every Result whole until the transform trims it, as a comparison's list does, and a relist at a known version can come whole, in one response, since client-go turns paging off unless the first list came paged; list smaller pages, or watch metadata alone, when a live run shows it
 func (b *Builder) watch() (cache.SharedIndexInformer, error) {
 	informer := cache.NewSharedIndexInformer(b.listWatch(), &fleetv1alpha1.Result{}, 0, cache.Indexers{})
 	if err := informer.SetTransform(trim); err != nil {
@@ -177,7 +177,7 @@ func (b *Builder) work(ctx context.Context) {
 // comparison that fails is logged, and comes again after the rate limiter's wait; one that the end of ctx cut short, as
 // the builder stops, is neither, since it would only fail again.
 func (b *Builder) process(ctx context.Context, cluster string) {
-	if after := b.settle(cluster); after > 0 {
+	if after := b.untilSettled(cluster); after > 0 {
 		b.queue.AddAfter(cluster, after)
 		return
 	}
@@ -191,9 +191,9 @@ func (b *Builder) process(ctx context.Context, cluster string) {
 	}
 }
 
-// settle returns how long the comparison of cluster still waits for the changes of its results to settle. At 0, it
-// drops them, so that a change during the comparison starts a new burst.
-func (b *Builder) settle(cluster string) time.Duration {
+// untilSettled returns how long the comparison of cluster still waits for the changes of its results to settle. At 0,
+// it drops them, so that a change during the comparison starts a new burst.
+func (b *Builder) untilSettled(cluster string) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s, ok := b.changes[cluster]

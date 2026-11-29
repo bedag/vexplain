@@ -281,6 +281,8 @@ func newPlan(mapper meta.RESTMapper, resources map[playbook.Ref][]fleetv1alpha1.
 
 // discovery asks a cluster's RESTMapper once per kind in a comparison, since the dynamic RESTMapper asks the server
 // again on every miss and keeps no miss.
+//
+// shortcut: the manager's RESTMapper keeps a kind that it has mapped until the manager restarts, so a kind that the cluster stopped serving still maps and a changed preferred version stays in a report's scope; and a resource that discovery can't place is compared again only when a result or a report of its cluster changes; ask discovery afresh for each comparison when a live run or remote clusters show it
 type discovery struct {
 	mapper meta.RESTMapper
 	known  map[schema.GroupKind]*meta.RESTMapping // nil: a kind that the cluster doesn't serve
@@ -507,8 +509,8 @@ func (w *writer) adopt(ctx context.Context, key client.ObjectKey, want Content) 
 	return w.update(ctx, metadata, have, want)
 }
 
-// deleteOrphans deletes, in key order, each listed orphan that was marked already. It deletes at the listed version, so that a report changed since, as one that lost the label, stays; one that
-// is gone already is no error.
+// deleteOrphans deletes, in key order, each listed orphan that was marked already. It deletes at the listed version,
+// so that a report changed since, as one that lost the label, stays; one that is gone already is no error.
 func (w *writer) deleteOrphans(ctx context.Context) error {
 	for _, key := range slices.SortedFunc(maps.Keys(w.gone), compareKeys) {
 		r := newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, Content{})

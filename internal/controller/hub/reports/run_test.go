@@ -280,8 +280,9 @@ func TestTheInformerKeepsNoResultBody(t *testing.T) {
 	require.Equal(t, want, clusters)
 }
 
-// The informer's lists page as its reflector asks, so that a relist that the server can't stream reads the results in
-// pages of 500, and not all at once.
+// The informer streams a watch-list; on its fallback, it lists in the pages that its reflector asks for, so that its
+// first list reads the results in pages of 500, and not all at once. A relist at a known version can come whole, in one
+// response, since client-go turns paging off unless the first list came paged.
 func TestTheInformersListsKeepTheirPages(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
