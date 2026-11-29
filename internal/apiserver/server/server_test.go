@@ -224,6 +224,19 @@ func TestListsAndWatchesSelectReportsByTheKindAndNameOfTheirResource(t *testing.
 			var unknown clusterv1alpha1.ReportList
 			err = c.List(t.Context(), &unknown, client.MatchingFields{"scope.apiVersion": "apps/v1"})
 			require.True(t, apierrors.IsBadRequest(err), "%v", err)
+
+			// ClusterReports select alike: of a ClusterRole, another of its kind and another of its name, only the first.
+			for _, r := range []*clusterv1alpha1.ClusterReport{
+				clusterReport("ClusterRole", "admin"), clusterReport("ClusterRole", "view"),
+				clusterReport("ClusterRoleBinding", "admin"),
+			} {
+				require.NoError(t, c.Create(t.Context(), r))
+			}
+			var clusterReports clusterv1alpha1.ClusterReportList
+			require.NoError(t, c.List(t.Context(), &clusterReports,
+				client.MatchingFields{"scope.kind": "ClusterRole", "scope.name": "admin"}))
+			require.Len(t, clusterReports.Items, 1)
+			require.Equal(t, "clusterrole-admin", clusterReports.Items[0].Name)
 		})
 	}
 }
@@ -675,6 +688,16 @@ func report(namespace, app string) *clusterv1alpha1.Report {
 	return &clusterv1alpha1.Report{
 		ObjectMeta: metav1.ObjectMeta{Name: "deployment-" + app, Namespace: namespace, Labels: map[string]string{appLabel: app}},
 		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: deployment, Namespace: ptr.To(namespace), Name: app},
+		Summary:    clusterv1alpha1.ReportSummary{Pass: zero, Fail: zero, Warn: zero, Error: zero, Skip: zero},
+	}
+}
+
+// clusterReport returns a valid ClusterReport <kind>-<name>, lowercased, about the RBAC resource of kind and name.
+func clusterReport(kind, name string) *clusterv1alpha1.ClusterReport {
+	zero := ptr.To[int32](0)
+	return &clusterv1alpha1.ClusterReport{
+		ObjectMeta: metav1.ObjectMeta{Name: strings.ToLower(kind) + "-" + name},
+		Scope:      clusterv1alpha1.ReportScope{APIVersion: "rbac.authorization.k8s.io/v1", Kind: kind, Name: name},
 		Summary:    clusterv1alpha1.ReportSummary{Pass: zero, Fail: zero, Warn: zero, Error: zero, Skip: zero},
 	}
 }
