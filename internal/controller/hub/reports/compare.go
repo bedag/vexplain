@@ -59,7 +59,7 @@ var managed = client.MatchingLabels{ManagedByLabel: ManagedBy}
 func (b *Builder) compare(ctx context.Context, cluster string) error {
 	clients, err := b.opts.Clusters.Clients(ctx)
 	if err != nil {
-		return b.failed(cluster, err)
+		return b.failed(cluster, nil, err)
 	}
 	c, ok := clients[cluster]
 	if !ok {
@@ -68,11 +68,11 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 	}
 	resources, err := b.results(ctx, cluster)
 	if err != nil {
-		return b.failed(cluster, err)
+		return b.failed(cluster, nil, err)
 	}
 	p, err := newPlan(c.RESTMapper(), resources)
 	if err != nil {
-		return b.failed(cluster, err)
+		return b.failed(cluster, nil, err)
 	}
 	b.mu.Lock()
 	w := &writer{
@@ -80,20 +80,27 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 		gone: map[client.ObjectKey]string{}, kept: map[client.ObjectKey]string{}, orphans: map[client.ObjectKey]bool{},
 	}
 	b.mu.Unlock()
-	if err := w.listAndUpdate(ctx); err != nil {
-		return b.failed(cluster, err)
+	// It writes only once it has read the cluster's reports whole, so that a comparison that can't read them writes
+	// nothing.
+	if err := w.list(ctx); err != nil {
+		return b.failed(cluster, nil, err)
+	}
+	for _, r := range w.updates {
+		if err := w.update(ctx, r.metadata, r.held, r.want); err != nil {
+			return b.failed(cluster, w, err)
+		}
 	}
 	if err := w.createMissing(ctx); err != nil {
-		return b.failed(cluster, err)
+		return b.failed(cluster, w, err)
 	}
 	if len(w.refused) == 0 {
 		if err := w.deleteOrphans(ctx); err != nil {
-			return b.failed(cluster, err)
+			return b.failed(cluster, w, err)
 		}
 	}
 	w.log(ctx)
 	if len(w.refused) > 0 {
-		return b.failed(cluster, errors.Join(w.refused...))
+		return b.failed(cluster, w, errors.Join(w.refused...))
 	}
 	b.succeeded(w)
 	return nil
@@ -123,12 +130,21 @@ func (b *Builder) results(ctx context.Context, cluster string) (map[playbook.Ref
 }
 
 // failed drops what the last successful comparison of cluster left, so that the drift check queues the cluster, and
-// returns err. Its orphans stay as they were: two looks are two successful comparisons, and a failed one between them
-// counts for nothing.
-func (b *Builder) failed(cluster string, err error) error {
+// returns err. Two looks are two successful comparisons, and a failed one between them counts for none: it marks no
+// orphan. One that read the cluster's reports, w, keeps the marks of only the orphans that it found without results
+// again, so that a report whose results came back takes two more looks once they go again; one that didn't, w nil,
+// keeps the marks as they are.
+func (b *Builder) failed(cluster string, w *writer, err error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.seen, cluster)
+	if w != nil {
+		marks := make(map[client.ObjectKey]bool, len(w.gone))
+		for key := range w.gone {
+			marks[key] = true
+		}
+		b.orphans[cluster] = marks
+	}
 	return err
 }
 
@@ -347,7 +363,7 @@ type writer struct {
 	cluster string
 	c       client.Client
 	plan    plan
-	last    map[client.ObjectKey]bool // the orphans that the last successful comparison found
+	last    map[client.ObjectKey]bool // the orphans that earlier comparisons marked, as Builder.orphans holds them
 
 	listed  map[client.ObjectKey]bool   // the labelled reports that the cluster holds
 	updates []rewrite                   // listed reports to write again
@@ -363,21 +379,6 @@ type writer struct {
 type rewrite struct {
 	metadata   metav1.ObjectMeta
 	held, want Content
-}
-
-// listAndUpdate lists the cluster's labelled reports and then updates each that holds something else than the plan
-// says. It writes only once it has read them all, so that a comparison that can't read the cluster's reports writes
-// nothing.
-func (w *writer) listAndUpdate(ctx context.Context) error {
-	if err := w.list(ctx); err != nil {
-		return err
-	}
-	for _, r := range w.updates {
-		if err := w.update(ctx, r.metadata, r.held, r.want); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // list lists the cluster's labelled reports, ResourceReports of every namespace and then ClusterResourceReports, whole,
@@ -412,8 +413,7 @@ func (w *writer) list(ctx context.Context) error {
 
 // found sorts the listed report of metadata, which holds have. One that the plan wants, or whose resource discovery
 // can't place, is kept when it holds what it should, and else is to be updated, keeping its other labels and its
-// annotations; any other is an orphan, to be deleted when the last successful comparison found it too, and else
-// remembered.
+// annotations; any other is an orphan, to be deleted when it is marked already, and else marked.
 func (w *writer) found(metadata metav1.ObjectMeta, have Content) {
 	key := client.ObjectKey{Namespace: metadata.Namespace, Name: metadata.Name}
 	w.listed[key] = true
@@ -504,8 +504,7 @@ func (w *writer) adopt(ctx context.Context, key client.ObjectKey, want Content) 
 	return w.update(ctx, metadata, have, want)
 }
 
-// deleteOrphans deletes, in key order, each listed report that the last successful comparison found without results
-// too. It deletes at the listed version, so that a report changed since, as one that lost the label, stays; one that
+// deleteOrphans deletes, in key order, each listed orphan that was marked already. It deletes at the listed version, so that a report changed since, as one that lost the label, stays; one that
 // is gone already is no error.
 func (w *writer) deleteOrphans(ctx context.Context) error {
 	for _, key := range slices.SortedFunc(maps.Keys(w.gone), compareKeys) {

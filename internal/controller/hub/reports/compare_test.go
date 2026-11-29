@@ -45,10 +45,14 @@ import (
 // aa11Row names the row of the own result of cves about the image, as names does.
 const aa11Row = "cves Image.vexplain.bedag.ch/sha256:aa11"
 
-// shopTeamB is a StatefulSet of cluster-a in team-b, whose report comes after shop's in key order.
-var shopTeamB = fleetv1alpha1.ObjectRef{
-	Cluster: ptr.To(clusterA), Group: ptr.To(appsV1.Group), Kind: "StatefulSet", Namespace: ptr.To("team-b"), Name: shop.Name,
-}
+var (
+	// shopTeamB is a StatefulSet of cluster-a in team-b, whose report comes after shop's in key order.
+	shopTeamB = fleetv1alpha1.ObjectRef{
+		Cluster: ptr.To(clusterA), Group: ptr.To(appsV1.Group), Kind: "StatefulSet", Namespace: ptr.To("team-b"), Name: shop.Name,
+	}
+	// resourceReports is the resource of ResourceReports, which the spoke names in its refusals.
+	resourceReports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
+)
 
 // widget is a Widget of example.com in team-a of cluster-a: a kind that mapper doesn't know.
 func widget(name string) fleetv1alpha1.ObjectRef {
@@ -130,6 +134,42 @@ func TestAReportIsDeletedOnlyOnTheSecondLook(t *testing.T) {
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.Contains(t, versionsOn(t, spoke), adminKey, "the result came back between the looks")
+}
+
+// A failed comparison is no look: it marks no orphan, and of those marked it keeps only the ones that it finds without
+// results again. A report whose results came back in it takes two more looks once they go again.
+func TestAFailedComparisonKeepsOnlyTheOrphansItFindsAgain(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	b := newBuilder(t, hub, fixed{clusterA: spoke})
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	remove(t, hub, viewerPassed)
+	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+
+	// viewer's result comes back and admin's goes, in a comparison in which the spoke refuses shop's update.
+	put(t, hub, viewerPassed)
+	remove(t, hub, adminWarned)
+	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
+	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if client.ObjectKeyFromObject(obj) == shopKey {
+				return apierrors.NewConflict(resourceReports, shopKey.Name, errors.New("the object has been modified"))
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})}
+	err := b.compare(t.Context(), clusterA)
+	require.True(t, apierrors.IsConflict(err), "%v", err)
+
+	b.opts.Clusters = fixed{clusterA: spoke}
+	remove(t, hub, viewerPassed)
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.Contains(t, versionsOn(t, spoke), viewerKey, "found with its result after its first look")
+	require.Contains(t, versionsOn(t, spoke), adminKey, "first found without its result in the failed comparison")
+	require.Equal(t, map[client.ObjectKey]bool{viewerKey: true, adminKey: true}, b.orphans[clusterA], "both marked now")
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the second look")
+	require.NotContains(t, versionsOn(t, spoke), adminKey)
 }
 
 func TestNothingIsWrittenWhenTheResultsCantBeRead(t *testing.T) {
@@ -403,8 +443,7 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 			case "team-gone":
 				return apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "team-gone")
 			case "team-ending":
-				err := apierrors.NewForbidden(schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"},
-					obj.GetName(), errors.New("namespace team-ending is being terminated"))
+				err := apierrors.NewForbidden(resourceReports, obj.GetName(), errors.New("namespace team-ending is being terminated"))
 				err.ErrStatus.Details.Causes = []metav1.StatusCause{{Type: corev1.NamespaceTerminatingCause, Field: "metadata.namespace"}}
 				return err
 			}
@@ -427,7 +466,6 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 	inTeamB := *shop.DeepCopy()
 	inTeamB.Namespace = shopTeamB.Namespace
 	inTeamBKey, shopTeamBKey := keyOf(playbook.RefOf(inTeamB)), keyOf(playbook.RefOf(shopTeamB))
-	resourceReports := schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
 	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), shopKey.Name,
 		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
 	for _, tc := range []struct {
@@ -585,6 +623,9 @@ func TestAClusterThatCantBeReadKeepsItsReports(t *testing.T) {
 		require.ErrorIs(t, b.compare(t.Context(), clusterA), failure, "%T", failed)
 		require.Equal(t, held, versionsOn(t, spoke), "nothing created, updated or deleted when %T fails", failed)
 	}
+	b.opts.Clusters = fixed{clusterA: spoke}
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the next comparison that reads them is the second look")
 }
 
 func TestAClusterThatIsntThereKeepsItsReports(t *testing.T) {
