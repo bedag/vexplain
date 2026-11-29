@@ -28,10 +28,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/workqueue"
@@ -63,6 +65,9 @@ const (
 
 // The Roles of the role review, in team-a of cluster-a.
 const viewer, platformView, broad, retired = "viewer", "platform-view", "broad", "retired"
+
+// The namespaces of cluster-a.
+const teamA, teamB = "team-a", "team-b"
 
 // underReview is the guard of guarded: it holds a Role open while its attestation says that it is under review.
 const underReview = "under-review"
@@ -231,23 +236,30 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 
 // The results in the hub of a playbook deleted and created again under its name can name subjects that no record queues,
 // as those that a delete which orphans the dependents leaves: the first plan of the new playbook queues them again, as a
-// start of the manager does, and a later plan doesn't.
+// start of the manager does, and a later plan doesn't. The new Playbook has a UID of its own, which tells its first plan
+// also when one reconcile merges the delete and the create, and no DeletePlan comes between the two plans.
 func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 	config, _ := serveHub(t)
 	h := idleHub(t, config, Options{})
 	stored := engine.Key{Playbook: roleReview} // no subject: the playbook's results in the hub
+	first, again := playbooktest.RoleReview().UID, types.UID("role-review-uid-2")
 	for _, step := range []struct {
 		name            string
-		deleted, queued bool // deleted: the playbook is deleted before the plan
+		uid             types.UID // the Playbook's
+		deleted, queued bool      // deleted: the playbook is deleted before the plan
 	}{
-		{"its first plan", false, true},
-		{"a later plan", false, false},
-		{"its first plan once deleted and created again", true, true},
+		{"its first plan", first, false, true},
+		{"a later plan", first, false, false},
+		{"its first plan once deleted and created again", first, true, true},
+		{"the first plan of a Playbook created again in one reconcile", again, false, true},
+		{"a later plan of that Playbook", again, false, false},
 	} {
 		if step.deleted {
 			h.DeletePlan(roleReview)
 		}
-		h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+		pb := playbooktest.RoleReview()
+		pb.UID = step.uid
+		h.SetPlan(compile(t, pb, playbooktest.NewCatalog()))
 		if !step.queued {
 			require.Zero(t, h.runs.Len(), step.name)
 			continue
@@ -358,7 +370,7 @@ func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
 	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
 	spokes := controllertest.NewFakeInformer()
 	h := startWithSpokes(t, config, Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: production}}},
-		spokes)
+		spokes, controllertest.NewFakeInformer(controllertest.Synced))
 	h.SetPlan(compile(t, inProduction(playbooktest.RoleReview()), playbooktest.NewCatalog()))
 	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
 		"a run starts before the Spokes' informer has synced")
@@ -374,6 +386,82 @@ func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
 		"the relabelled cluster queues the role review")
 }
 
+// Without places of its own, the hub reads the labels of its own cluster's Namespaces from the manager's cache: a
+// Namespace that appears, goes or changes its labels queues the playbooks that match namespaces. Any other change of a
+// Namespace changes no label, and a playbook that doesn't match namespaces is queued by none.
+func TestAChangedNamespaceQueuesThePlaybooksThatMatchNamespaces(t *testing.T) {
+	config, _ := serveHub(t)
+	h := idleHub(t, config, Options{})
+	h.engine.SetPlan(compile(t, inProductionNamespaces(playbooktest.CVEs()), playbooktest.NewCatalog()))
+	h.engine.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	h.engine.Put(playbook.Record{Name: "presence", Type: playbooktest.Presence, Cluster: clusterA, Subject: image})
+	h.engine.Put(playbook.Record{Name: "grants-" + viewer, Type: playbooktest.Grants, Cluster: clusterA, Subject: role(viewer)})
+	created := namespaceOf(teamA, nil)
+	relabelled := namespaceOf(teamA, production)
+	annotated := relabelled.DeepCopy()
+	annotated.Annotations = map[string]string{"example.com/note": "annotated"}
+	moved := annotated.DeepCopy()
+	moved.ResourceVersion = "2" // a change of its status, which a watch of its metadata shows by the version alone
+	events := h.namespaceEvents()
+	for _, tc := range []struct {
+		name   string
+		event  func()
+		queued bool
+	}{
+		{"a new Namespace", func() { events.OnAdd(created, false) }, true},
+		{"a changed label", func() { events.OnUpdate(created, relabelled) }, true},
+		{"a changed annotation", func() { events.OnUpdate(relabelled, annotated) }, false},
+		{"a changed status", func() { events.OnUpdate(annotated, moved) }, false},
+		{"a deleted Namespace", func() { events.OnDelete(moved) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.event()
+			if !tc.queued {
+				require.Zero(t, h.runs.Len())
+				return
+			}
+			require.Equal(t, 1, h.runs.Len(), "the role review matches no namespace")
+			k, _ := h.runs.Get()
+			h.runs.Done(k)
+			require.Equal(t, engine.Key{Playbook: cves, Subject: image}, k)
+		})
+	}
+}
+
+// The production default reads the labels of the hub's own cluster's Namespaces from the manager's cache: no run starts
+// before the Namespaces' informer has synced, and a Namespace whose labels come to match queues the subjects of the
+// playbooks that match namespaces.
+func TestTheRunsWaitForTheNamespacesAndFollowTheirChanges(t *testing.T) {
+	const auditor = "auditor" // a Role in team-b
+	config, c := serveHub(t)
+	inTeamB := playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: teamB, Name: auditor}
+	for _, e := range []*fleetv1alpha1.Evidence{
+		grantsOf(viewer, viewerGrants), recordOf("grants-"+auditor, playbooktest.Grants, inTeamB, readOnlyGrants),
+	} {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	cached := cacheOf(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamA, Labels: production}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamB}}, operatorConfigOf(clusterA))
+	namespaces := controllertest.NewFakeInformer()
+	h := startWithSpokes(t, config, Options{Places: newSpokes(cached)}, controllertest.NewFakeInformer(controllertest.Synced),
+		namespaces)
+	h.SetPlan(compile(t, inProductionNamespaces(playbooktest.RoleReview()), playbooktest.NewCatalog()))
+	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"a run starts before the Namespaces' informer has synced")
+
+	namespaces.Synced()
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+	settledRuns(t, h)
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly}) // team-b's Role has no result, as its run settled
+
+	var labelled corev1.Namespace
+	require.NoError(t, cached.Get(t.Context(), client.ObjectKey{Name: teamB}, &labelled))
+	labelled.Labels = production
+	require.NoError(t, cached.Update(t.Context(), &labelled))
+	namespaces.Update(namespaceOf(teamB, nil), namespaceOf(teamB, production))
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, auditor: readOnly})
+}
+
 // The load waits for each record at the version that the hub lists, also when the index holds an earlier one: on a
 // watch-list, a record that changed while the state was sent arrives after the bookmark.
 func TestTheLoadWaitsForTheListedVersion(t *testing.T) {
@@ -382,7 +470,7 @@ func TestTheLoadWaitsForTheListedVersion(t *testing.T) {
 	require.NoError(t, c.Create(t.Context(), grants))
 	bodies := &tapped{Bodies: newBodies(c)}
 	spokes := controllertest.NewFakeInformer() // until it syncs, the hub doesn't list
-	h := startWithSpokes(t, config, Options{Bodies: bodies}, spokes)
+	h := startWithSpokes(t, config, Options{Bodies: bodies}, spokes, controllertest.NewFakeInformer(controllertest.Synced))
 	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	require.Eventually(t, func() bool {
 		version, _ := h.engine.Version(grants.Name)
@@ -447,13 +535,28 @@ func TestTheIndexTakesTheVersionThatTheHubHolds(t *testing.T) {
 	}
 }
 
-// production is the label of the clusters that inProduction's playbooks cover.
+// production is the label of the clusters that inProduction's playbooks cover, and of the namespaces that
+// inProductionNamespaces' cover.
 var production = labels.Set{"tier": "production"}
 
 // inProduction returns pb, covering the clusters labelled production alone.
 func inProduction(pb *configv1alpha1.Playbook) *configv1alpha1.Playbook {
 	pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: production}}
 	return pb
+}
+
+// inProductionNamespaces returns pb, covering the namespaces labelled production alone.
+func inProductionNamespaces(pb *configv1alpha1.Playbook) *configv1alpha1.Playbook {
+	pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: &metav1.LabelSelector{MatchLabels: production}}
+	return pb
+}
+
+// namespaceOf returns the Namespace name labelled set, as the hub's cache holds it: its metadata alone.
+func namespaceOf(name string, set labels.Set) *metav1.PartialObjectMetadata {
+	return &metav1.PartialObjectMetadata{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "Namespace"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: set},
+	}
 }
 
 // The load waits for each record that the hub listed, unless it is gone. A record that the cache lacks can still come,
@@ -530,26 +633,29 @@ func startOn(t *testing.T, mgr ctrl.Manager, opts Options, prepare ...func(*Hub)
 	return h, stop
 }
 
-// startWithSpokes runs a Hub of opts as startHub does, with the production default of watching the Spokes, whose
-// informer is spokes, since a manager on the hub API server can't watch Spokes.
-func startWithSpokes(t *testing.T, config *rest.Config, opts Options, spokes cache.Informer) *Hub {
+// startWithSpokes runs a Hub of opts as startHub does, with the production default of watching the Spokes and the
+// Namespaces, whose informers are spokes and namespaces, since a manager on the hub API server can watch neither.
+func startWithSpokes(t *testing.T, config *rest.Config, opts Options, spokes, namespaces cache.Informer) *Hub {
 	t.Helper()
 	h, _ := startHub(t, config, opts, func(h *Hub) {
-		h.cache = withSpokes{Cache: h.cache, spokes: spokes}
+		h.cache = withSpokes{Cache: h.cache, spokes: spokes, namespaces: namespaces}
 		h.watchSpokes = true
 	})
 	return h
 }
 
-// withSpokes is a cache whose informer of the Spokes is spokes.
+// withSpokes is a cache whose informers of the Spokes and of the Namespaces' metadata are spokes and namespaces.
 type withSpokes struct {
 	cache.Cache
-	spokes cache.Informer
+	spokes, namespaces cache.Informer
 }
 
 func (c withSpokes) GetInformer(ctx context.Context, obj client.Object, opts ...cache.InformerGetOption) (cache.Informer, error) {
 	if _, spoke := obj.(*configv1alpha1.Spoke); spoke {
 		return c.spokes, nil
+	}
+	if _, metadata := obj.(*metav1.PartialObjectMetadata); metadata && obj.GetObjectKind().GroupVersionKind().Kind == "Namespace" {
+		return c.namespaces, nil
 	}
 	return c.Cache.GetInformer(ctx, obj, opts...)
 }
@@ -684,7 +790,7 @@ func guarded() *configv1alpha1.Playbook {
 
 // role names the Role name in team-a of cluster-a.
 func role(name string) playbook.Ref {
-	return playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: "team-a", Name: name}
+	return playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: teamA, Name: name}
 }
 
 // grantsOf returns the Evidence of the grants of the Role name, with data in JSON.

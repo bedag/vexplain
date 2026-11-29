@@ -37,14 +37,15 @@ var namespaceKind = schema.GroupKind{Kind: "Namespace"}
 // Plan is a Playbook compiled with its Rules, which the engine runs once per subject. It doesn't change once compiled,
 // so that runs can share it.
 type Plan struct {
-	name            string
-	owner           metav1.OwnerReference
-	subject         schema.GroupKind
-	report          map[schema.GroupKind]bool
-	findings        *configv1alpha1.PlaybookFindings // nil: the subject is its one finding
-	steps           []step                           // the rules, in the order they run
-	reads           []string
-	matchesClusters bool
+	name              string
+	owner             metav1.OwnerReference
+	subject           schema.GroupKind
+	report            map[schema.GroupKind]bool
+	findings          *configv1alpha1.PlaybookFindings // nil: the subject is its one finding
+	steps             []step                           // the rules, in the order they run
+	reads             []string
+	matchesClusters   bool
+	matchesNamespaces bool
 	// The selectors of match, nil for an absent one. Both are nil while one doesn't parse, so that no resource falls
 	// silent while the playbook isn't Ready.
 	clusters, namespaces labels.Selector
@@ -91,10 +92,11 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		owner: metav1.OwnerReference{
 			APIVersion: configv1alpha1.GroupVersion.String(), Kind: "Playbook", Name: pb.Name, UID: pb.UID,
 		},
-		subject:         groupKind(pb.Spec.Subject),
-		report:          make(map[schema.GroupKind]bool, len(pb.Spec.Report)),
-		findings:        pb.Spec.Findings.DeepCopy(),
-		matchesClusters: pb.Spec.Match != nil && pb.Spec.Match.Clusters != nil,
+		subject:           groupKind(pb.Spec.Subject),
+		report:            make(map[schema.GroupKind]bool, len(pb.Spec.Report)),
+		findings:          pb.Spec.Findings.DeepCopy(),
+		matchesClusters:   pb.Spec.Match != nil && pb.Spec.Match.Clusters != nil,
+		matchesNamespaces: pb.Spec.Match != nil && pb.Spec.Match.Namespaces != nil,
 	}
 	for _, kind := range pb.Spec.Report {
 		p.report[groupKind(kind)] = true
@@ -369,6 +371,9 @@ func (p *Plan) Reads() []string { return slices.Clone(p.reads) }
 
 // MatchesClusters says whether match.clusters is set, so that the labels of a cluster can change the resources.
 func (p *Plan) MatchesClusters() bool { return p.matchesClusters }
+
+// MatchesNamespaces says whether match.namespaces is set, so that the labels of a namespace can change the resources.
+func (p *Plan) MatchesNamespaces() bool { return p.matchesNamespaces }
 
 // ResourcesOf returns the resources that subject is reported on: those of its records' resources, and the subject
 // itself, that are of a report kind, name a cluster and are within match; sorted, each once. A plan that isn't Ready

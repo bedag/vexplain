@@ -187,6 +187,15 @@ func (e *Engine) ClusterChanged(cluster string) []Key {
 	return e.subjects(e.plansBy((*playbook.Plan).MatchesClusters))
 }
 
+// NamespaceChanged returns the key of every subject of every plan that matches namespaces, since the labels of a
+// namespace decide which resources such a plan covers. It queues them whichever namespace changed, as ClusterChanged
+// does for clusters.
+func (e *Engine) NamespaceChanged() []Key {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.subjects(e.plansBy((*playbook.Plan).MatchesNamespaces))
+}
+
 // plansBy returns the names of the plans that want accepts, by their subject kind. e.mu is held.
 func (e *Engine) plansBy(want func(*playbook.Plan) bool) map[schema.GroupKind][]string {
 	byKind := map[schema.GroupKind][]string{}

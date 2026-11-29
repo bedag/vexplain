@@ -20,12 +20,14 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -63,7 +65,7 @@ const (
 // Options are what a Hub reads through.
 type Options struct {
 	Catalog playbook.Catalog            // nil: the engine's stand-in; the collector API's catalog comes in here
-	Places  playbook.Places             // nil: the Spokes' labels, and a changed Spoke queues its playbooks
+	Places  playbook.Places             // nil: the Spokes' labels and the hub's own Namespaces', whose changes queue runs
 	Bodies  engine.Bodies               // nil: the hub API server; a test passes its own
 	Probe   func(context.Context) error // nil: a list of one Evidence, metadata only, through the API reader
 	APIPoll time.Duration               // how often it probes before it starts; 0: 10 seconds
@@ -73,14 +75,14 @@ type Options struct {
 type Hub struct {
 	engine      *engine.Engine
 	opts        Options
-	cache       cache.Cache   // the manager's, which holds the hub's records metadata-only, and the Spokes
+	cache       cache.Cache   // the manager's, which holds the hub's records and the Namespaces metadata-only, and the Spokes
 	reader      client.Reader // the manager's API reader, so that no record or result enters the cache whole
-	watchSpokes bool          // the places are the Spokes', whose changes queue runs
+	watchSpokes bool          // the places are the Spokes' and the hub's own Namespaces', whose changes queue runs
 
 	records     workqueue.TypedRateLimitingInterface[string]     // the names of the records to index
 	runs        workqueue.TypedRateLimitingInterface[engine.Key] // the runs to make
 	changes     chan event.GenericEvent                          // the playbooks to compile again
-	listed      sync.Map                                         // the playbooks whose results in the hub were queued
+	listed      sync.Map                                         // by playbook, the UID of the Playbook whose results in the hub were last queued
 	runsStarted atomic.Int64
 }
 
@@ -124,12 +126,14 @@ func (h *Hub) Catalog() playbook.Catalog { return h.engine.Catalog() }
 func (h *Hub) CatalogGeneration() uint64 { return h.engine.CatalogGeneration() }
 
 // SetPlan holds p in place of its playbook's last plan, and queues the runs of its subjects, unless the last plan has
-// p's fingerprint; they start once the hub has loaded its records. At a playbook's first plan, it also queues the
-// playbook's results in the hub, whose subjects a run worker queues in turn: a subject whose records went while no plan
-// was held, as before a start of the manager, has results that no record queues any more, and its run removes them.
+// p's fingerprint; they start once the hub has loaded its records. At the first plan of a Playbook, by its UID, it also
+// queues the playbook's results in the hub, whose subjects a run worker queues in turn: a subject whose records went
+// while no plan was held, as before a start of the manager, has results that no record queues any more, and its run
+// removes them. The UID tells a Playbook created again under its name also when one reconcile merges its delete and
+// its create, and DeletePlan never comes between them.
 func (h *Hub) SetPlan(p *playbook.Plan) {
 	h.queue(h.engine.SetPlan(p))
-	if _, listed := h.listed.LoadOrStore(p.Name(), true); !listed {
+	if listed, _ := h.listed.Swap(p.Name(), p.Owner().UID); listed != p.Owner().UID {
 		h.runs.Add(engine.Key{Playbook: p.Name()}) // no subject: the playbook's results in the hub
 	}
 }
@@ -194,8 +198,8 @@ func (h *Hub) probed(ctx context.Context) bool {
 	}) == nil
 }
 
-// watch adds the handlers of the hub's records, metadata-only, and of the Spokes when the places are theirs, and
-// returns what says when each handler has had its informer's state.
+// watch adds the handlers of the hub's records, metadata-only, and, when the places are theirs, of the Spokes and of the
+// hub's own Namespaces, metadata-only, and returns what says when each handler has had its informer's state.
 func (h *Hub) watch(ctx context.Context) ([]toolscache.InformerSynced, error) {
 	add := func(obj any) { h.records.Add(nameOf(obj)) }
 	recordsSynced, err := h.handle(ctx, evidenceMetadata(), toolscache.ResourceEventHandlerFuncs{
@@ -211,7 +215,11 @@ func (h *Hub) watch(ctx context.Context) ([]toolscache.InformerSynced, error) {
 	if err != nil {
 		return nil, fmt.Errorf("watch the Spokes: %w", err)
 	}
-	return []toolscache.InformerSynced{recordsSynced, spokesSynced}, nil
+	namespacesSynced, err := h.handle(ctx, namespaceMetadata(), h.namespaceEvents())
+	if err != nil {
+		return nil, fmt.Errorf("watch the Namespaces: %w", err)
+	}
+	return []toolscache.InformerSynced{recordsSynced, spokesSynced, namespacesSynced}, nil
 }
 
 // handle adds handler to the cache's informer of obj's kind, and returns what says when the handler has had the
@@ -236,6 +244,24 @@ func (h *Hub) spokeEvents() toolscache.ResourceEventHandler {
 		AddFunc: changed,
 		UpdateFunc: func(old, obj any) {
 			if old.(*configv1alpha1.Spoke).Generation != obj.(*configv1alpha1.Spoke).Generation {
+				changed(obj)
+			}
+		},
+		DeleteFunc: changed,
+	}
+}
+
+// The hub watches the Namespaces of its own cluster, metadata-only, whose labels match.namespaces selects on.
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
+
+// namespaceEvents queues the runs of the playbooks that match namespaces when a Namespace appears, goes or changes its
+// labels. Any other change of a Namespace changes no label.
+func (h *Hub) namespaceEvents() toolscache.ResourceEventHandler {
+	changed := func(any) { h.queue(h.engine.NamespaceChanged()) }
+	return toolscache.ResourceEventHandlerFuncs{
+		AddFunc: changed,
+		UpdateFunc: func(old, obj any) {
+			if !maps.Equal(old.(metav1.Object).GetLabels(), obj.(metav1.Object).GetLabels()) {
 				changed(obj)
 			}
 		},
@@ -425,6 +451,13 @@ func atLeast(held, version string) bool {
 func evidenceMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
 	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("Evidence"))
+	return m
+}
+
+// namespaceMetadata returns a Namespace as the hub's cache holds it: its metadata alone, which holds its labels.
+func namespaceMetadata() *metav1.PartialObjectMetadata {
+	m := &metav1.PartialObjectMetadata{}
+	m.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Namespace"))
 	return m
 }
 

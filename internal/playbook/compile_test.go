@@ -429,6 +429,24 @@ func TestAPlanNamesItsPlaybook(t *testing.T) {
 	require.True(t, f.compile(t).MatchesClusters())
 }
 
+func TestAPlanSaysWhetherItMatchesNamespaces(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		match *configv1alpha1.PlaybookMatch
+		want  bool
+	}{
+		{"match.namespaces", &configv1alpha1.PlaybookMatch{Namespaces: &metav1.LabelSelector{}}, true},
+		{"match.clusters alone", &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}, false},
+		{"no match", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := roleReview()
+			f.pb.Spec.Match = tc.match
+			require.Equal(t, tc.want, f.compile(t).MatchesNamespaces())
+		})
+	}
+}
+
 // An absent field stays absent: a Result's name and labels hash the JSON of a ref, which an empty string would change.
 func TestARefKeepsItsAbsentFieldsAbsent(t *testing.T) {
 	shop := fleetv1alpha1.ObjectRef{

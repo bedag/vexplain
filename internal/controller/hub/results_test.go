@@ -111,6 +111,7 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 
 // A result that the list missed, as one whose labels were changed so that no list of its subject finds it, answers its
 // create with AlreadyExists. The run adopts it: else every retry would meet it again, and the subject would be stuck.
+// An adoption that fails fails the run, whose retry lists again and leaves the wanted result.
 func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 	want := result(cves, image, cve1, fail)
 	stray := *want.DeepCopy()
@@ -120,10 +121,14 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 		name   string
 		writes func(t *testing.T) interceptor.Funcs // nil: the server alone
 		err    func(error) bool                     // nil: none
-		holds  fleetv1alpha1.Result                 // what the server holds then
+		holds  []fleetv1alpha1.Result               // what the server holds then
 	}{
-		{name: "it is updated to the wanted result", holds: want},
-		{name: "a Conflict on its update fails the run", writes: changedFirst, err: apierrors.IsConflict, holds: stray},
+		{name: "it is updated to the wanted result", holds: []fleetv1alpha1.Result{want}},
+		{name: "a Conflict on its update fails the run", writes: changedFirst, err: apierrors.IsConflict,
+			holds: []fleetv1alpha1.Result{stray}},
+		// The garbage collector can remove it between the read and the update, as the result of a Playbook deleted
+		// and created again under its name.
+		{name: "its update finding the result gone fails the run", writes: deletedFirst, err: apierrors.IsNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newHub(t)
@@ -134,7 +139,10 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 			}
 			err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want})
 			requireError(t, tc.err, err)
-			require.Equal(t, said(tc.holds), said(held(t, c)...))
+			require.Equal(t, said(tc.holds...), said(held(t, c)...))
+
+			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}), "the retry")
+			require.Equal(t, said(want), said(held(t, c)...))
 		})
 	}
 }

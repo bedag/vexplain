@@ -24,9 +24,11 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/internal/settings"
 )
 
-// spokes knows the labels of the clusters that the hub's Spokes record, read through reader.
+// spokes knows the labels of the clusters that the hub's Spokes record, and of the Namespaces of the hub's own cluster,
+// read through reader, the manager's cache.
 type spokes struct{ reader client.Reader }
 
 func newSpokes(reader client.Reader) playbook.Places { return spokes{reader: reader} }
@@ -45,5 +47,18 @@ func (s spokes) ClusterLabels(cluster string) (labels.Set, bool) {
 	return set, true
 }
 
-// NamespaceLabels is always false, until the hub watches each spoke's Namespaces.
-func (spokes) NamespaceLabels(string, string) (labels.Set, bool) { return nil, false }
+// NamespaceLabels returns the labels of the Namespace named namespace when cluster is the hub's own, under the name that
+// its OperatorConfig gives it; false for another cluster, whose Namespaces the hub doesn't watch yet, for a Namespace
+// that the reader lacks, and for a read that fails, so that the namespace's resources wait.
+func (s spokes) NamespaceLabels(cluster, namespace string) (labels.Set, bool) {
+	ctx := context.Background()
+	own, err := settings.Load(ctx, s.reader)
+	if err != nil || cluster != own.ClusterName {
+		return nil, false
+	}
+	m := namespaceMetadata()
+	if err := s.reader.Get(ctx, client.ObjectKey{Name: namespace}, m); err != nil {
+		return nil, false
+	}
+	return m.Labels, true
+}

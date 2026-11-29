@@ -391,6 +391,29 @@ func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 	require.ElementsMatch(t, []engine.Key{{Playbook: cves, Subject: image}}, e.ClusterChanged(clusterA))
 }
 
+func TestNamespaceChangedKeysThePlansThatMatchNamespaces(t *testing.T) {
+	scanned := playbooktest.CVEs()
+	scanned.Spec.Match = &configv1alpha1.PlaybookMatch{
+		Namespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"scan": "enabled"}},
+	}
+	for _, tc := range []struct {
+		name string
+		pbs  []*configv1alpha1.Playbook
+		want []engine.Key
+	}{
+		{"a plan that matches namespaces", []*configv1alpha1.Playbook{playbooktest.RoleReview(), scanned},
+			[]engine.Key{{Playbook: cves, Subject: image}}},
+		{"no such plan", []*configv1alpha1.Playbook{playbooktest.RoleReview(), playbooktest.CVEs()}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine(t, tc.pbs...)
+			e.Put(record("grants", playbooktest.Grants, admin))
+			e.Put(record("presence", playbooktest.Presence, image))
+			require.ElementsMatch(t, tc.want, e.NamespaceChanged())
+		})
+	}
+}
+
 func TestPlaybooksReadingNamesThePlansThatReadATypes(t *testing.T) {
 	e := newEngine(t, playbooktest.RoleReview(), playbooktest.CVEs())
 	for _, tc := range []struct {
@@ -529,6 +552,7 @@ func TestTheEngineServesWorkersAtOnce(t *testing.T) {
 				e.Catalog().Synced()
 				e.PlaybooksReading([]string{playbooktest.Grants})
 				e.ClusterChanged(clusterA)
+				e.NamespaceChanged()
 				e.MarkSynced()
 				e.Delete(name)
 				e.DeletePlan(cves)
