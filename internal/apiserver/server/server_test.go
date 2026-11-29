@@ -65,6 +65,8 @@ import (
 const (
 	teamA, teamB, shop, cart = "team-a", "team-b", "shop", "cart"
 	clusterA                 = "cluster-a"
+	nameField                = "metadata.name"
+	deployment               = "Deployment"
 	appLabel                 = "app"
 	big                      = "big" // the name of the large Evidence
 	module                   = "github.com/bedag/vexplain"
@@ -122,7 +124,7 @@ func TestA5MiBEvidenceRoundTrips(t *testing.T) {
 			for _, m := range modes {
 				t.Run(string(m.mode), func(t *testing.T) {
 					c, _ := start(t, m.mode, db.open(t))
-					w, err := c.Watch(t.Context(), m.list(), client.MatchingFields{"metadata.name": big})
+					w, err := c.Watch(t.Context(), m.list(), client.MatchingFields{nameField: big})
 					require.NoError(t, err)
 					defer w.Stop()
 					require.NoError(t, c.Create(t.Context(), m.evidence(big, data)))
@@ -186,8 +188,42 @@ func TestListsAndWatchesSelectByLabelAndName(t *testing.T) {
 			var selected, named clusterv1alpha1.ReportList
 			require.NoError(t, c.List(t.Context(), &selected, client.InNamespace(teamA), client.MatchingLabels{appLabel: shop}))
 			require.Equal(t, []string{teamA + "/deployment-shop"}, keys(selected.Items))
-			require.NoError(t, c.List(t.Context(), &named, client.MatchingFields{"metadata.name": "deployment-shop"}))
+			require.NoError(t, c.List(t.Context(), &named, client.MatchingFields{nameField: "deployment-shop"}))
 			require.Equal(t, []string{teamA + "/deployment-shop", teamB + "/deployment-shop"}, keys(named.Items))
+		})
+	}
+}
+
+func TestListsAndWatchesSelectReportsByTheKindAndNameOfTheirResource(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			c, _ := start(t, server.ModeSpoke, db.open(t))
+			shopSet := report(teamA, shop)
+			shopSet.Name, shopSet.Scope.Kind = "statefulset-shop", "StatefulSet"
+			selector := client.MatchingFields{"scope.kind": deployment, "scope.name": shop}
+			w, err := c.Watch(t.Context(), &clusterv1alpha1.ReportList{}, client.InNamespace(teamA), selector)
+			require.NoError(t, err)
+			defer w.Stop()
+			for _, r := range []*clusterv1alpha1.Report{report(teamA, cart), shopSet, report(teamB, shop), report(teamA, shop)} {
+				require.NoError(t, c.Create(t.Context(), r))
+			}
+			// The Deployment of team-a is the only report that the watch selects, and its first event.
+			e := next(t, w)
+			require.Equal(t, watch.Added, e.Type)
+			require.Equal(t, teamA+"/deployment-shop", key(e.Object.(client.Object)))
+
+			var selected, byName, all clusterv1alpha1.ReportList
+			require.NoError(t, c.List(t.Context(), &selected, client.InNamespace(teamA), selector))
+			require.Equal(t, []string{teamA + "/deployment-shop"}, keys(selected.Items))
+			require.NoError(t, c.List(t.Context(), &all, selector))
+			require.Equal(t, []string{teamA + "/deployment-shop", teamB + "/deployment-shop"}, keys(all.Items))
+			require.NoError(t, c.List(t.Context(), &byName, client.InNamespace(teamA),
+				client.MatchingFields{nameField: "statefulset-shop"}))
+			require.Equal(t, []string{teamA + "/statefulset-shop"}, keys(byName.Items))
+
+			var unknown clusterv1alpha1.ReportList
+			err = c.List(t.Context(), &unknown, client.MatchingFields{"scope.apiVersion": "apps/v1"})
+			require.True(t, apierrors.IsBadRequest(err), "%v", err)
 		})
 	}
 }
@@ -567,7 +603,7 @@ func clusterEvidence(name string, data []byte) *clusterv1alpha1.Evidence {
 		Type:       "example.sbom.v1alpha1",
 		Source:     "workloads",
 		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		Subject:    clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
+		Subject:    clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop},
 		Data:       runtime.RawExtension{Raw: data},
 	}
 }
@@ -605,7 +641,7 @@ func report(namespace, app string) *clusterv1alpha1.Report {
 	zero := ptr.To[int32](0)
 	return &clusterv1alpha1.Report{
 		ObjectMeta: metav1.ObjectMeta{Name: "deployment-" + app, Namespace: namespace, Labels: map[string]string{appLabel: app}},
-		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(namespace), Name: app},
+		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: deployment, Namespace: ptr.To(namespace), Name: app},
 		Summary:    clusterv1alpha1.ReportSummary{Pass: zero, Fail: zero, Warn: zero, Error: zero, Skip: zero},
 	}
 }

@@ -19,6 +19,7 @@ limitations under the License.
 package cluster
 
 import (
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -33,6 +34,11 @@ const maxKeyLength = 63
 
 // scopeNamespace is the field that names the namespace of a report's resource.
 var scopeNamespace = field.NewPath("scope", "namespace")
+
+// scopeFields returns the fields that a list of reports selects by: the kind and the name of their resource.
+func scopeFields(scope v1alpha1.ReportScope) fields.Set {
+	return fields.Set{"scope.kind": scope.Kind, "scope.name": scope.Name}
+}
 
 // Kinds returns the kinds of the group: evidences and clusterreports, which are cluster-scoped, and
 // reports, which are namespaced.
@@ -58,6 +64,7 @@ func Kinds() []registry.Kind {
 		New:        func() runtime.Object { return &v1alpha1.Report{} },
 		NewList:    func() runtime.Object { return &v1alpha1.ReportList{} },
 		Definition: v1alpha1.Report{}.OpenAPIModelName(),
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.Report).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
 			// its own.
@@ -74,6 +81,7 @@ func Kinds() []registry.Kind {
 		New:        func() runtime.Object { return &v1alpha1.ClusterReport{} },
 		NewList:    func() runtime.Object { return &v1alpha1.ClusterReportList{} },
 		Definition: v1alpha1.ClusterReport{}.OpenAPIModelName(),
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ClusterReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			r := obj.(*v1alpha1.ClusterReport)
 			errs := rowKeys(r.Results)

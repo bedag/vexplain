@@ -22,6 +22,8 @@ package registry
 import (
 	"bytes"
 	"context"
+	"maps"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -29,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	apimachineryvalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -38,6 +41,7 @@ import (
 	genericregistry "k8s.io/apiserver/pkg/registry/generic/registry"
 	"k8s.io/apiserver/pkg/registry/rest"
 	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/storage"
 	"k8s.io/apiserver/pkg/storage/names"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 
@@ -69,6 +73,10 @@ type Kind struct {
 	// a create walks it once. A server-side apply that changes such an object needs force, since the field manager
 	// first gives the fields that it finds to a manager of its own.
 	KeepsNoManagedFields bool
+	// Fields returns the fields of an object of the kind that a list or a watch may select by, besides metadata.name and
+	// metadata.namespace, by their names, such as scope.kind. It returns the same names for every object, an empty one
+	// included; nil when the kind has none.
+	Fields func(obj runtime.Object) fields.Set
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -159,18 +167,41 @@ func NewStore(k Kind, typer runtime.ObjectTyper, options generic.RESTOptionsGett
 		DeleteStrategy:            s,
 		TableConvertor:            rest.NewDefaultTableConvertor(k.Resource),
 	}
-	if err := store.CompleteWithOptions(&generic.StoreOptions{RESTOptions: options}); err != nil {
+	var attrs storage.AttrFunc = storage.DefaultClusterScopedAttr
+	if k.Namespaced {
+		attrs = storage.DefaultNamespaceScopedAttr
+	}
+	if k.Fields != nil {
+		attrs = attrs.WithFieldMutation(func(obj runtime.Object, set fields.Set) error {
+			maps.Copy(set, k.Fields(obj))
+			return nil
+		})
+	}
+	if err := store.CompleteWithOptions(&generic.StoreOptions{RESTOptions: options, AttrFunc: attrs}); err != nil {
 		return nil, err
 	}
 	return store, nil
 }
 
 // AddInternalKinds registers each kind's types as gv's internal version too: the same Go types, which the scheme
-// converts by copying.
+// converts by copying. A kind with Fields also accepts those as field selectors at gv, besides the metadata ones.
 func AddInternalKinds(scheme *runtime.Scheme, gv schema.GroupVersion, kinds []Kind) {
 	internal := schema.GroupVersion{Group: gv.Group, Version: runtime.APIVersionInternal}
 	for _, k := range kinds {
 		scheme.AddKnownTypes(internal, k.New(), k.NewList())
+		if k.Fields == nil {
+			continue
+		}
+		allowed := k.Fields(k.New())
+		if err := scheme.AddFieldLabelConversionFunc(gv.WithKind(reflect.TypeOf(k.New()).Elem().Name()),
+			func(label, value string) (string, string, error) {
+				if _, ok := allowed[label]; ok {
+					return label, value, nil
+				}
+				return runtime.DefaultMetaV1FieldSelectorConversion(label, value)
+			}); err != nil {
+			panic(err) // a duplicate registration of a kind of this program
+		}
 	}
 }
 
