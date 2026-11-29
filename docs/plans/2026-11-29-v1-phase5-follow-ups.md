@@ -73,12 +73,13 @@ Write each change in the documents' own style. Records are rewritten in place un
   - Data-plane §8 also says the SQL store indexes every label, so a label selector reads only the rows it selects.
   - Decision 0011 gains the apply refusal in one bullet.
 - [ ] **Step 8: Hub and spoke.** Architecture §4 and §5, decision 0012 and data-plane §10 say:
-  - the hub's and the spoke's controllers live in packages of their own, with roles of their own: a manager's role holds only what its mode runs;
+  - the controllers only the hub runs (Rule, Playbook, Spoke, the engine and the report builder) live in a package tree of their own, with a role of their own (`manager-hub`);
+  - what every mode runs (the OperatorConfig controller and the Collector deployer, since a hub runs collectors too) keeps the manager's role, so a spoke-only manager holds no hub rights;
   - in phase 6 they run as two Deployments, and the hub's own cluster becomes a cluster entry like any other (as Red Hat ACM's `local-cluster`), with labels of its own. Data-plane §10's phase 6 lists both.
 - [ ] **Step 9: Check the links, then commit.**
 
 ```bash
-grep -oE '\]\([^)#]+' docs/design/*.md docs/decisions/*.md | sed 's/.*](//' | grep -v '://' | sort -u   # every path exists
+for f in docs/design/*.md docs/decisions/*.md; do d=$(dirname "$f"); grep -oE '\]\([^)#]+' "$f" | cut -c3- | grep -v '://' | while read -r p; do test -e "$d/$p" || echo "$f: missing $p"; done; done   # no output
 git add docs/design docs/decisions
 git commit -m "docs: record the owner's review decisions in the design"
 ```
@@ -104,32 +105,35 @@ git commit -m "docs: record the owner's review decisions in the design"
 
 ---
 
-### Task 3: Hub and spoke code and roles apart
+### Task 3: The hub's code and role apart
+
+The Collector deployer runs in every mode, since a hub runs collectors too (`setup.go` registers it unconditionally, and the hub install ships Collectors). So the split separates what only the hub runs from what every mode runs. A spoke-only manager then holds no hub rights.
 
 **Files:**
-- Create: `internal/controller/hub/config` (the hub's config controllers: Rule, Playbook, Spoke, their tests and helpers they alone use), `internal/controller/spoke` (the Collector controller, deployer and scheduler: the `collector_*.go` files and their tests)
-- Keep: `internal/controller/config` for what both modes run: the OperatorConfig controller, `status.go`, `messages.go`
-- Modify: `internal/setup/setup.go`, `internal/setup/install_test.go`, `Makefile`, `config/rbac/*` (generated roles and the YAML bindings), `config/default`, `config/hub`, `config/spoke`, `test/e2e/config/kustomization.yaml` if it names the role, `.golangci.yml`, `AGENTS.md`
+- Create: `internal/controller/hub/config` (the Rule, Playbook and Spoke controllers, their tests, an envtest suite of their own, and the helpers they alone use)
+- Keep: `internal/controller/config` for what every mode runs: the OperatorConfig controller, the Collector controller, deployer and scheduler (`collector_*.go`), `status.go`, `messages.go`. Export what the moved controllers need from these helpers.
+- Modify:
+  - `internal/setup/setup.go`, `internal/setup/mode.go`, `internal/setup/install_test.go`;
+  - `Makefile`;
+  - `config/rbac/*` (generated) and a new `config/rbac/hub/` holding the generated hub role and its bindings;
+  - `config/default/kustomization.yaml`, `test/e2e/config/kustomization.yaml`;
+  - `.golangci.yml`, `AGENTS.md`
 
 **Interfaces:**
-- Package `internal/controller/hub/config` exports what `internal/setup` uses today: `RuleReconciler`, `PlaybookReconciler`, `SpokeReconciler`, `NewKinds`, `PlanSink`, and the reasons and labels that other packages read. Package `internal/controller/spoke` exports the Collector reconciler and the names `internal/setup` reads, such as `CollectorLabel`.
-- Two roles replace `manager-role`: `manager-hub` from the markers of every manager package except the spoke tree, and `manager-spoke` from those of every manager package except the hub tree. Packages that both modes run make rules in both. The namespaced Roles split the same way.
-- Bindings:
-  - the default install (hub and spoke) binds both;
-  - `config/hub` binds `manager-hub`;
-  - `config/spoke` binds `manager-spoke`.
+- Package `internal/controller/hub/config` exports what `internal/setup` uses today: `RuleReconciler`, `PlaybookReconciler`, `SpokeReconciler`, `NewKinds`, `PlanSink`, and the reasons and labels other packages read.
+- Two roles:
+  - `manager-role` keeps the markers of every manager package outside `internal/controller/hub/...`;
+  - `manager-hub` takes the markers of `internal/controller/hub/...`. Its namespaced rules, if any, make a namespaced Role of the same name.
+- Bindings: `manager-hub` and its bindings are generated into `config/rbac/hub/`, which `config/default` includes, and so `config/hub`, which builds on it, and `test/e2e/config`, which installs both roles. `config/spoke` includes only `../rbac`.
 
 - [ ] **Step 1: Write the failing tests.** In `install_test.go`:
-  - each install binds exactly its roles;
-  - `manager-spoke` grants nothing on the `fleet` group, on Rules, Playbooks or Spokes, or on the reports' writes;
-  - `manager-hub` grants nothing on Collector workloads that only the deployer makes;
+  - the default, hub and e2e installs bind `manager-role` and `manager-hub`, and the spoke install binds `manager-role` alone;
+  - `manager-role` grants nothing on the `fleet` group, on Rules, Playbooks or Spokes beyond reading, or on the reports' writes, while it keeps every rule the Collector deployer and the OperatorConfig controller use;
   - the grants that `TestTheManagersRoleHoldsWhatTheEngineAndTheReportBuilderUse` pins now sit in `manager-hub`.
   
-  Find the exact deployer rules in the generated role before you write the assertion.
-- [ ] **Step 2: Move the code, split the generation and the bindings.**
-  - Extend `hub-imports-no-spoke-code` to `**/internal/controller/hub/**` (it already covers the tree) so it denies `internal/controller/spoke`.
-  - Give `**/internal/controller/spoke/**` a rule that denies `internal/controller/hub` and `api/fleet`.
-- [ ] **Step 3: `make manifests`, run the tests, gate and commit.** `refactor: keep the hub's and the spoke's controllers and roles apart`.
+  Find the exact rules in the generated roles before you write the assertions. Update the other install tests that pin `manager-role`.
+- [ ] **Step 2: Move the code, split the generation and the bindings.** The hub tree already falls under `hub-imports-no-spoke-code`. Add a rule on `**/internal/controller/config/**` that denies `internal/controller/hub`, so the code every mode runs never reaches into the hub's.
+- [ ] **Step 3: `make manifests`, run the tests, gate and commit.** `refactor: keep the hub's controllers and role apart from what every mode runs`.
 
 ---
 
@@ -154,7 +158,7 @@ git commit -m "docs: record the owner's review decisions in the design"
 - [ ] **Step 1: Write the failing tests.** The apiserver kind tests and the openapi test expect the new kinds and resources. The install test expects the grants on `reports` and `clusterreports`.
 - [ ] **Step 2: Rename.**
   - e2e and docs write `reports.cluster.vexplain.bedag.ch` in kubectl commands.
-  - `grep -rn "ResourceReport\|resourcereports" --include=*.go --include=*.yaml --include=*.md . | grep -v _parked | grep -v docs/plans` finds nothing afterwards. Plans are history.
+  - `grep -rn "ResourceReport\|resourcereports" --include=*.go --include=*.yaml --include=*.md . | grep -v -e _parked -e docs/plans -e docs/collectors.md -e docs/remote-spokes.md -e .superpowers` finds nothing afterwards. Plans and the pre-V1 guides are history.
 - [ ] **Step 3: Gate and commit.** `feat!: name the report kinds Report and ClusterReport`.
 
 ---
@@ -198,10 +202,10 @@ git commit -m "docs: record the owner's review decisions in the design"
 
 - [ ] **Step 1: Write the failing tests.**
   - The fleet strategy refuses a Result:
-    - whose name isn't `ResultName` of its fields;
-    - whose playbook, subject, resource or cluster label is missing or differs from `DerivedLabels`.
+    - whose playbook, subject, resource or cluster label is missing or differs from `DerivedLabels`;
+    - whose name doesn't have the form `<playbook>-<40 lowercase hex digits>`, its playbook being the Result's own.
   
-    Other labels are allowed. The engine's create, update and adopted update pass.
+    The server can't recompute the name's hash: the engine hashes the finding as the rule gave it, before it fits the finding into the Result's bounds, so that two findings that read alike once they fit keep two names. Other labels are allowed. The engine's create, update and adopted update pass, and so do the Results that the tests of `internal/controller/hub`, `internal/controller/hub/reports` and `internal/apiserver/fleet` write, once they carry the derived labels.
   - The engine writes the cluster label.
   - The report builder lists a cluster's Results by `LabelCluster`, in pages of 500, and a Result of another cluster isn't read.
 - [ ] **Step 2: Implement.** No migration: Results stored before this change lack the cluster label. The plan's upgrade path is a wiped hub store; say so in the commit message.
@@ -322,7 +326,7 @@ git commit -m "docs: record the owner's review decisions in the design"
 - [ ] **Step 1: Write the specs.**
   - An owner finds the report of `team-a/scanned` with `kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=StatefulSet,scope.name=scanned`.
   - `kubectl apply --server-side` of an Evidence is refused with the apply message.
-  - A playbook with `match.clusters: {}` gets results on the hub's own cluster `local` (the stopgap's e2e row).
+  - The phase 5 fixture playbook `e2e-reports-clusterroles` gains `match: {clusters: {}}`. Its spec, which expects the ClusterReport of `e2e-reader` on the hub's own cluster `local`, then proves that a playbook that matches clusters covers that cluster.
 - [ ] **Step 2: The docs.**
   - **README:** the report kinds and the lookup command; the manager's roles per install; no AgentProfile controller.
   - **AGENTS.md:**
