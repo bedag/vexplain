@@ -238,7 +238,9 @@ type plan struct {
 }
 
 // resourceRef names a result's resource comparably, so that a comparison groups the results by it; an empty string is
-// an absent field.
+// an absent field. It normalizes as the engine's playbook.Ref does, absent and empty fields alike, which the Results'
+// names and labels depend on: the two must not diverge, or the builder would group the results otherwise than the
+// engine names them.
 type resourceRef struct{ Cluster, Group, Kind, Namespace, Name string }
 
 // refOf returns r as a resourceRef.

@@ -83,8 +83,9 @@ func Kinds(c Clusters) playbook.Kinds { return kinds{c} }
 // kinds is the playbook.Kinds of a Clusters.
 type kinds struct{ clusters Clusters }
 
-// Kubernetes says whether the RESTMapper of a cluster, of those that Clients gives at the call, maps gk. A cluster whose
-// discovery fails says nothing of gk: unless another cluster maps gk, the failure is returned, as is one of Clients.
+// Kubernetes says whether a cluster of those that Clients gives at the call serves gk: true when one cluster's
+// RESTMapper maps gk, false when every cluster answers a NoMatch, and an error when none maps gk and one failed, when
+// Clients fails, or when there is no cluster, since a hub with no cluster to ask can't say that a kind doesn't exist.
 // Only a NoMatch of a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as
 // for an aggregated API that is restarting, and is a failure like any other.
 func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
@@ -92,6 +93,9 @@ func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 	clients, err := k.clusters.Clients(context.Background())
 	if err != nil {
 		return false, err
+	}
+	if len(clients) == 0 {
+		return false, fmt.Errorf("no cluster to ask whether the kind %s exists", gk)
 	}
 	var failures []error
 	for name, c := range clients {

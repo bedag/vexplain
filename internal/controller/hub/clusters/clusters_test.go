@@ -163,3 +163,13 @@ func TestKindsOfLocalAreTheHubsOwn(t *testing.T) {
 	_, err = Kinds(Local{Settings: failing, Client: serving(role)}).Kubernetes(role.GroupKind())
 	require.ErrorIs(t, err, failure)
 }
+
+// A hub with no cluster to ask can't say that a kind doesn't exist: Kubernetes returns an error, so that a playbook
+// waits as it does for a discovery that can't answer, and isn't marked as naming a kind that doesn't exist.
+func TestKindsWithoutAClusterSayNothingOfAKind(t *testing.T) {
+	for _, none := range []fixed{nil, {}} {
+		ok, err := Kinds(none).Kubernetes(role.GroupKind())
+		require.ErrorContains(t, err, "no cluster")
+		require.False(t, ok)
+	}
+}
