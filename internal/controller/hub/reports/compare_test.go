@@ -144,20 +144,13 @@ func TestAFailedComparisonKeepsOnlyTheOrphansItFindsAgain(t *testing.T) {
 	remove(t, hub, viewerPassed)
 	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
 
-	// viewer's result comes back and admin's goes, in a comparison in which the spoke refuses shop's update.
+	// viewer's result comes back and admin's goes, in a comparison in which shop's update fails.
 	put(t, hub, viewerPassed)
 	remove(t, hub, adminWarned)
 	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
-	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
-		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			if client.ObjectKeyFromObject(obj) == shopKey {
-				return apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified"))
-			}
-			return c.Update(ctx, obj, opts...)
-		},
-	})}
-	err := b.compare(t.Context(), clusterA)
-	require.True(t, apierrors.IsConflict(err), "%v", err)
+	failure := errors.New("the spoke API server is gone")
+	b.opts.Clusters = fixed{clusterA: failing(spoke, shopKey, failure)}
+	require.ErrorIs(t, b.compare(t.Context(), clusterA), failure)
 
 	b.opts.Clusters = fixed{clusterA: spoke}
 	remove(t, hub, viewerPassed)
@@ -550,9 +543,9 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 	require.Equal(t, clusterA, queued(t, b), "compared again within a drift")
 }
 
-// A report that the spoke refuses must neither leave the cluster's other reports stale nor let the comparison delete
-// anything, nor keep a stale pass of its own: one found invalid or too large holds one error row that names the refusal,
-// and one changed since it was read keeps what it holds until the next comparison writes it.
+// A report that the spoke refuses must neither leave the cluster's other reports stale nor hold back a delete, nor keep
+// a stale pass of its own: one found invalid or too large holds one error row that names the refusal, and one changed
+// since it was read keeps what it holds until the next comparison writes it.
 func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 	inTeamB := *shop.DeepCopy()
 	inTeamB.Namespace = shopTeamB.Namespace
@@ -627,7 +620,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 			_, c = reportAt(t, spoke, shopTeamBKey)
 			require.Equal(t, Build(shopTeamB, appsV1.String(), []fleetv1alpha1.Result{on(shopTeamB, shopPassed)}), c,
 				"the create after the refused one")
-			require.Contains(t, versionsOn(t, spoke), viewerKey, "nothing is deleted")
+			require.NotContains(t, versionsOn(t, spoke), viewerKey, "the second look deletes, since the lists were whole")
 			if tc.holds == "" {
 				require.Equal(t, held[shopKey], versionsOn(t, spoke)[shopKey], "it keeps what it holds")
 				require.NotContains(t, versionsOn(t, spoke), inTeamBKey)
@@ -656,9 +649,62 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 			require.Equal(t, Build(shop, appsV1.String(), []fleetv1alpha1.Result{shopFails}), c)
 			_, c = reportAt(t, spoke, inTeamBKey)
 			require.Equal(t, Build(inTeamB, appsV1.String(), []fleetv1alpha1.Result{on(inTeamB, shopFailed)}), c)
-			require.NotContains(t, versionsOn(t, spoke), viewerKey, "once nothing is refused, the second look deletes")
 		})
 	}
+}
+
+// A comparison in which the spoke refuses a report read every list whole before it wrote, so it is a look all the same:
+// while the spoke refuses shop's report for good, viewer's goes after two comparisons, and shop's, which the plan wants,
+// stays, though a look found it without results before they came back. A report changed since it was read counts as
+// refused, since each delete is made at its listed version.
+func TestAnOrphanGoesAfterTwoLooksThoughTheSpokeRefusesAReport(t *testing.T) {
+	for name, refusal := range map[string]error{
+		"too large":                 apierrors.NewRequestEntityTooLargeError("limit is 33554432"),
+		"changed since it was read": apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, spoke := servers(t)
+			put(t, hub, fixtures()...)
+			b := newBuilder(t, hub, fixed{clusterA: spoke})
+			require.NoError(t, b.compare(t.Context(), clusterA))
+			remove(t, hub, shopPassed)
+			remove(t, hub, shopFailed)
+			require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at shop's report
+
+			// shop's own pass comes back, which its report is to hold alone; viewer's result goes.
+			put(t, hub, shopPassed)
+			remove(t, hub, viewerPassed)
+			b.opts.Clusters = fixed{clusterA: failing(spoke, shopKey, refusal)}
+			require.ErrorIs(t, b.compare(t.Context(), clusterA), refusal)
+			require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "after one look at viewer's")
+			require.ErrorIs(t, b.compare(t.Context(), clusterA), refusal)
+			require.Equal(t, []client.ObjectKey{adminKey, shopKey}, keysOn(t, spoke), "after the second")
+		})
+	}
+}
+
+// A comparison whose write fails otherwise than by a refusal is no look, though the spoke refused another report in it:
+// it deletes nothing, and keeps the marks of only the orphans that it finds without results again.
+func TestAFailedWriteDeletesNothingThoughTheSpokeRefusedAReport(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	b := newBuilder(t, hub, fixed{clusterA: spoke})
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	remove(t, hub, viewerPassed)
+	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+
+	// shop's update, which the spoke refuses, comes before admin's, which fails.
+	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
+	change(t, hub, on(admin, result(roleReview, admin, "", fail)))
+	refusal := apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified"))
+	failure := errors.New("the spoke API server is gone")
+	b.opts.Clusters = fixed{clusterA: failing(failing(spoke, shopKey, refusal), adminKey, failure)}
+	require.ErrorIs(t, b.compare(t.Context(), clusterA), failure)
+	require.Contains(t, versionsOn(t, spoke), viewerKey)
+
+	b.opts.Clusters = fixed{clusterA: spoke}
+	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the next comparison is the second look")
 }
 
 // A report that changes between the list and its delete, as one that someone takes over by removing the label, stays:
@@ -815,6 +861,24 @@ func TestADriftCheckQueuesAClusterWhoseReportsChanged(t *testing.T) {
 	b.opts.Clusters = fixed{}
 	require.Empty(t, b.drifted(t.Context()), "a cluster that isn't there")
 	require.NotContains(t, b.seen, clusterA, "its state is dropped")
+}
+
+// failing returns a client of c whose creates and updates of the report of key fail with err.
+func failing(c client.WithWatch, key client.ObjectKey, err error) client.WithWatch {
+	return interceptor.NewClient(c, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if client.ObjectKeyFromObject(obj) == key {
+				return err
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if client.ObjectKeyFromObject(obj) == key {
+				return err
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})
 }
 
 // reportAt returns the metadata and the content of the report of key that c holds.

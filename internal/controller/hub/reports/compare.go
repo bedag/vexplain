@@ -52,9 +52,11 @@ var managed = client.MatchingLabels{ManagedByLabel: ManagedBy}
 
 // compare makes the reports of cluster equal to what the hub's results say: it lists the cluster's results, builds the
 // report of each of its resources, writes those that the cluster lacks or holds otherwise, and deletes a labelled
-// report that two successful comparisons in a row find without results. A comparison that can't read the results, the
-// cluster's discovery or its reports writes and deletes nothing; one in which the spoke refuses a report writes the
-// others, deletes nothing, and returns the refusals. A cluster that Clusters leaves out keeps its reports.
+// report that two looks in a row find without results. A comparison that can't read the results, the cluster's
+// discovery or its reports writes and deletes nothing, and is no look. One in which the spoke refuses a report writes
+// the others and is a look all the same, since it read every list whole before it wrote: it deletes, and returns the
+// refusals. One whose write fails otherwise stops there, deletes nothing, and is no look. A cluster that Clusters
+// leaves out keeps its reports.
 func (b *Builder) compare(ctx context.Context, cluster string) error {
 	clients, err := b.opts.Clusters.Clients(ctx)
 	if err != nil {
@@ -92,14 +94,12 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 	if err := w.createMissing(ctx); err != nil {
 		return b.failed(cluster, w, err)
 	}
-	if len(w.refused) == 0 {
-		if err := w.deleteOrphans(ctx); err != nil {
-			return b.failed(cluster, w, err)
-		}
+	if err := w.deleteOrphans(ctx); err != nil {
+		return b.failed(cluster, w, err)
 	}
 	w.log(ctx)
 	if len(w.refused) > 0 {
-		return b.failed(cluster, w, errors.Join(w.refused...))
+		return b.refused(w)
 	}
 	b.succeeded(w)
 	return nil
@@ -131,10 +131,10 @@ func (b *Builder) results(ctx context.Context, cluster string) (map[resourceRef]
 }
 
 // failed drops what the last successful comparison of cluster left, so that the drift check queues the cluster, and
-// returns err. Two looks are two successful comparisons, and a failed one between them counts for none: it marks no
-// orphan. One that read the cluster's reports, w, keeps the marks of only the orphans that it found without results
-// again, so that a report whose results came back takes two more looks once they go again; one that didn't, w nil,
-// keeps the marks as they are.
+// returns err. A failed comparison is no look, and one between two looks counts for none: it marks no orphan. One that
+// read the cluster's reports, w, keeps the marks of only the orphans that it found without results again, so that a
+// report whose results came back takes two more looks once they go again; one that didn't, w nil, keeps the marks as
+// they are.
 func (b *Builder) failed(cluster string, w *writer, err error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -147,6 +147,17 @@ func (b *Builder) failed(cluster string, w *writer, err error) error {
 		b.orphans[cluster] = marks
 	}
 	return err
+}
+
+// refused marks the orphans that the comparison of w found, as a successful comparison does, since the spoke refused a
+// report only after the comparison had read every list whole. It drops what the last successful comparison left, so
+// that the drift check queues the cluster, and returns the refusals.
+func (b *Builder) refused(w *writer) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.seen, w.cluster)
+	b.orphans[w.cluster] = w.orphans
+	return errors.Join(w.refused...)
 }
 
 // succeeded keeps what the comparison of w left. A new orphan queues the cluster again once its results have been
@@ -560,9 +571,9 @@ func (w *writer) deleteOrphans(ctx context.Context) error {
 
 // settle counts the create or update of r that answered err, in written when it succeeded, and keeps r's new version. A
 // report that the spoke refused for what it holds is counted and logged, so that the comparison goes on with the next
-// report and deletes nothing: settle returns the reason of one found invalid or too large, which should hold its error
-// row instead, and no reason for one changed since it was read, which the next comparison writes at its new version.
-// Any other error it returns.
+// report: settle returns the reason of one found invalid or too large, which should hold its error row instead, and no
+// reason for one changed since it was read, which the next comparison writes at its new version. Any other error it
+// returns.
 func (w *writer) settle(ctx context.Context, r client.Object, err error, written *int) (metav1.StatusReason, error) {
 	key := client.ObjectKeyFromObject(r)
 	switch {

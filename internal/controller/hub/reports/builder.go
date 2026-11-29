@@ -57,8 +57,8 @@ type Builder struct {
 	mu sync.Mutex
 	// seen holds, by cluster, each report that the cluster's last successful comparison left, by key, at its version.
 	seen map[string]map[client.ObjectKey]string
-	// orphans holds, by cluster, the marked orphans: the reports that the cluster's last successful comparison found
-	// without results, and that each failed comparison since that read the cluster's reports found so again.
+	// orphans holds, by cluster, the marked orphans: the reports that the cluster's last look found without results, and
+	// that each failed comparison since that read the cluster's reports found so again.
 	orphans map[string]map[client.ObjectKey]bool
 	// changes holds, by cluster, the changes of its results since its last comparison started.
 	changes map[string]span
