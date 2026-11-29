@@ -43,6 +43,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
+	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
@@ -58,7 +59,7 @@ import (
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=spokes/finalizers,verbs=update
 
 // The controller reads the admin's Secret of each spoke, and the hub's own, through the API reader, and creates and
-// updates the hub's own. Markers generate no bindings: config/rbac/manager_secrets_rolebinding.yaml binds the Role.
+// updates the hub's own. Markers generate no bindings: config/rbac/hub/role_binding.yaml binds the Role.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
 
 // The controller reads the name of the hub's own cluster from the OperatorConfig, and checks every Spoke when it
@@ -270,7 +271,9 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 			"OperatorConfig gives it or by default, and its records carry that name, not the Spoke's: give the spoke's "+
 			"OperatorConfig the clusterName %q", name, obj.Name)), nil
 	}
-	expires, err := within(ctx, func(ctx context.Context) (time.Time, error) { return renew(ctx, obj, cfg) })
+	expires, err := configcontroller.Within(ctx, func(ctx context.Context) (time.Time, error) {
+		return renew(ctx, obj, cfg)
+	})
 	if err != nil {
 		// shortcut: a failed write of the hub's own Secret reads as a failed call to the spoke, though its message says
 		// which; it needs the hub's API server down, and the next check tries again. Tell them apart if it shows.
@@ -285,7 +288,7 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 
 // checked maps the kinds that the check of a spoke reads: the namespaces, for the cluster's identity, and the
 // OperatorConfig, for its name. A client with it needs no discovery, whose requests client-go sends with no context,
-// so that callTimeout bounds the whole check.
+// so that the timeout of configcontroller.Within bounds the whole check.
 var checked = func() meta.RESTMapper {
 	mapper := meta.NewDefaultRESTMapper(nil)
 	mapper.Add(corev1.SchemeGroupVersion.WithKind("Namespace"), meta.RESTScopeRoot)
@@ -303,7 +306,7 @@ var errNoUUID = errors.New("the API server that the Secret names gives its kube-
 
 // clusterID reads the identity of the cluster that cfg reaches, a UUID, quietly, as every call to a spoke.
 func (r *SpokeReconciler) clusterID(ctx context.Context, cfg *rest.Config) (string, error) {
-	return within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
+	return configcontroller.Within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
 		spoke, err := client.New(cfg, client.Options{Scheme: r.Scheme, Mapper: checked})
 		if err != nil {
 			return "", err
@@ -319,7 +322,7 @@ func (r *SpokeReconciler) clusterID(ctx context.Context, cfg *rest.Config) (stri
 // clusterName reads the name that the cluster that cfg reaches gives itself, which its records carry: as its
 // OperatorConfig names it, and the default name where it has none. It reads quietly, as every call to a spoke.
 func (r *SpokeReconciler) clusterName(ctx context.Context, cfg *rest.Config) (string, error) {
-	return within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
+	return configcontroller.Within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
 		spoke, err := client.New(cfg, client.Options{Scheme: r.Scheme, Mapper: checked})
 		if err != nil {
 			return "", err
@@ -388,7 +391,7 @@ func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke,
 		Status: found.status,
 		Reason: found.reason,
 		// The message can be the text of the spoke's API server.
-		Message:            truncate(text.Printable(found.message)),
+		Message:            configcontroller.Truncate(text.Printable(found.message)),
 		ObservedGeneration: obj.Generation,
 	}
 	// The grace runs from when Connected last turned False.
@@ -431,7 +434,7 @@ func (r *SpokeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&configv1alpha1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.everySpoke),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// A failed reconcile is tried again within spokeCheck, so that the check keeps its pace.
-		WithOptions(controller.Options{RateLimiter: retryLimiter(spokeCheck)}).
+		WithOptions(controller.Options{RateLimiter: configcontroller.RetryLimiter(spokeCheck)}).
 		Named("config-spoke").
 		Complete(r)
 }

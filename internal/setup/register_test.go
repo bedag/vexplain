@@ -43,7 +43,8 @@ func TestTheManagersCacheHoldsNoLLMKey(t *testing.T) {
 	}
 }
 
-// The manager links none of the model code, so that a scan of its image reports no model client and its libraries.
+// The manager links none of the model code, so that a scan of its image reports no model client and its libraries,
+// and not the AgentProfile controller, which no binary runs until the triage plane returns.
 func TestTheManagerLinksNoModelCode(t *testing.T) {
 	list := exec.Command("go", "list", "-deps", "./cmd")
 	list.Dir = filepath.Join("..", "..")
@@ -58,6 +59,7 @@ func TestTheManagerLinksNoModelCode(t *testing.T) {
 	}
 	require.Contains(t, own, "internal/controller/config")
 	for _, pkg := range own {
-		require.False(t, pkg == "internal/agent/models" || pkg == "internal/llm", "the manager links %s", pkg)
+		require.NotContains(t, []string{"internal/agent/models", "internal/agent/profile", "internal/llm"}, pkg,
+			"the manager links %s", pkg)
 	}
 }

@@ -10,8 +10,6 @@ rules:
   - namespaces
   verbs:
   - get
-  - list
-  - watch
 - apiGroups:
   - apiregistration.k8s.io
   resourceNames:
@@ -28,17 +26,6 @@ rules:
   - subjectaccessreviews
   verbs:
   - create
-- apiGroups:
-  - cluster.vexplain.bedag.ch
-  resources:
-  - clusterresourcereports
-  - resourcereports
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
@@ -61,8 +48,6 @@ rules:
   - config.vexplain.bedag.ch
   resources:
   - collectors/finalizers
-  - spokes/finalizers
-  - spokes/status
   verbs:
   - update
 - apiGroups:
@@ -70,8 +55,6 @@ rules:
   resources:
   - collectors/status
   - operatorconfigs/status
-  - playbooks/status
-  - rules/status
   verbs:
   - get
   - patch
@@ -80,9 +63,6 @@ rules:
   - config.vexplain.bedag.ch
   resources:
   - operatorconfigs
-  - playbooks
-  - rules
-  - spokes
   verbs:
   - get
   - list
@@ -94,25 +74,6 @@ rules:
   verbs:
   - create
   - patch
-- apiGroups:
-  - fleet.vexplain.bedag.ch
-  resources:
-  - evidences
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - fleet.vexplain.bedag.ch
-  resources:
-  - results
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-  - watch
 - apiGroups:
   - rbac.authorization.k8s.io
   resources:

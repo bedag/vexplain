@@ -39,6 +39,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
+	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -107,8 +108,8 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				Status: metav1.ConditionUnknown, Reason: configv1alpha1.ReasonCatalogLoading,
 				Message: "the engine hasn't loaded the hub's evidence yet", ObservedGeneration: pb.Generation,
 			}
-			if err := writeReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
-				pb.Generation, loading, conditions.Reconciling, false); err != nil {
+			if err := configcontroller.WriteReady(ctx, r.Client, &pb, &pb.Status.Conditions,
+				&pb.Status.ObservedGeneration, pb.Generation, loading, conditions.Reconciling, false); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -135,7 +136,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	readiness := plan.Readiness()
 	ready := metav1.Condition{
-		Status: metav1.ConditionFalse, Reason: readiness.Reason, Message: cutChars(readiness.Message),
+		Status: metav1.ConditionFalse, Reason: readiness.Reason, Message: configcontroller.CutChars(readiness.Message),
 		ObservedGeneration: pb.Generation,
 	}
 	if readiness.Ready {
@@ -145,8 +146,8 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	pb.Status.UnfedRules = readiness.Unfed
 	// A playbook that isn't Ready can't run until it, a Rule that it names or the collectors change: the controller is
 	// stalled.
-	if err := writeReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration, pb.Generation,
-		ready, conditions.Stalled, unfedChanged); err != nil {
+	if err := configcontroller.WriteReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
+		pb.Generation, ready, conditions.Stalled, unfedChanged); err != nil {
 		return ctrl.Result{}, err
 	}
 	var wait time.Duration

@@ -85,7 +85,7 @@ func readyCondition(operatorConfig *configv1alpha1.OperatorConfig) metav1.Condit
 	if _, err := scope.New((*scope.Scope)(operatorConfig.Spec.Scope)); err != nil {
 		ready.Status = metav1.ConditionFalse
 		ready.Reason = configv1alpha1.ReasonInvalid
-		ready.Message = truncate(err.Error())
+		ready.Message = Truncate(err.Error())
 		return ready
 	}
 	ready.Status = metav1.ConditionTrue

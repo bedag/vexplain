@@ -162,7 +162,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 				"example.com/rewrite": configv1alpha1.LabelValue(fmt.Sprint(nameCounter.Add(1))),
 			}
 			return k8sClient.Update(ctx, &obj)
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 	}
 
 	// expectConnected waits until the controller has acted on the Spoke's generation with the Connected condition of
@@ -178,7 +178,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			g.Expect(connected).NotTo(BeNil())
 			g.Expect(connected.Reason).To(Equal(reason), connected.Message)
 			g.Expect(connected.Status).To(Equal(want))
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 		if want != metav1.ConditionTrue {
 			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
 			Expect(ready).NotTo(BeNil())
@@ -201,7 +201,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonConnected))
 			g.Expect(meta.FindStatusCondition(got.Status.Conditions, "Synced")).To(BeNil())
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 		expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
 		return got
 	}
@@ -268,14 +268,14 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			connected := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected)
 			connected.LastTransitionTime = metav1.NewTime(connected.LastTransitionTime.Add(-3 * time.Minute))
 			return k8sClient.Status().Update(ctx, got)
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 		rewrite(name, secret, secret.Data)
 
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
 			g.Expect(ptr.Deref(got.Status.ObservedGeneration, 0)).To(Equal(got.Generation))
 			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
 
@@ -450,7 +450,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
 		Eventually(func() error {
 			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{})
-		}, deployTimeout, deployPoll).Should(Satisfy(apierrors.IsNotFound))
+		}, waitTimeout, waitPoll).Should(Satisfy(apierrors.IsNotFound))
 	})
 
 	// A Spoke named like the hub's own cluster would act under the name that the hub's own records carry: the hub refuses
@@ -466,14 +466,14 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			Eventually(func() bool {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(hubConfig),
 					&configv1alpha1.OperatorConfig{}))
-			}, deployTimeout, deployPoll).Should(BeTrue())
+			}, waitTimeout, waitPoll).Should(BeTrue())
 		})
 		// The controller reads the hub's own name through the manager's cache, so the Spoke comes once the cache has it.
 		Eventually(func(g Gomega) {
 			var cached configv1alpha1.OperatorConfig
 			g.Expect(k8sManager.GetClient().Get(ctx, client.ObjectKeyFromObject(hubConfig), &cached)).To(Succeed())
 			g.Expect(cached.Spec.ClusterName).To(HaveValue(Equal(own)))
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 
 		newSpoke(own, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 		got := expectConnected(own, metav1.ConditionFalse, configv1alpha1.ReasonNameInUse)
@@ -490,7 +490,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			}
 			hubConfig.Spec.ClusterName = ptr.To(name)
 			return k8sClient.Update(ctx, hubConfig)
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonNameInUse)
 	})
 
@@ -510,7 +510,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		DeferCleanup(func() {
 			Eventually(func() bool {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{}))
-			}, deployTimeout, deployPoll).Should(BeTrue())
+			}, waitTimeout, waitPoll).Should(BeTrue())
 		})
 		secret := newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 		Expect(expectReady(name).Status.ClusterID).To(HaveValue(Equal(spokeID)))
@@ -528,7 +528,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			}
 			obj.Status.ClusterID = nil
 			return k8sClient.Status().Update(ctx, &obj)
-		}, deployTimeout, deployPoll).Should(Succeed())
+		}, waitTimeout, waitPoll).Should(Succeed())
 		rewrite(name, secret, secret.Data)
 		Expect(expectReady(name).Status.ClusterID).To(HaveValue(Equal(otherID)))
 	})
@@ -620,8 +620,8 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(spokeK8s.Delete(ctx, account)).To(Succeed())
 		Eventually(func() error {
 			return spokeK8s.Create(ctx, &corev1.ServiceAccount{ObjectMeta: account.ObjectMeta})
-		}, deployTimeout, deployPoll).Should(Succeed())
-		Eventually(func() error { return asHub(refused) }, deployTimeout, deployPoll).Should(Satisfy(apierrors.IsUnauthorized))
+		}, waitTimeout, waitPoll).Should(Succeed())
+		Eventually(func() error { return asHub(refused) }, waitTimeout, waitPoll).Should(Satisfy(apierrors.IsUnauthorized))
 		rewrite(name, secret, secret.Data)
 		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
 

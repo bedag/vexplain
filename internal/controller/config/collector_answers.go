@@ -462,7 +462,7 @@ func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv
 	if problems := schemaProblems(schema, settings); len(problems) > 0 {
 		return problems, nil
 	}
-	return within(ctx, func(ctx context.Context) ([]string, error) {
+	return Within(ctx, func(ctx context.Context) ([]string, error) {
 		return r.Pool.ValidateSettings(ctx, obj.Name, settings)
 	})
 }

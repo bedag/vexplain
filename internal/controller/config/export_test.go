@@ -22,10 +22,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/client-go/util/workqueue"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
@@ -97,28 +93,11 @@ func RolloutOf(d *appsv1.Deployment) (inProgress bool, failure error) {
 // CollectorChanged passes the changes of a Collector that the deployer reconciles.
 var CollectorChanged = collectorChanged
 
-// WithRuleIndex adds to b the field index of the playbooks by the Rules that they name, which the Playbook controller
-// adds to the manager's cache, and through which a Rule's change reaches the playbooks that name it.
-func WithRuleIndex(b *fake.ClientBuilder) *fake.ClientBuilder {
-	return b.WithIndex(&configv1alpha1.Playbook{}, ruleIndex, rulesNamed)
-}
-
-// PlaybooksNaming is the map function of the Playbook controller's watch of Rules: the requests of the playbooks that
-// name the Rule.
-func (r *PlaybookReconciler) PlaybooksNaming(ctx context.Context, rule client.Object) []reconcile.Request {
-	return r.playbooksNaming(ctx, rule)
-}
-
 // Covered says whether the operator may grant a rule that a collector declares, under the rules of a ceiling and the
 // deny list, and names the guard that refuses it when it may not.
 func Covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1alpha1.PolicyRule) (
 	ok bool, guard string) {
 	return covered(ceiling, denied, rule)
-}
-
-// RetryLimiter is the rate limiter of the deployer's retries, for a resync of resync.
-func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
-	return retryLimiter(resync)
 }
 
 // Round fires what is due at the time of the scheduler's clock, as each round of its Start does, and returns once it

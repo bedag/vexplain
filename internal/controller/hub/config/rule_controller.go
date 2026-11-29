@@ -28,6 +28,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
+	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/rules"
 )
 
@@ -59,11 +60,11 @@ func (r *RuleReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 	if _, err := rules.Compile(rule.Spec, rules.Declarations{Finding: true}); err != nil {
 		ready.Status, ready.Reason = metav1.ConditionFalse, configv1alpha1.ReasonInvalid
-		ready.Message = truncate(err.Error())
+		ready.Message = configcontroller.Truncate(err.Error())
 	}
 	// Ready is False only for a rule that doesn't compile, which needs a change of the spec: the controller is stalled.
-	return ctrl.Result{}, writeReady(ctx, r.Client, &rule, &rule.Status.Conditions, &rule.Status.ObservedGeneration,
-		rule.Generation, ready, conditions.Stalled, false)
+	return ctrl.Result{}, configcontroller.WriteReady(ctx, r.Client, &rule, &rule.Status.Conditions,
+		&rule.Status.ObservedGeneration, rule.Generation, ready, conditions.Stalled, false)
 }
 
 // SetupWithManager sets up the controller with the Manager.

@@ -54,15 +54,18 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
 
 ## Code conventions
 
-- **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`. Two exceptions: `internal/controller/hub`, the hub controller's package, belongs to no API group, and `internal/rules`, `internal/playbook` and `internal/engine` are no controllers.
-- **The engine:** `internal/rules` (one Rule's CEL), `internal/playbook` (a playbook's plan and the judgement of a subject) and `internal/engine` (the index of the hub's evidence and the runs) hold no Kubernetes client, and the depguard rule `the-engine-holds-no-kubernetes-client` checks it. `internal/controller/hub` runs the engine in the hub controller; the Rule and Playbook controllers are in `internal/controller/config`. The engine watches Evidence metadata-only and reads records and results through the API reader, never the cache.
+- **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`, with two exceptions:
+  - what only the hub runs lives under `internal/controller/hub`: the hub controller's package itself, which belongs to no API group, `internal/controller/hub/config` with the Rule, Playbook and Spoke controllers, and `internal/controller/hub/reports` with the report builder. `internal/controller/config` keeps what every mode runs: the OperatorConfig controller and the Collector deployer, with its scheduler;
+  - `internal/rules`, `internal/playbook` and `internal/engine` are no controllers.
+- **The engine:** `internal/rules` (one Rule's CEL), `internal/playbook` (a playbook's plan and the judgement of a subject) and `internal/engine` (the index of the hub's evidence and the runs) hold no Kubernetes client, and the depguard rule `the-engine-holds-no-kubernetes-client` checks it. `internal/controller/hub` runs the engine in the hub controller; the Rule and Playbook controllers are in `internal/controller/hub/config`. The engine watches Evidence metadata-only and reads records and results through the API reader, never the cache.
 - **The reports:** `internal/controller/hub/reports` keeps each cluster's reports equal to the hub's results. It reads the results through the hub API server, and each cluster's reports through that cluster's spoke API server, behind `reports.Clusters`, which phase 6 implements for remote spokes; it compares, rewrites and deletes only reports labelled `app.kubernetes.io/managed-by: vexplain`, and adopts an unlabelled report only when it needs that report's name. It falls under the depguard rule `hub-imports-no-spoke-code` by its path.
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
   - the API servers, `cmd/apiserver`, are one binary in two modes (`--mode=spoke`, `--mode=hub`): the root `Dockerfile`'s target `apiserver`, built as `APISERVER_IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
 - **Roles:**
-  - the markers of every package make `manager-role`, except the three below;
+  - the markers of every package make `manager-role`, the role of what every mode runs, except the four below;
+  - those of `internal/controller/hub/...` make `manager-hub`, in `config/rbac/hub` with its bindings, which the default install, and so the hub's, and the e2e install bind besides `manager-role`; the spoke install binds `manager-role` alone, so a spoke's manager holds no hub rights;
   - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
   - those of `internal/apiserver/...` make the API servers' role `apiserver`, in `config/apiserver/base`, and no other role takes them; the roles that carry an aggregation label are YAML;
   - those of `internal/agent/models` and `internal/agent/profile` make no role, since no binary runs the ModelConfig and AgentProfile controllers until the triage plane returns.
@@ -77,7 +80,7 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
   - `metav1.Condition` with `observedGeneration`; every reconciled kind also has `status.observedGeneration` and the conditions `Ready`, `Reconciling` and `Stalled`, for kstatus
   - strict validation with CEL from the start
 - **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`.
-- **Hub and spoke stay separate** ([decision 0012](docs/decisions/0012-hub-and-spoke.md)). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them. `internal/controller/hub` joins the depguard rule `hub-imports-no-spoke-code`.
+- **Hub and spoke stay separate** ([decision 0012](docs/decisions/0012-hub-and-spoke.md)). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them. `internal/controller/hub` and the packages below it join the depguard rule `hub-imports-no-spoke-code`, and the depguard rule `every-mode-imports-no-hub-code` keeps `internal/controller/config` from importing them.
 - `internal/apiserver/cluster` and `internal/apiserver/fleet` never import each other; a depguard rule checks it.
 - **Evidence, results and reports** are read and written only through the aggregated API servers ([decision 0011](docs/decisions/0011-aggregated-api-servers.md)).
 - **Storage:** the API servers keep their objects behind `internal/apiserver/store.Store`, and every store passes `storetest.Run`. Stores take `store.Options`.

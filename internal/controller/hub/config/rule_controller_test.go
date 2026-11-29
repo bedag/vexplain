@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
+	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/internal/rules"
 )
@@ -49,7 +49,7 @@ func newFakeClient(t *testing.T, objs ...client.Object) client.Client {
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
 	builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).
 		WithStatusSubresource(&configv1alpha1.Rule{}, &configv1alpha1.Playbook{})
-	return configcontroller.WithRuleIndex(builder).Build()
+	return hubconfig.WithRuleIndex(builder).Build()
 }
 
 // kstatus computes the status that kstatus gives obj, as Flux and kpt compute it.
@@ -85,7 +85,7 @@ func newRule(name string) *configv1alpha1.Rule {
 // reconcileRule reconciles the Rule name, and returns it as c holds it then.
 func reconcileRule(t *testing.T, c client.Client, name string) *configv1alpha1.Rule {
 	t.Helper()
-	r := &configcontroller.RuleReconciler{Client: c, Scheme: c.Scheme()}
+	r := &hubconfig.RuleReconciler{Client: c, Scheme: c.Scheme()}
 	result, err := r.Reconcile(t.Context(), requestFor(name))
 	require.NoError(t, err)
 	require.Zero(t, result)
@@ -159,7 +159,7 @@ func TestAnUnchangedRuleIsNotWrittenAgain(t *testing.T) {
 // The playbooks that name a deleted Rule report it missing, through their own watch of Rules.
 func TestADeletedRuleNeedsNoWork(t *testing.T) {
 	c := newFakeClient(t)
-	r := &configcontroller.RuleReconciler{Client: c, Scheme: c.Scheme()}
+	r := &hubconfig.RuleReconciler{Client: c, Scheme: c.Scheme()}
 
 	result, err := r.Reconcile(t.Context(), requestFor(playbooktest.ReadOnly))
 

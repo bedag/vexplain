@@ -22,13 +22,14 @@ import (
 	"github.com/bedag/vexplain/internal/text"
 )
 
-// What the controllers of this package write in conditions and events.
+// What the controllers write in conditions and events: those of this package, and the hub's, which cut their messages
+// with Truncate and CutChars.
 const (
 	// eventActionReconcile is the action of the Warning events that the controllers record: what
 	// the controller was doing when it found the object failing.
 	eventActionReconcile = "Reconcile"
 	// maxMessageBytes is the longest condition message, and event note, that the controllers
-	// write, but for a Playbook's condition message, which cutChars cuts. The events API takes a
+	// write, but for a Playbook's condition message, which CutChars cuts. The events API takes a
 	// note of 1 kB at most, and an error is text that no schema bounds.
 	maxMessageBytes = 1024
 	// maxMessageChars is the most characters of a Playbook's condition message: the engine cuts
@@ -36,18 +37,18 @@ const (
 	maxMessageChars = 1024
 )
 
-// cutChars shortens s to at most maxMessageChars characters, and ends the text with "..." when it
+// CutChars shortens s to at most maxMessageChars characters, and ends the text with "..." when it
 // cuts, as the engine cuts the message of a Result.
-func cutChars(s string) string {
+func CutChars(s string) string {
 	if utf8.RuneCountInString(s) <= maxMessageChars {
 		return s
 	}
 	return text.CutChars(s, maxMessageChars-3) + "..."
 }
 
-// truncate shortens s to at most maxMessageBytes. It cuts between characters, and ends the text
+// Truncate shortens s to at most maxMessageBytes. It cuts between characters, and ends the text
 // with "..." when it cuts.
-func truncate(s string) string {
+func Truncate(s string) string {
 	if len(s) <= maxMessageBytes {
 		return s
 	}

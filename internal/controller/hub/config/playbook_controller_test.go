@@ -35,7 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
+	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
@@ -80,7 +80,7 @@ func newFixtures(pb *configv1alpha1.Playbook) fixtures {
 type playbookEnv struct {
 	client client.Client
 	plans  *plans
-	r      *configcontroller.PlaybookReconciler
+	r      *hubconfig.PlaybookReconciler
 }
 
 // newPlaybookEnv returns the environment of a test whose cluster holds the fixtures' playbook at generation 1, as the
@@ -94,7 +94,7 @@ func newPlaybookEnv(t *testing.T, f fixtures, others ...client.Object) *playbook
 	}
 	c := newFakeClient(t, objs...)
 	e := &playbookEnv{client: c, plans: &plans{held: map[string]*playbook.Plan{}}}
-	e.r = &configcontroller.PlaybookReconciler{
+	e.r = &hubconfig.PlaybookReconciler{
 		Client: c, Scheme: c.Scheme(), Catalog: f.catalog, Kinds: playbooktest.NewKinds(), Plans: e.plans,
 	}
 	return e
@@ -385,7 +385,7 @@ func (failingMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping
 func TestKindsAskTheRESTMapper(t *testing.T) {
 	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{rbacv1.SchemeGroupVersion})
 	mapper.Add(rbacv1.SchemeGroupVersion.WithKind("Role"), meta.RESTScopeNamespace)
-	kinds := configcontroller.NewKinds(mapper)
+	kinds := hubconfig.NewKinds(mapper)
 
 	ok, err := kinds.Kubernetes(playbooktest.Role)
 	require.NoError(t, err)
@@ -395,6 +395,6 @@ func TestKindsAskTheRESTMapper(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 
-	_, err = configcontroller.NewKinds(failingMapper{mapper}).Kubernetes(playbooktest.Role)
+	_, err = hubconfig.NewKinds(failingMapper{mapper}).Kubernetes(playbooktest.Role)
 	require.ErrorIs(t, err, errDiscovery, "a failed discovery says nothing of the kind")
 }

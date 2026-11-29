@@ -26,9 +26,11 @@ import (
 type Mode string
 
 const (
-	// ModeHub runs the hub's Spoke controller, and the collectors that take the hub role.
+	// ModeHub runs the controllers that only the hub runs, which hold the role manager-hub, and the collectors that take
+	// the hub role.
 	ModeHub Mode = "Hub"
-	// ModeSpoke runs the collectors that take the spoke role.
+	// ModeSpoke runs the collectors that take the spoke role, and none of the hub's controllers, so its install binds
+	// no manager-hub.
 	ModeSpoke Mode = "Spoke"
 	// ModeHubAndSpoke runs both. It is the default, and what a single cluster needs.
 	ModeHubAndSpoke Mode = "HubAndSpoke"

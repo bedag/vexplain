@@ -353,7 +353,7 @@ func (r *CollectorReconciler) check(ctx context.Context, obj *configv1alpha1.Col
 // failing at once: no certificate of vexplain's makes it wait for a grace. The deployer deploys and grants nothing for
 // it.
 func (r *CollectorReconciler) checkMCP(ctx context.Context, obj *configv1alpha1.Collector) finding {
-	tools, err := within(ctx, func(ctx context.Context) ([]*mcp.Tool, error) { return r.MCP.Tools(ctx, obj.Name) })
+	tools, err := Within(ctx, func(ctx context.Context) ([]*mcp.Tool, error) { return r.MCP.Tools(ctx, obj.Name) })
 	if err != nil {
 		return finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonCollectorFailing, message: err.Error(),
 			progress: conditions.Stalled}
@@ -415,7 +415,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetInfoResponse, error) {
+	info, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
 	if err != nil {
@@ -429,7 +429,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetCapabilitiesResponse, error) {
+	answer, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {
@@ -478,7 +478,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 			"The service account %s lacks permissions that the collector declares: %s.", account, strings.Join(missing, "; ")).
 			of(found), nil
 	}
-	if _, err := within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
+	if _, err := Within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
 		return found.with(r.unreachable(name, err)), nil
 	}
 	now := r.now()
@@ -494,8 +494,9 @@ func (found finding) with(condition finding) finding {
 	return found
 }
 
-// within runs call with a context that ends after callTimeout.
-func within[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+// Within runs call with a context that ends after callTimeout. The controllers that call another server, a collector or
+// a spoke, call it through Within, so that a server that doesn't answer holds them up no longer.
+func Within[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	return call(ctx)
@@ -555,7 +556,7 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 		Type:               configv1alpha1.ConditionReady,
 		Status:             found.status,
 		Reason:             found.reason,
-		Message:            truncate(text.Printable(found.message)),
+		Message:            Truncate(text.Printable(found.message)),
 		ObservedGeneration: obj.Generation,
 	}
 	before := obj.Status.DeepCopy()
@@ -742,11 +743,11 @@ func (r *CollectorReconciler) inGrace(collector string) bool {
 // controller-runtime does: a conflict with another write passes at once.
 const firstRetry = 5 * time.Millisecond
 
-// retryLimiter returns how long the deployer waits before it tries a failed reconcile again: controller-runtime's
-// back-off, which doubles from firstRetry, but never longer than resync. A failed reconcile schedules no resync, and the
-// back-off alone grows to 16 minutes, so a run of errors that turns a collector failing, and the end of it, would show
-// late. Without a resync, it is controller-runtime's own back-off.
-func retryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
+// RetryLimiter returns how long a controller that resyncs, such as the deployer, waits before it tries a failed
+// reconcile again: controller-runtime's back-off, which doubles from firstRetry, but never longer than resync. A failed
+// reconcile schedules no resync, and the back-off alone grows to 16 minutes, so a run of errors that turns a collector
+// failing, and the end of it, would show late. Without a resync, it is controller-runtime's own back-off.
+func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
 	if resync <= 0 {
 		return workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]()
 	}
@@ -786,7 +787,7 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// The scheduler asks for a reconcile after a fire, so that the status records it.
 		WatchesRawSource(source.Channel(r.Scheduler.Events(), &handler.EnqueueRequestForObject{})).
-		WithOptions(controller.Options{RateLimiter: retryLimiter(r.Resync)}).
+		WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
 		Named("config-collector").
 		Complete(r)
 }

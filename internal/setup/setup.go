@@ -50,6 +50,7 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub"
+	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/remote"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
@@ -167,8 +168,10 @@ const (
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
 // Collector controller with its scheduler, and, with the hub role, the Spoke controller, the engine,
 // which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile them, and the
-// report builder, which writes each resource's report from the engine's results. It creates no Collector: the install
-// does. It runs no ModelConfig and no AgentProfile controller. It checks opts before it uses the manager.
+// report builder, which writes each resource's report from the engine's results. Those of the hub role are the code of
+// internal/controller/hub and the packages below it, whose rights are the role manager-hub, which only the installs
+// that run the hub bind. It creates no Collector: the install does. It runs no ModelConfig and no AgentProfile
+// controller. It checks opts before it uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -191,7 +194,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	}
 	// The connection to the spokes that the Spokes record, whose tokens the hub renews there, is the hub's.
 	if runsHub {
-		if err := (&configcontroller.SpokeReconciler{
+		if err := (&hubconfig.SpokeReconciler{
 			Client:            mgr.GetClient(),
 			Scheme:            mgr.GetScheme(),
 			APIReader:         mgr.GetAPIReader(),
@@ -238,17 +241,17 @@ func registerEngine(mgr ctrl.Manager) error {
 	if err := mgr.Add(engine); err != nil {
 		return fmt.Errorf("add the engine: %w", err)
 	}
-	if err := (&configcontroller.RuleReconciler{
+	if err := (&hubconfig.RuleReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Rule controller: %w", err)
 	}
-	if err := (&configcontroller.PlaybookReconciler{
+	if err := (&hubconfig.PlaybookReconciler{
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Catalog: engine.Catalog(),
-		Kinds:   configcontroller.NewKinds(mgr.GetRESTMapper()),
+		Kinds:   hubconfig.NewKinds(mgr.GetRESTMapper()),
 		Plans:   engine,
 		Changes: engine.PlaybookChanges(),
 	}).SetupWithManager(mgr); err != nil {

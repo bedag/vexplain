@@ -70,9 +70,11 @@ linters:
             - pkg: sort
               desc: Should be replaced with slices package
         # Hub and spoke stay separate: the fleet and cluster packages never import each other, and
-        # the spoke's versioned API is the only contract between them. The hub's controller package,
-        # internal/controller/hub, joins the hub's rule; the spoke's controller package joins the
-        # spoke's rule when it exists.
+        # the spoke's versioned API is the only contract between them. The hub's controllers,
+        # internal/controller/hub and the packages below it, join the hub's rule; the spoke's
+        # controller package joins the spoke's rule when it exists. What every mode runs,
+        # internal/controller/config, never imports the hub's controllers, so that the code a spoke
+        # runs never reaches into the hub's.
         spoke-imports-no-hub-code:
           files:
             - "**/internal/apiserver/cluster/**"
@@ -88,6 +90,12 @@ linters:
           deny:
             - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
               desc: the hub reaches the spoke only through the spoke's versioned API
+        every-mode-imports-no-hub-code:
+          files:
+            - "**/internal/controller/config/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/controller/hub
+              desc: what every mode runs never imports the controllers that only the hub runs
         # The engine reaches Kubernetes only through its interfaces, and evidence and results only
         # through the API servers, so that its semantics are tested without any server. depguard
         # sees only direct imports, so the operator's packages that hold clients are denied too.

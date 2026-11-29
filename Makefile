@@ -81,12 +81,16 @@ HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
 # The API servers run with a ServiceAccount of their own, so their markers make their own role too, apiserver in
 # config/apiserver/base, which the manager doesn't hold.
 APISERVER_PACKAGES = ./internal/apiserver/...
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES))" | paste -sd ';' -)
+# The controllers that only the hub runs make a role of their own, manager-hub in config/rbac/hub, which the installs
+# that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's.
+HUB_PACKAGES = ./internal/controller/hub/...
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="$(MANAGER_PACKAGES)" \
 		output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(HUB_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
 	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 

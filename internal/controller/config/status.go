@@ -26,11 +26,11 @@ import (
 	"github.com/bedag/vexplain/internal/conditions"
 )
 
-// writeReady sets ready, with progress, and generation as observed, in conds and observed, which are obj's, and writes
+// WriteReady sets ready, with progress, and generation as observed, in conds and observed, which are obj's, and writes
 // obj's status when that, or changed, changed it: writing only a change, a retry of an unchanged object costs no API
 // call. A NotFound means the object went since it was read, and is no error. Any other error, a conflict included, is
 // returned, and controller-runtime retries with a back-off.
-func writeReady(ctx context.Context, c client.Client, obj client.Object, conds *[]metav1.Condition, observed **int64,
+func WriteReady(ctx context.Context, c client.Client, obj client.Object, conds *[]metav1.Condition, observed **int64,
 	generation int64, ready metav1.Condition, progress conditions.Progress, changed bool) error {
 	changed = conditions.SetReady(conds, ready, progress) || changed
 	changed = conditions.Observe(observed, generation) || changed
