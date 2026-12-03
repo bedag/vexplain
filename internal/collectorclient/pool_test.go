@@ -17,6 +17,7 @@ limitations under the License.
 package collectorclient_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -25,22 +26,16 @@ import (
 	"testing"
 	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	"github.com/bedag/vexplain/internal/collectorclient"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 func TestThePoolCallsACollectorAtItsServiceOverMutualTLS(t *testing.T) {
@@ -184,27 +179,13 @@ func TestThePoolCompressesItsCallsAndTakesMessagesUpTo16MiB(t *testing.T) {
 	require.NoError(t, e.pool.Health(t.Context(), "hello-gzip"))
 	require.Equal(t, []string{"gzip"}, r.compressionsOfCalls())
 
-	// An answer of 5 MiB, more than gRPC takes by default.
-	big := eventOf(t, helloType, subject.Image(digest(1)), map[string]string{"blob": strings.Repeat("a", 5<<20)})
+	// Capabilities of 5 MiB, more than gRPC takes by default.
 	h := newHello(collector.RoleSpoke)
-	h.greeter = func(collector.InvokeRequest) ([]cloudevents.Event, *collector.Failure, error) {
-		return []cloudevents.Event{big}, nil, nil
-	}
+	h.settingsSchema = []byte(`{"type": "object", "description": "` + strings.Repeat("a", 5<<20) + `"}`)
 	e.serve("hello-big", h)
-	events, failure, err := e.pool.Invoke(t.Context(), "hello-big", greeting(1))
+	capabilities, err := e.pool.Capabilities(t.Context(), "hello-big")
 	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Equal(t, ids(big), ids(events...))
-	require.Equal(t, big.Data(), events[0].Data())
-}
-
-// greeting is a request of the operation greet for the image of digest(n), in the spoke's role.
-func greeting(n int) *collectorv1alpha1.InvokeRequest {
-	return &collectorv1alpha1.InvokeRequest{
-		Operation: greet,
-		Subject:   subject.Image(digest(n)),
-		Role:      collectorv1alpha1.Role_ROLE_SPOKE,
-	}
+	require.True(t, bytes.Equal(h.settingsSchema, capabilities.GetSettingsSchema()), "the whole schema")
 }
 
 func TestACallToANameThatNoCollectorCanHaveFails(t *testing.T) {
@@ -214,107 +195,4 @@ func TestACallToANameThatNoCollectorCanHaveFails(t *testing.T) {
 		require.Error(t, err, "%q", name)
 	}
 	require.Empty(t, e.dialedAddresses(), "the pool dials nothing for a name that no Collector can have")
-}
-
-func TestUsable(t *testing.T) {
-	t.Parallel()
-	collectorWith := func(capabilities bool, ready ...metav1.Condition) *configv1alpha1.Collector {
-		c := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "hello"}}
-		if capabilities {
-			c.Status.Capabilities = &configv1alpha1.CollectorCapabilities{
-				Roles: []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleSpoke},
-				Watch: configv1alpha1.CollectorWatchSupported,
-			}
-		}
-		for _, condition := range ready {
-			meta.SetStatusCondition(&c.Status.Conditions, condition)
-		}
-		return c
-	}
-	condition := func(value metav1.ConditionStatus, reason string) metav1.Condition {
-		return metav1.Condition{Type: configv1alpha1.ConditionReady, Status: value, Reason: reason}
-	}
-	deleting := collectorWith(true, condition(metav1.ConditionTrue, configv1alpha1.ReasonHealthy))
-	deleting.DeletionTimestamp = &metav1.Time{Time: time.Now()}
-
-	for name, tc := range map[string]struct {
-		collector *configv1alpha1.Collector
-		usable    bool
-	}{
-		"recorded capabilities, and no Ready yet": {collectorWith(true), true},
-		"NoData, until the first health check": {
-			collectorWith(true, condition(metav1.ConditionUnknown, configv1alpha1.ReasonNoData)), true},
-		"Progressing, while the Deployment rolls out": {
-			collectorWith(true, condition(metav1.ConditionUnknown, configv1alpha1.ReasonProgressing)), true},
-		"Healthy": {collectorWith(true, condition(metav1.ConditionTrue, configv1alpha1.ReasonHealthy)), true},
-		"no capabilities recorded": {
-			collectorWith(false, condition(metav1.ConditionUnknown, configv1alpha1.ReasonNoData)), false},
-		"CollectorFailing": {
-			collectorWith(true, condition(metav1.ConditionFalse, configv1alpha1.ReasonCollectorFailing)), false},
-		"PackageInvalid": {
-			collectorWith(true, condition(metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)), false},
-		"IncompatibleAPI": {
-			collectorWith(true, condition(metav1.ConditionFalse, configv1alpha1.ReasonIncompatibleAPI)), false},
-		"SettingsInvalid": {
-			collectorWith(true, condition(metav1.ConditionFalse, configv1alpha1.ReasonSettingsInvalid)), false},
-		"MissingPermissions": {
-			collectorWith(true, condition(metav1.ConditionFalse, configv1alpha1.ReasonMissingPermissions)), false},
-		"RuntimeConfigInvalid": {
-			collectorWith(true, condition(metav1.ConditionFalse, configv1alpha1.ReasonRuntimeConfigInvalid)), false},
-		"WrongRole, from phase 6": {collectorWith(true, condition(metav1.ConditionFalse, "WrongRole")), false},
-		// The reasons are an open set. A collector that is False for a reason that this version doesn't know gets
-		// no requests: what it would deliver is missing, and missing evidence settles nothing.
-		"False for a reason that this version doesn't know": {
-			collectorWith(true, condition(metav1.ConditionFalse, "SomethingNew")), false},
-		"being deleted": {deleting, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tc.usable, collectorclient.Usable(tc.collector))
-		})
-	}
-}
-
-// The hub asks for evidence by an operation, so a collector that takes the spoke role only can't be asked.
-func TestOperationForNeedsTheHubRole(t *testing.T) {
-	t.Parallel()
-	collectorOf := func(roles ...configv1alpha1.CollectorRole) *configv1alpha1.Collector {
-		return &configv1alpha1.Collector{Status: configv1alpha1.CollectorStatus{
-			Version: ptr.To("1.0.0"),
-			Capabilities: &configv1alpha1.CollectorCapabilities{Roles: roles, Operations: []configv1alpha1.CollectorOperation{
-				{Name: greet, Produces: []string{helloType}}}},
-		}}
-	}
-
-	_, ok := collectorclient.OperationFor(collectorOf(configv1alpha1.CollectorRoleSpoke), helloType)
-	require.False(t, ok, "a collector in the spoke role only")
-	op, ok := collectorclient.OperationFor(collectorOf(configv1alpha1.CollectorRoleHub), helloType)
-	require.True(t, ok)
-	require.Equal(t, greet, op.Name)
-}
-
-// A request is about a subject, and runs an operation in the hub role: of a collector of both roles, never an
-// operation that the spoke runs, and never a source's, which answers about entry points, whatever type it produces. An
-// operation without a role, as an older operator recorded it, runs in the collector's.
-func TestOperationForRunsAHubOperationAboutASubject(t *testing.T) {
-	t.Parallel()
-	hub, spoke := configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke
-	collectorOf := func(ops ...configv1alpha1.CollectorOperation) *configv1alpha1.Collector {
-		return &configv1alpha1.Collector{Status: configv1alpha1.CollectorStatus{Version: ptr.To("1.0.0"),
-			Capabilities: &configv1alpha1.CollectorCapabilities{Roles: []configv1alpha1.CollectorRole{hub, spoke},
-				Operations: ops}}}
-	}
-	ofSpoke := configv1alpha1.CollectorOperation{Name: "local", Role: &spoke, Produces: []string{helloType}}
-	source := configv1alpha1.CollectorOperation{Name: "lookup", Role: &hub, Parameters: []string{"addresses"},
-		Produces: []string{helloType}}
-
-	_, ok := collectorclient.OperationFor(collectorOf(ofSpoke, source), helloType)
-	require.False(t, ok, "neither the spoke's operation nor a source's")
-	op, ok := collectorclient.OperationFor(collectorOf(ofSpoke, source,
-		configv1alpha1.CollectorOperation{Name: greet, Role: &hub, Produces: []string{helloType}}), helloType)
-	require.True(t, ok)
-	require.Equal(t, greet, op.Name)
-	op, ok = collectorclient.OperationFor(collectorOf(configv1alpha1.CollectorOperation{Name: greet,
-		Produces: []string{helloType}}), helloType)
-	require.True(t, ok, "an operation of a status that an older operator recorded")
-	require.Equal(t, greet, op.Name)
 }

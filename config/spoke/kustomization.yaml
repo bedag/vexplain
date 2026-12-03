@@ -1,5 +1,5 @@
 # A spoke's install: the manager in Spoke mode, which only collects in its own cluster, with the presence and network
-# reach collectors, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner, no agent and no rules,
+# reach collectors, the spoke's API server, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner and no rules,
 # since the hub judges what the spoke collects.
 namespace: vexplain-system
 
@@ -7,10 +7,11 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
+- ../apiserver/spoke
 - ../rbac/hub-access
-# Only the manager's and the agent workers' pods may call the collectors' API.
+# Only the manager's pods may call the collectors' API.
 - ../network-policy
-# The manager's metrics, which hold the counters of presence and of the store sink: they exist only on a spoke.
+# The manager's metrics.
 - metrics_service.yaml
 
 components:
@@ -26,24 +27,30 @@ patches:
   target:
     kind: Deployment
     name: vexplain-controller-manager
-# What the hub judges, and the hub's own collectors, stay out. The rules and the playbooks go by kind, since a spoke
-# keeps none; the rest by name, so that a new default has to be named here to stay out.
+# The spoke's manager runs no engine, whose runs set the manager's memory in config/manager, so it keeps the limits it
+# had before the engine: 512Mi, with the runtime's soft limit at 400MiB.
 - patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Rule
+    apiVersion: apps/v1
+    kind: Deployment
     metadata:
-      name: removed
+      name: controller-manager
+    spec:
+      template:
+        spec:
+          containers:
+          - name: manager
+            env:
+            - name: GOMEMLIMIT
+              value: 400MiB
+            resources:
+              limits:
+                memory: 512Mi
+              requests:
+                memory: 512Mi
   target:
-    kind: Rule
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Playbook
-    metadata:
-      name: removed
-  target:
-    kind: Playbook
+    kind: Deployment
+    name: vexplain-controller-manager
+# The hub's own collectors stay out, by name, so that a new default has to be named here to stay out.
 - patch: |-
     $patch: delete
     apiVersion: config.vexplain.bedag.ch/v1alpha1

@@ -1,0 +1,8 @@
+# The role of the controllers that only the hub runs, manager-hub, which controller-gen generates from the markers of
+# internal/controller/hub and the packages below it, and its bindings to the manager. The installs that run the hub
+# include it besides ../rbac: the default install, and so the hub's, and the end-to-end suite's. A spoke's install
+# leaves it out, so that its manager holds no right of the hub's controllers.
+resources:
+- role.yaml
+- cluster_role_binding.yaml
+- role_binding.yaml

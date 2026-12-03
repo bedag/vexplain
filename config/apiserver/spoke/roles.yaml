@@ -1,0 +1,35 @@
+# Both roles are YAML. report-viewer needs a label that a marker doesn't give. soc-reader's bindings are YAML, and a
+# marker would put its rules into the apiserver role in config/apiserver/base, which the server holds.
+# The resource owners read their namespace's reports through the view role they hold. soc-reader holds every resource of
+# the group; admins hold it anyway, and an admin binds it to the SOC, whose group is the platform's own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: report-viewer
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+- apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - reports
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: soc-reader
+rules:
+- apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - evidences
+  - reports
+  - clusterreports
+  verbs:
+  - get
+  - list
+  - watch

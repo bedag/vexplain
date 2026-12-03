@@ -590,7 +590,7 @@ func TestAFailedCatalogerKeepsTheCoverageOfBothEventsOfItsManifest(t *testing.T)
 
 // A registry that refuses every login, or wants one where there is none, fails the scan with Unauthorized, as the
 // scan's error line says. The failure names the registry that the scan pulled from, and the Secret of each login that
-// it tried, in that order (decision 0047), and nothing of their content.
+// it tried, in that order, and nothing of their content.
 func TestScanGivesUnauthorizedWhenTheRegistryRefusesThePull(t *testing.T) {
 	for name, tc := range map[string]struct {
 		settings, message string
@@ -643,7 +643,7 @@ func TestScanReturnsAnErrorOfTheJobRunner(t *testing.T) {
 }
 
 // The collector finds its own image, which its scan Jobs run, when a scan needs it: it starts without its permissions,
-// which vexplain grants once it has read them (decision 0041). A scan whose image can't be found fails with an error
+// which vexplain grants once it has read them. A scan whose image can't be found fails with an error
 // that says so, before it reads a pod or a pull secret, and runs no Job. The next scan asks for the image again.
 func TestAScanThatCantFindTheCollectorsImageFailsAlone(t *testing.T) {
 	refused := errors.New(`pods "vexplain-collector-scanner-5d8f9-x2k4p" is forbidden`)
@@ -805,7 +805,7 @@ func TestAScanThatWaitsForASlotEndsWithItsCall(t *testing.T) {
 	require.Len(t, runner.ran(), 1)
 }
 
-// The scan Job runs the collector's own image with the scan subcommand and 2a's arguments, in the collector's
+// The scan Job runs the collector's own image with the scan subcommand and the scan's flags, in the collector's
 // namespace, with the credentials of the pod, the settings, and the label of vexplain's own
 // pods, so that no presence collector takes its pod for a workload.
 func TestTheScanJobIsWhatTheSettingsSay(t *testing.T) {
@@ -878,7 +878,7 @@ func TestTheScanJobOfDefaultSettings(t *testing.T) {
 
 // The settings' resources are added to the default ones: memory keeps its default request and limit of 2 GiB unless
 // the settings name memory, and a scan pod always has a memory limit, which is its request when the settings give a
-// request alone (decision 0022: each scan Job has its own limits).
+// request alone (each scan Job has its own limits).
 func TestTheScanPodKeepsItsDefaultMemoryUnlessTheSettingsNameMemory(t *testing.T) {
 	quantity := resource.MustParse
 	for name, tc := range map[string]struct {
@@ -1077,7 +1077,7 @@ const (
 	thirdRepository     = "c.example/team-a/app"
 )
 
-// Without a pod, a scan tries the request's repositories in turn until one pulls (decision 0066): first those of a
+// Without a pod, a scan tries the request's repositories in turn until one pulls: first those of a
 // registry that the admin's logins cover, then the others, each in sorted order. Clusters that pull one digest through
 // different registries are normal in a fleet, and a registry without a login mustn't fail an image that another serves.
 // Each registry that the scan tries is logged.
@@ -1447,7 +1447,7 @@ func secretNames(n int) string {
 }
 
 // A memory limit of 0 means no memory limit, and a memory request alone is the limit too, so either would let a scan
-// pod run without one (decision 0022: each scan Job has its own limits). The settings are refused, and say why, and a
+// pod run without one (each scan Job has its own limits). The settings are refused, and say why, and a
 // scan that carries them runs no Job. A scan pod reserves the memory that it needs, so a request of 0 is refused even
 // below a limit.
 func TestAScanPodWithoutAMemoryLimitIsRefused(t *testing.T) {
@@ -1583,7 +1583,7 @@ func TestTheCapabilitiesOfTheScanner(t *testing.T) {
 	}, caps.Permissions)
 }
 
-// ---- environment variables of the scan pods (decision 0037) ----
+// ---- environment variables of the scan pods ----
 
 // scanPodEnv is the scanPod setting that gives a scan pod a proxy: one variable with a value, one from a key of a
 // Secret in the pod's namespace, which is vexplain's.
@@ -1601,8 +1601,8 @@ func scanPodEnvVars() []corev1.EnvVar {
 	}
 }
 
-// The Job that a scan makes has the environment of scanPod after the collector's own variables, and keeps 0022's
-// isolation: no API token, no service links, a user without privilege, a read-only root filesystem.
+// The Job that a scan makes has the environment of scanPod after the collector's own variables, and keeps the
+// isolation of a scan Job: no API token, no service links, a user without privilege, a read-only root filesystem.
 func TestTheScanJobsContainerGetsTheEnvironmentOfScanPodAndStaysIsolated(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 	_, failure, err := f.scanner.Invoke(t.Context(), request(scanPodEnv))
@@ -1766,7 +1766,7 @@ func canariesOf(logins ...registryLogin) []string {
 }
 
 // The values of the pull secrets never leave the scan Job's Secret: they are never logged, nor emitted in an error, a
-// failure (which the image's status shows), an event or a metric (decision 0047). A scan whose registry refused every
+// failure (which the image's status shows), an event or a metric. A scan whose registry refused every
 // login fails with Unauthorized, and its message names the registry and the Secrets, and holds none of the canary
 // values of the Secrets; nor does anything that the scanner logs, its metrics, or the error of a Secret that doesn't
 // parse. The conformance suite's canaries check evidence in the same way.

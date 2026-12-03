@@ -961,7 +961,7 @@ func TestScanWithCredentials(t *testing.T) {
 }
 
 // A scan Job's Secret holds a config for each pull secret that has a login for the registry, the
-// workload's first, then the admin's (decision 0047). The scan tries their logins in that order until
+// workload's first, then the admin's. The scan tries their logins in that order until
 // the registry takes one, and never sends one that is for another registry. When it takes none, the
 // scan fails with Unauthorized, and its lines say nothing of the logins.
 func TestScanTriesEachLoginInOrderUntilTheRegistryTakesOne(t *testing.T) {

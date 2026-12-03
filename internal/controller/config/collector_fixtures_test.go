@@ -62,7 +62,7 @@ import (
 const (
 	// collectorLabel is the label of everything that the deployer makes for a Collector, with the Collector's name.
 	collectorLabel = "vexplain.bedag.ch/collector"
-	// evidenceFinalizer is the finalizer through which the deployer deletes a deleted Collector's evidence.
+	// evidenceFinalizer is the finalizer through which the deployer deletes a deleted Collector's TLS Secret.
 	evidenceFinalizer = "vexplain.bedag.ch/evidence"
 	// tlsDir is where a collector's Deployment mounts its TLS Secret, as the collector's contract says.
 	tlsDir = "/run/vexplain/tls"

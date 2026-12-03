@@ -17,6 +17,7 @@ limitations under the License.
 package setup_test
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,39 +27,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
 
-	inventoryv1alpha1 "github.com/bedag/vexplain/api/inventory/v1alpha1"
-	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/setup"
 )
-
-// The inventory group is written only by the operator (design 6.1). Whoever could write Evidence could write evidence
-// that settles findings, so the install ships no role that grants a write on the group, besides the operator's own:
-// the manager's, and the agent workers', which write the tool outputs and the ledgers of their cases. It ships the
-// roles that read it: reading settles nothing.
-func TestTheInstallGrantsNoWriteOfTheInventoryGroupButTheOperators(t *testing.T) {
-	writes := []string{verbCreate, "update", "patch", "delete", "deletecollection", "*"}
-	var readers []string
-	for key, object := range render(t, "default") {
-		kind, name, _ := strings.Cut(key, "/")
-		if (kind != kindClusterRole && kind != kindRole) || name == "vexplain-manager-role" || name == "vexplain-agent-role" {
-			continue
-		}
-		for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {
-			if !slices.Contains(rule.APIGroups, inventoryv1alpha1.GroupVersion.Group) && !slices.Contains(rule.APIGroups, "*") {
-				continue
-			}
-			for _, verb := range rule.Verbs {
-				require.NotContains(t, writes, verb, "%s grants %s on %v", key, verb, rule.Resources)
-			}
-			readers = append(readers, rule.Resources...)
-		}
-	}
-	require.ElementsMatch(t, []string{"evidences", "imageinventories", "imageinventories/status",
-		"imageverdicts", "imageverdicts/status", "playbookclusterstatuses", "playbookclusterstatuses/status", "ledgers"},
-		readers, "the viewer roles of the group stay")
-}
 
 // rolesIn returns the ClusterRoles and Roles of a file of config/rbac, by kind and name.
 func rolesIn(t *testing.T, file string) map[string]rbacv1.ClusterRole {
@@ -74,6 +49,15 @@ func rolesIn(t *testing.T, file string) map[string]rbacv1.ClusterRole {
 	return roles
 }
 
+// managerRoles returns the manager's roles, by kind and name: manager-role, of what every mode runs, in
+// config/rbac/role.yaml, and manager-hub, of what only the hub runs, in config/rbac/hub/role.yaml.
+func managerRoles(t *testing.T) map[string]rbacv1.ClusterRole {
+	t.Helper()
+	roles := rolesIn(t, "role.yaml")
+	maps.Copy(roles, rolesIn(t, filepath.Join("hub", "role.yaml")))
+	return roles
+}
+
 // verbsOn returns the verbs that the rules grant on the resource of the API group.
 func verbsOn(rules []rbacv1.PolicyRule, group, resource string) []string {
 	var verbs []string
@@ -86,43 +70,32 @@ func verbsOn(rules []rbacv1.PolicyRule, group, resource string) []string {
 	return slices.Compact(verbs)
 }
 
-// The manager no longer reads the LLM key, which only the agent workers read: no cache of the manager holds a Secret,
-// so its roles watch none. What it keeps on Secrets serves its own code: the certificates that it issues, and the
-// check of the MCP collectors' headers.
+// The manager never reads the LLM key: no cache of the manager holds a Secret,
+// so its roles watch none. What it keeps on Secrets serves its own code: the certificates that it issues, the
+// check of the MCP collectors' headers, and the hub's tokens for its spokes.
 func TestTheManagersRoleWatchesNoSecret(t *testing.T) {
-	roles := rolesIn(t, "role.yaml")
+	roles := managerRoles(t)
 	require.Contains(t, roles, "Role/manager-role")
+	require.Contains(t, roles, "Role/manager-hub")
 	for name, role := range roles {
 		require.NotContains(t, verbsOn(role.Rules, "", "secrets"), "watch", name)
 	}
 }
 
-// The workers' role comes from the markers of their own packages: they claim and judge the cases in the Assessments'
-// status, and read the Secrets of the operator's namespace, the LLM key, the MCP collectors' headers and their client
-// certificate, and no Secret elsewhere. Of the Leases of that namespace, the manager's among them, they read and renew
-// their own alone; a create can't be narrowed by name.
-func TestTheAgentsRoleJudgesTheCasesAndReadsTheSecretsOfItsNamespace(t *testing.T) {
-	roles := rolesIn(t, filepath.Join("agent", "role.yaml"))
-	cluster, namespaced := roles["ClusterRole/agent-role"], roles["Role/agent-role"]
-	require.Contains(t, verbsOn(cluster.Rules, triagev1alpha1.GroupVersion.Group, "assessments/status"), "update")
-	require.Empty(t, verbsOn(cluster.Rules, "", "secrets"), "no Secret outside the operator's namespace")
-	require.Equal(t, "vexplain-system", namespaced.Namespace)
-	require.Equal(t, readVerbs, verbsOn(namespaced.Rules, "", "secrets"))
-	require.Empty(t, verbsOn(cluster.Rules, "coordination.k8s.io", "leases"), "no Lease outside the operator's namespace")
-	// The verbs on the workers' own Lease, by its name, and on any Lease.
-	leases := map[bool][]string{}
-	for _, rule := range namespaced.Rules {
-		if slices.Contains(rule.Resources, "leases") {
-			own := slices.Equal(rule.ResourceNames, []string{"agent.vexplain.bedag.ch"})
-			leases[own] = append(leases[own], rule.Verbs...)
-		}
-	}
-	require.Equal(t, map[bool][]string{true: {"get", "update"}, false: {"create"}}, leases)
-}
-
 const (
 	verbCreate = "create"
+	verbDelete = "delete"
 	verbGet    = "get"
+	verbList   = "list"
+	verbPatch  = "patch"
+	verbUpdate = "update"
+	verbWatch  = "watch"
+	// installDefault is the directory of the single-cluster install.
+	installDefault = "default"
+	installHub     = "hub"
+	installSpoke   = "spoke"
+	// installE2E is the install of the end-to-end suite, as a directory relative to config.
+	installE2E = "../test/e2e/config"
 	// hubName is the hub's ServiceAccount on a spoke, with the install's prefix.
 	hubName = "vexplain-hub"
 	// The kinds and the Collector name below are what the tests look for in a render.
@@ -133,12 +106,15 @@ const (
 	kindServiceAccount     = "ServiceAccount"
 	kindClusterRoleBinding = "ClusterRoleBinding"
 	collectorScanner       = "scanner"
+	kindAPIService         = "APIService"
+	argSpoke               = "--mode=spoke"
+	argHub                 = "--mode=hub"
 )
 
 var readVerbs = []string{"get", "list", "watch"}
 
-// On a spoke the hub reads what it copies and nothing more, and renews its own token: a read of five kinds, and the
-// creation of the token of its own ServiceAccount alone. The manager's role has no part in it.
+// On a spoke the hub reads what its check of the spoke reads and nothing more, and renews its own token: a read of two
+// kinds, and the creation of the token of its own ServiceAccount alone. The manager's role has no part in it.
 func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("hub-access", "role.yaml"))
 	require.Len(t, roles, 2)
@@ -156,10 +132,7 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 	slices.Sort(got)
 	require.Equal(t, []string{
 		"/namespaces",
-		"config.vexplain.bedag.ch/collectors",
 		"config.vexplain.bedag.ch/operatorconfigs",
-		"inventory.vexplain.bedag.ch/evidences",
-		"inventory.vexplain.bedag.ch/imageinventories",
 	}, got)
 
 	require.Equal(t, "vexplain-system", namespaced.Namespace)
@@ -168,8 +141,8 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 		ResourceNames: []string{hubName}, Verbs: []string{verbCreate},
 	}}, namespaced.Rules)
 
-	// The hub's package is left out of the manager's role, which stays as it was.
-	for name, role := range rolesIn(t, "role.yaml") {
+	// The markers of the hub-access package are in neither of the manager's roles.
+	for name, role := range managerRoles(t) {
 		require.Empty(t, verbsOn(role.Rules, "", "serviceaccounts/token"), name)
 	}
 }
@@ -178,7 +151,7 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 // admins allows: a patch of their status.
 func TestTheSpokesAdminMayClearTheRecordedIdentity(t *testing.T) {
 	admin := rolesIn(t, "config_spoke_admin_role.yaml")["ClusterRole/config-spoke-admin-role"]
-	require.Equal(t, []string{verbGet, "patch"}, verbsOn(admin.Rules, "config.vexplain.bedag.ch", "spokes/status"))
+	require.Equal(t, []string{verbGet, verbPatch}, verbsOn(admin.Rules, "config.vexplain.bedag.ch", "spokes/status"))
 }
 
 // render builds the install in config/<dir> with the kustomize that the Makefile pins, and returns its objects by
@@ -214,8 +187,30 @@ func as[T any](t *testing.T, object map[string]any) T {
 // managerArgs returns the arguments of the manager's container in a rendered install.
 func managerArgs(t *testing.T, objects map[string]map[string]any) []string {
 	t.Helper()
+	return managerOf(t, objects).Args
+}
+
+// managerOf returns the manager's container in a rendered install.
+func managerOf(t *testing.T, objects map[string]map[string]any) corev1.Container {
+	t.Helper()
 	require.Contains(t, objects, "Deployment/vexplain-controller-manager")
-	return as[appsv1.Deployment](t, objects["Deployment/vexplain-controller-manager"]).Spec.Template.Spec.Containers[0].Args
+	return as[appsv1.Deployment](t, objects["Deployment/vexplain-controller-manager"]).Spec.Template.Spec.Containers[0]
+}
+
+// Each manager's limits follow its memory: a hub's runs decode the records that their rules read, and a spoke's
+// manager runs no engine, so it keeps the limits it had before the engine.
+func TestEachManagerHasTheLimitsOfItsInstall(t *testing.T) {
+	withEngine := struct{ memory, goMemLimit string }{"1Gi", "800MiB"}
+	for dir, want := range map[string]struct{ memory, goMemLimit string }{
+		installDefault: withEngine,
+		installHub:     withEngine,
+		installSpoke:   {"512Mi", "400MiB"},
+	} {
+		manager := managerOf(t, render(t, dir))
+		require.Equal(t, want.memory, manager.Resources.Limits.Memory().String(), dir)
+		require.Equal(t, want.memory, manager.Resources.Requests.Memory().String(), dir)
+		require.Contains(t, manager.Env, corev1.EnvVar{Name: "GOMEMLIMIT", Value: want.goMemLimit}, dir)
+	}
 }
 
 // kinds returns the names of the rendered objects of a kind.
@@ -230,19 +225,17 @@ func kinds(objects map[string]map[string]any, kind string) []string {
 	return names
 }
 
-// Each install sets the mode that it runs (design 5.1). A spoke ships the collectors that need its cluster and the
-// hub's access, and neither the scanner nor the agent. A hub ships no presence and no network reach. The single-cluster
+// Each install sets the mode that it runs. A spoke ships the collectors that need its cluster and the
+// hub's access, and not the scanner. A hub ships no presence and no network reach. The single-cluster
 // install passes no mode, so it stays HubAndSpoke.
 func TestEachInstallRunsItsMode(t *testing.T) {
-	hub, spoke, single := render(t, "hub"), render(t, "spoke"), render(t, "default")
+	hub, spoke, single := render(t, installHub), render(t, installSpoke), render(t, installDefault)
 
 	require.Contains(t, managerArgs(t, hub), "--mode=Hub")
 	require.Equal(t, []string{"advisories", collectorScanner, "vulnerabilities"}, kinds(hub, "Collector"))
-	require.Contains(t, hub, "Deployment/vexplain-agent")
 
 	require.Contains(t, managerArgs(t, spoke), "--mode=Spoke")
 	require.Equal(t, []string{"network-reach", "workloads"}, kinds(spoke, "Collector"))
-	require.NotContains(t, spoke, "Deployment/vexplain-agent")
 	// A kind that a new default adds reaches every spoke, so the kinds that a spoke holds are pinned.
 	spokeKinds := make([]string, 0, len(spoke))
 	for key := range spoke {
@@ -250,8 +243,9 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 		spokeKinds = append(spokeKinds, kind)
 	}
 	slices.Sort(spokeKinds)
-	require.Equal(t, []string{"ClusterRole", kindClusterRoleBinding, "Collector", "CustomResourceDefinition", kindDeployment,
-		"Namespace", "NetworkPolicy", "Role", kindRoleBinding, "Service", kindServiceAccount}, slices.Compact(spokeKinds))
+	require.Equal(t, []string{kindAPIService, "ClusterRole", kindClusterRoleBinding, "Collector", "CustomResourceDefinition", kindDeployment,
+		"Namespace", "NetworkPolicy", "PersistentVolumeClaim", "Role", kindRoleBinding, "Service", kindServiceAccount},
+		slices.Compact(spokeKinds))
 
 	for _, arg := range managerArgs(t, single) {
 		require.NotContains(t, arg, "--mode")
@@ -262,7 +256,7 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 // A binding names a ServiceAccount that the install creates. One that it doesn't create would give its rights to
 // whoever creates that account, in whatever namespace the name resolves to.
 func TestEveryBindingOfAnInstallNamesItsOwnServiceAccount(t *testing.T) {
-	for _, dir := range []string{"default", "hub", "spoke"} {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		accounts := map[string]bool{}
 		for key, object := range objects {
@@ -283,11 +277,43 @@ func TestEveryBindingOfAnInstallNamesItsOwnServiceAccount(t *testing.T) {
 	}
 }
 
+// The manager holds the roles of what its install runs. Every install binds it manager-role, of what every mode runs,
+// and the installs that run the hub, the end-to-end suite's included, bind it manager-hub besides, each a ClusterRole
+// and a Role of the operator's namespace. A spoke's manager holds no right of the hub's controllers.
+func TestEachInstallBindsTheManagerTheRolesOfWhatItRuns(t *testing.T) {
+	manager := rbacv1.Subject{Kind: kindServiceAccount, Name: "vexplain-controller-manager", Namespace: "vexplain-system"}
+	everyMode := []string{"ClusterRole/vexplain-collector", "ClusterRole/vexplain-collector-namespaced",
+		"ClusterRole/vexplain-manager-role", "ClusterRole/vexplain-metrics-auth-role",
+		"Role/vexplain-leader-election-role", "Role/vexplain-manager-role"}
+	withHub := append(slices.Clone(everyMode), "ClusterRole/vexplain-manager-hub", "Role/vexplain-manager-hub")
+	slices.Sort(withHub)
+	for dir, want := range map[string][]string{
+		installDefault: withHub, installHub: withHub, installE2E: withHub, installSpoke: everyMode,
+	} {
+		objects := render(t, dir)
+		var bound []string
+		for key, object := range objects {
+			if kind, _, _ := strings.Cut(key, "/"); kind != kindRoleBinding && kind != kindClusterRoleBinding {
+				continue
+			}
+			binding := as[rbacv1.RoleBinding](t, object)
+			if !slices.Contains(binding.Subjects, manager) {
+				continue
+			}
+			role := binding.RoleRef.Kind + "/" + binding.RoleRef.Name
+			require.Contains(t, objects, role, "%s: %s binds a role that the install doesn't ship", dir, key)
+			bound = append(bound, role)
+		}
+		slices.Sort(bound)
+		require.Equal(t, want, bound, dir)
+	}
+}
+
 // A spoke runs no scanner, and the hub reads what it copies from there: its manager holds no read of Secrets outside
-// the operator's namespace and no write of Jobs, which decision 0066 keeps off a spoke. It serves its metrics, and
+// the operator's namespace and no write of Jobs, which a spoke never needs. It serves its metrics, and
 // shields the collectors' API like the other installs.
 func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
-	spoke := render(t, "spoke")
+	spoke := render(t, installSpoke)
 	for key, object := range spoke {
 		kind, _, _ := strings.Cut(key, "/")
 		if kind != kindClusterRole {
@@ -320,7 +346,7 @@ func TestASpokeHoldsNothingOfTheScanner(t *testing.T) {
 // The hub's access on a spoke, by the names that the prefix and the namespace give. The Role names the ServiceAccount,
 // which kustomize's prefix doesn't do for resourceNames.
 func TestTheHubsAccessRendersWithTheInstallsNames(t *testing.T) {
-	spoke := render(t, "spoke")
+	spoke := render(t, installSpoke)
 	require.Contains(t, spoke, "ServiceAccount/"+hubName)
 	require.Equal(t, "vexplain-system", spoke["ServiceAccount/"+hubName]["metadata"].(map[string]any)["namespace"])
 	require.Contains(t, spoke, "Role/vexplain-hub-reader")
@@ -341,7 +367,7 @@ func TestTheHubsAccessRendersWithTheInstallsNames(t *testing.T) {
 // Collector can take over one of them.
 func TestTheInstallsRolesDontTakeTheNamesOfCollectorGrants(t *testing.T) {
 	reserved := []string{"vexplain-collector-defaults", "vexplain-collector-namespaced", "vexplain-collector-namespaced-defaults"}
-	for _, dir := range []string{"default", "spoke"} {
+	for _, dir := range []string{installDefault, installSpoke} {
 		for key := range render(t, dir) {
 			kind, name, _ := strings.Cut(key, "/")
 			if kind == kindClusterRole || kind == kindRole || kind == kindRoleBinding || kind == kindClusterRoleBinding {
@@ -351,4 +377,436 @@ func TestTheInstallsRolesDontTakeTheNamesOfCollectorGrants(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The installs ship the config group's CRDs alone, and no Rule or Playbook: rules and playbooks belong to use cases,
+// which no install ships yet.
+func TestTheInstallShipsOnlyTheConfigGroup(t *testing.T) {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		for key, object := range render(t, dir) {
+			kind, _, _ := strings.Cut(key, "/")
+			require.NotContains(t, []string{"Rule", "Playbook"}, kind, "%s: %s", dir, key)
+			if kind == "CustomResourceDefinition" {
+				require.Equal(t, "config.vexplain.bedag.ch",
+					as[apiextensionsv1.CustomResourceDefinition](t, object).Spec.Group, "%s: %s", dir, key)
+			}
+		}
+	}
+}
+
+// The AgentProfile controller is parked with the triage plane, so the manager's roles hold none of its rules: not its
+// profiles, not the ModelConfigs that it reads, and not the ConfigMaps of its guidance.
+func TestTheManagersRoleHoldsNothingOfTheAgentProfileController(t *testing.T) {
+	roles := managerRoles(t)
+	require.Contains(t, roles, "Role/manager-role")
+	for name, role := range roles {
+		for _, resource := range []string{"agentprofiles", "agentprofiles/status", "modelconfigs", "modelconfigs/status"} {
+			require.Empty(t, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource), "%s: %s", name, resource)
+		}
+		require.Empty(t, verbsOn(role.Rules, "", "configmaps"), "%s: configmaps", name)
+	}
+}
+
+// The agent workers are gone until the triage plane returns: no install runs them or grants them a role.
+func TestTheInstallRunsNoAgentWorkers(t *testing.T) {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		for key := range render(t, dir) {
+			_, name, _ := strings.Cut(key, "/")
+			require.False(t, strings.HasPrefix(name, "vexplain-agent"), "%s: %s", dir, key)
+		}
+	}
+}
+
+// The manager reads and patches its own two APIServices to set their caBundle, and no other: manager-role holds that
+// rule, and manager-hub none on APIServices.
+func TestTheManagersRoleReachesOnlyItsTwoAPIServices(t *testing.T) {
+	var rules []rbacv1.PolicyRule
+	for name, role := range managerRoles(t) {
+		for _, rule := range role.Rules {
+			if slices.Contains(rule.Resources, "apiservices") {
+				require.Equal(t, "ClusterRole/manager-role", name)
+				rules = append(rules, rule)
+			}
+		}
+	}
+	require.Equal(t, []rbacv1.PolicyRule{{
+		APIGroups: []string{"apiregistration.k8s.io"}, Resources: []string{"apiservices"},
+		ResourceNames: []string{"v1alpha1.cluster.vexplain.bedag.ch", "v1alpha1.fleet.vexplain.bedag.ch"},
+		Verbs:         []string{verbGet, verbPatch},
+	}}, rules)
+}
+
+const (
+	spokeServer = "vexplain-spoke-apiserver"
+	hubServer   = "vexplain-hub-apiserver"
+	groupSpoke  = "cluster.vexplain.bedag.ch"
+	groupHub    = "fleet.vexplain.bedag.ch"
+	groupConfig = "config.vexplain.bedag.ch"
+	// The resources of the reports in the spoke's group.
+	reports        = "reports"
+	clusterReports = "clusterreports"
+)
+
+// renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
+type renderedAPIService struct {
+	Spec struct {
+		Service struct {
+			Name, Namespace string
+		}
+		GroupPriorityMinimum  int32
+		VersionPriority       int32
+		CABundle              []byte
+		InsecureSkipTLSVerify bool
+	}
+}
+
+// serverOf returns a rendered API server's Deployment and its container.
+func serverOf(t *testing.T, objects map[string]map[string]any, name string) (appsv1.Deployment, corev1.Container) {
+	t.Helper()
+	require.Contains(t, objects, "Deployment/"+name)
+	deployment := as[appsv1.Deployment](t, objects["Deployment/"+name])
+	return deployment, deployment.Spec.Template.Spec.Containers[0]
+}
+
+// The installs that run the API servers: the default and the hub run both, since every cluster runs a spoke, and a
+// spoke runs its own alone.
+func TestEachInstallRunsItsAPIServerMode(t *testing.T) {
+	for dir, servers := range map[string]map[string]string{
+		installDefault: {spokeServer: argSpoke, hubServer: argHub},
+		installHub:     {spokeServer: argSpoke, hubServer: argHub},
+		installSpoke:   {spokeServer: argSpoke},
+	} {
+		objects := render(t, dir)
+		for name, mode := range servers {
+			_, container := serverOf(t, objects, name)
+			require.Contains(t, container.Args, mode, "%s: %s", dir, name)
+		}
+		require.Len(t, kinds(objects, kindAPIService), len(servers), dir)
+	}
+	require.Equal(t, []string{"v1alpha1." + groupSpoke, "v1alpha1." + groupHub}, kinds(render(t, installHub), kindAPIService))
+	require.Equal(t, []string{"v1alpha1." + groupSpoke}, kinds(render(t, installSpoke), kindAPIService))
+}
+
+// SQLite takes one writer and its volume one pod, so each server runs one pod that is replaced only after the old one
+// is gone, on a claim that holds the store, under the restricted pod security standard.
+func TestTheAPIServersRunOneReplicaThatRecreates(t *testing.T) {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		objects := render(t, dir)
+		for _, name := range []string{spokeServer, hubServer} {
+			if dir == installSpoke && name == hubServer {
+				continue
+			}
+			deployment, container := serverOf(t, objects, name)
+			pod := deployment.Spec.Template.Spec
+			require.EqualValues(t, 1, *deployment.Spec.Replicas, name)
+			require.Equal(t, appsv1.RecreateDeploymentStrategyType, deployment.Spec.Strategy.Type, name)
+
+			var path string
+			for _, arg := range container.Args {
+				if v, ok := strings.CutPrefix(arg, "--sqlite-path="); ok {
+					path = v
+				}
+			}
+			require.NotEmpty(t, path, name)
+			var claim string
+			for _, mount := range container.VolumeMounts {
+				if strings.HasPrefix(path, mount.MountPath+"/") {
+					for _, volume := range pod.Volumes {
+						if volume.Name == mount.Name && volume.PersistentVolumeClaim != nil {
+							claim = volume.PersistentVolumeClaim.ClaimName
+						}
+					}
+				}
+			}
+			require.NotEmpty(t, claim, "%s: no claim is mounted at %s", name, path)
+			require.Contains(t, objects, "PersistentVolumeClaim/"+claim)
+
+			require.True(t, *pod.SecurityContext.RunAsNonRoot, name)
+			require.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, pod.SecurityContext.SeccompProfile.Type, name)
+			sc := container.SecurityContext
+			require.False(t, *sc.AllowPrivilegeEscalation, name)
+			require.True(t, *sc.ReadOnlyRootFilesystem, name)
+			require.Equal(t, []corev1.Capability{"ALL"}, sc.Capabilities.Drop, name)
+			require.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, sc.SeccompProfile.Type, name)
+		}
+	}
+}
+
+// Each server's limits follow its memory: the container's limit, the runtime's soft limit below it, the largest
+// request, and the requests in flight. Both claims hold records of tens of MiB, and the probes wait out a garbage
+// collection under a large write.
+func TestEachAPIServerHasTheLimitsOfItsMode(t *testing.T) {
+	objects := render(t, installHub)
+	for name, want := range map[string]struct {
+		memory, goMemLimit string
+		args               []string
+	}{
+		spokeServer: {"768Mi", "600MiB",
+			[]string{"--max-request-bytes=33554432", "--max-mutating-requests-inflight=2", "--max-requests-inflight=8"}},
+		hubServer: {"1Gi", "800MiB",
+			[]string{"--max-request-bytes=52428800", "--max-mutating-requests-inflight=4", "--max-requests-inflight=16"}},
+	} {
+		_, container := serverOf(t, objects, name)
+		require.Equal(t, want.memory, container.Resources.Limits.Memory().String(), name)
+		require.Equal(t, want.memory, container.Resources.Requests.Memory().String(), name)
+		require.Contains(t, container.Env, corev1.EnvVar{Name: "GOMEMLIMIT", Value: want.goMemLimit}, name)
+		require.Subset(t, container.Args, want.args, name)
+		require.EqualValues(t, 5, container.LivenessProbe.TimeoutSeconds, name)
+		require.EqualValues(t, 5, container.ReadinessProbe.TimeoutSeconds, name)
+		require.Contains(t, objects, "PersistentVolumeClaim/"+name)
+		claim := as[corev1.PersistentVolumeClaim](t, objects["PersistentVolumeClaim/"+name])
+		require.Equal(t, "10Gi", claim.Spec.Resources.Requests.Storage().String(), name)
+	}
+}
+
+// The manager issues each server's certificate under the Secret and the Service that its constants name, and sets the
+// APIService's caBundle: the install has to serve and register under those names.
+func TestTheManagerSignsWhatTheAPIServersServe(t *testing.T) {
+	objects := render(t, installDefault)
+	for _, server := range []setup.APIServer{setup.SpokeAPIServer, setup.HubAPIServer} {
+		service := server.Service
+		require.Contains(t, objects, "Service/"+service)
+		require.Contains(t, objects, "APIService/"+server.APIService)
+		spec := as[renderedAPIService](t, objects["APIService/"+server.APIService]).Spec
+		require.Equal(t, service, spec.Service.Name)
+		require.Equal(t, "vexplain-system", spec.Service.Namespace)
+		require.EqualValues(t, 1000, spec.GroupPriorityMinimum)
+		require.EqualValues(t, 15, spec.VersionPriority)
+
+		deployment, _ := serverOf(t, objects, service)
+		var secrets []string
+		for _, volume := range deployment.Spec.Template.Spec.Volumes {
+			if volume.Secret != nil {
+				secrets = append(secrets, volume.Secret.SecretName)
+			}
+		}
+		require.Equal(t, []string{service + "-tls"}, secrets)
+	}
+}
+
+// An APIService that sets a caBundle or skips the verification would trust something other than the manager's authority.
+func TestTheAPIServicesTrustOnlyTheManagersAuthority(t *testing.T) {
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		for key, object := range render(t, dir) {
+			if kind, _, _ := strings.Cut(key, "/"); kind == kindAPIService {
+				spec := as[renderedAPIService](t, object).Spec
+				require.False(t, spec.InsecureSkipTLSVerify, "%s: %s", dir, key)
+				require.Empty(t, spec.CABundle, "%s: %s", dir, key)
+			}
+		}
+	}
+}
+
+// reachesTheGroups says whether the rule grants on an API group of the two servers, or on all of them.
+func reachesTheGroups(rule rbacv1.PolicyRule) bool {
+	return slices.Contains(rule.APIGroups, groupSpoke) || slices.Contains(rule.APIGroups, groupHub) ||
+		slices.Contains(rule.APIGroups, "*")
+}
+
+// The resource owners read their namespace's reports through view, edit and admin, and nothing else of the groups.
+func TestResourceOwnersReadOnlyTheirReports(t *testing.T) {
+	aggregates := []string{"view", "edit", "admin"}
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		for key, object := range render(t, dir) {
+			if kind, _, _ := strings.Cut(key, "/"); kind != kindClusterRole {
+				continue
+			}
+			role := as[rbacv1.ClusterRole](t, object)
+			aggregated := false
+			for _, level := range aggregates {
+				aggregated = aggregated || role.Labels["rbac.authorization.k8s.io/aggregate-to-"+level] == "true"
+			}
+			if !aggregated {
+				continue
+			}
+			var reaches bool
+			for _, rule := range role.Rules {
+				reaches = reaches || reachesTheGroups(rule)
+			}
+			if !reaches {
+				continue
+			}
+			require.Equal(t, "vexplain-spoke-report-viewer", role.Name, "%s: %s", dir, key)
+			require.Equal(t, []rbacv1.PolicyRule{{
+				APIGroups: []string{groupSpoke}, Resources: []string{reports}, Verbs: readVerbs,
+			}}, role.Rules, dir)
+			require.Equal(t, "true", role.Labels["rbac.authorization.k8s.io/aggregate-to-view"], dir)
+		}
+	}
+	require.Contains(t, render(t, installSpoke), "ClusterRole/vexplain-spoke-report-viewer")
+}
+
+// grantsOnTheGroups returns the verbs that rules grant on the API groups of the two servers, sorted, by group and
+// resource.
+func grantsOnTheGroups(rules []rbacv1.PolicyRule) map[string][]string {
+	grants := map[string][]string{}
+	for _, rule := range rules {
+		if !reachesTheGroups(rule) {
+			continue
+		}
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				grants[group+"/"+resource] = append(grants[group+"/"+resource], rule.Verbs...)
+			}
+		}
+	}
+	for key, verbs := range grants {
+		slices.Sort(verbs)
+		grants[key] = slices.Compact(verbs)
+	}
+	return grants
+}
+
+// reportWrites are the verbs with which the report builder keeps the reports of the hub's own cluster.
+var reportWrites = []string{verbCreate, "delete", verbGet, verbList, verbUpdate}
+
+// managerGrants are what the manager holds on the two servers' groups, through manager-hub: the engine reads the hub's
+// evidence and keeps its results there, and the report builder reads the results and keeps the reports of the hub's
+// own cluster through its spoke API server.
+var managerGrants = map[string][]string{
+	groupHub + "/evidences":           readVerbs,
+	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
+	groupSpoke + "/" + reports:        reportWrites,
+	groupSpoke + "/" + clusterReports: reportWrites,
+}
+
+// The engine reads the evidence in the hub API server and stores its results there, the report builder writes the
+// reports of the hub's own cluster, the Rule and Playbook controllers write the status of what they compile, and the
+// Spoke controller writes the status of each Spoke and keeps the hub's token for each spoke in a Secret: only the hub
+// runs them, so manager-hub holds what they use. No other role of hub/role.yaml, the namespaced manager-hub included,
+// grants anything on the two servers' groups.
+func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
+	roles := rolesIn(t, filepath.Join("hub", "role.yaml"))
+	require.Contains(t, roles, "ClusterRole/manager-hub")
+	role := roles["ClusterRole/manager-hub"]
+	require.Equal(t, managerGrants, grantsOnTheGroups(role.Rules))
+	for _, resource := range []string{"playbooks", "rules"} {
+		require.Equal(t, readVerbs, verbsOn(role.Rules, groupConfig, resource), resource)
+		require.Equal(t, []string{verbGet, verbPatch, verbUpdate}, verbsOn(role.Rules, groupConfig, resource+"/status"), resource)
+	}
+	require.Equal(t, readVerbs, verbsOn(role.Rules, groupConfig, "spokes"))
+	require.Equal(t, []string{verbUpdate}, verbsOn(role.Rules, groupConfig, "spokes/status"))
+	require.Contains(t, roles, "Role/manager-hub")
+	require.Equal(t, []string{verbCreate, verbGet, verbUpdate}, verbsOn(roles["Role/manager-hub"].Rules, "", "secrets"))
+	for name, r := range roles {
+		if name != "ClusterRole/manager-hub" {
+			require.Empty(t, grantsOnTheGroups(r.Rules), name)
+		}
+	}
+}
+
+// grantWrites are the verbs with which the deployer keeps what it grants the collectors.
+var grantWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbPatch, verbUpdate, verbWatch}
+
+// What the Collector deployer, with its scheduler, and the OperatorConfig controller use, by API group and resource:
+// cluster-wide, and in the operator's namespace, where the deployer runs the collectors.
+var (
+	everyModeGrants = map[string][]string{
+		groupConfig + "/collectors":                     {verbGet, verbList, verbUpdate, verbWatch},
+		groupConfig + "/collectors/status":              {verbGet, verbPatch, verbUpdate},
+		groupConfig + "/collectors/finalizers":          {verbUpdate},
+		groupConfig + "/collectorruntimeconfigs":        {verbCreate, verbGet, verbList, verbWatch},
+		groupConfig + "/operatorconfigs":                readVerbs,
+		groupConfig + "/operatorconfigs/status":         {verbGet, verbPatch, verbUpdate},
+		"/namespaces":                                   {verbGet}, // the settings package's, which reads the cluster's ID
+		"authorization.k8s.io/subjectaccessreviews":     {verbCreate},
+		"events.k8s.io/events":                          {verbCreate, verbPatch},
+		"rbac.authorization.k8s.io/clusterroles":        grantWrites,
+		"rbac.authorization.k8s.io/clusterrolebindings": grantWrites,
+	}
+	everyModeNamespacedGrants = map[string][]string{
+		"/pods":                                  readVerbs,
+		"/secrets":                               {verbCreate, verbDelete, verbGet, verbList, verbUpdate},
+		"/serviceaccounts":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"/services":                              {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"apps/deployments":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		"rbac.authorization.k8s.io/rolebindings": grantWrites,
+		"rbac.authorization.k8s.io/roles":        grantWrites,
+	}
+)
+
+// Every mode runs the Collector deployer and the OperatorConfig controller, so manager-role keeps every rule that they
+// use. It holds nothing that only the hub's controllers use: nothing on the hub's group, nothing but reading on Rules,
+// Playbooks and Spokes, and no write of the reports, so that a spoke's manager, which binds it alone, holds no right of
+// the hub's controllers.
+func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
+	roles := rolesIn(t, "role.yaml")
+	for name, want := range map[string]map[string][]string{
+		"ClusterRole/manager-role": everyModeGrants,
+		"Role/manager-role":        everyModeNamespacedGrants,
+	} {
+		require.Contains(t, roles, name)
+		for key, verbs := range want {
+			group, resource, _ := strings.Cut(key, "/")
+			require.Subset(t, verbsOn(roles[name].Rules, group, resource), verbs, "%s: %s", name, key)
+		}
+	}
+	for name, role := range roles {
+		for _, rule := range role.Rules {
+			require.NotContains(t, rule.APIGroups, groupHub, name)
+		}
+		for _, resource := range []string{"rules", "rules/status", "playbooks", "playbooks/status", "spokes",
+			"spokes/status", "spokes/finalizers"} {
+			require.Subset(t, readVerbs, verbsOn(role.Rules, groupConfig, resource), "%s: %s", name, resource)
+		}
+		for _, resource := range []string{reports, clusterReports} {
+			require.Subset(t, readVerbs, verbsOn(role.Rules, groupSpoke, resource), "%s: %s", name, resource)
+		}
+	}
+}
+
+// Evidence, results and the cluster-scoped reports reach admins, who hold every right, the SOC, which an admin binds
+// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, and whose report
+// builder writes the reports: manager-hub holds managerGrants in the installs that run the hub, and no other role of an
+// install grants a verb on them. A spoke's install ships no manager-hub, so its manager holds none of them.
+func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
+	guarded := []string{"evidences", "results", clusterReports}
+	for _, dir := range []string{installDefault, installHub, installSpoke} {
+		objects := render(t, dir)
+		if dir == installSpoke {
+			require.NotContains(t, objects, "ClusterRole/vexplain-manager-hub", dir)
+		} else {
+			require.Contains(t, objects, "ClusterRole/vexplain-manager-hub", dir)
+			require.Equal(t, managerGrants,
+				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-hub"]).Rules), dir)
+		}
+		for key, object := range objects {
+			if kind, _, _ := strings.Cut(key, "/"); kind != kindClusterRole && kind != kindRole {
+				continue
+			}
+			if key == "ClusterRole/vexplain-spoke-soc-reader" || key == "ClusterRole/vexplain-hub-soc-reader" ||
+				key == "ClusterRole/vexplain-manager-hub" {
+				continue
+			}
+			for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {
+				if !reachesTheGroups(rule) {
+					continue
+				}
+				for _, resource := range guarded {
+					require.False(t, slices.Contains(rule.Resources, resource) || slices.Contains(rule.Resources, "*"),
+						"%s: %s grants %s", dir, key, resource)
+				}
+			}
+		}
+	}
+	hub, spoke := render(t, installHub), render(t, installSpoke)
+	require.Equal(t, readVerbs, verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, "evidences"))
+	require.Equal(t, readVerbs, verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, "results"))
+	socSpoke := as[rbacv1.ClusterRole](t, spoke["ClusterRole/vexplain-spoke-soc-reader"]).Rules
+	for _, resource := range []string{"evidences", reports, clusterReports} {
+		require.Equal(t, readVerbs, verbsOn(socSpoke, groupSpoke, resource), resource)
+	}
+}
+
+// The servers' role holds what their delegation reads: the one ConfigMap by name, and the namespaces that the
+// namespace lifecycle admission checks.
+func TestTheAPIServersRoleReadsOnlyWhatItsDelegationNeeds(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "apiserver", "base", "role.yaml"))
+	require.NoError(t, err)
+	var role rbacv1.ClusterRole
+	require.NoError(t, yaml.Unmarshal(raw, &role))
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"configmaps"}, ResourceNames: []string{"extension-apiserver-authentication"}, Verbs: readVerbs},
+		{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: readVerbs},
+	}, role.Rules)
 }

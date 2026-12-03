@@ -1,0 +1,124 @@
+# The end-to-end suite's aggregated API server, which proves that kube-apiserver's aggregation layer passes large
+# objects (test/e2e/aggregation_test.go), and its APIService. The suite creates the Secret aggregation-apiserver-tls
+# and sets the APIService's caBundle to its certificate.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vexplain-aggregation-test
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aggregation-apiserver
+  namespace: vexplain-aggregation-test
+---
+# Delegated authentication and authorization: TokenReviews and SubjectAccessReviews.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vexplain-aggregation-test-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+- kind: ServiceAccount
+  name: aggregation-apiserver
+  namespace: vexplain-aggregation-test
+---
+# The client CA and the request headers with which kube-apiserver proxies a request.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vexplain-aggregation-test-auth-reader
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+- kind: ServiceAccount
+  name: aggregation-apiserver
+  namespace: vexplain-aggregation-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aggregation-apiserver
+  namespace: vexplain-aggregation-test
+spec:
+  replicas: 1
+  # The server keeps its objects in memory, so a new one replaces the old before it serves: a request never reaches a
+  # server that another has replaced.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: aggregation-apiserver
+  template:
+    metadata:
+      labels:
+        app: aggregation-apiserver
+    spec:
+      serviceAccountName: aggregation-apiserver
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: apiserver
+        image: example.com/vexplain-aggregation-apiserver:e2e
+        args:
+        - --tls-cert-file=/tls/tls.crt
+        - --tls-private-key-file=/tls/tls.key
+        ports:
+        - name: https
+          containerPort: 8443
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8443
+            scheme: HTTPS
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tls
+          mountPath: /tls
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          secretName: aggregation-apiserver-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aggregation-apiserver
+  namespace: vexplain-aggregation-test
+spec:
+  selector:
+    app: aggregation-apiserver
+  ports:
+  - port: 443
+    targetPort: 8443
+---
+# No caBundle, which the suite sets, and never insecureSkipTLSVerify.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.aggregation.vexplain.bedag.ch
+spec:
+  group: aggregation.vexplain.bedag.ch
+  version: v1alpha1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  service:
+    name: aggregation-apiserver
+    namespace: vexplain-aggregation-test
+    port: 443

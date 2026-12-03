@@ -22,8 +22,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/client-go/util/workqueue"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
@@ -40,10 +38,6 @@ const GrantReview = grantReview
 // EnsureDefaultRuntimeConfig is what the deployer runs at its start: it creates the runtime config named default,
 // empty, when it is missing.
 var EnsureDefaultRuntimeConfig = ensureDefaultRuntimeConfig
-
-// EnsureDefaultAgentProfile is what the AgentProfile controller runs at its start: it creates the profile named default
-// when it is missing.
-var EnsureDefaultAgentProfile = ensureDefaultAgentProfile
 
 // CapabilitiesOf returns what the deployer records of a collector's answer to GetCapabilities, or why the answer is
 // malformed.
@@ -104,11 +98,6 @@ var CollectorChanged = collectorChanged
 func Covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1alpha1.PolicyRule) (
 	ok bool, guard string) {
 	return covered(ceiling, denied, rule)
-}
-
-// RetryLimiter is the rate limiter of the deployer's retries, for a resync of resync.
-func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
-	return retryLimiter(resync)
 }
 
 // Round fires what is due at the time of the scheduler's clock, as each round of its Start does, and returns once it

@@ -32,7 +32,7 @@ import (
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 )
 
-// The ceilings bound what the operator grants a collector of the permissions that it declares (decision 0041). Each is
+// The ceilings bound what the operator grants a collector of the permissions that it declares. Each is
 // an aggregated ClusterRole of the install, whose rules the API server gathers from the ClusterRoles that carry its
 // label: ceilingName covers what a collector may get in the whole cluster, and the manager holds it there, and
 // namespacedCeilingName covers what a collector declares for its own namespace, and the manager holds it there alone.

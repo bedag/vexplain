@@ -37,7 +37,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	"github.com/bedag/vexplain/internal/evidence"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -88,10 +87,14 @@ var (
 	defaultMemoryRequest = resource.MustParse("64Mi")
 )
 
-// collectorLabels are the labels of what the deployer makes for a collector: the name of its Collector, under the
-// same key as the evidence that the collector delivers. They select the collector's pods too.
+// CollectorLabel labels what the deployer makes for a Collector with the Collector's name, a label value. The manager's
+// cache selects what the deployer grants a collector by it.
+const CollectorLabel = "vexplain.bedag.ch/collector"
+
+// collectorLabels are the labels of what the deployer makes for a collector: the name of its Collector. They select the
+// collector's pods too.
 func collectorLabels(collector string) map[string]string {
-	return map[string]string{evidence.CollectorLabel: collector}
+	return map[string]string{CollectorLabel: collector}
 }
 
 // contractEnv is the environment that the collector's contract sets: the collector's name, its namespace, where it
@@ -147,7 +150,7 @@ func defaultDeployment(obj *configv1alpha1.Collector, namespace string) *appsv1.
 }
 
 // defaultContainer returns the container named collector before a runtime config shapes it: hardened, with the
-// collector's contract, its probes, the default requests. It sets no proxy: a collector's runtime config does (decision 0037).
+// collector's contract, its probes, the default requests. It sets no proxy: a collector's runtime config does.
 func defaultContainer(obj *configv1alpha1.Collector) corev1.Container {
 	return corev1.Container{
 		Name:            collectorContainer,
@@ -240,7 +243,7 @@ func withEntries(m, add map[string]string) map[string]string {
 // What others set stays. The keys of the deployer's own labels and annotations are no template's.
 func applyTemplateMetadata(meta *metav1.ObjectMeta, labels, annotations map[string]string) {
 	labels, annotations = maps.Clone(labels), maps.Clone(annotations)
-	delete(labels, evidence.CollectorLabel)
+	delete(labels, CollectorLabel)
 	delete(annotations, specHashAnnotation)
 	delete(annotations, templateKeysAnnotation)
 	var earlier templateKeys

@@ -14,9 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package models holds the ModelConfig controller, which the agent workers run on their leader (decision 0057): it
-// probes each model's endpoint with the API key of its labelled Secret, and gives the agent the client configuration of
-// a model. Its markers make the workers' role, agent-role, so the manager holds no right on the keys.
+// Package models holds the ModelConfig controller: it probes each model's endpoint with the API key of its labelled
+// Secret, and gives the agent the client configuration of a model. No binary runs it until the triage plane returns,
+// and its markers make no role, so the manager holds no right on the keys.
 package models
 
 import (
@@ -31,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
@@ -58,7 +59,7 @@ const (
 	defaultProbeTimeout = 10 * time.Second
 	// unreachableGrace is how long an endpoint may stay unreachable while the ModelConfig is
 	// Reconciling; after it, the ModelConfig is Stalled, so that a wrong endpoint never reads as in
-	// progress for ever (decision 0036). It is the 2 minutes that the deployer grants a collector's
+	// progress for ever. It is the 2 minutes that the deployer grants a collector's
 	// health: within it, a few probes at the shortest interval, or one probe again at its end, can
 	// find an endpoint that was only restarting.
 	unreachableGrace = 2 * time.Minute
@@ -115,7 +116,7 @@ type ModelConfigReconciler struct {
 //
 // It returns the errors of reading the ModelConfig, of reading the Secret other than NotFound, and
 // of writing the status, so that the request is retried. A reconcile that is cancelled, as when
-// the workers stop, writes nothing, because that says nothing about the model. A deleted
+// the manager stops, writes nothing, because that says nothing about the model. A deleted
 // ModelConfig needs no work, and is not requeued.
 func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var obj configv1alpha1.ModelConfig
@@ -339,9 +340,8 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 	}, nil
 }
 
-// The API keys are read from the cache of the agent workers, which run this controller and hold
-// only the Secrets of the operator's namespace that carry the label, so the rule is a Role in that
-// namespace. Markers generate no bindings: config/rbac/agent/role_binding.yaml binds it.
+// The API keys are read from the cache of CacheOptions, which holds only the Secrets of the operator's namespace that
+// carry the label, so the rule is a Role in that namespace. No binary runs the controller yet, so no role is made of it.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch,namespace=vexplain-system
 
 // apiKey reads the API key that ref names from its Secret in the operator's namespace. The key is
@@ -350,7 +350,7 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 //
 // A Secret that doesn't exist, or doesn't carry the label with the value "true", gives an
 // *unusableSecretError, and so does one that holds no value under the key once whitespace is
-// trimmed. The workers' cache holds no unlabelled Secret, so a missing Secret and an unlabelled
+// trimmed. The manager's cache (CacheOptions) holds no unlabelled Secret, so a missing Secret and an unlabelled
 // one look the same, and the error names both causes: a read past the cache to tell them apart
 // would load Secrets that no ModelConfig may use. The label is checked here too, so that the rule
 // holds even if the cache options change.
@@ -407,8 +407,8 @@ func probeInterval(spec *configv1alpha1.ModelConfigSpec) time.Duration {
 // seconds returns n seconds.
 func seconds(n int32) time.Duration { return time.Duration(n) * time.Second }
 
-// modelConfigsFor maps a Secret to the requests of the ModelConfigs that name it. The workers'
-// cache holds only the Secrets of the operator's namespace, and a request does no more than start
+// modelConfigsFor maps a Secret to the requests of the ModelConfigs that name it. The
+// cache of CacheOptions holds only the Secrets of the operator's namespace, and a request does no more than start
 // a probe, which reads the Secret from that namespace alone.
 func (r *ModelConfigReconciler) modelConfigsFor(ctx context.Context, secret client.Object) []reconcile.Request {
 	// There are a few ModelConfigs at most, so a list costs less than an index to keep.
@@ -427,12 +427,9 @@ func (r *ModelConfigReconciler) modelConfigsFor(ctx context.Context, secret clie
 	return requests
 }
 
-// NewController returns a controller of r on the cache, which the caller starts: the workers start one for each term in
-// which they lead, since a controller can't start twice. opts sets all but its reconciler.
+// NewController returns a controller of r on the cache, which the caller starts. opts sets all but its reconciler.
 func (r *ModelConfigReconciler) NewController(c cache.Cache, opts controller.Options) (controller.Controller, error) {
 	opts.Reconciler = r
-	// Each term's controller has the name of the one before.
-	opts.SkipNameValidation = ptr.To(true)
 	probes, err := controller.NewUnmanaged("config-modelconfig", opts)
 	if err != nil {
 		return nil, err
@@ -446,4 +443,31 @@ func (r *ModelConfigReconciler) NewController(c cache.Cache, opts controller.Opt
 		// interval. The cache holds only labelled Secrets, so a Secret that loses its label goes
 		// away, and one that gets it appears.
 		probes.Watch(source.Kind(c, client.Object(&corev1.Secret{}), handler.EnqueueRequestsFromMapFunc(r.modelConfigsFor))))
+}
+
+// CacheOptions returns the options of a cache for the ModelConfig controller. Its cache of Secrets holds only the
+// Secrets of operatorNamespace that carry the label vexplain.bedag.ch/llm-api-key=true, the keys of the ModelConfigs,
+// and no other Secret, so that their values stay out of memory.
+//
+// operatorNamespace must not be empty: to a cache, "" means every namespace.
+func CacheOptions(operatorNamespace string) cache.Options {
+	return cache.Options{
+		ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {
+				Namespaces: map[string]cache.Config{operatorNamespace: {}},
+				Label:      labels.SelectorFromSet(labels.Set{configv1alpha1.LLMAPIKeyLabel: "true"}),
+			},
+		},
+	}
+}
+
+// SetupWithManager adds the controller to mgr, on its cache.
+func (r *ModelConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	opts := controller.Options{Logger: mgr.GetLogger()}
+	opts.DefaultFromConfig(mgr.GetControllerOptions())
+	c, err := r.NewController(mgr.GetCache(), opts)
+	if err != nil {
+		return err
+	}
+	return mgr.Add(c)
 }

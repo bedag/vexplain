@@ -1,0 +1,67 @@
+# The hub API server, fleet.vexplain.bedag.ch.
+resources:
+- ../base
+- apiservice.yaml
+- roles.yaml
+
+namePrefix: hub-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: hub-apiserver
+  includeSelectors: true
+
+patches:
+# The hub's limits follow its memory (see the base): requests of up to 50 MiB, data of about 48 MiB. Four writes and
+# sixteen reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a
+# bound that fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mode=hub
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-request-bytes=52428800
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-mutating-requests-inflight=4
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-requests-inflight=16
+    - op: replace
+      path: /spec/template/spec/volumes/1/secret/secretName
+      value: vexplain-hub-apiserver-tls
+  target:
+    kind: Deployment
+    name: apiserver
+- patch: |-
+    - op: replace
+      path: /spec/resources/requests/storage
+      value: 10Gi
+  target:
+    kind: PersistentVolumeClaim
+    name: apiserver
+# The hub admits data of about 48 MiB. With the engine running, a create of it took the container's memory to at most
+# 969 MiB of 1Gi, as measured, with 701 to 847 MiB of it anonymous: the Go heap under the runtime's soft limit of
+# 800MiB, and SQLite's allocations, about 130 MiB, beside it. The rest is file cache, which the kernel reclaims.
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: apiserver
+    spec:
+      template:
+        spec:
+          containers:
+          - name: apiserver
+            env:
+            - name: GOMEMLIMIT
+              value: 800MiB
+            resources:
+              limits:
+                memory: 1Gi
+              requests:
+                memory: 1Gi
+  target:
+    kind: Deployment
+    name: apiserver

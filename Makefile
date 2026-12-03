@@ -1,10 +1,11 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
-# The agent workers run an image of their own, built from the same Dockerfile and commit as the manager's (decision
-# 0057).
-AGENT_IMG ?= agent:latest
-# Each built-in collector is an image of its own, which its Collector installs as its package (decision 0029). The
-# scanner's image also runs its scan Jobs.
+# The API servers are one image in two modes: --mode=spoke serves cluster.vexplain.bedag.ch, and --mode=hub
+# fleet.vexplain.bedag.ch. It is the root Dockerfile's target apiserver.
+APISERVER_IMG ?= apiserver:latest
+# Each built-in collector is an image of its own, which its Collector installs as its package, as it installs any
+# other collector: the built-ins take the path that other collectors depend on. The scanner's image also runs its scan
+# Jobs.
 ADVISORIES_IMG ?= advisories:latest
 NETWORK_REACH_IMG ?= network-reach:latest
 SCANNER_IMG ?= scanner:latest
@@ -70,24 +71,37 @@ help: ## Display this help.
 ROOT_MODULE = $(shell sed -n 's/^module //p' go.mod)
 SUBMODULES = $(shell go list -m -f '{{if ne .Path "$(ROOT_MODULE)"}}{{.Dir}}{{end}}')
 
-# The agent workers' role comes from the RBAC markers of their own packages, and the manager's from those of every
-# other package, so that each holds what its own code needs (decision 0057). controller-gen takes a list of packages
-# separated by semicolons.
-AGENT_PACKAGES = ./internal/agent/worker/...;./internal/agent/models;./cmd/agent
-# The hub's access on a spoke has a role of its own too, which the manager doesn't hold (decision 0062).
+# The ModelConfig and AgentProfile controllers run in no binary until the triage plane returns, so their RBAC markers
+# make no role.
+# controller-gen takes a list of packages separated by semicolons.
+UNWIRED_PACKAGES = ./internal/agent/models ./internal/agent/profile
+# The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
+# ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(subst ;, ,$(AGENT_PACKAGES)) $(HUB_ACCESS_PACKAGES))" | paste -sd ';' -)
+# The API servers run with a ServiceAccount of their own, so their markers make their own role too, apiserver in
+# config/apiserver/base, which the manager doesn't hold.
+APISERVER_PACKAGES = ./internal/apiserver/...
+# The controllers that only the hub runs make a role of their own, manager-hub in config/rbac/hub, which the installs
+# that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's controllers.
+HUB_PACKAGES = ./internal/controller/hub/...
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="$(MANAGER_PACKAGES)" \
 		output:crd:artifacts:config=config/crd/bases
-	"$(CONTROLLER_GEN)" rbac:roleName=agent-role paths="$(AGENT_PACKAGES)" output:rbac:artifacts:config=config/rbac/agent
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(HUB_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
+	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 
 .PHONY: generate
-generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
+generate: controller-gen openapi-gen ## Generate the DeepCopy methods and the OpenAPI definitions of the API groups.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."
+	"$(OPENAPI_GEN)" --output-dir internal/apiserver/openapi --output-pkg $(ROOT_MODULE)/internal/apiserver/openapi \
+		--output-file zz_generated.openapi.go --output-model-name-file zz_generated.model_name.go \
+		--readonly-pkg k8s.io/apimachinery/pkg/apis/meta/v1 --readonly-pkg k8s.io/apimachinery/pkg/runtime --readonly-pkg k8s.io/apimachinery/pkg/version --go-header-file hack/boilerplate.go.txt --report-filename /dev/null \
+		k8s.io/apimachinery/pkg/apis/meta/v1 k8s.io/apimachinery/pkg/runtime k8s.io/apimachinery/pkg/version \
+		$(ROOT_MODULE)/api/cluster/v1alpha1 $(ROOT_MODULE)/api/fleet/v1alpha1
 
 .PHONY: fmt
 fmt: ## Run go fmt against the code of every module.
@@ -98,182 +112,86 @@ fmt: ## Run go fmt against the code of every module.
 vet: ## Run go vet against code.
 	go vet ./...
 
+# test runs the suites of the stores, of the engine, of the playbooks and of the hub controller a second time, under the
+# race detector and three times over: their concurrency shows only under the race detector, and seldom in one run. The
+# report builder's suite runs under the race detector once more, and only once: its tests start API servers in the
+# process, which takes most of a minute, and its concurrency is one worker beside its watch and its drift check.
 .PHONY: test
 test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/ ./internal/controller/hub/
+	go test -race -count=1 ./internal/controller/hub/reports/
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
-# TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
-# The default setup assumes Kind is pre-installed and builds the images of the manager and of every built-in
-# collector locally. It loads them on Kind, but for the scanner's, which it pushes to the local registry. The
-# vulnerabilities image is built with its database (VULNERABILITIES_DB=true), because nothing in the cluster reaches
-# the internet.
+# test-postgres runs the SQL store's tests, and the API server's that run on both databases, against PostgreSQL: a
+# throwaway server in a container, which it removes afterwards, failure included. A test server needs no durability,
+# so it neither syncs nor waits for its log. Its default collation ignores punctuation, as libc's once did, so that a
+# key column which doesn't compare bytes fails TestKeysSortAsBytes: the image's own, musl's, compares bytes anyway. The
+# server is ready once it answers over TCP, which the image's first, temporary server doesn't serve.
+POSTGRES_IMAGE ?= postgres:18-alpine
+POSTGRES_TESTS = TestPostgres|TestKeysSortAsBytes|TestAWriteWhoseCommitFailsIsSettled|TestASelectorReadsOnlyTheRowsItSelects|TestTheLabelsTableHoldsTheLabelsOfEveryObject|TestA5MiBEvidenceRoundTrips|TestListsAndWatchesSelectByLabelAndName|TestTheServerRefusesWhatItsStrategyRefuses
+.PHONY: test-postgres
+test-postgres: ## Run the SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker
+	@name=vexplain-test-postgres-$$$$; trap '$(CONTAINER_TOOL) rm -f "$$name" >/dev/null 2>&1' EXIT; \
+	$(CONTAINER_TOOL) run -d --rm --name "$$name" -e POSTGRES_PASSWORD=test \
+		-e POSTGRES_INITDB_ARGS='--locale-provider=icu --icu-locale=und-u-ka-shifted' -p 127.0.0.1::5432 \
+		$(POSTGRES_IMAGE) -c fsync=off -c synchronous_commit=off >/dev/null; \
+	port=$$($(CONTAINER_TOOL) port "$$name" 5432/tcp | sed 's/.*://'); \
+	until $(CONTAINER_TOOL) exec "$$name" pg_isready -q -h 127.0.0.1 -U postgres; do \
+		[ $$((tries += 1)) -lt 60 ] || { echo "PostgreSQL is not ready after 60 seconds" >&2; exit 1; }; sleep 1; \
+	done; \
+	VEXPLAIN_TEST_POSTGRES_DSN="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
+		go test -race -count=3 -run '$(POSTGRES_TESTS)' ./internal/apiserver/sqlstore/ ./internal/apiserver/server/
+
+# The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
+# with its kubeconfig. It builds and loads the images of the manager and the API servers, installs the CRDs, the RBAC,
+# the manager and both API servers from test/e2e/config, without the built-in collectors, and its own aggregated API
+# server from test/aggregation, and runs the scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
-# CertManager is installed by default; skip with:
-# - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= vexplain-test-e2e
-# The specs of remote spokes run a hub on KIND_CLUSTER and a spoke on a second cluster. kind puts both on its Docker
-# network, kind, where the hub's pods reach the spoke's API server by the name of the spoke's node.
-KIND_SPOKE_CLUSTER ?= vexplain-test-e2e-spoke
 # The e2e targets work on a kubeconfig of their own, so that a developer's ~/.kube/config is neither used nor
-# changed (AGENTS.md). The other targets keep using the one of the shell. KUBECONFIG is the hub's, and the specs
-# reach the spoke with E2E_SPOKE_KUBECONFIG.
+# changed (AGENTS.md). The other targets keep using the one of the shell.
 E2E_KUBECONFIG ?= $(LOCALBIN)/kind-e2e.kubeconfig
-E2E_SPOKE_KUBECONFIG ?= $(LOCALBIN)/kind-e2e-spoke.kubeconfig
 setup-test-e2e test-e2e cleanup-test-e2e: export KUBECONFIG = $(E2E_KUBECONFIG)
-# The local registry of the e2e clusters follows https://kind.sigs.k8s.io/docs/user/local-registry/. It listens
-# on localhost:5001, which test/e2e/e2e_suite_test.go and test/e2e/offline use as well. Its name is not kind's
-# default, so that cleanup can only remove the registry that this setup made.
-E2E_REGISTRY ?= vexplain-e2e-registry
-E2E_REGISTRY_PORT ?= 5001
-E2E_REGISTRY_IMAGE ?= registry:3.1.2@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3
-# E2E_KIND_CONFIG is the kind config of the clusters that e2e-cluster creates. measure-6 gives its clusters one of its
-# own.
-E2E_KIND_CONFIG ?= test/e2e/kind-config.yaml
 
-# e2e-cluster creates the kind cluster of the name $(1) with the kubeconfig $(2), or writes its kubeconfig when it
-# exists, and has its nodes pull localhost:$(E2E_REGISTRY_PORT) from the registry container, which they reach by its
-# name on the kind network. kind copies the proxy variables of the shell that creates the cluster into its nodes, where
-# a proxy on localhost would be the node itself. Nothing in the e2e clusters needs the internet, so they get none.
-define e2e-cluster
-@if $(KIND) get clusters | grep -qx "$(1)"; then \
-	echo "Kind cluster '$(1)' already exists. Skipping creation."; \
-	$(KIND) export kubeconfig --name $(1) --kubeconfig $(2); \
-else \
-	echo "Creating Kind cluster '$(1)'..."; \
-	env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy \
-		$(KIND) create cluster --name $(1) --config $(E2E_KIND_CONFIG) --kubeconfig $(2) --wait 120s; \
-fi
-@for node in $$($(KIND) get nodes --name $(1)); do \
-	$(CONTAINER_TOOL) exec $$node mkdir -p /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT); \
-	printf '[host."http://%s:5000"]\n' $(E2E_REGISTRY) | \
-		$(CONTAINER_TOOL) exec -i $$node tee /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT)/hosts.toml >/dev/null; \
-done
-endef
-
+# setup-test-e2e creates the kind cluster KIND_CLUSTER with the kubeconfig E2E_KUBECONFIG, or writes its kubeconfig
+# when it exists. kind copies the proxy variables of the shell that creates the cluster into its nodes, where a proxy
+# on localhost would be the node itself. Nothing in the e2e cluster needs the internet, so it gets none.
 .PHONY: setup-test-e2e
-setup-test-e2e: ## Set up the Kind clusters and a local registry for e2e tests if they do not exist
+setup-test-e2e: ## Set up the Kind cluster for e2e tests if it does not exist
 	@command -v $(KIND) >/dev/null 2>&1 || { \
 		echo "Kind is not installed. Please install Kind manually."; \
 		exit 1; \
 	}
-	@if ! $(CONTAINER_TOOL) container inspect $(E2E_REGISTRY) >/dev/null 2>&1; then \
-		echo "Starting the local registry '$(E2E_REGISTRY)' on localhost:$(E2E_REGISTRY_PORT)..."; \
-		$(CONTAINER_TOOL) run -d -p 127.0.0.1:$(E2E_REGISTRY_PORT):5000 --network bridge \
-			--name $(E2E_REGISTRY) $(E2E_REGISTRY_IMAGE) >/dev/null; \
-	elif [ "$$($(CONTAINER_TOOL) container inspect -f '{{.State.Running}}' $(E2E_REGISTRY))" != true ]; then \
-		$(CONTAINER_TOOL) start $(E2E_REGISTRY) >/dev/null; \
-	fi
-	$(call e2e-cluster,$(KIND_CLUSTER),$(E2E_KUBECONFIG))
-	$(call e2e-cluster,$(KIND_SPOKE_CLUSTER),$(E2E_SPOKE_KUBECONFIG))
-	@if [ "$$($(CONTAINER_TOOL) container inspect -f '{{json .NetworkSettings.Networks.kind}}' $(E2E_REGISTRY))" = null ]; then \
-		$(CONTAINER_TOOL) network connect kind $(E2E_REGISTRY); \
+	@if $(KIND) get clusters | grep -qx "$(KIND_CLUSTER)"; then \
+		echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation."; \
+		$(KIND) export kubeconfig --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG); \
+	else \
+		echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
+		env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy \
+			$(KIND) create cluster --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG) --wait 120s; \
 	fi
 
 .PHONY: test-e2e
-test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KIND_SPOKE_CLUSTER=$(KIND_SPOKE_CLUSTER) \
-		E2E_SPOKE_KUBECONFIG=$(E2E_SPOKE_KUBECONFIG) go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 60m
+test-e2e: setup-test-e2e manifests generate fmt vet kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KUSTOMIZE="$(KUSTOMIZE)" go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 60m
 	$(MAKE) cleanup-test-e2e
 
-# E2E_REGISTRY_CLUSTERS are the clusters that pull from the local registry: the e2e tests' and measure-6's, whose runs
-# share it, by the names that this run of make gives them. e2e-registry-cleanup removes the registry only once none of
-# them is left, so that the cleanup of one run never takes it from another: a run of either under other names than the
-# defaults is safe from the cleanup of a run of make that is given the same names. kind get clusters lists the clusters
-# of other projects too, so the names are listed here.
-E2E_REGISTRY_CLUSTERS = $(KIND_CLUSTER) $(KIND_SPOKE_CLUSTER) $(MEASURE_6_HUB) $(MEASURE_6_SPOKE_A) $(MEASURE_6_SPOKE_B)
-
-# e2e-registry-cleanup removes the local registry once no cluster of E2E_REGISTRY_CLUSTERS is left, and says which keep
-# it otherwise.
-define e2e-registry-cleanup
-@users="$$($(KIND) get clusters 2>/dev/null | grep -xF $(addprefix -e ,$(E2E_REGISTRY_CLUSTERS)) | tr '\n' ' ' || true)"; \
-if [ -n "$$users" ]; then \
-	echo "Keeping the registry '$(E2E_REGISTRY)', which these clusters still use: $$users"; \
-elif $(CONTAINER_TOOL) container inspect $(E2E_REGISTRY) >/dev/null 2>&1; then \
-	$(CONTAINER_TOOL) rm -f -v $(E2E_REGISTRY) >/dev/null; \
-fi
-endef
-
 .PHONY: cleanup-test-e2e
-cleanup-test-e2e: ## Tear down the Kind clusters of the e2e tests, and the local registry once no cluster uses it
+cleanup-test-e2e: ## Tear down the Kind cluster of the e2e tests, and its kubeconfig
 	@$(KIND) delete cluster --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
-	@$(KIND) delete cluster --name $(KIND_SPOKE_CLUSTER) --kubeconfig $(E2E_SPOKE_KUBECONFIG)
-	$(e2e-registry-cleanup)
-	@rm -f $(E2E_KUBECONFIG) $(E2E_SPOKE_KUBECONFIG)
-
-# measure-6 measures the hub's storage and load with two spokes (docs/measurements/2026-phase6.md). The e2e's setup
-# makes three kind clusters of its own beside the e2e's local registry, each with a kubeconfig of its own in bin/ and a
-# node that runs up to 200 pods: a hub, which runs test/e2e/config-hub, and two spokes, which run test/e2e/config-spoke
-# as cluster-a and cluster-b. The images get a tag of their own, so that they don't replace those of an e2e run.
-# hack/measure-6 then adds the spokes to the hub, runs the load on them and prints what it measures. Like test-e2e, a
-# run that ends well removes its clusters, and the registry unless an e2e run still uses it, and one that fails leaves
-# them for a look, until cleanup-measure-6.
-MEASURE_6_HUB ?= vexplain-measure-6
-MEASURE_6_SPOKE_A ?= vexplain-measure-6-a
-MEASURE_6_SPOKE_B ?= vexplain-measure-6-b
-MEASURE_6_TAG ?= measure-6
-MEASURE_6_IMAGES = IMG=example.com/vexplain-manager:$(MEASURE_6_TAG) AGENT_IMG=example.com/vexplain-agent:$(MEASURE_6_TAG) \
-	WORKLOADS_IMG=example.com/vexplain-workloads:$(MEASURE_6_TAG) \
-	VULNERABILITIES_IMG=example.com/vexplain-vulnerabilities:$(MEASURE_6_TAG) \
-	NETWORK_REACH_IMG=example.com/vexplain-network-reach:$(MEASURE_6_TAG) \
-	ADVISORIES_IMG=example.com/vexplain-advisories:$(MEASURE_6_TAG)
-# The scanner's scan Jobs run the image of its pod by the digest that a registry holds for it, as in the e2e tests.
-MEASURE_6_SCANNER_IMG = localhost:$(E2E_REGISTRY_PORT)/vexplain-scanner:$(MEASURE_6_TAG)
-setup-measure-6: E2E_KIND_CONFIG = hack/measure-6/kind-config.yaml
-
-# measure-6-deploy installs the CRDs with the kubeconfig $(1), and deploys the kustomization $(2) with the scanner's
-# image $(3) once the CRDs serve their kinds. It is one line of the shell, so that $(3) may name a variable of it.
-define measure-6-deploy
-$(MAKE) install KUBECONFIG=$(1); \
-	$(KUBECTL) --kubeconfig $(1) wait --for=condition=Established crd --all --timeout=60s; \
-	$(MAKE) deploy KUBECONFIG=$(1) DEPLOY_CONFIG=$(2) $(MEASURE_6_IMAGES) SCANNER_IMG=$(3)
-endef
-
-.PHONY: setup-measure-6
-setup-measure-6: kustomize ## Set up the Kind clusters of measure-6, with the hub and the two spokes deployed
-	$(MAKE) setup-test-e2e KIND_CLUSTER=$(MEASURE_6_HUB) KIND_SPOKE_CLUSTER=$(MEASURE_6_SPOKE_A) \
-		E2E_KUBECONFIG=$(LOCALBIN)/kind-$(MEASURE_6_HUB).kubeconfig \
-		E2E_SPOKE_KUBECONFIG=$(LOCALBIN)/kind-$(MEASURE_6_SPOKE_A).kubeconfig E2E_KIND_CONFIG=$(E2E_KIND_CONFIG)
-	$(call e2e-cluster,$(MEASURE_6_SPOKE_B),$(LOCALBIN)/kind-$(MEASURE_6_SPOKE_B).kubeconfig)
-	$(MAKE) docker-build VULNERABILITIES_DB=true $(MEASURE_6_IMAGES) SCANNER_IMG=$(MEASURE_6_SCANNER_IMG)
-	$(KIND) load docker-image --name $(MEASURE_6_HUB) example.com/vexplain-manager:$(MEASURE_6_TAG) \
-		example.com/vexplain-agent:$(MEASURE_6_TAG) example.com/vexplain-vulnerabilities:$(MEASURE_6_TAG) \
-		example.com/vexplain-advisories:$(MEASURE_6_TAG)
-	for cluster in $(MEASURE_6_SPOKE_A) $(MEASURE_6_SPOKE_B); do \
-		$(KIND) load docker-image --name $$cluster example.com/vexplain-manager:$(MEASURE_6_TAG) \
-			example.com/vexplain-workloads:$(MEASURE_6_TAG) example.com/vexplain-network-reach:$(MEASURE_6_TAG); \
-	done
-	digest=$$($(CONTAINER_TOOL) push $(MEASURE_6_SCANNER_IMG) | sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p'); \
-	test -n "$$digest"; \
-	$(call measure-6-deploy,$(LOCALBIN)/kind-$(MEASURE_6_HUB).kubeconfig,test/e2e/config-hub,localhost:$(E2E_REGISTRY_PORT)/vexplain-scanner@$$digest)
-	$(call measure-6-deploy,$(LOCALBIN)/kind-$(MEASURE_6_SPOKE_A).kubeconfig,test/e2e/config-spoke,$(MEASURE_6_SCANNER_IMG))
-	$(call measure-6-deploy,$(LOCALBIN)/kind-$(MEASURE_6_SPOKE_B).kubeconfig,hack/measure-6/config-spoke-b,$(MEASURE_6_SCANNER_IMG))
-
-.PHONY: measure-6
-measure-6: setup-measure-6 ## Measure the hub's storage and load with two spokes, on three kind clusters
-	go run ./hack/measure-6 --hub $(LOCALBIN)/kind-$(MEASURE_6_HUB).kubeconfig \
-		--spokes $(LOCALBIN)/kind-$(MEASURE_6_SPOKE_A).kubeconfig,$(LOCALBIN)/kind-$(MEASURE_6_SPOKE_B).kubeconfig \
-		--registry localhost:$(E2E_REGISTRY_PORT)
-	$(MAKE) cleanup-measure-6
-
-.PHONY: cleanup-measure-6
-cleanup-measure-6: ## Tear down the Kind clusters of measure-6, and the local registry once no cluster uses it
-	@for cluster in $(MEASURE_6_HUB) $(MEASURE_6_SPOKE_A) $(MEASURE_6_SPOKE_B); do \
-		$(KIND) delete cluster --name $$cluster --kubeconfig $(LOCALBIN)/kind-$$cluster.kubeconfig; \
-	done
-	$(e2e-registry-cleanup)
-	@rm -f $(foreach cluster,$(MEASURE_6_HUB) $(MEASURE_6_SPOKE_A) $(MEASURE_6_SPOKE_B),$(LOCALBIN)/kind-$(cluster).kubeconfig)
+	@rm -f $(E2E_KUBECONFIG)
 
 .PHONY: lint
 lint: check-comments golangci-lint ## Run golangci-lint linter and the comment check
 	"$(GOLANGCI_LINT)" run
 	@for dir in $(SUBMODULES); do (cd "$$dir" && "$(GOLANGCI_LINT)" run) || exit 1; done
 
-# A comment states its reason itself. This fails on one that cites a decision kept outside the
-# repository, such as a numbered decision of an agent's development ledger. See the script.
+# A comment states its reason itself. This fails on one that cites a decision by its number, since the
+# records are rewritten until V1; the link belongs in the commit or the pull request. See the script.
 .PHONY: check-comments
-check-comments: ## Check that no Go comment cites a decision kept outside the repository
+check-comments: ## Check that no Go comment cites a decision by its number
 	hack/check-comments.sh
 
 .PHONY: lint-fix
@@ -308,9 +226,9 @@ proto-check: buf protoc-gen-go protoc-gen-go-grpc ## Fail when sdk/api is not wh
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the binaries of the manager and of the agent workers.
+build: manifests generate fmt vet ## Build the manager and the API server.
 	go build -o bin/manager cmd/main.go
-	go build -o bin/agent ./cmd/agent
+	go build -o bin/apiserver ./cmd/apiserver
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -320,12 +238,12 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # A collector's image builds from the root of the repository, since the collector's module replaces the SDK with
-# the directory sdk. Each collector reports VERSION as its version. The manager's and the agent workers' images are
-# the targets of the root Dockerfile, which share its builder stage.
+# the directory sdk. Each collector reports VERSION as its version. The images of the manager and
+# the API server are targets of the root Dockerfile.
 .PHONY: docker-build
-docker-build: check-version ## Build docker images with the manager, the agent workers and every built-in collector.
+docker-build: check-version ## Build docker images with the manager, the API server and every built-in collector.
 	$(CONTAINER_TOOL) build --target manager -t ${IMG} .
-	$(CONTAINER_TOOL) build --target agent -t ${AGENT_IMG} .
+	$(CONTAINER_TOOL) build --target apiserver -t ${APISERVER_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/vulnerabilities/Dockerfile --build-arg VERSION=${VERSION} \
 		--build-arg WITH_DB=${VULNERABILITIES_DB} -t ${VULNERABILITIES_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/scanner/Dockerfile --build-arg VERSION=${VERSION} -t ${SCANNER_IMG} .
@@ -346,9 +264,9 @@ check-version:
 	fi
 
 .PHONY: docker-push
-docker-push: ## Push docker images with the manager, the agent workers and every built-in collector.
+docker-push: ## Push docker images with the manager, the API server and every built-in collector.
 	$(CONTAINER_TOOL) push ${IMG}
-	$(CONTAINER_TOOL) push ${AGENT_IMG}
+	$(CONTAINER_TOOL) push ${APISERVER_IMG}
 	$(CONTAINER_TOOL) push ${VULNERABILITIES_IMG}
 	$(CONTAINER_TOOL) push ${SCANNER_IMG}
 	$(CONTAINER_TOOL) push ${WORKLOADS_IMG}
@@ -372,13 +290,12 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	- $(CONTAINER_TOOL) buildx rm vexplain-builder
 	rm Dockerfile.cross
 
-# set-images points the manifests at the images: the manager's, the agent workers', and the package of each built-in
-# collector, which its Collector names. It edits the kustomization.yaml of config/manager, config/agent and
-# config/collectors in place, as kubebuilder's deploy always has. Don't commit the edit. The e2e tests put the files
-# back.
+# set-images points the manifests at the images: the manager's, the API server's, and the package of each built-in
+# collector, which its Collector names. It edits the kustomization.yaml of config/manager, config/apiserver/base and
+# config/collectors in place, as kubebuilder's deploy always has. Don't commit the edit.
 define set-images
 cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
-cd config/agent && "$(KUSTOMIZE)" edit set image agent=${AGENT_IMG}
+cd config/apiserver/base && "$(KUSTOMIZE)" edit set image apiserver=${APISERVER_IMG}
 cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG} scanner=${SCANNER_IMG} \
 	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} advisories=${ADVISORIES_IMG}
 endef
@@ -405,8 +322,7 @@ uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified 
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -; else echo "No CRDs to delete; skipping."; fi
 
-# DEPLOY_CONFIG is the kustomization that deploy and undeploy build. The e2e tests deploy their own, which adds
-# the settings of a cluster without internet to config/default.
+# DEPLOY_CONFIG is the kustomization that deploy and undeploy build.
 DEPLOY_CONFIG ?= config/default
 
 .PHONY: deploy
@@ -414,14 +330,17 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 	$(set-images)
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" apply -f -
 
-# undeploy deletes the Spokes and the Collectors first, while the manager runs: each keeps the manager's finalizer until
-# the manager has removed what it holds of them, a spoke's copies or what a collector delivered, and deleting the rest
-# deletes the manager's namespace, and with it the manager, first. A Spoke left behind would hold the deletion of its
-# CRD for ever. When a delete fails, as without the CRD, or takes longer than the timeout, as when the manager doesn't
-# run, the delete of the rest goes ahead, and waits for what is left.
+# undeploy deletes the Collectors first, while the manager runs: each keeps the manager's finalizer until the manager
+# has deleted its TLS Secret, and deleting the rest deletes the manager's namespace, and with it the manager, first. A
+# Collector left behind would hold the deletion of its CRD for ever. When the delete fails, as without the CRD, or takes
+# longer than the timeout, as when the manager doesn't run, the delete of the rest goes ahead, and waits for what is
+# left.
+#
+# The APIServices go before that: while one names a server that is gone, discovery fails, and the deletion of every
+# namespace waits, the install's own included.
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
+	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
@@ -437,6 +356,7 @@ KUBECTL ?= kubectl
 KIND ?= kind
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
+OPENAPI_GEN ?= $(LOCALBIN)/openapi-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 BUF ?= $(LOCALBIN)/buf
@@ -473,6 +393,13 @@ GOLANGCI_LINT_VERSION ?= v2.12.2
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
 	$(call go-install-tool,$(KUSTOMIZE),sigs.k8s.io/kustomize/kustomize/v5,$(KUSTOMIZE_VERSION))
+
+# The generator matches the library that its code calls.
+OPENAPI_GEN_VERSION ?= $(call gomodver,k8s.io/kube-openapi)
+.PHONY: openapi-gen
+openapi-gen: $(OPENAPI_GEN) ## Download openapi-gen locally if necessary.
+$(OPENAPI_GEN): $(LOCALBIN)
+	$(call go-install-tool,$(OPENAPI_GEN),k8s.io/kube-openapi/cmd/openapi-gen,$(OPENAPI_GEN_VERSION))
 
 .PHONY: controller-gen
 controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.

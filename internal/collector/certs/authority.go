@@ -28,21 +28,25 @@ limitations under the License.
 // get Secrets in the operator's namespace by name could read it, as the scanner may get any Secret by
 // name, for the pull secrets across the cluster, and RBAC can't keep a grant across the cluster out of
 // one namespace. With the key, a collector could sign a client certificate and call every other
-// collector. Where the cluster encrypts Secrets at rest, the key is encrypted on disk.
+// collector, and a serving certificate for the Service of an API server, which the cluster's aggregator
+// accepts, so it could answer the aggregator's requests, which carry the identity of every user, in the
+// API server's place. Where the cluster encrypts Secrets at rest, the key is encrypted on disk.
 //
 // The authority gives each collector a server certificate in the Secret vexplain-collector-<name>-tls,
 // beside the authority's own certificate, and the collector's Deployment mounts it. It gives the
-// manager a client certificate, which the manager holds in memory, and the agent workers one in the
-// Secret vexplain-agent-client-tls, which they read: they run apart from the manager, and their code
-// never reads the authority's key. Their role can, since it reads every Secret of the operator's
-// namespace, which RBAC can't narrow by label, so a compromised worker could sign a certificate. A
+// manager a client certificate, which the manager holds in memory. A
 // new authority issues every certificate again, and a collector loads its new files once its mounted
 // Secret has changed.
+//
+// The authority also gives each API server a serving certificate, in the Secret <service>-tls of its Service
+// in the operator's namespace, for a server only, and the Deployment of the API server mounts it. The manager
+// sets the authority's certificate as the caBundle of the API server's APIService, so the aggregator trusts the
+// authority for the API servers.
 //
 // Every key is ECDSA on P-256. The authority is valid for 10 years, and the certificates that it issues
 // for 90 days. Each certificate is renewed once it has 30 days left, and the authority is replaced once
 // it has 90 days left, so that no certificate outlives it. A collector's certificate is for a server
-// only, and the manager's and the workers' for a client only: a collector's server requires a client
+// only, and the manager's for a client only: a collector's server requires a client
 // certificate for a client, so no collector can use its own certificate to call another.
 package certs
 
@@ -82,11 +86,6 @@ const (
 	caKeyKey = "ca.key"
 	// clientName is the name in the operator's client certificate.
 	clientName = "vexplain"
-	// AgentClientSecretName is the name of the Secret, in the operator's namespace, that holds the agent workers'
-	// client certificate, which EnsureClient writes and SecretClientTLS reads.
-	AgentClientSecretName = "vexplain-agent-client-tls"
-	// agentClientName is the name in the agent workers' client certificate.
-	agentClientName = "vexplain-agent"
 )
 
 const (
@@ -106,9 +105,9 @@ const (
 // binds the Role.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
 
-// Authority is the certificate authority of the collectors, which a process of the operator loads
-// from its Secret. It keeps the TLS Secret of each collector, and the operator's client certificate in
-// memory.
+// Authority is the certificate authority of the collectors and of the API servers, which a process of the operator loads
+// from its Secret. It keeps the TLS Secret of each collector and of each API server, and the operator's client
+// certificate in memory.
 //
 // Its methods are safe for concurrent use: the collector client asks for its TLS at each connection,
 // while the deployer ensures the Secrets of the collectors.
@@ -122,8 +121,8 @@ type Authority struct {
 
 	// mu guards ca and clientCert.
 	mu sync.Mutex
-	// ca is the authority, which the first call of EnsureCA, EnsureServer or ClientTLS loads, and a
-	// call loads again once it has 90 days left.
+	// ca is the authority, which the first call that needs it loads (EnsureCA, EnsureServer, EnsureAPIServer,
+	// CABundle or ClientTLS), and a call loads again once it has 90 days left.
 	ca *keyPair
 	// clientCert is the operator's client certificate; nil until ClientTLS first issues it.
 	clientCert *tls.Certificate
@@ -306,12 +305,22 @@ func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed
 		serverNames(collector, a.namespace))
 }
 
-// EnsureClient writes the Secret vexplain-agent-client-tls of the agent workers, or renews what it holds, as
-// EnsureServer does for a collector: under tls.crt, a client certificate under the name vexplain-agent, for a client
-// only and for no DNS name; under tls.key, its key; and under ca.crt, the authority's certificate, which the workers
-// trust as the collectors'. The authority's key goes into no such Secret.
-func (a *Authority) EnsureClient(ctx context.Context) (renewed bool, err error) {
-	return a.ensureLeaf(ctx, AgentClientSecretName, agentClientName, x509.ExtKeyUsageClientAuth, nil)
+// EnsureAPIServer writes the Secret <service>-tls of the API server behind the Service service, or renews what it holds,
+// as EnsureServer does for a collector: a certificate for a server only, for service.<namespace>.svc and
+// .svc.cluster.local. The API servers' Services never start with vexplain-collector-, so no collector's certificate
+// names one, and theirs can't call a collector.
+func (a *Authority) EnsureAPIServer(ctx context.Context, service string) (renewed bool, err error) {
+	name := service + "." + a.namespace + ".svc"
+	return a.ensureLeaf(ctx, service+"-tls", service, x509.ExtKeyUsageServerAuth, []string{name, name + ".cluster.local"})
+}
+
+// CABundle returns the authority's certificate in PEM, which the aggregator trusts for the API servers.
+func (a *Authority) CABundle(ctx context.Context) ([]byte, error) {
+	ca, err := a.ensureCA(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Clone(ca.certPEM), nil
 }
 
 // ensureLeaf writes the TLS Secret of the name with a certificate that the authority issues under the name commonName,
@@ -392,8 +401,8 @@ func current(cert *x509.Certificate, ca *keyPair, usage x509.ExtKeyUsage, names 
 // when it has 30 days left. The caller sets the server name, from ServerName.
 //
 // It loads the authority first, as EnsureCA does, since a client may ask before the deployer's first
-// check, as the streams of a new process do. Each call returns a new configuration with the certificate
-// current at the call, so a client asks for one at each connection.
+// check. Each call returns a new configuration with the certificate current at the call, so a client asks
+// for one at each connection.
 func (a *Authority) ClientTLS(ctx context.Context) (*tls.Config, error) {
 	if _, err := a.ensureCA(ctx); err != nil {
 		return nil, err
@@ -418,30 +427,6 @@ func (a *Authority) ClientTLS(ctx context.Context) (*tls.Config, error) {
 		// certificate and decides when it is renewed.
 		Time: a.now,
 	}, nil
-}
-
-// SecretClientTLS returns the TLS configuration of the agent workers' client side, for a new connection to a
-// collector, as ClientTLS does for the manager: TLS 1.3, the authority of the Secret vexplain-agent-client-tls as its
-// only root, and the client certificate that the Secret holds. reader reads the Secret at each call, so a renewed
-// certificate, or a new authority, takes effect at the next connection. Its errors name the Secret, and never what it
-// holds.
-func SecretClientTLS(reader client.Reader, namespace string) func(context.Context) (*tls.Config, error) {
-	return func(ctx context.Context) (*tls.Config, error) {
-		key := client.ObjectKey{Namespace: namespace, Name: AgentClientSecretName}
-		var secret corev1.Secret
-		if err := reader.Get(ctx, key, &secret); err != nil {
-			return nil, fmt.Errorf("read the Secret %s: %w", key, err)
-		}
-		pair, err := parsePair(secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey])
-		if err != nil {
-			return nil, fmt.Errorf("read the client certificate of the Secret %s: %w", key, err)
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(secret.Data[caCertKey]) {
-			return nil, fmt.Errorf("the Secret %s holds no certificate of the authority", key)
-		}
-		return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}}, nil
-	}
 }
 
 // leafTemplate returns the template of a certificate that the authority issues at now, under the

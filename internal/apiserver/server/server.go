@@ -1,0 +1,270 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package server runs vexplain's aggregated API server, one binary in two modes: the spoke's serves
+// cluster.vexplain.bedag.ch, and the hub's fleet.vexplain.bedag.ch, each over a store of its own.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+
+	"github.com/spf13/pflag"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/types"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apiserver/pkg/admission/plugin/namespace/lifecycle"
+	"k8s.io/apiserver/pkg/endpoints/handlers/responsewriters"
+	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/server/healthz"
+	genericoptions "k8s.io/apiserver/pkg/server/options"
+	"k8s.io/apiserver/pkg/util/compatibility"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/cluster"
+	"github.com/bedag/vexplain/internal/apiserver/fleet"
+	"github.com/bedag/vexplain/internal/apiserver/openapi"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
+	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
+	"github.com/bedag/vexplain/internal/apiserver/storage"
+	"github.com/bedag/vexplain/internal/apiserver/store"
+)
+
+// What delegated authentication and the admission plugin NamespaceLifecycle read of the cluster: the namespaces, and the
+// ConfigMap in kube-system that says how to trust the requests that kube-apiserver passes on. A ClusterRole reads that
+// ConfigMap by its name, in place of the Role extension-apiserver-authentication-reader: kustomize moves each namespaced
+// object of an install into the install's namespace, a RoleBinding in kube-system included.
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,resourceNames=extension-apiserver-authentication,verbs=get;list;watch
+
+// Mode is the group that a server serves.
+type Mode string
+
+const (
+	// ModeSpoke serves cluster.vexplain.bedag.ch.
+	ModeSpoke Mode = "spoke"
+	// ModeHub serves fleet.vexplain.bedag.ch.
+	ModeHub Mode = "hub"
+)
+
+// StoreOptions size what a server keeps for its watches. A thousand changes, of at most 64 MiB, cover a watch that
+// bookmarks keep current and that reconnects. Of bulky data, one update of a large record fills those bytes alone,
+// since it holds the record before and after: a watch behind it then gets 410, and its client lists again. Sixteen
+// events, within 64 MiB unless one alone is larger, bound what a client that falls behind holds before its watch is
+// closed and it watches again: sixteen updates of a 48 MiB record would otherwise keep seventeen of its versions alive,
+// about 800 MiB.
+var StoreOptions = store.Options{History: 1000, HistoryBytes: 64 << 20, Buffer: 16, BufferBytes: 64 << 20}
+
+var (
+	// Scheme holds both groups, and what every generic server needs.
+	Scheme = runtime.NewScheme()
+	// Codecs encodes and decodes the objects of Scheme.
+	Codecs = serializer.NewCodecFactory(Scheme)
+)
+
+func init() {
+	utilruntime.Must(cluster.Install(Scheme))
+	utilruntime.Must(fleet.Install(Scheme))
+	// The options of a request, which the generic server decodes as v1 of the empty group. This also registers the
+	// unversioned Status and discovery types.
+	metav1.AddToGroupVersion(Scheme, schema.GroupVersion{Version: "v1"})
+}
+
+// Options are the options of a server.
+type Options struct {
+	// Mode is the group that the server serves.
+	Mode Mode
+	// SQLitePath is the SQLite database that holds the server's objects.
+	SQLitePath string
+	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
+	MaxRequestBytes int64
+	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
+	// server serves at once, watches aside; 0 sets no bound.
+	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
+	// Recommended are the generic server's options.
+	Recommended *genericoptions.RecommendedOptions
+}
+
+// NewOptions returns the options of a server in a cluster, which serves on port 8443.
+func NewOptions() *Options {
+	r := genericoptions.NewRecommendedOptions("", nil)
+	// The server keeps its objects in a store of its own.
+	r.Etcd = nil
+	// kube-apiserver applies priority and fairness before it passes a request on, and the server then needs no RBAC on
+	// their configuration.
+	r.Features.EnablePriorityAndFairness = false
+	// Admission runs NamespaceLifecycle alone, so that no report is created in a namespace that is gone or going. The
+	// webhook and policy plugins would read their configurations from the cluster, which the server's role doesn't grant.
+	r.Admission.DefaultOffPlugins = sets.New(r.Admission.Plugins.Registered()...).Delete(lifecycle.PluginName)
+	r.SecureServing.BindPort = 8443
+	// The SBOM of a large image passes tens of MiB as JSON, far above the generic server's 3 MiB. A watch event of that
+	// size passes the 16 MiB that client-go decodes, so clients of bulky evidence watch its metadata alone and get each
+	// body. The installs set lower limits, as each server's memory allows.
+	defaults := genericapiserver.NewConfig(serializer.CodecFactory{})
+	return &Options{MaxRequestBytes: 64 << 20, MaxRequestsInFlight: defaults.MaxRequestsInFlight,
+		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, Recommended: r}
+}
+
+// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --max-request-bytes, --max-requests-inflight,
+// --max-mutating-requests-inflight, and the generic server's.
+func (o *Options) AddFlags(fs *pflag.FlagSet) {
+	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
+		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
+	fs.StringVar(&o.SQLitePath, "sqlite-path", o.SQLitePath,
+		"The SQLite database that holds the server's objects, which the server creates when it is missing.")
+	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
+		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
+	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
+		"The most requests that read, watches aside, that the server serves at once; 0 for no bound.")
+	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
+		"The most requests that write that the server serves at once; 0 for no bound.")
+	o.Recommended.AddFlags(fs)
+}
+
+// Validate returns what is wrong with the options.
+func (o *Options) Validate() []error {
+	var errs []error
+	if o.Mode != ModeSpoke && o.Mode != ModeHub {
+		errs = append(errs, fmt.Errorf("--mode must be %q or %q, not %q", ModeSpoke, ModeHub, o.Mode))
+	}
+	if o.SQLitePath == "" {
+		errs = append(errs, errors.New("--sqlite-path is required"))
+	}
+	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
+	if o.MaxRequestBytes <= 0 {
+		errs = append(errs, fmt.Errorf("--max-request-bytes must be above 0, not %d", o.MaxRequestBytes))
+	}
+	// The generic server's bound on requests in flight fails at its start on a negative one.
+	if o.MaxRequestsInFlight < 0 {
+		errs = append(errs, fmt.Errorf("--max-requests-inflight must be 0 or more, not %d", o.MaxRequestsInFlight))
+	}
+	if o.MaxMutatingRequestsInFlight < 0 {
+		errs = append(errs, fmt.Errorf("--max-mutating-requests-inflight must be 0 or more, not %d", o.MaxMutatingRequestsInFlight))
+	}
+	return append(errs, o.Recommended.Validate()...)
+}
+
+// Config returns the configuration of the generic server that the options describe.
+func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
+	config := genericapiserver.NewRecommendedConfig(Codecs)
+	config.EffectiveVersion = compatibility.DefaultBuildEffectiveVersion()
+	// The OpenAPI comes before the options, since delegated authentication adds its security definitions to it.
+	namer := openapinamer.NewDefinitionNamer(Scheme)
+	config.OpenAPIConfig = genericapiserver.DefaultOpenAPIConfig(openapi.GetOpenAPIDefinitions, namer)
+	config.OpenAPIConfig.Info.Title = "vexplain"
+	config.OpenAPIV3Config = genericapiserver.DefaultOpenAPIV3Config(openapi.GetOpenAPIDefinitions, namer)
+	config.OpenAPIV3Config.Info.Title = "vexplain"
+	if err := o.Recommended.ApplyTo(config); err != nil {
+		return nil, err
+	}
+	config.MaxRequestBodyBytes = o.MaxRequestBytes
+	config.JSONPatchMaxCopyBytes = o.MaxRequestBytes
+	// With priority and fairness off, the generic server bounds the requests in flight by these.
+	config.MaxRequestsInFlight = o.MaxRequestsInFlight
+	config.MaxMutatingRequestsInFlight = o.MaxMutatingRequestsInFlight
+	return config, nil
+}
+
+// The store check of New finds the SQL store's Err by its signature, so a change of it would drop the check silently.
+var _ interface{ Err() error } = (*sqlstore.Store)(nil)
+
+// New returns a server of mode's group over s, as config configures it. It stores no object whose encoding passes the
+// request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL store has, fails the server's
+// readiness and liveness while Err reports an error: a store that refuses writes after a commit that it couldn't settle
+// does so until it is opened again, so its pod is restarted, and its clients list again.
+func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (*genericapiserver.GenericAPIServer, error) {
+	var gv schema.GroupVersion
+	var kinds []registry.Kind
+	switch mode {
+	case ModeSpoke:
+		gv, kinds = clusterv1alpha1.SchemeGroupVersion, cluster.Kinds()
+	case ModeHub:
+		gv, kinds = fleetv1alpha1.SchemeGroupVersion, fleet.Kinds()
+	default:
+		return nil, fmt.Errorf("unknown mode %q", mode)
+	}
+	if e, ok := s.(interface{ Err() error }); ok {
+		config.AddHealthChecks(healthz.NamedCheck("store", func(*http.Request) error { return e.Err() }))
+	}
+	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
+		return genericapiserver.DefaultBuildHandlerChain(refuseEvidenceApply(h, gv.Group), c)
+	}
+	srv, err := config.Complete().New("vexplain-apiserver", genericapiserver.NewEmptyDelegate())
+	if err != nil {
+		return nil, err
+	}
+	info, err := registry.APIGroupInfo(gv, kinds, Scheme, Codecs,
+		storage.RESTOptionsGetter{Store: s, Codec: Codecs.LegacyCodec(gv), MaxObjectBytes: config.MaxRequestBodyBytes})
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.InstallAPIGroup(info); err != nil {
+		return nil, err
+	}
+	return srv, nil
+}
+
+// refuseEvidenceApply answers a server-side apply of Evidence of group with 415 and leaves every other request to next.
+// Apply would track every field of a record that can be tens of MiB, and the field manager runs before the registry's
+// strategy, so only the handler chain can refuse it before the patch is processed. The chain sets the request info
+// before it reaches next's wrapper.
+func refuseEvidenceApply(next http.Handler, group string) http.Handler {
+	refusal := apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch",
+		schema.GroupResource{Group: group, Resource: "evidences"}, "",
+		"Evidence takes create or update: server-side apply would track every field of a record that can be tens of MiB",
+		0, false)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok && info.IsResourceRequest &&
+			info.Verb == "patch" && info.APIGroup == group && info.Resource == "evidences" {
+			// The content type may carry parameters.
+			if media, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err == nil &&
+				(types.PatchType(media) == types.ApplyYAMLPatchType || types.PatchType(media) == types.ApplyCBORPatchType) {
+				responsewriters.ErrorNegotiated(refusal, Codecs, schema.GroupVersion{Group: group, Version: info.APIVersion}, w, req)
+				return
+			}
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+// Run opens the store at SQLitePath with StoreOptions, serves from it until ctx ends, and closes it.
+func (o *Options) Run(ctx context.Context) (err error) {
+	config, err := o.Config()
+	if err != nil {
+		return err
+	}
+	s, err := sqlstore.OpenSQLite(ctx, o.SQLitePath, StoreOptions)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.Close()) }()
+	srv, err := New(o.Mode, config, s)
+	if err != nil {
+		return err
+	}
+	return srv.PrepareRun().RunWithContext(ctx)
+}

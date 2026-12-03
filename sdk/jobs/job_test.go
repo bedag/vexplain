@@ -302,7 +302,7 @@ func (l *podLogs) Log(_ context.Context, _, pod, container string) (string, erro
 	return l.logs[pod], nil
 }
 
-// The Job keeps decision 0022's isolation: its pod runs without access to the API, as a user without privilege, with
+// The Job keeps its isolation: its pod runs without access to the API, as a user without privilege, with
 // the credentials for its one image in a Secret that the Job owns, and with no other variable than those of the
 // collector's proxy and the location of the credentials.
 func TestRunMakesAJobWhosePodIsIsolated(t *testing.T) {

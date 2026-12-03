@@ -487,7 +487,7 @@ type SBOM struct {
 	// unknown. A producer that writes FailedCatalogers alone leaves all types unknown.
 	CatalogerFailures []CatalogerFailure `json:"catalogerFailures,omitempty"`
 	// Document is the producer's SBOM document, which a vulnerability matcher reads as it is, so that it
-	// matches all that the document holds (decision 0044). Packages stay: rules join a finding to its
+	// matches all that the document holds. Packages stay: rules join a finding to its
 	// package by the package's ID, which is the one that the document gives it. It is nil when the
 	// producer has none, and a matcher then reads the packages.
 	Document *SBOMDocument `json:"document,omitempty"`

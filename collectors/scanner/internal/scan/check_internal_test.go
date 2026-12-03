@@ -269,7 +269,7 @@ func TestAFailedCheckSaysWhyWithoutTheLine(t *testing.T) {
 	require.NotContains(t, outcome.why, "forged")
 }
 
-// A failed scan pod's error line gives its reason, which is one of 2a's reasons. The Job runner adds
+// A failed scan pod's error line gives its reason, which is one of the scan's reasons. The Job runner adds
 // TimedOut for a Job past its deadline, TooLarge for a log too long to hold a whole line, and
 // Internal for a pod that said nothing that it could read.
 func TestAFailedScanGivesTheReasonOfItsJob(t *testing.T) {

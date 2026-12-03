@@ -1,0 +1,277 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package fleet_test
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/yaml"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/fleet"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
+)
+
+const clusterA, clusterB = "cluster-a", "cluster-b"
+
+// validate validates obj as the kind of the fleet group that it is.
+func validate(t *testing.T, obj runtime.Object) field.ErrorList {
+	t.Helper()
+	for _, k := range fleet.Kinds() {
+		if reflect.TypeOf(k.New()) == reflect.TypeOf(obj) {
+			return registry.Validate(k, obj)
+		}
+	}
+	t.Fatalf("the fleet group has no kind %T", obj)
+	return nil
+}
+
+// shop returns the Deployment shop in team-a of cluster.
+func shop(cluster string) fleetv1alpha1.ObjectRef {
+	return fleetv1alpha1.ObjectRef{
+		Cluster: ptr.To(cluster), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop",
+	}
+}
+
+func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
+	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	for name, tc := range map[string]struct {
+		cluster   *string
+		subject   fleetv1alpha1.ObjectRef
+		resources []fleetv1alpha1.ObjectRef
+		refused   string // the field refused; empty when the record passes
+	}{
+		"a subject of another cluster":           {ptr.To(clusterA), shop(clusterB), nil, "subject.cluster"},
+		"a resource of another cluster":          {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterB)}, "resources[1].cluster"},
+		"a subject of a cluster, in no cluster":  {nil, shop(clusterA), nil, "subject.cluster"},
+		"a resource of a cluster, in no cluster": {nil, image, []fleetv1alpha1.ObjectRef{shop(clusterA)}, "resources[0].cluster"},
+		"an image and resources of its cluster":  {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			errs := validate(t, &fleetv1alpha1.Evidence{
+				ObjectMeta: metav1.ObjectMeta{Name: "shop-sbom"},
+				Cluster:    tc.cluster,
+				Type:       "example.sbom.v1alpha1",
+				Source:     "workloads",
+				Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+				Subject:    tc.subject,
+				Resources:  tc.resources,
+				Data:       runtime.RawExtension{Raw: []byte(`{}`)},
+			})
+			if tc.refused == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, field.ErrorTypeInvalid, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.refused, errs[0].Field)
+			require.Equal(t, "must be the record's cluster", errs[0].Detail)
+		})
+	}
+}
+
+// resultExample is the Result of the test of its shape in api/fleet/v1alpha1.
+const resultExample = `
+apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+kind: Result
+metadata:
+  name: r1
+playbook: container-cves
+subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:aa11"}
+finding:
+  vulnerabilityID: CVE-2026-1111
+  packageID: pkg:deb/debian/openssl@3.0.13
+resource: {cluster: cluster-a, group: apps, kind: Deployment, namespace: team-a, name: shop}
+outcome: pass
+rule: mitigated-by-config
+message: the vulnerable feature is turned off in this workload's configuration
+properties:
+  vulnerabilityID: CVE-2026-1111
+  vex.status: not_affected
+  urgency: high
+time: "2026-11-27T10:00:00Z"
+`
+
+// example returns the Result of resultExample, with the name and the labels that the engine gives it.
+func example(t *testing.T) *fleetv1alpha1.Result {
+	t.Helper()
+	r := &fleetv1alpha1.Result{}
+	require.NoError(t, yaml.UnmarshalStrict([]byte(resultExample), r))
+	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource)
+	r.Labels = r.DerivedLabels()
+	return r
+}
+
+func TestAResultReachesAResourceInACluster(t *testing.T) {
+	r := example(t)
+	require.Empty(t, validate(t, r))
+
+	r.Resource.Cluster = nil
+	r.Labels = r.DerivedLabels()
+	errs := validate(t, r)
+	require.Len(t, errs, 1, errs)
+	require.Equal(t, field.ErrorTypeRequired, errs[0].Type, errs[0].Error())
+	require.Equal(t, "resource.cluster", errs[0].Field)
+	require.Equal(t, "a result reaches a resource in one cluster", errs[0].Detail)
+}
+
+func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
+	// full returns a result at the bounds: 512 properties and 8 finding fields, each value of 1024 characters.
+	full := func() *fleetv1alpha1.Result {
+		r := example(t)
+		r.Properties, r.Finding = map[string]string{}, map[string]string{}
+		for i := range 512 {
+			r.Properties[fmt.Sprintf("p%d", i)] = strings.Repeat("v", 1024)
+		}
+		for i := range 8 {
+			r.Finding[fmt.Sprintf("f%d", i)] = strings.Repeat("v", 1024)
+		}
+		return r
+	}
+	require.Empty(t, validate(t, full()))
+
+	// refused wants an error of typ at path; the schema's allOf adds a second one about a too long value.
+	refused := func(t *testing.T, r *fleetv1alpha1.Result, typ field.ErrorType, path string) {
+		t.Helper()
+		errs := validate(t, r)
+		for _, err := range errs {
+			if err.Type == typ && strings.HasPrefix(err.Field, path) {
+				return
+			}
+		}
+		t.Fatalf("want %s at %s, got %v", typ, path, errs)
+	}
+	t.Run("a 513th property", func(t *testing.T) {
+		r := full()
+		r.Properties["extra"] = "v"
+		refused(t, r, field.ErrorTypeTooMany, "properties")
+	})
+	t.Run("a ninth finding field", func(t *testing.T) {
+		r := full()
+		r.Finding["extra"] = "v"
+		refused(t, r, field.ErrorTypeTooMany, "finding")
+	})
+	t.Run("a property value of 1025 characters", func(t *testing.T) {
+		r := full()
+		r.Properties["p0"] = strings.Repeat("v", 1025)
+		refused(t, r, field.ErrorTypeTooLong, "properties")
+	})
+	t.Run("a finding value of 1025 characters", func(t *testing.T) {
+		r := full()
+		r.Finding["f0"] = strings.Repeat("v", 1025)
+		refused(t, r, field.ErrorTypeTooLong, "finding")
+	})
+	for _, m := range []string{"properties", "finding"} {
+		t.Run("a key of 64 characters in "+m, func(t *testing.T) {
+			r := example(t)
+			key := strings.Repeat("k", 64)
+			if m == "properties" {
+				r.Properties = map[string]string{key: "v"}
+			} else {
+				r.Finding = map[string]string{key: "v"}
+			}
+			refused(t, r, field.ErrorTypeTooLong, m)
+		})
+	}
+}
+
+// The engine lists a playbook's and subject's results by their labels, and deletes what a run didn't produce; the
+// report builder lists a cluster's by its label. A Result whose labels disagree with its fields would hide from the one
+// and show to the other, so the server refuses it, and one whose name isn't its playbook's and a digest. It can't check
+// the digest, which the engine takes of the finding as the rule gave it, before it fits the finding into the Result.
+func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
+	// change changes a Result as the engine writes it; typ and path are those of the one error that the change makes,
+	// typ "" when it makes none.
+	type change struct {
+		apply func(r *fleetv1alpha1.Result)
+		typ   field.ErrorType
+		path  string
+	}
+	digest := strings.Repeat("ab", 20)
+	named := func(name string) change {
+		return change{func(r *fleetv1alpha1.Result) { r.Name = strings.ReplaceAll(name, "<playbook>", r.Playbook) },
+			field.ErrorTypeInvalid, "metadata.name"}
+	}
+	cases := map[string]change{
+		"as the engine writes it":                {apply: func(*fleetv1alpha1.Result) {}},
+		"with another label besides":             {apply: func(r *fleetv1alpha1.Result) { r.Labels["example.com/team"] = "team-a" }},
+		"named by the digest of another finding": {apply: func(r *fleetv1alpha1.Result) { r.Name = r.Playbook + "-" + digest }},
+		"named for another playbook":             named("role-review-" + digest),
+		"named by 39 hex digits":                 named("<playbook>-" + digest[1:]),
+		"named by 41 hex digits":                 named("<playbook>-a" + digest),
+		"named by 40 digits that aren't hex":     named("<playbook>-" + strings.Repeat("g", 40)),
+		"named by its playbook alone":            named("<playbook>"),
+	}
+	for _, key := range []string{
+		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
+	} {
+		path := field.NewPath("metadata", "labels").Key(key).String()
+		cases["without "+key] = change{func(r *fleetv1alpha1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
+		cases["with another "+key] = change{func(r *fleetv1alpha1.Result) { r.Labels[key] = "other" }, field.ErrorTypeInvalid, path}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := example(t)
+			tc.apply(r)
+			errs := validate(t, r)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+// A cluster's name is a DNS label, as a Spoke's name and the OperatorConfig's clusterName are, so that it is always a
+// label value, such as that of a Result's cluster label: a record's cluster, and that of each object that a record or
+// a result names.
+func TestAClusterIsADNSLabel(t *testing.T) {
+	const notALabel = "cluster/a"
+	evidence := &fleetv1alpha1.Evidence{
+		ObjectMeta: metav1.ObjectMeta{Name: "image-sbom"},
+		Cluster:    ptr.To(notALabel),
+		Type:       "example.sbom.v1alpha1",
+		Source:     "workloads",
+		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		Subject:    fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+		Data:       runtime.RawExtension{Raw: []byte(`{}`)},
+	}
+	result := example(t)
+	result.Resource = shop(notALabel)
+	result.Labels = result.DerivedLabels()
+	for _, tc := range []struct {
+		obj  runtime.Object
+		path string
+	}{{evidence, "cluster"}, {result, "resource.cluster"}} {
+		errs := validate(t, tc.obj)
+		require.Len(t, errs, 1, errs)
+		require.Equal(t, field.ErrorTypeInvalid, errs[0].Type, errs[0].Error())
+		require.Equal(t, tc.path, errs[0].Field)
+	}
+}

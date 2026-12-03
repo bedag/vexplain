@@ -1,0 +1,569 @@
+# vexplain: the data plane
+
+- **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation.
+- **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
+  owner approved them with the design, so they stand, and they are the first candidates to revisit.
+- **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
+  The collector API and the triage plane have designs of their own.
+
+## 1. In one paragraph
+
+Collectors deliver **evidence**, each record about one **subject** and naming the Kubernetes **resources** it
+concerns. A **playbook** names the kind of subject it judges, the kinds of resources it reports on, and an ordered
+list of **rules**. The **engine** on the hub runs the playbook once per subject: rules that read only the subject's
+evidence run once and hold for every resource, and rules that read a resource's evidence run per resource. The first
+rule that settles a finding decides its **outcome**. Once a run's results are stored, the **report builder** beside the
+engine rebuilds the **report** of each touched resource from all of its results, and writes it into the resource's
+cluster.
+
+## 2. Evidence
+
+### 2.1 The record
+
+Every record has the same envelope. vexplain reads `subject` and `resources`; rules read `data`.
+
+```yaml
+apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+kind: Evidence
+metadata:
+  name: 3f9c…                       # derived from type, subject and source
+type: ch.bedag.vexplain.presence.v1alpha1
+source: workloads                   # the Collector that delivered it
+time: "2026-11-27T10:00:00Z"
+coveragePercent: 100                # how much of the subject it covers
+subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:aa11…"}
+resources:
+- {group: apps, kind: Deployment, namespace: team-a, name: shop}
+- {group: apps, kind: Deployment, namespace: team-a, name: shop-canary}
+data: {}                            # the type's own schema
+```
+
+- **`subject`** is what the record is about. It is a Kubernetes object when there is one, or a thing a collector
+  introduces, such as an image by its digest.
+- **`resources`** are the Kubernetes objects the record concerns, in the record's cluster. They are how evidence about
+  an image reaches the workloads that run it. OCSF's findings carry `resources` the same way, as do OpenReports'
+  results and the `regarding` and `related` objects of Kubernetes Events.
+- **On the hub,** a Kubernetes object carries the cluster it came from, in `subject` and `resources` alike: a Role
+  `team-a/admin` on two clusters is two subjects. A kind a collector introduces is the same thing on every cluster
+  unless its collector declares it per cluster, so an image is one subject for the whole fleet **[call]**.
+- A record keeps no history. A newer record of the same type, subject and source replaces it; on the hub, the cluster
+  it came from is part of that key, so each cluster's presence record about one image stays its own.
+
+### 2.2 Subject kinds
+
+- **Kubernetes kinds are subjects as they are:** `rbac.authorization.k8s.io/Role`, `apps/Deployment`,
+  `cert-manager.io/Certificate`.
+- **A collector may introduce a kind** for a thing that is not a Kubernetes object. It names the kind like a CRD's,
+  group and kind, says what its key is, and whether the kind is `Fleet`-wide, the default, or `Cluster`-local.
+  vexplain doesn't interpret the key; it groups evidence by it.
+  - `vexplain.bedag.ch/Image`, keyed by the digest of what runs, introduced by the built-in workloads collector.
+  - A certificate that isn't managed by cert-manager, keyed by its fingerprint; a group from an identity provider,
+    keyed by its name.
+- **Collectors that use the same kind mean the same thing.** Their evidence about one key meets in one run, which is
+  how the scanner's SBOM and the vulnerability matches meet on one image.
+
+### 2.3 What a collector declares
+
+The [collector API](architecture.md#11-what-comes-next) designs the contract. The data plane needs four things from
+it, shown in the Collector's status:
+
+```yaml
+status:
+  capabilities:
+    kinds:                                   # kinds this collector introduces
+    - kind: vexplain.bedag.ch/Image
+      key: digest of the image that runs
+      scope: Fleet
+    produces:
+    - type: ch.bedag.vexplain.presence.v1alpha1
+      subject: vexplain.bedag.ch/Image       # what its records are about
+      resources: [apps/Deployment, apps/StatefulSet, apps/DaemonSet, batch/CronJob, batch/Job, Pod]
+      maxAgeSeconds: 0                       # how long a record stays current; 0: until replaced
+      schema: {}                             # the JSON Schema of the type's data
+```
+
+- **The maximum age** is the collector's; an admin may shorten it on the Collector, as today.
+
+- **vexplain doesn't check** that a collector can read the resources it names. A collector may learn of a Service
+  from a proxy's configuration rather than from the Kubernetes API.
+- **Rules combine evidence. A new collector is for work that needs I/O or heavy compute,** such as pulling an image
+  to build its SBOM, or checking an SBOM against a vulnerability database. A collector may read other collectors'
+  evidence and publish its own.
+
+## 3. Rules
+
+A Rule answers one question about evidence. It has CEL in the style of Kubernetes' ValidatingAdmissionPolicy: a
+condition, a message expression, and properties that work like its audit annotations.
+
+```yaml
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: package-removed
+spec:
+  description: The vulnerable package is removed in a later layer of the image.
+  inputs:
+  - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1alpha1}
+  condition: contents.removedPackages.exists(p, p == finding.packageName)
+  outcome: Pass
+  messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
+  properties:
+  - {key: vex.status, valueExpression: "'not_affected'"}
+  - {key: vex.justification, valueExpression: "'component_not_present'"}
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: exposed-to-internet                # a note: no outcome, it settles nothing
+spec:
+  inputs:
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
+  condition: exposure.external.exposed
+  properties:
+  - {key: urgency, valueExpression: "'high'"}
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: read-only
+spec:
+  inputs:
+  - {name: role, type: example.roles.grants.v1alpha1}
+  condition: role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))
+  outcome: Pass
+  messageExpression: "'only get, list and watch'"
+```
+
+- **`outcome`** is `Pass`, `Fail`, `Skip` or `Warn`. `Warn` makes the rule a **guard**: it holds the finding open
+  for the triage plane, ahead of the rules that would settle it, as `known-exploited` does today **[call]**. A rule
+  without an outcome is a **note**: it settles nothing and only adds properties.
+- **`messageExpression`** is required on a rule with an outcome, so that every settled finding says why **[call]**.
+- **`properties`** add keys to the result, each with a CEL value, and the report shows them as they are, as
+  Kyverno's reports show a policy's annotations. VEX is a set of properties that the CVE rules add; the core knows
+  nothing of VEX and checks no property's value. Their spelling is the rule author's.
+- **What the CEL sees,** and nothing else:
+  - each input by its name, standing for its record's `data`;
+  - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**;
+  - `finding`, the entry being judged, when the playbook has a findings line (section 4.2);
+  - `variables.<name>`, the rule's own named expressions, as in ValidatingAdmissionPolicy;
+  - standard CEL and Kubernetes' CEL libraries: lists, strings, regular expressions, IP addresses and CIDRs, URLs,
+    quantities.
+- **Nothing in vexplain names a collector's type,** and vexplain adds no functions of its own. What is specific to one
+  ecosystem, such as comparing Debian package versions, is the collector's work, and arrives as a field of its
+  evidence. So vexplain works the same with no built-in collectors at all.
+- **Rules are type-checked** against the schema that each producing collector declares for an input's type, so a
+  misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**.
+- **Which record an input gets** follows from its type's subject kind: the subject's record, the resource's record,
+  or the record of the resource's namespace (section 6.2). For evidence about any other kind, the input says where
+  its key comes from, in `key` for one record or `keys` for a list, from the finding and the inputs bound before it:
+
+  ```yaml
+  inputs:
+  - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}            # about the workload
+  - name: answers
+    type: example.reverse-proxy.answer.v1alpha1                            # about host names
+    keys: exposure.external.entryPoints.map(e, e.host)                     # the hosts this workload names
+  condition: answers.exists(a, a.internet)
+  ---
+  inputs:
+  - name: exploitation
+    type: example.known-exploited.v1alpha1                                 # about vulnerabilities
+    key: finding.vulnerabilityID                                           # the vulnerability being judged
+  condition: exploitation.exploited
+  ```
+
+  Records that point at a resource instead, such as the RoleBindings of a Role, are a second way to pick records,
+  left until a use case needs it.
+- **A rule never sees a missing input.** When a record is missing or older than its type's maximum age, the rule
+  isn't evaluated (section 6.4).
+- **A rule that fails while it runs,** such as on a field a record lacks, settles the finding as error and names the
+  rule. A field that a record lacks fails the rule unless the rest of the expression decides without it, as CEL's
+  `&&` and `||` do: `true || role.noSuchField` holds. A limit never decides that way: a rule that hits one, in any of
+  its expressions, fails. The list never falls through to a later rule **[call]**. A note that fails does the same,
+  even after a rule settled the finding, since its properties would otherwise be missing without a word.
+- **When several collectors deliver one input** for a subject, the rule is evaluated once per record. A rule towards
+  pass or skip settles only when it holds for every record; a rule towards fail or warn settles when it holds for any
+  **[call]**. A record that leaves another input missing, such as a key with no record, keeps a rule towards pass or
+  skip from settling, and doesn't keep a rule towards fail or warn from settling on a record that holds (section 6.4).
+
+## 4. Playbooks
+
+A playbook is a use case. It names what is judged, where the outcome is reported, and the rules in order.
+
+```yaml
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: container-cves
+spec:
+  subject: {group: vexplain.bedag.ch, kind: Image}      # a case is about an image, judged once for the fleet
+  report:                                               # where the results show up
+  - {group: apps, kind: Deployment}
+  - {group: apps, kind: StatefulSet}
+  - {group: apps, kind: DaemonSet}
+  findings:                                             # each vulnerable package is a finding
+    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    each: vulnerabilities
+    key: [vulnerabilityID, packageID]
+    minCoveragePercent: 90                              # below it, the image reads as partly checked [call]
+  rules:
+  - rule: package-removed
+  - rule: fix-available
+  - rule: mitigated-by-config
+    priority: 10                                        # runs before the two above
+  - rule: known-exploited                               # Warn: a guard
+    priority: 20                                        # runs first of all
+  - rule: exposed-to-internet                           # a note: always runs
+  match:
+    namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: role-review
+spec:
+  subject: {group: rbac.authorization.k8s.io, kind: Role}
+  report:
+  - {group: rbac.authorization.k8s.io, kind: Role}
+  rules:
+  - rule: platform-default                              # Skip: roles the platform puts into every namespace
+  - rule: read-only                                     # Pass
+```
+
+### 4.1 Subject and report kinds
+
+- **`subject`** is the kind of thing a finding belongs to, and what the triage plane judges once. For CVEs it is the
+  image; for the role review it is the role. It is immutable: to change it, delete the playbook and create it again.
+- **`report`** lists the Kubernetes kinds whose objects get a report. They must be real Kubernetes kinds. A resource
+  on a cluster that doesn't serve its kind gets no new report, and a report that it already has becomes one error row
+  that says why (section 7.1).
+- **Which resources a subject is reported on** comes from its evidence: the `resources` of its records, of the
+  playbook's report kinds. A subject that is itself of a report kind is reported on itself.
+- **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
+  labels come from the Spoke objects on the hub; the hub's own cluster has no labels until it becomes a cluster entry
+  of its own, so `match.clusters: {}` covers it and a selector that requires a label does not. Namespace labels come
+  from the hub's watch of each spoke's Namespaces and, for the hub's own cluster, from the manager's own cache. A
+  resource whose namespace the hub doesn't know yet waits until it does **[call]**.
+- **`match.namespaces` never leaves out a cluster-scoped resource,** such as a ClusterRole, as an admission webhook's
+  `namespaceSelector` never skips one. A Namespace is matched on its own labels.
+
+### 4.2 Findings
+
+- **With a findings line,** each entry of the list `each` in the named type's data is a finding, and the fields of
+  `key` identify it. `finding` in the rules is that entry.
+- **The subject's own result.** With a findings line, each run also writes one result for the subject itself on each
+  of its resources: pass, with the number of findings and the coverage of the findings source; warn when that
+  coverage is below `minCoveragePercent`; error when the source is missing or stale. So an image that was only partly
+  checked never reads as clean, even when nothing was found **[call]**. `minCoveragePercent` is 100 when the playbook
+  sets none, and a record that doesn't state its coverage counts as 0, so a source has to say how much it covers.
+- **The list must be there.** A findings record whose data holds no list `each`, or an entry without a value for one
+  of the fields of `key`, makes the subject's own result error, naming the list or the entry; an empty list is no
+  findings. So a misspelt `each` never reads as clean.
+- **Several producers of the findings type** add up: the findings are the union by `key`. A finding that several
+  sources deliver is judged once per source's entry, and the most cautious outcome stands, in the order fail, warn,
+  error, pass, skip **[call]**. A stale record still lists its findings, but adds no coverage: a finding that only
+  stale records list is held open, its pass or skip turning into warn. A finding that a fresh record lists is judged on
+  the fresh records' entries alone: a stale record's entry for it is not walked. A source whose every record is stale,
+  beside fresh records, makes the subject's own result warn, naming the first such source in record order.
+- **Without a findings line,** the subject itself is the one finding, as in the role review.
+- **Rules never raise findings.** They settle them or add notes.
+
+### 4.3 The order of rules
+
+- **The rules run in list order, unless a priority says otherwise.** `priority` defaults to 0; a higher priority runs
+  first; equal priorities keep their list order. The list keeps its order because it is `listType=atomic`, and the
+  schema checks that each rule appears once.
+- **The first rule that settles a finding decides its outcome.** Later rules with an outcome don't run for it. A rule
+  towards fail or warn before it that couldn't run keeps a pass or a skip from standing (section 6.4).
+- **Notes always run,** wherever they sit, and their properties join the result.
+- The priority belongs to the playbook's entry, not to the Rule, since one rule can rank differently in two playbooks.
+
+## 5. Outcomes
+
+| Outcome | Means | Set by | Container CVEs |
+|---|---|---|---|
+| pass | settled, nothing to do | a rule; an accepted verdict | not affected, fixed |
+| fail | settled, needs action | a rule; an agent's proposal at once | affected |
+| warn | open, for the triage plane | a guard rule; the engine when no rule settles, or when a rule towards fail or warn couldn't run | under investigation |
+| skip | out of scope on purpose | a rule | a CVE the policy ignores |
+| error | can't be shown: evidence missing or stale, a limit hit, a rule failing | the engine, never a rule | an image that can't be scanned |
+
+- **Every playbook speaks these five,** in the words of OpenReports' results. A use case's own words, such as VEX's,
+  are properties of its results.
+- **Each API group keeps its own outcome words:** a rule's `Pass`, a Result's and a report's `pass`. The mappings
+  between them are explicit, and an unknown value maps to error, never to pass.
+- **A warn finding is open.** The triage plane may take it; how is its design.
+- **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
+  rules read it. The outcomes move only towards caution on their own: an agent's proposed fail shows at once, a
+  proposed pass only once a person accepts it. How they come back is designed with the triage plane; the data plane
+  is designed and built without it.
+
+## 6. The engine
+
+The engine runs in the hub controller. It is the ordinary controller pattern: a work queue keyed by playbook and
+subject, and an index from each resource to the subjects whose evidence names it.
+
+### 6.1 What queues a subject
+
+- A record about the subject is created, changed or deleted.
+- A record about one of its resources, or about the namespace of one, changes. The index finds the subject.
+- A record that one of its runs read by key changes. The engine keeps which records each run read.
+- The playbook or one of its rules changes: every subject of that playbook, and only of that one, is queued.
+- One of its records reaches its maximum age: the engine queues the subject at the earliest expiry among its records,
+  so a pass that rested on it doesn't outlive it **[call]**.
+- A collector reports that a source of its own changed, such as its vulnerability database; the collector API designs
+  how.
+
+### 6.2 A run
+
+For one playbook and one subject:
+
+1. **Gather** the subject's evidence of the types the rules read, and find its resources: the `resources` of its
+   records, of the report kinds, within `match`.
+2. **List the findings:** the entries of the findings line, or the subject itself.
+3. **Bind each rule's inputs** by the subject kind of their type:
+   - a type about the playbook's subject kind binds the subject's record, and the rule runs once per finding;
+   - a type about a report kind binds the resource's record, and the rule runs once per finding and resource;
+   - a type about `Namespace` binds the record of the resource's namespace **[call]**;
+   - a type about any other kind binds the records that the input's `key` or `keys` name. A key with no record yet
+     leaves the input missing, and the engine asks the collectors that produce the type about that subject; the
+     collector API designs how **[call]**.
+4. **Evaluate** per finding and resource, in the playbook's order, until a rule settles. Rules that read only the
+   subject's evidence are evaluated once, and their outcome is reused for every resource.
+5. **Store** the results in the hub API server: one per playbook, subject, finding and resource.
+6. **The reports follow.** The report builder, a controller of its own beside the engine that reads the stored results
+   alone, rebuilds the report of each touched resource from all of its results, of every playbook and subject, and
+   writes it into the resource's cluster when it changed (section 7.2) **[call]**.
+
+A run that starts while another runs for the same playbook and subject waits for it.
+
+The engine is the only writer of Results. A Result's name and its labels (playbook, subject, resource and cluster)
+derive from its fields. The hub API server refuses a Result whose four labels disagree with its fields, or whose
+name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't recompute the hash, since the engine hashes
+the finding as the rule gave it, before fitting it into the Result's bounds. The report builder lists a cluster's
+Results by the cluster label.
+
+### 6.3 Results that rules don't set
+
+- **No rule settles a finding:** warn.
+- **A rule towards fail or warn couldn't run,** and the first later rule that settles the finding gives pass or skip,
+  or none settles it: warn, naming that rule and the input it lacked (section 6.4).
+- **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
+  the message `held open: the finding comes only from stale records of <type>`.
+- **A source has only stale records beside fresh ones:** the subject's own result is warn, naming the source,
+  unless the subject's own result is an error (section 4.2).
+- **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
+  is error, and its message names the missing type. Until the first scan has landed, the error says that too.
+- **A limit is hit,** such as the evaluation cost of a CEL expression: error, with the limit named.
+- **The playbook isn't Ready,** because a rule stopped compiling, a Rule was deleted or nothing produces its findings
+  type any more: each of the subject's resources gets one result, error, with the playbook's reason, in place of the
+  results of its findings, until the playbook is Ready and has run again. Reports never keep stale passes, and never
+  fall silent **[call]**.
+
+### 6.4 Missing evidence
+
+- **A rule whose input is missing or stale doesn't settle.** After a rule towards pass or skip, the next rule decides,
+  since a pass needs a rule that saw its evidence. A rule towards fail or warn that can't run holds the finding open,
+  and the first later rule that settles still ends the walk: a pass or skip that it gives turns into warn, held open,
+  and a fail or warn that it gives stands. With no later rule settling, the finding is warn as well. The result names
+  the rule that couldn't run and the input it lacked. So missing evidence never moves an outcome towards pass, and the
+  fallback is always the cautious one.
+- **Only the findings source is required.** There is no Required or Optional per rule.
+- **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
+  type. Each of its report kinds, and a subject kind that is a Kubernetes kind, must be served by at least one of the
+  hub's clusters, not necessarily by the hub's own. Its status lists the rules no installed collector feeds, without
+  turning it red.
+
+### 6.5 Removal
+
+- When the last record about a subject goes, its results go, and the reports that held them are rebuilt.
+- When no record names a resource any more, its results go, and the report builder deletes its report from its
+  cluster.
+
+### 6.6 A cluster out of reach
+
+When the hub can't reach a spoke for longer than the grace its Spoke object sets, the hub treats that cluster's
+copies as stale: the cluster's results turn to error in the fleet view, saying since when. The spoke's own reports
+keep their last state and time until the hub reaches it again **[call]**.
+
+## 7. Results and reports
+
+### 7.1 One report per resource
+
+Each resource that a playbook reports on has one report in its own namespace on its own cluster, holding the results
+of every playbook and subject that touch it. It follows OpenReports' Report, in vexplain's own API group, so that it
+can move to OpenReports once that API leaves alpha.
+
+```yaml
+apiVersion: cluster.vexplain.bedag.ch/v1alpha1
+kind: Report
+metadata:
+  name: deployment-shop-821af51496
+  namespace: team-a
+  labels: {app.kubernetes.io/managed-by: vexplain}
+scope: {apiVersion: apps/v1, kind: Deployment, namespace: team-a, name: shop}
+summary: {pass: 31, fail: 4, warn: 2, error: 0, skip: 1}
+results:
+- source: vexplain
+  policy: container-cves                   # the playbook
+  rule: mitigated-by-config
+  result: pass
+  message: the vulnerable feature is turned off in this workload's configuration
+  properties:
+    subject: Image.vexplain.bedag.ch/sha256:aa11…
+    vulnerabilityID: CVE-2026-1111
+    packageID: pkg:deb/debian/openssl@3.0.13
+    vex.status: not_affected
+    vex.justification: inline_mitigations_already_exist
+    urgency: high
+```
+
+- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterReport` **[call]**. The discovery of the
+  resource's cluster says which kinds are cluster-scoped, and gives the report's `apiVersion`, since a result names a
+  resource by group and kind. A resource whose kind the cluster doesn't serve, whose namespace disagrees with its kind,
+  or whose report name another resource shares, gets no new report, and a report it has becomes one error row that
+  says why, such as "the kind Widget.example.com isn't served by the cluster's API", keeping its scope: so it neither
+  keeps a stale pass nor falls silent. A discovery that fails writes nothing **[call]**.
+- **A report's name** is its resource's kind and name, lowercased, with a dash for every character but a–z and 0–9,
+  and the first 10 hex digits of the SHA-256 of `<group>/<kind>/<name>`, cut to fit 253 characters: so two resources
+  of one kind and name in two groups get two reports **[call]**.
+- **Each row is one result:** `source` vexplain, `policy` the playbook, `rule`, `result`, `message`, `timestamp` when
+  the result last changed, and `properties`: the rule's properties, the finding's key fields, and `subject`, written
+  `Kind.group/namespace/name`, without the group or the namespace where the subject has none. A rule's property gives
+  way to a finding's field or `subject` of the same key **[call]**.
+- **A report lists every result,** passes included, so that it shows what was checked. Its `summary` counts them. A
+  report holds at most 10000 results, and 8 MiB of them, what the spoke's memory allows for one write; past either it
+  keeps the most cautious first, in the order fail, warn, error, pass, skip, and its `summary` still counts every result
+  **[call]**.
+- **The hub labels each report it writes** `app.kubernetes.io/managed-by: vexplain`, and never deletes or rewrites a
+  report without the label, unless it needs that report's name **[call]**.
+- **Resource owners read their reports** through a ClusterRole that aggregates into the built-in `view` role.
+- **Owners find the report of a resource** with field selectors on `scope.kind` and `scope.name`, as in
+  `kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop`,
+  rather than with labels: a label value holds at most 63 characters, while a resource's name can hold 253. A lookup
+  reads the namespace's reports to filter them. Docs write the full resource name, since `reports` alone can mean
+  another group's kind.
+
+### 7.2 Built whole, never merged
+
+The hub keeps every result in its own store, and builds each report from there. It never merges what a spoke holds
+into a report. A rerun replaces its subject's results and the report is built again, so two runs that end together
+can't lose each other's results, and a stale or edited copy on a spoke is simply overwritten.
+
+The hub lists each spoke's reports only to compare them with what it holds, as any controller compares desired and
+actual state: it writes the ones that differ or are missing, and deletes the ones whose resource it no longer reports
+on. So a spoke whose store was wiped, and reports left behind after the hub lost its own store, both come right on
+the next comparison.
+
+The report builder compares one cluster at a time **[call]**:
+
+- **After a change:** it watches the hub's results, and compares a cluster once that cluster's results have stayed
+  unchanged for 5 seconds, and at least once a minute while they keep changing, so that a run's burst of writes
+  becomes one write of each report, as the EndpointSlice controller batches a burst of pod changes into fewer writes.
+- **Every minute** it lists each cluster's reports by their metadata, and compares the cluster again when a report
+  went, appeared or changed since its last comparison, so that a wiped or edited report comes right within a minute.
+- **Two comparisons before a delete:** it deletes a report only when two comparisons in a row whose lists completed
+  find no result for its resource, even if the spoke refused a report in them, so that a list that reads past a run's
+  writes never deletes a report it would write again.
+- **Nothing on an error:** a comparison that can't read the results, the cluster's discovery or its reports writes and
+  deletes nothing; one in which the spoke refuses a report goes on with the other reports, and still deletes the reports
+  whose resources no result names any more, after two looks, since its lists were complete. A comparison that can't read
+  its lists, or whose other writes fail, deletes nothing. A report that the spoke refuses as invalid or too large
+  becomes one error row that names the refusal, so that it neither keeps a stale pass nor falls silent; one changed
+  since it was read is written at the next comparison. A report whose namespace is gone or ending is left out until the
+  namespace is back.
+- **One way into every cluster:** it reaches each cluster through one interface. Until remote spokes are built on this
+  path, the hub's own cluster is the only one, under the name that the OperatorConfig's `clusterName` gives it, and the
+  results of other clusters wait.
+
+### 7.3 The fleet view
+
+The hub serves every result and every report of the fleet through its own API group, for the SOC: an inventory of
+what runs where, and how far an incident has got, for example how many of a CVE's findings are settled, open or
+accepted. Its kinds and the selectors they offer get a short design of their own before phase 5 builds them; metrics
+build on them later **[call]**.
+
+## 8. The API servers
+
+### 8.1 One binary, two modes
+
+| Mode | Runs on | Serves |
+|---|---|---|
+| spoke | every cluster | `cluster.vexplain.bedag.ch`: `Evidence`, `Report`, `ClusterReport` |
+| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `Evidence`, `Result`, the fleet view |
+
+- **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
+  registers through an APIService; authentication and authorization are delegated to the cluster's API server, so
+  RBAC applies as usual.
+- **Storage is vexplain's own,** behind the storage interface of `k8s.io/apiserver`, the route Kubescape's storage
+  takes. The generic registry then gives validation, field and label selectors, and server-side apply.
+- **SQLite first, PostgreSQL later.** The SQL is what both understand, and the storage tests run against both from the
+  first day. An external endpoint, PostgreSQL or a SQLite elsewhere, is a setting added later.
+- **Watch and resource versions** come from the store: a version that rises with every write, and watchers fed in
+  the process. Watching across replicas comes with PostgreSQL.
+- **Objects may be larger than etcd allows.** The servers set their own request limit, large enough for an SBOM.
+  client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each
+  body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:
+  writers create or update evidence, and Evidence refuses server-side apply with a clear error: apply would track
+  every field of a record that can be tens of MiB.
+- **The SQL store indexes every label,** so a label selector reads only the rows it selects with `=`, `==`, `in` and
+  `exists`; `!=`, `notin`, `!`, `gt` and `lt` are still filtered after reading.
+
+### 8.2 Availability
+
+- With SQLite, each server runs one replica.
+- **While a server is down,** deleting a namespace in its cluster waits, and discovery reports an unavailable group;
+  both recover when it is back. Uninstalling removes the APIService first.
+- **Nothing in either store needs a backup.** A spoke that loses its store gets its reports again from the hub and
+  its evidence from its collectors; a hub that loses its store pulls and scans again.
+
+### 8.3 What the hub's credential on a spoke allows
+
+- Get, list and watch on the spoke's `Evidence` and its reports, and create, update and delete on its reports.
+- Get, list and watch on its Namespaces, for their labels.
+- Renewing its own token.
+
+Nothing else in the spoke.
+
+## 9. Testing
+
+- **Unit tests** run the API servers in the process, on SQLite and on PostgreSQL.
+- **One end-to-end test on kind** grows with each phase, with fakes for the layers not built yet. Its scenarios:
+  - an SBOM larger than etcd allows is stored and served;
+  - the workloads of an image that can't be scanned show error, never pass;
+  - an image scanned only in part, with no findings, reads as partly checked;
+  - a rule that fails while it runs shows error, and no later rule settles the finding;
+  - a mitigation in one workload passes there and fails in the other workload of the same image;
+  - in the role review, a read-only role passes, a platform default is skipped and a broad role stays open;
+  - a priority changes which rule decides;
+  - with the hub stopped, owners still read their reports;
+  - a spoke whose store is wiped gets its reports back;
+  - a namespace's users read only their own namespace's reports.
+
+## 10. Build phases
+
+Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenarios passing on kind.
+
+1. **Contracts:** the Go types of `cluster` and `fleet`, of Rule and Playbook; the storage interface; the end-to-end
+   harness. The comment check refuses decision numbers in Go comments, and the comments that still cite one are
+   rewritten to state their reason.
+2. **The API servers and their storage,** in both modes.
+3. **Collectors on the new contract,** after the collector API's design.
+4. **Rules, playbooks and the engine.**
+5. **Reports;** the fleet view follows its short design.
+6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before. The
+   hub's controllers run as their own Deployment beside the spoke's, and the hub's own cluster becomes a cluster entry
+   like any other, with labels of its own.
+7. **The triage plane,** after its design.
+8. **Metrics.**
+
+The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier
+goes in phase 1. The triage plane stays broken until phase 7; its code is parked in `_parked/triage`, outside every build.
+
+## 11. Left to the builder
+
+- The SQL schema, and the indexes the fleet view needs.
+- How a subject is written as a string outside a report, such as in a CloudEvent's `subject` (a report's rows write
+  it as section 7.1 says).
+- How results are cached between runs, so that rules on a subject's evidence aren't evaluated again for an unchanged
+  subject.

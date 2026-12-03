@@ -27,7 +27,7 @@ limitations under the License.
 // evidence of what the Job found. The image's default command is serve, which the collector's
 // Deployment runs.
 //
-// scan scans one image, in its scan Job (decision 0022): it pulls the image by digest, unpacks the
+// scan scans one image, in its scan Job: it pulls the image by digest, unpacks the
 // filesystem of each platform manifest to scan, catalogs it with Syft, analyses it, and prints one
 // line, which the collector reads from the Job's log. stdout carries exactly that line: the result
 // line of package result when the scan succeeds, with exit code 0, or its error line, with exit code
@@ -160,8 +160,8 @@ func serveMain(ctx context.Context, args []string, getenv func(string) string) i
 // without a cache: it reads a few objects per scan, by name, and must never hold the Secrets of the cluster. Its scan
 // Jobs run the image of its own pod, in its namespace, with the environment that its settings' scanPod.env give them,
 // and the pull secrets that the admin provides are in that namespace too, the operator's. It reads nothing of the
-// cluster before it serves: the collector starts without its permissions, which vexplain grants once it has read them
-// (decision 0041), and only a scan, which comes once the collector is Ready, reads with them. /metrics serves the
+// cluster before it serves: the collector starts without its permissions, which vexplain grants once it has read them,
+// and only a scan, which comes once the collector is Ready, reads with them. /metrics serves the
 // scanner's metrics with the SDK's.
 func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, getenv func(string) string) error {
 	namespace := getenv(namespaceVariable)
@@ -514,7 +514,7 @@ func (s *scanner) resolve(ctx context.Context) ([]pull.Target, error) {
 
 // orderedKeychain holds the logins of the scan's Docker configs, as a scan Job's Secret holds them: one
 // config for each pull secret that has a login for the registry that the scan pulls from, the
-// workload's first, then those that the admin provides (decision 0047). Each maps the key of a
+// workload's first, then those that the admin provides. Each maps the key of a
 // registry to its login.
 type orderedKeychain []map[string]authn.AuthConfig
 

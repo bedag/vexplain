@@ -90,7 +90,7 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 	objects := renderMonitoring(t)
 	kinds := slices.Sorted(maps.Keys(objects))
 
-	for _, name := range []string{"controller-manager", "agent", "collectors"} {
+	for _, name := range []string{"controller-manager", "collectors"} {
 		require.Contains(t, kinds, "ServiceMonitor/vexplain-"+name)
 	}
 	require.Contains(t, kinds, "ClusterRole/vexplain-metrics-reader")
@@ -100,12 +100,10 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 			require.NotContains(t, mustMarshal(t, object), "bearerTokenFile", key)
 		}
 	}
-	for _, name := range []string{"controller-manager", "agent"} {
-		monitor := objects["ServiceMonitor/vexplain-"+name]
-		require.Equal(t, "https", at(t, monitor, "spec", "endpoints", 0, "scheme"), name)
-		require.Equal(t, "vexplain-metrics-scraper-token",
-			at(t, monitor, "spec", "endpoints", 0, "authorization", "credentials", "name"), name)
-	}
+	monitor := objects["ServiceMonitor/vexplain-controller-manager"]
+	require.Equal(t, "https", at(t, monitor, "spec", "endpoints", 0, "scheme"))
+	require.Equal(t, "vexplain-metrics-scraper-token",
+		at(t, monitor, "spec", "endpoints", 0, "authorization", "credentials", "name"))
 	require.Equal(t, "http", at(t, objects["ServiceMonitor/vexplain-collectors"], "spec", "endpoints", 0, "port"))
 
 	binding := objects["ClusterRoleBinding/vexplain-metrics-scraper"]
@@ -119,7 +117,7 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 	require.Contains(t, kinds, "ServiceAccount/vexplain-metrics-scraper")
 
 	// Only the kubebuilder labels: no label that belongs to one platform's Prometheus.
-	for _, key := range []string{"ServiceMonitor/vexplain-controller-manager", "ServiceMonitor/vexplain-agent",
+	for _, key := range []string{"ServiceMonitor/vexplain-controller-manager",
 		"ServiceMonitor/vexplain-collectors", "Secret/vexplain-metrics-scraper-token",
 		"ServiceAccount/vexplain-metrics-scraper", "ClusterRoleBinding/vexplain-metrics-scraper"} {
 		labels, _ := at(t, objects[key], "metadata").(map[string]any)["labels"].(map[string]any)

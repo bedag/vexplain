@@ -50,7 +50,7 @@ type PodTemplate struct {
 	PriorityClassName string  `json:"priorityClassName,omitempty"`
 	RuntimeClassName  *string `json:"runtimeClassName,omitempty"`
 	// Env holds environment variables for the collector's container, such as a proxy: at most 32, each with a value or
-	// from a key of a Secret in the pod's namespace (decision 0037).
+	// from a key of a Secret in the pod's namespace.
 	Env []corev1.EnvVar `json:"env,omitempty"`
 	// Labels and Annotations are added to the pods'.
 	Labels      map[string]string `json:"labels,omitempty"`

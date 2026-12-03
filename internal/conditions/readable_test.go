@@ -18,7 +18,6 @@ package conditions_test
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -26,30 +25,10 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
-// The kinds that people can read (decision 0039): every CRD takes a category, so that one kubectl get lists them,
-// and the list columns of the data kinds and the reports read the summaries of their status, since a column can't
-// add up a list.
+// The kinds that people can read: every CRD takes a category, so that one kubectl get lists them.
 
-const (
-	// categoryEveryKind is the category of every kind of vexplain, and categoryData the one of the kinds that only
-	// vexplain writes, its data.
-	categoryEveryKind = "vexplain"
-	categoryData      = "vexplain-data"
-
-	imageInventories = "imageinventories.inventory.vexplain.bedag.ch"
-	imageVerdicts    = "imageverdicts.inventory.vexplain.bedag.ch"
-	playbookCounts   = "playbookclusterstatuses.inventory.vexplain.bedag.ch"
-	resourceReports  = "resourcereports.triage.vexplain.bedag.ch"
-)
-
-// dataKinds lists the CRDs of the data kinds: what vexplain writes, and nobody else.
-var dataKinds = []string{
-	"evidences.inventory.vexplain.bedag.ch",
-	imageInventories,
-	imageVerdicts,
-	playbookCounts,
-	"ledgers.inventory.vexplain.bedag.ch",
-}
+// categoryEveryKind is the category of every kind of vexplain.
+const categoryEveryKind = "vexplain"
 
 // column is what a test checks of a list column: its name, the JSONPath that it reads, and its priority, 1 for a
 // column that kubectl shows only with -o wide.
@@ -67,88 +46,11 @@ func columnsOf(version apiextensionsv1.CustomResourceDefinitionVersion) []column
 	return columns
 }
 
-func TestEveryCRDTakesTheCategoryVexplainAndOnlyTheDataKindsVexplainData(t *testing.T) {
-	crds := readCRDs(t)
-	for _, name := range dataKinds {
-		require.Contains(t, crds, name, "a data kind that no CRD has")
-	}
-	for name, crd := range crds {
+func TestEveryCRDTakesTheCategoryVexplain(t *testing.T) {
+	for name, crd := range readCRDs(t) {
 		categories := crd.Spec.Names.Categories
 		require.Contains(t, categories, categoryEveryKind, "%s: kubectl get vexplain lists every kind", name)
-		require.Equal(t, slices.Contains(dataKinds, name), slices.Contains(categories, categoryData),
-			"%s: kubectl get vexplain-data lists the data kinds, and only them", name)
 		require.NotContains(t, categories, "all", "%s: kubectl get all stays as it is", name)
-	}
-}
-
-// The columns of the kinds that 0039 names, in the order that kubectl shows them.
-func TestTheColumnsOfTheSheetsTheImagesAndTheReportsReadTheirSummaries(t *testing.T) {
-	age := column{"Age", ".metadata.creationTimestamp", 0}
-	want := map[string][]column{
-		imageVerdicts: {
-			{"Open", ".status.summary.open", 0},
-			{"Fixable", ".status.summary.fixable", 0},
-			{"Held", ".status.summary.held", 0},
-			{"Settled", ".status.summary.settled", 0},
-			{"Omitted", ".status.summary.omitted", 0},
-			age,
-		},
-		imageInventories: {
-			{"Image", ".status.summary.image", 0},
-			{"Workloads", ".status.summary.workloads", 0},
-			{"Namespaces", ".status.summary.namespaces", 0},
-			{"Scan State", ".status.summary.scanState", 0},
-			{"Open", ".status.summary.open", 0},
-			{"Fixable", ".status.summary.fixable", 0},
-			age,
-			{"Platforms", ".status.facts.manifests[*].platform", 1},
-		},
-		playbookCounts: {
-			{"Playbook", ".spec.playbook", 0},
-			{"Cluster", ".spec.cluster", 0},
-			{"Judged", ".status.judged", 0},
-			{"Actionable", ".status.actionable", 0},
-			age,
-		},
-		resourceReports: {
-			// A report's name is hashed when the resource's is too long for it, so -o wide says which resource it is for.
-			{"Kind", ".spec.resource.kind", 1},
-			{"Resource", ".spec.resource.name", 1},
-			{"Exposure", ".status.exposure", 0},
-			{"Highest Urgency", ".status.summary.highestUrgency", 0},
-			{"Urgency Rank", ".status.summary.urgencyRank", 1},
-			{"Actions", ".status.summary.actions", 0},
-			{"Critical", ".status.summary.critical", 0},
-			{"Known Exploited", ".status.summary.knownExploited", 0},
-			// An image without a verdict adds nothing to the other columns, so this one says that they aren't the whole
-			// answer yet.
-			{"Pending", ".status.summary.pendingImages", 0},
-			// Nor does an image that can't be scanned, which never gets a verdict: a report of such images alone would
-			// otherwise read as clean.
-			{"Unscannable", ".status.summary.unscannableImages", 0},
-			// The findings whose agent verdict, not affected or fixed, waits for a person: they stay open until then.
-			{"Agent Proposed", ".status.summary.agentProposed", 0},
-			age,
-		},
-	}
-	crds := readCRDs(t)
-	for name, columns := range want {
-		crd, ok := crds[name]
-		require.True(t, ok, name)
-		for _, version := range crd.Spec.Versions {
-			require.Equal(t, columns, columnsOf(version), "%s %s", name, version.Name)
-		}
-	}
-}
-
-// An image's record is named after its digest, so a column of the digest says it twice.
-func TestNoColumnOfAnImageShowsItsDigest(t *testing.T) {
-	crd, ok := readCRDs(t)[imageInventories]
-	require.True(t, ok)
-	for _, version := range crd.Spec.Versions {
-		for _, c := range columnsOf(version) {
-			require.NotEqual(t, ".spec.digest", c.path, "%s: the column %s", version.Name, c.name)
-		}
 	}
 }
 

@@ -1,4 +1,4 @@
-# What a Prometheus Operator needs to scrape the manager, the agent workers and the collectors. The ServiceMonitor kind
+# What a Prometheus Operator needs to scrape the manager and the collectors. The ServiceMonitor kind
 # comes with the Prometheus Operator's CRDs, so config/default names this directory in its [PROMETHEUS] section,
 # commented out: where the Prometheus Operator runs, uncomment that line.
 resources:

@@ -1,0 +1,124 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package fleet declares the kinds that the hub's API server serves, fleet.vexplain.bedag.ch, and their invariants.
+// It never imports the spoke's code: the spoke's versioned API is the only contract between them.
+package fleet
+
+import (
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
+
+	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
+)
+
+// maxKeyLength is the longest key of a result's properties or finding.
+const maxKeyLength = 63
+
+// digest matches what follows the playbook's name and its dash in a result's name.
+var digest = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// Kinds returns the kinds of the group, evidences and results, both cluster-scoped.
+func Kinds() []registry.Kind {
+	group := v1alpha1.SchemeGroupVersion.Group
+	return []registry.Kind{{
+		Resource:   schema.GroupResource{Group: group, Resource: "evidences"},
+		Singular:   "evidence",
+		New:        func() runtime.Object { return &v1alpha1.Evidence{} },
+		NewList:    func() runtime.Object { return &v1alpha1.EvidenceList{} },
+		Definition: v1alpha1.Evidence{}.OpenAPIModelName(),
+		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
+			e := *obj.(*v1alpha1.Evidence)
+			var errs field.ErrorList
+			e.Data, errs = registry.StandInData(e.Data)
+			return &e, errs
+		},
+		KeepsNoManagedFields: true,
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			// A record holds what one cluster delivered, so each cluster that it names is its own.
+			e := obj.(*v1alpha1.Evidence)
+			var errs field.ErrorList
+			check := func(path *field.Path, cluster *string) {
+				if cluster != nil && *cluster != ptr.Deref(e.Cluster, "") {
+					errs = append(errs, field.Invalid(path, *cluster, "must be the record's cluster"))
+				}
+			}
+			check(field.NewPath("subject", "cluster"), e.Subject.Cluster)
+			for i, r := range e.Resources {
+				check(field.NewPath("resources").Index(i).Child("cluster"), r.Cluster)
+			}
+			return errs
+		},
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "results"},
+		Singular:   "result",
+		New:        func() runtime.Object { return &v1alpha1.Result{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ResultList{} },
+		Definition: v1alpha1.Result{}.OpenAPIModelName(),
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			r := obj.(*v1alpha1.Result)
+			var errs field.ErrorList
+			if r.Resource.Cluster == nil {
+				errs = append(errs, field.Required(field.NewPath("resource", "cluster"), "a result reaches a resource in one cluster"))
+			}
+			// The engine lists a playbook's and subject's results by their labels, and deletes those that a run didn't
+			// make; the report builder lists a cluster's by its label. A result whose labels disagreed with its fields
+			// would hide from the one and show to the other.
+			derived, labels := r.DerivedLabels(), field.NewPath("metadata", "labels")
+			for _, key := range slices.Sorted(maps.Keys(derived)) {
+				detail := "must be " + derived[key] + ", as the result's fields give it"
+				switch value, ok := r.Labels[key]; {
+				case !ok:
+					errs = append(errs, field.Required(labels.Key(key), detail))
+				case value != derived[key]:
+					errs = append(errs, field.Invalid(labels.Key(key), value, detail))
+				}
+			}
+			// Only the name's form: the engine hashes the finding as the rule gave it, before it fits the finding into
+			// the result, so that two findings that read alike once they fit keep two names.
+			if d, ok := strings.CutPrefix(r.Name, r.Playbook+"-"); !ok || !digest.MatchString(d) {
+				errs = append(errs, field.Invalid(field.NewPath("metadata", "name"), r.Name,
+					"must be the playbook's name, a dash and 40 lowercase hex digits"))
+			}
+			// openapi-gen writes no propertyNames, so the keys' bound, the Rule's and the Playbook's own, is held here.
+			for name, m := range map[string]map[string]string{"properties": r.Properties, "finding": r.Finding} {
+				for k := range m {
+					if len(k) > maxKeyLength {
+						errs = append(errs, field.TooLong(field.NewPath(name), k, maxKeyLength))
+					}
+				}
+			}
+			return errs
+		},
+	}}
+}
+
+// Install adds the group to scheme at v1alpha1 and at the internal version, and prefers v1alpha1.
+func Install(scheme *runtime.Scheme) error {
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	registry.AddInternalKinds(scheme, v1alpha1.SchemeGroupVersion, Kinds())
+	return scheme.SetVersionPriority(v1alpha1.SchemeGroupVersion)
+}

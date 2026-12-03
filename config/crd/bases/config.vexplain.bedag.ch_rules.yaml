@@ -17,17 +17,11 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.outcome.status
-      name: Status
-      type: string
-    - jsonPath: .spec.outcome.exposure
-      name: Exposure
+    - jsonPath: .spec.outcome
+      name: Outcome
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
-      type: string
-    - jsonPath: .status.conditions[?(@.type=="Evaluated")].status
-      name: Evaluated
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -36,21 +30,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Rule is a reusable step that decides about one finding, in CEL. Playbooks reference rules in their
-          pipelines, so one rule can serve several playbooks, as one Crossplane function serves many
-          Compositions. It is cluster-scoped, and lives at the hub.
-
-          A Rule is named with a DNS-1123 label, because the steps of a playbook name the rules that they run.
-
-          Whatever a rule says, the core keeps a guarantee. A rule applies to a finding only when every input
-          it names is present, and missing evidence never settles anything. A rule that can't be evaluated
-          fails closed. When several steps apply to one finding, the most cautious status wins: Affected
-          first, then UnderInvestigation, and of the two that settle a finding, Fixed before NotAffected.
-
-          A rule's run on one finding may take at most a second, and the evaluation of a playbook's rules for
-          one subject at most 30 seconds. A rule past either bound can't be evaluated, so one that holds keeps
-          the finding open. The operator refuses a rule that calls a function whose one call it can't bound,
-          such as sort, distinct or join.
+          Rule is a reusable question about evidence, in CEL. Playbooks name rules, so one rule can serve
+          several playbooks. It is cluster-scoped, and named with a DNS-1123 label, because a playbook
+          names the rules that it runs.
         properties:
           apiVersion:
             description: |-
@@ -70,31 +52,51 @@ spec:
           metadata:
             type: object
           spec:
-            description: spec defines the decision that the rule makes
+            description: spec defines the question that the rule answers
             properties:
               condition:
-                description: condition is CEL over the finding and the inputs that
-                  gives true when the rule applies.
+                description: condition is CEL that gives true when the rule applies.
                 maxLength: 4096
                 minLength: 1
                 type: string
+              description:
+                description: description says what the rule decides.
+                maxLength: 1024
+                minLength: 1
+                type: string
               inputs:
-                description: |-
-                  inputs are the evidence that the rule needs, each with a name and a type. A playbook that uses
-                  the rule supplies evidence under those names.
+                description: inputs are the evidence that the rule needs.
                 items:
-                  description: 'RuleInput is evidence that a rule needs: a name, and
-                    the type of the evidence.'
+                  description: |-
+                    RuleInput is evidence that a rule needs. The CEL reads it by its name, as its record's data, and
+                    meta.<name> holds the record's envelope.
                   properties:
+                    key:
+                      description: |-
+                        key is CEL that gives the key of the one record to read. It reads the finding, when the playbook has a findings
+                        line, and the inputs bound before this one.
+                        Without key and keys, the record follows from the subject kind of the type.
+                      maxLength: 4096
+                      minLength: 1
+                      type: string
+                    keys:
+                      description: |-
+                        keys is CEL that gives the list of keys of the records to read. It reads the finding, when the playbook has a
+                        findings line, and the inputs bound before this one.
+                      maxLength: 4096
+                      minLength: 1
+                      type: string
                     name:
                       description: |-
-                        name is what the CEL of the rule calls the input. It is a CEL identifier, because the rule reads
-                        the input as a variable of that name, and the playbook that uses the rule supplies evidence
-                        under it.
+                        name is what the CEL calls the input. It is a CEL identifier, and not one that the CEL already
+                        sees: finding, meta or variables.
                       maxLength: 63
                       minLength: 1
                       pattern: ^[a-z][a-zA-Z0-9]{0,62}$
                       type: string
+                      x-kubernetes-validations:
+                      - message: an input can't take the names finding, meta or variables
+                        rule: '!(self in [''finding'', ''meta'', ''variables''])'
                     type:
                       description: |-
                         type is the type of the evidence, named in reverse-DNS with a version, such as
@@ -107,115 +109,96 @@ spec:
                   - name
                   - type
                   type: object
+                  x-kubernetes-validations:
+                  - message: an input takes key or keys, not both
+                    rule: '!(has(self.key) && has(self.keys))'
                 maxItems: 8
                 type: array
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-              match:
-                description: |-
-                  match is CEL that gives true for the findings that the rule applies to. A rule without one
-                  applies to every finding. When it fails, the rule can't be evaluated for any finding of the
-                  subject.
+              messageExpression:
+                description: messageExpression is CEL that gives the message of the
+                  result. A rule with an outcome needs it.
                 maxLength: 4096
                 minLength: 1
                 type: string
               outcome:
                 description: |-
-                  outcome is what the rule concludes when its condition holds. A rule that is a hint writes an
-                  empty outcome, outcome: {}, so that leaving the field out is an error and never a hint by
-                  accident.
-                properties:
-                  exposure:
-                    description: |-
-                      exposure is the exposure that the rule concludes for a workload, instead of a status for a
-                      finding: Open, Controlled or Small, as in SSVC's system exposure. It excludes status,
-                      justification and holdAgainst. More values may follow.
-                    enum:
-                    - Small
-                    - Controlled
-                    - Open
-                    type: string
-                  holdAgainst:
-                    description: |-
-                      holdAgainst says whom a rule that holds a finding open holds it against. Rules, which the
-                      engine applies when holdAgainst is absent, stops other rules from settling it. All stops the agent too: it can't propose NotAffected or
-                      Fixed for the finding. All is allowed only with Affected or UnderInvestigation. More values may
-                      follow.
-                    enum:
-                    - Rules
-                    - All
-                    type: string
-                  justification:
-                    description: |-
-                      justification says why the component is not affected. It is set exactly when status is
-                      NotAffected. More values may follow.
-                    enum:
-                    - ComponentNotPresent
-                    - VulnerableCodeNotPresent
-                    - VulnerableCodeNotInExecutePath
-                    - VulnerableCodeCannotBeControlledByAdversary
-                    - InlineMitigationsAlreadyExist
-                    type: string
-                  status:
-                    description: |-
-                      status is the OpenVEX status that the rule concludes. Affected and UnderInvestigation hold a
-                      finding open: UnderInvestigation says the rule doesn't know, and a finding that a rule holds
-                      open can't be settled by any other. NotAffected and Fixed settle a finding, and need strong,
-                      specific evidence. Without a status, the rule is a hint. More values may follow.
-                    enum:
-                    - Affected
-                    - UnderInvestigation
-                    - NotAffected
-                    - Fixed
-                    type: string
-                type: object
-                x-kubernetes-validations:
-                - message: an exposure rule concludes no status, justification or
-                    holdAgainst
-                  rule: '!has(self.exposure) || (!has(self.status) && !has(self.justification)
-                    && !has(self.holdAgainst))'
-                - message: holdAgainst All is allowed only with the status Affected
-                    or UnderInvestigation
-                  rule: '!has(self.holdAgainst) || self.holdAgainst != ''All'' ||
-                    (has(self.status) && (self.status == ''Affected'' || self.status
-                    == ''UnderInvestigation''))'
-                - message: justification is set exactly when status is NotAffected
-                  rule: has(self.justification) == (has(self.status) && self.status
-                    == 'NotAffected')
-              reason:
-                description: |-
-                  reason is CEL that gives the string that is recorded with the outcome, such as the reason of a
-                  finding, or the text of the status note of a hint.
-                maxLength: 4096
-                minLength: 1
+                  outcome is what the rule concludes when its condition holds. A rule without one is a note: it
+                  settles nothing and only adds properties.
+                enum:
+                - Pass
+                - Fail
+                - Skip
+                - Warn
                 type: string
+              properties:
+                description: properties add keys to the result, each with a CEL value.
+                items:
+                  description: RuleProperty adds one key to the result of the rule.
+                    The core checks no value.
+                  properties:
+                    key:
+                      description: key is the name of the property.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$
+                      type: string
+                    valueExpression:
+                      description: valueExpression is the CEL that gives the property's
+                        value, a string.
+                      maxLength: 4096
+                      minLength: 1
+                      type: string
+                  required:
+                  - key
+                  - valueExpression
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - key
+                x-kubernetes-list-type: map
+              variables:
+                description: variables are named expressions that the other expressions
+                  of the rule read.
+                items:
+                  description: RuleVariable is a named CEL expression that the rule's
+                    other expressions read as variables.<name>.
+                  properties:
+                    expression:
+                      description: expression is the CEL that gives the variable's
+                        value.
+                      maxLength: 4096
+                      minLength: 1
+                      type: string
+                    name:
+                      description: name is what the CEL calls the variable.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z][a-zA-Z0-9]{0,62}$
+                      type: string
+                  required:
+                  - expression
+                  - name
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             required:
             - condition
-            - outcome
             type: object
             x-kubernetes-validations:
-            - message: an exposure rule has no match or reason
-              rule: '!has(self.outcome) || !has(self.outcome.exposure) || (!has(self.match)
-                && !has(self.reason))'
+            - message: a rule with an outcome needs a messageExpression
+              rule: '!has(self.outcome) || has(self.messageExpression)'
           status:
             description: status defines the observed state of Rule
             properties:
               conditions:
-                description: |-
-                  conditions represent the current state of the Rule.
-                  The Ready condition says whether the rule can be used. It is True with reason Valid when its CEL
-                  compiles, and False with reason Invalid, and the error as its message, when it doesn't.
-                  The Evaluated condition says whether the rule's last evaluations had no errors. It is True with
-                  reason NoEvaluationErrors when they had none, and False with reason EvaluationErrors, and the
-                  number of findings or workloads in its message (findings for a finding rule, workloads for an exposure
-                  rule), while they can't be evaluated: the CEL failed on them, hit
-                  its cost limit or ran past a bound on time, an input was missing, the rule's match failed for a
-                  finding of their subject, or a playbook ran the rule while it wasn't Ready.
-                  Reconciling and Stalled are present only while True, and give the reason and message of Ready,
-                  so that kstatus can tell a rule in progress from one that is stuck. Stalled comes with Invalid,
-                  which needs a change of the rule. Valid has neither, and no reason has Reconciling. Evaluated
-                  plays no part in them.
+                description: conditions represent the current state of the Rule.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

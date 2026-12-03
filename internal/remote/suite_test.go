@@ -68,8 +68,8 @@ var (
 	spokes atomic.Int64
 	// scheme knows every kind of the operator.
 	scheme = runtime.NewScheme()
-	// logs holds every line that the tests' controllers and copiers log, and client-go's: controller-runtime's logger
-	// and klog's both write there, as JSON lines.
+	// logs holds every line that the code under test logs, and client-go's: controller-runtime's logger and klog's both
+	// write there, as JSON lines.
 	logs = &logRecorder{}
 )
 
@@ -169,7 +169,7 @@ func newSpoke(t *testing.T, data map[string][]byte) *configv1alpha1.Spoke {
 }
 
 // namedSpoke is newSpoke, for a Spoke of the name. The suite's spoke names its cluster so too, as a spoke's install
-// names it for its Spoke: the hub copies a spoke only under the name that the spoke gives itself.
+// names it for its Spoke.
 func namedSpoke(t *testing.T, name string, data map[string][]byte) *configv1alpha1.Spoke {
 	t.Helper()
 	nameSpoke(t, name)

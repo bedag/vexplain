@@ -10,8 +10,16 @@ rules:
   - namespaces
   verbs:
   - get
-  - list
-  - watch
+- apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.cluster.vexplain.bedag.ch
+  - v1alpha1.fleet.vexplain.bedag.ch
+  resources:
+  - apiservices
+  verbs:
+  - get
+  - patch
 - apiGroups:
   - authorization.k8s.io
   resources:
@@ -21,7 +29,6 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - agentprofiles
   - collectorruntimeconfigs
   verbs:
   - create
@@ -31,17 +38,7 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - agentprofiles/status
-  - collectors/finalizers
-  - spokes/finalizers
-  - spokes/status
-  verbs:
-  - update
-- apiGroups:
-  - config.vexplain.bedag.ch
-  resources:
   - collectors
-  - spokes
   verbs:
   - get
   - list
@@ -50,10 +47,14 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
+  - collectors/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
   - collectors/status
   - operatorconfigs/status
-  - playbooks/status
-  - rules/status
   verbs:
   - get
   - patch
@@ -61,10 +62,7 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
-  - modelconfigs
   - operatorconfigs
-  - playbooks
-  - rules
   verbs:
   - get
   - list
@@ -76,52 +74,6 @@ rules:
   verbs:
   - create
   - patch
-- apiGroups:
-  - inventory.vexplain.bedag.ch
-  resources:
-  - evidences
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - inventory.vexplain.bedag.ch
-  resources:
-  - imageinventories
-  - imageverdicts
-  - playbookclusterstatuses
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - watch
-- apiGroups:
-  - inventory.vexplain.bedag.ch
-  resources:
-  - imageinventories/status
-  verbs:
-  - patch
-  - update
-- apiGroups:
-  - inventory.vexplain.bedag.ch
-  resources:
-  - imageverdicts/status
-  - playbookclusterstatuses/status
-  verbs:
-  - update
-- apiGroups:
-  - inventory.vexplain.bedag.ch
-  resources:
-  - ledgers
-  verbs:
-  - create
-  - delete
-  - get
-  - update
 - apiGroups:
   - rbac.authorization.k8s.io
   resources:
@@ -135,53 +87,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - triage.vexplain.bedag.ch
-  resources:
-  - assessments
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - watch
-- apiGroups:
-  - triage.vexplain.bedag.ch
-  resources:
-  - assessments/status
-  - investigations/status
-  - resourcereports/status
-  - vexstatements/status
-  verbs:
-  - update
-- apiGroups:
-  - triage.vexplain.bedag.ch
-  resources:
-  - investigations
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - triage.vexplain.bedag.ch
-  resources:
-  - resourcereports
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - triage.vexplain.bedag.ch
-  resources:
-  - vexstatements
-  verbs:
-  - create
-  - get
-  - list
-  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -192,7 +97,6 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - configmaps
   - pods
   verbs:
   - get

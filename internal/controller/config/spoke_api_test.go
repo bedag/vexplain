@@ -55,7 +55,7 @@ var _ = Describe("Spoke API", func() {
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed()) })
 	})
 
-	DescribeTable("refuses a label that OperatorConfig.clusterLabels refuses, with",
+	DescribeTable("refuses a label that is no Kubernetes label, with",
 		func(labels map[string]configv1alpha1.LabelValue, message string) {
 			obj := spokeNamed(apiName("cluster-a"))
 			obj.Spec.Labels = labels

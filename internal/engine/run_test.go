@@ -1,0 +1,604 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package engine_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/engine"
+	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/internal/playbook/playbooktest"
+)
+
+// now is when the runs run.
+var now = time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+
+// readOnlyGrants are grants that read-only passes, with every field, since a field that untyped data lacks fails a rule.
+const readOnlyGrants = `{"platformDefault": false, "rules": [{"verbs": ["get", "list"], "resources": ["pods"]}]}`
+
+// The findings of the image, each a vulnerability in a package.
+const (
+	cve1, cve2       = "CVE-1", "CVE-2"
+	pkgA, pkgB, pkgC = "pkg-a", "pkg-b", "pkg-c"
+)
+
+// The runs of the fixtures.
+var (
+	adminReview = engine.Key{Playbook: roleReview, Subject: admin}
+	imageCVEs   = engine.Key{Playbook: cves, Subject: image}
+)
+
+// errDown is what a fake fails with.
+var errDown = errors.New("the hub API server is down")
+
+// rig is an engine over fakes: the records in the hub, and what the runs store.
+type rig struct {
+	*engine.Engine
+	bodies  *Bodies
+	results *Results
+}
+
+// newRig returns a rig over the stand-in catalog and places that know no cluster, which holds the plans of pbs.
+func newRig(t *testing.T, pbs ...*configv1alpha1.Playbook) *rig {
+	t.Helper()
+	return newRigWith(t, engine.Options{Places: playbooktest.Places{}}, pbs...)
+}
+
+// newRigWith returns a rig over opts, with the rig's Bodies and Results, which holds the plans of pbs.
+func newRigWith(t *testing.T, opts engine.Options, pbs ...*configv1alpha1.Playbook) *rig {
+	t.Helper()
+	r := &rig{bodies: &Bodies{}, results: &Results{}}
+	opts.Bodies, opts.Results = r.bodies, r.results
+	r.Engine = engine.New(opts)
+	for _, pb := range pbs {
+		r.SetPlan(compile(t, pb))
+	}
+	return r
+}
+
+// put holds records in the hub and their envelopes in the index, as the hub's record workers put them.
+func (r *rig) put(records ...playbook.Record) {
+	r.bodies.Put(records...)
+	for _, rec := range records {
+		r.Put(rec)
+	}
+}
+
+// run runs k at now and returns the results that it stored, requiring that it stored once, for k.
+func (r *rig) run(t *testing.T, k engine.Key) []fleetv1alpha1.Result {
+	t.Helper()
+	before := len(r.results.Calls())
+	_, err := r.Run(t.Context(), k, now)
+	require.NoError(t, err)
+	calls := r.results.Calls()
+	require.Len(t, calls, before+1, "a run stores once")
+	require.Equal(t, k.Playbook, calls[before].Playbook)
+	require.Equal(t, k.Subject, calls[before].Subject)
+	return calls[before].Results
+}
+
+// withData returns r holding data, decoded from JSON.
+func withData(t *testing.T, r playbook.Record, data string) playbook.Record {
+	t.Helper()
+	require.NoError(t, json.Unmarshal([]byte(data), &r.Data))
+	return r
+}
+
+// grantsOf is the record of the grants of the Role name in team-a of cluster-a, with data in JSON.
+func grantsOf(t *testing.T, name, data string) playbook.Record {
+	t.Helper()
+	return withData(t, record("grants-"+name, playbooktest.Grants, ref(clusterA, playbooktest.Role, teamA, name)), data)
+}
+
+// presenceOf is the record from cluster-a of where the image runs: in the Deployments of names in team-a there.
+func presenceOf(names ...string) playbook.Record {
+	r := record("presence", playbooktest.Presence, image)
+	r.Cluster = clusterA
+	for _, name := range names {
+		r.Resources = append(r.Resources, deployment(clusterA, name))
+	}
+	return r
+}
+
+// findingsOf is the record of cves' findings type about the image, covering all of it, that lists entries in JSON.
+func findingsOf(t *testing.T, entries ...string) playbook.Record {
+	t.Helper()
+	r := withData(t, record("findings", playbooktest.VulnerablePackages, image),
+		`{"vulnerabilities": [`+strings.Join(entries, ", ")+`]}`)
+	r.CoveragePercent = ptr.To[int32](100)
+	return r
+}
+
+// vulnerable is an entry of a findings record in JSON: the vulnerability id in the package pkg.
+func vulnerable(id, pkg string) string {
+	return fmt.Sprintf(`{"vulnerabilityID": %q, "packageID": %q}`, id, pkg)
+}
+
+// configOf is the workload config of the Deployment name in team-a of cluster-a, which turns the vulnerable feature
+// off when disabled.
+func configOf(t *testing.T, name string, disabled bool) playbook.Record {
+	t.Helper()
+	return withData(t, record("config-"+name, playbooktest.WorkloadConfig, deployment(clusterA, name)),
+		fmt.Sprintf(`{"featureDisabled": %t}`, disabled))
+}
+
+// resultMeta is the metadata of the Result name of the playbook pb, of playbooktest, about the subject and the resource
+// in cluster-a whose LabelValues are given.
+func resultMeta(name, pb, subject, resource string) metav1.ObjectMeta {
+	return metav1.ObjectMeta{
+		Name: name,
+		Labels: map[string]string{
+			fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: subject, fleetv1alpha1.LabelResource: resource,
+			fleetv1alpha1.LabelCluster: clusterA,
+		},
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
+		}},
+	}
+}
+
+func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
+	t.Run("the role review of admin", func(t *testing.T) {
+		r := newRig(t, playbooktest.RoleReview())
+		r.put(grantsOf(t, "admin", readOnlyGrants))
+		r.MarkSynced()
+
+		requeueAfter, err := r.Run(t.Context(), adminReview, now)
+		require.NoError(t, err)
+		require.Zero(t, requeueAfter, "no record expires")
+		const digest = "ba39e4dba806ea1ad72cd15494adb4c8ab294d92" // of admin, the subject and the resource
+		require.Equal(t, []Call{{Playbook: roleReview, Subject: admin, Results: []fleetv1alpha1.Result{{
+			ObjectMeta: resultMeta("role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419", roleReview, digest, digest),
+			Playbook:   roleReview, Subject: admin.ObjectRef(), Resource: admin.ObjectRef(),
+			Outcome: fleetv1alpha1.OutcomePass, Rule: ptr.To(playbooktest.ReadOnly), Message: ptr.To("only get, list and watch"),
+			Time: metav1.NewTime(now),
+		}}}}, r.results.Calls())
+		require.Equal(t, 1, r.bodies.Calls("Record"), "the grants, read whole once, though both rules read them")
+		require.Zero(t, r.bodies.Calls("Envelope"), "a run never reads an envelope from the hub")
+	})
+	t.Run("an image's finding on a Deployment", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)))
+		r.MarkSynced()
+
+		const imageDigest, shopDigest = "5284d4bcb9029d3664c1c7977a51496609b8725a", "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10"
+		shopRef := deployment(clusterA, shop).ObjectRef()
+		require.Equal(t, []fleetv1alpha1.Result{{
+			ObjectMeta: resultMeta("cves-52e9db66f0347a8ba62ff2a1fe7ce8517aeb7762", cves, imageDigest, shopDigest),
+			Playbook:   cves, Subject: image.ObjectRef(), Resource: shopRef,
+			Outcome: fleetv1alpha1.OutcomePass, Message: ptr.To("1 finding; the findings source covers 100% of the subject"),
+			Properties: map[string]string{"findings": "1", "coveragePercent": "100"}, Time: metav1.NewTime(now),
+		}, {
+			ObjectMeta: resultMeta("cves-a77f3c8d7a99f7803e689fab1116909715efd48e", cves, imageDigest, shopDigest),
+			Playbook:   cves, Subject: image.ObjectRef(), Finding: map[string]string{"vulnerabilityID": cve1, "packageID": pkgA},
+			Resource: shopRef, Outcome: fleetv1alpha1.OutcomeFail, Rule: ptr.To(playbooktest.Affected),
+			Message: ptr.To("the image holds " + pkgA), Time: metav1.NewTime(now),
+		}}, r.run(t, imageCVEs))
+	})
+}
+
+func TestResultNamesAreStableDNSSubdomains(t *testing.T) {
+	longest := playbooktest.RoleReview()
+	longest.Name = "role-review-" + strings.Repeat("x", 51) // 63 characters, the most that a playbook's name has
+	r := newRig(t, playbooktest.CVEs(), longest)
+	r.put(presenceOf(shop, shopCanary), findingsOf(t, vulnerable(cve1, pkgA), vulnerable(cve2, pkgB)),
+		grantsOf(t, "admin", readOnlyGrants))
+	r.MarkSynced()
+	names := func() []string {
+		results := slices.Concat(r.run(t, imageCVEs), r.run(t, engine.Key{Playbook: longest.Name, Subject: admin}))
+		out := make([]string, len(results))
+		for i, result := range results {
+			out[i] = result.Name
+		}
+		return out
+	}
+
+	first := names()
+	require.Len(t, first, 7, "the image's own result and its two findings, on each of two Deployments; the Role's")
+	require.Len(t, slices.Compact(slices.Sorted(slices.Values(first))), len(first),
+		"another finding or resource, another name")
+	require.Equal(t, first, names(), "the same run, the same names")
+	for _, name := range first {
+		require.Empty(t, validation.IsDNS1123Subdomain(name), name)
+	}
+	require.Len(t, longest.Name, 63)
+	require.Empty(t, validation.IsValidLabelValue(longest.Name), "the playbook's name as its results' label")
+}
+
+func TestWhatTheAPITakesIsCut(t *testing.T) {
+	// echo passes a Role with the message and the note that its grants hold.
+	echo := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "echo"}, Spec: configv1alpha1.RuleSpec{
+		Inputs:            []configv1alpha1.RuleInput{{Name: "role", Type: playbooktest.Grants}},
+		Condition:         "true",
+		Outcome:           ptr.To(configv1alpha1.RuleOutcomePass),
+		MessageExpression: ptr.To("role.message"),
+		Properties:        []configv1alpha1.RuleProperty{{Key: "note", ValueExpression: "role.note"}},
+	}}
+	echoes := playbooktest.RoleReview()
+	echoes.Name = "echoes"
+	echoes.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: echo.Name}}
+	rules := playbooktest.Rules()
+	rules[echo.Name] = echo
+	plan, err := playbook.Compile(echoes, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
+	require.NoError(t, err)
+	r := newRig(t, playbooktest.CVEs())
+	r.SetPlan(plan)
+	r.MarkSynced()
+	// echoed runs echoes over grants of the Role name that hold message and note, and returns its one result.
+	echoed := func(t *testing.T, name, message, note string) fleetv1alpha1.Result {
+		t.Helper()
+		data, err := json.Marshal(map[string]string{"message": message, "note": note})
+		require.NoError(t, err)
+		grants := grantsOf(t, name, string(data))
+		r.put(grants)
+		results := r.run(t, engine.Key{Playbook: echoes.Name, Subject: grants.Subject})
+		require.Len(t, results, 1)
+		return results[0]
+	}
+
+	t.Run("a message and a property value longer than the API takes", func(t *testing.T) {
+		got := echoed(t, "long", strings.Repeat("é", 2000), strings.Repeat("n", 5000))
+		require.Equal(t, strings.Repeat("é", 1021)+"...", *got.Message, "1024 characters")
+		require.Equal(t, strings.Repeat("n", 1021)+"...", got.Properties["note"], "1024 characters")
+	})
+	t.Run("values as long as the API takes stay whole", func(t *testing.T) {
+		edge := strings.Repeat("é", 1024)
+		got := echoed(t, "edge", edge, edge)
+		require.Equal(t, edge, *got.Message)
+		require.Equal(t, edge, got.Properties["note"])
+	})
+	t.Run("an empty message is absent", func(t *testing.T) {
+		require.Nil(t, echoed(t, "quiet", "", "-").Message)
+	})
+	t.Run("a line break and an escape character", func(t *testing.T) {
+		got := echoed(t, "control", "line one\nline two\x1b[0m", "-")
+		require.Equal(t, "line one\uFFFDline two\uFFFD[0m", *got.Message)
+	})
+	t.Run("a finding value longer than the API takes", func(t *testing.T) {
+		long := strings.Repeat("p", 1999)
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, long+"a"), vulnerable(cve1, long+"b")))
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 3, "the image's own result and its two findings")
+		cut := map[string]string{"vulnerabilityID": cve1, "packageID": strings.Repeat("p", 1021) + "..."}
+		require.Equal(t, cut, results[1].Finding)
+		require.Equal(t, cut, results[2].Finding)
+		require.NotEqual(t, results[1].Name, results[2].Name, "two findings that differ past the cut keep two names")
+	})
+}
+
+func TestTheLastRecordGoneRemovesTheResults(t *testing.T) {
+	r := newRig(t, playbooktest.RoleReview())
+	grants := grantsOf(t, "admin", readOnlyGrants)
+	r.put(grants)
+	r.MarkSynced()
+	require.Len(t, r.run(t, adminReview), 1)
+
+	r.Delete(grants.Name)
+	require.Empty(t, r.run(t, adminReview))
+}
+
+func TestARunWithoutAPlanWritesNothing(t *testing.T) {
+	r := newRig(t, playbooktest.RoleReview())
+	r.put(grantsOf(t, "admin", readOnlyGrants))
+	r.MarkSynced()
+	r.DeletePlan(roleReview) // after the grants queued its run
+
+	requeueAfter, err := r.Run(t.Context(), adminReview, now)
+	require.NoError(t, err)
+	require.Zero(t, requeueAfter)
+	require.Empty(t, r.results.Calls())
+	require.Zero(t, r.bodies.Calls("Record"))
+}
+
+// A playbook's subject can't change, but a Playbook created again under its name can have another, and the hub queues
+// the results of the one before by the new UID: the run of a subject of the kind that it had removes them.
+func TestASubjectOfAnotherKindHasItsResultsRemoved(t *testing.T) {
+	r := newRig(t, playbooktest.RoleReview())
+	grants := grantsOf(t, "admin", readOnlyGrants)
+	r.put(grants)
+	r.MarkSynced()
+	require.Len(t, r.run(t, adminReview), 1)
+
+	// Still reported on Roles, it would judge admin as a resource, and pass it, if it ran admin as a subject.
+	ofClusterRoles := playbooktest.RoleReview()
+	ofClusterRoles.UID = "role-review-uid-2"
+	ofClusterRoles.Spec.Subject = playbooktest.APIKind(playbooktest.ClusterRole)
+	r.SetPlan(compile(t, ofClusterRoles))
+	require.Empty(t, r.run(t, adminReview))
+	require.Empty(t, r.Put(grants).Keys, "what its runs read went with its results")
+}
+
+func TestARunBeforeTheIndexIsLoadedWritesNothing(t *testing.T) {
+	r := newRig(t, playbooktest.RoleReview())
+	r.put(grantsOf(t, "admin", readOnlyGrants))
+
+	_, err := r.Run(t.Context(), adminReview, now)
+	require.ErrorIs(t, err, engine.ErrNotSynced)
+	require.Empty(t, r.results.Calls())
+	require.Zero(t, r.bodies.Calls("Record"))
+}
+
+func TestARunRequeuesAtTheEarliestExpiry(t *testing.T) {
+	catalog := playbooktest.NewCatalog()
+	catalog.SetMaxAge(playbooktest.Grants, time.Hour)
+	r := newRigWith(t, engine.Options{Places: playbooktest.Places{}, Catalog: catalog}, playbooktest.RoleReview())
+	grants := grantsOf(t, "admin", readOnlyGrants)
+	grants.Time = now.Add(-20 * time.Minute)
+	r.put(grants)
+	r.MarkSynced()
+
+	requeueAfter, err := r.Run(t.Context(), adminReview, now)
+	require.NoError(t, err)
+	require.Equal(t, 40*time.Minute, requeueAfter)
+}
+
+func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
+	t.Run("a record that the hub no longer holds", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		r.put(presenceOf(shop))
+		r.Put(findingsOf(t, vulnerable(cve1, pkgA))) // in the index, gone from the hub
+		r.MarkSynced()
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 1, "the image's own result alone")
+		require.Equal(t, fleetv1alpha1.OutcomeError, results[0].Outcome)
+		require.Nil(t, results[0].Rule, "no rule decided it")
+		require.Equal(t,
+			"no record of example.vulnerable-packages.v1alpha1 is about the subject: the findings source is missing",
+			*results[0].Message)
+	})
+	t.Run("a record that has moved to another resource", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		config := configOf(t, shop, false)
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), config)
+		moved := configOf(t, shopCanary, true)
+		moved.Name = config.Name
+		r.bodies.Put(moved) // the index holds it about shop; the hub about shop-canary, where it turns the feature off
+		r.MarkSynced()
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 2, "the image's own result and its finding")
+		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never a pass on another workload's config")
+		require.Equal(t, playbooktest.Affected, *results[1].Rule)
+	})
+	t.Run("a record that has moved to a workload of the same name in another namespace", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), configOf(t, shop, false))
+		moved := configOf(t, shop, true)
+		moved.Subject.Namespace = "team-b"
+		r.bodies.Put(moved) // the same read as the index's envelope, about team-a/shop, but another subject
+		r.MarkSynced()
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 2, "the image's own result and its finding")
+		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never a pass on team-b's config")
+		require.Equal(t, playbooktest.Affected, *results[1].Rule)
+	})
+	t.Run("a keyed record that has moved to another key", func(t *testing.T) {
+		r := guardedRig(t)
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), kevOf(t, cve1))
+		r.bodies.Put(kevOf(t, cve2)) // the index holds it about CVE-1; the hub about CVE-2
+		r.MarkSynced()
+		results := r.run(t, imageCVEs)
+		require.Len(t, results, 2, "the image's own result and its finding")
+		require.Equal(t, fleetv1alpha1.OutcomeFail, results[1].Outcome, "never held open by CVE-2's record")
+		require.Equal(t, playbooktest.Affected, *results[1].Rule)
+	})
+}
+
+func TestABodyErrorFailsTheRun(t *testing.T) {
+	r := newRig(t, playbooktest.RoleReview())
+	r.put(grantsOf(t, "admin", readOnlyGrants))
+	r.MarkSynced()
+	r.bodies.Fail(errDown)
+
+	_, err := r.Run(t.Context(), adminReview, now)
+	require.ErrorIs(t, err, errDown)
+	require.Empty(t, r.results.Calls(), "a run that fails writes nothing")
+}
+
+func TestAStoreErrorFailsTheRun(t *testing.T) {
+	r := newRig(t, playbooktest.RoleReview())
+	r.put(grantsOf(t, "admin", readOnlyGrants))
+	r.MarkSynced()
+	r.results.Fail(errDown)
+
+	_, err := r.Run(t.Context(), adminReview, now)
+	require.ErrorIs(t, err, errDown, "so that the run runs again")
+}
+
+func TestARecordThatLandsDuringARunQueuesIt(t *testing.T) {
+	t.Run("the config that it found missing, as it reads another workload's", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		canaryConfig, shopConfig := configOf(t, shopCanary, false), configOf(t, shop, true)
+		r.put(presenceOf(shop, shopCanary), findingsOf(t, vulnerable(cve1, pkgA)), canaryConfig)
+		r.bodies.Put(shopConfig) // in the hub, not yet in the index
+		r.MarkSynced()
+		var landed engine.Change
+		// The run looks up shop's config, and finds none, before it reads shop-canary's.
+		r.bodies.OnRecord(func(name string) {
+			if name == canaryConfig.Name {
+				landed = r.Put(shopConfig)
+			}
+		})
+
+		results := r.run(t, imageCVEs)
+		require.Contains(t, landed.Keys, imageCVEs)
+		require.Equal(t, fleetv1alpha1.OutcomeFail, results[2].Outcome, "shop's finding, judged before its config landed")
+	})
+	t.Run("a second config, as it reads the first that the same lookup found", func(t *testing.T) {
+		r := newRig(t, playbooktest.CVEs())
+		first, second := configOf(t, shop, false), configOf(t, shop, true)
+		second.Name = first.Name + "-2"
+		r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), first)
+		r.bodies.Put(second)
+		r.MarkSynced()
+		var landed engine.Change
+		r.bodies.OnRecord(func(name string) {
+			if name == first.Name {
+				landed = r.Put(second)
+			}
+		})
+
+		r.run(t, imageCVEs)
+		require.Contains(t, landed.Keys, imageCVEs)
+	})
+}
+
+func TestARunReportsOnTheResourcesWithinMatch(t *testing.T) {
+	prod := labels.Set{"env": "prod"}
+	inProduction := playbooktest.CVEs()
+	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+	r := newRigWith(t, engine.Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{
+		clusterA: prod, clusterB: {},
+	}}}, inProduction)
+	inB := record("presence-b", playbooktest.Presence, image)
+	inB.Cluster, inB.Resources = clusterB, []playbook.Ref{deployment(clusterB, shop)}
+	r.put(presenceOf(shop), inB, findingsOf(t, vulnerable(cve1, pkgA)))
+	r.MarkSynced()
+
+	results := r.run(t, imageCVEs)
+	require.Len(t, results, 2, "the image's own result and its finding, on shop in cluster-a alone")
+	for _, result := range results {
+		require.Equal(t, deployment(clusterA, shop).ObjectRef(), result.Resource)
+	}
+}
+
+func TestAResourceReadsItsOwnRecordsAlone(t *testing.T) {
+	r := newRig(t, playbooktest.CVEs())
+	inB := configOf(t, shop, false)
+	inB.Name, inB.Cluster, inB.Subject = "config-shop-b", clusterB, deployment(clusterB, shop)
+	r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), configOf(t, shop, true), inB)
+	r.MarkSynced()
+
+	results := r.run(t, imageCVEs)
+	require.Equal(t, fleetv1alpha1.OutcomePass, results[1].Outcome, "by shop's config in cluster-a, never cluster-b's")
+	require.Equal(t, 2, r.bodies.Calls("Record"), "the findings and shop's config in cluster-a; not cluster-b's")
+}
+
+// exploited is the guard of guardedRig.
+const exploited = "exploited"
+
+// guardedRig returns a rig that holds cves with the guard exploited before its rules: it holds a finding open while
+// the record about its vulnerability, keyed by the finding's vulnerabilityID, says that it is exploited.
+func guardedRig(t *testing.T) *rig {
+	t.Helper()
+	guard := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploited}, Spec: configv1alpha1.RuleSpec{
+		Inputs: []configv1alpha1.RuleInput{
+			{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
+		},
+		Condition:         "kev.exploited",
+		Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
+		MessageExpression: ptr.To("'known to be exploited'"),
+	}}
+	guarded := playbooktest.CVEs()
+	guarded.Spec.Rules = slices.Concat([]configv1alpha1.PlaybookRule{{Rule: exploited}}, guarded.Spec.Rules)
+	rules := playbooktest.Rules()
+	rules[exploited] = guard
+	plan, err := playbook.Compile(guarded, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
+	require.NoError(t, err)
+	r := newRig(t)
+	r.SetPlan(plan)
+	return r
+}
+
+// kevOf is the record kev of example.known-exploited.v1alpha1 about the vulnerability id, which says that it is
+// exploited.
+func kevOf(t *testing.T, id string) playbook.Record {
+	t.Helper()
+	return withData(t, record("kev", playbooktest.KnownExploited, ref("", playbooktest.Vulnerability, "", id)),
+		`{"exploited": true}`)
+}
+
+func TestAKeyedInputReadsTheRecordsOfItsKey(t *testing.T) {
+	r := guardedRig(t)
+	kev := kevOf(t, cve1)
+	r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)), kev)
+	r.MarkSynced()
+
+	results := r.run(t, imageCVEs)
+	require.Equal(t, fleetv1alpha1.OutcomeWarn, results[1].Outcome)
+	require.Equal(t, exploited, *results[1].Rule)
+	require.Equal(t, "known to be exploited", *results[1].Message)
+	require.Equal(t, []engine.Key{imageCVEs}, r.Put(kev).Keys, "a change of the record that the key named")
+}
+
+func TestARunReadsEachRecordOnce(t *testing.T) {
+	r := newRig(t, playbooktest.CVEs())
+	r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA), vulnerable(cve2, pkgB), vulnerable(cve1, pkgC)),
+		configOf(t, shop, false))
+	r.MarkSynced()
+
+	require.Len(t, r.run(t, imageCVEs), 4, "the image's own result and its three findings")
+	require.Equal(t, 2, r.bodies.Calls("Record"),
+		"the findings and shop's config, each once, though the config's rule runs once per finding")
+}
+
+func TestTheIndexRoutesByTheReadsOfTheLastRunAlone(t *testing.T) {
+	r := newRig(t, playbooktest.CVEs())
+	r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)))
+	r.MarkSynced()
+	r.run(t, imageCVEs) // it looks up shop's config
+	r.put(presenceOf(shopCanary))
+	r.run(t, imageCVEs) // it looks up shop-canary's config
+
+	require.Empty(t, r.Put(configOf(t, shop, false)).Keys, "a record that only the run before looked up")
+	require.Equal(t, []engine.Key{imageCVEs}, r.Put(configOf(t, shopCanary, true)).Keys,
+		"a record that the last run looked up")
+}
+
+func TestRunsServeWorkersAtOnce(t *testing.T) {
+	r := newRig(t)
+	config := configOf(t, shop, true)
+	r.put(presenceOf(shop, shopCanary), findingsOf(t, vulnerable(cve1, pkgA)), configOf(t, shopCanary, false))
+	r.bodies.Put(config)
+	r.MarkSynced()
+	// Each worker runs a key of its own, as the hub's queue never runs one key twice at once, over the same records.
+	keys := make([]engine.Key, 4)
+	for i := range keys {
+		pb := playbooktest.CVEs()
+		pb.Name = fmt.Sprintf("cves-%d", i)
+		r.SetPlan(compile(t, pb))
+		keys[i] = engine.Key{Playbook: pb.Name, Subject: image}
+	}
+	var wg sync.WaitGroup
+	for _, k := range keys {
+		wg.Go(func() {
+			for range 50 {
+				_, err := r.Run(t.Context(), k, now)
+				assert.NoError(t, err)
+				r.Put(config)
+				r.Delete(config.Name)
+			}
+		})
+	}
+	wg.Wait()
+}

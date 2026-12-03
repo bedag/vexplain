@@ -707,7 +707,7 @@ func TestPresenceSchemaRefuses(t *testing.T) {
 }
 
 // requireAccepted checks that the schema of eventType accepts valid after each of the changes, which add a field
-// that the type doesn't have, as a newer producer may send it: readers ignore what they don't know (decision 0067).
+// that the type doesn't have, as a newer producer may send it: readers ignore what they don't know.
 func requireAccepted(t *testing.T, eventType, valid string, changes map[string]func(doc map[string]any)) {
 	t.Helper()
 	schema := compile(t, eventType)

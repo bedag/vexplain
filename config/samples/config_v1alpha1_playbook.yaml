@@ -1,67 +1,38 @@
+# From docs/design/data-plane.md.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Playbook
 metadata:
-  labels:
-    app.kubernetes.io/name: vexplain
-    app.kubernetes.io/managed-by: kustomize
-  # This is the playbook for containers. It is the default of the install, and so is not listed in
-  # kustomization.yaml: applying it would change the install's. A Playbook is named with a DNS-1123 label of
-  # at most 63 characters, and several playbooks run at once, each with results of its own.
   name: container-cves
 spec:
-  # match would limit where the playbook applies: to the clusters, by the labels that the hub gives them, and
-  # to the namespaces whose labels its selectors select, such as {clusters: {matchLabels: {stage: prod}}}.
-  # Without it, as here, the playbook applies everywhere.
-  # subjects say where the subjects come from: the evidence of one type. Each image that presence
-  # reports is assessed.
-  subjects:
-    type: ch.bedag.vexplain.presence.v1alpha1
-  # findings say which type of findings the pipeline decides about. The type defaults to this one, the
-  # vulnerabilities in packages.
-  findings:
-    type: ch.bedag.vexplain.findings.v1alpha1
-  # evidence is what the playbook gathers for each subject, each piece of another type. The rules of the
-  # pipeline get it under these names, which are CEL identifiers. Every Collector that produces a type
-  # counts: the evidence of each is evaluated, and the most cautious outcome wins.
-  evidence:
-  - name: contents
-    type: ch.bedag.vexplain.scanner.image-contents.v1alpha1
-    # requirement is Required unless it says Optional: without a producer of the type, a Collector whose
-    # capabilities declare it, the playbook isn't Ready. A producer's health doesn't matter. Optional evidence
-    # keeps the playbook Ready without one, and its rules see it as missing. Evidence that a findings
-    # producer consumes, as the vulnerabilities collector does the sbom below, is required all the same: its
-    # match needs it.
-    requirement: Required
-    # collectors would pin the producers by the names of their Collectors, such as [scanner]: then only
-    # those count, and each must exist and declare the type.
-  - name: sbom
-    type: ch.bedag.vexplain.sbom.v1alpha1
-  # exposure is what the exposure rules read about each workload that runs the image. Optional, as here, it
-  # keeps the playbook running without network-reach, and every workload's exposure is then Unknown.
-  - name: exposure
-    type: ch.bedag.vexplain.exposure.v1alpha1
-    requirement: Optional
-  # pipeline is the steps, each of which runs a Rule: a finding rule, which decides about each finding, or an
-  # exposure rule, which decides the exposure of each workload that runs the image. When several steps apply to
-  # one finding, the most cautious status wins, and when several apply to one workload, the highest exposure
-  # wins, so the order doesn't change the result.
-  pipeline:
-  - rule: known-exploited
-  - rule: completeness-guard
-  - rule: removed-in-later-layer
-  - rule: load-check
+  subject: {group: vexplain.bedag.ch, kind: Image}      # a case is about an image, judged once for the fleet
+  report:                                               # where the results show up
+  - {group: apps, kind: Deployment}
+  - {group: apps, kind: StatefulSet}
+  - {group: apps, kind: DaemonSet}
+  findings:                                             # each vulnerable package is a finding
+    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    each: vulnerabilities
+    key: [vulnerabilityID, packageID]
+    minCoveragePercent: 90                              # below it, the image reads as partly checked
+  rules:
+  - rule: package-removed
   - rule: fix-available
-  - rule: exposed-outside-cluster
-  - rule: reachable-in-cluster
-  - rule: own-namespace-only
-  # agent says which cases may go to the agent: the AgentProfile that it works with (default), the evidence that
-  # it may read, each an entry of evidence above, and CEL conditions over finding, subject and impact, all of
-  # which must hold. A condition that fails to evaluate doesn't select the case. A case's verdict rests on the
-  # evidence named here, so exposure, which changes with every Ingress and node, isn't among it.
-  agent:
-    profileRef:
-      name: default
-    evidence: [contents, sbom]
-    matchConditions:
-    - name: unsettled
-      expression: 'finding.status == "UnderInvestigation"'
+  - rule: mitigated-by-config
+    priority: 10                                        # runs before the two above
+  - rule: known-exploited                               # Warn: a guard
+    priority: 20                                        # runs first of all
+  - rule: exposed-to-internet                           # a note: always runs
+  match:
+    namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: role-review
+spec:
+  subject: {group: rbac.authorization.k8s.io, kind: Role}
+  report:
+  - {group: rbac.authorization.k8s.io, kind: Role}
+  rules:
+  - rule: platform-default                              # Skip: roles the platform puts into every namespace
+  - rule: read-only                                     # Pass

@@ -25,8 +25,6 @@ import (
 const (
 	// ConditionConnected says whether the hub can reach the spoke and the credentials work.
 	ConditionConnected = "Connected"
-	// ConditionSynced says whether the hub's last pull from the spoke succeeded.
-	ConditionSynced = "Synced"
 )
 
 // Reasons of the conditions of a Spoke. The set is open: more reasons may follow.
@@ -44,10 +42,6 @@ const (
 	ReasonIdentityChanged = "IdentityChanged"
 	// ReasonTokenExpired means the token in the credentials has expired.
 	ReasonTokenExpired = "TokenExpired"
-	// ReasonSyncing means a pull from the spoke is in progress.
-	ReasonSyncing = "Syncing"
-	// ReasonSynced means the hub has copied what the spoke holds, and copies each change.
-	ReasonSynced = "Synced"
 	// ReasonNameInUse means the hub's own cluster has the Spoke's name, so the hub copies nothing under it: the copies
 	// would take the keys of the hub's own records, and their deletion delete them.
 	ReasonNameInUse = "NameInUse"
@@ -55,8 +49,8 @@ const (
 	// the copies would carry the hub's own identity, and they and the hub's own entries would replace each other.
 	ReasonOwnCluster = "OwnCluster"
 	// ReasonClusterNameMismatch means the spoke names its cluster otherwise than the Spoke is named, in its
-	// OperatorConfig or by the default name, so the hub copies nothing from it and keeps the copies that it made: the
-	// spoke's records carry the other name, and the hub would read their absence under the Spoke's as "runs nothing".
+	// OperatorConfig or by the default name, so the hub copies nothing from it:
+	// the spoke's records carry the other name, and the hub would read their absence under the Spoke's as "runs nothing".
 	ReasonClusterNameMismatch = "ClusterNameMismatch"
 	// ReasonIdentityInUse means another Spoke records the identity of the cluster behind the spoke's endpoint already, so
 	// the hub records it for this one neither, and copies nothing: two Spokes of one cluster would replace each other's
@@ -66,9 +60,8 @@ const (
 
 // SpokeSpec records a remote cluster that the hub serves. The Spoke's name is the cluster's name.
 type SpokeSpec struct {
-	// labels describe the cluster, for the playbooks that apply to clusters with certain labels, as
-	// OperatorConfig.clusterLabels does for the hub's own cluster. Keys are Kubernetes label keys and values are
-	// label values.
+	// labels describe the cluster, for the playbooks that apply to clusters with certain labels. Keys are Kubernetes
+	// label keys and values are label values.
 	// +optional
 	// +kubebuilder:validation:MaxProperties=32
 	// +kubebuilder:validation:XValidation:rule="self.all(k, !format.qualifiedName().validate(k).hasValue())",message="every key must be a valid label key"
@@ -79,31 +72,10 @@ type SpokeSpec struct {
 	CredentialsSecretRef SecretReference `json:"credentialsSecretRef,omitzero"`
 }
 
-// SpokeCollector is a collector of the spoke, as the spoke reported it.
-type SpokeCollector struct {
-	// name is the name of the collector.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	Name string `json:"name,omitempty"`
-	// version is the version that the collector reported.
-	// +optional
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	Version *string `json:"version,omitempty"`
-	// ready is the collector's Ready condition on the spoke: True, False or Unknown.
-	// +optional
-	// +kubebuilder:validation:Enum=True;False;Unknown
-	Ready *metav1.ConditionStatus `json:"ready,omitempty"`
-	// capabilities are what the collector declared, each produced type with its effective maxAgeSeconds.
-	// +optional
-	Capabilities *CollectorCapabilities `json:"capabilities,omitempty"`
-}
-
 // SpokeStatus is what the hub observed of the spoke.
 type SpokeStatus struct {
 	// conditions represent the current state of the Spoke. Connected says whether the hub reaches the spoke with
-	// working credentials, and Synced whether its last pull succeeded. Ready is True when both are.
+	// working credentials, and Ready follows Connected.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -119,17 +91,6 @@ type SpokeStatus struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	ClusterID *string `json:"clusterID,omitempty"`
-	// collectors are the collectors of the spoke.
-	// +optional
-	// +listType=map
-	// +listMapKey=name
-	// +kubebuilder:validation:MaxItems=64
-	Collectors []SpokeCollector `json:"collectors,omitempty"`
-	// lastSyncTime is when the hub's copy of the spoke last became current, as after the hub's start or a new token, or
-	// last took a change of the spoke's records. While Synced is True, the copy stays current after it. Clearing
-	// clusterID, to accept another cluster, clears it too, until the copy of that cluster is current.
-	// +optional
-	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
 	// tokenExpirationTime is when the token in the credentials expires, when it says so.
 	// +optional
 	TokenExpirationTime *metav1.Time `json:"tokenExpirationTime,omitempty"`
@@ -140,7 +101,6 @@ type SpokeStatus struct {
 // +kubebuilder:resource:scope=Cluster,categories=vexplain
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
-// +kubebuilder:printcolumn:name="Last sync",type=date,JSONPath=`.status.lastSyncTime`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="the name is the cluster's name, so it must be a DNS label of at most 63 characters"
 

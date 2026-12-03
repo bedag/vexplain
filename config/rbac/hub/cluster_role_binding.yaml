@@ -1,0 +1,17 @@
+# Markers generate no bindings. Without this one the hub's controllers get 403: the Rule, Playbook and Spoke
+# controllers on their kinds, the engine on the hub's evidence and results, and the report builder on the reports.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: manager-hub
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: manager-hub
+subjects:
+- kind: ServiceAccount
+  name: controller-manager
+  namespace: system

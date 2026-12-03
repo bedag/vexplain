@@ -23,7 +23,7 @@ import "path"
 type linkGraph [][]int
 
 // buildLinkGraph resolves the DT_NEEDED entries of every ELF file across the whole image, without
-// the dynamic linker's search paths (plan decision 7). A needed name matches:
+// the dynamic linker's search paths. A needed name matches:
 //   - every ELF file whose soname equals it
 //   - every path whose base name equals it, with links followed inside the root to their target
 //

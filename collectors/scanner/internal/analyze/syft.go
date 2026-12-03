@@ -123,12 +123,12 @@ type syftPath struct {
 //
 // The SBOM keeps each package as Syft wrote it, in Syft's order: its ID, name, version, type, purl
 // with every qualifier, and CPEs, and an RPM's modularity label. A vulnerability matcher reads an OS
-// package's source package and distribution from the qualifiers upstream and distro of its purl
-// (decision 0044), so the purl is never rewritten. The distribution is Syft's, when it found one with
+// package's source package and distribution from the qualifiers upstream and distro of its purl,
+// so the purl is never rewritten. The distribution is Syft's, when it found one with
 // an ID.
 //
 // The SBOM's document is Syft's JSON without its file lists (reduceSBOM), which the vulnerabilities
-// collector hands Grype as it is, as phase 2b did: Grype then matches all that the document holds. The
+// collector hands Grype as it is: Grype then matches all that the document holds. The
 // packages are the document's artifacts, under the document's IDs, by which a match names its package.
 //
 // The SBOM names the catalogers that failed (failedCatalogers), whose packages it may lack, each with its package types

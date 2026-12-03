@@ -37,7 +37,7 @@ import (
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-// The measurement of presence at scale (design 5.9): 200 Deployments in 20 namespaces, each with 10 pods of two
+// The measurement of presence at scale: 200 Deployments in 20 namespaces, each with 10 pods of two
 // containers, the Deployment's own image and a proxy that every pod runs, as a mesh injects one. envtest's API server
 // runs no kubelet, so the test writes the image IDs of each pod through the status subresource. It measures the
 // snapshot of a Watch, as the operator counts it against its bound of 64 MiB, and the time that a build of the whole

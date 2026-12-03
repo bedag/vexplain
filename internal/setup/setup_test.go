@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/bedag/vexplain/internal/setup"
 )
@@ -31,4 +32,21 @@ func TestRegisterRefusesAnEmptyOperatorNamespace(t *testing.T) {
 	err := setup.Register(nil, setup.Options{})
 
 	require.ErrorContains(t, err, "operator namespace")
+}
+
+func TestTheSchemeKnowsNoGroupOfTheOldPlanes(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, setup.AddToScheme(scheme))
+	require.True(t, scheme.IsGroupRegistered("config.vexplain.bedag.ch"))
+	require.False(t, scheme.IsGroupRegistered("inventory.vexplain.bedag.ch"))
+	require.False(t, scheme.IsGroupRegistered("triage.vexplain.bedag.ch"))
+}
+
+// The engine reads the hub's evidence and writes its results, of the fleet group; the report builder reaches the cluster
+// group's reports through a client of its own, so the manager's scheme holds none of a spoke's kinds.
+func TestTheSchemeKnowsTheFleetGroup(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, setup.AddToScheme(scheme))
+	require.True(t, scheme.IsGroupRegistered("fleet.vexplain.bedag.ch"))
+	require.False(t, scheme.IsGroupRegistered("cluster.vexplain.bedag.ch"))
 }

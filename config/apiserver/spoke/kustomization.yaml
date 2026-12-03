@@ -1,0 +1,45 @@
+# The spoke API server, cluster.vexplain.bedag.ch.
+resources:
+- ../base
+- apiservice.yaml
+- roles.yaml
+
+namePrefix: spoke-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: spoke-apiserver
+  includeSelectors: true
+
+patches:
+# The spoke's limits follow its memory (see the base): requests of up to 32 MiB, data of about 30 MiB. Two writes and
+# eight reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a
+# bound that fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mode=spoke
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-request-bytes=33554432
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-mutating-requests-inflight=2
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-requests-inflight=8
+    - op: replace
+      path: /spec/template/spec/volumes/1/secret/secretName
+      value: vexplain-spoke-apiserver-tls
+  target:
+    kind: Deployment
+    name: apiserver
+# The store takes records of up to the request limit, as many as the collectors deliver, and SQLite's write-ahead log
+# beside them: 10Gi, as the hub's.
+- patch: |-
+    - op: replace
+      path: /spec/resources/requests/storage
+      value: 10Gi
+  target:
+    kind: PersistentVolumeClaim
+    name: apiserver

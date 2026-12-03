@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package evidence builds, checks and converts the evidence that collectors send to vexplain, and
-// defines the core types (decisions 0032 and 0044).
+// defines the core types.
 //
 // Every piece of evidence is a CloudEvent of version 1.0, and its data is JSON. Besides the
 // attributes that CloudEvents defines, it can carry two extension attributes: coverage, a whole
@@ -79,7 +79,7 @@ const (
 	// affected. Its scope is Hub.
 	TypePage = "ch.bedag.vexplain.advisories.page.v1alpha1"
 	// TypeNamespace is the labels of one namespace of a cluster, which NamespaceLabels describes. The hub writes it, about
-	// namespace/<cluster>/<name>, for each namespace of each of its spokes, whose labels it copies (decision 0063), and
+	// namespace/<cluster>/<name>, for each namespace of each of its spokes, whose labels it copies, and
 	// no collector does. Its scope is Hub.
 	TypeNamespace = "ch.bedag.vexplain.namespace.v1alpha1"
 )

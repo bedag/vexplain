@@ -33,10 +33,10 @@ import (
 // These tests run check-comments.sh, which `make lint` runs on the repository. The check keeps the
 // comments of Go files free of citations of a decision that is kept outside the repository: the
 // numbered decisions that a developer's agent keeps in a file of its own, cited by number, by the
-// word for such a decision, or by the name of the file. A comment states its reason itself. A
-// decision record in docs/decisions is part of the repository and may be cited, so the numbers of
-// those pass. So does the bare word ledger, which is the product's own term for what the agent
-// of the operator records as evidence.
+// word for such a decision, or by the name of the file. It also keeps them free of the number of a
+// decision record, or of a plan's decision: the records are rewritten until V1, so a number goes
+// stale, and a comment states its reason itself. The bare word ledger passes: it is the product's
+// own term for what the agent of the operator records as evidence.
 //
 // The fixtures hold the Go files that the script reads as strings of this file. The script must
 // see a comment only where a Go comment is, so the test that runs it on the repository, this file
@@ -194,6 +194,44 @@ func TestCheckCommentsFlagsACitation(t *testing.T) {
 	}
 }
 
+func TestCheckCommentsFlagsADecisionNumber(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		line int
+		cite string
+	}{
+		{"a decision in parentheses", "// The workers run apart (decision 0057).\n", 3, "decision 0057"},
+		{"a capitalised decision", "// Decision 0036 says so.\n", 3, "Decision 0036"},
+		{"decisions with a list", "// It follows decisions 0060 and 0061.\n", 3, "decisions 0060"},
+		{"decisions with a range", "// It follows decisions 0060 to 0062.\n", 3, "decisions 0060"},
+		{"a record", "// See record 0042.\n", 3, "record 0042"},
+		{"a number in parentheses", "// Known exploitation holds a finding open (0035).\n", 3, "(0035)"},
+		{"a list in parentheses", "// Both apply (0042, 0038).\n", 3, "(0042, 0038)"},
+		{"a list with and in parentheses", "// Both apply (0042 and 0038).\n", 3, "(0042 and 0038)"},
+		{"a decision wrapped over two lines", "// This follows the decision\n// 0057.\n", 3, "decision 0057"},
+		{"a decision in a block comment", "/* per decision 0012 */\n", 3, "decision 0012"},
+		{"a decision after code", "var limit = 5 // per decision 0007\n", 3, "decision 0007"},
+		{"a link to the records", "// See docs/decisions/0004-rules-combine-evidence.md.\n", 3, "docs/decisions"},
+		// A plain number, as a plan numbers its decisions.
+		{"a plan decision", "// It reaches more than the linker would (plan decision 7).\n", 3, "decision 7"},
+		{"a decision with a plain number", "// Grype's database carries the catalog (decision 16).\n", 3, "decision 16"},
+		{"a decision after the plan", "// Tokens are counted so (phase 4 plan, decision 11).\n", 3, "decision 11"},
+		{"decisions with plain numbers", "// It follows decisions 3 and 4.\n", 3, "decisions 3"},
+		{"a plain number that ends the comment", "// See plan decision 7", 3, "decision 7"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			output, code := check(t, map[string]string{sourceFile: goFile(tc.body)})
+
+			require.Equal(t, exitCited, code, output)
+			require.Contains(t, output, cited(sourceFile, tc.line, tc.cite))
+			require.Equal(t, 1, strings.Count(output, "comment cites"), output)
+		})
+	}
+}
+
 func TestCheckCommentsPassesTextThatIsNoCitation(t *testing.T) {
 	tests := []struct {
 		name string
@@ -226,8 +264,18 @@ func TestCheckCommentsPassesTextThatIsNoCitation(t *testing.T) {
 		{"a lower-case r with digits", "// Alpine versions look like 1.2.3-r1, and ARM has a register r9.\n"},
 		{"comments with no words in them", "//\n/**/\n/*\n*/\n"},
 		{"directives and markers", "//go:build linux\n// +kubebuilder:rbac:groups=example.test,verbs=get\n"},
-		{"decision records, which are part of the repository",
-			"// Known exploitation holds a finding open (0035).\n// See docs/decisions, and decision 0004 in it.\n"},
+		{"file modes", "// Directories get mode 0755, and files 0644.\n"},
+		{"a mode in parentheses", "// The file gets a mode (0644).\n"},
+		{"a CVE ID and a date", "// CVE-2026-0001 was published on 2026-11-27.\n"},
+		{"numbers in parentheses that are no decision", "// The limit (100), the port (8443) and the ID (00571).\n"},
+		{"a decision and a record without a number",
+			"// This follows the decision of the owner, and the record of the run.\n"},
+		{"a decision number that a word character follows", "// This follows decision 00571 and record 0042x.\n"},
+		{"a decision and a number apart", "// After the decision, 3 rules apply, and each decision: 2 of them.\n"},
+		{"a number before a decision", "// 3 decisions and 2 records apply.\n"},
+		{"a plain number after a record", "// It writes the records 3 times.\n"},
+		{"a plain number after a word that ends in decision", "// Their indecision 2 weeks ago cost a release.\n"},
+		{"a four-digit number after another word", "// See section 0042 of the RFC.\n"},
 		{"a licence header",
 			"/*\nCopyright 2026.\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\n*/\n"},
 		// Code that is no comment.
@@ -278,6 +326,8 @@ func TestCheckCommentsReadsOnlyHandWrittenGoFiles(t *testing.T) {
 		"bin/tools/main.go":            citation,
 		"vendor/example.test/x.go":     citation,
 		"sdk/vendor/example.test/y.go": citation,
+		// Parked code, which is not maintained until it is restored.
+		"_parked/triage/internal/agent/x.go": citation,
 		// Directories that are not source: the repository's own, and the agent's.
 		".git/hooks/x.go":   citation,
 		".superpowers/x.go": citation,
@@ -436,7 +486,7 @@ func TestCheckCommentsTellsWhatToDoInstead(t *testing.T) {
 
 	require.Equal(t, exitCited, code, output)
 	require.Contains(t, output, "state its reason itself")
-	require.Contains(t, output, "docs/decisions")
+	require.Contains(t, output, "the commit message or the pull request")
 }
 
 // Without an argument the script reads the tree that it is part of, the parent of its directory,
@@ -502,4 +552,16 @@ func TestCheckCommentsPassesOnTheRepository(t *testing.T) {
 
 	require.Zero(t, code, output)
 	require.Empty(t, output)
+}
+
+// The go tool ignores directories whose names begin with an underscore, which keeps the parked
+// code out of every build, test, vet and lint run. This test pins that.
+func TestParkedCodeIsNoPackageOfTheModule(t *testing.T) {
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = ".."
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	for pkg := range strings.FieldsSeq(string(out)) {
+		require.NotContains(t, pkg, "_parked", "a parked package is part of the build")
+	}
 }

@@ -52,7 +52,6 @@ import (
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/conditions"
-	"github.com/bedag/vexplain/internal/evidence"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 )
@@ -74,8 +73,8 @@ const (
 	// eventReasonCollectorUnhealthy is the reason of the Warning event that a Collector gets when it turns to
 	// Ready=False.
 	eventReasonCollectorUnhealthy = "CollectorUnhealthy"
-	// evidenceFinalizer keeps a deleted Collector until the deployer has deleted the evidence that the collector
-	// delivered: deleting a collector removes its evidence (design 5.9).
+	// evidenceFinalizer keeps a deleted Collector until the deployer has deleted the collector's TLS Secret and closed
+	// the pool's connection to it.
 	evidenceFinalizer = "vexplain.bedag.ch/evidence"
 	// apiVersion is the version of the collector API that this operator speaks.
 	apiVersion = "v1alpha1"
@@ -98,7 +97,7 @@ const (
 )
 
 // CollectorReconciler is the deployer: it runs the collector that each Collector installs, from its package, and
-// keeps its Ready condition, as design 5.2 to 5.4, 5.8 and 5.9 describe.
+// keeps its Ready condition.
 //
 // For each Collector it keeps, in the operator's namespace, the collector's TLS Secret through the Authority, its
 // service account, its Service and its Deployment, all labelled with the Collector's name and owned by the Collector,
@@ -119,8 +118,8 @@ const (
 // coming back for longer than the grace, counts as the collector not being reached, since Ready can't say that it
 // works. A failed reconcile is tried again within a resync. A change to False records the CollectorUnhealthy event.
 //
-// A deleted Collector keeps the deployer's finalizer until the deployer has deleted the evidence that the collector
-// delivered, removed its entries from the facts, deleted its TLS Secret, and closed the pool's connection to it.
+// A deleted Collector keeps the deployer's finalizer until the deployer has deleted its TLS Secret, and closed the
+// pool's connection to it.
 //
 // A Collector of an MCP server gets nothing deployed and nothing granted (checkMCP).
 //
@@ -135,14 +134,11 @@ type CollectorReconciler struct {
 	// Recorder records the CollectorUnhealthy event.
 	Recorder events.EventRecorder
 	// Authority issues the collectors' certificates, and Pool calls the collectors with the client certificate that it
-	// issues to the operator. The streams and the executor share both.
+	// issues to the operator. The scheduler fires the collectors' schedules through the same pool.
 	Authority *certs.Authority
 	Pool      *collectorclient.Pool
 	// MCP lists the tools of the servers that the MCP collectors name.
 	MCP *collectorclient.MCPPool
-	// Evidence and Facts hold what the collectors delivered, which the finalizer of a deleted Collector removes.
-	Evidence evidence.Store
-	Facts    evidence.FactsWriter
 	// OperatorNamespace is where the collectors run.
 	OperatorNamespace string
 	// Resync is how long the deployer waits before it checks a collector again: its health check, its answers, its
@@ -174,7 +170,7 @@ type CollectorReconciler struct {
 }
 
 // Reconcile keeps the collector of a Collector running, and its status current, and asks to be called again after the
-// resync. It deletes a deleted Collector's evidence before it lets the Collector go.
+// resync. It deletes a deleted Collector's TLS Secret before it lets the Collector go.
 //
 // It writes the status only when it changes, and records a CollectorUnhealthy event once the status that turned Ready
 // False is written, so that a write that fails is retried together with its event. A check that changed what the
@@ -190,7 +186,7 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 	r.noteStart()
 	if !obj.DeletionTimestamp.IsZero() {
-		// Its schedules stop before what it delivered goes.
+		// Its schedules stop before its TLS Secret goes.
 		r.Scheduler.Forget(obj.Name)
 		return ctrl.Result{}, r.finalize(ctx, &obj)
 	}
@@ -357,7 +353,7 @@ func (r *CollectorReconciler) check(ctx context.Context, obj *configv1alpha1.Col
 // failing at once: no certificate of vexplain's makes it wait for a grace. The deployer deploys and grants nothing for
 // it.
 func (r *CollectorReconciler) checkMCP(ctx context.Context, obj *configv1alpha1.Collector) finding {
-	tools, err := within(ctx, func(ctx context.Context) ([]*mcp.Tool, error) { return r.MCP.Tools(ctx, obj.Name) })
+	tools, err := Within(ctx, func(ctx context.Context) ([]*mcp.Tool, error) { return r.MCP.Tools(ctx, obj.Name) })
 	if err != nil {
 		return finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonCollectorFailing, message: err.Error(),
 			progress: conditions.Stalled}
@@ -419,7 +415,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetInfoResponse, error) {
+	info, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
 	if err != nil {
@@ -433,7 +429,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetCapabilitiesResponse, error) {
+	answer, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {
@@ -482,7 +478,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 			"The service account %s lacks permissions that the collector declares: %s.", account, strings.Join(missing, "; ")).
 			of(found), nil
 	}
-	if _, err := within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
+	if _, err := Within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
 		return found.with(r.unreachable(name, err)), nil
 	}
 	now := r.now()
@@ -498,8 +494,9 @@ func (found finding) with(condition finding) finding {
 	return found
 }
 
-// within runs call with a context that ends after callTimeout.
-func within[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+// Within runs call with a context that ends after callTimeout. The controllers that call another server, a collector or
+// a spoke, call it through Within, so that a server that doesn't answer holds them up no longer.
+func Within[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	return call(ctx)
@@ -559,7 +556,7 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 		Type:               configv1alpha1.ConditionReady,
 		Status:             found.status,
 		Reason:             found.reason,
-		Message:            truncate(text.Printable(found.message)),
+		Message:            Truncate(text.Printable(found.message)),
 		ObservedGeneration: obj.Generation,
 	}
 	before := obj.Status.DeepCopy()
@@ -608,20 +605,13 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 	return nil
 }
 
-// finalize deletes what the collector of a deleted Collector delivered: its evidence, and its entries and failures in
-// the facts. It deletes the collector's TLS Secret itself, so that its key goes even when the Secret never got the
-// Collector as its owner. It closes the pool's connection to the collector, and then lets the Collector go. The rest of
-// what the deployer made for the collector goes by garbage collection, since the Collector owns it. A step that fails
-// is returned, and the whole is tried again: each step does nothing the second time.
+// finalize deletes the TLS Secret of the collector of a deleted Collector itself, so that its key goes even when the
+// Secret never got the Collector as its owner. It closes the pool's connection to the collector, and then lets the
+// Collector go. The rest of what the deployer made for the collector goes by garbage collection, since the Collector
+// owns it. A step that fails is returned, and the whole is tried again: each step does nothing the second time.
 func (r *CollectorReconciler) finalize(ctx context.Context, obj *configv1alpha1.Collector) error {
 	if !controllerutil.ContainsFinalizer(obj, evidenceFinalizer) {
 		return nil
-	}
-	if err := r.Evidence.DeleteBySource(ctx, obj.Name); err != nil {
-		return fmt.Errorf("delete the evidence of collector %s: %w", obj.Name, err)
-	}
-	if err := r.Facts.RemoveSource(ctx, obj.Name); err != nil {
-		return err
 	}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: r.OperatorNamespace, Name: certs.SecretName(obj.Name)}}
 	if err := client.IgnoreNotFound(r.Delete(ctx, secret)); err != nil {
@@ -638,7 +628,7 @@ func (r *CollectorReconciler) finalize(ctx context.Context, obj *configv1alpha1.
 	if err := r.Update(ctx, obj); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	logf.FromContext(ctx).Info("Deleted the evidence of the collector, whose Collector is being deleted, and let it go")
+	logf.FromContext(ctx).Info("Deleted the TLS Secret of the collector, whose Collector is being deleted, and let it go")
 	return nil
 }
 
@@ -753,11 +743,11 @@ func (r *CollectorReconciler) inGrace(collector string) bool {
 // controller-runtime does: a conflict with another write passes at once.
 const firstRetry = 5 * time.Millisecond
 
-// retryLimiter returns how long the deployer waits before it tries a failed reconcile again: controller-runtime's
-// back-off, which doubles from firstRetry, but never longer than resync. A failed reconcile schedules no resync, and the
-// back-off alone grows to 16 minutes, so a run of errors that turns a collector failing, and the end of it, would show
-// late. Without a resync, it is controller-runtime's own back-off.
-func retryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
+// RetryLimiter returns how long a controller that resyncs, such as the deployer, waits before it tries a failed
+// reconcile again: controller-runtime's back-off, which doubles from firstRetry, but never longer than resync. A failed
+// reconcile schedules no resync, and the back-off alone grows to 16 minutes, so a run of errors that turns a collector
+// failing, and the end of it, would show late. Without a resync, it is controller-runtime's own back-off.
+func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
 	if resync <= 0 {
 		return workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]()
 	}
@@ -797,7 +787,7 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// The scheduler asks for a reconcile after a fire, so that the status records it.
 		WatchesRawSource(source.Channel(r.Scheduler.Events(), &handler.EnqueueRequestForObject{})).
-		WithOptions(controller.Options{RateLimiter: retryLimiter(r.Resync)}).
+		WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
 		Named("config-collector").
 		Complete(r)
 }

@@ -27,7 +27,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
@@ -48,16 +47,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	inventoryv1alpha1 "github.com/bedag/vexplain/api/inventory/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
-	"github.com/bedag/vexplain/internal/evidence"
-	"github.com/bedag/vexplain/internal/inventory"
 	"github.com/bedag/vexplain/internal/setup"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 // The names and values of the schedules and sources of the tests.
@@ -315,38 +309,18 @@ var _ = Describe("Checking a collector", func() {
 		Expect(unhealthyEvents(name)(Default)[0].Note).To(Equal(ready.Message))
 	})
 
-	// Review Focus 3: a Collector is deleted while a playbook names it. Its evidence goes, and so do its entries in
-	// the facts, so the findings that it covered are held open. What the deployer made for it carries it as the
-	// controller owner, which the garbage collector of a real cluster follows; envtest runs none (e2e spec 19).
-	It("deletes the evidence of a deleted Collector and its entries in the facts, and lets it go", func() {
+	// What the deployer made for a Collector carries it as the controller owner, which the garbage collector of a real
+	// cluster follows; envtest runs none. The TLS Secret holds the collector's key, and may never have got its owner,
+	// so the finalizer deletes it itself.
+	It("deletes the TLS Secret of a deleted Collector, and lets it go", func() {
 		name := newCollector(helloSpec(""))
-		other := apiName("other")
-		Eventually(func(g Gomega) []string {
+		secret := client.ObjectKey{Namespace: operatorNamespace, Name: certs.SecretName(name)}
+		Eventually(func(g Gomega) {
 			var obj configv1alpha1.Collector
 			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj)).To(Succeed())
-			return obj.Finalizers
-		}, deployTimeout, deployPoll).Should(ContainElement(evidenceFinalizer))
-
-		By("storing evidence of the collector and of another source about an image that runs")
-		digest := fmt.Sprintf("sha256:%064x", nameCounter.Add(1))
-		runImage(digest)
-		e, err := sdkevidence.New(helloType, subject.Image(digest), map[string]string{"greeting": "hello"},
-			sdkevidence.WithSource("/clusters/local/collectors/"+name))
-		Expect(err).NotTo(HaveOccurred())
-		noCluster := func() string { return "" }
-		store := evidence.NewCRDStore(k8sClient, nil, noCluster)
-		facts := evidence.NewFactsWriter(inventory.NewCRDStore(k8sClient, nil, noCluster))
-		for _, source := range []string{name, other} {
-			Expect(store.Put(ctx, source, "1.0.0", e)).To(Succeed())
-			Expect(facts.Succeeded(ctx, digest, source, "1.0.0", []cloudevents.Event{e})).To(Succeed())
-		}
-		DeferCleanup(func() { Expect(store.DeleteBySource(ctx, other)).To(Succeed()) })
-		By("and a record of the collector's name that a hub holds for another cluster")
-		Expect(store.Put(ctx, name, "1.0.0", e, evidence.InCluster("cluster-b"))).To(Succeed())
-		DeferCleanup(func() { Expect(store.DeleteStreamed(ctx, "cluster-b", name, helloType, nil)).To(Succeed()) })
-		Expect(facts.Failed(ctx, digest, name, 0, "NotFound", "the image is gone from the registry")).To(Succeed())
-		// The deployer reads the facts through the manager's cache.
-		Eventually(cachedFactsOf(digest), deployTimeout, deployPoll).Should(HaveField("Failures", HaveLen(1)))
+			g.Expect(obj.Finalizers).To(ContainElement(evidenceFinalizer))
+			g.Expect(k8sClient.Get(ctx, secret, &corev1.Secret{})).To(Succeed())
+		}, deployTimeout, deployPoll).Should(Succeed())
 
 		By("deleting the Collector")
 		Expect(k8sClient.Delete(ctx, &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
@@ -354,44 +328,10 @@ var _ = Describe("Checking a collector", func() {
 			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Collector{})
 		}, deployTimeout, deployPoll).Should(Satisfy(apierrors.IsNotFound), "the finalizer lets it go")
 
-		key := evidence.Key{Subject: subject.Image(digest), Type: helloType, Source: name}
-		Expect(store.Get(ctx, key)).To(BeNil(), "its evidence is gone")
-		Expect(store.Get(ctx, evidence.Key{Subject: key.Subject, Type: helloType, Source: name, Cluster: "cluster-b"})).
-			NotTo(BeNil(), "its record of another cluster stays")
-		key.Source = other
-		Expect(store.Get(ctx, key)).NotTo(BeNil(), "the other source's evidence stays")
-		var obj inventoryv1alpha1.ImageInventory
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: inventory.NameForDigest(digest)}, &obj)).To(Succeed())
-		Expect(obj.Status.Facts.Evidence).To(ConsistOf(HaveField("Source", other)))
-		Expect(obj.Status.Facts.Failures).To(BeEmpty())
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: certs.SecretName(name)}, &corev1.Secret{})).
+		Expect(k8sClient.Get(ctx, secret, &corev1.Secret{})).
 			To(Satisfy(apierrors.IsNotFound), "the finalizer deletes the TLS Secret, and its key, itself")
 	})
 })
-
-// runImage writes an entry of this cluster for the image of digest, as the spoke's presence does once a pod runs it,
-// so that the image has an ImageInventory, which only the presence of its digest creates. No presence collector
-// streams to the manager of the suite, so its presence never writes one itself. The ImageInventory is deleted when
-// the spec ends.
-func runImage(digest string) {
-	GinkgoHelper()
-	store := inventory.NewCRDStore(k8sClient, nil, func() string { return "local" })
-	Expect(store.Observe(ctx, digest, inventory.Observation{
-		Cluster: "local", ClusterID: "local-id", DigestKind: inventoryv1alpha1.DigestKindRepoDigest,
-		Repositories: []string{"artifacts.example/team-a/app"}, NamespaceCount: 1,
-	})).To(Succeed())
-	DeferCleanup(func() { Expect(store.Forget(ctx, digest, "local", "local-id")).To(Succeed()) })
-}
-
-// cachedFactsOf returns a function that reads the facts of the image of digest through the manager's cache.
-func cachedFactsOf(digest string) func(g Gomega) *inventoryv1alpha1.ImageFacts {
-	return func(g Gomega) *inventoryv1alpha1.ImageFacts {
-		var obj inventoryv1alpha1.ImageInventory
-		g.Expect(k8sManager.GetClient().Get(ctx, client.ObjectKey{Name: inventory.NameForDigest(digest)}, &obj)).To(Succeed())
-		g.Expect(obj.Status.Facts).NotTo(BeNil())
-		return obj.Status.Facts
-	}
-}
 
 // --- what a collector answers to GetInfo and GetCapabilities ---
 
@@ -947,7 +887,6 @@ func (e *graceEnv) start() *configcontroller.CollectorReconciler {
 	authority := certs.NewAuthority(e.client, e.client, operatorNamespace, time.Now)
 	pool := collectorclient.NewPool(authority.ClientTLS, operatorNamespace)
 	pool.Dialer = e.routes.dial
-	noCluster := func() string { return "" }
 	return &configcontroller.CollectorReconciler{
 		Client:            e.client,
 		Scheme:            e.client.Scheme(),
@@ -955,8 +894,6 @@ func (e *graceEnv) start() *configcontroller.CollectorReconciler {
 		Recorder:          e.recorder,
 		Authority:         authority,
 		Pool:              pool,
-		Evidence:          evidence.NewCRDStore(e.client, nil, noCluster),
-		Facts:             evidence.NewFactsWriter(inventory.NewCRDStore(e.client, nil, noCluster)),
 		OperatorNamespace: operatorNamespace,
 		Resync:            30 * time.Second,
 		Now:               func() time.Time { return e.now },
@@ -1211,7 +1148,6 @@ func TestACollectorWhoseDeploymentIsNoLongerAvailableIsFailingAfterTheGrace(t *t
 			require.Equal(t, configv1alpha1.ReasonCollectorFailing, ready.Reason, ready.Message)
 			require.Contains(t, ready.Message, "Deployment")
 			require.Equal(t, []string{"Warning " + unhealthyReason + " " + ready.Message}, e.events())
-			require.False(t, collectorclient.Usable(e.collectorObject()))
 		})
 	}
 }
@@ -1499,7 +1435,6 @@ func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
 	require.Equal(t, configv1alpha1.ReasonWrongRole, ready.Reason, ready.Message)
 	require.Contains(t, ready.Message, "Spoke")
-	require.False(t, collectorclient.Usable(e.collectorObject()))
 
 	// A collector that is never used records no success, and its status isn't written at each resync.
 	written := e.collectorObject().ResourceVersion

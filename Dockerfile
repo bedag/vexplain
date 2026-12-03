@@ -1,12 +1,10 @@
-# One builder stage builds the binaries of the manager and of the agent workers, and a final stage of each holds its
-# own binary alone (decision 0057): make docker-build builds the targets manager and agent. The manager comes last, so
-# that a build without a target is the manager's.
+# The stage builder holds the modules and the source, and builds nothing. Each binary has a build stage of its own,
+# and a final stage that holds it alone: make docker-build builds the targets manager and apiserver, and the end-to-end
+# suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs.
 FROM golang:1.26 AS builder
-ARG TARGETOS
-ARG TARGETARCH
 
 WORKDIR /workspace
-# The manager builds in the workspace of go.work, as it builds and is tested in development: the workspace holds the
+# The binaries build in the workspace of go.work, as they build and are tested in development: the workspace holds the
 # operator, the SDK and every collector, and picks one version of each module that they share. So the manifests of the
 # workspace come first, with those of each module that it uses, and go mod download caches what the workspace needs
 # before the source is copied, so that a change to the source doesn't download it again. A module that go.work lists
@@ -29,21 +27,44 @@ COPY . .
 # was called. For example, if we call make docker-build in a local env which has the Apple Silicon M1 SO
 # the docker BUILDPLATFORM arg will be linux/arm64 when for Apple x86 it will be linux/amd64. Therefore,
 # by leaving it empty we can ensure that the container and binary shipped on it will have the same platform.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o manager cmd/main.go && \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o agent ./cmd/agent
+FROM builder AS manager-build
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o manager cmd/main.go
 
-# Use distroless as minimal base image to package each binary
-# Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM gcr.io/distroless/static:nonroot AS agent
+FROM builder AS aggregation-apiserver-build
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o aggregation-apiserver \
+    ./test/aggregation/apiserver
+
+# The end-to-end suite's aggregated API server, which proves that the aggregation layer passes large objects.
+FROM gcr.io/distroless/static:nonroot AS aggregation-apiserver
 WORKDIR /
-COPY --from=builder /workspace/agent .
+COPY --from=aggregation-apiserver-build /workspace/aggregation-apiserver .
 USER 65532:65532
 
-ENTRYPOINT ["/agent"]
+ENTRYPOINT ["/aggregation-apiserver"]
 
+FROM builder AS apiserver-build
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o apiserver ./cmd/apiserver
+
+# vexplain's API servers, one image in two modes: --mode=spoke and --mode=hub.
+FROM gcr.io/distroless/static:nonroot AS apiserver
+WORKDIR /
+COPY --from=apiserver-build /workspace/apiserver .
+USER 65532:65532
+
+ENTRYPOINT ["/apiserver"]
+
+# Use distroless as minimal base image to package the binary
+# Refer to https://github.com/GoogleContainerTools/distroless for more details
+# The manager's stage comes last, so that a build without --target builds the manager, as it always has.
 FROM gcr.io/distroless/static:nonroot AS manager
 WORKDIR /
-COPY --from=builder /workspace/manager .
+COPY --from=manager-build /workspace/manager .
 USER 65532:65532
 
 ENTRYPOINT ["/manager"]

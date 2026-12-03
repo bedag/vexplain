@@ -1038,9 +1038,9 @@ func TestTheCatalogersWereCheckedAgainstTheSyftThatTheImagePins(t *testing.T) {
 		"catalogerTypes and nothingFound against it, then set checkedSyftVersion to it")
 }
 
-// The SBOM's document is Syft's JSON without its file lists, as phase 2b's image contents carried it to Grype:
-// without artifactRelationships and the top-level files, and without the files in each package's metadata. Every
-// other field stays, among them what Grype matches on: a package's source package, and an RPM's modularity label.
+// The SBOM's document is Syft's JSON without its file lists, as the image contents carried it to Grype before the sbom
+// type: without artifactRelationships and the top-level files, and without the files in each package's metadata.
+// Every other field stays, among them what Grype matches on: a package's source package, and an RPM's modularity label.
 func TestTheSBOMsDocumentIsSyftsJSONWithoutItsFileLists(t *testing.T) {
 	for _, tc := range []struct {
 		root string

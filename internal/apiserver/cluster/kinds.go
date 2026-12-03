@@ -1,0 +1,117 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package cluster declares the kinds that the spoke's API server serves, cluster.vexplain.bedag.ch, and their
+// invariants. It never imports the hub's code: the spoke's versioned API is the only contract between them.
+package cluster
+
+import (
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
+
+	v1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
+)
+
+// maxKeyLength is the longest key of a report row's properties.
+const maxKeyLength = 63
+
+// scopeNamespace is the field that names the namespace of a report's resource.
+var scopeNamespace = field.NewPath("scope", "namespace")
+
+// scopeFields returns the fields that a list of reports selects by: the kind and the name of their resource.
+func scopeFields(scope v1alpha1.ReportScope) fields.Set {
+	return fields.Set{"scope.kind": scope.Kind, "scope.name": scope.Name}
+}
+
+// Kinds returns the kinds of the group: evidences and clusterreports, which are cluster-scoped, and
+// reports, which are namespaced.
+func Kinds() []registry.Kind {
+	group := v1alpha1.SchemeGroupVersion.Group
+	return []registry.Kind{{
+		Resource:   schema.GroupResource{Group: group, Resource: "evidences"},
+		Singular:   "evidence",
+		New:        func() runtime.Object { return &v1alpha1.Evidence{} },
+		NewList:    func() runtime.Object { return &v1alpha1.EvidenceList{} },
+		Definition: v1alpha1.Evidence{}.OpenAPIModelName(),
+		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
+			e := *obj.(*v1alpha1.Evidence)
+			var errs field.ErrorList
+			e.Data, errs = registry.StandInData(e.Data)
+			return &e, errs
+		},
+		KeepsNoManagedFields: true,
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "reports"},
+		Singular:   "report",
+		Namespaced: true,
+		New:        func() runtime.Object { return &v1alpha1.Report{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ReportList{} },
+		Definition: v1alpha1.Report{}.OpenAPIModelName(),
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.Report).Scope) },
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
+			// its own.
+			r := obj.(*v1alpha1.Report)
+			errs := rowKeys(r.Results)
+			if ns := ptr.Deref(r.Scope.Namespace, ""); ns != r.Namespace {
+				errs = append(errs, field.Invalid(scopeNamespace, ns, "must be the report's own namespace"))
+			}
+			return errs
+		},
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "clusterreports"},
+		Singular:   "clusterreport",
+		New:        func() runtime.Object { return &v1alpha1.ClusterReport{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ClusterReportList{} },
+		Definition: v1alpha1.ClusterReport{}.OpenAPIModelName(),
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ClusterReport).Scope) },
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			r := obj.(*v1alpha1.ClusterReport)
+			errs := rowKeys(r.Results)
+			if r.Scope.Namespace != nil {
+				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterReport is about a cluster-scoped resource"))
+			}
+			return errs
+		},
+	}}
+}
+
+// rowKeys refuses a key of a row's properties above maxKeyLength: openapi-gen writes no propertyNames, so the schema
+// can't hold it.
+func rowKeys(results []v1alpha1.ReportResult) field.ErrorList {
+	var errs field.ErrorList
+	for i, r := range results {
+		for k := range r.Properties {
+			if len(k) > maxKeyLength {
+				errs = append(errs, field.TooLong(field.NewPath("results").Index(i).Child("properties"), k, maxKeyLength))
+			}
+		}
+	}
+	return errs
+}
+
+// Install adds the group to scheme at v1alpha1 and at the internal version, and prefers v1alpha1.
+func Install(scheme *runtime.Scheme) error {
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	registry.AddInternalKinds(scheme, v1alpha1.SchemeGroupVersion, Kinds())
+	return scheme.SetVersionPriority(v1alpha1.SchemeGroupVersion)
+}

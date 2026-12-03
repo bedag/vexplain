@@ -22,11 +22,10 @@ limitations under the License.
 // evaluate. It applies the scope and the label of vexplain's own pods that vexplain's context gives each Watch, and
 // finds out itself which of the optional APIs that it reads the cluster serves: the Gateway API and Cilium's policies,
 // and the kinds of policy that it doesn't read. The design of collectors, evidence and rules gives the reasons, in
-// docs/design/2026-10-31-collectors-evidence-rules.md, sections 5.2, 5.5 and 5.12, with decisions 0006, 0024 and
-// 0048. The evidence goes to the hub, which asks the sources whether they publish the entry points: design section 5.1
-// of docs/design/2026-11-20-entry-points.md, and decision 0058.
+// docs/design/2026-10-31-collectors-evidence-rules.md, sections 5.2, 5.5 and 5.12. The evidence goes to the hub, which
+// asks the sources whether they publish the entry points: design section 5.1 of docs/design/2026-11-20-entry-points.md.
 //
-// Exposure changes urgency, never a verdict (decision 0006). So wherever the collector can't tell what an object
+// Exposure changes urgency, never a verdict. So wherever the collector can't tell what an object
 // means, it takes the meaning that makes the workload more exposed, and says so where it does: what it can't evaluate
 // narrows no reach, and only the peers that the admin trusts keep a rule from widening it.
 package exposure

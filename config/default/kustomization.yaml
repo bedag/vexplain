@@ -2,8 +2,8 @@
 namespace: vexplain-system
 
 # The resources below get the name prefix vexplain- from the component name-prefix, under components, rather than
-# from namePrefix: kustomize gives namePrefix to every object of the kustomization that sets it, and the defaults,
-# which the component defaults adds, keep the names that playbooks name them by.
+# from namePrefix: kustomize gives namePrefix to every object of the kustomization that sets it, and the built-in
+# collectors, which the component defaults adds, keep their own names.
 
 # Labels to add to all resources and selectors.
 #labels:
@@ -14,9 +14,12 @@ namespace: vexplain-system
 resources:
 - ../crd
 - ../rbac
+# The role of the controllers that only the hub runs, which a spoke's install leaves out.
+- ../rbac/hub
 - ../manager
-# The agent workers, in a Deployment of their own (decision 0057).
-- ../agent
+# Every cluster runs a spoke server, the hub's own included, and the hub server besides.
+- ../apiserver/spoke
+- ../apiserver/hub
 # The scanner's defaults of the collectors' ceilings, which a spoke has no use for.
 - ../rbac/scanner
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
@@ -32,12 +35,12 @@ resources:
 # Only Pod(s) running a namespace labeled with 'metrics: enabled' will be able to gather the metrics.
 # Only CR(s) which requires webhooks and are applied on namespaces labeled with 'webhooks: enabled' will
 # be able to communicate with the Webhook Server.
-# Only the manager's and the agent workers' pods may call the collectors' API.
+# Only the manager's pods may call the collectors' API.
 - ../network-policy
 
 # Components run in their order, once the resources above are gathered: name-prefix gives those the prefix
-# vexplain-, and defaults then adds the built-in collectors, the default rules and the default playbook under their
-# own names. The namespace above, and the patches and replacements below, apply to both.
+# vexplain-, and defaults then adds the built-in collectors under their own names. The namespace above, and the
+# patches and replacements below, apply to both.
 components:
 - name-prefix
 - defaults

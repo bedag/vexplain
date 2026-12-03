@@ -175,7 +175,7 @@ type declarations struct {
 // each list sorted, so that the status doesn't change with the order of an answer. It returns an error instead, which
 // says what is malformed, for an answer that the Collector's schema would refuse, and for one that vexplain can't use:
 // a role or a scope that this version doesn't know, a type of evidence outside the pattern of types, a produced type
-// without a schema (decision 0032), a schema that doesn't compile, an operation's name that isn't printable, more than
+// without a schema, a schema that doesn't compile, an operation's name that isn't printable, more than
 // the status holds, or more permissions than the deployer checks. Nothing of such an answer is recorded.
 func capabilitiesOf(answer *collectorv1alpha1.GetCapabilitiesResponse, namespace string) (
 	*configv1alpha1.CollectorCapabilities, *declarations, error) {
@@ -462,7 +462,7 @@ func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv
 	if problems := schemaProblems(schema, settings); len(problems) > 0 {
 		return problems, nil
 	}
-	return within(ctx, func(ctx context.Context) ([]string, error) {
+	return Within(ctx, func(ctx context.Context) ([]string, error) {
 		return r.Pool.ValidateSettings(ctx, obj.Name, settings)
 	})
 }

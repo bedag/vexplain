@@ -1,6 +1,9 @@
 version: "2"
 run:
   allow-parallel-runners: true
+  # The end-to-end suite builds only with its tag, and is linted like the rest.
+  build-tags:
+    - e2e
 linters:
   default: none
   enable:
@@ -66,6 +69,75 @@ linters:
           deny:
             - pkg: sort
               desc: Should be replaced with slices package
+        # Hub and spoke stay separate: the fleet and cluster packages never import each other, and
+        # the spoke's versioned API is the only contract between them. The hub's controllers,
+        # internal/controller/hub and the packages below it, join the hub's rule; the spoke's
+        # controller package joins the spoke's rule when it exists. What every mode runs,
+        # internal/controller/config, never imports the hub's controllers, so that the code a spoke
+        # runs never reaches into the hub's.
+        spoke-imports-no-hub-code:
+          files:
+            - "**/internal/apiserver/cluster/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/apiserver/fleet
+              desc: the spoke never imports the hub's code
+            - pkg: github.com/bedag/vexplain/api/fleet
+              desc: the spoke never imports the hub's API
+        hub-imports-no-spoke-code:
+          files:
+            - "**/internal/apiserver/fleet/**"
+            - "**/internal/controller/hub/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
+              desc: the hub reaches the spoke only through the spoke's versioned API
+        every-mode-imports-no-hub-code:
+          files:
+            - "**/internal/controller/config/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/controller/hub
+              desc: what every mode runs never imports the controllers that only the hub runs
+        # The engine reaches Kubernetes only through its interfaces, and evidence and results only
+        # through the API servers, so that its semantics are tested without any server. depguard
+        # sees only direct imports, so the operator's packages that hold clients are denied too.
+        the-engine-holds-no-kubernetes-client:
+          files:
+            - "**/internal/rules/**"
+            - "**/internal/playbook/**"
+            - "**/internal/engine/**"
+          deny:
+            - pkg: sigs.k8s.io/controller-runtime
+              desc: the engine reaches Kubernetes only through its interfaces
+            - pkg: k8s.io/client-go
+              desc: the engine reaches Kubernetes only through its interfaces
+            - pkg: github.com/bedag/vexplain/internal/controller
+              desc: controllers call the engine, never the reverse
+            - pkg: github.com/bedag/vexplain/internal/apiserver
+              desc: evidence and results go only through the API servers
+            - pkg: github.com/bedag/vexplain/internal/remote
+              desc: it holds the spokes' clients, and the engine reaches Kubernetes only through its interfaces
+            - pkg: github.com/bedag/vexplain/internal/settings
+              desc: it holds a Kubernetes client, and the engine reaches Kubernetes only through its interfaces
+            - pkg: github.com/bedag/vexplain/internal/setup
+              desc: it wires the manager, which calls the engine, never the reverse
+            - pkg: github.com/bedag/vexplain/internal/collectorclient
+              desc: it holds the collectors' clients, and the engine reaches collectors only through its interfaces
+        # The report builder shares nothing with the engine but the results, which it reads through the hub API
+        # server, and reaches the hub's clusters, with the OperatorConfig that names the hub's own, only through
+        # internal/controller/hub/clusters.
+        the-report-builder-shares-only-the-results:
+          files:
+            - "**/internal/controller/hub/reports/**"
+          deny:
+            - pkg: github.com/bedag/vexplain/internal/rules
+              desc: the report builder shares nothing with the engine but the results
+            - pkg: github.com/bedag/vexplain/internal/playbook
+              desc: the report builder shares nothing with the engine but the results
+            - pkg: github.com/bedag/vexplain/internal/engine
+              desc: the report builder shares nothing with the engine but the results
+            - pkg: github.com/bedag/vexplain/internal/settings
+              desc: the report builder reaches the hub's clusters only through internal/controller/hub/clusters
+            - pkg: github.com/bedag/vexplain/internal/controller/hub/config
+              desc: the report builder shares nothing with the controllers that compile what the engine runs
     revive:
       rules:
         - name: comment-spacings
@@ -92,15 +164,28 @@ linters:
       # field of the root kinds. When you add a root kind, add it to the list here.
       - linters:
           - kubeapilinter
-        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|ImageInventory|Evidence|ImageVerdicts|ResourceReport|PlaybookClusterStatus|Ledger|Investigation|Assessment|VexStatement)\\.(Spec|Status) "
-      # The conditions of a Finding are what a suppression depends on, such as NoPreloadEnvironment:
-      # the design's term for the conditions of a verdict, which a spoke checks for each workload.
-      # They are a set of enum values, and not the status conditions that the conditions linter
-      # expects in a field of this name. The text names the Finding struct, so a Conditions field
-      # anywhere else stays under the rule.
+        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke)\\.(Spec|Status) "
+      # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
       - linters:
           - kubeapilinter
-        text: "conditions: Conditions field in Finding must be a slice of metav1.Condition"
+        text: '"notimestamp": field ReportResult\.Timestamp'
+      # The cluster and fleet groups are served by API servers, not CRDs. kube-api-linter reads no
+      # openapi-gen markers, so it can't see their bounds; the servers validate every object against
+      # the OpenAPI, and TestEveryStringListAndMapOfTheGroupsHasABound pins that each string, list
+      # and map there has a bound.
+      - linters:
+          - kubeapilinter
+        path: ^api/(cluster|fleet)/
+        text: "maxlength: "
+      # Nor can it see that the servers refuse the zero value of these required fields: a minimum
+      # length, a pattern or an enum refuses an empty string, and the required list a zero time or
+      # data, which omitzero drops before the servers validate an object.
+      # TestValidateRefusesWhatTheOpenAPIRefuses shows both. A required field joins the list only if
+      # the servers refuse its zero value; every other field stays under requiredfields.
+      - linters:
+          - kubeapilinter
+        path: ^api/(cluster|fleet)/
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time|Data)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)) '
       - linters:
           - lll
         path: api/*

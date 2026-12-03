@@ -14,15 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest, as phase 2a's
-// scan runner did (decision 0022), and returns what the Job found in each platform manifest of the image, two pieces
-// of evidence per manifest: its SBOM, of the core type ch.bedag.vexplain.sbom.v1alpha1 (decision 0044), which the
+// Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest,
+// and returns what the Job found in each platform manifest of the image, two pieces
+// of evidence per manifest: its SBOM, of the core type ch.bedag.vexplain.sbom.v1alpha1, which the
 // vulnerabilities collector matches, and its image contents, of the scanner's own type
 // ch.bedag.vexplain.scanner.image-contents.v1alpha1, which the rules read.
 //
 // A scan Job runs the collector's own image, with the scan subcommand, without access to the Kubernetes API. It pulls
-// the image with the logins of the pull secrets of a pod that runs it, then with those that the admin provides
-// (decision 0047), from a Secret that the Job owns, and prints one line to its log: what it found, or why it failed.
+// the image with the logins of the pull secrets of a pod that runs it, then with those that the admin provides,
+// from a Secret that the Job owns, and prints one line to its log: what it found, or why it failed.
 // The collector reads that line back through the SDK's Job runner, checks it against the scan that it asked for, and
 // only then makes evidence of it.
 //
@@ -94,8 +94,8 @@ const (
 	defaultSlotWait = 30 * time.Second
 )
 
-// The reasons of the failures that the scanner gives, besides those of a scan's error line, which are phase 2a's, and
-// the reason of that line that the scanner explains.
+// The reasons of the failures that the scanner gives, besides those of a scan's error line, and the reason of that line
+// that the scanner explains.
 const (
 	internal     = string(result.ErrorReasonInternal)
 	tooLarge     = string(result.ErrorReasonTooLarge)
@@ -124,7 +124,7 @@ type Options struct {
 	Name, Version string
 	// Image finds the collector's own image, which its scan Jobs run. A scan asks for it once it holds a slot, and
 	// before it reads anything else: the collector starts without its permissions, which vexplain grants once it has
-	// read them (decision 0041), so the image can't be read as the collector starts. An error fails that scan alone.
+	// read them, so the image can't be read as the collector starts. An error fails that scan alone.
 	Image func(ctx context.Context) (string, error)
 	// Namespace is the collector's namespace, where its scan Jobs run.
 	Namespace string
@@ -144,7 +144,7 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Scanner is the scanner collector. It takes the hub role, which scans every image of the fleet (decision 0066), and
+// Scanner is the scanner collector. It takes the hub role, which scans every image of the fleet, and
 // has one operation, scan. It doesn't watch.
 type Scanner struct {
 	opts Options
@@ -260,7 +260,7 @@ func (s *Scanner) Info() collector.Info {
 	return collector.Info{Name: collectorName, Version: s.opts.Version}
 }
 
-// Capabilities say that the collector takes the hub role, which scans every image of the fleet itself (decision 0066),
+// Capabilities say that the collector takes the hub role, which scans every image of the fleet itself,
 // and has the operation scan, which consumes nothing and produces each manifest's SBOM and its image contents. It
 // doesn't watch.
 func (s *Scanner) Capabilities() collector.Capabilities {
@@ -339,21 +339,21 @@ type scanCall struct {
 //   - It finds the collector's own image, which its Job runs.
 //   - It takes the pods that the parameters name and whose status says that they run the digest. Without any pod and
 //     without a platform in the parameters, it fails with NotRunning.
-//   - It builds the pull credentials from one of the pods, as phase 2a did: a pod that pulled the digest from one of
+//   - It builds the pull credentials from one of the pods: a pod that pulled the digest from one of
 //     the parameters' repositories, from that repository, or else the first pod, from the first repository. They are
 //     the logins of the pod's pull secrets and of its service account's, then those of the Secrets that
-//     adminPullSecrets names (decision 0047), each for the registry that the scan pulls from: the repository's, or
+//     adminPullSecrets names, each for the registry that the scan pulls from: the repository's, or
 //     its mirror's. Without a pod, they are the admin's alone, and the scan tries up to maxPullSources of the
 //     parameters' repositories in turn, until one pulls: see pullOrder.
 //   - It scans the platforms of the parameters, joined with those of the pods' nodes. Without any platform, it fails
 //     with Internal.
-//   - It runs the Job with its own image and the scan subcommand, with phase 2a's arguments.
-//   - It checks the Job's line as phase 2a did, and returns two events per manifest, about manifest/ and its digest:
+//   - It runs the Job with its own image and the scan subcommand, with the flags that jobSpec gives it.
+//   - It checks the Job's line, and returns two events per manifest, about manifest/ and its digest:
 //     its SBOM and its image contents, each with its platform, its completeness as the coverage, and the time the
 //     scan ended. An event whose data compresses above what vexplain's evidence store holds, or whose message is more
 //     than the collector API holds, fails the scan as TooLarge, and none of the evidence is returned.
 //
-// A Job that failed gives phase 2a's reasons: those of the scan's error line, TimedOut for a Job past its deadline,
+// A Job that failed gives these reasons: those of the scan's error line, TimedOut for a Job past its deadline,
 // and Internal for a scan that doesn't fit what was asked. Unauthorized, when the registry took none of the logins,
 // names the registry and the pull secrets that it tried, and nothing of their content. An error is for what keeps the
 // scan from running at all, such as the collector's own image, a pod or a pull secret that can't be read, or a Job
@@ -630,9 +630,9 @@ func pullSource(pods []corev1.Pod, digest string, repositories []string) (*corev
 	return &pods[0], repositories[0]
 }
 
-// jobSpec returns the scan Job of call: image, the collector's own, with the scan subcommand and phase 2a's arguments,
+// jobSpec returns the scan Job of call: image, the collector's own, with the scan subcommand and the scan's flags,
 // in the collector's namespace, with a Docker config for each of logins, in their order, and the settings. Its
-// environment is scanPod's env and nothing else: the collector's own proxy is not copied (decision 0037).
+// environment is scanPod's env and nothing else: the collector's own proxy is not copied.
 //
 // The scanner may take three quarters of the workspace for the filesystem of a manifest: Syft's temporary files, its
 // home and the SBOM need the rest, and a pod that fills its workspace is evicted, and leaves no line.

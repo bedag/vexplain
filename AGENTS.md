@@ -4,26 +4,31 @@ Instructions for AI coding agents, and for humans, working on vexplain. This fil
 
 ## Project
 
-vexplain is a Kubernetes operator that turns the flood of vulnerability findings into a short, explained worklist:
+vexplain is a Kubernetes framework that turns security data about a fleet's resources into short, explained verdicts. It has two planes, joined by the playbook:
 
-- deterministic rules settle a finding only when the evidence makes the verdict highly likely, and each verdict lays out what it couldn't check
-- an embedded LLM agent investigates the rest and proposes VEX statements
-- people review what the agent proposes
+- the data plane: collectors deliver evidence, rules judge it deterministically, playbooks turn the results into a report per resource
+- the triage plane: an LLM agent investigates what the rules leave open, and people review what it proposes
 
-| What | Where |
-|---|---|
-| Design (source of truth) | `docs/design/2026-10-29-vexplain-design.md` |
-| Collectors, evidence and rules (extends the design) | `docs/design/2026-10-31-collectors-evidence-rules.md` |
-| Decision records | `docs/decisions/` (index in its `README.md`) |
-| Implementation plans, one per phase | `docs/plans/` |
-| Architecture diagrams (from phase 7) | `docs/architecture/` |
-| Measurements | `docs/measurements/` |
+The [README's status](README.md#status) says what is built, and the [build phases](docs/design/data-plane.md#10-build-phases) say what each phase brings.
 
-Before changing anything, read design sections 1, 5 and 6.1 and the decision index. For collectors, evidence, playbooks or rules, also read the design of collectors, evidence and rules.
+## Design documents
+
+The design is the source of truth. Read the part you touch before changing anything:
+
+- **Before any change:** the [architecture](docs/design/architecture.md) and the [index of decision records](docs/decisions/README.md).
+- **Evidence, rules, playbooks, outcomes and the engine:** the [data plane](docs/design/data-plane.md), sections [2, evidence](docs/design/data-plane.md#2-evidence), [3, rules](docs/design/data-plane.md#3-rules), [4, playbooks](docs/design/data-plane.md#4-playbooks), [5, outcomes](docs/design/data-plane.md#5-outcomes) and [6, the engine](docs/design/data-plane.md#6-the-engine).
+- **Results and reports:** [data plane, section 7](docs/design/data-plane.md#7-results-and-reports).
+- **The API servers and their storage:** [data plane, section 8](docs/design/data-plane.md#8-the-api-servers), and the architecture's [where the data lives](docs/design/architecture.md#6-where-the-data-lives).
+- **Hub and spokes:** the architecture's [section 5](docs/design/architecture.md#5-where-it-runs-hub-and-spokes), and decision [0012](docs/decisions/0012-hub-and-spoke.md).
+- **How a change becomes a report, end to end:** the architecture's [section 7](docs/design/architecture.md#7-how-a-change-becomes-a-report).
+- **Tests:** [data plane, section 9](docs/design/data-plane.md#9-testing).
+- **A phase's tasks:** its plan in [`docs/plans/`](docs/plans/); V1's plans carry `v1` in their file name.
+
+Older material describes vexplain before V1. It is history, not the contract: the plans without `v1` in their name, [`docs/measurements/`](docs/measurements/), and [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md), which phases 3 and 6 rewrite.
 
 ## How work happens
 
-- **Design first.** A change in behaviour or API goes into the design and a decision record before any code. A changed decision gets a note in its status line, or a new record that refines or supersedes it. Never rewrite a decision silently.
+- **Design first.** A change in behaviour or API goes into the design and a decision record before any code. Until V1, the records hold only V1's final decisions: when the owner changes one, rewrite it in place. From V1 on, a changed decision gets a note in its status line, or a new record that refines or supersedes it.
 - **Plans.** Each phase has a plan in `docs/plans/`. Implement it task by task, test first. A task is done when its tests pass, it is committed and it has been reviewed. Don't implement anything without an approved plan.
 - **Tests run on a local kind cluster.** `make test` uses envtest, and anything that needs a real cluster uses kind. Never run tests, tools or experiments against any other cluster, such as one from a developer's kubeconfig, unless the owner asks for it. Give the kind cluster its own kubeconfig file (`KUBECONFIG=<file>`), so a developer's kubeconfig is neither used nor changed.
 - **Branches.** Never commit to `main`. Work on a feature branch and open a pull request.
@@ -32,49 +37,63 @@ Before changing anything, read design sections 1, 5 and 6.1 and the decision ind
 
 ## Commands
 
-These are available once the kubebuilder scaffold exists (phase 1, task 1):
-
 | Command | Does |
 |---|---|
-| `make manifests generate` | Regenerate CRDs, RBAC and deepcopy code after changing API types or markers |
+| `make manifests generate` | Regenerate CRDs, RBAC, deepcopy code and the OpenAPI definitions of `cluster` and `fleet` after changing API types or markers |
 | `make proto` | Regenerate the Go code of the collector API (`sdk/api`) after changing `sdk/proto` |
 | `make proto-check` | Check that `sdk/api` is what `sdk/proto` generates, as CI does |
 | `make lint` | golangci-lint, including kube-api-linter, and the comment check (`hack/check-comments.sh`) |
 | `make test` | Unit and envtest tests |
-| `make test-e2e` | End-to-end tests on a local kind cluster |
+| `make test-postgres` | The SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker |
+| `make test-e2e` | End-to-end tests on their own kind cluster, with its own kubeconfig `bin/kind-e2e.kubeconfig` |
+| `make cleanup-test-e2e` | Delete that kind cluster and its kubeconfig |
 
-Run `make manifests generate && make proto-check && make lint && make test` before every commit.
+Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
+
+`make install`, `make deploy` and `make run` act on the cluster of the current kubeconfig: run them only when the owner asks.
 
 ## Code conventions
 
-- **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`.
+- **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`, with two exceptions:
+  - what only the hub runs lives under `internal/controller/hub`: the hub controller's package itself, which belongs to no API group, `internal/controller/hub/config` with the Rule, Playbook and Spoke controllers, `internal/controller/hub/reports` with the report builder, and `internal/controller/hub/clusters` with the provider of the hub's clusters. `internal/controller/config` keeps what every mode runs: the OperatorConfig controller and the Collector deployer, with its scheduler;
+  - `internal/rules`, `internal/playbook` and `internal/engine` are no controllers.
+- **The engine:** `internal/rules` (one Rule's CEL), `internal/playbook` (a playbook's plan and the judgement of a subject) and `internal/engine` (the index of the hub's evidence and the runs) hold no Kubernetes client, and the depguard rule `the-engine-holds-no-kubernetes-client` checks it. `internal/controller/hub` runs the engine in the hub controller; the Rule and Playbook controllers are in `internal/controller/hub/config`. The engine watches Evidence metadata-only and reads records and results through the API reader, never the cache.
+- **The reports:** `internal/controller/hub/reports` keeps each cluster's `Report`s and `ClusterReport`s equal to the hub's results. It reads the results through the hub API server, by their cluster label, and each cluster's reports through that cluster's spoke API server. It reaches the clusters through `clusters.Clusters`, in `internal/controller/hub/clusters`, whose `Local` gives the hub's own cluster until phase 6 implements it for remote spokes; the Playbook controller asks the same provider through `clusters.Kinds`, which answers the engine's port `playbook.Kinds`. It compares, rewrites and deletes only reports labelled `app.kubernetes.io/managed-by: vexplain`, and adopts an unlabelled report only when it needs that report's name. It falls under the depguard rule `hub-imports-no-spoke-code` by its path, and the depguard rule `the-report-builder-shares-only-the-results` keeps it from importing the engine's packages, `internal/settings` and `internal/controller/hub/config`: the report builder imports no engine package itself, and reaches the clusters only through `internal/controller/hub/clusters`.
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
-  - the agent workers, `cmd/agent`, are its target `agent`, built as `AGENT_IMG` (decision 0057);
+  - the API servers, `cmd/apiserver`, are one binary in two modes (`--mode=spoke`, `--mode=hub`): the root `Dockerfile`'s target `apiserver`, built as `APISERVER_IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
-- **Two roles and two binaries:** the RBAC markers of `internal/agent/worker/...`, `internal/agent/models` and `cmd/agent` make the workers' `agent-role`, in `config/rbac/agent`; those of every other package make `manager-role`. The workers' wiring is `internal/agent/worker/setup`, apart from the manager's `internal/setup`, so that neither binary links the other's code; a test of `internal/setup` checks it.
-- **API groups** under `vexplain.bedag.ch`:
-  - `config`: admin-owned kinds
-  - `triage`: assessments and results
-  - `inventory`: bulky, derived data
-- **API rules** (design section 6.1):
+- **Roles:**
+  - the markers of every package make `manager-role`, the role of what every mode runs, except the four below;
+  - those of `internal/controller/hub/...` make `manager-hub`, in `config/rbac/hub` with its bindings, which the default install, and so the hub's, and the e2e install bind besides `manager-role`; the spoke install binds `manager-role` alone, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name;
+  - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
+  - those of `internal/apiserver/...` make the API servers' role `apiserver`, in `config/apiserver/base`, and no other role takes them; the roles that carry an aggregation label are YAML;
+  - those of `internal/agent/models` and `internal/agent/profile` make no role, since no binary runs the ModelConfig and AgentProfile controllers until the triage plane returns.
+- **API groups** under `vexplain.bedag.ch` ([architecture, section 8](docs/design/architecture.md#8-api-groups)):
+  - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
+  - `cluster` and `fleet`: evidence, results and the reports `Report` and `ClusterReport` (look them up as `reports.cluster.vexplain.bedag.ch`, since `reports` alone can resolve to another group; `api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served by the spoke and hub API servers, whose strategies validate against it
+  - `triage`: the triage plane's records, as CRDs; its code is parked in `_parked/triage`, outside every build, until phase 7
+- **API rules:**
   - the generated schema is the contract, and kube-api-linter must pass
   - optional fields by default; fields arrive with the phase that uses them
   - open enums instead of booleans; no floats in `spec`; units in field names
-  - `metav1.Condition` with `observedGeneration`; every reconciled kind also has `status.observedGeneration` and the conditions `Ready`, `Reconciling` and `Stalled`, for kstatus (0036)
+  - `metav1.Condition` with `observedGeneration`; every reconciled kind also has `status.observedGeneration` and the conditions `Ready`, `Reconciling` and `Stalled`, for kstatus
   - strict validation with CEL from the start
 - **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`.
-- **Hub and spoke stay separate** (decision 0021). Spoke code reaches hub state only through the shared interfaces, such as `inventory.Store`. Hub code never calls spoke code directly, so a hub-only deployment always stays possible.
-- **Bulky data** is read and written only through its storage interface (decision 0004).
+- **Hub and spoke stay separate** ([decision 0012](docs/decisions/0012-hub-and-spoke.md)). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them. `internal/controller/hub` and the packages below it join the depguard rule `hub-imports-no-spoke-code`, and the depguard rule `every-mode-imports-no-hub-code` keeps `internal/controller/config` from importing them.
+- `internal/apiserver/cluster` and `internal/apiserver/fleet` never import each other; the depguard rules `spoke-imports-no-hub-code` and `hub-imports-no-spoke-code` check it.
+- **Evidence, results and reports** are read and written only through the aggregated API servers ([decision 0011](docs/decisions/0011-aggregated-api-servers.md)).
+- **Storage:** the API servers keep their objects behind `internal/apiserver/store.Store`, and every store passes `storetest.Run`. Stores take `store.Options`.
 
 ## Safety rules
 
-These are not negotiable.
+These are not negotiable; the architecture's [section 9](docs/design/architecture.md#9-safety-rules) states them for every playbook.
 
 - **Read-only towards workloads:** get, list and watch only. Never write to analysed workloads, and never `exec` into pods.
 - **Secret values** are never logged, emitted in status, events or metrics, or stored. Secret and environment-variable values are never sent to the LLM.
-- **A false "not affected" is the worst possible error.** "Not affected" and `fixed` need strong, specific evidence; anything weaker is "unclear". A missing tool or collector must never move a verdict towards "not affected".
-- **Hitting a limit means "no verdict"** with a summary, never a guess.
+- **A false pass is the worst possible error,** such as a false "not affected" in a vulnerability playbook. A pass needs proof: only a rule whose evidence is present can settle a finding, and a missing tool, collector or record never moves an outcome towards pass.
+- **Hitting a limit means "no verdict":** an error with its reason, never a guess.
+- **Proposals move only towards caution on their own.** An agent's proposed fail shows at once; a proposed pass waits for a person.
 
 ## Repository hygiene
 
@@ -86,4 +105,4 @@ The repository must not contain private data:
 - no figures from real platforms; real data exports stay outside the repository
 - test fixtures use neutral names such as `cluster-a`, `team-a` and `artifacts.example`
 
-A comment states its reason itself. It never cites a decision that is kept outside the repository, such as a ruling of a development ledger. Decision records in `docs/decisions` are part of the repository and may be cited. `make lint` checks the comments of Go files.
+A comment states its reason in its own words. The link to a decision record belongs in the commit message or the pull request, where it stays fixed in time; Go comments carry no decision numbers, since records are rewritten until V1. `make lint` checks the comments of Go files.

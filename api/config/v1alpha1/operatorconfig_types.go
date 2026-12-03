@@ -82,126 +82,6 @@ type OwnerAttribution struct {
 	WorkloadLabels []string `json:"workloadLabels,omitempty"`
 }
 
-// SSVCExploitation is the state of exploitation of a vulnerability, the first input of SSVC's deployer
-// tree. Open enum; more values may follow.
-// +kubebuilder:validation:Enum=None;PublicPoC;Active
-type SSVCExploitation string
-
-const (
-	// SSVCExploitationNone means there is no sign that the vulnerability is exploited, and no public
-	// proof of concept.
-	SSVCExploitationNone SSVCExploitation = "None"
-	// SSVCExploitationPublicPoC means a proof of concept is public.
-	SSVCExploitationPublicPoC SSVCExploitation = "PublicPoC"
-	// SSVCExploitationActive means the vulnerability is exploited, as when it is on CISA's catalog of
-	// known exploited vulnerabilities.
-	SSVCExploitationActive SSVCExploitation = "Active"
-)
-
-// SSVCExposure is how far a workload can be reached, the second input of SSVC's deployer tree. Open
-// enum; more values may follow. The type holds the values of the table and Unknown, which a report
-// shows, so each field that takes it lists the values that it accepts: an override of the table
-// accepts the first three.
-type SSVCExposure string
-
-const (
-	// SSVCExposureSmall means the workload is reachable only from its own namespace.
-	SSVCExposureSmall SSVCExposure = "Small"
-	// SSVCExposureControlled means the workload is reachable indirectly, one hop behind an exposed
-	// workload, or from beyond its namespace.
-	SSVCExposureControlled SSVCExposure = "Controlled"
-	// SSVCExposureOpen means the workload is exposed externally.
-	SSVCExposureOpen SSVCExposure = "Open"
-	// SSVCExposureUnknown means no exposure is known, as when no collector has reported any. A report
-	// shows it, and urgency counts it as Open, so that an unknown exposure errs towards urgency. An
-	// override of the table can't name it.
-	SSVCExposureUnknown SSVCExposure = "Unknown"
-)
-
-// SSVCAutomatable says whether an attack on the vulnerability can be automated, the third input of
-// SSVC's deployer tree. Open enum; more values may follow.
-// +kubebuilder:validation:Enum=No;Yes
-type SSVCAutomatable string
-
-const (
-	// SSVCAutomatableNo means an attack can't be automated.
-	SSVCAutomatableNo SSVCAutomatable = "No"
-	// SSVCAutomatableYes means an attack can be automated.
-	SSVCAutomatableYes SSVCAutomatable = "Yes"
-)
-
-// SSVCHumanImpact is how much harm a successful attack does to people, the fourth input of SSVC's
-// deployer tree. Open enum; more values may follow.
-// +kubebuilder:validation:Enum=Low;Medium;High;VeryHigh
-type SSVCHumanImpact string
-
-const (
-	// SSVCHumanImpactLow is the lowest human impact.
-	SSVCHumanImpactLow SSVCHumanImpact = "Low"
-	// SSVCHumanImpactMedium is the human impact above low.
-	SSVCHumanImpactMedium SSVCHumanImpact = "Medium"
-	// SSVCHumanImpactHigh is the human impact above medium.
-	SSVCHumanImpactHigh SSVCHumanImpact = "High"
-	// SSVCHumanImpactVeryHigh is the highest human impact.
-	SSVCHumanImpactVeryHigh SSVCHumanImpact = "VeryHigh"
-)
-
-// SSVCOutcome is the action that SSVC's deployer tree ends in, the urgency of an update. Open enum;
-// more values may follow.
-// +kubebuilder:validation:Enum=Defer;Scheduled;OutOfCycle;Immediate
-type SSVCOutcome string
-
-const (
-	// SSVCOutcomeDefer means no action for now.
-	SSVCOutcomeDefer SSVCOutcome = "Defer"
-	// SSVCOutcomeScheduled means the action goes into regular maintenance.
-	SSVCOutcomeScheduled SSVCOutcome = "Scheduled"
-	// SSVCOutcomeOutOfCycle means the action comes faster than usual.
-	SSVCOutcomeOutOfCycle SSVCOutcome = "OutOfCycle"
-	// SSVCOutcomeImmediate means the action comes first, before anything else.
-	SSVCOutcomeImmediate SSVCOutcome = "Immediate"
-)
-
-// UrgencyOverride replaces the outcome of SSVC's deployer table for one combination of its four
-// inputs.
-type UrgencyOverride struct {
-	// exploitation is the state of exploitation that the override is for. More values may follow.
-	// +required
-	Exploitation SSVCExploitation `json:"exploitation,omitempty"`
-	// exposure is the exposure that the override is for: Small, Controlled or Open. Unknown, which a
-	// report shows when no exposure is known, is refused here, because urgency counts an unknown
-	// exposure as Open, and an override for Open covers it. More values may follow.
-	// +required
-	// +kubebuilder:validation:Enum=Small;Controlled;Open
-	Exposure SSVCExposure `json:"exposure,omitempty"`
-	// automatable is whether an attack can be automated, which the override is for. More values may
-	// follow.
-	// +required
-	Automatable SSVCAutomatable `json:"automatable,omitempty"`
-	// humanImpact is the human impact that the override is for. More values may follow.
-	// +required
-	HumanImpact SSVCHumanImpact `json:"humanImpact,omitempty"`
-	// outcome is the urgency that replaces the table's, for a finding with these four inputs. More
-	// values may follow.
-	// +required
-	Outcome SSVCOutcome `json:"outcome,omitempty"`
-}
-
-// Urgency holds the changes that an admin makes to the table that decides the urgency of an update.
-// The table is SSVC's published deployer table, which applies wherever an admin changes nothing.
-type Urgency struct {
-	// overrides replace the outcome of the table for the combinations of inputs that they name. Each
-	// combination of the four inputs can be overridden once, and there are 72 of them.
-	// +optional
-	// +listType=map
-	// +listMapKey=exploitation
-	// +listMapKey=exposure
-	// +listMapKey=automatable
-	// +listMapKey=humanImpact
-	// +kubebuilder:validation:MaxItems=72
-	Overrides []UrgencyOverride `json:"overrides,omitempty"`
-}
-
 // LabelValue is the value of a Kubernetes label. Its length is bounded in the schema so that the rule
 // that checks its form has a bounded cost.
 // +kubebuilder:validation:MaxLength=63
@@ -268,7 +148,7 @@ type CollectorPolicy struct {
 // OperatorConfigSpec defines the desired state of OperatorConfig.
 // Every field is optional, so an empty spec gives a working base setup.
 type OperatorConfigSpec struct {
-	// clusterName names this cluster in metrics and in inventory entries.
+	// clusterName names this cluster in metrics and to its collectors.
 	// It defaults to local.
 	// +optional
 	// +kubebuilder:default=local
@@ -282,78 +162,10 @@ type OperatorConfigSpec struct {
 	// say whom to inform about a workload. When it is absent, nothing is copied.
 	// +optional
 	OwnerAttribution *OwnerAttribution `json:"ownerAttribution,omitempty"`
-	// urgency holds the changes to the table that decides the urgency of an update. When it is
-	// absent, SSVC's published deployer table applies unchanged.
-	// +optional
-	Urgency *Urgency `json:"urgency,omitempty"`
-	// clusterLabels describe this cluster, for the playbooks that apply to clusters with certain
-	// labels. They stay in this config until clusters move to the hub, and they are never passed to
-	// collectors. Keys are Kubernetes label keys and values are label values.
-	// +optional
-	// +kubebuilder:validation:MaxProperties=32
-	// +kubebuilder:validation:XValidation:rule="self.all(k, !format.qualifiedName().validate(k).hasValue())",message="every key must be a valid label key"
-	// +kubebuilder:validation:XValidation:rule="self.all(k, !format.labelValue().validate(self[k]).hasValue())",message="every value must be a valid label value"
-	ClusterLabels map[string]LabelValue `json:"clusterLabels,omitempty"`
 	// collectors holds the admin's policy for the collectors' permissions. When it is absent, the
 	// operator grants declared permissions and applies the default deny list.
 	// +optional
 	Collectors *CollectorPolicy `json:"collectors,omitempty"`
-	// evidence holds the settings of the evidence store. When it is absent, its defaults apply.
-	// +optional
-	Evidence *EvidenceSettings `json:"evidence,omitempty"`
-	// presence holds the settings of the entries that say where an image runs. When it is absent, its
-	// defaults apply.
-	// +optional
-	Presence *PresenceSettings `json:"presence,omitempty"`
-	// agent switches the agent. When it is absent, the agent is enabled.
-	// +optional
-	Agent *AgentSettings `json:"agent,omitempty"`
-}
-
-// AgentState says whether the agent works. Open enum; more values may follow.
-// +kubebuilder:validation:Enum=Enabled;Disabled
-type AgentState string
-
-const (
-	// AgentStateEnabled lets the agent judge the cases that investigations queue.
-	AgentStateEnabled AgentState = "Enabled"
-	// AgentStateDisabled switches the whole integration off: no model is called, cases in progress go back to the
-	// queue with nothing written, and investigations still show their impact.
-	AgentStateDisabled AgentState = "Disabled"
-)
-
-// AgentSettings holds the switch of the agent.
-type AgentSettings struct {
-	// state says whether the agent works: Enabled, the default, or Disabled, which switches the whole integration off.
-	// More values may follow.
-	// +optional
-	// +kubebuilder:default=Enabled
-	State *AgentState `json:"state,omitempty"`
-}
-
-// PresenceSettings holds the settings of the entries that say where an image runs.
-type PresenceSettings struct {
-	// maxNamespaces is the most namespaces that an entry of this cluster names for an image. The entry
-	// keeps the first by name and counts them all. It defaults to 100.
-	// +optional
-	// +kubebuilder:default=100
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=1000
-	MaxNamespaces *int32 `json:"maxNamespaces,omitempty"`
-}
-
-// EvidenceSettings holds the settings of the evidence store.
-type EvidenceSettings struct {
-	// maxCompressedBytes is the most data that one piece of evidence holds once compressed, in bytes.
-	// Evidence above it is refused, and its image gets no verdict from the collector that delivered
-	// it. It defaults to 786432 (768 KiB), and it is at most 1500000, which as base64 is the
-	// length that an Evidence allows for its data. An object above about 1.1 MiB also needs etcd's
-	// limit for a request, 1.5 MiB by default, raised on the cluster.
-	// +optional
-	// +kubebuilder:default=786432
-	// +kubebuilder:validation:Minimum=65536
-	// +kubebuilder:validation:Maximum=1500000
-	MaxCompressedBytes *int64 `json:"maxCompressedBytes,omitempty"`
 }
 
 // OperatorConfigStatus defines the observed state of OperatorConfig.

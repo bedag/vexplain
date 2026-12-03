@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package conditions sets the conditions that every kind which a controller of vexplain reconciles
-// carries for kstatus (decision 0036): Ready, of positive polarity, and Reconciling and Stalled, of
+// carries for kstatus: Ready, of positive polarity, and Reconciling and Stalled, of
 // abnormal-true polarity, present only while True. GitOps tools such as Flux read the last two to tell
 // a resource in progress from one that is stuck.
 package conditions

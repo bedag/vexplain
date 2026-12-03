@@ -98,7 +98,7 @@ func TestTheCoreFetchesAProvidersAdvisoryOnlyWhereThePackageHasAProvider(t *test
 	}
 }
 
-// External evidence may push a case towards "affected" (0031): the package's own distribution saying that the installed
+// External evidence may push a case towards "affected": the package's own distribution saying that the installed
 // release is vulnerable, with no fix, is such evidence.
 func TestTheCoreLetsTheDistributionsOwnAdvisorySupportAffected(t *testing.T) {
 	require.Contains(t, prompt.Core(),

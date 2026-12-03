@@ -42,9 +42,8 @@ const (
 )
 
 // typePlaces lists where the schemas of the CRDs hold the name of a type of evidence, by the file of
-// the CRD: the config kinds, and the Evidence and the facts of an ImageInventory in the inventory group.
-// A place is the names of the properties on the way down from the top of the schema, and items stands
-// for the items of a list.
+// the CRD. A place is the names of the properties on the way down from the top of the schema, and items
+// stands for the items of a list.
 var typePlaces = map[string][][]string{
 	"config.vexplain.bedag.ch_collectors.yaml": {
 		{statusField, capabilitiesField, producesField, items, typeField},
@@ -53,17 +52,10 @@ var typePlaces = map[string][][]string{
 		{statusField, capabilitiesField, "operations", items, "consumes", items},
 	},
 	"config.vexplain.bedag.ch_playbooks.yaml": {
-		{specField, subjectsField, typeField},
-		{specField, "evidence", items, typeField},
+		{specField, findingsField, typeField},
 	},
 	"config.vexplain.bedag.ch_rules.yaml": {
 		{specField, "inputs", items, typeField},
-	},
-	"inventory.vexplain.bedag.ch_evidences.yaml": {
-		{specField, typeField},
-	},
-	"inventory.vexplain.bedag.ch_imageinventories.yaml": {
-		{statusField, "facts", "evidence", items, typeField},
 	},
 }
 

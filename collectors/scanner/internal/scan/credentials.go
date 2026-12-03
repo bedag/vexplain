@@ -34,13 +34,13 @@ import (
 
 // The scanner reads the pull secrets that a pod names, its service account and that account's pull secrets, in whatever
 // namespace the pod runs, and the Secrets that the admin lists in adminPullSecrets, in the operator's, one at a time
-// with get (design 6.11). It never lists or watches either, so it can't enumerate the Secrets of the cluster. Its
+// with get. It never lists or watches either, so it can't enumerate the Secrets of the cluster. Its
 // capabilities declare the permission.
 
 // CredentialSource builds the credentials that a scan Job pulls its image with.
 type CredentialSource interface {
-	// Credentials returns the credentials for pulling repository: the logins, in the order that the scan tries them
-	// (decision 0047), those of pod's pull secrets and of its service account's, as the kubelet takes them
+	// Credentials returns the credentials for pulling repository: the logins, in the order that the scan tries them,
+	// those of pod's pull secrets and of its service account's, as the kubelet takes them
 	// (CopyFromWorkload), then those of the Secrets named admin, which the admin provides (AdminProvided); and the
 	// Secrets named admin that gave none. A nil pod, for a scan of platforms that no pod runs, gives the admin's alone.
 	Credentials(ctx context.Context, pod *corev1.Pod, repository string, admin []string) (Credentials, error)

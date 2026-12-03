@@ -53,9 +53,6 @@ const (
 	// advisoriesName is the collector that fetches advisory pages for the agent.
 	advisoriesName = "advisories"
 
-	// celTrue is the CEL expression that holds for every finding.
-	celTrue = "true"
-
 	// The names of the fields that the specs write as raw content.
 	specField       = "spec"
 	typeField       = "type"

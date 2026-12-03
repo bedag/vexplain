@@ -1,0 +1,86 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-hub
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - clusterreports
+  - reports
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - operatorconfigs
+  - playbooks
+  - rules
+  - spokes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - playbooks/status
+  - rules/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - spokes/finalizers
+  - spokes/status
+  verbs:
+  - update
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - evidences
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - results
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager-hub
+  namespace: vexplain-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - update
