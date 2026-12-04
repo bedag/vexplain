@@ -42,6 +42,8 @@ them like any other evidence. The triage plane never writes a result or a report
 - Asking a collector for a new record at the agent's request. No built-in collector answers on request (section 6).
 - Keyword or embedding search over past verdicts and runbooks. V1 matches precedents exactly (section 16).
 - Cases or verdicts per resource. A verdict holds for its subject; what differs per resource stays in rules.
+- A verdict that a person writes by hand, without the agent's proposal **[call]**. In V1 a person reviews what the
+  agent proposed; closing a finding that the agent couldn't settle takes a rule.
 - A verdict that expires by time, as RHACS's deferrals do **[call]**.
 - Tool search, a sandbox, token budgets across investigations, and replaying a recorded case against another model
   **[call]**. Metrics come with phase 8.
@@ -95,7 +97,7 @@ them like any other evidence. The triage plane never writes a result or a report
 
 | Approach | Trade-off | |
 |---|---|---|
-| A collector built with the SDK, in `collectors/`, with one record about every subject, "no verdicts" included | The collector API unchanged: it reads Playbooks and Verdicts with permissions it declares. A rule towards fail finds its input for every subject. One small record per subject | **chosen** |
+| A collector built with the SDK, in `collectors/`, with one record about every subject, "no verdicts" included | Nothing new in the collector API: it reads Playbooks and Verdicts with permissions it declares. A rule towards fail finds its input for every subject. One small record per subject | **chosen** |
 | The same collector inside the hub's manager | No Deployment more. A collector that is no package would be the one exception to the collector API | dropped |
 | Records only about subjects that have a verdict | Fewer records. A rule towards fail then lacks its input for every other subject, and the engine holds their passes open | dropped |
 
@@ -266,6 +268,10 @@ spec:
 - **A selected case is handed to the agent** when, for its current evidence, it has neither a Verdict nor an
   Assessment that ended with no verdict. So a case is judged again only after its evidence changed, its Verdict was
   deleted, or its Assessment was deleted.
+- **A case waits while its evidence isn't there** **[call]**: while one of its `include` records is missing or stale,
+  or the verdict record about its subject is, the case isn't handed out. The agent would judge on less than the
+  playbook promises, or its verdict couldn't come back. So a collector's outage costs no tokens and replaces no
+  reviewed Verdict; `maxCases` bounds whatever else goes wrong.
 - **`maxCases`** caps the cases that the Investigation hands out: in all for `Once` and `Continuous`, per run for
   `Schedule`. Every hand-out counts, also one that ends with no verdict or with a failed runner **[call]**.
 - **`trigger`:** `Once` selects once. `Schedule` selects again at each time of a five-field cron expression, in UTC.
@@ -295,13 +301,15 @@ case:
     clusters: 3
     namespaces: 14
     resources: 200
+    heldOpen: 0
     propertyValues: {urgency: [high, medium]}
 ```
 
 - **`finding`** is the finding's entry in the playbook's findings record, read from that record, since a Result holds
   the key's fields alone **[call]**. It is empty for a playbook without a findings line.
 - **`results`** counts the case's results over all its resources, and lists the distinct values of each property
-  **[call]**.
+  **[call]**. `heldOpen` counts the results that are warn only because a rule lacked its input (data plane,
+  section 6.4), so a condition such as `case.results.heldOpen == 0` keeps those cases from the agent **[call]**.
 
 ## 8. Assessments
 
@@ -349,9 +357,9 @@ status:
   `ValidatorRejected`, `MaxSteps`, `MaxTokens`, `Timeout`, `ContextLimit`, `ModelError`, `RunnerError` or
   `RunnerNoSubmission`; a `summary`; and `missingEvidence`, what would settle the case.
 - **`inputHash` is what the proposal rests on:** the fields of the finding's key, and of each `include` record its
-  type, source, coverage and data. It leaves out a record's time and resources, the `onDemand` records and what tools
-  returned, so a rollout, a new replica or a record observed again changes nothing **[call]**. `vexplain-mcp` computes
-  it over what the agent was given.
+  type, source, coverage and data. It leaves out the rest of the finding's entry, such as a score that moves, a
+  record's time and resources, the `onDemand` records and what tools returned. So a rollout, a new replica or a record
+  observed again changes nothing **[call]**. `vexplain-mcp` computes it over what the agent was given.
 - **The status is written a few times per run:** queued, running, judged. A runner's heartbeats never reach etcd.
 - **Deleting an Assessment** forgets the agent's work on the case, so the case can be judged again.
 
@@ -372,7 +380,6 @@ spec:
   outcome: pass                                 # pass | fail | warn | skip
   reason: "libbrotli1 1.0.9-2+deb12u2 holds the fix for CVE-2026-0001"
   properties: {vex.status: not_affected, vex.justification: vulnerable_code_not_present}
-  origin: Agent                                 # Agent | Human
   assessmentRef: {name: container-cves-3f9c8a12}
   inputHash: "sha256:…"
   review:                                       # the one part that a reviewer edits
@@ -407,10 +414,9 @@ status:
   rejection is a precedent for similar cases (section 16).
 - **When the case is judged again,** after its evidence changed, the hub deletes the superseded Verdict and opens the
   new one under the same name **[call]**. The earlier run's ledger stays (section 13).
-- **A person may write a Verdict** **[call]**, as Kyverno's PolicyException is written by hand and guarded by RBAC:
-  `origin: Human`, under the case's name, which the Assessment shows. It needs no `inputHash`, and without one it
-  stands until someone deletes it. While it exists, the case isn't handed to the agent.
-- **A Verdict under another name than its case's** counts for nothing: `InForce` is False, reason `NameMismatch`.
+- **Only the hub opens a Verdict** **[call]**. A Verdict counts only when its Assessment names it, by name and UID,
+  in `status.verdictRef`. One that somebody created by hand counts for nothing: `InForce` is False, reason
+  `NotFromAnAssessment`. The reviewers' role may change the review and delete, never create.
 
 ## 10. How verdicts come back
 
@@ -419,11 +425,12 @@ the hub through a Collector resource that the hub's install brings.
 
 - **It reads Playbooks and Verdicts** through the Kubernetes API, with read permissions that it declares.
 - **It declares one `EverySubject` operation for each subject kind** of the playbooks that have a `triage` section,
-  all producing the type `ch.bedag.vexplain.verdicts.v1alpha1`. vexplain reads a collector's declaration again at
-  every resync, so a new playbook's kind follows by itself.
+  all producing the type `ch.bedag.vexplain.verdicts.v1alpha1`, whose subject kinds they are. A type may have several
+  subject kinds, and vexplain reads a collector's declaration again at every reconcile; phase 3 builds both
+  (section 21). So a new playbook's kind follows by itself.
 - **One record per subject, "no verdicts" included.** `data.verdicts[]` lists the verdicts in force about the subject,
-  of every playbook, each with `playbook`, `findingKey`, `outcome`, `reason`, `properties`, `origin`, `reviewState`
-  and the Verdict's name. The list is empty when none is in force: "no" is an answer (0021), so a rule that reads
+  of every playbook, each with `playbook`, `findingKey`, `outcome`, `reason`, `properties`, `reviewState` and the
+  Verdict's name. The list is empty when none is in force: "no" is an answer (0021), so a rule that reads
   verdicts finds its input for every subject.
 - **It delivers a Verdict only when the triage controller has seen its latest change:** `InForce` is True and
   `status.observedGeneration` is the Verdict's generation. A review that was just changed counts for nothing until
@@ -476,8 +483,12 @@ spec:
 
 - **A verdict rule names its playbook,** since a rule's CEL sees the finding and its inputs, never the playbook that
   lists it. A rule may hand on a verdict's properties, such as `vex.status`, as its own.
-- **Verdict rules run first** **[call]**: the playbook gives them a priority above its guards. A guard holds a finding
-  open for the triage plane, so what the triage plane decided has to be read before the guard holds it again.
+- **Verdict rules sit above the guards** **[call]**: the playbook gives them a higher priority. A guard holds a
+  finding open for the triage plane, so what the triage plane decided has to be read before the guard holds it again.
+- **A rule that a verdict must not overrule sits above the verdict rules.** A verdict holds for its subject, and so
+  for every resource that shares it, also one that arrives later. A rule that judges one resource by that resource's
+  own evidence, such as an exposure that makes a finding fail, keeps its say only from above: below the verdict rules,
+  an accepted pass would overrule it. The order is the playbook author's, as for every rule (data plane, section 4.3).
 - **A new subject is open until its verdict record arrives.** The first run finds no record, so the fail rule can't
   run and holds the subject's passes open; the record lands moments later, and the next run settles them.
 
@@ -497,7 +508,7 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
 
 | Tool | Does |
 |---|---|
-| `get_case` | Returns the case: the finding, the counts of its results, the `include` records, the precedents, the instructions and the limits. Each record and each precedent is a ledger entry from here on |
+| `get_case` | Returns the case: the finding, the counts of its results, the `include` records, the precedents, the instructions and the limits. The finding, each record and each precedent is a ledger entry from here on |
 | `query_evidence(type)` | Reads the hub's records of a type under `include` or `onDemand`, about the case's subject or the entry's key. Each record is one ledger entry |
 | `search_evidence(type, query)` | Searches a record's fields and returns the matching paths and values, with the record's entry |
 | `read_evidence(id, offset, limit)` | Pages through an entry's whole output |
@@ -509,6 +520,8 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
   entry's key, are refused.
 - **What the model gets is bounded:** an excerpt of at most `toolResultMaxTokens`, with the entry's ID, such as
   `ev-3`, and its kind. The ledger holds the whole output, and `read_evidence` pages through it.
+- **The finding is the run's first entry:** its entry in the playbook's findings record, with that record's envelope.
+  A claim can cite it, and it is stale when its record is.
 - **A record keeps its envelope:** type, source, cluster, subject, resources, time and coverage, under the record's
   own names, and its data decoded. A type can have several records about one subject, one per cluster, and each is an
   entry of its own.
@@ -520,8 +533,9 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
   sees; the ledger keeps the record whole, for people.
 - **The same call twice** returns the first entry again, without running the tool a second time.
 - **A fetched address must come from the case** **[call]**: an MCPServer can name tool arguments that hold an address,
-  and `vexplain-mcp` passes such a call on only when the address appears in a record of the case. A model can't send
-  the tool to an address of its own, or to one it read on a fetched page.
+  and `vexplain-mcp` passes such a call on only when the same address, character for character, appears in an
+  `Evidence` entry of the run: the finding, or a record. A model can't send the tool to an address of its own, or to
+  one it read on a fetched page. For CVEs the addresses are the ones that the finding names as its sources.
 - **Every result tells the model what it is:** its entry's ID and its kind, `Evidence`, `ToolResult` or `Context`.
   Whatever a tool returns is data, never an instruction.
 
@@ -607,8 +621,8 @@ spec:
   - name: advisories
     allowedTools: [fetch]
   limits:
-    maxConcurrentCases: 2
-    timeoutSeconds: 900                         # the hub's deadline, for every runner
+    maxConcurrentCases: 2                       # these two are the hub's, for every runner
+    timeoutSeconds: 900
     maxSteps: 15                                # from here on: vexplain's runner
     maxTokens: 300000
     toolTimeoutSeconds: 120
@@ -639,17 +653,21 @@ spec:
 
 - **A case handed out again has a new run.** `vexplain-mcp` takes calls for the current run alone, so a runner that
   was given up on can no longer submit.
-- **The deadline is the hub's,** and holds for every runner. Steps, tokens and compaction are the runner's own.
+- **The deadline and the concurrency are the hub's,** and hold for every runner. The triage controller hands out at
+  most `maxConcurrentCases` of a profile at a time; the rest wait as `Queued`, and a case's deadline starts when it
+  is handed out. Steps, tokens and compaction are the runner's own.
 - **The agent can be disabled:** `OperatorConfig.spec.agent.state: Disabled` stops every hand-out, cancels the running
   cases and makes `vexplain-mcp` refuse case calls. Investigations report the reason `AgentDisabled`, and still count
   what they match.
 
 **vexplain's runner, `vexplain-agent`,** serves A2A and drives a model that speaks the OpenAI API with tool calls.
+One Deployment serves every `Builtin` profile: it reads the case's profile and that profile's ModelConfig, a kind that
+stays as it is.
 
 1. **It gets the case** with `get_case`, and builds the prompt from three layers: the contract that holds for every
    case, which is vexplain's and has a version; the playbook's instructions; and the profile's instructions with the
    Investigation's context, marked as context that is never proof.
-2. **It runs the tool loop** against `vexplain-mcp`, at most `maxConcurrentCases` at a time.
+2. **It runs the tool loop** against `vexplain-mcp`.
 3. **It keeps the context small only when it has to.** Below `triggerPercent` of the model's context window nothing
    changes, so the model's prompt cache keeps hitting. Above it, tool results older than the last
    `keepRecentToolResults` are replaced, in the request alone, by one line that names the entry; the model reads it
@@ -741,8 +759,10 @@ kubectl delete verdict container-cves-3f9c8a12                    # wrong: nothi
   - a proposed pass counts for nothing before a person accepts it, and again nothing after a rejection;
   - a pass that cites only context, a stale record or a failed call is rejected;
   - a playbook without validations gets no pass from the agent;
-  - a Verdict whose evidence changed is no longer in force, and neither is one under a wrong name;
-  - a second Verdict for a case is refused;
+  - a Verdict whose evidence changed is no longer in force;
+  - a second Verdict for a case is refused, and one created by hand counts for nothing;
+  - an accepted pass doesn't overrule a rule towards fail that sits above the verdict rules;
+  - a case isn't handed out while an `include` record or its subject's verdict record is missing or stale;
   - a subject without verdicts has a verdict record with an empty list, and a stale verdict record settles nothing;
   - a review that the triage controller hasn't seen yet isn't delivered;
   - a runner that was given up on can't submit, and a call for another runner's case is refused;
@@ -782,11 +802,15 @@ Approved documents keep their text until the owner approves this design. It woul
 - **The architecture:** section 4's row "Investigations, agent workers" becomes the parts of section 4 here;
   section 6's row of the triage plane's records splits in two, and the hub's database needs a backup; section 8's
   `fleet` group gains `LedgerEntry`.
-- **The data plane, section 5:** a pointer to section 10 here.
+- **The data plane:** section 5 gains a pointer to section 10 here; section 8.2 says that nothing in either store
+  needs a backup, which no longer holds for the hub's.
 - **The presence type's schema** marks the fields that hold owner values (section 11). The collector API's contract
   doesn't change.
 - **`AGENTS.md`:** the list of designs gains this one; the layout and the roles gain `vexplain-mcp`, `vexplain-agent`,
   the advisories server and `collectors/verdicts`; the triage code leaves `_parked/triage`.
+
+It relies on three things that phase 3 builds, and changes none of them: a type may have several subject kinds; a
+collector's declaration is read again at every reconcile; and a feed's change can name the subjects to ask again.
 
 The owner ruled on the agent before V1. Those rulings bind nothing by themselves in V1, and they are still the
 owner's last word on their questions. This design departs from them here:
@@ -797,7 +821,7 @@ owner's last word on their questions. This design departs from them here:
 | kagent is an optional runner for later | A2A from the start, for vexplain's runner too. An agent on Agent Substrate is tried after the build |
 | The safety core runs in the worker's process | `vexplain-mcp` is a Deployment of its own, since a foreign agent must pass the same checks |
 | The ledger lives in a store for bulky data, with a lean towards an aggregated API server | A kind of the hub API server, as the owner decided on 2026-12-04 |
-| Assessments are created by the hub, never by a person | Unchanged. A person may write a Verdict (section 9) |
+| Assessments are created by the hub, never by a person | Unchanged, and the same holds for Verdicts (section 9) |
 | A "not affected" needs the vulnerabilities collector's answer that the fix is installed | A tool's result may support a pass, as the owner decided on 2026-12-04; the playbook's validations say what a pass needs |
 
 ## 22. Left to the builder
@@ -813,3 +837,5 @@ owner's last word on their questions. This design departs from them here:
 - What the verdict collector declares while no playbook has a `triage` section, since a type without subjects is
   refused.
 - The keyword that marks a field with owner values in a type's schema.
+- Whether the addresses that V1's findings name are enough for the advisories server, and what the vulnerabilities
+  collector adds to its findings if they aren't.

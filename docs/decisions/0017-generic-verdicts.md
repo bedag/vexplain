@@ -15,8 +15,8 @@ V1's playbooks share one set of outcomes, and a use case's words are properties 
   writes what counts.
 - **A Verdict replaces the VexStatement,** for every playbook and every outcome: pass, fail, warn or skip, with a
   reason and properties such as `vex.status`.
-- **One Verdict per case.** It takes its case's name, so the API server refuses a second one. The hub opens it for a
-  proposal, and a person may write one.
+- **One Verdict per case.** It takes its case's name, so the API server refuses a second one. The hub alone opens
+  it, for a proposal.
 - **A person reviews the Verdict.** A fail counts while it waits; a pass or a skip counts once accepted. A wrong
   Verdict is deleted, or rejected with the reason.
 - **A Verdict counts only for the evidence it was decided on.**
@@ -29,5 +29,5 @@ V1's playbooks share one set of outcomes, and a use case's words are properties 
 - A rule that reads verdicts finds its input for every subject, so it can run above a playbook's guards (0008).
 - When a case is judged again, its earlier Verdict is replaced; the earlier run's ledger stays.
 
-**Precedents:** RHACS's vulnerability exceptions, requested and then approved; Kyverno's PolicyException, written by
-hand and guarded by RBAC; OpenVEX's statuses, carried as properties.
+**Precedents:** RHACS's vulnerability exceptions, requested and then approved; OpenVEX's statuses, carried as
+properties.

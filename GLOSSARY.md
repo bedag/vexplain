@@ -108,8 +108,8 @@ What the **Agent** concluded about a **Case**: an outcome with a reason and the 
 _Avoid_: Verdict, decision
 
 **Verdict**:
-The decision on a **Case**, which a person reviews: one per case, opened by the hub for a **Proposal** or written by
-a person. It counts in the data plane only while it is in force, and comes back there only as **Evidence**.
+The decision on a **Case**, which a person reviews: one per case, opened by the hub for a **Proposal**. It counts in
+the data plane only while it is in force, and comes back there only as **Evidence**.
 _Avoid_: VexStatement, exception, suppression
 
 **In force**:
