@@ -55,3 +55,51 @@ _Avoid_: Registry, capabilities (one collector's part)
 The share of its **Subject** that a **Record**'s **Collector** could look at, in percent, as the **Evidence type**
 defines it.
 _Avoid_: Completeness, confidence
+
+## Data plane
+
+**Evidence**:
+A single structured, trusted fact about a **Subject** and the Kubernetes resources it concerns.
+_Avoid_: Scan output, raw data
+
+**Rule**:
+A deterministic check over **Evidence** that settles a finding with an outcome, holds it open as a guard, or attaches properties as a note.
+_Avoid_: Policy check, filter
+
+**Playbook**:
+A use-case definition naming a **Subject** kind, report kinds, optional findings, and an ordered list of **Rules**; it joins the data plane and the triage plane.
+_Avoid_: Pipeline, composition
+
+**Result**:
+The deterministic outcome (`pass`, `fail`, `warn`, `skip`, or `error`) of evaluating one **Playbook** on one finding of a **Subject** for one Kubernetes resource.
+_Avoid_: Finding status, sheet entry
+
+**Report**:
+The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster.
+_Avoid_: WorkloadReport, summary object
+
+## Triage plane
+
+**Investigation**:
+A user-created request targeting one **Playbook** that selects open **Cases** via CEL conditions, sets caps and triggers (`Once`, `Schedule`, `Continuous`), and summarizes impact and outcomes.
+_Avoid_: Scan job, query, alert rule
+
+**Case**:
+A single open finding identified by `(playbook, subject, findingKey)` that the triage plane can investigate once across all resources sharing that **Subject**.
+_Avoid_: Alert, ticket, workload finding
+
+**Assessment**:
+A lean record of a single agent run on a **Case**, storing model metadata, token usage, validation outcome, and a reference to its **Ledger**.
+_Avoid_: Agent run, job
+
+**Verdict**:
+A durable, human-reviewable, subject-wide judgment (`pass`, `fail`, `warn`, or `skip`) with review state, reason, optional remediation, and use-case properties that re-enters the data plane only as **Evidence** once active.
+_Avoid_: VexStatement, exception, suppression
+
+**Ledger**:
+The immutable audit log of every tool call and full output recorded during an **Assessment**, keyed by evidence IDs (`ev-1`, `ev-2`, …).
+_Avoid_: Chat history, trace
+
+**MCPServer**:
+An external interactive tool endpoint used exclusively by the triage plane behind the safety core, separate from data-plane **Collectors**.
+_Avoid_: ToolServer, MCP collector

@@ -243,5 +243,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 |---|---|
 | [Data plane](data-plane.md) | Evidence, rules, playbooks, the engine, results, reports, the API servers |
 | [Collector API](collector-api.md) | The collector contract: the package, streams, operations, schedules, feeds, the record, kinds and the catalog |
-| Triage plane | Investigations, the agent, Assessments, accepted verdicts and their review |
+| [Triage plane](triage-plane.md) | Investigations, Cases, Assessments, Verdicts, `vexplain-mcp`, A2A runners and review |
 | Metrics | What the fleet's metrics count, once the fleet view exists |

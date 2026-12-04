@@ -20,8 +20,12 @@ One short file per decision, numbered in order.
 | [0010](0010-one-report-per-resource.md) | One report per resource, in OpenReports' shape, on the resource's cluster |
 | [0011](0011-aggregated-api-servers.md) | Evidence, results and reports live in vexplain's own aggregated API servers |
 | [0012](0012-hub-and-spoke.md) | Hub and spoke are separate everywhere; the hub connects to each spoke |
-| [0013](0013-what-stays-a-crd.md) | CRDs hold configuration and what can't be rebuilt |
+| [0013](0013-what-stays-a-crd.md) | CRDs hold configuration and durable review records; bulky triage state lives in its own SQL database |
 | [0014](0014-plain-evidence-in-rules.md) | Rules read plain evidence, and reach other kinds by key |
+| [0015](0015-mcp-deployment-and-collector-boundary.md) | One standalone MCP server for agents and humans; collectors stay pure data plane |
+| [0016](0016-a2a-dispatch-for-triage.md) | Async A2A push dispatch replaces the CRD lease-claim queue |
+| [0017](0017-generic-verdicts.md) | Generic Verdicts replace VexStatement |
+| [0018](0018-two-stage-validator.md) | Two-stage deterministic validator with fail-closed pass default |
 | [0019](0019-vexplain-writes-every-record.md) | vexplain writes every record; collectors deliver over gRPC and offer no tools |
 | [0020](0020-records-keep-cloudevents-names.md) | A record keeps CloudEvents' names, and a collector's stream works like a Kubernetes watch |
 | [0021](0021-no-is-an-answer.md) | An operation answers "no" with a record; a failure is a gRPC status |
