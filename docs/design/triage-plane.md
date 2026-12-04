@@ -306,11 +306,12 @@ there is one per case, which holds the case's latest run.
 apiVersion: triage.vexplain.bedag.ch/v1alpha1
 kind: Assessment                                # cluster-scoped
 metadata:
-  name: container-cves-3f9c8a12                 # the playbook, and a hash of the subject and the finding's key
+  name: container-cves-3f9c8a12                 # the playbook, and a digest of the case, shortened here
   labels:                                       # what a Verdict selects by
     triage.vexplain.bedag.ch/playbook: container-cves
     triage.vexplain.bedag.ch/outcome: Pass
-    triage.vexplain.bedag.ch/subject: image.sha256-aa11
+    triage.vexplain.bedag.ch/case: 3f9c8a12     # the case's digest
+    triage.vexplain.bedag.ch/subject: 5284d4bc  # the subject's digest, as on its Results
     finding.vexplain.bedag.ch/vulnerabilityID: CVE-2026-0001
 spec:                                           # the case; it never changes
   playbookRef: {name: container-cves}
@@ -455,8 +456,8 @@ It has one endpoint, `/mcp`, as MCP servers usually do. Every call carries a tok
 | A runner | The case tools below, and the tools of its profile's MCP servers, for the cases that were handed to it |
 | A person, or a person's assistant | A read-only view: open findings, evidence, Assessments, Verdicts and a case's ledger. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. Never the MCP servers' tools, whose credentials aren't the caller's |
 
-**Every case tool names its case,** by the Assessment's name. vexplain's runner sets that argument itself, so its
-model never chooses a case. `vexplain-mcp` takes a call only when the case is running, the call belongs to its current
+**Every case tool names its case,** by the handle that the A2A message gave: the Assessment's name and the attempt, in
+one string. vexplain's runner sets that argument itself, so its model never chooses a case. `vexplain-mcp` takes a call only when the case is running, the call belongs to its current
 hand-out, the deadline hasn't passed and the caller is that case's runner **[call]**.
 
 | Tool | Does |
@@ -594,7 +595,7 @@ spec:
 **Handing out a case.** The triage controller is an A2A 1.0 client, over JSON-RPC, and every runner is an A2A server.
 
 - **The message names the case and nothing more:** a text part that any agent can read, such as "Investigate vexplain
-  case `container-cves-3f9c8a12`, attempt 1. Start with the tool `get_case`.", and a data part with the same facts for a
+  case `container-cves-3f9c8a12.1`. Start with the tool `get_case`, and pass the case's name to every tool.", and a data part with the same facts for a
   runner that reads one. The case itself, its instructions and its limits come from `get_case`.
 - **No credential travels in a message.** vexplain authenticates to the runner with its own ServiceAccount token,
   issued for the audience that the profile names. The runner authenticates to `vexplain-mcp` with its own identity.
@@ -715,7 +716,7 @@ Names without a standard behind them, each **[call]**: `evidence.include` and `o
 kubectl get assessments -l triage.vexplain.bedag.ch/outcome=Pass       # proposals to pass
 kubectl get assessment container-cves-3f9c8a12 -o yaml                 # the proposal, its claims, what counts
 kubectl get ledgerentries.fleet.vexplain.bedag.ch \
-  -l triage.vexplain.bedag.ch/assessment=container-cves-3f9c8a12       # what the agent read and called
+  -l fleet.vexplain.bedag.ch/assessment=3f9c8a12                       # what the agent read and called, by the case's digest
 kubectl apply -f verdict.yaml                                          # decide, for one Assessment or for many
 kubectl get verdicts                                                   # each decision, and how many it covers
 kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a decision back
