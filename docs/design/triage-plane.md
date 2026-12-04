@@ -289,15 +289,13 @@ case:
     clusters: 3
     namespaces: 14
     resources: 200
-    heldOpen: 0
     propertyValues: {urgency: [high, medium]}
 ```
 
 - **`finding`** is the finding's entry in the playbook's findings record, read from that record, since a Result holds
   the key's fields alone **[call]**. It is empty for a playbook without a findings line.
 - **`results`** counts the case's results over all its resources, and lists the distinct values of each property
-  **[call]**. `heldOpen` counts the results that are warn only because a rule lacked its input (data plane,
-  section 6.4), so a condition such as `case.results.heldOpen == 0` keeps those cases from the agent **[call]**.
+  **[call]**.
 
 ## 8. Assessments
 
