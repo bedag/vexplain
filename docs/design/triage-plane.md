@@ -1,25 +1,26 @@
 # vexplain: the triage plane
 
-- **Status:** draft for the owner's approval (2026-12-04). Nothing in it is built.
+- **Status:** approved by the owner on 2026-12-04 as the basis for the plan; the owner reads it once more in full
+  with the plan. Nothing in it is built.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
 - **Covers:** investigations, cases, assessments, verdicts, the ledger, `vexplain-mcp` and its check of a proposal,
-  runners and A2A, MCP servers, and what the agent learns from earlier decisions. How decisions come back into
-  reports is designed after this is built (section 10).
+  runners and A2A, and MCP servers. Two parts are designed after this is built: how decisions come back into reports
+  (section 10), and what the agent learns from earlier decisions.
 - **Decisions:** [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md),
   [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md),
   [0018](../decisions/0018-two-stage-validator.md); it builds on [0001](../decisions/0001-two-planes.md),
   [0019](../decisions/0019-vexplain-writes-every-record.md) and [0021](../decisions/0021-no-is-an-answer.md), and
-  would change [0013](../decisions/0013-what-stays-a-crd.md) (section 22).
+  would change [0013](../decisions/0013-what-stays-a-crd.md) (section 21).
 
 ## 1. In one paragraph
 
 The data plane settles what evidence can prove and leaves the rest open, as warn. The triage plane takes those open
 findings, one **case** at a time. An **agent** investigates the case with the evidence that its playbook names and
 with tools, and its run ends in an **assessment**: a proposal with its reasons, or no verdict. A person decides with
-a **verdict**, which accepts or rejects the proposals of the assessments it selects, one or thousands. A proposed fail
-counts at once; a proposed pass or skip counts only once a verdict accepts it. What counts comes back into the data
+a **verdict**, which states the outcome for the assessments it selects, one or thousands: it confirms what the agent
+proposed, or overrules it. A proposed fail counts at once; a pass or a skip counts only once a verdict says so. What counts comes back into the data
 plane as evidence, which the playbook's rules read like any other; the collector that brings it back is designed
 after the rest is built. The triage plane never writes a result or a report. It runs on the hub alone.
 
@@ -35,17 +36,16 @@ after the rest is built. The triage plane never writes a result or a report. It 
 - Agents plug in through standards: A2A 1.0 for handing out a case, MCP for evidence and tools. An agent that speaks
   both can take vexplain's cases, such as one that kagent hosts on Agent Substrate.
 - One decision of a person can cover many cases, and stays editable. A wrong verdict is changed or deleted.
-- The agent learns from what people decided before: reviewed assessments of the same finding are part of the case.
-- Field names follow standards that Kubernetes and security people know (section 18).
+- A person has the last word: a verdict can overrule the agent, in either direction.
+- Field names follow standards that Kubernetes and security people know (section 17).
 
 **Non-goals** (for V1)
 
 - Bringing decisions back into reports. The collector that does it is designed once the rest has run (section 10).
-- A verdict that states an outcome the agent didn't propose **[call]**. A verdict accepts or rejects proposals;
-  closing a finding that the agent couldn't settle takes a rule.
+- What the agent learns from earlier decisions, such as the verdicts on the same finding elsewhere. The owner wants
+  to see the rest at work first.
 - Running vexplain's own runner on Agent Substrate. V1 calls an agent there; it doesn't host one.
 - Asking a collector for a new record at the agent's request. No built-in collector answers on request (section 6).
-- Keyword or embedding search over past decisions and runbooks. V1 matches similar cases exactly (section 16).
 - An order of cases that a playbook sets. V1 has one fixed order (section 7) **[call]**.
 - Cases or verdicts per resource. A verdict holds for its subject; what differs per resource stays in rules.
 - A verdict that expires by time, as RHACS's deferrals do **[call]**.
@@ -54,8 +54,8 @@ after the rest is built. The triage plane never writes a result or a report. It 
 
 **Anti-goals** (failure even if it works)
 
-- A false pass: an agent's pass that counts before a verdict accepted it, a verdict that passes what the agent
-  didn't propose to pass, or a proposal that rests on context, on a stale record or on a failed call alone.
+- A false pass: an agent's pass that counts before a verdict said so, a verdict that overrules the agent without
+  showing it, or a proposal that rests on context, on a stale record or on a failed call alone.
 - A guess at a limit. A run that hits a limit ends with no verdict and the reason.
 - A secret value, or an owner's label, in what the model sees.
 - A credential in an A2A message.
@@ -68,9 +68,9 @@ after the rest is built. The triage plane never writes a result or a report. It 
 
 | Approach | Trade-off | |
 |---|---|---|
-| The agent's run ends in an Assessment that holds its proposal. A person writes a Verdict, which accepts or rejects the proposals of the Assessments it selects | One decision covers many cases, also ones that come later, and stays editable. The agent never writes what counts, and nothing passes that the agent didn't propose and a person didn't accept | **chosen** |
+| The agent's run ends in an Assessment that holds its proposal. A person writes a Verdict, which states the outcome for the Assessments it selects | One decision covers many cases, also ones that come later, and stays editable. The agent never writes what counts. A person can overrule the agent, so a selector that is too wide can pass what the agent found to fail; the Verdict's status shows each overruling | **chosen** |
 | The hub opens one Verdict per proposal, and a person sets its review | Each case is reviewed alone. One decision about a vulnerability takes hundreds of reviews | dropped |
-| A Verdict states its own outcome for the cases it selects | A person can close what the agent couldn't. A selector that is too wide passes a case that the agent found to fail | dropped **[call]** |
+| A Verdict only accepts or rejects what the agent proposed | No selector can pass what the agent found to fail. The SOC couldn't rule out the agent's finding and close it | dropped |
 
 **How a case reaches a runner.**
 
@@ -171,7 +171,7 @@ sequenceDiagram
 5. **The run ends when the agent submits:** a proposal, which `vexplain-mcp` checks (section 12), or no verdict.
 6. **The triage controller records the outcome** in the Assessment (section 8).
 7. **A person decides with a Verdict,** for this Assessment or for many at once (section 9). A proposed fail counts
-   while it waits; a proposed pass or skip counts once a Verdict accepts it.
+   while it waits; a pass or a skip counts once a Verdict says so.
 8. **What counts comes back into the data plane as evidence** (section 10).
 9. **When the case's evidence changes,** its Assessment no longer counts, and an Investigation that selects the case
    has it judged again.
@@ -196,8 +196,6 @@ spec:
     matchConditions:
     - name: only-open
       expression: case.results.warn > 0
-    similarCases:
-      keyFields: [vulnerabilityID]
     validations:
     - name: sbom-covers-the-image
       expression: >-
@@ -224,7 +222,6 @@ spec:
   answers on request. When one does, `query_evidence` of an `onDemand` type can ask vexplain on the hub for the
   record, as the engine asks for a rule's key, and neither the playbook nor the agent's tools change.
 - **`matchConditions`** narrow the playbook's cases for every Investigation.
-- **`similarCases`** names the fields of the finding's key by which earlier decisions are found (section 16).
 - **`validations`** say what a pass or a skip needs (section 12). A playbook without any gets no pass and no skip
   from the agent, only fail and warn.
 
@@ -339,7 +336,9 @@ status:
       evidenceIDs: [ev-1]
     remediation: "…"                            # what to do; none on a pass
     properties: {vex.status: not_affected, vex.justification: vulnerable_code_not_present}
-  verdictRef: {name: cve-2026-0001-fixed-in-bookworm}   # the Verdict that decides it, if one does
+  verdict:                                      # the Verdict that decides it, if one does, and what it says
+    name: cve-2026-0001-fixed-in-bookworm
+    outcome: Pass
   agentProfile: default
   model: "…"
   usage: {steps: 5, inputTokens: 14200, outputTokens: 1850, durationSeconds: 42}
@@ -367,8 +366,8 @@ status:
 
 ## 9. Verdicts
 
-A Verdict is a person's decision on what the agent proposed. It replaces the VexStatement, for every playbook and
-every outcome. A Verdict holds no case: it selects Assessments, and says whether their proposals are accepted.
+A Verdict is a person's decision. It replaces the VexStatement, for every playbook and every outcome. A Verdict holds
+no case: it selects Assessments, and states the outcome for them.
 
 ```yaml
 apiVersion: triage.vexplain.bedag.ch/v1alpha1
@@ -381,44 +380,50 @@ spec:
       triage.vexplain.bedag.ch/playbook: container-cves
       triage.vexplain.bedag.ch/outcome: Pass
       finding.vexplain.bedag.ch/vulnerabilityID: CVE-2026-0001
-  decision: Accepted                            # Accepted | Rejected
+  outcome: Pass                                 # Pass | Fail | Warn | Skip
   message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
+  properties: {vex.status: not_affected, vex.justification: vulnerable_code_not_present}   # optional
 status:
   conditions: []
   observedGeneration: 1
-  assessments: {selected: 212, inForce: 209}
+  assessments: {selected: 212, inForce: 209, overruled: 0}
 ```
 
 - **A person writes a Verdict; the hub never does.** Who may is RBAC's, and who did is in the API server's audit log.
   A policy that decides for a person would write the same object; V1 has none.
 - **One Verdict covers every Assessment that its selector matches,** one or thousands, and also those that match
   later. That is how one decision about a vulnerability covers the fleet, and why a selector should be as narrow as
-  the decision: the example accepts only proposals to pass. `kubectl get assessments -l …` shows what a selector
-  matches before the Verdict is written, and the Verdict's status counts it afterwards.
+  the decision. `kubectl get assessments -l …` shows what a selector matches before the Verdict is written, and the
+  Verdict's status counts it afterwards.
 - **A selector names at least one label.** An empty one would select every Assessment, and is refused.
-- **A Verdict is editable.** Its selector, its decision and its message may change, and deleting it takes the decision
+- **A Verdict is editable.** Its selector, its outcome and its message may change, and deleting it takes the decision
   back. A change counts once the triage controller has seen it.
 - **What counts for an Assessment:**
 
-  | Its proposal | No Verdict | `Accepted` | `Rejected` |
-  |---|---|---|---|
-  | Fail | counts | counts | doesn't |
-  | Pass, Skip | doesn't | counts | doesn't |
-  | Warn | doesn't | counts | doesn't |
-  | none: no verdict | nothing to count | nothing | nothing |
+  | | What counts |
+  |---|---|
+  | No Verdict selects it | Its proposal, if that is a fail. A proposed pass, skip or warn waits |
+  | A Verdict selects it | The Verdict's outcome and message, whatever the agent proposed, also where it reached no verdict |
 
-  A warn changes no outcome, since the finding is open anyway; an accepted one says why it stays open.
-- **A Verdict never states an outcome of its own** **[call]**. It accepts or rejects what the agent proposed, so a
-  wide selector can't pass a case that the agent found to fail or couldn't settle.
-- **When two Verdicts disagree about an Assessment,** the more cautious result counts: a fail that one accepts
-  counts, and a pass that one rejects doesn't. Both Verdicts report the conflict in their status.
+- **Confirming is stating the same outcome,** as the example does: it selects the proposals to pass, and says `Pass`.
+- **Overruling is stating another.** A Verdict that says `Pass` or `Skip` over a proposed fail rules the agent's
+  finding out and closes it; one that says `Warn` over a proposed pass keeps the finding open. The agent's proposal
+  stays in the Assessment beside the decision, so both remain on record.
+- **An overruling is never silent.** The Verdict's status counts the Assessments whose proposal differs from its
+  outcome, as `overruled`, and each such Assessment says so in its own status. A Verdict that is meant to confirm
+  selects on the outcome label, and then overrules nothing.
+- **`properties`** are the decision's, such as `vex.status`. Without any, an Assessment keeps its proposal's where the
+  Verdict confirms it.
+- **When two Verdicts disagree about an Assessment,** the more cautious outcome counts: fail, then warn, then skip,
+  then pass. Both Verdicts report the conflict in their status.
 - **The triage controller writes what counts into the Assessment:** the condition `InForce`, with the reason
-  `ProposedFail`, `Accepted`, `AwaitingVerdict`, `Rejected` or `Superseded`, and `verdictRef`, the Verdict that
-  decided. That status is what comes back into the data plane.
-- **A rejected proposal isn't proposed again:** its Assessment stays, so the case is judged again only when its
-  evidence changes. The rejection, with its message, is what the agent learns from in similar cases (section 16).
+  `ProposedFail`, `Verdict`, `AwaitingVerdict` or `Superseded`, and `status.verdict`, the Verdict that decides and its
+  outcome. That status is what comes back into the data plane.
+- **An overruled proposal isn't made again:** its Assessment stays, so the case is judged again only when its evidence
+  changes.
 - **When the case's evidence changes,** the Assessment is superseded and the agent judges the case again. A Verdict
-  that still selects the new Assessment decides it too: it is a standing decision, not a review of one run.
+  that still selects the new Assessment decides it too: it is a standing decision, not a review of one run **[call]**.
+  A Verdict that selects on the outcome label stops deciding a case when the agent proposes something else.
 
 ## 10. How decisions come back
 
@@ -428,9 +433,10 @@ the playbook's rules read it ([data plane](data-plane.md), section 5). That much
 **The collector that does it is designed after the rest of this design is built and has run.** Until then a decision
 shows on the Assessment and in no report. What it will stand on is fixed here:
 
-- **The Assessment's status says what counts** (section 9): `InForce`, the proposal, and the Verdict that decided.
+- **The Assessment's status says what counts** (section 9): `InForce`, the proposal, and the Verdict that decides.
   The collector delivers that and decides nothing.
-- **A proposed fail counts at once, a pass or a skip only once accepted,** and nothing counts on changed evidence.
+- **A proposed fail counts at once, a pass or a skip only once a Verdict says so,** and nothing counts on changed
+  evidence.
 - **A missing record is never a "no"** (0021): a rule that reads decisions must find its input for every subject,
   also for one that has none.
 
@@ -457,7 +463,7 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
 
 | Tool | Does |
 |---|---|
-| `get_case` | Returns the case: the finding, the counts of its results, the `include` records, the similar cases, the instructions and the limits. The finding, each record and each similar case is a ledger entry from here on |
+| `get_case` | Returns the case: the finding, the counts of its results, the `include` records, the instructions and the limits. The finding and each record is a ledger entry from here on |
 | `query_evidence(type)` | Reads the hub's records of a type under `include` or `onDemand`, about the case's subject or the entry's key. Each record is one ledger entry |
 | `search_evidence(type, query)` | Searches a record's fields and returns the matching paths and values, with the record's entry |
 | `read_evidence(id, offset, limit)` | Pages through an entry's whole output |
@@ -494,7 +500,7 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
 A model can cite an entry that doesn't exist, or propose a pass with nothing behind it. So `vexplain-mcp` checks every
 `submit_proposal` before the run may end, in code and without a model: this check is the validator. It keeps a
 proposal that doesn't stand on what the agent read from reaching a person, and it is the one check on the proposals
-that a standing Verdict accepts without anyone reading them.
+that a standing Verdict confirms without anyone reading them.
 
 ```json
 {
@@ -669,24 +675,7 @@ spec:
   of domains and returns their text. vexplain ships it as a small Deployment and registers it like any other
   **[call]**.
 
-## 16. Similar cases: what the agent learns from earlier decisions
-
-This is the basic memory that V1 has: the agent sees how people decided the same finding elsewhere, without an index
-and without a search.
-
-- **A similar case is an Assessment that a Verdict decided,** accepted or rejected, of the same playbook, about
-  another subject, whose finding key equals the case's on the fields that the playbook's `similarCases.keyFields`
-  names. For CVEs that is the vulnerability's ID: the package's ID holds a version, so the whole key would rarely
-  match.
-- **The newest five** are in the case, each with its proposal's outcome and message, the decision and the Verdict's
-  message.
-- **A similar case is context.** It tells the agent where to look and what people concluded; a proposal that cites
-  nothing else is rejected.
-- **An Assessment that no Verdict decided is no similar case,** so the agent never learns from its own unreviewed
-  output.
-- **Without `similarCases`** a playbook's cases get none.
-
-## 17. Secrets and transport
+## 16. Secrets and transport
 
 - **The model's API key** is in a Secret labelled `vexplain.bedag.ch/llm-api-key: "true"`, which the runner alone
   reads.
@@ -697,7 +686,7 @@ and without a search.
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log. Collectors
   already keep them out of evidence.
 
-## 18. Where the names come from
+## 17. Where the names come from
 
 A field takes a name that its readers already know, wherever one exists.
 
@@ -714,17 +703,15 @@ A field takes a name that its readers already know, wherever one exists.
 | `task.id`, `contextID` | A2A |
 | `inputTokens`, `outputTokens` | OpenTelemetry's conventions for generative AI |
 | `remediation` as text | OpenVEX's action statement |
-| "Similar cases" | TheHive's and Microsoft Sentinel's word for it |
 | `state: Enabled`, CamelCase values, units in names such as `timeoutSeconds` | vexplain's API rules, which follow Kubernetes' API conventions |
 
 Kubernetes writes values in CamelCase, so the triage plane's kinds say `Pass` where a report says `pass`, as a Rule
 does. The mapping is explicit, and an unknown value maps to error, never to pass.
 
-Names without a standard behind them, each **[call]**: `evidence.include` and `onDemand`, `similarCases.keyFields`,
-`maxCases`, `context`, `findingKey`, `inputHash`, `proposal`, `claims`, `noVerdict`, `decision` and
-`addressArguments`.
+Names without a standard behind them, each **[call]**: `evidence.include` and `onDemand`, `maxCases`, `context`,
+`findingKey`, `inputHash`, `proposal`, `claims`, `noVerdict` and `addressArguments`.
 
-## 19. With kubectl
+## 18. With kubectl
 
 ```sh
 kubectl get assessments -l triage.vexplain.bedag.ch/outcome=Pass       # proposals to pass
@@ -736,14 +723,14 @@ kubectl get verdicts                                                   # each de
 kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a decision back
 ```
 
-## 20. Testing
+## 19. Testing
 
 - **No test calls a real model.** A scripted server stands in for the model, and a stand-in A2A agent for a foreign
   runner. A run against a real model, and one against an agent on Agent Substrate, wait for the owner's word.
 - **Where a false pass could slip in,** each with a test:
-  - a proposed pass counts for nothing before a Verdict accepts it, and nothing once one rejects it;
-  - an accepting Verdict that selects a proposed fail, or an Assessment without a proposal, passes nothing;
-  - when two Verdicts disagree, the more cautious result counts;
+  - a proposed pass counts for nothing before a Verdict says so;
+  - a Verdict that overrules a proposal shows it, in its own status and in the Assessment's;
+  - when two Verdicts disagree, the more cautious outcome counts;
   - a Verdict with an empty selector is refused;
   - a pass that cites only context, a stale record or a failed call is rejected;
   - a playbook without validations gets no pass from the agent;
@@ -754,10 +741,11 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - an owner's label and a Secret's value never appear in what the model is sent.
 - **Restarts:** the hub's manager restarts during a run, with and without a known task ID, and the case ends once.
 - **On kind,** on a cluster and a kubeconfig of the triage plane's own, with a scripted model: container CVEs, from an
-  open finding over a proposed pass to an Assessment that counts once a Verdict accepts it, with one Verdict over
-  several images; and secrets in configuration, the same path with a fail that counts at once **[call]**.
+  open finding over a proposed pass to an Assessment that counts once a Verdict confirms it, with one Verdict over
+  several images; and secrets in configuration, with a fail that counts at once and a Verdict that overrules it
+  **[call]**.
 
-## 21. Build order
+## 20. Build order
 
 The triage plane is phase 7. The parts that stand on the collector API come last, so that phase 3 can finish first;
 until then the earlier steps read evidence through one small interface, with a fake behind it in their tests.
@@ -768,16 +756,17 @@ until then the earlier steps read evidence through one small interface, with a f
    address check, the check of a proposal and the two submissions; the advisories server.
 3. **`vexplain-agent`:** the A2A server, the loop, compaction and the limits, against a scripted model.
 4. **The triage controller:** selecting cases, handing them out over A2A, restarts, outcomes, Verdicts and what
-   counts for each Assessment, similar cases, and the agent's switch.
+   counts for each Assessment, and the agent's switch.
 5. **`/mcp` for people.**
 6. **On the collector API, once phase 3 has built it:** `query_evidence`, `search_evidence` and the case's `include`
    records over the hub's labels, with the catalog's freshness and the marked fields; the check of a playbook's types
    against the catalog; the two use cases on kind.
 
-After the build: the design of the collector that brings decisions back into reports (section 10); and, on the
-owner's word, a run against a real model and one against an agent that kagent hosts on Agent Substrate.
+After the build: the design of the collector that brings decisions back into reports (section 10), and of what the
+agent learns from earlier decisions; and, on the owner's word, a run against a real model and one against an agent
+that kagent hosts on Agent Substrate.
 
-## 22. What changes elsewhere, and the rulings this design departs from
+## 21. What changes elsewhere, and the rulings this design departs from
 
 Approved documents keep their text until the owner approves this design. It would change:
 
@@ -807,10 +796,10 @@ owner's last word on their questions. This design departs from them here:
 | The safety core runs in the worker's process | `vexplain-mcp` is a Deployment of its own, since a foreign agent must pass the same checks |
 | The ledger lives in a store for bulky data, with a lean towards an aggregated API server | A kind of the hub API server, as the owner decided on 2026-12-04 |
 | Assessments are created by the hub, never by a person | Unchanged |
-| The hub proposes one VexStatement per verdict that would silence a case, and a person accepts or rejects it | A person writes a Verdict that accepts or rejects the proposals of the Assessments it selects, as the owner asked on 2026-12-04 |
+| The hub proposes one VexStatement per verdict that would silence a case, and a person accepts or rejects it | A person writes a Verdict that states the outcome for the Assessments it selects, and can overrule the agent, as the owner asked on 2026-12-04 |
 | A "not affected" needs the vulnerabilities collector's answer that the fix is installed | A tool's result may support a pass, as the owner decided on 2026-12-04; the playbook's validations say what a pass needs |
 
-## 23. Left to the builder
+## 22. Left to the builder
 
 - The function that names a case, and so its Assessment, and the exact keys and short forms of its labels.
 - The exact fields and lengths of the CRDs, their print columns and short names, and the roles for reviewers.

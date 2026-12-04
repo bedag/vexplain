@@ -109,25 +109,20 @@ nothing.
 _Avoid_: Verdict, decision
 
 **Verdict**:
-A person's decision on what the **Agent** proposed: it selects **Assessments**, one or many, and accepts or rejects
-their **Proposals**. It replaces the VexStatement, and what it decides comes back into the data plane only as
-**Evidence**.
+A person's decision: it selects **Assessments**, one or many, and states the outcome for them, confirming what the
+**Agent** proposed or overruling it. It replaces the VexStatement, and what it decides comes back into the data plane
+only as **Evidence**.
 _Avoid_: VexStatement, exception, suppression, review
 
 **In force**:
-Said of an **Assessment** whose **Proposal** counts: made on the case's current evidence, and a fail that no
-**Verdict** rejected, or any other outcome that one accepted.
+Said of an **Assessment** that counts: made on the case's current evidence, and decided by a **Verdict**, or
+proposing a fail that no Verdict overruled.
 _Avoid_: Active, valid
 
 **Ledger**:
 Everything the **Agent** was given and everything it called during a run, in full, as entries (`ev-1`, `ev-2`, …)
 that are written once. Claims cite its entries.
 _Avoid_: Chat history, trace
-
-**Similar case**:
-An **Assessment** of the same finding about another **Subject** that a **Verdict** decided, given to the **Agent** as
-context.
-_Avoid_: Precedent, memory
 
 **MCPServer**:
 A tool server that the **Agent** may use through `vexplain-mcp`, registered by an administrator. Never a **Collector**.
