@@ -303,8 +303,8 @@ spec:
 - **A warn finding is open.** The triage plane may take it; how is its design.
 - **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
   rules read it. The outcomes move only towards caution on their own: an agent's proposed fail shows at once, a
-  proposed pass only once a person accepts it. How they come back is designed with the triage plane
-  ([API & CRDs](triage-plane/api-and-crds.md), section 7); the data plane is designed and built without it.
+  proposed pass only once a person accepts it. How they come back is designed with the triage plane; the data plane
+  is designed and built without it.
 
 ## 6. The engine
 

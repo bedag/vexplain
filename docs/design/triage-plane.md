@@ -1,7 +1,7 @@
 # vexplain: the triage plane
 
 - **Status:** draft for owner approval (2026-12-04). Built on the [architecture](architecture.md), the [data plane](data-plane.md) and the [collector API](collector-api.md) for V1.
-- **Part of:** the [architecture](architecture.md). Statements marked **[call]** are the designer's proposals; everything else was decided by the owner. Section 6 lists what changed where the draft met the collector API, which the owner approved after it was written; each of those changes is a **[call]** too.
+- **Part of:** the [architecture](architecture.md). The draft was written before the collector API was approved, and the owner hasn't reviewed it yet: nothing in it is decided until the owner approves it. Statements marked **[call]** are the designer's proposals. Section 6 lists what changed where the draft met the collector API; each of those changes is a **[call]** too. Section 8 lists what the draft would change in approved documents, and the earlier rulings of the owner that it departs from.
 - **Decisions:** [0001](../decisions/0001-two-planes.md), [0013](../decisions/0013-what-stays-a-crd.md), [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md), [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md), [0018](../decisions/0018-two-stage-validator.md); from the collector API, [0019](../decisions/0019-vexplain-writes-every-record.md) and [0021](../decisions/0021-no-is-an-answer.md). Canonical terms live in [GLOSSARY.md](../../GLOSSARY.md).
 - **Covers:** Cases, Investigations, Assessments, Verdicts, `vexplain-mcp` (safety core and interactive gateway), A2A dispatch to runners (`vexplain-agent` and external runners such as `kagent`), the two-stage deterministic validator, external `MCPServer`s, storage (`vexplain_triage`), and the extension hooks for RAG / episodic memory.
 
@@ -59,6 +59,9 @@ The **data plane** continuously evaluates every **Subject** with deterministic *
 | `(playbook, subject, findingKey, resource)` | Multiplies token and human review cost by workload count (e.g. 200x for one image) | deferred (non-breaking later if needed) |
 
 ### 4.2 Runner dispatch & queue coordination (0016)
+
+This reverses a ruling: before V1, after the live run, the owner chose the pull model (section 8). It is a **[call]** until the owner confirms it.
+
 | Approach | Trade-off | Decision |
 |---|---|---|
 | **Async A2A push dispatch from hub triage controller** | Zero etcd lease churn; one protocol for both `vexplain-agent` and `kagent`; requires async `taskId` tracking in `vexplain_triage` and controller leader election | **chosen** |
@@ -81,6 +84,9 @@ The **data plane** continuously evaluates every **Subject** with deterministic *
 | External webhook/gRPC validator plugins | Too heavy for V1; clean future extension path alongside CEL | deferred |
 
 ### 4.5 Storage split (0013)
+
+This departs from the approved decision 0013, which keeps the triage plane's records in CRDs, the agent's tool outputs included (section 8). It is a **[call]** until the owner confirms it.
+
 | Approach | Trade-off | Decision |
 |---|---|---|
 | **Lean CRDs in etcd (`Investigation`, `Assessment`, `Verdict`, config) + `vexplain_triage` SQL DB on same server (`Ledger`, task queue, case tokens, future RAG)** | One DB server to operate, clean wipe/backup boundary between `vexplain_data` and `vexplain_triage`, native `kubectl` for config/reviews/assessments, zero etcd bloat | **chosen** |
@@ -212,3 +218,33 @@ design after this draft was written, so each of them was changed to fit it, and 
 | [API & CRDs](triage-plane/api-and-crds.md) | `InstructionsSource`, `Playbook.spec.triage`, `AgentProfile`, `MCPServer`, `Investigation`, `Assessment`, `Verdict`, and the `Verdict` → `Evidence` feedback loop |
 | [`vexplain-mcp`, Validator & Runner](triage-plane/mcp-validator-runner.md) | `/mcp/cases/{assessmentId}` and `/mcp`, built-in tools, structured `submit_*` schemas, two-stage validator, 3-layer prompt, A2A runner & threshold compaction |
 | [Storage, Security, RAG Hooks & Phases](triage-plane/storage-rag-phases.md) | `vexplain_triage` SQL vs. etcd split, Secret isolation, post-V1 RAG/episodic memory hooks, testing/`agent-replay`, V1 phases & items left to the builder |
+
+---
+
+## 8. What this design changes elsewhere, and the rulings it departs from
+
+Approved documents keep their approved text until the owner approves this design. These are the changes it would
+bring:
+
+- **Decision [0013](../decisions/0013-what-stays-a-crd.md)** says that the triage plane's records are CRDs, "including
+  whatever they cite, such as the agent's tool outputs". Section 4.5 moves the ledgers, and the state of running
+  cases, out of etcd. Investigations, Assessments and Verdicts stay CRDs.
+- **The architecture, section 4:** the row "Investigations, agent workers" becomes four parts: the triage controller,
+  `vexplain-mcp`, the agent runner and the verdict collector.
+- **The architecture, section 6:** the row of the triage plane's records splits in two, as 0013 would.
+- **The data plane, section 5:** gains a pointer to how verdicts come back
+  ([API & CRDs](triage-plane/api-and-crds.md), section 7).
+- **`AGENTS.md`:** the list of design documents gains this one, and the layout and the roles gain the new binaries.
+
+The owner ruled on the agent before V1, in the design of the agent on image cases and after its live run. V1 keeps
+only V1's final decisions, so those rulings bind nothing by themselves; they are still the owner's last word on their
+questions. This design departs from them here:
+
+| The owner's earlier ruling | This design |
+|---|---|
+| Agent workers in a Deployment of their own claim cases through the Kubernetes API, with a lease on the Assessment: the pull model, chosen after the live run, when manager restarts dropped running cases | The triage controller pushes each case to a runner over A2A, and keeps the task's state itself (section 4.2) |
+| kagent is an optional runner for later; vexplain's own runner comes first | kagent and the built-in runner are served alike from the start, over A2A |
+| The safety core runs in the worker's process, behind vexplain's own MCP server | `vexplain-mcp` is a Deployment of its own, which also serves people (section 4.3) |
+| The switch is "agent disabled": `OperatorConfig.spec.agent.state`, reason `AgentDisabled`, and not a "kill switch" | `OperatorConfig.spec.triage.state`, called a kill switch in the storage document |
+| Assessments are created by the hub, never by the SOC | Unchanged for Assessments; a person may create a Verdict, which starts Accepted ([API & CRDs](triage-plane/api-and-crds.md), section 7) |
+| The ledger and the agent's full outputs live in a store for bulky data, with a lean towards an aggregated API server | A SQL database, `vexplain_triage`, that the hub's manager and `vexplain-mcp` both open (section 4.5) |

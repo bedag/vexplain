@@ -1,6 +1,6 @@
 # 0017 Generic Verdicts replace VexStatement
 
-- **Status:** Accepted on 2026-12-03, during the V1 triage plane design.
+- **Status:** Proposed on 2026-12-03, with the triage plane's draft. It is accepted once the owner approves that design.
 - **Design:** [triage plane](../design/triage-plane.md) and [API & CRDs](../design/triage-plane/api-and-crds.md).
 
 ## Context

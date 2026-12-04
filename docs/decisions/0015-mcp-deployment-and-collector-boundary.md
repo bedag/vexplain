@@ -1,6 +1,6 @@
 # 0015 One standalone MCP server for agents and humans; collectors stay pure data plane
 
-- **Status:** Accepted on 2026-12-03, during the V1 triage plane design.
+- **Status:** Proposed on 2026-12-03, with the triage plane's draft. It is accepted once the owner approves that design.
 - **Design:** [triage plane](../design/triage-plane.md) and [`vexplain-mcp`, validator & runner](../design/triage-plane/mcp-validator-runner.md).
 
 ## Context
