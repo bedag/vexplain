@@ -1,25 +1,28 @@
-# 0016 Async A2A push dispatch replaces the CRD lease-claim queue
+# 0016 Cases are handed to runners over A2A
 
-- **Status:** Proposed on 2026-12-03, with the triage plane's draft. It is accepted once the owner approves that design.
-- **Design:** [triage plane](../design/triage-plane.md) and [`vexplain-mcp`, validator & runner](../design/triage-plane/mcp-validator-runner.md).
+- **Status:** Proposed on 2026-12-04, with the triage plane's design. It is accepted once the owner approves that
+  design. It replaces the pull model that the owner chose before V1.
+- **Design:** [triage plane](../design/triage-plane.md), sections 3 and 14.
 
 ## Context
 
-The pre-V1 triage plane coordinated agent workers through a pull-based claim/lease queue in `Assessment.status` (renewed every 20 s with a 30 s sweep). That created constant etcd write churn and was incompatible with `kagent`, which receives work over the Agent2Agent (A2A) protocol.
+Before V1, vexplain's workers claimed cases through the Kubernetes API with a lease, which survived restarts and
+served vexplain's own runner alone. The owner wants A2A built in from the start, so that an agent on Agent Substrate,
+which kagent hosts behind A2A, can take vexplain's cases.
 
 ## Decision
 
-- **The hub's triage controller dispatches cases asynchronously over A2A** (`tasks/send`, `tasks/get`, `tasks/cancel`) to the runner endpoint configured in the `AgentProfile`, passing a short-lived case session token for `vexplain-mcp`.
-- **Both runners speak the same contract:** the built-in `vexplain-agent` exposes a minimal A2A endpoint, and `kagent` plugs in natively over A2A without a bespoke adapter.
-- **In-flight task tracking** (`assessmentId`, `taskId`, `runnerURL`, retries) lives in `vexplain_triage` (0013), not in CRD leases. The triage controller runs with leader election and resumes tracking active A2A tasks after a restart.
-
-## Considered Options
-
-- **Keep pull-based CRD lease/claim workers:** rejected due to etcd write amplification and friction with `kagent`'s A2A model.
-- **Synchronous HTTP dispatch per case:** rejected because investigations run up to 15 minutes and would break across proxies or hub restarts.
+- **The triage controller hands each case to a runner over A2A 1.0,** vexplain's own runner included.
+- **The message names the case and nothing more.** The runner gets the case, its instructions and its limits from
+  `vexplain-mcp`. No credential travels in a message: each side authenticates with its own ServiceAccount token.
+- **A run ends with its submission in the ledger,** not with the A2A task's state. The task's ID is kept in the
+  Assessment's status when the runner names it, and nothing depends on it.
+- **A failed or silent run is handed out again,** five times at most, then the case ends with no verdict.
 
 ## Consequences
 
-- Zero etcd lease churn and one central place enforcing concurrency and caps.
-- A narrow internal `RunnerClient` interface isolates the controller from minor A2A protocol changes.
-- If a stateless `vexplain-agent` pod crashes, `tasks/get` returns not-found, the controller revokes the case token in `vexplain-mcp`, and re-queues the case up to its retry limit.
+- A restart of the hub's manager drops no case, and no lease is written to etcd.
+- vexplain's runner is an A2A server like any other, so the path that foreign agents use is tested from the start.
+- V1 calls an agent on Agent Substrate; it doesn't host its own runner there.
+
+**Precedents:** A2A 1.0, the Linux Foundation's protocol between agents; kagent serves each of its agents behind it.

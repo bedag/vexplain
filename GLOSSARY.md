@@ -82,30 +82,55 @@ _Avoid_: WorkloadReport, summary object
 ## Triage plane
 
 **Investigation**:
-A user-created request targeting one **Playbook** that selects open **Cases** via CEL conditions, sets caps and triggers (`Once`, `Schedule`, `Continuous`), and summarizes impact and outcomes.
+A person's request to have the open **Cases** of one **Playbook** investigated: which cases, how many, and when.
 _Avoid_: Scan job, query, alert rule
 
 **Case**:
-A single open finding identified by `(playbook, subject, findingKey)` that the triage plane can investigate once across all resources sharing that **Subject**.
+One finding of one **Playbook** on one **Subject**, judged once for every resource that shares the subject. It is open
+while one of its **Results** is warn.
 _Avoid_: Alert, ticket, workload finding
 
+**Agent**:
+A model that a **Runner** drives through one **Case**, with the evidence its playbook names and with tools.
+_Avoid_: Bot, worker
+
+**Runner**:
+The program that takes a **Case** over A2A and drives a model through it: vexplain's own, or a foreign one.
+_Avoid_: Worker, agent (the runner drives it)
+
 **Assessment**:
-A lean record of a single agent run on a **Case**, storing model metadata, token usage, validation outcome, and a reference to its **Ledger**.
-_Avoid_: Agent run, job
+The record of the **Agent**'s work on one **Case**: its **Proposal** with its claims, or why there is none. One per
+case, holding the latest run.
+_Avoid_: Agent run, job, verdict
+
+**Proposal**:
+What the **Agent** concluded about a **Case**: an outcome with a reason and the claims it rests on. It settles nothing.
+_Avoid_: Verdict, decision
 
 **Verdict**:
-A durable, human-reviewable, subject-wide judgment (`pass`, `fail`, `warn`, or `skip`) with review state, reason, optional remediation, and use-case properties that re-enters the data plane only as **Evidence** once active.
+The decision on a **Case**, which a person reviews: one per case, opened by the hub for a **Proposal** or written by
+a person. It counts in the data plane only while it is in force, and comes back there only as **Evidence**.
 _Avoid_: VexStatement, exception, suppression
 
+**In force**:
+Said of a **Verdict** that counts: decided on the case's current evidence, and a fail not rejected, or any other
+outcome accepted.
+_Avoid_: Active, valid
+
 **Verdict collector**:
-The part of the hub's manager that delivers the active **Verdicts** about each **Subject** as one **Record**, "no
-verdicts" included. The one **Collector** that is no package, since its subject kinds follow the **Playbooks**.
+The **Collector** that delivers the **Verdicts** in force about each **Subject** as one **Record**, "no verdicts"
+included.
 _Avoid_: Triage collector, verdict writer
 
 **Ledger**:
-The immutable audit log of every tool call and full output recorded during an **Assessment**, keyed by evidence IDs (`ev-1`, `ev-2`, …).
+Everything the **Agent** was given and everything it called during a run, in full, as entries (`ev-1`, `ev-2`, …)
+that are written once. Claims cite its entries.
 _Avoid_: Chat history, trace
 
+**Precedent**:
+A reviewed **Verdict** on the same finding about another **Subject**, given to the **Agent** as context.
+_Avoid_: Memory, similar case
+
 **MCPServer**:
-An external interactive tool endpoint used exclusively by the triage plane behind the safety core, separate from data-plane **Collectors**.
+A tool server that the **Agent** may use through `vexplain-mcp`, registered by an administrator. Never a **Collector**.
 _Avoid_: ToolServer, MCP collector
