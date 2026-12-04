@@ -34,12 +34,11 @@ spec:
     evidence:
       include:                                  # already in fleet.* → seeded as ev-1..ev-N in Case File
       - {type: ch.bedag.vexplain.sbom.v1alpha1}                     # key omitted → case.subject
-      - {type: ch.bedag.vexplain.scanner.image-contents.v1alpha1}
-      prefetch:                                 # fetched on-demand via Hub BEFORE Turn 1, seeded into Ledger
-      - type: ch.bedag.vexplain.vulnerability-details.v1alpha1
-        key: case.finding.vulnerabilityID                           # optional CEL key for non-subject evidence
+      prefetch:                                 # asked for through the hub BEFORE Turn 1, seeded into Ledger
+      - type: example.fix-status.v1alpha1                           # about a vulnerability in one package version
+        key: case.finding.vulnerabilityID + "/" + case.finding.packageID   # optional CEL key for evidence about another kind
       onDemand:                                 # optional: agent may trigger via request_evidence
-      - {type: ch.bedag.vexplain.scanner.symbol-analysis.v1alpha1}
+      - {type: example.symbol-analysis.v1alpha1}
     matchConditions:                            # CEL over case (section 5.1)
     - name: only-warn
       expression: case.results.warn > 0
@@ -60,19 +59,26 @@ spec:
       expression: |
         verdict.cited.exists(e,
           e.trust == "Trusted" &&
-          e.type == "ch.bedag.vexplain.vulnerability-details.v1alpha1" &&
-          e.data.package == case.finding.packageName &&
+          e.type == "example.fix-status.v1alpha1" &&
+          e.data.packageID == case.finding.packageID &&
           e.data.fixedForInstalled == "Yes"
         ) && !ledger.exists(e,
-          e.type == "ch.bedag.vexplain.vulnerability-details.v1alpha1" &&
+          e.type == "example.fix-status.v1alpha1" &&
           e.data.fixedForInstalled == "No"
         )
-      message: "A pass verdict requires trusted vulnerability-details showing fixedForInstalled == Yes and no No in the ledger."
+      message: "A pass verdict requires a trusted fix-status showing fixedForInstalled == Yes and no No in the ledger."
 ```
 
-- **Evidence keys:** each entry in `include`, `prefetch`, and `onDemand` is `{type, key?}`. When `key` is omitted, it targets `case.subject`; when set, the CEL expression derives the target key from `case` (mirroring `data-plane.md` `Rule.spec.inputs`).
+Types that begin with `example.` stand for types that no built-in collector produces, as in the data plane's examples.
+V1's built-in collectors answer nothing by key: the vulnerabilities collector's `describe`, which told the agent
+whether a fix is in the installed version, went with the collector API. Until a collector answers that as an
+`OnRequest` operation, the container-CVE playbook has no trusted proof for a pass, and its agent can propose fail and
+warn alone **[call]**.
+
+- **Evidence keys:** each entry in `include`, `prefetch`, and `onDemand` is `{type, key?}`. When `key` is omitted, it targets `case.subject`, which is of one of the type's subject kinds; when set, the CEL expression derives the target key from `case` (mirroring `data-plane.md` `Rule.spec.inputs`): the name of a subject of the type's one subject kind, since a type read by key has one.
+- **The catalog decides what an entry may name [call]:** the triage controller reads the hub's catalog ([collector API](../collector-api.md), section 11). A type under `include` needs a producer. A type under `prefetch` or `onDemand` needs an `OnRequest` operation that answers it for the kind asked about; a type that an `EverySubject` operation or a stream delivers is there without asking, and belongs under `include`. Until every entry is served, an `Investigation` of the playbook reports `Ready=False`, reason `EvidenceTypeNotServed`, names the type, and dispatches nothing.
 - **Priority fallback:** when `priorityExpression` is omitted (or on ties), Cases are ordered by **most `warn` resources → most clusters → oldest first** **[call]**.
-- **Implicit allowlist for `request_evidence`:** the agent may only request types listed in `evidence.onDemand` or `evidence.prefetch` of the active playbook. If neither lists on-demand types, `request_evidence` is omitted from the tool list.
+- **Implicit allowlist for `request_evidence`:** the agent may only request types listed in `evidence.onDemand` or `evidence.prefetch` of the active playbook. If neither lists on-demand types, `request_evidence` is omitted from the tool list. The agent names the type alone: the playbook's entry says what the type is asked about, so a model can't send an operation after a subject of its own choosing **[call]**.
 - **Fail-closed default (0018):** if `validations` is empty, agent `pass` and `skip` proposals are rejected (only `fail` and `warn` analysis is permitted). Coverage/completeness guards live directly in `validations` rather than adding a guard flag to data-plane `Rule`s.
 
 ---
@@ -146,6 +152,8 @@ spec:
 
 `status` reports `conditions` (`Ready`, `Reconciling`, `Stalled`), `observedGeneration`, and `discoveredTools` (names and descriptions probed from the server, flagging any `allowedTools` missing on the server).
 
+**The `advisories` server** takes over what the advisories collector did until the collector API removed it: fetching advisory pages from an allowlist of domains. vexplain ships it as a small Deployment of its own, beside `vexplain-mcp`, and registers it as an `MCPServer` like any other **[call]**. What it returns is `External`: it can point the agent to a fact, and never proves a pass.
+
 ---
 
 ## 5. `Investigation` (`triage.vexplain.bedag.ch/v1alpha1`, namespaced)
@@ -189,7 +197,8 @@ case:
     cluster: ""                                 # empty for Fleet-scoped kinds; cluster name for Cluster-scoped
     namespace: ""                               # empty for cluster/fleet-scoped kinds
     name: "sha256:aa11…"
-  finding: {}                                   # [call] raw finding entry from Playbook.spec.findings.type fleet.Evidence
+  finding: {}                                   # [call] raw finding entry from Playbook.spec.findings.type fleet.Evidence,
+                                                # read from the findings record itself, decoded: a Result holds its key fields alone
                                                 # (e.g. vulnerabilityID, packageID, packageName, knownExploited, epssPermille);
                                                 # empty map {} when the Playbook has no findings line
   results:                                      # aggregated across all Kubernetes resources for this Case in fleet.Result
@@ -232,7 +241,7 @@ spec:                                           # immutable
 status:
   conditions: [...]                             # Ready, Reconciling (Running/Queued), Stalled
   observedGeneration: 1
-  inputHash: "sha256:…"                         # deterministic hash of Case File facts (excludes exposure/timestamps)
+  inputHash: "sha256:…"                         # deterministic hash of Case File facts (excludes each record's time and resources)
   ledgerID: "ldg-01J…"                          # key in vexplain_triage SQL store
   verdictRef: {name: "…"}                       # set when a Verdict CRD was produced
   investigationRef: {namespace: soc, name: cve-2026-0001, uid: "…"}
@@ -299,4 +308,50 @@ status:
    - Agent **`pass`** and **`skip`** verdicts remain inactive while `Proposed` and become active in the data plane **only** when a human sets `spec.review.state: Accepted`.
    - Human-created verdicts (`origin: Human`) start `Accepted` and do not auto-supersede when `inputHash` is omitted **[call]**.
 2. **Staleness without fighting GitOps:** when a Case's `inputHash` changes (or a newer verdict replaces it), the controller sets `status.superseded: true`, `status.supersededAt`, and `status.activeInDataPlane: false` without mutating `spec.review`.
-3. **Built-in triage collector & `triage-verdict` schema **[call]**:** watches `Verdict` CRDs and emits **one** `fleet.Evidence` record per `(type=ch.bedag.vexplain.triage-verdict.v1alpha1, subject, source=triage)` containing all currently active verdicts for that subject as a list `data.verdicts[]` (each entry carrying `playbook`, `findingKey`, `verdictName`, `outcome`, `reason`, `properties`, `origin`, `reviewState`). Playbooks match their own `playbook` and `findingKey` entries via ordinary CEL `Rule`s—never via direct `Result` writes.
+3. **The verdict collector **[call]**:** a part of the hub's manager, beside the triage controller, delivers the active `Verdict`s as records of the type `ch.bedag.vexplain.triage-verdict.v1alpha1`. It follows the [collector API](../collector-api.md) in everything but its packaging:
+   - **One record per subject, "no verdicts" included.** It answers as an `EverySubject` operation on the subject kind of each playbook that has a `triage` section: vexplain asks it about every subject of those kinds, and stores the answer. The record's `data.verdicts[]` lists every active verdict about the subject, of every playbook, each entry carrying `playbook`, `findingKey`, `verdictName`, `outcome`, `reason`, `properties`, `origin` and `reviewState`; the list is empty when none is active. "No" is an answer (0021): a rule that reads verdicts finds its input for every subject, where a missing record would keep it from running.
+   - **A changed `Verdict` asks again its subject alone.** The set of `Verdict`s is the collector's feed, and a change names the subject it touches ([collector API](../collector-api.md), section 9). An unchanged answer writes nothing, so no rule runs again.
+   - **It is no package.** A package declares its kinds once, and these kinds follow the playbooks. So the hub's manager declares it: its declaration and heartbeat reach the catalog as a record of `ch.bedag.vexplain.collector.v1alpha1`, like any collector's, its records pass the same checks, and `source` is `triage`. That name and the type are vexplain's: a Collector resource may take neither.
+   - **The record names no resources and states no coverage.** A subject's resources come from its other records, and a list of verdicts has no partial form. The type's maximum age is 0: the heartbeat alone says whether the records are current.
+   - **When the hub's manager is away longer than the grace,** the heartbeat goes stale, and with it every verdict record: the findings that rested on a verdict are open again until the manager is back, never passed.
+4. **Playbooks read verdicts with ordinary rules,** never through `Result` writes. A playbook that takes verdicts lists two rules of its own, such as these for `container-cves`:
+
+   ```yaml
+   apiVersion: config.vexplain.bedag.ch/v1alpha1
+   kind: Rule
+   metadata:
+     name: cve-verdict-fail
+   spec:
+     description: The triage plane judged that this finding needs action.
+     inputs:
+     - {name: triage, type: ch.bedag.vexplain.triage-verdict.v1alpha1}
+     variables:
+     - name: mine
+       expression: >-
+         triage.verdicts.filter(v, v.playbook == 'container-cves' &&
+           v.findingKey.vulnerabilityID == finding.vulnerabilityID && v.findingKey.packageID == finding.packageID)
+     condition: variables.mine.exists(v, v.outcome == 'fail')
+     outcome: Fail
+     messageExpression: variables.mine.filter(v, v.outcome == 'fail')[0].reason
+   ---
+   apiVersion: config.vexplain.bedag.ch/v1alpha1
+   kind: Rule
+   metadata:
+     name: cve-verdict-pass
+   spec:
+     description: A person accepted a verdict that this finding needs no action.
+     inputs:
+     - {name: triage, type: ch.bedag.vexplain.triage-verdict.v1alpha1}
+     variables:
+     - name: mine
+       expression: >-
+         triage.verdicts.filter(v, v.playbook == 'container-cves' &&
+           v.findingKey.vulnerabilityID == finding.vulnerabilityID && v.findingKey.packageID == finding.packageID)
+     condition: variables.mine.exists(v, v.outcome == 'pass')
+     outcome: Pass
+     messageExpression: variables.mine.filter(v, v.outcome == 'pass')[0].reason
+   ```
+
+   - **The rule names its playbook,** since a rule's CEL sees the finding and its inputs, never the playbook that lists it. A verdict rule therefore belongs to one playbook. A playbook whose verdicts may say skip lists a third rule, and a rule may hand on a verdict's `properties`, such as `vex.status`, as its own.
+   - **Verdict rules run first** **[call]**: the playbook gives them a priority above its guards. A guard holds a finding open for the triage plane, so what the triage plane then decided has to be read before the guard holds it again. With the fail rule first, an agent's fail shows at once.
+   - **A new subject is open until its verdict record arrives.** The first run finds no record yet, so the fail rule can't run and holds the subject's passes open as warn (data plane, section 6.4); the answer lands moments later, and the next run settles them. The fallback is the cautious one.

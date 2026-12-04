@@ -59,7 +59,8 @@ _Avoid_: Completeness, confidence
 ## Data plane
 
 **Evidence**:
-A single structured, trusted fact about a **Subject** and the Kubernetes resources it concerns.
+**Records** as vexplain stores and serves them: one `Evidence` object per **Record**, a cluster's in its spoke API
+server and the fleet's in the hub API server.
 _Avoid_: Scan output, raw data
 
 **Rule**:
@@ -67,7 +68,7 @@ A deterministic check over **Evidence** that settles a finding with an outcome, 
 _Avoid_: Policy check, filter
 
 **Playbook**:
-A use-case definition naming a **Subject** kind, report kinds, optional findings, and an ordered list of **Rules**; it joins the data plane and the triage plane.
+A use-case definition naming a **Subject** kind, report kinds, optional findings, and its **Rules**, which run in list order unless a priority says otherwise; it joins the data plane and the triage plane.
 _Avoid_: Pipeline, composition
 
 **Result**:
@@ -95,6 +96,11 @@ _Avoid_: Agent run, job
 **Verdict**:
 A durable, human-reviewable, subject-wide judgment (`pass`, `fail`, `warn`, or `skip`) with review state, reason, optional remediation, and use-case properties that re-enters the data plane only as **Evidence** once active.
 _Avoid_: VexStatement, exception, suppression
+
+**Verdict collector**:
+The part of the hub's manager that delivers the active **Verdicts** about each **Subject** as one **Record**, "no
+verdicts" included. The one **Collector** that is no package, since its subject kinds follow the **Playbooks**.
+_Avoid_: Triage collector, verdict writer
 
 **Ledger**:
 The immutable audit log of every tool call and full output recorded during an **Assessment**, keyed by evidence IDs (`ev-1`, `ev-2`, …).

@@ -3,7 +3,8 @@
 - **Status:** approved by the owner on 2026-11-27. It replaces the earlier designs as the source of truth for V1.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract
-  between collectors and vexplain. The triage plane and metrics follow as designs of their own.
+  between collectors and vexplain. The [triage plane](triage-plane.md) has a design of its own, a draft until the
+  owner approves it; metrics follow.
 - **Decisions:** [docs/decisions](../decisions/README.md). Statements marked **[call]** were the designer's proposals.
   The owner approved them with the design, so they stand, and they are the first candidates to revisit.
 
@@ -97,7 +98,10 @@ playbooks, to be read when the triage plane is designed.
 | Engine | data | hub, in the hub controller | Runs each playbook once per subject and stores the results |
 | Report builder | data | hub, in the hub controller | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
 | Hub API server | data | hub | Serves the fleet's evidence, the results and the fleet view (`fleet.vexplain.bedag.ch`) |
-| Investigations, agent workers | triage | hub | Take open findings to the agent; designed in the triage plane |
+| Triage controller | triage | hub | Selects the open findings that an Investigation asks for, hands each case to an agent runner, and keeps Assessments and Verdicts |
+| `vexplain-mcp` | triage | hub | Serves the agent's tools: reads the fleet's evidence, records every call in the ledger, and checks each proposed verdict |
+| Agent runner | triage | hub, or the user's own | Runs the model's loop on one case: the built-in `vexplain-agent`, or an external runner such as kagent |
+| Verdict collector | triage | hub, in the manager | Delivers the active verdicts about each subject as evidence, which the playbooks' rules read |
 
 The spoke and hub API servers are one binary in two modes. Both are Kubernetes aggregated API servers: kubectl, RBAC
 and watch work as for any resource, while their data stays out of etcd.
@@ -162,7 +166,8 @@ When the hub is down, owners still read their reports from their spoke; the repo
 | A spoke's reports | spoke API server | the hub, which writes them again |
 | Copies of every spoke's evidence, and the evidence the hub produces (scans, SBOMs) | hub API server | the spokes, and scanning again |
 | Results and the fleet view | hub API server | running the playbooks again |
-| Investigations, Assessments, accepted verdicts, the agent's ledger | CRDs, in the triage plane | can't be rebuilt without model calls and reviews |
+| Investigations, Assessments, Verdicts | CRDs, in the triage plane | can't be rebuilt without model calls and reviews |
+| The agent's ledgers, the state of running cases | the triage plane's own database, `vexplain_triage`, on the hub's database server | can't be rebuilt without model calls |
 
 - **The data plane can be wiped without touching the triage plane.** A case is keyed by playbook, subject and finding,
   such as an image digest and a CVE, so after a rebuild the same keys come back and the triage plane's records attach

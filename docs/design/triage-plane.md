@@ -1,15 +1,15 @@
 # vexplain: the triage plane
 
-- **Status:** draft for owner approval (2026-12-04). Built on the [architecture](architecture.md) and the [data plane](data-plane.md) for V1.
-- **Part of:** the [architecture](architecture.md). Statements marked **[call]** are the designer's proposals; everything else was decided by the owner.
-- **Decisions:** [0001](../decisions/0001-two-planes.md), [0013](../decisions/0013-what-stays-a-crd.md), [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md), [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md), [0018](../decisions/0018-two-stage-validator.md). Canonical terms live in [GLOSSARY.md](../../GLOSSARY.md).
+- **Status:** draft for owner approval (2026-12-04). Built on the [architecture](architecture.md), the [data plane](data-plane.md) and the [collector API](collector-api.md) for V1.
+- **Part of:** the [architecture](architecture.md). Statements marked **[call]** are the designer's proposals; everything else was decided by the owner. Section 6 lists what changed where the draft met the collector API, which the owner approved after it was written; each of those changes is a **[call]** too.
+- **Decisions:** [0001](../decisions/0001-two-planes.md), [0013](../decisions/0013-what-stays-a-crd.md), [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md), [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md), [0018](../decisions/0018-two-stage-validator.md); from the collector API, [0019](../decisions/0019-vexplain-writes-every-record.md) and [0021](../decisions/0021-no-is-an-answer.md). Canonical terms live in [GLOSSARY.md](../../GLOSSARY.md).
 - **Covers:** Cases, Investigations, Assessments, Verdicts, `vexplain-mcp` (safety core and interactive gateway), A2A dispatch to runners (`vexplain-agent` and external runners such as `kagent`), the two-stage deterministic validator, external `MCPServer`s, storage (`vexplain_triage`), and the extension hooks for RAG / episodic memory.
 
 ---
 
 ## 1. In one paragraph
 
-The **data plane** continuously evaluates every **Subject** with deterministic **Rules** and stores `Result`s in `fleet.vexplain.bedag.ch`. When a SOC engineer (or a scheduled/continuous rule) creates an **Investigation**, the hub's **triage controller** selects open **Cases**—each uniquely `(playbook, subject, findingKey)`—builds a deterministic **Case File** (with optional on-demand pre-fetch), creates a lean **Assessment**, and dispatches the work asynchronously over **A2A** to the configured runner (`vexplain-agent` or `kagent`). The runner connects to a single standalone MCP gateway, **`vexplain-mcp`**, at `/mcp/cases/{assessmentId}` using a short-lived case session token. `vexplain-mcp` serves built-in trusted tools over `fleet.*`, proxies allowlisted external **`MCPServer`** tools as untrusted external data, records every tool call verbatim in an immutable **Ledger** in `vexplain_triage`, and validates every proposed verdict through a two-stage deterministic validator before ending the run. Accepted **`Verdict`** CRDs re-enter the data plane solely as **Evidence** from a built-in triage collector.
+The **data plane** continuously evaluates every **Subject** with deterministic **Rules** and stores `Result`s in `fleet.vexplain.bedag.ch`. When a SOC engineer (or a scheduled/continuous rule) creates an **Investigation**, the hub's **triage controller** selects open **Cases**—each uniquely `(playbook, subject, findingKey)`—builds a deterministic **Case File** (with optional on-demand pre-fetch), creates a lean **Assessment**, and dispatches the work asynchronously over **A2A** to the configured runner (`vexplain-agent` or `kagent`). The runner connects to a single standalone MCP gateway, **`vexplain-mcp`**, at `/mcp/cases/{assessmentId}` using a short-lived case session token. `vexplain-mcp` serves built-in trusted tools over `fleet.*`, proxies allowlisted external **`MCPServer`** tools as untrusted external data, records every tool call verbatim in an immutable **Ledger** in `vexplain_triage`, and validates every proposed verdict through a two-stage deterministic validator before ending the run. Active **`Verdict`**s re-enter the data plane solely as evidence: the **verdict collector**, a part of the hub's manager, keeps one record about every subject, which the playbook's rules read.
 
 ---
 
@@ -24,12 +24,12 @@ The **data plane** continuously evaluates every **Subject** with deterministic *
 - **RAG-ready without blocking V1:** the Case File, pre-fetch pipeline, and `vexplain_triage` database include clean hooks so episodic memory (past human-reviewed `Verdict`s + runbooks) layers on immediately after V1.
 
 ### Non-goals (for V1)
-- **RAG / episodic memory implementation:** designed for clean layering (section 10), built immediately *after* the V1 triage plane lands.
+- **RAG / episodic memory implementation:** designed for clean layering ([Storage](triage-plane/storage-rag-phases.md), section 3), built immediately *after* the V1 triage plane lands.
 - **Auto-acceptance (`ReviewPolicy`):** every agent `pass`/`skip` waits for human acceptance until review agreement rates justify selective auto-acceptance.
 - **Resource-scoped cases (`triage.scope: Resource`) and per-resource `Verdict` conditions:** V1 cases are strictly `(playbook, subject, findingKey)` and `Verdict`s are subject-wide. Per-resource mitigations stay in ordinary deterministic data-plane `Rule`s; both can be added non-breaking later if needed.
 - **Operator-wide daily token budgets:** per-`Investigation` `maxCases` + `OperatorConfig.spec.triage.state: Disabled` cover V1.
 - **Sandbox execution:** deferred until after V1 triage + RAG.
-- **Direct gRPC from triage plane to data-plane collectors:** collectors stay 100% data plane (0015).
+- **Direct gRPC from triage plane to data-plane collectors:** collectors stay 100% data plane (0015, 0019). The triage plane reads their records in `fleet.*`, and asks vexplain on the hub when it needs one more.
 
 ### Anti-goals (failure even if it works)
 - **A false `pass` or `skip`:** the worst error vexplain can make. External MCP outputs, fetched pages, investigation context, or future RAG snippets can never settle `pass`/`skip` on their own, and every validated agent `pass`/`skip` waits in `Proposed` for a person.
@@ -68,7 +68,7 @@ The **data plane** continuously evaluates every **Subject** with deterministic *
 ### 4.3 Collector vs. MCP boundary (0015)
 | Approach | Trade-off | Decision |
 |---|---|---|
-| **Collectors = pure data-plane gRPC; one standalone `vexplain-mcp` Deployment; external tools = `MCPServer` CRDs** | Clean two-plane boundary; runners never hold collector TLS/CA credentials; humans (`agy`/Claude) and agents share one MCP surface; on-demand `request_evidence` enriches `fleet.*` for rules too | **chosen** |
+| **Collectors = pure data-plane gRPC; one standalone `vexplain-mcp` Deployment; external tools = `MCPServer` CRDs** | Clean two-plane boundary; runners never hold collector TLS/CA credentials; humans (`agy`/Claude) and agents share one MCP surface; what `request_evidence` asks for lands in `fleet.*` as a record, for rules too | **chosen** |
 | Collectors expose agent operations directly + `Collector.spec.mcp` | Blurs planes, forces collector mTLS access on agent pods, mixes unstructured LLM tools with typed data-plane collectors | dropped |
 | Wrap each collector individually in its own MCP server | Multiplies deployments and still loses centralized safety-core governance | rejected |
 
@@ -87,6 +87,20 @@ The **data plane** continuously evaluates every **Subject** with deterministic *
 | All triage records including Ledgers in etcd | Hits etcd 1.5 MiB object cap and cannot back hybrid RAG queries | dropped |
 | Separate aggregated API server for all `triage.*` kinds | Extra API server to operate; loses native etcd backup for human reviews | rejected |
 
+### 4.6 How verdicts come back as evidence (0017)
+| Approach | Trade-off | Decision |
+|---|---|---|
+| **The verdict collector is a part of the hub's manager. It answers as an `EverySubject` operation: one record per subject, "no verdicts" included** | Its subject kinds follow the playbooks that have a triage section, which a package can't declare. A rule towards fail that reads verdicts can run for every subject, so it can sit above the guards (0008, 0021). Costs one small record per subject | **chosen [call]** |
+| A packaged collector in `collectors/`, deployed like the others | Nothing of the triage plane inside the manager's data path. A package declares its kinds once, so each new use case would need a new build, or the collector API a way to declare kinds from settings | rejected |
+| Records only about subjects that have a verdict | Fewer records. A rule towards fail then lacks its input for every other subject, and the engine holds their passes open as warn (data plane, section 6.4) | rejected |
+
+### 4.7 How `vexplain-mcp` asks for evidence (0015)
+| Approach | Trade-off | Decision |
+|---|---|---|
+| **Through `vexplain_triage`: `vexplain-mcp` records the request, and the triage controller, which runs beside the hub's operations runtime, asks** | No new network path and no new credential: both already share that database for tokens, ledgers and outcomes. A request survives a restart of either. The triage controller polls for requests | **chosen [call]** |
+| A request kind in the hub API server, as a CertificateSigningRequest asks a controller | Visible with kubectl and guarded by RBAC. One more kind with storage, validation and a role, for a request that lives seconds | rejected |
+| `vexplain-mcp` calls the hub's manager | A new endpoint with its own authentication, and only the elected leader holds the runtime | rejected |
+
 ---
 
 ## 5. Architecture & end-to-end flow
@@ -104,23 +118,26 @@ flowchart LR
     PROXY["MCP Gateway Proxy\n(watches MCPServer CRDs)"]
   end
 
-  CORE -->|"read fleet.* / trigger on-demand"| HUB[("Hub API Server\nfleet.* (vexplain_data)")]
-  VMCP <-->|"Ledger · Case Tokens · Task State"| TDB[("DB: vexplain_triage\n(same DB server as Hub)")]
+  CORE -->|"reads fleet.*"| HUB[("Hub API Server\nfleet.* (vexplain_data)")]
+  VMCP <-->|"Ledger · Case Tokens · Task State\nEvidence requests"| TDB[("DB: vexplain_triage\n(same DB server as Hub)")]
   TC <--> TDB
   PROXY -->|"proxied, trust=External"| EXT["MCPServer CRDs\n(advisories, wiki, CMDB…)"]
   TC -->|"writes Assessment & Verdict CRDs"| ETCD[("Kubernetes API / etcd")]
-  ETCD -->|"triage collector emits accepted Verdicts"| HUB
+  TC -->|"asks for prefetch and requests"| OPS["Operations runtime\n(hub controller)"]
+  ETCD -->|"active Verdicts"| VC["Verdict collector\n(in the hub's manager)"]
+  OPS -->|"asks every subject"| VC
+  OPS -->|"writes the answers"| HUB
 ```
 
 ### Component responsibilities
 
 | Component | Deployment | Holds secrets for | Responsibility |
 |---|---|---|---|
-| **Triage controller** | `vexplain-manager-hub` (leader-elected) | Runner A2A auth (`runner-auth: "true"`) | Reconciles `Investigation`, `Assessment`, `Verdict`; selects Cases from `fleet.Result`; builds Case File + pre-fetch; issues Case Session Tokens; dispatches & tracks A2A tasks; enforces `maxConcurrent` and caps |
-| **`vexplain-mcp`** | Dedicated Deployment (`vexplain-mcp`, stateless, HA) | `MCPServer` headers (`mcp-headers: "true"`) | Serves `/mcp/cases/{assessmentId}` (Case Session Mode) and `/mcp` (Interactive RBAC Mode); reads `fleet.*`; asks Hub for on-demand evidence; writes `Ledger` to `vexplain_triage`; runs two-stage validator; proxies allowlisted `MCPServer` tools |
+| **Triage controller** | `vexplain-manager-hub` (leader-elected) | Runner A2A auth (`runner-auth: "true"`) | Reconciles `Investigation`, `Assessment`, `Verdict`; selects Cases from `fleet.Result`; builds Case File + pre-fetch; issues Case Session Tokens; dispatches & tracks A2A tasks; enforces `maxConcurrent` and caps; asks the hub's operations runtime for `prefetch` types and for the evidence requests that `vexplain-mcp` records |
+| **`vexplain-mcp`** | Dedicated Deployment (`vexplain-mcp`, stateless, HA) | `MCPServer` headers (`mcp-headers: "true"`) | Serves `/mcp/cases/{assessmentId}` (Case Session Mode) and `/mcp` (Interactive RBAC Mode); reads `fleet.*`, and says of each record whether it is fresh; records evidence requests in `vexplain_triage`; writes `Ledger` to `vexplain_triage`; runs two-stage validator; proxies allowlisted `MCPServer` tools |
 | **`vexplain-agent`** | Dedicated Deployment (`vexplain-agent`, stateless) | LLM API keys (`llm-api-key: "true"`) | Built-in A2A runner on `internal/llm`; runs tool loop against `/mcp/cases/{assessmentId}` with threshold-triggered context compaction; runs `ModelConfig` readiness probe on elected leader |
 | **External runner (e.g. `kagent`)** | User-managed | Own model credentials | Receives identical A2A tasks from Triage Controller and connects back to `/mcp/cases/{assessmentId}` |
-| **Triage collector** | Built-in hub collector | None (reads `Verdict` CRDs) | Streams `Accepted` `Verdict`s (and immediately-visible `fail` `Verdict`s) into `fleet.Evidence` so playbook rules consume them without coupling |
+| **Verdict collector** | In `vexplain-manager-hub`, beside the triage controller **[call]** | None (reads `Verdict` CRDs) | Answers the hub's operations runtime for every subject with the active `Verdict`s about it: `Accepted` ones, and an agent's `fail` at once. vexplain writes each answer into `fleet.Evidence`, "no verdicts" included, so playbook rules read verdicts like any evidence |
 
 ### Step-by-step lifecycle of one Case
 
@@ -136,7 +153,7 @@ sequenceDiagram
   SOC->>TC: Create Investigation (playbookRef, matchConditions, maxCases)
   TC->>HUB: List fleet.Result for playbook; group by (playbook, subject, findingKey)
   TC->>TC: Filter by Playbook + Investigation matchConditions; sort by priority tier
-  TC->>HUB: Read Case File evidence (include) + trigger prefetch types
+  TC->>HUB: Read Case File evidence (include); ask the operations runtime for prefetch types
   TC->>TDB: Create task record + short-lived Case Session Token
   TC->>TC: Create/update lean Assessment CRD (Ready=False, Reconciling=True)
   TC->>RUN: A2A tasks/send (caseFile, instructions, mcpURL, caseToken, limits)
@@ -152,11 +169,43 @@ sequenceDiagram
   RUN-->>TC: A2A task completed
   TC->>TDB: Revoke caseToken
   TC->>TC: Update Assessment CRD + create Verdict CRD (fail active; pass/skip Proposed)
+  TC->>HUB: The verdict collector answers again for the subject; the engine runs its playbooks
 ```
 
 ---
 
-## 6. Companion documents
+## 6. Where the triage plane meets the collector API
+
+These are the places where the triage plane stands on the [collector API](collector-api.md). The owner approved that
+design after this draft was written, so each of them was changed to fit it, and each is a **[call]**.
+
+- **Collectors offer no tools** (0019). The agent's evidence tools are `vexplain-mcp`'s own, over the records in
+  `fleet.*`. What the advisories collector fetched for the agent becomes an `MCPServer` that vexplain ships
+  ([API & CRDs](triage-plane/api-and-crds.md), section 4).
+- **Reading:** `query_evidence`, `search_evidence` and the Case File list a type's records about a subject by the
+  hub's labels of subject and type, and read compressed data decoded. Each record is one ledger entry with the
+  record's own envelope ([`vexplain-mcp`](triage-plane/mcp-validator-runner.md), section 1).
+- **Freshness:** a record past its type's maximum age, or whose collector's heartbeat is stale, counts as missing for
+  rules (collector API, section 10). So it can't prove a pass for the agent either: `vexplain-mcp` keeps the catalog
+  from the heartbeats in `fleet.*`, as the engine does, and gives a stale record the trust `Stale`, which the
+  validator never takes as `Trusted`.
+- **Asking:** `prefetch` and `request_evidence` ask an `OnRequest` operation through the hub's operations runtime,
+  about the Case's subject or about a key, as the engine asks for a rule's key. Only the triage controller calls the
+  runtime; `vexplain-mcp` hands it requests through `vexplain_triage` (section 4.7). A failure comes back as the
+  operation's gRPC status and is no evidence.
+- **The catalog decides what a playbook may name:** a type under `include` needs a producer, and a type under
+  `prefetch` or `onDemand` an `OnRequest` operation that answers it
+  ([API & CRDs](triage-plane/api-and-crds.md), section 2).
+- **Verdicts come back through the verdict collector** (section 4.6), which keeps one record about every subject,
+  since a missing record is never a "no" (0021) ([API & CRDs](triage-plane/api-and-crds.md), section 7).
+- **`inputHash` leaves out what moves without the facts changing:** a record's time and its resources
+  ([Storage](triage-plane/storage-rag-phases.md), section 1).
+- **The build order:** the parts that stand on the collector API come last in phase 7, so that phase 3 can finish
+  first ([Storage](triage-plane/storage-rag-phases.md), section 5).
+
+---
+
+## 7. Companion documents
 
 | Document | Covers |
 |---|---|
