@@ -18,12 +18,13 @@ any playbook, V1's collectors answer nothing about a fix, and the agent may use 
   pass and no skip from the agent.
 - **A tool's result may support a pass.** Registering an MCP server is the administrator's decision that it may.
 - **One repair,** then the run ends with no verdict.
-- **The validator decides what reaches a person, never what counts.** A pass still waits for a person's acceptance.
+- **The validator decides what reaches a person, never what counts.** A pass still waits for a Verdict.
 
 ## Consequences
 
 - A new playbook gets fail and warn from the agent at once, and a pass once it says what a pass needs.
 - A page that is wrong or was planted can reach a reviewer as part of a proposed pass; the reviewer is the gate.
+- For the proposals that a standing Verdict accepts unread, the validator is the one check.
 
 **Precedents:** Kubernetes' ValidatingAdmissionPolicy, CEL over the object with a message per rule; Dependency-Track's
 vulnerability policies in CEL.

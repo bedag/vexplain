@@ -1,4 +1,4 @@
-# 0017 The agent proposes in an Assessment; one Verdict per case is what a person reviews
+# 0017 The agent proposes in an Assessment; a person's Verdict accepts or rejects proposals
 
 - **Status:** Proposed on 2026-12-04, with the triage plane's design. It is accepted once the owner approves that
   design.
@@ -6,28 +6,29 @@
 
 ## Context
 
-Before V1, an agent's "not affected" or "fixed" became a VexStatement that a person reviewed, a kind for CVEs alone.
-V1's playbooks share one set of outcomes, and a use case's words are properties (0005).
+Before V1, the hub proposed one VexStatement for each agent's "not affected" or "fixed", a kind for CVEs alone, and a
+person reviewed each. V1's playbooks share one set of outcomes (0005), and one decision about a vulnerability has to
+cover every image it concerns.
 
 ## Decision
 
-- **The agent's run ends in an Assessment,** which holds its proposal with its claims, or no verdict. The agent never
-  writes what counts.
-- **A Verdict replaces the VexStatement,** for every playbook and every outcome: pass, fail, warn or skip, with a
-  reason and properties such as `vex.status`.
-- **One Verdict per case.** It takes its case's name, so the API server refuses a second one. The hub alone opens
-  it, for a proposal.
-- **A person reviews the Verdict.** A fail counts while it waits; a pass or a skip counts once accepted. A wrong
-  Verdict is deleted, or rejected with the reason.
-- **A Verdict counts only for the evidence it was decided on.**
-- **Verdicts come back as evidence** (0001), through a collector built with the SDK, with one record about every
-  subject, "no verdicts" included (0021).
+- **The agent's run ends in an Assessment,** one per case, which holds its proposal with its claims, or no verdict.
+  The agent never writes what counts.
+- **A Verdict replaces the VexStatement,** for every playbook and every outcome. A person writes it, never the hub.
+- **A Verdict selects Assessments with a label selector,** one or thousands, also those that match later, and says
+  whether their proposals are accepted or rejected. It holds no case of its own, and it stays editable.
+- **A Verdict states no outcome of its own.** Nothing passes that the agent didn't propose and a person didn't
+  accept.
+- **A proposed fail counts at once;** a pass or a skip counts once accepted. When Verdicts disagree, the more
+  cautious result counts.
+- **An Assessment counts only for the evidence it was made on.**
+- **What counts comes back as evidence** (0001), through a collector that is designed after the rest is built.
 
 ## Consequences
 
-- One review serves every use case, and nothing has to rule which of several verdicts stands.
-- A rule that reads verdicts finds its input for every subject, so it can run above a playbook's guards (0008).
-- When a case is judged again, its earlier Verdict is replaced; the earlier run's ledger stays.
+- One decision serves every case of a finding, and every use case.
+- A Verdict is a standing decision: a new Assessment that its selector matches is decided without a new look.
+- A person can't close a finding that the agent couldn't settle; that takes a rule.
 
-**Precedents:** RHACS's vulnerability exceptions, requested and then approved; OpenVEX's statuses, carried as
-properties.
+**Precedents:** RHACS's vulnerability exceptions, whose scope runs from one image to every image; Kubernetes' label
+selectors; Dependency-Track's vulnerability policies, which apply an analysis to whatever matches.

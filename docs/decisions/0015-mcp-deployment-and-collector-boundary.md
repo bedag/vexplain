@@ -18,7 +18,8 @@ too (0016).
   tools of registered MCP servers, such as the advisories server. Data that needs no collector comes through a tool.
 - **`vexplain-mcp` writes the ledger and checks every proposal** (0018), so safety doesn't depend on the runner.
 - **An MCPServer resource registers a tool server.** It is never a Collector, and a collector offers no tools.
-- **People get a read-only view** on a second path, with their own rights, and never the MCP servers' tools.
+- **One endpoint, `/mcp`.** A runner gets the case tools; a person gets a read-only view, checked against their own
+  rights, and never the MCP servers' tools.
 
 ## Consequences
 

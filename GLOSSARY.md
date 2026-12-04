@@ -104,32 +104,30 @@ case, holding the latest run.
 _Avoid_: Agent run, job, verdict
 
 **Proposal**:
-What the **Agent** concluded about a **Case**: an outcome with a reason and the claims it rests on. It settles nothing.
+What the **Agent** concluded about a **Case**: an outcome with a message and the claims it rests on. It settles
+nothing.
 _Avoid_: Verdict, decision
 
 **Verdict**:
-The decision on a **Case**, which a person reviews: one per case, opened by the hub for a **Proposal**. It counts in
-the data plane only while it is in force, and comes back there only as **Evidence**.
-_Avoid_: VexStatement, exception, suppression
+A person's decision on what the **Agent** proposed: it selects **Assessments**, one or many, and accepts or rejects
+their **Proposals**. It replaces the VexStatement, and what it decides comes back into the data plane only as
+**Evidence**.
+_Avoid_: VexStatement, exception, suppression, review
 
 **In force**:
-Said of a **Verdict** that counts: decided on the case's current evidence, and a fail not rejected, or any other
-outcome accepted.
+Said of an **Assessment** whose **Proposal** counts: made on the case's current evidence, and a fail that no
+**Verdict** rejected, or any other outcome that one accepted.
 _Avoid_: Active, valid
-
-**Verdict collector**:
-The **Collector** that delivers the **Verdicts** in force about each **Subject** as one **Record**, "no verdicts"
-included.
-_Avoid_: Triage collector, verdict writer
 
 **Ledger**:
 Everything the **Agent** was given and everything it called during a run, in full, as entries (`ev-1`, `ev-2`, …)
 that are written once. Claims cite its entries.
 _Avoid_: Chat history, trace
 
-**Precedent**:
-A reviewed **Verdict** on the same finding about another **Subject**, given to the **Agent** as context.
-_Avoid_: Memory, similar case
+**Similar case**:
+An **Assessment** of the same finding about another **Subject** that a **Verdict** decided, given to the **Agent** as
+context.
+_Avoid_: Precedent, memory
 
 **MCPServer**:
 A tool server that the **Agent** may use through `vexplain-mcp`, registered by an administrator. Never a **Collector**.
