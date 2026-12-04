@@ -90,8 +90,9 @@ status:
 - **vexplain doesn't check** that a collector can read the resources it names. A collector may learn of a Service
   from a proxy's configuration rather than from the Kubernetes API.
 - **Rules combine evidence. A new collector is for work that needs I/O or heavy compute,** such as pulling an image
-  to build its SBOM, or checking an SBOM against a vulnerability database. A collector may read other collectors'
-  evidence and publish its own.
+  to build its SBOM, or checking an SBOM against a vulnerability database. A collector builds on another only through
+  evidence: its operation names the types it consumes, and vexplain passes it those records
+  ([collector API](collector-api.md), section 12).
 
 ## 3. Rules
 
