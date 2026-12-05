@@ -33,8 +33,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 	"github.com/bedag/vexplain/test/utils"
@@ -45,10 +48,17 @@ const (
 	mcpName = "vexplain-mcp"
 	// builtinRunner is the ServiceAccount that vexplain-mcp takes for vexplain's own runner.
 	builtinRunner = "vexplain-agent"
+	// advisoriesName is the advisories server's Deployment and its Service, in the namespace of the install, and
+	// advisoriesServer the MCPServer that registers it.
+	advisoriesName   = "vexplain-advisories"
+	advisoriesServer = "advisories"
 )
 
-// mcpPods are the labels of vexplain-mcp's pods.
-var mcpPods = client.MatchingLabels{componentLabel: "mcp"}
+// mcpPods are the labels of vexplain-mcp's pods, and advisoriesPods those of the advisories server's.
+var (
+	mcpPods        = client.MatchingLabels{componentLabel: "mcp"}
+	advisoriesPods = client.MatchingLabels{componentLabel: "advisories"}
+)
 
 // forwardedPort finds the local port in the first line of kubectl port-forward: "Forwarding from 127.0.0.1:<port> ->".
 var forwardedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
@@ -94,6 +104,8 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		if CurrentSpecReport().Failed() {
 			logs, _ := kubectl("", "logs", "-n", namespace, "deployment/"+mcpName, "--tail=200")
 			AddReportEntry("vexplain-mcp logs", logs)
+			logs, _ = kubectl("", "logs", "-n", namespace, "deployment/"+advisoriesName, "--tail=200")
+			AddReportEntry("advisories server logs", logs)
 		}
 	})
 
@@ -178,5 +190,25 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		Expect(isText).To(BeTrue())
 		Expect(text.Text).To(ContainSubstring(`no case with the handle "e2e-no-such-case.1" is handed to the caller`))
 		// A call that vexplain-mcp can't serve waits for its cache, so the spec is bounded.
+	}, SpecTimeout(10*time.Minute))
+
+	// The advisories server shows a certificate of vexplain's authority, and its MCPServer names no bundle. Ready
+	// says that vexplain-mcp's pod trusted that certificate, passed the server's NetworkPolicy and listed its tools.
+	It("lists the tool of the advisories server, which the install registers", func(ctx SpecContext) {
+		By("waiting for the advisories server, whose pod starts once the manager has issued its certificate")
+		out, err := kubectl("", "rollout", "status", "deployment/"+advisoriesName, "-n", namespace, "--timeout=300s")
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("waiting until vexplain-mcp has listed the server's tools")
+		Eventually(func(g Gomega) {
+			var server configv1alpha1.MCPServer
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: advisoriesServer}, &server)).To(Succeed())
+			g.Expect(server.Spec.CABundle).To(BeEmpty())
+			ready := meta.FindStatusCondition(server.Status.Conditions, configv1alpha1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), ready.Message)
+			g.Expect(server.Status.Tools).To(HaveLen(1))
+			g.Expect(server.Status.Tools[0].Name).To(Equal("fetch"))
+		}).WithContext(ctx).WithTimeout(5 * time.Minute).Should(Succeed())
 	}, SpecTimeout(10*time.Minute))
 })

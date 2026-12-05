@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: advisories
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: advisories
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # The server keeps no state and no session, so any replica answers any call.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexplain
+      app.kubernetes.io/component: advisories
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: advisories
+      labels:
+        app.kubernetes.io/name: vexplain
+        app.kubernetes.io/component: advisories
+    spec:
+      serviceAccountName: advisories
+      # The server reads the internet, and holds nothing that would let it into the cluster: no token either.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: advisories
+        image: advisories:latest
+        # --allowed-domains names the hosts that fetch may reach, and defaults to the advisory hosts that the
+        # vulnerability databases cite; --max-bytes and --timeout-seconds bound a page.
+        args:
+        - --bind-address=:8443
+        - --tls-cert-file=/etc/vexplain/tls/tls.crt
+        - --tls-private-key-file=/etc/vexplain/tls/tls.key
+        env:
+        # The soft limit of the Go runtime's memory, below the container's limit.
+        - name: GOMEMLIMIT
+          value: 200MiB
+        ports:
+        - containerPort: 8443
+          name: https
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          # Set at the pod as well: a strict Pod Security policy, Kyverno's for one, asks for the profile at both.
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+            - "ALL"
+        # /healthz asks for nothing, as /mcp does, and says that the server answers.
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        # A call holds a page of up to 2 MiB a few times over, as bytes, as a parsed document and as text.
+        # shortcut: the limit is an estimate and not measured; measure it with pages of the largest size that
+        # --max-bytes takes, fetched at the same time, and set it from that.
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 256Mi
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/vexplain/tls
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          # The Secret that the manager writes for the Service vexplain-advisories, which kustomize doesn't rename:
+          # the pod starts once the manager has issued the certificate.
+          secretName: vexplain-advisories-tls
+      terminationGracePeriodSeconds: 30

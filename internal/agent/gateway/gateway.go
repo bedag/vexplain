@@ -36,6 +36,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -89,11 +90,21 @@ var (
 type Gateway struct {
 	client    client.Client
 	namespace string
+	// authorityFile is the file of the PEM bundle of vexplain's own authority, or empty.
+	authorityFile string
 }
 
 // New returns a gateway that reads the MCPServers through c, and their headers' Secrets in operatorNamespace.
 func New(c client.Client, operatorNamespace string) *Gateway {
 	return &Gateway{client: c, namespace: operatorNamespace}
+}
+
+// TrustAuthority makes the gateway check the certificate of an MCPServer that names no caBundle against the PEM bundle
+// in file too, beside the system's roots: the bundle of vexplain's own authority, which signs the servers that vexplain
+// ships. It returns the gateway.
+func (g *Gateway) TrustAuthority(file string) *Gateway {
+	g.authorityFile = file
+	return g
 }
 
 // allowance is what profiles may use of one MCPServer: the tools that its toolNames and a profile's entry both allow.
@@ -389,8 +400,39 @@ func withoutAddress(server *configv1alpha1.MCPServer) *strings.Replacer {
 	return replacing(parts, "[address]")
 }
 
+// roots returns what the server's certificate is checked against. An MCPServer's caBundle is the admin's word on who
+// signed the server, so it is checked against that alone. Without one it is the system's roots, which nil stands for,
+// and, where the gateway knows the file of vexplain's own authority, that bundle beside them. The file is read for
+// every call, so a renewed bundle is taken up with no restart. A file that can't be used is logged, and the error names
+// the MCPServer alone: it reaches the ledger and the agent, and a path of this pod is for neither.
+func (g *Gateway) roots(ctx context.Context, server *configv1alpha1.MCPServer) (*x509.CertPool, error) {
+	if len(server.Spec.CABundle) > 0 {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(server.Spec.CABundle) {
+			return nil, fmt.Errorf("the MCPServer %s: spec.caBundle holds no certificate", server.Name)
+		}
+		return roots, nil
+	}
+	if g.authorityFile == "" {
+		return nil, nil
+	}
+	// The system's pool is a copy, which the authority's certificates are added to.
+	roots, err := x509.SystemCertPool()
+	if err == nil {
+		var bundle []byte
+		if bundle, err = os.ReadFile(g.authorityFile); err == nil && !roots.AppendCertsFromPEM(bundle) {
+			err = errors.New("the file holds no certificate")
+		}
+	}
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "Could not read the bundle of vexplain's authority", "file", g.authorityFile)
+		return nil, fmt.Errorf("the MCPServer %s: the bundle of vexplain's authority could not be read", server.Name)
+	}
+	return roots, nil
+}
+
 // ask opens a session with the server, runs f in it and closes it, within the MCPServer's timeout. The server's
-// certificate is checked against the MCPServer's caBundle, or the system's roots without one. f gets what replaces
+// certificate is checked against what roots returns for the MCPServer. f gets what replaces
 // the headers' values in a text, for what it returns besides its error. Every error of ask but a *headerError, which
 // names a Secret and is returned before anything is read of it, has passed that replacement, and names the MCPServer
 // without its address.
@@ -404,19 +446,16 @@ func (g *Gateway) ask(ctx context.Context, server *configv1alpha1.MCPServer,
 		return err
 	}
 	redact := redactor(headers)
+	roots, err := g.roots(ctx, server)
+	if err != nil {
+		return err
+	}
 	// A transport of the call's own: the process's default one may be wrapped, and nothing of it is needed. The call's
 	// deadline bounds every step, so the transport needs no timeout of its own.
 	transport := &http.Transport{
 		Proxy:             http.ProxyFromEnvironment,
-		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		ForceAttemptHTTP2: true,
-	}
-	if len(server.Spec.CABundle) > 0 {
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(server.Spec.CABundle) {
-			return fmt.Errorf("the MCPServer %s: spec.caBundle holds no certificate", server.Name)
-		}
-		transport.TLSClientConfig.RootCAs = roots
 	}
 	defer transport.CloseIdleConnections()
 

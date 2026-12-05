@@ -41,6 +41,9 @@ spec:
         - --bind-address=:8443
         - --tls-cert-file=/etc/vexplain/tls/tls.crt
         - --tls-private-key-file=/etc/vexplain/tls/tls.key
+        # The servers that vexplain ships, such as the advisories server, show a certificate of vexplain's own
+        # authority, and their MCPServers name no caBundle.
+        - --authority-bundle-file=/etc/vexplain/ca/ca.crt
         - --operator-namespace=$(POD_NAMESPACE)
         # The leader keeps the MCPServers' status, so that it has one writer once there are more replicas.
         - --leader-elect
@@ -98,10 +101,19 @@ spec:
         - name: tls
           mountPath: /etc/vexplain/tls
           readOnly: true
+        - name: ca
+          mountPath: /etc/vexplain/ca
+          readOnly: true
       volumes:
       - name: tls
         secret:
           # The Secret that the manager writes for the Service vexplain-mcp, which kustomize doesn't rename: the pod
           # starts once the manager has issued the certificate.
           secretName: vexplain-mcp-tls
+      - name: ca
+        configMap:
+          # The ConfigMap in which the manager publishes the certificate of vexplain's authority, which kustomize
+          # doesn't rename either. The kubelet brings a renewed bundle to the file, and vexplain-mcp reads the file
+          # for every call.
+          name: vexplain-ca
       terminationGracePeriodSeconds: 30

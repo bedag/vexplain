@@ -617,6 +617,109 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 	}
 }
 
+// advisoriesName is the advisories server's Deployment, Service and ServiceAccount, with the install's prefix.
+const advisoriesName = "vexplain-advisories"
+
+// The installs that run the hub run the advisories server beside vexplain-mcp, under the name that the manager's
+// certificate is for. The server reads the internet, so it holds nothing of the cluster: its pods mount no token, and
+// no binding names its ServiceAccount. It asks its callers for nothing, so its port is open to vexplain-mcp's pods
+// alone, and out of its pods go name lookups and HTTPS to addresses that are no private network's. vexplain-mcp
+// reaches it as the MCPServer advisories, which names no bundle and no header: vexplain-mcp reads the bundle of the
+// authority that signed the server's certificate from the ConfigMap that the manager publishes. A spoke's install
+// ships none of it.
+func TestTheInstallsThatRunTheHubRunTheAdvisoriesServer(t *testing.T) {
+	require.Contains(t, setup.TriageServing, setup.Serving{Service: advisoriesName})
+	for _, dir := range []string{installDefault, installHub, installE2E} {
+		objects := render(t, dir)
+		deployment, container := serverOf(t, objects, advisoriesName)
+		pod := deployment.Spec.Template
+		require.Equal(t, []string{"--bind-address=:8443", "--tls-cert-file=/etc/vexplain/tls/tls.crt",
+			"--tls-private-key-file=/etc/vexplain/tls/tls.key"}, container.Args, dir)
+		require.Len(t, pod.Spec.Volumes, 1, dir)
+		require.Equal(t, advisoriesName+"-tls", pod.Spec.Volumes[0].Secret.SecretName, dir)
+
+		// No token, and no right: the account is bound to nothing.
+		require.Equal(t, advisoriesName, pod.Spec.ServiceAccountName, dir)
+		require.False(t, *pod.Spec.AutomountServiceAccountToken, dir)
+		require.Contains(t, objects, "ServiceAccount/"+advisoriesName, dir)
+		require.False(t, *as[corev1.ServiceAccount](t, objects["ServiceAccount/"+advisoriesName]).AutomountServiceAccountToken, dir)
+		for key, object := range objects {
+			if kind, _, _ := strings.Cut(key, "/"); kind == kindRoleBinding || kind == kindClusterRoleBinding {
+				for _, subject := range as[rbacv1.RoleBinding](t, object).Subjects {
+					require.NotEqual(t, advisoriesName, subject.Name, "%s: %s", dir, key)
+				}
+			}
+		}
+
+		// It runs as restricted as vexplain-mcp, whose security contexts the test of its install pins.
+		mcpDeployment, mcp := serverOf(t, objects, mcpName)
+		mcpPod := mcpDeployment.Spec.Template
+		require.Equal(t, mcpPod.Spec.SecurityContext, pod.Spec.SecurityContext, dir)
+		require.Equal(t, mcp.SecurityContext, container.SecurityContext, dir)
+
+		// Its Service selects its pods, and vexplain-mcp's selects none of them, which that test checks too.
+		require.Contains(t, objects, "Service/"+advisoriesName, dir)
+		service := as[corev1.Service](t, objects["Service/"+advisoriesName])
+		require.Equal(t, []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt32(8443),
+			Protocol: corev1.ProtocolTCP}}, service.Spec.Ports, dir)
+		require.True(t, labels.SelectorFromSet(service.Spec.Selector).Matches(labels.Set(pod.Labels)), dir)
+
+		// In: vexplain-mcp's pods alone, on the server's port. Out: name lookups, and HTTPS to no private address.
+		require.Contains(t, objects, "NetworkPolicy/vexplain-allow-mcp-to-advisories", dir)
+		policy := as[networkingv1.NetworkPolicy](t, objects["NetworkPolicy/vexplain-allow-mcp-to-advisories"])
+		require.Equal(t, pod.Labels, policy.Spec.PodSelector.MatchLabels, dir)
+		require.ElementsMatch(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			policy.Spec.PolicyTypes, dir)
+		require.Len(t, policy.Spec.Ingress, 1, dir)
+		require.Len(t, policy.Spec.Ingress[0].From, 1, dir)
+		from := policy.Spec.Ingress[0].From[0]
+		require.Nil(t, from.NamespaceSelector, dir)
+		require.Nil(t, from.IPBlock, dir)
+		require.True(t, labels.SelectorFromSet(from.PodSelector.MatchLabels).Matches(labels.Set(mcpPod.Labels)), dir)
+		require.False(t, labels.SelectorFromSet(from.PodSelector.MatchLabels).Matches(labels.Set(pod.Labels)), dir)
+		require.Len(t, policy.Spec.Ingress[0].Ports, 1, dir)
+		require.Equal(t, intstr.FromInt32(8443), *policy.Spec.Ingress[0].Ports[0].Port, dir)
+		require.Len(t, policy.Spec.Egress, 2, dir)
+		for _, port := range policy.Spec.Egress[0].Ports {
+			require.Equal(t, intstr.FromInt32(53), *port.Port, dir)
+		}
+		require.Len(t, policy.Spec.Egress[1].Ports, 1, dir)
+		require.Equal(t, intstr.FromInt32(443), *policy.Spec.Egress[1].Ports[0].Port, dir)
+		var closed []string
+		for _, to := range policy.Spec.Egress[1].To {
+			require.NotNil(t, to.IPBlock, dir)
+			closed = append(closed, to.IPBlock.Except...)
+		}
+		require.Subset(t, closed, []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+			"169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10"}, dir)
+
+		// The MCPServer keeps its own name, which the agent's tool carries, and names the server's Service.
+		require.Equal(t, []string{"advisories"}, kinds(objects, "MCPServer"), dir)
+		spec, _ := objects["MCPServer/advisories"]["spec"].(map[string]any)
+		require.Equal(t, "https://"+advisoriesName+"."+operatorNamespace+".svc/mcp", spec["url"], dir)
+		require.Equal(t, []any{"fetch"}, spec["toolNames"], dir)
+		require.Equal(t, []any{map[string]any{"tool": "fetch", "argument": "url"}}, spec["addressArguments"], dir)
+		require.NotContains(t, spec, "caBundle", dir)
+		require.NotContains(t, spec, "headersFrom", dir)
+
+		// vexplain-mcp reads the authority's bundle from the ConfigMap that the manager publishes, under its key.
+		require.Contains(t, mcp.Args, "--authority-bundle-file=/etc/vexplain/ca/"+cabundle.Key, dir)
+		require.Contains(t, mcp.VolumeMounts, corev1.VolumeMount{Name: "ca", MountPath: "/etc/vexplain/ca", ReadOnly: true}, dir)
+		require.Contains(t, mcpPod.Spec.Volumes, corev1.Volume{Name: "ca", VolumeSource: corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cabundle.ConfigMap}}}}, dir)
+	}
+	// A spoke ships nothing of it: no object under its name, none that carries its label, and no MCPServer.
+	spoke := render(t, installSpoke)
+	require.Empty(t, kinds(spoke, "MCPServer"))
+	for key, object := range spoke {
+		_, name, _ := strings.Cut(key, "/")
+		require.False(t, strings.HasPrefix(name, advisoriesName), "a spoke ships %s", key)
+		raw, err := yaml.Marshal(object)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "app.kubernetes.io/component: advisories", "a spoke ships %s", key)
+	}
+}
+
 // The agent workers are gone until the triage plane returns: no install runs them or grants them a role.
 func TestTheInstallRunsNoAgentWorkers(t *testing.T) {
 	for _, dir := range []string{installDefault, installHub, installSpoke} {

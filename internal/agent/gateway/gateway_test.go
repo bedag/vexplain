@@ -21,6 +21,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -436,6 +438,50 @@ func TestAServerWhoseCertificateIsNotUnderTheBundleIsRefused(t *testing.T) {
 		require.ErrorContains(t, err, "certificate", name)
 	}
 	require.Zero(t, up.requests.Load(), "no request reached a server whose certificate wasn't checked")
+}
+
+// An MCPServer that names no bundle is vexplain's own server, whose certificate vexplain's authority signed, or one
+// that a public authority vouches for: its certificate is checked against the authority's bundle beside the system's
+// roots. The bundle is the file's as it is now, so a renewed one is taken up with no restart. A caBundle is the admin's
+// word on who signed a server, and the authority adds nothing to it.
+func TestAServerWithoutABundleIsCheckedAgainstVexplainsAuthorityToo(t *testing.T) {
+	up := serveUpstream(t)
+	own := up.registered(advisories, toolSearch).Spec.CABundle
+	unnamed, pinned := up.registered(advisories, toolSearch), up.registered(advisories, toolSearch)
+	unnamed.Spec.CABundle = nil
+	pinned.Spec.CABundle = anotherAuthority(t)
+	search := func(g *gateway.Gateway) (string, error) {
+		answer, err := g.Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
+		return string(answer), err
+	}
+
+	bundle := filepath.Join(t.TempDir(), "ca.crt")
+	require.NoError(t, os.WriteFile(bundle, anotherAuthority(t), 0o600))
+	g := over(t, unnamed).TrustAuthority(bundle)
+	_, err := search(g)
+	require.ErrorContains(t, err, "certificate", "the server's certificate is from an authority that nobody trusts")
+	require.Zero(t, up.requests.Load(), "no request reached a server whose certificate wasn't checked")
+
+	require.NoError(t, os.WriteFile(bundle, own, 0o600))
+	answer, err := search(g)
+	require.NoError(t, err, "the same gateway reads the renewed bundle")
+	require.Equal(t, "nothing", answer)
+
+	_, err = search(over(t, pinned).TrustAuthority(bundle))
+	require.ErrorContains(t, err, "certificate", "an MCPServer with a caBundle is checked against that bundle alone")
+
+	for name, unusable := range map[string]string{
+		"no file":        filepath.Join(t.TempDir(), "absent.crt"),
+		"no certificate": filepath.Join(t.TempDir(), "empty.crt"),
+	} {
+		if name == "no certificate" {
+			require.NoError(t, os.WriteFile(unusable, []byte("no certificate"), 0o600))
+		}
+		_, err = search(over(t, unnamed).TrustAuthority(unusable))
+		require.ErrorContains(t, err, "the bundle of vexplain's authority could not be read", name)
+		require.NotContains(t, err.Error(), unusable, "the error names no path: it reaches the ledger and the agent")
+	}
+	require.EqualValues(t, 1, up.sessions.Load(), "one call reached the server: the one whose certificate was trusted")
 }
 
 // A server can't fill the memory with a response that no answer within the cap needs: the response is cut off, and

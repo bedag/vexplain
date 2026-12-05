@@ -1,0 +1,21 @@
+# The advisories server, as vexplain-mcp reaches it: under the name of its Service in the install's namespace, which
+# its certificate is issued for. It names no caBundle: vexplain's own authority signs that certificate, and
+# vexplain-mcp trusts the authority for an MCPServer without a bundle. It names no header either, since the server
+# asks its callers for nothing.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: MCPServer
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: advisories
+spec:
+  description: Fetches advisory pages from an allowlist of domains
+  url: https://vexplain-advisories.vexplain-system.svc/mcp
+  timeoutSeconds: 30
+  toolNames:
+  - fetch
+  # vexplain-mcp sends fetch only to an address that the case holds.
+  addressArguments:
+  - tool: fetch
+    argument: url

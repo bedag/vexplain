@@ -9,13 +9,14 @@
 !go.mod
 !go.sum
 
-# Re-include the workspace. go.work lists the operator, the SDK and every collector, and go build
-# needs each module that it lists, with its go.mod, go.sum and files. The SDK embeds its JSON
-# Schemas, and the other directories can embed files of their own.
+# Re-include the workspace. go.work lists the operator, the SDK, every collector and the advisories
+# server, and go build needs each module that it lists, with its go.mod, go.sum and files. The SDK
+# embeds its JSON Schemas, and the other directories can embed files of their own.
 !go.work
 !go.work.sum
 !sdk/
 !collectors/
+!mcpservers/
 !templates/
 !**/*.json
 # The agent's prompt, which the manager embeds, as the AgentProfile's default guidance.

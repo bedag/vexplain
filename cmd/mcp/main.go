@@ -72,6 +72,7 @@ func init() {
 type options struct {
 	bindAddress       string
 	certFile, keyFile string
+	authorityFile     string
 	operatorNamespace string
 	builtinRunner     string
 	leaderElect       bool
@@ -81,6 +82,8 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.bindAddress, "bind-address", ":8443", "The address that /mcp is served on, over HTTPS.")
 	flags.StringVar(&o.certFile, "tls-cert-file", "", "The file of the serving certificate. Required.")
 	flags.StringVar(&o.keyFile, "tls-private-key-file", "", "The file of the serving certificate's key. Required.")
+	flags.StringVar(&o.authorityFile, "authority-bundle-file", "", "The file of the PEM bundle of vexplain's own "+
+		"authority. With it, an MCPServer that names no caBundle is checked against the bundle beside the system's roots.")
 	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-system", "The operator's namespace, which "+
 		"holds the ConfigMaps of instructions, the Secrets of the MCP servers' headers and vexplain's own runner.")
 	flags.StringVar(&o.builtinRunner, "builtin-runner", "vexplain-agent",
@@ -192,7 +195,9 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	if err != nil {
 		return fmt.Errorf("build the client of the hub API server: %w", err)
 	}
-	forwarder := gateway.New(mgr.GetClient(), o.operatorNamespace)
+	// The servers that vexplain ships show a certificate of vexplain's own authority, and their MCPServers name no
+	// bundle: the manager publishes it only once it runs.
+	forwarder := gateway.New(mgr.GetClient(), o.operatorNamespace).TrustAuthority(o.authorityFile)
 	// A controller runs on the leader alone, so one replica asks each MCP server for its tools and writes its status.
 	reconciler := &gateway.MCPServerReconciler{Client: mgr.GetClient(), Gateway: forwarder}
 	if err := reconciler.SetupWithManager(mgr); err != nil {

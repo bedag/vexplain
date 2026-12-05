@@ -1,0 +1,57 @@
+# The advisories server asks its callers for nothing, so the network says who may call it: the pods of vexplain-mcp
+# alone reach its port, 8443, through which an agent's call has passed vexplain-mcp's checks. The kubelet's probes come
+# from the node, which a NetworkPolicy doesn't hold back.
+#
+# Out of its pods go the name lookups and HTTPS on 443 to public addresses alone: the pages it fetches are on the
+# internet, and the server itself refuses a name that resolves to an address inside. An install whose pods reach the
+# internet through a proxy adds a policy of its own for it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: advisories
+    app.kubernetes.io/managed-by: kustomize
+  name: allow-mcp-to-advisories
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vexplain
+      app.kubernetes.io/component: advisories
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: vexplain
+          app.kubernetes.io/component: mcp
+    ports:
+    - port: 8443
+      protocol: TCP
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 127.0.0.0/8
+        - 169.254.0.0/16
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+    - ipBlock:
+        cidr: ::/0
+        except:
+        - fc00::/7
+        - fe80::/10
+    ports:
+    - port: 443
+      protocol: TCP
