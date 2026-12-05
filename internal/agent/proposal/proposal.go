@@ -56,7 +56,10 @@ const claimsSchema = `{
     "additionalProperties": false,
     "properties": {
       "text": {"type": "string", "minLength": 1, "maxLength": 1024},
-      "evidenceIDs": {"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^ev-[1-9][0-9]*$"}}
+      "evidenceIDs": {
+        "type": "array", "maxItems": 32,
+        "items": {"type": "string", "maxLength": 16, "pattern": "^ev-[1-9][0-9]*$"}
+      }
     }
   }
 }`
@@ -71,12 +74,17 @@ const schema = `{
     "message": {"type": "string", "minLength": 1, "maxLength": 256},
     "summary": {"type": "string", "minLength": 1, "maxLength": 2048},
     "claims": ` + claimsSchema + `,
-    "remediation": {"type": "string", "maxLength": 2048},
-    "properties": {"type": "object", "maxProperties": 16, "additionalProperties": {"type": "string"}}
+    "remediation": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "properties": {
+      "type": "object", "maxProperties": 16,
+      "propertyNames": {"maxLength": 63, "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"},
+      "additionalProperties": {"type": "string", "maxLength": 1024}
+    }
   }
 }`
 
-// The bounds of missingEvidence are those of the claims, which say what a run found as these say what it lacked.
+// Every bound of the two schemas is at most the Assessment's status's, which records what a run submitted. The claims
+// of no verdict have no place in that status, and stay in the ledger with the bounds of a proposal's.
 const noVerdictSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
@@ -85,7 +93,7 @@ const noVerdictSchema = `{
   "properties": {
     "message": {"type": "string", "minLength": 1, "maxLength": 256},
     "claims": ` + claimsSchema + `,
-    "missingEvidence": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 1024}}
+    "missingEvidence": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 512}}
   }
 }`
 
