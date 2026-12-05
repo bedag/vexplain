@@ -42,25 +42,33 @@ type memory struct {
 func NewMemory() Ledger { return &memory{runs: map[run][]Entry{}} }
 
 func (m *memory) Append(_ context.Context, assessment string, attempt int32, e Entry) (Entry, error) {
-	if len(e.Output) > MaxOutputBytes {
+	switch {
+	case e.Time.IsZero():
+		return Entry{}, ErrNoTime
+	case len(e.Output) > MaxOutputBytes:
 		return Entry{}, ErrTooLarge
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := run{assessment, attempt}
 	entries := m.runs[r]
-	if e.Kind == fleetv1alpha1.LedgerEntrySubmission && slices.ContainsFunc(entries, isSubmission) {
+	if slices.ContainsFunc(entries, isSubmission) {
 		return Entry{}, ErrEnded
 	}
 	e.ID = "ev-" + strconv.Itoa(len(entries)+1)
-	m.runs[r] = append(entries, e)
+	m.runs[r] = append(entries, normal(e))
 	return e, nil
 }
 
 func (m *memory) Entries(_ context.Context, assessment string, attempt int32) ([]Entry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.runs[run{assessment, attempt}]), nil
+	stored := m.runs[run{assessment, attempt}]
+	entries := make([]Entry, 0, len(stored))
+	for _, e := range stored {
+		entries = append(entries, normal(e))
+	}
+	return entries, nil
 }
 
 func (m *memory) Submission(ctx context.Context, assessment string, attempt int32) (*Submission, error) {

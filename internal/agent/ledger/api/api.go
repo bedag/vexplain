@@ -51,9 +51,12 @@ type hubLedger struct{ hub client.Client }
 func New(hub client.Client) ledger.Ledger { return hubLedger{hub} }
 
 // Append lists the run's names, takes the highest number plus one and creates the entry under it. When another
-// replica took that name first, it lists again and takes the next.
+// replica took that name first, it lists again and takes the next. A run with a submission takes no more entries.
 func (l hubLedger) Append(ctx context.Context, assessment string, attempt int32, e ledger.Entry) (ledger.Entry, error) {
-	if len(e.Output) > ledger.MaxOutputBytes {
+	switch {
+	case e.Time.IsZero():
+		return ledger.Entry{}, ledger.ErrNoTime
+	case len(e.Output) > ledger.MaxOutputBytes:
 		return ledger.Entry{}, ledger.ErrTooLarge
 	}
 	obj, err := object(assessment, attempt, e)
@@ -69,7 +72,7 @@ func (l hubLedger) Append(ctx context.Context, assessment string, attempt int32,
 		}
 		n := taken
 		for _, m := range names.Items {
-			if e.Kind == fleetv1alpha1.LedgerEntrySubmission && m.Labels[fleetv1alpha1.LabelSubmission] == "true" {
+			if m.Labels[fleetv1alpha1.LabelSubmission] == "true" {
 				return ledger.Entry{}, ledger.ErrEnded
 			}
 			n = max(n, number(m.Name[strings.LastIndexByte(m.Name, '-')+1:]))

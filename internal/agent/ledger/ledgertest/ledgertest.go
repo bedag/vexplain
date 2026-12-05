@@ -38,6 +38,18 @@ import (
 // Assessment is the Assessment of the suite's runs.
 const Assessment = "container-cves-abababababababababababababababababababab"
 
+const (
+	first         = "ev-1"
+	queryEvidence = "query_evidence"
+	sbom          = "example.sbom.v1alpha1"
+	source        = "workloads"
+)
+
+// image returns the subject of the suite's records.
+func image() fleetv1alpha1.ObjectRef {
+	return fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+}
+
 // at is a time of the suite: whole seconds in UTC, which the API keeps as they are.
 func at(second int) time.Time { return time.Date(2026, 12, 1, 12, 0, second, 0, time.UTC) }
 
@@ -51,9 +63,13 @@ func Run(t *testing.T, open func(t *testing.T) func() ledger.Ledger) {
 		{"AppendNumbersEntriesFromOne", appendNumbersEntriesFromOne},
 		{"EntriesFollowTheirNumbersPastNine", entriesFollowTheirNumbersPastNine},
 		{"ParallelAppendsGetDistinctIDs", parallelAppendsGetDistinctIDs},
-		{"AnOutputAboveTheThresholdIsGzippedAndReadsBackWhole", anOutputAboveTheThresholdReadsBackWhole},
+		{"AnOutputAboveTheThresholdReadsBackWhole", anOutputAboveTheThresholdReadsBackWhole},
 		{"EachAttemptHasALedgerOfItsOwn", eachAttemptHasALedgerOfItsOwn},
 		{"TheSubmissionIsTheEntryOfThatKind", theSubmissionIsTheEntryOfThatKind},
+		{"NothingIsAppendedAfterTheSubmission", nothingIsAppendedAfterTheSubmission},
+		{"AnEntryWithoutATimeIsRefused", anEntryWithoutATimeIsRefused},
+		{"AnEntryReadsBackAsTheHubAPIServerKeepsIt", anEntryReadsBackAsTheHubAPIServerKeepsIt},
+		{"EntriesShareNothingWithTheLedger", entriesShareNothingWithTheLedger},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.test(t, open(t)) })
 	}
@@ -71,11 +87,11 @@ func appendNumbersEntriesFromOne(t *testing.T, newLedger func() ledger.Ledger) {
 	l := newLedger()
 	given := []ledger.Entry{
 		{
-			Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: "query_evidence",
+			Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: queryEvidence,
 			Arguments: json.RawMessage(`{"type":"example.sbom.v1alpha1"}`), OK: true, Duration: 3 * time.Second,
 			Record: &evidence.Record{
-				Type: "example.sbom.v1alpha1", Source: "workloads", Cluster: ptr.To("cluster-a"),
-				Subject: fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+				Type: sbom, Source: source, Cluster: ptr.To("cluster-a"),
+				Subject: image(),
 				Resources: []fleetv1alpha1.ObjectRef{{
 					Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"),
 					Name: "shop",
@@ -183,7 +199,7 @@ func eachAttemptHasALedgerOfItsOwn(t *testing.T, newLedger func() ledger.Ledger)
 	}
 	e, err := l.Append(t.Context(), Assessment, 2, toolResult("get_case", "2"))
 	require.NoError(t, err)
-	require.Equal(t, "ev-1", e.ID)
+	require.Equal(t, first, e.ID)
 	entries, err := l.Entries(t.Context(), Assessment, 2)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -207,7 +223,7 @@ func theSubmissionIsTheEntryOfThatKind(t *testing.T, newLedger func() ledger.Led
 	want := ledger.Submission{
 		Proposal: &proposal.Proposal{
 			Outcome: "Fail", Message: "libbrotli1 1.0.9-2 is affected", Summary: "No fix is installed.",
-			Claims: []proposal.Claim{{Text: "The image installs libbrotli1 1.0.9-2.", EvidenceIDs: []string{"ev-1"}}},
+			Claims: []proposal.Claim{{Text: "The image installs libbrotli1 1.0.9-2.", EvidenceIDs: []string{first}}},
 		},
 		InputHash: "sha256:" + strings.Repeat("0", 64), Repairs: 1,
 		Usage: &ledger.Usage{Steps: 4, InputTokens: 1200, OutputTokens: 300}, Model: "model-a",
@@ -234,4 +250,120 @@ func theSubmissionIsTheEntryOfThatKind(t *testing.T, newLedger func() ledger.Led
 	s, err = l.Submission(t.Context(), Assessment, 1)
 	require.NoError(t, err)
 	require.Equal(t, &want, s)
+}
+
+// submission appends a Submission of no verdict to the run of attempt 1.
+func submission(t *testing.T, l ledger.Ledger) {
+	t.Helper()
+	output, err := json.Marshal(ledger.Submission{NoVerdict: &proposal.NoVerdict{Message: "nothing settles it"}})
+	require.NoError(t, err)
+	_, err = l.Append(t.Context(), Assessment, 1, ledger.Entry{
+		Kind: fleetv1alpha1.LedgerEntrySubmission, Tool: "submit_no_verdict", OK: true, Output: output, Time: at(5),
+	})
+	require.NoError(t, err)
+}
+
+// A run's last entry is its submission: a late call of its runner changes nothing.
+func nothingIsAppendedAfterTheSubmission(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	submission(t, l)
+	for _, kind := range []fleetv1alpha1.LedgerEntryKind{
+		fleetv1alpha1.LedgerEntryToolResult, fleetv1alpha1.LedgerEntryEvidence, fleetv1alpha1.LedgerEntryContext,
+	} {
+		e := toolResult("search_evidence", "late")
+		e.Kind = kind
+		_, err := l.Append(t.Context(), Assessment, 1, e)
+		require.ErrorIs(t, err, ledger.ErrEnded, kind)
+	}
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+func anEntryWithoutATimeIsRefused(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	e := toolResult("get_case", "{}")
+	e.Time = time.Time{}
+	_, err := l.Append(t.Context(), Assessment, 1, e)
+	require.ErrorIs(t, err, ledger.ErrNoTime)
+	require.EqualError(t, err, ledger.ErrNoTime.Error())
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Empty(t, entries, "nothing is stored")
+}
+
+// The hub API server keeps no record's name or data, times to the second and durations to the millisecond, and every
+// ledger reads back as it does.
+func anEntryReadsBackAsTheHubAPIServerKeepsIt(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	fine := time.Date(2026, 12, 1, 12, 0, 7, 123456789, time.FixedZone("east", 3600))
+	given := ledger.Entry{
+		Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: queryEvidence, Arguments: json.RawMessage{}, OK: true,
+		Duration: 1500 * time.Microsecond,
+		Record: &evidence.Record{
+			Name: "evidence-a", Type: sbom, Source: source,
+			Subject:   image(),
+			Resources: []fleetv1alpha1.ObjectRef{}, Time: fine, Data: json.RawMessage(`{"packages":[]}`),
+			StaleSince: ptr.To(fine.Add(time.Second)),
+		},
+		Output: []byte(`{"packages":[]}`), Time: fine,
+	}
+	got, err := l.Append(t.Context(), Assessment, 1, given)
+	require.NoError(t, err)
+	require.Equal(t, first, got.ID)
+
+	whole := time.Date(2026, 12, 1, 11, 0, 7, 0, time.UTC)
+	want := ledger.Entry{
+		ID: first, Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: queryEvidence, OK: true,
+		Duration: time.Millisecond,
+		Record: &evidence.Record{
+			Type: sbom, Source: source,
+			Subject: image(),
+			Time:    whole, StaleSince: ptr.To(whole.Add(time.Second)),
+		},
+		Output: []byte(`{"packages":[]}`), Time: whole,
+	}
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Equal(t, []ledger.Entry{want}, entries)
+}
+
+// What a reader changes of what it read changes nothing in the ledger, nor does what a writer changes of what it gave.
+func entriesShareNothingWithTheLedger(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	fixture := func() ledger.Entry {
+		return ledger.Entry{
+			Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: queryEvidence, Arguments: json.RawMessage(`{"q":"a"}`),
+			OK: true, Output: []byte("a"), Time: at(1),
+			Record: &evidence.Record{
+				Type: sbom, Source: source, Cluster: ptr.To("cluster-a"),
+				Subject:   image(),
+				Resources: []fleetv1alpha1.ObjectRef{{Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop"}},
+				Time:      at(0), CoveragePercent: ptr.To[int32](95), StaleSince: ptr.To(at(1)),
+			},
+		}
+	}
+	given := fixture()
+	_, err := l.Append(t.Context(), Assessment, 1, given)
+	require.NoError(t, err)
+	want := fixture()
+	want.ID = first
+
+	change := func(e *ledger.Entry) {
+		e.Arguments[2] = 'x'
+		e.Output[0] = 'x'
+		*e.Record.Cluster = "cluster-b"
+		e.Record.Resources[0].Name = "cart"
+		*e.Record.Resources[0].Namespace = "team-b"
+		*e.Record.Subject.Group = "apps"
+		*e.Record.CoveragePercent = 1
+		*e.Record.StaleSince = at(9)
+	}
+	change(&given)
+	read, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	change(&read[0])
+	after, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Equal(t, []ledger.Entry{want}, after)
 }

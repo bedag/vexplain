@@ -64,13 +64,14 @@ func TestSameComparesArgumentsAsJSON(t *testing.T) {
 func TestAnExcerptNeverCutsARune(t *testing.T) {
 	text := strings.Repeat("aé€😀", 50) // runes of 1, 2, 3 and 4 bytes, and no line
 	e := ledger.Entry{Output: []byte(text)}
-	for maxBytes := 4; maxBytes <= 12; maxBytes++ {
+	// A maxBytes below utf8.UTFMax counts as utf8.UTFMax, so that every page holds a rune and paging ends.
+	for maxBytes := 0; maxBytes <= 12; maxBytes++ {
 		var paged []byte
 		for offset := 0; offset < len(text); {
 			shown, total := ledger.Excerpt(e, offset, maxBytes)
 			require.Equal(t, len(text), total)
 			require.NotEmpty(t, shown)
-			require.LessOrEqual(t, len(shown), maxBytes)
+			require.LessOrEqual(t, len(shown), max(maxBytes, utf8.UTFMax))
 			require.True(t, utf8.Valid(shown), "%q at %d of %d bytes", shown, offset, maxBytes)
 			paged = append(paged, shown...)
 			offset += len(shown)
@@ -78,11 +79,29 @@ func TestAnExcerptNeverCutsARune(t *testing.T) {
 		require.Equal(t, text, string(paged))
 	}
 
-	shown, _ := ledger.Excerpt(ledger.Entry{Output: []byte("😀")}, 0, 3)
-	require.Empty(t, shown, "a rune larger than the excerpt isn't cut")
+	// An offset from a model can fall inside a rune: the excerpt starts at the next rune.
+	for offset := range len(text) {
+		start := offset
+		for start < len(text) && !utf8.RuneStart(text[start]) {
+			start++
+		}
+		shown, _ := ledger.Excerpt(e, offset, 8)
+		require.Equal(t, start < len(text), len(shown) > 0, "%q at %d", shown, offset)
+		require.True(t, utf8.Valid(shown), "%q at %d", shown, offset)
+		require.True(t, strings.HasPrefix(text[start:], string(shown)), "%q at %d", shown, offset)
+	}
+	shown, total := ledger.Excerpt(ledger.Entry{Output: []byte("é😀")}, 1, 1)
+	require.Equal(t, "😀", string(shown))
+	require.Equal(t, 6, total)
+
+	for _, offset := range []int{len(text), len(text) + 5} {
+		shown, total := ledger.Excerpt(e, offset, 8)
+		require.Empty(t, shown, "nothing at or past the end")
+		require.Equal(t, len(text), total)
+	}
 
 	lines := ledger.Entry{Output: []byte("line one\nline two\n")}
-	shown, total := ledger.Excerpt(lines, 0, 12)
+	shown, total = ledger.Excerpt(lines, 0, 12)
 	require.Equal(t, "line one\n", string(shown), "an excerpt ends at a line where one fits")
 	require.Equal(t, 18, total)
 	shown, _ = ledger.Excerpt(lines, 9, 100)
