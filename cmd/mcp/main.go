@@ -118,14 +118,48 @@ func cacheOptions(operatorNamespace string) cache.Options {
 
 // What run wires that no package below asks for itself: the review of every caller's token, the ledger in the hub API
 // server, whose entries are created and listed, never read from a cache, and the OperatorConfig, which says whether
-// the agent is disabled, from the cache.
+// the agent is disabled, from the cache, which lists and watches and sends no get.
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=ledgerentries,verbs=create;list
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=list;watch
 
-// The lease of the leader, and the events that the election records on it, in the operator's namespace.
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update,namespace=vexplain-system
+// The lease of the leader, and the events that the election records on it, in the operator's namespace. The manager's
+// own lease is there too, so vexplain-mcp reads and renews its lease by name; no rule can limit a create to a name.
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=create,namespace=vexplain-system
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;update,resourceNames=mcp.vexplain.bedag.ch,namespace=vexplain-system
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch,namespace=vexplain-system
+
+// leaderLease is the name of the leader's lease, which the role names.
+const leaderLease = "mcp.vexplain.bedag.ch"
+
+// cached are the kinds that the server reads through the manager's cache. Their informers start, and sync, before
+// anything is served: a call must not be the first to find that a kind can't be listed.
+var cached = []client.Object{
+	&configv1alpha1.AgentProfile{}, &configv1alpha1.Playbook{}, &configv1alpha1.MCPServer{},
+	&configv1alpha1.OperatorConfig{}, &triagev1alpha1.Investigation{}, &corev1.ConfigMap{}, &corev1.Secret{},
+}
+
+// syncTimeout is how long the informers of the cached kinds get to sync, all together. It ends before the liveness
+// probe gives up on a pod, so that a kind that can't sync stops the process with an error that names it.
+const syncTimeout = 30 * time.Second
+
+// informers is the part of the manager's cache that starts the informer of a kind and waits for its first sync.
+type informers interface {
+	GetInformer(ctx context.Context, obj client.Object, opts ...cache.InformerGetOption) (cache.Informer, error)
+}
+
+// synced starts the informer of every cached kind and waits until each has synced. A kind that doesn't sync within
+// the time, as one that the role doesn't let the cache list or whose CRD isn't installed, is an error that names it.
+func synced(ctx context.Context, from informers, within time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	for _, kind := range cached {
+		if _, err := from.GetInformer(ctx, kind); err != nil {
+			return fmt.Errorf("the cache of %T did not sync, so nothing is served: %w", kind, err)
+		}
+	}
+	return nil
+}
 
 // run serves vexplain-mcp until ctx ends. It checks the options before it reads the cluster's configuration with
 // config, so that a missing certificate stops it before anything is asked or served.
@@ -146,7 +180,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		// The default would serve metrics in the clear on :8080, and vexplain-mcp has none of its own yet.
 		Metrics:                 metricsserver.Options{BindAddress: "0"},
 		LeaderElection:          o.leaderElect,
-		LeaderElectionID:        "mcp.vexplain.bedag.ch",
+		LeaderElectionID:        leaderLease,
 		LeaderElectionNamespace: o.operatorNamespace,
 	})
 	if err != nil {
@@ -191,6 +225,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	if err := mgr.Add(&serving{
 		address:     o.bindAddress,
+		informers:   mgr.GetCache(),
 		certificate: certificate.GetCertificate,
 		handler:     handler(server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP))),
 	}); err != nil {
@@ -200,8 +235,9 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	return mgr.Start(ctx)
 }
 
-// handler returns what the address serves: served, which asks every request for a token, and beside it the path of
-// the kubelet's probes, which carry none. A probe learns that the server answers, and nothing else.
+// handler returns what the address serves: served, which serves /mcp to a request with a token and knows no other
+// path, and beside it the path of the kubelet's probes, which carry no token. A probe learns that the server answers,
+// and nothing else.
 func handler(served http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", served)
@@ -209,23 +245,29 @@ func handler(served http.Handler) http.Handler {
 	return mux
 }
 
-// serving serves the handler over HTTPS on every replica, whoever leads. The manager starts it once its caches have
-// started, so the address answers only when a call can be served.
+// serving serves the handler over HTTPS on every replica, whoever leads. The manager starts it once its cache has
+// started, and it listens only once the informer of every cached kind has synced: until then the address refuses
+// connections, the pod isn't ready, and no call waits for a cache.
 type serving struct {
 	address     string
+	informers   informers
 	certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	handler     http.Handler
 }
 
-// Start listens on the address and serves until ctx ends, then lets the calls in flight finish.
+// Start waits for the cached kinds, then listens on the address and serves until ctx ends, and lets the calls in
+// flight finish. A kind that doesn't sync is its error, which stops the manager, and with it the process.
 func (s *serving) Start(ctx context.Context) error {
+	if err := synced(ctx, s.informers, syncTimeout); err != nil {
+		return err
+	}
 	listener, err := tls.Listen("tcp", s.address, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.certificate})
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", s.address, err)
 	}
 	return (&manager.Server{
 		Name:     "mcp",
-		Server:   &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second},
+		Server:   &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute},
 		Listener: listener,
 	}).Start(ctx)
 }

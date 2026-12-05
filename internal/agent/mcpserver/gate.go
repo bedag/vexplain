@@ -63,9 +63,10 @@ func notHandedOut(handle string) error {
 }
 
 // The gate gets the Assessment of a call from the API server itself, and the AgentProfile and the Playbook of its case
-// from the cache, which lists and watches them; the server lists the AgentProfiles to tell who is a runner.
+// from the cache, which lists and watches them and sends no get; the server lists the AgentProfiles there too, to tell
+// who is a runner.
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments,verbs=get
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles;playbooks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles;playbooks,verbs=list;watch
 
 // gate takes a call only from the runner of the case, for a case that is running, in its current hand-out and before
 // its deadline. Any other call gets an error, and nothing has been written. The caller is checked first, against the

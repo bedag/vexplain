@@ -28,12 +28,14 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/yaml"
 
+	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 	"github.com/bedag/vexplain/internal/setup"
 )
 
@@ -424,24 +426,31 @@ func TestTheManagersRoleHoldsNothingOfTheAgentProfileController(t *testing.T) {
 	}
 }
 
-// The manager publishes its authority's certificate in one ConfigMap of its namespace, for the callers of the triage
-// plane's servers: it creates it, and reads and updates that one by name. No other rule of its roles reaches a
-// ConfigMap.
+// A manager that runs the hub publishes its authority's certificate in one ConfigMap of its namespace, for the callers
+// of the triage plane's servers: it creates it, and reads and updates that one by name. The rules are manager-hub's,
+// which a spoke's install doesn't bind, and no other rule of the manager's roles reaches a ConfigMap.
 func TestTheManagersRoleKeepsOnlyTheAuthoritysBundleAmongTheConfigMaps(t *testing.T) {
 	var rules []rbacv1.PolicyRule
 	for name, role := range managerRoles(t) {
 		for _, rule := range role.Rules {
 			if slices.Contains(rule.Resources, configMaps) {
-				require.Equal(t, "Role/manager-role", name)
+				require.Equal(t, "Role/manager-hub", name)
 				rules = append(rules, rule)
 			}
 		}
 	}
 	require.ElementsMatch(t, []rbacv1.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{configMaps}, Verbs: []string{verbCreate}},
-		{APIGroups: []string{""}, Resources: []string{configMaps}, ResourceNames: []string{setup.CAConfigMap},
+		{APIGroups: []string{""}, Resources: []string{configMaps}, ResourceNames: []string{cabundle.ConfigMap},
 			Verbs: []string{verbGet, verbUpdate}},
 	}, rules)
+	// A spoke's install grants nobody anything on a ConfigMap of its own namespace but the leader's election.
+	for key, object := range render(t, installSpoke) {
+		if kind, _, _ := strings.Cut(key, "/"); kind != kindRole || key == "Role/vexplain-leader-election-role" {
+			continue
+		}
+		require.Empty(t, verbsOn(as[rbacv1.Role](t, object).Rules, "", configMaps), key)
+	}
 }
 
 const (
@@ -451,27 +460,30 @@ const (
 	configMaps = "configmaps"
 )
 
-// What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens, reads the
-// Assessment of a call from the API server itself, and the Playbooks, AgentProfiles, Investigations, MCPServers and the
+// cacheVerbs are what a cache needs of a kind: it lists and watches, and a read from it sends no get.
+var cacheVerbs = []string{verbList, verbWatch}
+
+// What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens, gets the Assessment
+// of a call from the API server itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, and writes
 // and lists the ledger there. In the operator's namespace: the ConfigMaps of the instructions and the Secrets of the
 // MCP servers' headers, from its cache, and the lease of its leader with that lease's events.
 var (
 	mcpGrants = map[string][]string{
 		"authentication.k8s.io/tokenreviews": {verbCreate},
-		groupConfig + "/agentprofiles":       readVerbs,
-		groupConfig + "/mcpservers":          readVerbs,
+		groupConfig + "/agentprofiles":       cacheVerbs,
+		groupConfig + "/mcpservers":          cacheVerbs,
 		groupConfig + "/mcpservers/status":   {verbUpdate},
-		groupConfig + "/operatorconfigs":     readVerbs,
-		groupConfig + "/playbooks":           readVerbs,
+		groupConfig + "/operatorconfigs":     cacheVerbs,
+		groupConfig + "/playbooks":           cacheVerbs,
 		groupHub + "/" + ledgerEntries:       {verbCreate, verbList},
 		groupHub + "/results":                {verbList},
 		groupTriage + "/assessments":         {verbGet},
-		groupTriage + "/investigations":      readVerbs,
+		groupTriage + "/investigations":      cacheVerbs,
 	}
 	mcpNamespacedGrants = map[string][]string{
-		"/configmaps":                {verbGet, verbList, verbWatch},
-		"/secrets":                   {verbGet, verbList, verbWatch},
+		"/" + configMaps:             cacheVerbs,
+		"/secrets":                   cacheVerbs,
 		"/events":                    {verbCreate, verbPatch},
 		"coordination.k8s.io/leases": {verbCreate, verbGet, verbUpdate},
 	}
@@ -487,6 +499,19 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 	require.Equal(t, mcpGrants, grantsOf(roles["ClusterRole/mcp"].Rules, every))
 	require.Equal(t, mcpNamespacedGrants, grantsOf(roles["Role/mcp"].Rules, every))
 	require.Equal(t, operatorNamespace, roles["Role/mcp"].Namespace)
+	// The manager's leader lease is in the same namespace: vexplain-mcp reads and renews its own lease alone, by name.
+	// No rule can limit a create to a name.
+	var leases []rbacv1.PolicyRule
+	for _, rule := range roles["Role/mcp"].Rules {
+		if slices.Contains(rule.Resources, "leases") {
+			leases = append(leases, rule)
+		}
+	}
+	require.ElementsMatch(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{verbCreate}},
+		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"},
+			ResourceNames: []string{"mcp.vexplain.bedag.ch"}, Verbs: []string{verbGet, verbUpdate}},
+	}, leases)
 
 	// The markers of vexplain-mcp's packages are in neither of the manager's roles.
 	for name, role := range managerRoles(t) {
@@ -545,6 +570,17 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 			}
 		}
 
+		// Only the port that asks for a token is open to its pods, and to them alone.
+		require.Contains(t, objects, "NetworkPolicy/vexplain-allow-callers-to-mcp", dir)
+		policy := as[networkingv1.NetworkPolicy](t, objects["NetworkPolicy/vexplain-allow-callers-to-mcp"])
+		require.Equal(t, pod.Labels, policy.Spec.PodSelector.MatchLabels, dir)
+		require.Empty(t, policy.Spec.PodSelector.MatchExpressions, dir)
+		require.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, policy.Spec.PolicyTypes, dir)
+		require.Len(t, policy.Spec.Ingress, 1, dir)
+		require.Empty(t, policy.Spec.Ingress[0].From, dir)
+		require.Len(t, policy.Spec.Ingress[0].Ports, 1, dir)
+		require.Equal(t, intstr.FromInt32(8443), *policy.Spec.Ingress[0].Ports[0].Port, dir)
+
 		require.True(t, *pod.Spec.SecurityContext.RunAsNonRoot, dir)
 		require.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, pod.Spec.SecurityContext.SeccompProfile.Type, dir)
 		sc := container.SecurityContext
@@ -571,9 +607,13 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		require.Equal(t, mcpGrants,
 			grantsOf(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules, func(rbacv1.PolicyRule) bool { return true }), dir)
 	}
-	for key := range render(t, installSpoke) {
+	// A spoke ships nothing of it: no object under its name, none that carries its label, and none that selects it.
+	for key, object := range render(t, installSpoke) {
 		_, name, _ := strings.Cut(key, "/")
 		require.False(t, strings.HasPrefix(name, mcpName), "a spoke ships %s", key)
+		raw, err := yaml.Marshal(object)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "app.kubernetes.io/component: mcp", "a spoke ships %s", key)
 	}
 }
 

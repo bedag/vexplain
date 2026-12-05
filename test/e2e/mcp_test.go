@@ -36,7 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bedag/vexplain/internal/agent/identity"
-	"github.com/bedag/vexplain/internal/setup"
+	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 	"github.com/bedag/vexplain/test/utils"
 )
 
@@ -118,9 +118,9 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 
 		By("trusting the bundle that the manager publishes, for the name of vexplain-mcp's Service")
 		var published corev1.ConfigMap
-		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: setup.CAConfigMap}, &published)).To(Succeed())
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
 		roots := x509.NewCertPool()
-		Expect(roots.AppendCertsFromPEM([]byte(published.Data[setup.CAKey]))).To(BeTrue())
+		Expect(roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key]))).To(BeTrue())
 		transport := &http.Transport{TLSClientConfig: &tls.Config{
 			RootCAs: roots, ServerName: mcpName + "." + namespace + ".svc", MinVersion: tls.VersionTLS12}}
 		DeferCleanup(transport.CloseIdleConnections)

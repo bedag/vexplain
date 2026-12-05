@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bedag/vexplain/internal/collector/certs"
+	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 	"github.com/bedag/vexplain/internal/setup"
 )
 
@@ -133,17 +134,14 @@ func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 	authority := certs.NewAuthority(c, c, operatorNamespace, time.Now)
 	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.TriageServing))
 
-	// The names under which a caller finds the bundle.
-	require.Equal(t, "vexplain-ca", setup.CAConfigMap)
-	require.Equal(t, "ca.crt", setup.CAKey)
 	var published corev1.ConfigMap
-	bundleKey := client.ObjectKey{Namespace: operatorNamespace, Name: setup.CAConfigMap}
+	bundleKey := client.ObjectKey{Namespace: operatorNamespace, Name: cabundle.ConfigMap}
 	require.NoError(t, c.Get(t.Context(), bundleKey, &published))
 	bundle, err := authority.CABundle(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{setup.CAKey: string(bundle)}, published.Data)
+	require.Equal(t, map[string]string{cabundle.Key: string(bundle)}, published.Data)
 	roots := x509.NewCertPool()
-	require.True(t, roots.AppendCertsFromPEM([]byte(published.Data[setup.CAKey])))
+	require.True(t, roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key])))
 
 	issued := map[string]string{}
 	for _, service := range []string{"vexplain-mcp", "vexplain-agent", "vexplain-advisories"} {
@@ -170,13 +168,6 @@ func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 	var again corev1.ConfigMap
 	require.NoError(t, c.Get(t.Context(), bundleKey, &again))
 	require.Equal(t, published.ResourceVersion, again.ResourceVersion)
-
-	// A bundle that somebody changed is the authority's again, and what else the ConfigMap holds stays.
-	again.Data = map[string]string{setup.CAKey: "another", "note": "kept"}
-	require.NoError(t, c.Update(t.Context(), &again))
-	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.TriageServing))
-	require.NoError(t, c.Get(t.Context(), bundleKey, &again))
-	require.Equal(t, map[string]string{setup.CAKey: string(bundle), "note": "kept"}, again.Data)
 }
 
 // The triage plane runs beside the hub alone: a spoke's manager issues none of its certificates, publishes no bundle

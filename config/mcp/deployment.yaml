@@ -65,7 +65,9 @@ spec:
           capabilities:
             drop:
             - "ALL"
-        # The port answers once the caches have started. /healthz is the one path that asks for no token.
+        # The port opens once the cache holds every kind that a call reads, so a ready pod serves a call without a
+        # wait. A kind that doesn't sync within half a minute stops the process, with an error that names it, before
+        # the liveness probe gives up at 55 seconds. /healthz is the one path that asks for no token.
         livenessProbe:
           httpGet:
             path: /healthz

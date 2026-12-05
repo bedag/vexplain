@@ -223,6 +223,10 @@ linters:
       - linters:
           - lll
         path: api/*
+      # A marker is one line, which nothing can wrap.
+      - linters:
+          - lll
+        source: '^\s*// \+kubebuilder:'
       - linters:
           - dupl
           - lll
