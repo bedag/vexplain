@@ -83,7 +83,7 @@ flowchart LR
   collector produces, which a playbook's rules read, never as results.
 
 The names follow the SOC: triage is the first analyst's work on a case, and the agent does that work. TheHive's
-cases, observables and analyzers are the closest open model of it; OASIS CACAO is the standard for security
+cases, observables and analyzers are a model of it; OASIS CACAO is the standard for security
 playbooks, to be read when the triage plane is designed.
 
 ## 4. Parts
@@ -97,7 +97,10 @@ playbooks, to be read when the triage plane is designed.
 | Engine | data | hub, in the hub controller | Runs each playbook once per subject and stores the results |
 | Report builder | data | hub, in the hub controller | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
 | Hub API server | data | hub | Serves the fleet's evidence, the results and the fleet view (`fleet.vexplain.bedag.ch`) |
-| Investigations, agent workers | triage | hub | Take open findings to the agent; designed in the triage plane |
+| Triage controller | triage | hub, in the hub's manager | Selects open cases for Investigations, hands them to runners over A2A, and records each run's outcome in an Assessment |
+| `vexplain-mcp` | triage | hub | The agent's only way to evidence and tools; writes the ledger and checks every proposal |
+| `vexplain-agent` | triage | hub | vexplain's runner: an A2A server that drives a model through one case at a time |
+| Advisories server | triage | hub | Fetches advisory pages from an allowlist of domains, as a registered MCP server |
 
 The spoke and hub API servers are one binary in two modes. Both are Kubernetes aggregated API servers: kubectl, RBAC
 and watch work as for any resource, while their data stays out of etcd.
@@ -162,7 +165,8 @@ When the hub is down, owners still read their reports from their spoke; the repo
 | A spoke's reports | spoke API server | the hub, which writes them again |
 | Copies of every spoke's evidence, and the evidence the hub produces (scans, SBOMs) | hub API server | the spokes, and scanning again |
 | Results and the fleet view | hub API server | running the playbooks again |
-| Investigations, Assessments, accepted verdicts, the agent's ledger | CRDs, in the triage plane | can't be rebuilt without model calls and reviews |
+| Investigations, Assessments, Verdicts | CRDs | can't be rebuilt without model calls and reviews |
+| The agent's ledger | hub API server, kept store | can't be rebuilt |
 
 - **The data plane can be wiped without touching the triage plane.** A case is keyed by playbook, subject and finding,
   such as an image digest and a CVE, so after a rebuild the same keys come back and the triage plane's records attach
@@ -199,7 +203,7 @@ All under `vexplain.bedag.ch`:
 | `config` | CRDs | Admin-owned configuration: Collectors, Rules, Playbooks, Spokes; the agent's settings |
 | `triage` | CRDs | The triage plane's records |
 | `cluster` | each spoke API server | `Evidence` of that cluster; `Report` and `ClusterReport` **[call]** |
-| `fleet` | the hub API server | The fleet's `Evidence`, `Result`, and the fleet view **[call]** |
+| `fleet` | the hub API server | The fleet's `Evidence`, `Result`, `LedgerEntry`, and the fleet view **[call]** |
 
 The API rules of the earlier designs stand: kubebuilder markers for CRDs, the generated schema as the contract,
 kube-api-linter, open enums instead of booleans, units in field names, `metav1.Condition` with the conditions

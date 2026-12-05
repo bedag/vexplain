@@ -1,7 +1,6 @@
 # 0017 The agent proposes in an Assessment; a person's Verdict decides, for one Assessment or for many
 
-- **Status:** Proposed on 2026-12-04, with the triage plane's design. It is accepted once the owner approves that
-  design.
+- **Status:** Accepted on 2026-12-04, with the triage plane's design.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3, 8, 9 and 10.
 
 ## Context

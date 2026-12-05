@@ -1,7 +1,6 @@
 # 0015 One MCP server, `vexplain-mcp`, is the agent's only way to evidence and tools
 
-- **Status:** Proposed on 2026-12-04, with the triage plane's design. It is accepted once the owner approves that
-  design.
+- **Status:** Accepted on 2026-12-04, with the triage plane's design.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3, 11 and 15.
 
 ## Context

@@ -1,7 +1,6 @@
 # vexplain: the triage plane
 
-- **Status:** approved by the owner on 2026-12-04 as the basis for the plan; the owner reads it once more in full
-  with the plan. Nothing in it is built.
+- **Status:** approved by the owner on 2026-12-04. Phase 7 builds it, by the plan in [docs/plans](../plans/2026-12-04-v1-phase7-triage-plane.md).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.

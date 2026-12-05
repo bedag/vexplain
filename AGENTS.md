@@ -17,6 +17,7 @@ The design is the source of truth. Read the part you touch before changing anyth
 
 - **Before any change:** the [architecture](docs/design/architecture.md) and the [index of decision records](docs/decisions/README.md).
 - **Evidence, rules, playbooks, outcomes and the engine:** the [data plane](docs/design/data-plane.md), sections [2, evidence](docs/design/data-plane.md#2-evidence), [3, rules](docs/design/data-plane.md#3-rules), [4, playbooks](docs/design/data-plane.md#4-playbooks), [5, outcomes](docs/design/data-plane.md#5-outcomes) and [6, the engine](docs/design/data-plane.md#6-the-engine).
+- **Investigations, assessments, verdicts and the agent:** the [triage plane](docs/design/triage-plane.md).
 - **Collectors, their records and the catalog:** the [collector API](docs/design/collector-api.md); to write or change a collector, [`docs/collectors.md`](docs/collectors.md).
 - **Results and reports:** [data plane, section 7](docs/design/data-plane.md#7-results-and-reports).
 - **The API servers and their storage:** [data plane, section 8](docs/design/data-plane.md#8-the-api-servers), and the architecture's [where the data lives](docs/design/architecture.md#6-where-the-data-lives).

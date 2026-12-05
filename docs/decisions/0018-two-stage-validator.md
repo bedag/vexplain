@@ -1,7 +1,6 @@
 # 0018 A deterministic validator checks every proposal; a playbook says what a pass needs
 
-- **Status:** Proposed on 2026-12-04, with the triage plane's design. It is accepted once the owner approves that
-  design.
+- **Status:** Accepted on 2026-12-04, with the triage plane's design.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3 and 12.
 
 ## Context
