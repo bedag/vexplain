@@ -431,3 +431,50 @@ func TestACreateOnlyKindRefusesAnUpdate(t *testing.T) {
 		require.True(t, deleted)
 	}
 }
+
+// A write-once object always finishes deleting, since removing a finalizer would be an update: it takes none on its
+// create, and a delete adds none, whatever propagation it asks for. That holds with the garbage collector's
+// finalizers on too, as kube-apiserver runs its stores; the servers' stores run without them, and there a delete of
+// any kind adds none, as before.
+func TestAWriteOnceObjectAlwaysFinishesDeleting(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, cluster.Install(scheme))
+	ctx := genericapirequest.WithNamespace(t.Context(), teamA)
+	for _, createOnly := range []bool{true, false} {
+		for _, collected := range []bool{false, true} {
+			options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
+				Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+			k := kindOf(t, report())
+			k.CreateOnly = createOnly
+			reports, err := registry.NewStore(k, scheme, options)
+			require.NoError(t, err)
+			reports.EnableGarbageCollection = collected
+
+			held := report()
+			held.Name, held.Finalizers = "deployment-held", []string{"example.com/hold"}
+			_, err = reports.Create(ctx, held, rest.ValidateAllObjectFunc, &metav1.CreateOptions{})
+			if createOnly {
+				require.True(t, apierrors.IsInvalid(err), err)
+				require.ErrorContains(t, err, "metadata.finalizers: Forbidden: a write-once object takes no finalizers")
+			} else {
+				require.NoError(t, err, "a kind that isn't written once takes finalizers")
+			}
+
+			for _, policy := range []metav1.DeletionPropagation{metav1.DeletePropagationOrphan, metav1.DeletePropagationForeground} {
+				r := report()
+				r.Name = "deployment-" + strings.ToLower(string(policy))
+				_, err = reports.Create(ctx, r, rest.ValidateAllObjectFunc, &metav1.CreateOptions{})
+				require.NoError(t, err)
+				_, _, err = reports.Delete(ctx, r.Name, rest.ValidateAllObjectFunc, &metav1.DeleteOptions{PropagationPolicy: &policy})
+				require.NoError(t, err)
+				_, err = reports.Get(ctx, r.Name, &metav1.GetOptions{})
+				// Only a kind that isn't written once, under the garbage collector's finalizers, is left terminating.
+				require.Equal(t, !createOnly && collected, err == nil, "write once %v, collected %v, %s: %v",
+					createOnly, collected, policy, err)
+				if err != nil {
+					require.True(t, apierrors.IsNotFound(err), err)
+				}
+			}
+		}
+	}
+}

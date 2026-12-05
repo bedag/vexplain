@@ -388,6 +388,21 @@ func TestAWriteOnceKindRefusesEveryUpdate(t *testing.T) {
 		require.True(t, apierrors.IsInvalid(err), "%s: %v", path, err)
 		require.ErrorContains(t, err, "is written once", path)
 	}
+
+	// It always finishes deleting: it takes no finalizers, and no propagation leaves it terminating.
+	held := result()
+	held.Finalizers = []string{"example.com/hold"}
+	err := c.Create(t.Context(), held)
+	require.True(t, apierrors.IsInvalid(err), err)
+	require.ErrorContains(t, err, "metadata.finalizers")
+	for _, policy := range []client.PropagationPolicy{
+		client.PropagationPolicy(metav1.DeletePropagationOrphan), client.PropagationPolicy(metav1.DeletePropagationForeground),
+	} {
+		require.NoError(t, c.Delete(t.Context(), r, policy))
+		require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(r), &fleetv1alpha1.Result{})))
+		r = result()
+		require.NoError(t, c.Create(t.Context(), r))
+	}
 	require.NoError(t, c.Delete(t.Context(), r))
 }
 

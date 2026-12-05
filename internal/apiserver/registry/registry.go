@@ -80,7 +80,8 @@ type Kind struct {
 	// Columns are the columns of the kind's table that kubectl get shows after the name; nil keeps the default table.
 	Columns []Column
 	// CreateOnly says that an object of the kind is written once: the strategy refuses every update, whatever path it
-	// comes by, and the object may still be deleted.
+	// comes by, and the object may still be deleted. Since removing a finalizer is an update, such an object takes
+	// none, and a delete adds none, so that it always finishes deleting.
 	CreateOnly bool
 	// Kept says that the kind's objects live in the server's kept store, which a wipe of its other store leaves alone.
 	Kept bool
@@ -243,7 +244,7 @@ func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
 }
 
 // strategy is the strategy of every kind: it validates by Validate, refuses every update of a kind that is written
-// once, and warns of nothing. It clears the managed fields of a kind that keeps none, as Evidence does, on every
+// once, and finalizers on its create, and warns of nothing. It clears the managed fields of a kind that keeps none, as Evidence does, on every
 // create, update and patch: writers create or update such objects, and the server refuses a server-side apply of one.
 // It changes nothing else. An update needs no resource version, and never creates.
 type strategy struct {
@@ -268,7 +269,12 @@ func (s strategy) clearManagedFields(obj runtime.Object) {
 }
 
 func (s strategy) Validate(_ context.Context, obj runtime.Object) field.ErrorList {
-	return Validate(s.kind, obj)
+	errs := Validate(s.kind, obj)
+	if m, err := meta.Accessor(obj); err == nil && s.kind.CreateOnly && len(m.GetFinalizers()) > 0 {
+		errs = append(errs, field.Forbidden(field.NewPath("metadata", "finalizers"),
+			"a write-once object takes no finalizers: removing one would be an update"))
+	}
+	return errs
 }
 
 func (s strategy) ValidateUpdate(_ context.Context, obj, _ runtime.Object) field.ErrorList {
@@ -287,5 +293,14 @@ func (strategy) WarningsOnUpdate(context.Context, runtime.Object, runtime.Object
 func (strategy) Canonicalize(runtime.Object) {}
 
 func (strategy) AllowCreateOnUpdate(context.Context) bool { return false }
+
+// DefaultGarbageCollectionPolicy keeps a delete of a write-once object from adding the garbage collector's finalizers,
+// whatever propagation it asks for. Every other kind keeps the generic registry's default.
+func (s strategy) DefaultGarbageCollectionPolicy(context.Context) rest.GarbageCollectionPolicy {
+	if s.kind.CreateOnly {
+		return rest.Unsupported
+	}
+	return rest.DeleteDependents
+}
 
 func (strategy) AllowUnconditionalUpdate(context.Context) bool { return true }
