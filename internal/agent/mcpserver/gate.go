@@ -25,6 +25,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -43,57 +44,89 @@ type run struct {
 	attempt    int32
 	assessment *triagev1alpha1.Assessment
 	playbook   *configv1alpha1.Playbook
-	profile    *configv1alpha1.AgentProfile
-	limits     profile.Limits
+	// profile is the AgentProfile that the case was handed out to, and limits are its limits: the runner, the
+	// deadline, the limits and the tools of MCP servers are this profile's, whatever the playbook names by now.
+	profile *configv1alpha1.AgentProfile
+	limits  profile.Limits
 	// builtin says that the case's runner, which the caller is, is vexplain's own.
 	builtin bool
 	// entries are the run's, in the order of their IDs, as the ledger held them when the call passed the gate.
 	entries []ledger.Entry
 }
 
-// gate takes a call only for a case that is running, in its current hand-out, before its deadline and from the case's
-// runner. Any other call gets an error that names the reason and the handle, and nothing has been written. The caller
-// is checked before the state of the case, so that a runner learns nothing of a case that isn't its own but that it
-// exists.
+// notHandedOut is the one answer to every call for a case that the caller doesn't run, whatever keeps it from being
+// the caller's: no such case, a case of another runner, or a case that names no runner. An Assessment's name is made
+// of its playbook, its subject and its finding, so an answer that told these apart would tell any runner which subject
+// has which open finding.
+func notHandedOut(handle string) error {
+	return fmt.Errorf("no case with the handle %q is handed to the caller", handle)
+}
+
+// gate takes a call only from the runner of the case, for a case that is running, in its current hand-out and before
+// its deadline. Any other call gets an error, and nothing has been written. The caller is checked first, against the
+// AgentProfile that the case was handed out to, which the Assessment's status names: only the case's runner learns
+// how the case stands, and a playbook that is edited during a run hands the run to nobody else.
 func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) {
 	name, attempt, err := cases.ParseHandle(handle)
 	if err != nil {
 		return nil, err
 	}
-	assessment := &triagev1alpha1.Assessment{}
-	switch err := s.o.Reader.Get(ctx, client.ObjectKey{Name: name}, assessment); {
-	case apierrors.IsNotFound(err):
-		return nil, fmt.Errorf("no case has the handle %q", handle)
-	case err != nil:
-		return nil, s.unavailable(ctx, "read the case", err)
+	// A name that no object can have is never sent to the API server.
+	if len(validation.IsDNS1123Subdomain(name)) > 0 {
+		return nil, notHandedOut(handle)
 	}
+	r := &run{handle: handle, attempt: attempt, assessment: &triagev1alpha1.Assessment{}, profile: &configv1alpha1.AgentProfile{}}
+	switch err := s.o.Reader.Get(ctx, client.ObjectKey{Name: name}, r.assessment); {
+	case apierrors.IsNotFound(err):
+		return nil, notHandedOut(handle)
+	case err != nil:
+		return nil, s.unavailable(ctx, readTheCase, err)
+	}
+	// A case that was handed to no profile has no runner, so it is nobody's.
+	handedTo := ptr.Deref(r.assessment.Status.AgentProfile, "")
+	if handedTo == "" {
+		return nil, notHandedOut(handle)
+	}
+	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: handedTo}, r.profile); {
+	case apierrors.IsNotFound(err):
+		return nil, notHandedOut(handle)
+	case err != nil:
+		return nil, s.unavailable(ctx, readTheCase, err)
+	}
+	if caller == "" || runnerOf(r.profile, s.o.BuiltinRunner) != caller {
+		return nil, notHandedOut(handle)
+	}
+
+	// From here on the caller is the case's runner, and is told why its call is refused.
+	r.builtin = r.profile.Spec.Runner.Type == configv1alpha1.RunnerBuiltin
+	r.limits = profile.LimitsOf(r.profile.Spec.Limits)
 	switch disabled, err := s.o.Disabled(ctx); {
 	case err != nil:
 		return nil, s.unavailable(ctx, "read whether the agent is disabled", err)
 	case disabled:
 		return nil, errors.New("the agent is disabled, so no case is served")
 	}
-
-	r := &run{handle: handle, attempt: attempt, assessment: assessment}
-	if r.playbook, r.profile, err = s.profileOf(ctx, assessment); err != nil {
-		return nil, err
+	r.playbook = &configv1alpha1.Playbook{}
+	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: r.assessment.Spec.PlaybookRef.Name}, r.playbook); {
+	case apierrors.IsNotFound(err):
+		return nil, fmt.Errorf("the playbook of the case %q no longer exists", handle)
+	case err != nil:
+		return nil, s.unavailable(ctx, "read the playbook of the case", err)
 	}
-	if caller == "" || runnerOf(r.profile, s.o.BuiltinRunner) != caller {
-		return nil, fmt.Errorf("the caller is not the runner of the case %q", handle)
+	if r.playbook.Spec.Triage == nil {
+		return nil, fmt.Errorf("the playbook of the case %q has no triage section", handle)
 	}
-	r.builtin = r.profile.Spec.Runner.Type == configv1alpha1.RunnerBuiltin
-	if ready := meta.FindStatusCondition(assessment.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
+	if ready := meta.FindStatusCondition(r.assessment.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
 		ready.Reason != triagev1alpha1.ReasonRunning {
 		return nil, fmt.Errorf("the case %q is not running", handle)
 	}
-	if current := ptr.Deref(assessment.Status.Attempt, 0); current != attempt {
+	if current := ptr.Deref(r.assessment.Status.Attempt, 0); current != attempt {
 		return nil, fmt.Errorf("the handle %q is of attempt %d, and the case is at attempt %d", handle, attempt, current)
 	}
-	r.limits = profile.LimitsOf(r.profile.Spec.Limits)
-	if assessment.Status.StartTime == nil {
+	if r.assessment.Status.StartTime == nil {
 		return nil, fmt.Errorf("the case %q has no start, so nobody knows its deadline", handle)
 	}
-	deadline := assessment.Status.StartTime.Add(time.Duration(r.limits.TimeoutSeconds) * time.Second)
+	deadline := r.assessment.Status.StartTime.Add(time.Duration(r.limits.TimeoutSeconds) * time.Second)
 	if s.o.Clock.Now().After(deadline) {
 		return nil, fmt.Errorf("the deadline of the case %q has passed", handle)
 	}
@@ -106,28 +139,9 @@ func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) 
 	return r, nil
 }
 
-// profileOf returns the playbook of the case and the AgentProfile that its triage section names.
-func (s *Server) profileOf(ctx context.Context, a *triagev1alpha1.Assessment) (
-	*configv1alpha1.Playbook, *configv1alpha1.AgentProfile, error) {
-	playbook := &configv1alpha1.Playbook{}
-	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, playbook); {
-	case apierrors.IsNotFound(err):
-		return nil, nil, errors.New("the playbook of the case no longer exists")
-	case err != nil:
-		return nil, nil, s.unavailable(ctx, "read the playbook of the case", err)
-	}
-	if playbook.Spec.Triage == nil {
-		return nil, nil, errors.New("the playbook of the case has no triage section")
-	}
-	agentProfile := &configv1alpha1.AgentProfile{}
-	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: playbook.Spec.Triage.AgentProfileRef.Name}, agentProfile); {
-	case apierrors.IsNotFound(err):
-		return nil, nil, errors.New("the AgentProfile of the case's playbook doesn't exist")
-	case err != nil:
-		return nil, nil, s.unavailable(ctx, "read the AgentProfile of the case", err)
-	}
-	return playbook, agentProfile, nil
-}
+// readTheCase is the step that failed when the Assessment or its AgentProfile can't be read. It is one for both, so
+// that a failure tells a caller nothing of whether the case exists.
+const readTheCase = "read the case"
 
 // runnerOf returns the caller that runs the profile's cases: builtin, vexplain's own runner, or the ServiceAccount of
 // its foreign agent. A runner of a type that this version doesn't know is nobody.

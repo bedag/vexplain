@@ -17,6 +17,7 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,7 +26,9 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
@@ -79,16 +82,96 @@ func TestACallOfAnEarlierAttemptIsRefused(t *testing.T) {
 	}
 }
 
+// A caller learns nothing of a case that it doesn't run: not that it exists, nor how it stands. An Assessment's name
+// is made of its playbook, subject and finding, so any other answer would tell a runner which subject has which open
+// finding. Every such call gets one answer, whatever keeps the case from being the caller's.
 func TestACallForAnotherRunnersCaseIsRefused(t *testing.T) {
-	t.Run("a foreign agent calls for a case of vexplain's runner", func(t *testing.T) {
-		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, external("foreign")) })
-		everyToolRefuses(t, s, foreignRunner, s.Handle, "runner")
-	})
-	t.Run("vexplain's runner calls for a case of a foreign agent", func(t *testing.T) {
-		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Profile.Spec = external("default").Spec })
-		everyToolRefuses(t, s, mcpservertest.BuiltinRunner, s.Handle, "runner")
+	withForeign := func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, external("foreign")) }
+	also := func(change func(*mcpservertest.Setup)) []func(*mcpservertest.Setup) {
+		return []func(*mcpservertest.Setup){withForeign, change}
+	}
+	own := func(s *mcpservertest.Served) string { return s.Handle }
+	for name, tc := range map[string]struct {
+		prepare []func(*mcpservertest.Setup)
+		caller  string
+		handle  func(*mcpservertest.Served) string
+		disable bool
+	}{
+		"no such case": {caller: foreignRunner, prepare: also(func(*mcpservertest.Setup) {}),
+			handle: func(*mcpservertest.Served) string { return cases.Handle("container-cves-0000", 1) }},
+		"no such case, for vexplain's runner": {caller: mcpservertest.BuiltinRunner,
+			handle: func(*mcpservertest.Served) string { return cases.Handle("container-cves-0000", 1) }},
+		"a name that no object has": {caller: mcpservertest.BuiltinRunner,
+			handle: func(*mcpservertest.Served) string { return cases.Handle("Not_A/Name", 1) }},
+		"a running case of vexplain's runner": {caller: foreignRunner, prepare: also(func(*mcpservertest.Setup) {}), handle: own},
+		"a case of vexplain's runner that isn't running": {caller: foreignRunner, handle: own,
+			prepare: also(func(c *mcpservertest.Setup) { c.Assessment.Status.Conditions[0].Reason = triagev1alpha1.ReasonQueued })},
+		"an earlier attempt of a case of vexplain's runner": {caller: foreignRunner,
+			prepare: also(func(c *mcpservertest.Setup) { c.Assessment.Status.Attempt = ptr.To(int32(2)) }),
+			handle:  func(s *mcpservertest.Served) string { return cases.Handle(s.Assessment.Name, 1) }},
+		"a case of vexplain's runner without a start": {caller: foreignRunner, handle: own,
+			prepare: also(func(c *mcpservertest.Setup) { c.Assessment.Status.StartTime = nil })},
+		"a case of vexplain's runner while the agent is disabled": {caller: foreignRunner, handle: own, disable: true,
+			prepare: also(func(*mcpservertest.Setup) {})},
+		"a case of a foreign agent, for vexplain's runner": {caller: mcpservertest.BuiltinRunner, handle: own,
+			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { c.Profile.Spec = external("default").Spec }}},
+		"a case that was handed to no profile": {caller: mcpservertest.BuiltinRunner, handle: own,
+			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { c.Assessment.Status.AgentProfile = nil }}},
+		"a case whose profile is gone": {caller: mcpservertest.BuiltinRunner, handle: own,
+			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { c.Assessment.Status.AgentProfile = ptr.To("gone") }}},
+		"a case whose profile has a runner of an unknown type": {caller: mcpservertest.BuiltinRunner, handle: own,
+			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { c.Profile.Spec.Runner.Type = "Hosted" }}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mcpservertest.Serve(t, tc.prepare...)
+			s.Disabled.Store(tc.disable)
+			handle := tc.handle(s)
+			session := s.Session(t, tc.caller)
+			for _, tool := range caseTools {
+				text := refused(t, session, tool, arguments(handle)[tool])
+				require.Equal(t, fmt.Sprintf("no case with the handle %q is handed to the caller", handle), text, tool)
+			}
+			require.Empty(t, entries(t, s))
+		})
+	}
 
+	t.Run("the foreign agent's own case is served to it", func(t *testing.T) {
+		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Profile.Spec = external("default").Spec })
 		readCase(t, s, s.Session(t, foreignRunner))
+	})
+}
+
+// A run belongs to the profile that it was handed out to, which the Assessment's status names: a playbook that is
+// edited during a run hands the run to nobody else, and changes neither its deadline nor its limits.
+func TestARunStaysWithTheProfileItWasHandedOutTo(t *testing.T) {
+	short := external("foreign")
+	short.Spec.Limits = &configv1alpha1.AgentLimits{TimeoutSeconds: ptr.To(int32(60))}
+
+	t.Run("the playbook names another profile now", func(t *testing.T) {
+		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+			c.Objects = append(c.Objects, short.DeepCopy())
+			c.Playbook.Spec.Triage.AgentProfileRef.Name = "foreign"
+		})
+		s.Clock.SetTime(mcpservertest.Start.Add(61 * time.Second))
+		file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+		require.InDelta(t, 900, file.Limits["timeoutSeconds"], 0)
+		require.Equal(t, mcpservertest.Profile, file.ModelRef)
+
+		text := refused(t, s.Session(t, foreignRunner), getCase, map[string]any{argCase: s.Handle})
+		require.Contains(t, text, "is handed to the caller")
+	})
+	t.Run("the deadline is the profile's of the hand-out", func(t *testing.T) {
+		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+			c.Objects = append(c.Objects, short.DeepCopy())
+			c.Assessment.Status.AgentProfile = ptr.To("foreign")
+		})
+		s.Clock.SetTime(mcpservertest.Start.Add(60 * time.Second))
+		file := readCase(t, s, s.Session(t, foreignRunner))
+		require.InDelta(t, 60, file.Limits["timeoutSeconds"], 0)
+		require.Empty(t, file.ModelRef)
+
+		s.Clock.SetTime(mcpservertest.Start.Add(61 * time.Second))
+		everyToolRefuses(t, s, foreignRunner, s.Handle, "deadline")
 	})
 }
 
@@ -133,11 +216,20 @@ func TestACallForACaseThatIsNotRunningIsRefused(t *testing.T) {
 	})
 }
 
-func TestACallForACaseThatDoesNotExistIsRefused(t *testing.T) {
+func TestACallForACaseWhosePlaybookLostItsTriageIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t)
-	everyToolRefuses(t, s, mcpservertest.BuiltinRunner, cases.Handle("container-cves-0000", 1), "no case")
+	playbook := &configv1alpha1.Playbook{}
+	require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, playbook))
+	playbook.Spec.Triage = nil
+	require.NoError(t, s.Client.Update(t.Context(), playbook))
+	everyToolRefuses(t, s, mcpservertest.BuiltinRunner, s.Handle, "triage")
+
+	require.NoError(t, s.Client.Delete(t.Context(), playbook))
+	everyToolRefuses(t, s, mcpservertest.BuiltinRunner, s.Handle, "playbook")
 }
 
+// The server answers 401 to a token that its verifier refuses, and to none. That a token for another audience is one
+// that the verifier refuses is identity.Review's to check, and its tests do: the verifier here is the fixture's.
 func TestATokenForAnotherAudienceGetsNoTools(t *testing.T) {
 	s := mcpservertest.Serve(t)
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`

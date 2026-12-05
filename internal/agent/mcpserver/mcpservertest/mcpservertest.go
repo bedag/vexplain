@@ -98,7 +98,7 @@ type Setup struct {
 }
 
 // Default returns a case that runs: attempt 1 of one finding of the playbook on an image, handed to vexplain's own
-// runner at Start. Its playbook has a findings line, includes the SBOM and lets the agent ask for the presence record;
+// runner at Start, under the profile that its status names. Its playbook has a findings line, includes the SBOM and lets the agent ask for the presence record;
 // the hub holds a fresh record of each of the three types, and two warn results of the case.
 func Default() *Setup {
 	subject, key := Subject(), FindingKey()
@@ -145,8 +145,9 @@ func Default() *Setup {
 			Spec: triagev1alpha1.AssessmentSpec{
 				PlaybookRef: triagev1alpha1.PlaybookReference{Name: Playbook}, Subject: subject, FindingKey: key},
 			Status: triagev1alpha1.AssessmentStatus{
-				Attempt:   ptr.To(int32(1)),
-				StartTime: ptr.To(metav1.NewTime(Start)),
+				Attempt:      ptr.To(int32(1)),
+				StartTime:    ptr.To(metav1.NewTime(Start)),
+				AgentProfile: ptr.To(Profile),
 				InvestigationRef: &triagev1alpha1.InvestigationReference{
 					Namespace: investigation.Namespace, Name: investigation.Name, UID: string(investigation.UID)},
 				Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
