@@ -1,0 +1,293 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package mcpservertest serves one running case through vexplain-mcp for tests: the case's objects in a fake
+// Kubernetes API, a ledger in memory, fake evidence, and the server over TLS, with tokens that name whom a test wants.
+package mcpservertest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	clocktesting "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
+)
+
+// What the case of Default is made of.
+const (
+	Namespace    = "vexplain-system"
+	Playbook     = "container-cves"
+	Profile      = "default"
+	FindingsType = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	SBOMType     = "ch.bedag.vexplain.sbom.v1alpha1"
+	PresenceType = "ch.bedag.vexplain.presence.v1alpha1"
+	Source       = "scanner"
+	// Context is the note of the case's Investigation.
+	Context = "Only images that serve HTTP/2 are affected."
+)
+
+// BuiltinRunner is the caller that vexplain's own runner is.
+var BuiltinRunner = identity.ServiceAccountName(Namespace, "vexplain-agent")
+
+// Start is when the case of Default was handed out, and what the served clock says until a test sets it.
+var Start = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+// Subject is what the case of Default is about.
+func Subject() triagev1alpha1.Subject {
+	return triagev1alpha1.Subject{Group: "vexplain.bedag.ch", Kind: "Image", Name: "sha256:aa11"}
+}
+
+// FindingKey is the key of the finding of the case of Default.
+func FindingKey() map[string]string {
+	return map[string]string{"vulnerabilityID": "CVE-2026-0001", "packageID": "pkg:deb/debian/libbrotli1@1.0.9"}
+}
+
+// Setup is what a served case starts from. A test changes it before Serve serves it.
+type Setup struct {
+	Assessment    *triagev1alpha1.Assessment
+	Playbook      *configv1alpha1.Playbook
+	Profile       *configv1alpha1.AgentProfile
+	Investigation *triagev1alpha1.Investigation
+	// Objects are more objects of the Kubernetes API and of the hub: ConfigMaps and Results.
+	Objects []client.Object
+	// Records are the hub's evidence, and Types what its catalog says of their types.
+	Records []evidence.Record
+	Types   map[string]evidence.Type
+	// Forwarder serves the tools of MCP servers; nil for none.
+	Forwarder mcpserver.Forwarder
+}
+
+// Default returns a case that runs: attempt 1 of one finding of the playbook on an image, handed to vexplain's own
+// runner at Start. Its playbook has a findings line, includes the SBOM and lets the agent ask for the presence record;
+// the hub holds a fresh record of each of the three types, and two warn results of the case.
+func Default() *Setup {
+	subject, key := Subject(), FindingKey()
+	ref := cases.Ref(subject)
+	image := schema.GroupKind{Group: subject.Group, Kind: subject.Kind}
+	investigation := &triagev1alpha1.Investigation{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "brotli", UID: "5b0c1f8e-0000-4000-8000-000000000001"},
+		Spec: triagev1alpha1.InvestigationSpec{
+			PlaybookRef: triagev1alpha1.PlaybookReference{Name: Playbook}, MaxCases: 50, Context: ptr.To(Context)},
+	}
+	setup := &Setup{
+		Playbook: &configv1alpha1.Playbook{
+			ObjectMeta: metav1.ObjectMeta{Name: Playbook},
+			Spec: configv1alpha1.PlaybookSpec{
+				Subject: configv1alpha1.GroupKind{Group: ptr.To(subject.Group), Kind: subject.Kind},
+				Findings: &configv1alpha1.PlaybookFindings{
+					Type: FindingsType, Each: "vulnerabilities", Key: []string{"vulnerabilityID", "packageID"}},
+				Triage: &configv1alpha1.PlaybookTriage{
+					AgentProfileRef: configv1alpha1.AgentProfileReference{Name: Profile},
+					Instructions:    &configv1alpha1.Instructions{Inline: ptr.To("Check whether the fix is installed.")},
+					Evidence: &configv1alpha1.TriageEvidence{
+						Include:  []configv1alpha1.TriageEvidenceType{{Type: SBOMType}},
+						OnDemand: []configv1alpha1.TriageEvidenceType{{Type: PresenceType}},
+					},
+					Validations: []configv1alpha1.TriageValidation{{
+						Name:       "pass-cites-the-sbom",
+						Expression: `proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "` + SBOMType + `")`,
+						Message:    "A pass must cite the SBOM.",
+					}},
+				},
+			},
+		},
+		Profile: &configv1alpha1.AgentProfile{
+			ObjectMeta: metav1.ObjectMeta{Name: Profile},
+			Spec: configv1alpha1.AgentProfileSpec{
+				Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+					Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: Profile}}},
+				Instructions: &configv1alpha1.Instructions{Inline: ptr.To("Write for an operator on call.")},
+			},
+		},
+		Investigation: investigation,
+		Assessment: &triagev1alpha1.Assessment{
+			ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(Playbook, subject, key)},
+			Spec: triagev1alpha1.AssessmentSpec{
+				PlaybookRef: triagev1alpha1.PlaybookReference{Name: Playbook}, Subject: subject, FindingKey: key},
+			Status: triagev1alpha1.AssessmentStatus{
+				Attempt:   ptr.To(int32(1)),
+				StartTime: ptr.To(metav1.NewTime(Start)),
+				InvestigationRef: &triagev1alpha1.InvestigationReference{
+					Namespace: investigation.Namespace, Name: investigation.Name, UID: string(investigation.UID)},
+				Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+					Reason: triagev1alpha1.ReasonRunning, LastTransitionTime: metav1.NewTime(Start)}},
+			},
+		},
+		Records: []evidence.Record{
+			{Name: "findings", Type: FindingsType, Source: Source, Subject: ref, Time: Start, CoveragePercent: ptr.To(int32(100)),
+				Data: json.RawMessage(`{"vulnerabilities":[{"vulnerabilityID":"CVE-2026-0001",` +
+					`"packageID":"pkg:deb/debian/libbrotli1@1.0.9","fixedVersion":"1.0.9-2+deb12u2",` +
+					`"sources":["https://security.example/CVE-2026-0001"]}]}`)},
+			{Name: "sbom", Type: SBOMType, Source: Source, Subject: ref, Time: Start, CoveragePercent: ptr.To(int32(100)),
+				Data: json.RawMessage(`{"distribution":"debian-12","packages":[{"name":"base-files","version":"12.4"},` +
+					`{"name":"libc6","version":"2.36-9"},{"name":"zlib1g","version":"1:1.2.13"},` +
+					`{"name":"libbrotli1","version":"1.0.9-2+deb12u2"}]}`)},
+			{Name: "presence", Type: PresenceType, Source: "workloads", Cluster: ptr.To("cluster-a"), Subject: ref, Time: Start,
+				Data: json.RawMessage(`{"workloads":[{"namespace":"shop","name":"web","labels":{"owner":"team-a"}}]}`)},
+		},
+		Types: map[string]evidence.Type{
+			FindingsType: {Subjects: []schema.GroupKind{image}},
+			SBOMType:     {Subjects: []schema.GroupKind{image}},
+			PresenceType: {Subjects: []schema.GroupKind{image}, Withheld: []string{"/workloads/*/labels"}},
+		},
+	}
+	for _, name := range []string{"web", "api"} {
+		result := &fleetv1alpha1.Result{
+			Playbook: Playbook, Subject: ref, Finding: key, Outcome: fleetv1alpha1.OutcomeWarn, Time: metav1.NewTime(Start),
+			Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
+				Namespace: ptr.To("shop"), Name: name},
+		}
+		result.Name = fleetv1alpha1.ResultName(Playbook, result.Subject, key, result.Resource)
+		result.Labels = result.DerivedLabels()
+		setup.Objects = append(setup.Objects, result)
+	}
+	return setup
+}
+
+// Served is a case that vexplain-mcp serves.
+type Served struct {
+	// Client is the fake Kubernetes API and hub, which hold the case's objects.
+	Client client.Client
+	Ledger ledger.Ledger
+	// Evidence is the hub's evidence, to which a test may add.
+	Evidence *evidence.Fake
+	Clock    *clocktesting.FakePassiveClock
+	// Disabled is the agent's switch.
+	Disabled *atomic.Bool
+	// URL is the server's endpoint, and HTTP a client that trusts its certificate and carries no token.
+	URL  string
+	HTTP *http.Client
+	// Assessment is the case's Assessment as the test set it up, and Handle the handle of its attempt.
+	Assessment *triagev1alpha1.Assessment
+	Handle     string
+
+	mu     sync.Mutex
+	tokens map[string]string // the caller of each token
+}
+
+// Serve serves the case of Default, as prepare changed it, until the test ends.
+func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
+	t.Helper()
+	setup := Default()
+	for _, p := range prepare {
+		p(setup)
+	}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		corev1.AddToScheme, configv1alpha1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme,
+	} {
+		require.NoError(t, add(scheme))
+	}
+	objects := append([]client.Object{setup.Assessment, setup.Playbook, setup.Profile, setup.Investigation}, setup.Objects...)
+	s := &Served{
+		Client:     fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(),
+		Ledger:     ledger.NewMemory(),
+		Evidence:   &evidence.Fake{},
+		Clock:      clocktesting.NewFakePassiveClock(Start),
+		Disabled:   &atomic.Bool{},
+		Assessment: setup.Assessment,
+		Handle:     cases.Handle(setup.Assessment.Name, ptr.Deref(setup.Assessment.Status.Attempt, 0)),
+		tokens:     map[string]string{},
+	}
+	for _, r := range setup.Records {
+		s.Evidence.Put(r)
+	}
+	for evidenceType, served := range setup.Types {
+		s.Evidence.Serve(evidenceType, served)
+	}
+	server := httptest.NewTLSServer(mcpserver.New(mcpserver.Options{
+		Client: s.Client, Reader: s.Client, Hub: s.Client, Ledger: s.Ledger, Evidence: s.Evidence,
+		Forwarder: setup.Forwarder, BuiltinRunner: BuiltinRunner, OperatorNamespace: Namespace, Clock: s.Clock,
+		Disabled: func(context.Context) (bool, error) { return s.Disabled.Load(), nil },
+	}).Handler(s.verify))
+	t.Cleanup(server.Close)
+	s.URL, s.HTTP = server.URL+"/mcp", server.Client()
+	return s
+}
+
+// verify names the caller that Token made the token for, and refuses every other token.
+func (s *Served) verify(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	caller, ok := s.tokens[token]
+	if !ok {
+		return nil, fmt.Errorf("%w: nobody was given the token", auth.ErrInvalidToken)
+	}
+	return &auth.TokenInfo{UserID: caller}, nil
+}
+
+// Token returns a new token that names caller to the server.
+func (s *Served) Token(t *testing.T, caller string) string {
+	t.Helper()
+	raw := make([]byte, 16)
+	_, err := rand.Read(raw)
+	require.NoError(t, err)
+	token := hex.EncodeToString(raw)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens[token] = caller
+	return token
+}
+
+// bearer adds a token to every request.
+type bearer struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return b.next.RoundTrip(r)
+}
+
+// Session connects the SDK's client to the server as caller, until the test ends.
+func (s *Served) Session(t *testing.T, caller string) *mcp.ClientSession {
+	t.Helper()
+	httpClient := &http.Client{Transport: bearer{token: s.Token(t, caller), next: s.HTTP.Transport}}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(),
+		&mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}

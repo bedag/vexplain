@@ -1,0 +1,338 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package mcpserver_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
+	"github.com/bedag/vexplain/internal/agent/prompt"
+)
+
+// kindEvidence is the kind of a record's entry, as a tool shows it.
+const kindEvidence = "Evidence"
+
+// record returns the record of the type that the default case's hub holds.
+func record(t *testing.T, evidenceType string) evidence.Record {
+	t.Helper()
+	all := mcpservertest.Default().Records
+	i := slices.IndexFunc(all, func(r evidence.Record) bool { return r.Type == evidenceType })
+	require.GreaterOrEqual(t, i, 0)
+	return all[i]
+}
+
+func TestGetCaseWritesTheFindingThenTheIncludedRecords(t *testing.T) {
+	s := mcpservertest.Serve(t)
+	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+
+	got := entries(t, s)
+	require.Len(t, got, 3)
+	finding, sbomEntry, note := got[0], got[1], got[2]
+	require.Equal(t, ev1, finding.ID)
+	require.Equal(t, fleetv1alpha1.LedgerEntryEvidence, finding.Kind)
+	require.Equal(t, mcpservertest.FindingsType, finding.Record.Type)
+	require.JSONEq(t, `{"vulnerabilityID":"CVE-2026-0001","packageID":"pkg:deb/debian/libbrotli1@1.0.9",`+
+		`"fixedVersion":"1.0.9-2+deb12u2","sources":["https://security.example/CVE-2026-0001"]}`, string(finding.Output))
+	require.Equal(t, ev2, sbomEntry.ID)
+	require.Equal(t, fleetv1alpha1.LedgerEntryEvidence, sbomEntry.Kind)
+	require.Equal(t, mcpservertest.SBOMType, sbomEntry.Record.Type)
+	require.Equal(t, mcpservertest.Source, sbomEntry.Record.Source)
+	require.Equal(t, int32(100), *sbomEntry.Record.CoveragePercent)
+	require.Equal(t, string(record(t, mcpservertest.SBOMType).Data), string(sbomEntry.Output), "the ledger keeps the record whole")
+	require.Equal(t, "ev-3", note.ID)
+	require.Equal(t, fleetv1alpha1.LedgerEntryContext, note.Kind)
+	require.Equal(t, mcpservertest.Context, string(note.Output))
+	for _, e := range got {
+		require.True(t, e.OK, e.ID)
+		require.Equal(t, mcpservertest.Start, e.Time, e.ID)
+		require.Equal(t, getCase, e.Tool, e.ID)
+	}
+
+	want, err := cases.InputHash(mcpservertest.FindingKey(),
+		map[string][]evidence.Record{mcpservertest.SBOMType: {record(t, mcpservertest.SBOMType)}})
+	require.NoError(t, err)
+	require.Equal(t, want, file.InputHash)
+
+	require.Equal(t, ev1, file.Finding.ID)
+	require.Equal(t, kindEvidence, file.Finding.Kind)
+	require.False(t, file.Finding.Stale)
+	require.Contains(t, file.Finding.Excerpt, "CVE-2026-0001")
+	require.Len(t, file.Records, 1)
+	require.Equal(t, ev2, file.Records[0].ID)
+	require.Equal(t, kindEvidence, file.Records[0].Kind)
+	require.Contains(t, file.Records[0].Excerpt, "libbrotli1")
+	require.Equal(t, len(file.Records[0].Excerpt), file.Records[0].Bytes)
+	require.Equal(t, file.Records[0].Bytes, file.Records[0].Total, "an entry that fits is whole")
+	require.Equal(t, mcpservertest.SBOMType, file.Records[0].Record["type"])
+	require.Equal(t, mcpservertest.Source, file.Records[0].Record["source"])
+	require.InDelta(t, 100, file.Records[0].Record["coveragePercent"], 0)
+	require.Equal(t, "Image", file.Records[0].Record["subject"].(map[string]any)["kind"])
+
+	require.Equal(t, mcpservertest.Playbook, file.Case["playbook"])
+	require.Equal(t, "sha256:aa11", file.Case["subject"].(map[string]any)["name"])
+	require.InDelta(t, 2, file.Case["results"].(map[string]any)["warn"], 0, "the counts are those of the hub's results")
+	require.InDelta(t, 2, file.Case["results"].(map[string]any)["resources"], 0)
+	require.NotContains(t, file.Case, "finding", "the finding is shown once, as its entry")
+	require.Equal(t, "default", file.ModelRef)
+	require.InDelta(t, 900, file.Limits["timeoutSeconds"], 0)
+	require.InDelta(t, 4000, file.Limits["toolResultMaxTokens"], 0)
+	require.NotNil(t, file.Tools)
+	require.Empty(t, file.Tools)
+}
+
+func TestGetCaseTwiceWritesOnce(t *testing.T) {
+	s := mcpservertest.Serve(t)
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	first := readCase(t, s, session)
+
+	// A record that changes after the hand-out changes nothing of what the run was given.
+	changed := record(t, mcpservertest.SBOMType)
+	changed.Source, changed.Data = "another-scanner", json.RawMessage(`{"packages":[]}`)
+	s.Evidence.Put(changed)
+	s.Clock.SetTime(mcpservertest.Start.Add(time.Minute))
+
+	require.Equal(t, first, readCase(t, s, session))
+	require.Len(t, entries(t, s), 3)
+}
+
+func TestGetCaseWithAMissingIncludedRecordEndsNothingAndWritesNothing(t *testing.T) {
+	without := func(evidenceType string) func(*mcpservertest.Setup) {
+		return func(c *mcpservertest.Setup) {
+			c.Records = slices.DeleteFunc(c.Records, func(r evidence.Record) bool { return r.Type == evidenceType })
+		}
+	}
+	stale := func(c *mcpservertest.Setup) {
+		for i := range c.Records {
+			if c.Records[i].Type == mcpservertest.SBOMType {
+				c.Records[i].StaleSince = ptr.To(mcpservertest.Start)
+			}
+		}
+	}
+	unserved := func(c *mcpservertest.Setup) { delete(c.Types, mcpservertest.SBOMType) }
+	for name, tc := range map[string]struct {
+		prepare func(*mcpservertest.Setup)
+		names   string
+	}{
+		"no record of an included type":    {without(mcpservertest.SBOMType), mcpservertest.SBOMType},
+		"a stale record of one":            {stale, mcpservertest.SBOMType},
+		"an included type nothing serves":  {unserved, mcpservertest.SBOMType},
+		"no fresh record with the finding": {without(mcpservertest.FindingsType), mcpservertest.FindingsType},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mcpservertest.Serve(t, tc.prepare)
+			text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
+			require.Contains(t, text, tc.names)
+			require.Empty(t, entries(t, s))
+			require.Nil(t, submission(t, s))
+		})
+	}
+}
+
+func TestACaseWithoutAFindingsLineStartsAtItsRecords(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Playbook.Spec.Findings = nil
+		c.Assessment.Spec.FindingKey = nil
+		c.Assessment.Status.InvestigationRef = nil
+	})
+	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+	require.Nil(t, file.Finding)
+	require.Equal(t, ev1, file.Records[0].ID)
+	require.Empty(t, file.Instructions["investigation"])
+	got := entries(t, s)
+	require.Len(t, got, 1, "no finding, and no context without an Investigation")
+	require.Equal(t, mcpservertest.SBOMType, got[0].Record.Type)
+}
+
+func TestTheInstructionsComeInFourParts(t *testing.T) {
+	const procedure = "Settle whether the fix is installed before anything else."
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Playbook.Spec.Triage.Instructions = &configv1alpha1.Instructions{
+			ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "container-cves-instructions", Key: instructionsKey}}
+		c.Objects = append(c.Objects, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: mcpservertest.Namespace, Name: "container-cves-instructions"},
+			Data:       map[string]string{instructionsKey: procedure}})
+	})
+	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+	require.Equal(t, map[string]string{
+		"contract":      prompt.Contract(),
+		"playbook":      procedure,
+		"profile":       "Write for an operator on call.",
+		"investigation": mcpservertest.Context,
+	}, file.Instructions)
+}
+
+func TestInstructionsThatAreMissingAreNeverReplaced(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Playbook.Spec.Triage.Instructions = &configv1alpha1.Instructions{
+			ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "gone", Key: instructionsKey}}
+	})
+	text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
+	require.Contains(t, text, "gone")
+	require.Empty(t, entries(t, s))
+}
+
+func TestTheContextOfAnotherInvestigationOfTheSameNameIsNotGiven(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Investigation.UID = "5b0c1f8e-0000-4000-8000-000000000002" })
+	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+	require.Empty(t, file.Instructions["investigation"])
+	require.Len(t, entries(t, s), 2)
+}
+
+func TestOwnerValuesNeverReachWhatIsShown(t *testing.T) {
+	const owner = "owner-of-the-shop"
+	s := mcpservertest.Serve(t,
+		withData(mcpservertest.PresenceType, json.RawMessage(
+			`{"workloads":[{"namespace":"shop","name":"web","labels":{"owner":"`+owner+`"}}]}`)),
+		func(c *mcpservertest.Setup) {
+			c.Types[mcpservertest.PresenceType] = evidence.Type{
+				Subjects: c.Types[mcpservertest.PresenceType].Subjects, Withheld: []string{"/workloads/0/labels"}}
+			c.Playbook.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{Include: []configv1alpha1.TriageEvidenceType{
+				{Type: mcpservertest.SBOMType}, {Type: mcpservertest.PresenceType}}}
+		})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	file := readCase(t, s, session)
+	presence := file.Records[1]
+	require.Contains(t, presence.Excerpt, `"web"`)
+	for name, args := range map[string]map[string]any{
+		getCase:        {argCase: s.Handle},
+		queryEvidence:  {argCase: s.Handle, argType: mcpservertest.PresenceType},
+		searchEvidence: {argCase: s.Handle, argType: mcpservertest.PresenceType, argQuery: "owner|labels|shop"},
+		readEvidence:   {argCase: s.Handle, fieldID: presence.ID},
+	} {
+		text, isError := call(t, session, name, args)
+		require.False(t, isError, text)
+		require.NotContains(t, text, owner, name)
+		require.NotContains(t, text, "labels", name)
+	}
+
+	got := entries(t, s)
+	require.Len(t, got, 4)
+	require.Contains(t, string(got[2].Output), owner, "the ledger keeps the record whole, for people")
+}
+
+func TestAFindingLosesWhatItsTypeWithholds(t *testing.T) {
+	for _, pointer := range []string{"/vulnerabilities/*/sources", "/vulnerabilities/7/sources", "/*/*/sources"} {
+		t.Run(pointer, func(t *testing.T) {
+			s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+				c.Types[mcpservertest.FindingsType] = evidence.Type{
+					Subjects: c.Types[mcpservertest.FindingsType].Subjects, Withheld: []string{pointer}}
+			})
+			session := s.Session(t, mcpservertest.BuiltinRunner)
+			file := readCase(t, s, session)
+			require.Contains(t, file.Finding.Excerpt, "fixedVersion")
+			require.NotContains(t, file.Finding.Excerpt, "security.example")
+			text, _ := call(t, session, readEvidence, map[string]any{argCase: s.Handle, fieldID: ev1})
+			require.NotContains(t, text, "security.example")
+			require.Contains(t, string(entries(t, s)[0].Output), "security.example")
+		})
+	}
+	for _, pointer := range []string{"", "/vulnerabilities", "/vulnerabilities/0"} {
+		t.Run("all of it: "+pointer, func(t *testing.T) {
+			s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+				c.Types[mcpservertest.FindingsType] = evidence.Type{
+					Subjects: c.Types[mcpservertest.FindingsType].Subjects, Withheld: []string{pointer}}
+			})
+			file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+			require.Empty(t, file.Finding.Excerpt)
+		})
+	}
+}
+
+func TestTheCaseIsCutToItsLimit(t *testing.T) {
+	big := sbom(600, func(i int) string { return fmt.Sprintf("library-%d", i) })
+	s := mcpservertest.Serve(t, withData(mcpservertest.SBOMType, big),
+		withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To(int32(1000))}),
+		func(c *mcpservertest.Setup) {
+			c.Playbook.Spec.Triage.Evidence.Include = append(c.Playbook.Spec.Triage.Evidence.Include,
+				configv1alpha1.TriageEvidenceType{Type: mcpservertest.PresenceType})
+		})
+	file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+
+	require.Equal(t, file.Finding.Bytes, file.Finding.Total, "the finding comes first, and whole")
+	total := len(file.Finding.Excerpt)
+	cut := 0
+	for _, r := range file.Records {
+		total += len(r.Excerpt)
+		require.Equal(t, len(r.Excerpt), r.Bytes, r.ID)
+		if r.Bytes < r.Total {
+			cut++
+			require.True(t, r.Excerpt == "" || strings.HasSuffix(r.Excerpt, "\n"), "%s is cut at a line", r.ID)
+		}
+	}
+	require.LessOrEqual(t, total, 4000)
+	require.Greater(t, total, 3000, "the case uses what it may")
+	require.Equal(t, 2, cut, "the SBOM is cut, and nothing is left for the record after it")
+	require.Equal(t, string(big), string(entries(t, s)[1].Output), "the ledger holds what the case cut")
+}
+
+func TestAnEntryIsCutToTheToolResultsLimit(t *testing.T) {
+	big := sbom(600, func(i int) string { return fmt.Sprintf("library-%d", i) })
+	s := mcpservertest.Serve(t, withData(mcpservertest.SBOMType, big),
+		withLimits(configv1alpha1.AgentLimits{ToolResultMaxTokens: ptr.To(int32(256))}))
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	file := readCase(t, s, session)
+	require.LessOrEqual(t, file.Records[0].Bytes, 1024)
+	require.Less(t, file.Records[0].Bytes, file.Records[0].Total)
+
+	again := records(t, session, map[string]any{argCase: s.Handle, argType: mcpservertest.SBOMType})
+	require.Len(t, again, 1)
+	require.LessOrEqual(t, again[0].Bytes, 1024)
+}
+
+// forwarder offers the tools named, and is never called in these tests.
+type forwarder []string
+
+func (f forwarder) Tools(context.Context, *configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
+	tools := make([]*mcp.Tool, len(f))
+	for i, name := range f {
+		tools[i] = &mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+	}
+	return tools, nil
+}
+
+func (forwarder) Call(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
+	panic("this package forwards no call yet")
+}
+
+func TestGetCaseNamesTheToolsOfTheProfilesMCPServers(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Forwarder = forwarder{fetchTool} })
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	require.Equal(t, []string{fetchTool}, readCase(t, s, session).Tools)
+
+	// The tool is named and not yet served: a call of it is a call of an unknown tool.
+	_, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: fetchTool,
+		Arguments: map[string]any{argCase: s.Handle, "url": "https://security.example/CVE-2026-0001"}})
+	require.Error(t, err)
+	require.Len(t, entries(t, s), 3)
+}
