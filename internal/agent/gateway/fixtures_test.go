@@ -19,12 +19,17 @@ package gateway_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,6 +83,9 @@ const (
 	source    = "https://security.example/CVE-2026-0001"
 	elsewhere = "https://elsewhere.example/more"
 
+	// floodBytes is what a flooding server writes when it is read to the end: far more than an answer can take.
+	floodBytes = 96 << 20
+
 	redacted = "[redacted]"
 	argURL   = "url"
 	argCase  = "case"
@@ -96,7 +104,9 @@ type upstream struct {
 	once sync.Once
 	// down makes the server answer 503, refuse makes it answer 401 with the Authorization header in the error, and
 	// redirect makes it send every request on to another path of its own.
-	down, refuse, redirect atomic.Bool
+	down, refuse, redirect, flood atomic.Bool
+	// flooded is the most bytes that the server wrote of one flood.
+	flooded atomic.Int64
 	// stopped is closed when the server stops, which lets go of a call that slow still holds.
 	stopped chan struct{}
 
@@ -192,6 +202,23 @@ func startUpstream() (u *upstream, stop func()) {
 				"nobody is "+r.Header.Get("Authorization"))
 		case u.redirect.Load():
 			http.Redirect(w, r, "/moved", http.StatusTemporaryRedirect)
+		case u.flood.Load():
+			// A JSON answer that never ends, until nobody reads it any more or floodBytes are written.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"flood":"`))
+			chunk, written := bytes.Repeat([]byte("a"), 64<<10), int64(0)
+			for written < floodBytes {
+				n, err := w.Write(chunk)
+				if written += int64(n); err != nil {
+					break
+				}
+			}
+			for {
+				most := u.flooded.Load()
+				if written <= most || u.flooded.CompareAndSwap(most, written) {
+					break
+				}
+			}
 		default:
 			speaks.ServeHTTP(w, r)
 		}
@@ -249,6 +276,21 @@ func (u *upstream) registered(name string, tools ...string) *configv1alpha1.MCPS
 			CABundle: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: u.server.Certificate().Raw}),
 		},
 	}
+}
+
+// anotherAuthority returns the PEM certificate of an authority that signed no server's certificate.
+func anotherAuthority(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "another authority"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 // sawFetched returns the addresses that fetch was asked for.

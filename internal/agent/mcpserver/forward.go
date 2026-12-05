@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -50,13 +51,17 @@ const (
 	maxEntryErrorLength     = 1024
 )
 
+// recordTimeout bounds the second pass at the gate and the write of a call's entry, which the end of the call's own
+// context doesn't end.
+const recordTimeout = 15 * time.Second
+
 // readTheAllowedTools is the step that failed when the MCPServers that a profile names can't be read.
 const readTheAllowedTools = "read which tools of MCP servers the profile allows"
 
 // forwarding returns the middleware that serves the tools of MCP servers to the caller, a runner: tools/list names
 // them after the case tools, and a call of a tool that is no case tool is forwarded. They are no tools of the SDK's
 // server, which is made anew for every request: to add them there, every request would ask every MCP server for its
-// tools, and only these two need them.
+// tools, which only a list of them needs.
 func (s *Server) forwarding(caller string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
@@ -127,6 +132,8 @@ func (s *Server) forwardedTools(ctx context.Context, caller string) []*mcp.Tool 
 // The server is asked outside the run's lock, where a slow one would hold up the run's other calls. So the call
 // passes the gate twice: before the server is asked, and again, under the lock, before the entry is written. A run
 // that ended, was handed out again or timed out meanwhile gets the gate's answer and no entry.
+//
+// Once the server was asked, the second pass and the write no longer end with the call's context.
 func (s *Server) forward(ctx context.Context, caller, name string, arguments json.RawMessage) (any, error) {
 	// One object that names each argument once: the case is read from what the server will be sent the rest of.
 	args, err := gateway.Object(arguments)
@@ -170,10 +177,14 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 		return nil, fmt.Errorf("the profile of the case %q allows no tool %s", handle, name)
 	}
 	start := s.o.Clock.Now()
-	output, callErr := s.o.Forwarder.Call(ctx, name, own, fromCase(r.entries))
+	output, callErr := s.o.Forwarder.Call(ctx, name, own, s.fromCase(r.entries))
 	entry := ledger.Entry{Kind: fleetv1alpha1.LedgerEntryToolResult, Tool: name, Arguments: own, OK: true, Output: output,
 		Duration: s.o.Clock.Since(start)}
 
+	// The server was asked, so the call is written whatever became of its caller: what a server was asked for a case
+	// is on record, also when the agent has hung up meanwhile.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
 	if r, unlock, err = s.gated(ctx, caller, handle); err != nil {
 		return nil, err
 	}
@@ -230,15 +241,21 @@ func (s *Server) sameCall(r *run, name string, own json.RawMessage) (shown, bool
 	return s.show(r, first, &budget), true
 }
 
-// fromCase returns the check that an address appears in an Evidence entry of the run: the finding, or a record. An
-// address that only a tool's answer holds is one that whoever wrote the answer chose, and is not the case's. The
-// entries are read when a check first asks, which only a tool with an address does.
-func fromCase(entries []ledger.Entry) func(address string) bool {
+// fromCase returns the check that an address appears in an Evidence entry of the run, the finding or a record, as a
+// tool shows the entry: whole, and without the fields that its type withholds. Were an address in a withheld field
+// the case's, an agent could learn the field by asking which of its guesses the check lets through. An entry of
+// which nothing can be shown gives no address, and neither does a tool's answer: an address that only an answer
+// holds is one that whoever wrote the answer chose. The entries are read when a check first asks, which only a tool
+// with an address does.
+func (s *Server) fromCase(entries []ledger.Entry) func(address string) bool {
 	held := sync.OnceValue(func() map[string]bool {
 		addresses := map[string]bool{}
 		for _, e := range entries {
-			if e.Kind == fleetv1alpha1.LedgerEntryEvidence {
-				maps.Copy(addresses, gateway.Addresses(e.Output))
+			if e.Kind != fleetv1alpha1.LedgerEntryEvidence {
+				continue
+			}
+			if shown, err := s.text(e); err == nil {
+				maps.Copy(addresses, gateway.Addresses(shown))
 			}
 		}
 		return addresses

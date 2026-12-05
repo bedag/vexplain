@@ -38,6 +38,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
@@ -443,4 +444,104 @@ func TestAToolWithACaseOfItsOwnIsNotListed(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	require.ElementsMatch(t, append([]string{fetchTool}, caseTools...), names)
+}
+
+// noting returns the MCP servers' tools when the default case's profile may use fetchTool, and what says whether the
+// address of the last call of it was the case's.
+func noting() (*forwards, func() bool) {
+	f := fetching()
+	var wasTheCases atomic.Bool
+	f.answer = func(_ context.Context, _ string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
+		var args map[string]string
+		if err := json.Unmarshal(arguments, &args); err != nil {
+			return nil, err
+		}
+		wasTheCases.Store(fromCase(args[argURL]))
+		return []byte(page), nil
+	}
+	return f, wasTheCases.Load
+}
+
+// What counts as the case's is what the agent was shown of it. The ledger keeps a record whole, with the fields that
+// its type withholds from a model: were an address in such a field the case's, a model could learn the field by
+// asking which of its guesses the check lets through. And an entry of which nothing can be shown gives no address.
+func TestAnAddressIsTheCasesOnlyAsTheAgentWasShownIt(t *testing.T) {
+	const (
+		shownToTheAgent = "https://docs.example/web"
+		withheld        = "https://owner.example/team-a"
+		inTheSBOM       = "https://packages.example/libbrotli1"
+	)
+	f, wasTheCases := noting()
+	var gone atomic.Bool
+	s := mcpservertest.Serve(t,
+		withData(mcpservertest.PresenceType, json.RawMessage(`{"workloads":[{"namespace":"shop","name":"web",`+
+			`"homepage":"`+shownToTheAgent+`","labels":{"runbook":"`+withheld+`"}}]}`)),
+		withData(mcpservertest.SBOMType, json.RawMessage(`{"packages":[{"name":"libbrotli1","homepage":"`+inTheSBOM+`"}]}`)),
+		func(c *mcpservertest.Setup) {
+			c.Options = func(o *mcpserver.Options) { o.Forwarder, o.Evidence = f, unserved{Reader: o.Evidence, gone: &gone} }
+		})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session)
+	require.Len(t, records(t, session, map[string]any{argCase: s.Handle, argType: mcpservertest.PresenceType}), 1)
+	require.Contains(t, string(entries(t, s)[3].Output), withheld, "the ledger keeps the record whole")
+
+	fetched(t, session, fetch(s.Handle, shownToTheAgent))
+	require.True(t, wasTheCases())
+	fetched(t, session, fetch(s.Handle, withheld))
+	require.False(t, wasTheCases(), "an address in a field that the agent isn't shown is not the case's")
+	fetched(t, session, fetch(s.Handle, inTheSBOM))
+	require.True(t, wasTheCases())
+
+	gone.Store(true)
+	again := fetch(s.Handle, inTheSBOM)
+	again["note"] = "another call"
+	fetched(t, session, again)
+	require.False(t, wasTheCases(), "an entry that can't be shown gives no address")
+}
+
+// strict is the run's ledger when it does nothing for a call that has ended, as the hub does nothing for one.
+type strict struct{ ledger.Ledger }
+
+func (l strict) Append(ctx context.Context, assessment string, attempt int32, e ledger.Entry) (ledger.Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return ledger.Entry{}, err
+	}
+	return l.Ledger.Append(ctx, assessment, attempt, e)
+}
+
+func (l strict) Entries(ctx context.Context, assessment string, attempt int32) ([]ledger.Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return l.Ledger.Entries(ctx, assessment, attempt)
+}
+
+// A call whose context ends while its server is asked still leaves its entry: what a server was asked for a case is
+// on record, whoever waits for the answer. The SDK's handler detaches a call from its HTTP request, so the test calls
+// the forwarding path itself, over what the fixture serves.
+func TestACallThatEndsWhileItsServerIsAskedIsStillInTheLedger(t *testing.T) {
+	f := fetching()
+	ctx, hangUp := context.WithCancel(t.Context())
+	f.answer = func(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
+		hangUp()
+		return nil, errors.New("the agent hung up")
+	}
+	var served mcpserver.Options
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Options = func(o *mcpserver.Options) {
+			o.Forwarder, o.Ledger = f, strict{o.Ledger}
+			served = *o
+		}
+	})
+	arguments, err := json.Marshal(fetch(s.Handle, source))
+	require.NoError(t, err)
+
+	_, err = mcpserver.New(served).Forward(ctx, mcpservertest.BuiltinRunner, fetchTool, arguments)
+	require.ErrorContains(t, err, ev1, "the call is answered as any failed call")
+	require.Error(t, ctx.Err())
+	stored := entries(t, s)
+	require.Len(t, stored, 1)
+	require.Equal(t, fleetv1alpha1.LedgerEntryToolResult, stored[0].Kind)
+	require.False(t, stored[0].OK)
+	require.Contains(t, stored[0].Error, "the agent hung up")
 }

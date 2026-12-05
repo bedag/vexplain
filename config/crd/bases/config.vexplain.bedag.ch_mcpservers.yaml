@@ -166,12 +166,17 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
               url:
-                description: url is the server's endpoint, which speaks MCP over streamable
-                  HTTP. HTTPS only, and redirects are refused.
+                description: |-
+                  url is the server's endpoint, which speaks MCP over streamable HTTP. HTTPS only, and redirects are refused. It
+                  holds no query and no user: a credential belongs in headersFrom, whose values come from Secrets and show nowhere.
                 maxLength: 2048
                 minLength: 1
                 pattern: ^https://
                 type: string
+                x-kubernetes-validations:
+                - message: 'the URL holds no ? and no @: credentials belong in headersFrom,
+                    whose values come from Secrets'
+                  rule: '!self.contains(''?'') && !self.contains(''@'')'
             required:
             - toolNames
             - url

@@ -68,11 +68,13 @@ type MCPServerSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
 	Description *string `json:"description,omitempty"`
-	// url is the server's endpoint, which speaks MCP over streamable HTTP. HTTPS only, and redirects are refused.
+	// url is the server's endpoint, which speaks MCP over streamable HTTP. HTTPS only, and redirects are refused. It
+	// holds no query and no user: a credential belongs in headersFrom, whose values come from Secrets and show nowhere.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:validation:Pattern=`^https://`
+	// +kubebuilder:validation:XValidation:rule="!self.contains('?') && !self.contains('@')",message="the URL holds no ? and no @: credentials belong in headersFrom, whose values come from Secrets"
 	URL string `json:"url,omitempty"`
 	// timeoutSeconds bounds each request to the server, in seconds. It defaults to 30.
 	// +optional

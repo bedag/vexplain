@@ -18,12 +18,17 @@ package gateway_test
 
 import (
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -384,4 +389,77 @@ func TestAnAnswerIsKeptWhole(t *testing.T) {
 	require.JSONEq(t, `{"content":[{"type":"text","text":"a picture for [redacted]"},`+
 		`{"type":"image","mimeType":"image/png","data":"iVBORw=="}]}`, string(answer))
 	require.NotContains(t, string(answer), secret)
+}
+
+// An MCPServer's address is the cluster's own, and none of the agent's or of whoever reads the ledger: an error says
+// which MCPServer failed, and how, without the address that Go's errors quote.
+func TestAnErrorNamesTheMCPServerAndNeverItsAddress(t *testing.T) {
+	down, redirecting := serveUpstream(t), serveUpstream(t)
+	down.down.Store(true)
+	redirecting.redirect.Store(true)
+	silent, stop := startUpstream()
+	stop() // nothing listens at its address any more
+
+	for name, up := range map[string]*upstream{"a server that is down": down, "a redirect": redirecting, "no server": silent} {
+		g := over(t, up.registered(advisories, toolSearch))
+		_, err := g.Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
+		require.ErrorContains(t, err, "the MCPServer advisories", name)
+		ctx, log := logged(t)
+		tools, listErr := g.Tools(ctx, allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
+		require.NoError(t, listErr, name)
+		require.Empty(t, tools, name)
+		require.NotEmpty(t, log(), name)
+
+		address := up.server.Listener.Addr().String()
+		host, _, splitErr := net.SplitHostPort(address)
+		require.NoError(t, splitErr)
+		for _, text := range []string{err.Error(), log()} {
+			require.NotContains(t, text, address, name)
+			require.NotContains(t, text, host, name)
+		}
+	}
+}
+
+func TestAServerWhoseCertificateIsNotUnderTheBundleIsRefused(t *testing.T) {
+	up := serveUpstream(t)
+	systemRoots, another, noCertificate := up.registered(advisories, toolSearch), up.registered(advisories, toolSearch), up.registered(advisories, toolSearch)
+	systemRoots.Spec.CABundle = nil
+	another.Spec.CABundle = anotherAuthority(t)
+	noCertificate.Spec.CABundle = []byte("no certificate")
+
+	for name, server := range map[string]*configv1alpha1.MCPServer{
+		"no bundle, so the system's roots":   systemRoots,
+		"the bundle of another authority":    another,
+		"a bundle that holds no certificate": noCertificate,
+	} {
+		_, err := over(t, server).Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
+		require.ErrorContains(t, err, "certificate", name)
+	}
+	require.Zero(t, up.requests.Load(), "no request reached a server whose certificate wasn't checked")
+}
+
+// A server can't fill the memory with a response that no answer within the cap needs: the response is cut off, and
+// the call fails.
+func TestAResponsePastWhatAnAnswerCanTakeIsCutOff(t *testing.T) {
+	up := serveUpstream(t)
+	up.flood.Store(true)
+	g := over(t, up.registered(advisories, toolSearch))
+
+	_, err := g.Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
+	require.ErrorContains(t, err, strconv.Itoa(gateway.MaxAnswerBytes), "the error names the cap")
+	require.Eventually(t, func() bool { return up.flooded.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
+	require.Less(t, up.flooded.Load(), int64(floodBytes), "the response was not read to its end")
+}
+
+// The headers are credentials, so they leave over HTTPS alone, whatever an MCPServer's URL says.
+func TestAServerIsReachedOverHTTPSAlone(t *testing.T) {
+	var requests atomic.Int64
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(plain.Close)
+	server := &configv1alpha1.MCPServer{ObjectMeta: metav1.ObjectMeta{Name: advisories},
+		Spec: configv1alpha1.MCPServerSpec{URL: plain.URL + "/mcp", ToolNames: []string{toolSearch}}}
+
+	_, err := over(t, server).Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
+	require.ErrorContains(t, err, "HTTPS")
+	require.Zero(t, requests.Load(), "the server was asked nothing")
 }

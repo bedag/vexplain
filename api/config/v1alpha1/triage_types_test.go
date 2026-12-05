@@ -225,6 +225,16 @@ var _ = Describe("What an admin sets for the triage plane", func() {
 		Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.toolNames"))
 	})
 
+	It("refuses an MCPServer whose URL could carry a credential", func() {
+		for _, url := range []string{"https://advisories.example/mcp?key=abc", "https://user:abc@advisories.example/mcp"} {
+			obj := &configv1alpha1.MCPServer{
+				ObjectMeta: metav1.ObjectMeta{Name: apiName("advisories")},
+				Spec:       configv1alpha1.MCPServerSpec{URL: url, ToolNames: []string{"lookup"}},
+			}
+			Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.url", "headersFrom"), url)
+		}
+	})
+
 	It("defaults the agent's limits", func() {
 		obj := agentProfile(builtin(), configv1alpha1.AgentProfileSpec{})
 		createObject(obj)

@@ -35,6 +35,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -336,7 +337,7 @@ func (g *Gateway) headers(ctx context.Context, server *configv1alpha1.MCPServer)
 
 // redactor returns what replaces each header's value in a text by "[redacted]": the value as it is and as JSON writes
 // it, and, of a value such as "Bearer abc", the credentials after the scheme too, since a server that refuses a token
-// repeats it without its scheme. The longest goes first, so that no value is replaced only in part.
+// repeats it without its scheme.
 func redactor(headers http.Header) *strings.Replacer {
 	var secrets []string
 	add := func(secret string) {
@@ -356,18 +357,37 @@ func redactor(headers http.Header) *strings.Replacer {
 			}
 		}
 	}
-	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	pairs := make([]string, 0, 2*len(secrets))
-	for _, secret := range secrets {
-		pairs = append(pairs, secret, redacted)
+	return replacing(secrets, redacted)
+}
+
+// replacing returns what replaces each of the texts by with, the longest first, so that none is replaced only in
+// part. A text of no length is none.
+func replacing(texts []string, with string) *strings.Replacer {
+	texts = slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return text == "" })
+	slices.SortFunc(texts, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(texts))
+	for _, text := range texts {
+		pairs = append(pairs, text, with)
 	}
 	return strings.NewReplacer(pairs...)
+}
+
+// withoutAddress returns what replaces the server's address in an error by "[address]": the URL, and its host with
+// and without the scheme and the port, as Go's errors of a connection quote them. An error names its MCPServer, and
+// the address stays where the admin wrote it: it is none of the agent's, nor of whoever reads a ledger or a log.
+func withoutAddress(server *configv1alpha1.MCPServer) *strings.Replacer {
+	parts := []string{server.Spec.URL}
+	if address, err := url.Parse(server.Spec.URL); err == nil && address.Host != "" {
+		parts = append(parts, address.Scheme+"://"+address.Host, address.Host, address.Hostname())
+	}
+	return replacing(parts, "[address]")
 }
 
 // ask opens a session with the server, runs f in it and closes it, within the MCPServer's timeout. The server's
 // certificate is checked against the MCPServer's caBundle, or the system's roots without one. f gets what replaces
 // the headers' values in a text, for what it returns besides its error. Every error of ask but a *headerError, which
-// names a Secret and is returned before anything is read of it, has passed that replacement.
+// names a Secret and is returned before anything is read of it, has passed that replacement, and names the MCPServer
+// without its address.
 //
 // shortcut: no session is kept, so every call pays a TLS handshake and MCP's initialisation; keep one per MCPServer
 // when the handshake shows in a run's time.
@@ -378,8 +398,13 @@ func (g *Gateway) ask(ctx context.Context, server *configv1alpha1.MCPServer,
 		return err
 	}
 	redact := redactor(headers)
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	// A transport of the call's own: the process's default one may be wrapped, and nothing of it is needed. The call's
+	// deadline bounds every step, so the transport needs no timeout of its own.
+	transport := &http.Transport{
+		Proxy:             http.ProxyFromEnvironment,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+		ForceAttemptHTTP2: true,
+	}
 	if len(server.Spec.CABundle) > 0 {
 		roots := x509.NewCertPool()
 		if !roots.AppendCertsFromPEM(server.Spec.CABundle) {
@@ -418,7 +443,7 @@ func (g *Gateway) ask(ctx context.Context, server *configv1alpha1.MCPServer,
 	case timed.Err() != nil && ctx.Err() == nil:
 		return fmt.Errorf("the MCPServer %s did not answer in its time (timeoutSeconds: %d)", server.Name, seconds)
 	}
-	return fmt.Errorf("the MCPServer %s: %s", server.Name, redact.Replace(err.Error()))
+	return fmt.Errorf("the MCPServer %s: %s", server.Name, withoutAddress(server).Replace(redact.Replace(err.Error())))
 }
 
 // sending adds the headers to every request, which must go over HTTPS, ends it when until does, and bounds what is
