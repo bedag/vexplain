@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,11 +31,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 	"github.com/bedag/vexplain/internal/agent/prompt"
@@ -338,4 +341,165 @@ func TestGetCaseNamesTheToolsOfTheProfilesMCPServers(t *testing.T) {
 		Arguments: map[string]any{argCase: s.Handle, "url": "https://security.example/CVE-2026-0001"}})
 	require.Error(t, err)
 	require.Len(t, entries(t, s), 3)
+}
+
+// The counts of a case that has no result in the hub are unknown, and a validation over them, such as "no result
+// fails", would hold on zeros that nobody counted. So such a case is not served at all.
+func TestACaseWithoutAResultInTheHubIsNotServed(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		// The hub holds results of the subject's other finding alone.
+		for _, object := range c.Objects {
+			object.(*fleetv1alpha1.Result).Finding = map[string]string{"vulnerabilityID": otherVulnerability, "packageID": "pkg:deb/debian/zlib1g@1.2.13"}
+		}
+	})
+	text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
+	require.Contains(t, text, noResult)
+	require.Empty(t, entries(t, s))
+}
+
+// What is withheld of an entry is decided by the entry and by the catalog's word on its type, never by the playbook as
+// it is now: a playbook that is edited during a run must not uncover a finding's withheld fields.
+func TestWhatAFindingWithholdsDoesntFollowThePlaybook(t *testing.T) {
+	for name, edit := range map[string]func(*configv1alpha1.Playbook){
+		"the findings line is gone":        func(p *configv1alpha1.Playbook) { p.Spec.Findings = nil },
+		"the list has another name":        func(p *configv1alpha1.Playbook) { p.Spec.Findings.Each = "findings" },
+		"the findings are of another type": func(p *configv1alpha1.Playbook) { p.Spec.Findings.Type = mcpservertest.SBOMType },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+				c.Types[mcpservertest.FindingsType] = evidence.Type{
+					Subjects: c.Types[mcpservertest.FindingsType].Subjects, Withheld: []string{"/vulnerabilities/*/sources"}}
+				// The findings record is in the case too, so that a search reaches both its entry and the finding's.
+				c.Playbook.Spec.Triage.Evidence.Include = append(c.Playbook.Spec.Triage.Evidence.Include,
+					configv1alpha1.TriageEvidenceType{Type: mcpservertest.FindingsType})
+			})
+			session := s.Session(t, mcpservertest.BuiltinRunner)
+			readCase(t, s, session)
+
+			playbook := &configv1alpha1.Playbook{}
+			require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, playbook))
+			edit(playbook)
+			require.NoError(t, s.Client.Update(t.Context(), playbook))
+
+			for tool, args := range map[string]map[string]any{
+				getCase:        {argCase: s.Handle},
+				readEvidence:   {argCase: s.Handle, fieldID: ev1},
+				searchEvidence: {argCase: s.Handle, argType: mcpservertest.FindingsType, argQuery: "security|sources|fixed"},
+			} {
+				text, _ := call(t, session, tool, args)
+				require.NotContains(t, text, "security.example", tool)
+			}
+			text, isError := call(t, session, readEvidence, map[string]any{argCase: s.Handle, fieldID: ev1})
+			require.False(t, isError, text)
+			require.Contains(t, text, "fixedVersion", "the rest of the finding is still shown")
+		})
+	}
+}
+
+// appendEntry writes an entry into the served run's ledger, as a server of another version could have.
+func appendEntry(t *testing.T, s *mcpservertest.Served, e ledger.Entry) {
+	t.Helper()
+	e.OK, e.Time = true, mcpservertest.Start
+	_, err := s.Ledger.Append(t.Context(), s.Assessment.Name, 1, e)
+	require.NoError(t, err)
+}
+
+// An entry of which nobody can say what it withholds shows nothing, and says so: read as an empty record, it would
+// tell the agent that the record holds nothing.
+func TestAnEntryThatCantBeShownSaysSo(t *testing.T) {
+	sbomRecord := record(t, mcpservertest.SBOMType)
+	t.Run("a finding that doesn't name its list", func(t *testing.T) {
+		s := mcpservertest.Serve(t)
+		findings := record(t, mcpservertest.FindingsType)
+		appendEntry(t, s, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: getCase, Record: &findings,
+			Arguments: json.RawMessage(`{"part":"finding"}`), Output: []byte(`{"sources":["https://security.example/x"]}`)})
+		text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), readEvidence, map[string]any{argCase: s.Handle, fieldID: ev1})
+		require.Contains(t, text, cantBeShown)
+		require.NotContains(t, text, "security.example")
+	})
+	t.Run("a record without its envelope", func(t *testing.T) {
+		s := mcpservertest.Serve(t)
+		appendEntry(t, s, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: queryEvidence, Output: sbomRecord.Data})
+		text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), readEvidence, map[string]any{argCase: s.Handle, fieldID: ev1})
+		require.Contains(t, text, cantBeShown)
+		require.NotContains(t, text, "libbrotli1")
+	})
+	t.Run("a record whose type is no longer served", func(t *testing.T) {
+		var gone atomic.Bool
+		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+			c.Options = func(o *mcpserver.Options) { o.Evidence = unserved{Reader: o.Evidence, gone: &gone} }
+		})
+		session := s.Session(t, mcpservertest.BuiltinRunner)
+		require.Empty(t, readCase(t, s, session).Records[0].Note)
+		gone.Store(true)
+
+		shownNow := readCase(t, s, session).Records[0]
+		require.Contains(t, shownNow.Note, cantBeShown)
+		require.Empty(t, shownNow.Excerpt)
+		require.Zero(t, shownNow.Total)
+		for tool, args := range map[string]map[string]any{
+			readEvidence:   {argCase: s.Handle, fieldID: ev2},
+			searchEvidence: {argCase: s.Handle, argType: mcpservertest.SBOMType, argQuery: brotli},
+		} {
+			text := refused(t, session, tool, args)
+			require.Contains(t, text, cantBeShown, tool)
+			require.NotContains(t, text, "libbrotli1", tool)
+		}
+	})
+	t.Run("a record whose data is no JSON", func(t *testing.T) {
+		s := mcpservertest.Serve(t, withData(mcpservertest.SBOMType, json.RawMessage(`libbrotli1 1.0.9`)))
+		session := s.Session(t, mcpservertest.BuiltinRunner)
+		shownNow := readCase(t, s, session).Records[0]
+		require.Contains(t, shownNow.Note, cantBeShown)
+		require.Empty(t, shownNow.Excerpt)
+		text := refused(t, session, searchEvidence, map[string]any{argCase: s.Handle, argType: mcpservertest.SBOMType, argQuery: brotli})
+		require.Contains(t, text, cantBeShown)
+	})
+}
+
+// unserved is the hub's evidence whose catalog stops serving the SBOM's type once gone is set.
+type unserved struct {
+	evidence.Reader
+	gone *atomic.Bool
+}
+
+func (u unserved) Type(evidenceType string) (evidence.Type, bool) {
+	if u.gone.Load() && evidenceType == mcpservertest.SBOMType {
+		return evidence.Type{}, false
+	}
+	return u.Reader.Type(evidenceType)
+}
+
+// A record that the ledger can't take is found before the first entry is written: a case of which only a part is in
+// the ledger can't be judged, and can't be written again.
+func TestGetCaseWithARecordTheLedgerCantTakeWritesNothing(t *testing.T) {
+	huge := json.RawMessage(`{"blob":"` + strings.Repeat("a", ledger.MaxOutputBytes) + `"}`)
+	s := mcpservertest.Serve(t, withData(mcpservertest.SBOMType, huge))
+	text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
+	require.Contains(t, text, "larger than the ledger takes")
+	require.Contains(t, text, mcpservertest.SBOMType)
+	require.Empty(t, entries(t, s))
+}
+
+// A get_case whose writes failed midway leaves a part of the case. Every later call that needs the case names that,
+// and the run can only end without a verdict.
+func TestACaseThatWasWrittenInPartIsNamedAsSuch(t *testing.T) {
+	s := mcpservertest.Serve(t)
+	findings := record(t, mcpservertest.FindingsType)
+	appendEntry(t, s, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryEvidence, Tool: getCase, Record: &findings,
+		Arguments: json.RawMessage(`{"part":"finding","each":"vulnerabilities","of":3}`),
+		Output:    []byte(`{"vulnerabilityID":"CVE-2026-0001","packageID":"pkg:deb/debian/libbrotli1@1.0.9"}`)})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	for tool, args := range map[string]map[string]any{
+		getCase:        {argCase: s.Handle},
+		submitProposal: proposal(s.Handle, "Fail", ev1),
+	} {
+		text := refused(t, session, tool, args)
+		require.Contains(t, text, "1 of its 3 entries", tool)
+	}
+	require.Len(t, entries(t, s), 1)
+
+	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
+	require.Empty(t, submission(t, s).InputHash)
 }

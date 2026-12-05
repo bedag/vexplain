@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"k8s.io/utils/ptr"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -69,13 +70,16 @@ func (s *Server) records(ctx context.Context, c cases.Case, t configv1alpha1.Tri
 		if len(served.Subjects) != 1 {
 			return nil, fmt.Errorf("the type %s is about %d kinds, so a key names no subject of it", t.Type, len(served.Subjects))
 		}
+		// The key reads the whole finding, withheld fields included, so the text of its error stays in the log.
 		compiled, err := cases.CompileKey(*t.Key)
 		if err != nil {
-			return nil, fmt.Errorf("the playbook's key of the type %s doesn't compile: %w", t.Type, err)
+			logf.FromContext(ctx).Error(err, "A playbook's key doesn't compile", "type", t.Type)
+			return nil, fmt.Errorf("the playbook's key of the type %s gives no name for the case", t.Type)
 		}
 		name, err := compiled.Name(c)
 		if err != nil {
-			return nil, fmt.Errorf("the playbook's key of the type %s gives no name for the case: %w", t.Type, err)
+			logf.FromContext(ctx).Info("A playbook's key gives no name for a case", "type", t.Type)
+			return nil, fmt.Errorf("the playbook's key of the type %s gives no name for the case", t.Type)
 		}
 		if name == "" || (key != "" && key != name) {
 			return nil, fmt.Errorf("the playbook's key of the type %s names another subject, and no other is read", t.Type)
@@ -210,11 +214,16 @@ func (s *Server) searchEvidence(_ context.Context, r *run, arguments json.RawMes
 			continue
 		}
 		held = true
-		decoder := json.NewDecoder(bytes.NewReader(s.text(r, e)))
+		// An entry that can't be shown can't be searched, and skipping it would read as "nothing matches".
+		text, err := s.text(e)
+		if err != nil {
+			return nil, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(text))
 		decoder.UseNumber() // a number is searched as the record writes it
 		var doc any
-		if decoder.Decode(&doc) != nil {
-			continue
+		if err := decoder.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("nothing of %s can be shown: its data is no JSON", e.ID)
 		}
 		leaves("", doc, func(path, value string) {
 			lowPath, lowValue := strings.ToLower(path), strings.ToLower(value)
@@ -276,7 +285,10 @@ func (s *Server) readEvidence(_ context.Context, r *run, arguments json.RawMessa
 		return nil, fmt.Errorf("%s is no entry of this run's ledger", args.ID)
 	}
 	most := r.limits.ToolResultMaxTokens * 4
-	text := s.text(r, r.entries[i])
+	text, err := s.text(r.entries[i])
+	if err != nil {
+		return nil, err
+	}
 	// A page holds at least one character, so that paging always ends.
 	page := excerptOf(text, args.Offset, max(min(ptr.Deref(args.Limit, most), most), utf8.UTFMax))
 	return struct {

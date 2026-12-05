@@ -136,7 +136,7 @@ func TestTwoRejectedProposalsAtOnceCountOneRepair(t *testing.T) {
 	s := mcpservertest.Serve(t, slowly)
 	readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
 
-	outcomes := atOnce(t, s, 2, submitProposal, proposal(s.Handle, "Pass", ev1))
+	outcomes := atOnce(t, s, 2, submitProposal, proposal(s.Handle, pass, ev1))
 	require.Equal(t, 1, toolErrors(outcomes), "one of the two comes back for its repair")
 	for _, o := range outcomes {
 		if !o.isError {

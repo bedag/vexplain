@@ -19,6 +19,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -78,7 +79,10 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 	}
 	// A proposal rests on what the run was given, so a run that wasn't given its case proposes nothing.
 	hash, err := inputHash(r)
-	if err != nil {
+	switch {
+	case errors.Is(err, errPartial):
+		return nil, err
+	case err != nil:
 		return nil, fmt.Errorf("%w (%w)", errNoCase, err)
 	}
 	c, err := s.caseOf(ctx, r)
@@ -159,7 +163,8 @@ func (s *Server) submitNoVerdict(ctx context.Context, r *run, arguments json.Raw
 		noVerdict.Reason = string(triagev1alpha1.NoVerdictGaveUp)
 	}
 	submission := ledger.Submission{NoVerdict: &noVerdict, Usage: args.Usage, Model: args.Model}
-	// A run that ends before it was given its case rests on nothing, and says so by having no hash.
+	// A run that wasn't given a record of every type that its playbook includes, or was given its case in part, rests
+	// on less than a case, and says so by having no hash. A playbook that includes nothing has a hash without get_case.
 	if hash, err := inputHash(r); err == nil {
 		submission.InputHash = hash
 	}

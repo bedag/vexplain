@@ -43,7 +43,7 @@ func TestAProposalThatPassesTheCheckEndsTheRun(t *testing.T) {
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	file := readCase(t, s, session)
 
-	args := proposal(s.Handle, "Pass", ev1, ev2)
+	args := proposal(s.Handle, pass, ev1, ev2)
 	args["remediation"] = "Nothing to do."
 	args["properties"] = map[string]any{"vex.status": "not_affected"}
 	args["usage"] = map[string]any{"steps": 3, "inputTokens": 1200, "outputTokens": 340}
@@ -53,7 +53,7 @@ func TestAProposalThatPassesTheCheckEndsTheRun(t *testing.T) {
 	got := submission(t, s)
 	require.NotNil(t, got)
 	require.Equal(t, &agentproposal.Proposal{
-		Outcome: "Pass", Message: "libbrotli1 holds the fix",
+		Outcome: pass, Message: "libbrotli1 holds the fix",
 		Summary:     "The installed version is the one that the advisory names as fixed.",
 		Claims:      []agentproposal.Claim{{Text: "The image installs libbrotli1 1.0.9-2+deb12u2.", EvidenceIDs: []string{ev1, ev2}}},
 		Remediation: "Nothing to do.", Properties: map[string]string{"vex.status": "not_affected"},
@@ -82,13 +82,13 @@ func TestAValidationReadsTheCasesResultsAndItsFinding(t *testing.T) {
 			`case.results.warn == 2 && case.results.resources == 2 && case.finding.fixedVersion == "1.0.9-2+deb12u2"`))
 		session := s.Session(t, mcpservertest.BuiltinRunner)
 		readCase(t, s, session)
-		require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, "Pass", ev2)))
+		require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, pass, ev2)))
 	})
 	t.Run("what doesn't is refused", func(t *testing.T) {
 		s := mcpservertest.Serve(t, validation(`case.results.warn == 0`))
 		session := s.Session(t, mcpservertest.BuiltinRunner)
 		readCase(t, s, session)
-		refused(t, session, submitProposal, proposal(s.Handle, "Pass", ev2))
+		refused(t, session, submitProposal, proposal(s.Handle, pass, ev2))
 	})
 }
 
@@ -97,7 +97,7 @@ func TestOneRepair(t *testing.T) {
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	readCase(t, s, session)
 
-	text := refused(t, session, submitProposal, proposal(s.Handle, "Pass", ev1, "ev-9"))
+	text := refused(t, session, submitProposal, proposal(s.Handle, pass, ev1, "ev-9"))
 	require.Contains(t, text, mustCite)
 	require.Contains(t, text, `"ev-9"`, "the error lists every problem")
 	require.Nil(t, submission(t, s))
@@ -110,9 +110,9 @@ func TestOneRepair(t *testing.T) {
 	require.Contains(t, string(rejected.Output), mustCite)
 	require.Contains(t, string(rejected.Arguments), `"outcome":"Pass"`)
 
-	require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, "Pass", ev1, ev2)))
+	require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, pass, ev1, ev2)))
 	got := submission(t, s)
-	require.Equal(t, "Pass", got.Proposal.Outcome)
+	require.Equal(t, pass, got.Proposal.Outcome)
 	require.Equal(t, int32(1), got.Repairs)
 	require.Len(t, entries(t, s), 5)
 }
@@ -122,7 +122,7 @@ func TestASecondRejectionEndsWithoutAVerdict(t *testing.T) {
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	file := readCase(t, s, session)
 
-	args := proposal(s.Handle, "Pass", ev1)
+	args := proposal(s.Handle, pass, ev1)
 	args["model"] = "model-a"
 	refused(t, session, submitProposal, args)
 	second := answer(t, session, submitProposal, args)
@@ -149,7 +149,7 @@ func TestManyProblemsAreCappedAndFitTheStatus(t *testing.T) {
 
 	// 40 entries that don't exist are 40 problems; that nothing supports the pass and that the validation fails are
 	// two more.
-	args := proposal(s.Handle, "Pass")
+	args := proposal(s.Handle, pass)
 	claims := make([]any, 0, 2)
 	for i := range 2 {
 		ids := make([]any, 0, 20)
@@ -178,6 +178,33 @@ func TestAProposalBeforeTheCaseWasReadIsRefused(t *testing.T) {
 	text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), submitProposal, proposal(s.Handle, "Fail", ev1))
 	require.Contains(t, text, getCase)
 	require.Empty(t, entries(t, s))
+}
+
+// A case whose results are gone from the hub has counts that nobody knows, so no proposal for it is checked: a
+// validation over the counts would hold on zeros. The refusal is no repair, and the run can still end without a verdict.
+func TestAProposalForACaseWithoutAResultInTheHubIsRefused(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{
+			{Name: "nothing-fails", Expression: `case.results.fail == 0`, Message: "A result of the case fails."}}
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session)
+
+	var results fleetv1alpha1.ResultList
+	require.NoError(t, s.Client.List(t.Context(), &results))
+	require.Len(t, results.Items, 2)
+	for i := range results.Items {
+		require.NoError(t, s.Client.Delete(t.Context(), &results.Items[i]))
+	}
+
+	for _, outcome := range []string{pass, "Skip", "Fail", "Warn"} {
+		text := refused(t, session, submitProposal, proposal(s.Handle, outcome, ev2))
+		require.Contains(t, text, noResult, outcome)
+	}
+	require.Len(t, entries(t, s), 3, "a refusal for the hub's sake is no repair, and writes nothing")
+
+	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
+	require.Zero(t, submission(t, s).Repairs)
 }
 
 func TestArgumentsOutsideTheSchemaAreRefused(t *testing.T) {
@@ -234,7 +261,7 @@ func TestAModelCantNameALimitAsItsReason(t *testing.T) {
 			require.Equal(t, limit, noVerdict(mcpservertest.Serve(t), mcpservertest.BuiltinRunner, limit))
 		})
 	}
-	for _, reason := range []string{"ValidatorRejected", "RunnerError", "RunnerNoSubmission", "Pass", ""} {
+	for _, reason := range []string{"ValidatorRejected", "RunnerError", "RunnerNoSubmission", pass, ""} {
 		t.Run("vexplain's runner naming "+reason, func(t *testing.T) {
 			require.Equal(t, "GaveUp", noVerdict(mcpservertest.Serve(t), mcpservertest.BuiltinRunner, reason))
 		})

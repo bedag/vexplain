@@ -45,11 +45,16 @@ const (
 	partContext = "context"
 )
 
-// part is the arguments of an entry that get_case wrote: which part of the case the entry is, and for an included
-// record its type as the playbook names it.
+// part is the arguments of an entry that get_case wrote: which part of the case the entry is, and what a later call
+// must know of it without asking the playbook, which can change during a run. Type is an included record's type as
+// the playbook named it. Each is the list of its record that a finding is an entry of, by which the fields that its
+// type withholds are found. Of is how many entries the whole case has, by which a case that was written in part is
+// told from a whole one.
 type part struct {
 	Part string `json:"part"`
 	Type string `json:"type,omitempty"`
+	Each string `json:"each,omitempty"`
+	Of   int    `json:"of,omitempty"`
 }
 
 // partOf returns the part of the case that e is, and nothing for an entry that get_case didn't write.
@@ -61,8 +66,17 @@ func partOf(e ledger.Entry) part {
 	return p
 }
 
-// errNoCase refuses what needs the case's finding or its included records before the run was given them.
-var errNoCase = errors.New("the run has not read its case: call " + toolGetCase + " first")
+var (
+	// errNoCase refuses what needs the case's finding or its included records before the run was given them.
+	errNoCase = errors.New("the run has not read its case: call " + toolGetCase + " first")
+	// errPartial refuses what needs the case when a call of get_case failed after it had written a part of it. An
+	// entry is never written again, so the run has no whole case, and can only end without a verdict.
+	errPartial = errors.New("an earlier " + toolGetCase + " failed before it had written the whole case into the " +
+		"ledger, so the run can't be judged: end it with " + toolSubmitNoVerdict)
+	// errNoResult refuses a case of which the hub holds no result: its counts are unknown, and an expression over
+	// them would hold or fail on zeros that nobody counted.
+	errNoResult = errors.New("the hub holds no result of the case now, so nobody knows its counts")
+)
 
 // instructions are the four texts that an agent follows, in their order.
 type instructions struct {
@@ -86,8 +100,8 @@ type caseFile struct {
 
 // getCase returns the case. Its first call for a run writes the case into the ledger: the finding, each included
 // record, and the note of the Investigation. Every later call returns those entries, whatever the hub holds by then.
-// Everything that can fail is read before the first entry is written, so that a call that fails leaves no part of a
-// case behind.
+// Everything is read, and every entry's size checked, before the first entry is written, so that a call that fails
+// until then leaves nothing behind. Only a write that fails leaves a part of the case, which every later call names.
 func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, error) {
 	c, err := s.counted(ctx, r)
 	if err != nil {
@@ -135,18 +149,19 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 
 // handOver writes the case into the run's ledger, and reads the run's entries anew: the finding first, then each
 // included record, then the Investigation's note. It writes nothing when the finding or an included record is missing
-// or stale, since the agent would judge on less than the playbook promises.
+// or stale, since the agent would judge on less than the playbook promises, nor when the ledger can't take an entry.
 func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string) error {
-	given := func(p part, record *evidence.Record, output []byte) ledger.Entry {
-		arguments, _ := json.Marshal(p) // two strings cannot fail to marshal
+	var wanted []ledger.Entry
+	var parts []part
+	want := func(p part, record *evidence.Record, output []byte) {
 		kind := fleetv1alpha1.LedgerEntryEvidence
 		if record == nil {
 			kind = fleetv1alpha1.LedgerEntryContext
 		}
-		return ledger.Entry{Kind: kind, Tool: toolGetCase, Arguments: arguments, OK: true, Record: record, Output: output,
-			Time: s.o.Clock.Now()}
+		parts = append(parts, p)
+		wanted = append(wanted, ledger.Entry{Kind: kind, Tool: toolGetCase, OK: true, Record: record, Output: output,
+			Time: s.o.Clock.Now()})
 	}
-	var wanted []ledger.Entry
 	if findings := r.playbook.Spec.Findings; findings != nil {
 		if _, served := s.o.Evidence.Type(findings.Type); !served {
 			return fmt.Errorf("nothing serves the type %s of the case's finding", findings.Type)
@@ -164,7 +179,7 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 			return s.unavailable(ctx, "write the case's finding", err)
 		}
 		c.Finding = finding
-		wanted = append(wanted, given(part{Part: partFinding}, record, output))
+		want(part{Part: partFinding, Type: findings.Type, Each: findings.Each}, record, output)
 	}
 	include := map[string][]evidence.Record{}
 	for _, t := range included(r.playbook) {
@@ -175,14 +190,22 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 		// Every included type is hashed, also one without a record, which makes the case incomplete.
 		include[t.Type] = records
 		for i := range records {
-			wanted = append(wanted, given(part{Part: partInclude, Type: t.Type}, &records[i], records[i].Data))
+			want(part{Part: partInclude, Type: t.Type}, &records[i], records[i].Data)
 		}
 	}
 	if _, err := cases.InputHash(c.FindingKey, include); err != nil {
 		return err
 	}
 	if note != "" {
-		wanted = append(wanted, given(part{Part: partContext}, nil, []byte(note)))
+		want(part{Part: partContext}, nil, []byte(note))
+	}
+	for i := range wanted {
+		if len(wanted[i].Output) > ledger.MaxOutputBytes {
+			return fmt.Errorf("a record of the type %s is larger than the ledger takes, so the case can't be handed over",
+				parts[i].Type)
+		}
+		parts[i].Of = len(wanted)
+		wanted[i].Arguments, _ = json.Marshal(parts[i]) // strings and a number cannot fail to marshal
 	}
 	for _, e := range wanted {
 		if _, err := s.write(ctx, r, e); err != nil {
@@ -224,25 +247,35 @@ func included(p *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 
 // inputHash returns the hash of what the run was given: the finding's key and the included records, as get_case wrote
 // them into the ledger, whose outputs are the records' data as the hub gave it. The triage controller hashes the hub's
-// records the same way, so the two agree while the evidence is what the run read. It is cases.ErrIncomplete for a run
-// that wasn't given a record of every included type.
+// records the same way, so the two agree while the evidence is what the run read. It is errPartial for a case that was
+// written in part, and cases.ErrIncomplete for a run that wasn't given a record of every included type.
 func inputHash(r *run) (string, error) {
 	include := map[string][]evidence.Record{}
 	for _, t := range included(r.playbook) {
 		include[t.Type] = nil
 	}
+	written, whole := 0, 0
 	for _, e := range r.entries {
-		if p := partOf(e); p.Part == partInclude && e.Record != nil {
+		p := partOf(e)
+		if p.Part == "" {
+			continue
+		}
+		written, whole = written+1, max(whole, p.Of)
+		if p.Part == partInclude && e.Record != nil {
 			record := *e.Record
 			record.Data = e.Output
 			include[p.Type] = append(include[p.Type], record)
 		}
 	}
+	if written < whole {
+		return "", fmt.Errorf("%w (the ledger holds %d of its %d entries)", errPartial, written, whole)
+	}
 	return cases.InputHash(r.assessment.Spec.FindingKey, include)
 }
 
 // counted returns the case of the run with the counts of its results, which the hub's Results give, and without its
-// finding. A case without a result, such as one whose finding is gone, counts nothing.
+// finding. It is errNoResult for a case without a result, such as one whose finding is gone: its counts would be zeros
+// that nobody counted, over which a validation such as "no result fails" would hold.
 //
 // shortcut: it lists every result of the playbook about the subject, of every finding, since a Result has no label of
 // its finding; give it one when a subject's results show in the time of a call.
@@ -258,21 +291,26 @@ func (s *Server) counted(ctx context.Context, r *run) (cases.Case, error) {
 	for _, grouped := range cases.Group(c.Playbook, results.Items) {
 		if grouped.Name() == r.assessment.Name {
 			c.Results, c.Since = grouped.Results, grouped.Since
+			return c, nil
 		}
 	}
-	return c, nil
+	return cases.Case{}, errNoResult
 }
 
 // caseOf returns the case as the expressions of its playbook read it: with its counts, and with the finding that the
-// run was given, which is the ledger's and not the hub's of now. It is errNoCase before get_case wrote the finding.
+// run was given, which is the ledger's and not the hub's of now. It is errNoCase when the playbook has a findings line
+// and get_case wrote no finding.
 func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
 	c, err := s.counted(ctx, r)
-	if err != nil || r.playbook.Spec.Findings == nil {
+	if err != nil {
 		return c, err
 	}
 	i := slices.IndexFunc(r.entries, func(e ledger.Entry) bool { return partOf(e).Part == partFinding })
-	if i < 0 {
+	switch {
+	case i < 0 && r.playbook.Spec.Findings != nil:
 		return cases.Case{}, errNoCase
+	case i < 0:
+		return c, nil
 	}
 	// Integers decode as int64, as the engine decodes a finding for a rule.
 	if err := k8sjson.Unmarshal(r.entries[i].Output, &c.Finding); err != nil {

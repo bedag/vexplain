@@ -47,7 +47,7 @@ func withAdvisories(c *mcpservertest.Setup) {
 	c.Playbook.Spec.Triage.Evidence.OnDemand = append(c.Playbook.Spec.Triage.Evidence.OnDemand,
 		configv1alpha1.TriageEvidenceType{Type: advisoryType, Key: ptr.To("case.finding.vulnerabilityID")})
 	c.Types[advisoryType] = evidence.Type{Subjects: []schema.GroupKind{vulnerability}}
-	for _, id := range []string{"CVE-2026-0001", "CVE-2026-0002"} {
+	for _, id := range []string{"CVE-2026-0001", otherVulnerability} {
 		c.Records = append(c.Records, evidence.Record{
 			Name: id, Type: advisoryType, Source: "advisories", Time: mcpservertest.Start,
 			Subject: fleetv1alpha1.ObjectRef{Group: ptr.To(vulnerability.Group), Kind: vulnerability.Kind, Name: id},
@@ -107,7 +107,7 @@ func TestAnotherSubjectIsRefused(t *testing.T) {
 			map[string]any{argCase: s.Handle, argType: mcpservertest.PresenceType, argKey: "sha256:bb22"})
 	})
 	t.Run("a key other than the entry's", func(t *testing.T) {
-		text := refused(t, session, queryEvidence, map[string]any{argCase: s.Handle, argType: advisoryType, argKey: "CVE-2026-0002"})
+		text := refused(t, session, queryEvidence, map[string]any{argCase: s.Handle, argType: advisoryType, argKey: otherVulnerability})
 		require.NotContains(t, text, `"id"`)
 	})
 	require.Len(t, entries(t, s), 3)
@@ -125,6 +125,32 @@ func TestAnotherSubjectIsRefused(t *testing.T) {
 		}
 		require.Len(t, entries(t, s), 4)
 	})
+}
+
+// A key is evaluated over the whole finding, withheld fields included, so the text of its error is not the caller's
+// to read: the refusal names the type alone.
+func TestAKeyThatFailsSaysNothingOfTheFinding(t *testing.T) {
+	for name, key := range map[string]string{
+		"a key that fails":            `case.finding.sources[7]`,
+		"a key that gives no text":    `case.finding.sources`,
+		"a key that doesn't compile":  `case.finding.`,
+		"a key that names no subject": `""`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mcpservertest.Serve(t, withAdvisories, func(c *mcpservertest.Setup) {
+				onDemand := c.Playbook.Spec.Triage.Evidence.OnDemand
+				onDemand[len(onDemand)-1].Key = ptr.To(key)
+			})
+			session := s.Session(t, mcpservertest.BuiltinRunner)
+			readCase(t, s, session)
+			text := refused(t, session, queryEvidence, map[string]any{argCase: s.Handle, argType: advisoryType})
+			require.Contains(t, text, advisoryType)
+			for _, leaked := range []string{"security.example", "sources", "index", "list", "Syntax"} {
+				require.NotContains(t, text, leaked)
+			}
+			require.Len(t, entries(t, s), 3)
+		})
+	}
 }
 
 func TestAStaleRecordIsShownAsStale(t *testing.T) {

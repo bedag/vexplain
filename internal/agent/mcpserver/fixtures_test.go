@@ -67,6 +67,20 @@ const (
 	fetchTool = "advisories__fetch"
 )
 
+// What refusals say, where several tests read it.
+const (
+	noResult = "the hub holds no result of the case"
+
+	// pass is the outcome that needs proof.
+	pass = "Pass"
+	// brotli is a term that the default SBOM matches.
+	brotli = "brotli"
+	// otherVulnerability is a vulnerability that the default case is not about.
+	otherVulnerability = "CVE-2026-0002"
+
+	cantBeShown = "can be shown"
+)
+
 var caseTools = []string{getCase, queryEvidence, searchEvidence, readEvidence, submitProposal, submitNoVerdict}
 
 // foreign is the ServiceAccount of an agent that another system hosts.
@@ -90,7 +104,7 @@ func arguments(handle string) map[string]map[string]any {
 	return map[string]map[string]any{
 		getCase:         {argCase: handle},
 		queryEvidence:   {argCase: handle, argType: mcpservertest.PresenceType},
-		searchEvidence:  {argCase: handle, argType: mcpservertest.SBOMType, argQuery: "brotli"},
+		searchEvidence:  {argCase: handle, argType: mcpservertest.SBOMType, argQuery: brotli},
 		readEvidence:    {argCase: handle, fieldID: ev1},
 		submitProposal:  proposal(handle, "Fail", ev1),
 		submitNoVerdict: {argCase: handle, argMessage: "The evidence settles nothing."},
@@ -164,6 +178,7 @@ type shown struct {
 	Excerpt string         `json:"excerpt"`
 	Bytes   int            `json:"bytes"`
 	Total   int            `json:"total"`
+	Note    string         `json:"note"`
 }
 
 // caseFile is get_case's result.

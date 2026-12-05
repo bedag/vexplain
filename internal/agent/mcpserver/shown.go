@@ -19,6 +19,7 @@ package mcpserver
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,7 +30,8 @@ import (
 )
 
 // shown is an entry as a tool shows it: what it is, and an excerpt of its text. An excerpt that was cut has fewer
-// bytes than the text's total, and read_evidence reads on.
+// bytes than the text's total, and read_evidence reads on. Note says why nothing of an entry can be shown, so that
+// such an entry doesn't read as an empty record.
 type shown struct {
 	ID      string    `json:"id"`
 	Kind    string    `json:"kind"`
@@ -38,6 +40,7 @@ type shown struct {
 	Excerpt string    `json:"excerpt"`
 	Bytes   int       `json:"bytes"`
 	Total   int       `json:"total"`
+	Note    string    `json:"note,omitempty"`
 }
 
 // maxShownResources is the most resources that a record's envelope shows; the ledger keeps them all.
@@ -60,10 +63,13 @@ type envelope struct {
 // show returns e as a tool shows it, with an excerpt of at most a tool result's bytes and of what the budget has left,
 // which it takes from the budget.
 func (s *Server) show(r *run, e ledger.Entry, budget *int) shown {
-	text := s.text(r, e)
+	text, err := s.text(e)
 	excerpt := excerptOf(text, 0, min(r.limits.ToolResultMaxTokens*4, *budget))
 	*budget -= len(excerpt)
 	out := shown{ID: e.ID, Kind: string(e.Kind), Stale: stale(e), Excerpt: string(excerpt), Bytes: len(excerpt), Total: len(text)}
+	if err != nil {
+		out.Note = err.Error()
+	}
 	if record := e.Record; record != nil {
 		out.Record = &envelope{
 			Type: record.Type, Source: record.Source, Cluster: record.Cluster, Subject: record.Subject,
@@ -95,30 +101,38 @@ func stale(e ledger.Entry) bool {
 
 // text returns what a tool may show of e, which every tool that shows an entry reads: a record's data without the
 // fields that its type withholds, one field to a line, and any other entry's output as it is. The ledger keeps a
-// record whole, for people, so nothing of a record reaches a caller but through here. A record whose type nothing
-// serves shows nothing, since nobody knows what it withholds.
-func (s *Server) text(r *run, e ledger.Entry) []byte {
+// record whole, for people, so nothing of a record reaches a caller but through here.
+//
+// What is withheld is decided by the entry and by the catalog's word on the entry's type, and never by the playbook,
+// which can change during a run. Where that can't be decided, nothing of the entry is shown, and the error says why:
+// an entry without its record, a type that nothing serves now, a finding that doesn't name the list it is of, and
+// data that is no JSON.
+func (s *Server) text(e ledger.Entry) ([]byte, error) {
 	if e.Kind != fleetv1alpha1.LedgerEntryEvidence {
-		return e.Output
+		return e.Output, nil
 	}
+	unshown := func(why string) ([]byte, error) { return nil, fmt.Errorf("nothing of %s can be shown: %s", e.ID, why) }
 	if e.Record == nil {
-		return nil
+		return unshown("it is a record without its type, so nobody knows what it withholds")
 	}
 	served, ok := s.o.Evidence.Type(e.Record.Type)
 	if !ok {
-		return nil
+		return unshown("nothing serves its type now, so nobody knows what it withholds")
 	}
 	data := json.RawMessage(e.Output)
-	if findings := r.playbook.Spec.Findings; findings != nil && partOf(e).Part == partFinding {
-		data = withholdFinding(data, findings.Each, served.Withheld)
+	if p := partOf(e); p.Part == partFinding {
+		if p.Each == "" {
+			return unshown("it is a finding that doesn't say which list of its record it is of, so nobody knows what it withholds")
+		}
+		data = withholdFinding(data, p.Each, served.Withheld)
 	} else {
 		data = evidence.Withhold(data, served.Withheld)
 	}
 	var lines bytes.Buffer
 	if len(data) == 0 || json.Indent(&lines, data, "", " ") != nil {
-		return nil
+		return unshown("its type withholds all of it, or its data is no JSON")
 	}
-	return lines.Bytes()
+	return lines.Bytes(), nil
 }
 
 // unescape turns a JSON pointer's segment into the key it names.
