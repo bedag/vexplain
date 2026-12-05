@@ -766,7 +766,7 @@ that kagent hosts on Agent Substrate.
 
 ## 21. What changes elsewhere, and the rulings this design departs from
 
-Approved documents keep their text until the owner approves this design. It would change:
+The owner approved this design, which changes these approved documents:
 
 - **Decision [0013](../decisions/0013-what-stays-a-crd.md):** the triage plane's records are CRDs, "including whatever
   they cite, such as the agent's tool outputs". The ledger moves into the hub API server; Investigations, Assessments
