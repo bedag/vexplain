@@ -108,6 +108,7 @@ linters:
             - "**/internal/catalog/**"
             - "**/internal/agent/cases/**"
             - "**/internal/agent/proposal/**"
+            - "**/internal/agent/check/**"
             - "**/internal/agent/ledger/**"
             # The ledger in the hub API server holds the client, so that the rest of the ledger needs none.
             - "!**/internal/agent/ledger/api/**"

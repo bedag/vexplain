@@ -19,7 +19,29 @@ limitations under the License.
 // and the tools share them.
 package proposal
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
+
+// The bounds of a proposal's fields, in characters and in items. The schemas are built from them, and the check of a
+// proposal holds a submission to them too, so that the two can't differ.
+const (
+	MaxMessageLength       = 256
+	MaxSummaryLength       = 2048
+	MaxRemediationLength   = 2048
+	MaxClaims              = 32
+	MaxClaimLength         = 1024
+	MaxEvidenceIDs         = 32
+	MaxProperties          = 16
+	MaxPropertyNameLength  = 63
+	MaxPropertyValueLength = 1024
+	// PropertyNamePattern is what the name of a property matches.
+	PropertyNamePattern = "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+)
+
+// n writes a bound into a schema.
+var n = strconv.Itoa
 
 // Claim is a statement of a submission, with the IDs of the ledger's entries that it rests on.
 type Claim struct {
@@ -46,52 +68,52 @@ type NoVerdict struct {
 	MissingEvidence []string `json:"missingEvidence,omitempty"`
 }
 
-// claimsSchema bounds a submission's claims: at most 32, each of 1-1024 characters citing at most 32 entries.
-const claimsSchema = `{
+// claimsSchema bounds a submission's claims: their number, the length of each, and how many entries each cites.
+var claimsSchema = `{
   "type": "array",
-  "maxItems": 32,
+  "maxItems": ` + n(MaxClaims) + `,
   "items": {
     "type": "object",
     "required": ["text", "evidenceIDs"],
     "additionalProperties": false,
     "properties": {
-      "text": {"type": "string", "minLength": 1, "maxLength": 1024},
+      "text": {"type": "string", "minLength": 1, "maxLength": ` + n(MaxClaimLength) + `},
       "evidenceIDs": {
-        "type": "array", "maxItems": 32,
+        "type": "array", "maxItems": ` + n(MaxEvidenceIDs) + `,
         "items": {"type": "string", "maxLength": 16, "pattern": "^ev-[1-9][0-9]*$"}
       }
     }
   }
 }`
 
-const schema = `{
+var schema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "required": ["outcome", "message", "summary", "claims"],
   "additionalProperties": false,
   "properties": {
     "outcome": {"type": "string", "enum": ["Pass", "Fail", "Warn", "Skip"]},
-    "message": {"type": "string", "minLength": 1, "maxLength": 256},
-    "summary": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "message": {"type": "string", "minLength": 1, "maxLength": ` + n(MaxMessageLength) + `},
+    "summary": {"type": "string", "minLength": 1, "maxLength": ` + n(MaxSummaryLength) + `},
     "claims": ` + claimsSchema + `,
-    "remediation": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "remediation": {"type": "string", "minLength": 1, "maxLength": ` + n(MaxRemediationLength) + `},
     "properties": {
-      "type": "object", "maxProperties": 16,
-      "propertyNames": {"maxLength": 63, "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"},
-      "additionalProperties": {"type": "string", "maxLength": 1024}
+      "type": "object", "maxProperties": ` + n(MaxProperties) + `,
+      "propertyNames": {"maxLength": ` + n(MaxPropertyNameLength) + `, "pattern": "` + PropertyNamePattern + `"},
+      "additionalProperties": {"type": "string", "maxLength": ` + n(MaxPropertyValueLength) + `}
     }
   }
 }`
 
 // Every bound of the two schemas is at most the Assessment's status's, which records what a run submitted. The claims
 // of no verdict have no place in that status, and stay in the ledger with the bounds of a proposal's.
-const noVerdictSchema = `{
+var noVerdictSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "required": ["message"],
   "additionalProperties": false,
   "properties": {
-    "message": {"type": "string", "minLength": 1, "maxLength": 256},
+    "message": {"type": "string", "minLength": 1, "maxLength": ` + n(MaxMessageLength) + `},
     "claims": ` + claimsSchema + `,
     "missingEvidence": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 512}}
   }
