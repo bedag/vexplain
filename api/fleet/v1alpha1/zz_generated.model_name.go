@@ -31,6 +31,21 @@ func (in EvidenceList) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in LedgerEntry) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.LedgerEntry"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in LedgerEntryList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.LedgerEntryList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in LedgerRecord) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.LedgerRecord"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in ObjectRef) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.fleet.v1alpha1.ObjectRef"
 }

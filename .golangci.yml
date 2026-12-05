@@ -186,14 +186,15 @@ linters:
         path: ^api/(cluster|fleet)/
         text: "optionalfields: field Evidence\\.Data "
       # Nor can it see that the servers refuse the zero value of these required fields: a minimum
-      # length, a pattern or an enum refuses an empty string, and the required list a zero time,
-      # which omitzero drops before the servers validate an object.
-      # TestValidateRefusesWhatTheOpenAPIRefuses shows both. A required field joins the list only if
-      # the servers refuse its zero value; every other field stays under requiredfields.
+      # length, a pattern or an enum refuses an empty string, and the required list a zero time or
+      # a zero attempt, which omitzero and omitempty drop before the servers validate an object.
+      # TestValidateRefusesWhatTheOpenAPIRefuses and TestALedgerEntryRefusesEachZeroRequiredValue show
+      # it. A required field joins the list only if the servers refuse its zero value; every other
+      # field stays under requiredfields.
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
-        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)) '
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)) '
       # In the config group's status the empty value is the same as the absent one: the empty group of an introduced
       # kind is the core group, and a refused type has a count of one or more and a time, which omitempty and omitzero
       # drop when they are empty, and the required list then refuses.

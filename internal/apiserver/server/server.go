@@ -208,9 +208,6 @@ var _ interface{ Err() error } = (*sqlstore.Store)(nil)
 // errSpokeKeeps refuses a kept store to the spoke.
 var errSpokeKeeps = errors.New("--kept-sqlite-path is the hub's: the spoke keeps nothing that can't be rebuilt")
 
-// hubKinds returns the kinds that the hub serves.
-var hubKinds = fleet.Kinds
-
 // New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
 // The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. It stores no
 // object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL
@@ -223,7 +220,7 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 	case ModeSpoke:
 		gv, kinds = clusterv1alpha1.SchemeGroupVersion, cluster.Kinds()
 	case ModeHub:
-		gv, kinds = fleetv1alpha1.SchemeGroupVersion, hubKinds()
+		gv, kinds = fleetv1alpha1.SchemeGroupVersion, fleet.Kinds()
 	default:
 		return nil, fmt.Errorf("unknown mode %q", mode)
 	}

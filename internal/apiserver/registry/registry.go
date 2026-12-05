@@ -70,8 +70,8 @@ type Kind struct {
 	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
 	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data:
 	// the field manager skips an update or a patch of an object without them, where it would walk all of the data, and
-	// a create walks it once. The handler chain refuses a server-side apply of Evidence, the one such kind, since the
-	// field manager would first give the fields that it finds to a manager of its own.
+	// a create walks it once. The handler chain refuses a server-side apply of Evidence, since the field manager would
+	// first give the fields that it finds to a manager of its own; a kind that is written once refuses every such update.
 	KeepsNoManagedFields bool
 	// Fields returns the fields of an object of the kind that a list or a watch may select by, besides metadata.name and
 	// metadata.namespace, by their names, such as scope.kind. It returns the same names for every object, an empty one
@@ -80,8 +80,8 @@ type Kind struct {
 	// Columns are the columns of the kind's table that kubectl get shows after the name; nil keeps the default table.
 	Columns []Column
 	// CreateOnly says that an object of the kind is written once: the strategy refuses every update, whatever path it
-	// comes by, and the object may still be deleted. Since removing a finalizer is an update, such an object takes
-	// none, and a delete adds none, so that it always finishes deleting.
+	// comes by, and the object may still be deleted. Since removing a finalizer or an owner reference is an update,
+	// such an object takes none, and a delete adds no finalizer, so that it always finishes deleting.
 	CreateOnly bool
 	// Kept says that the kind's objects live in the server's kept store, which a wipe of its other store leaves alone.
 	Kept bool
@@ -244,9 +244,8 @@ func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
 }
 
 // strategy is the strategy of every kind: it validates by Validate, refuses every update of a kind that is written
-// once, and finalizers on its create, and warns of nothing. It clears the managed fields of a kind that keeps none, as Evidence does, on every
-// create, update and patch: writers create or update such objects, and the server refuses a server-side apply of one.
-// It changes nothing else. An update needs no resource version, and never creates.
+// once, and finalizers and owner references on its create, and warns of nothing. It clears the managed fields of a kind
+// that keeps none, as Evidence and LedgerEntry do, on every create, update and patch. It changes nothing else. An update needs no resource version, and never creates.
 type strategy struct {
 	runtime.ObjectTyper
 	names.NameGenerator
@@ -270,9 +269,19 @@ func (s strategy) clearManagedFields(obj runtime.Object) {
 
 func (s strategy) Validate(_ context.Context, obj runtime.Object) field.ErrorList {
 	errs := Validate(s.kind, obj)
-	if m, err := meta.Accessor(obj); err == nil && s.kind.CreateOnly && len(m.GetFinalizers()) > 0 {
+	m, err := meta.Accessor(obj)
+	if err != nil || !s.kind.CreateOnly {
+		return errs
+	}
+	if len(m.GetFinalizers()) > 0 {
 		errs = append(errs, field.Forbidden(field.NewPath("metadata", "finalizers"),
 			"a write-once object takes no finalizers: removing one would be an update"))
+	}
+	// The garbage collector patches an orphaned owner's reference out of each dependent, and the owner hangs in its
+	// deletion while a dependent refuses that patch.
+	if len(m.GetOwnerReferences()) > 0 {
+		errs = append(errs, field.Forbidden(field.NewPath("metadata", "ownerReferences"),
+			"a write-once object takes no owner references: the garbage collector would remove them by an update"))
 	}
 	return errs
 }

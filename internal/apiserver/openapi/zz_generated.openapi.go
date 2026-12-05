@@ -33,75 +33,78 @@ import (
 
 func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPIDefinition {
 	return map[string]common.OpenAPIDefinition{
-		v1alpha1.ClusterReport{}.OpenAPIModelName():       schema_vexplain_api_cluster_v1alpha1_ClusterReport(ref),
-		v1alpha1.ClusterReportList{}.OpenAPIModelName():   schema_vexplain_api_cluster_v1alpha1_ClusterReportList(ref),
-		v1alpha1.Evidence{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_Evidence(ref),
-		v1alpha1.EvidenceList{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref),
-		v1alpha1.ObjectRef{}.OpenAPIModelName():           schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
-		v1alpha1.Report{}.OpenAPIModelName():              schema_vexplain_api_cluster_v1alpha1_Report(ref),
-		v1alpha1.ReportList{}.OpenAPIModelName():          schema_vexplain_api_cluster_v1alpha1_ReportList(ref),
-		v1alpha1.ReportResult{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
-		v1alpha1.ReportScope{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
-		v1alpha1.ReportSummary{}.OpenAPIModelName():       schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
-		fleetv1alpha1.Evidence{}.OpenAPIModelName():       schema_vexplain_api_fleet_v1alpha1_Evidence(ref),
-		fleetv1alpha1.EvidenceList{}.OpenAPIModelName():   schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref),
-		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
-		fleetv1alpha1.Result{}.OpenAPIModelName():         schema_vexplain_api_fleet_v1alpha1_Result(ref),
-		fleetv1alpha1.ResultList{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
-		v1.APIGroup{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_APIGroup(ref),
-		v1.APIGroupList{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_APIGroupList(ref),
-		v1.APIResource{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_APIResource(ref),
-		v1.APIResourceList{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_APIResourceList(ref),
-		v1.APIVersions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_APIVersions(ref),
-		v1.ApplyOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_ApplyOptions(ref),
-		v1.Condition{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_Condition(ref),
-		v1.CreateOptions{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_CreateOptions(ref),
-		v1.DeleteOptions{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_DeleteOptions(ref),
-		v1.Duration{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_Duration(ref),
-		v1.FieldSelectorRequirement{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
-		v1.FieldsV1{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_FieldsV1(ref),
-		v1.GetOptions{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_GetOptions(ref),
-		v1.GroupKind{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_GroupKind(ref),
-		v1.GroupResource{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_GroupResource(ref),
-		v1.GroupVersion{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_GroupVersion(ref),
-		v1.GroupVersionForDiscovery{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
-		v1.GroupVersionKind{}.OpenAPIModelName():          schema_pkg_apis_meta_v1_GroupVersionKind(ref),
-		v1.GroupVersionResource{}.OpenAPIModelName():      schema_pkg_apis_meta_v1_GroupVersionResource(ref),
-		v1.InternalEvent{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_InternalEvent(ref),
-		v1.LabelSelector{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_LabelSelector(ref),
-		v1.LabelSelectorRequirement{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
-		v1.List{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_List(ref),
-		v1.ListMeta{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_ListMeta(ref),
-		v1.ListOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_ListOptions(ref),
-		v1.ManagedFieldsEntry{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
-		v1.MicroTime{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_MicroTime(ref),
-		v1.ObjectMeta{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_ObjectMeta(ref),
-		v1.OwnerReference{}.OpenAPIModelName():            schema_pkg_apis_meta_v1_OwnerReference(ref),
-		v1.PartialObjectMetadata{}.OpenAPIModelName():     schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
-		v1.PartialObjectMetadataList{}.OpenAPIModelName(): schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
-		v1.Patch{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_Patch(ref),
-		v1.PatchOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_PatchOptions(ref),
-		v1.Preconditions{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_Preconditions(ref),
-		v1.RootPaths{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_RootPaths(ref),
-		v1.ServerAddressByClientCIDR{}.OpenAPIModelName(): schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
-		v1.ShardInfo{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_ShardInfo(ref),
-		v1.Status{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_Status(ref),
-		v1.StatusCause{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_StatusCause(ref),
-		v1.StatusDetails{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_StatusDetails(ref),
-		v1.Table{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_Table(ref),
-		v1.TableColumnDefinition{}.OpenAPIModelName():     schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
-		v1.TableOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_TableOptions(ref),
-		v1.TableRow{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_TableRow(ref),
-		v1.TableRowCondition{}.OpenAPIModelName():         schema_pkg_apis_meta_v1_TableRowCondition(ref),
-		v1.Time{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_Time(ref),
-		v1.Timestamp{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_Timestamp(ref),
-		v1.TypeMeta{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_TypeMeta(ref),
-		v1.UpdateOptions{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_UpdateOptions(ref),
-		v1.WatchEvent{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_WatchEvent(ref),
-		runtime.RawExtension{}.OpenAPIModelName():         schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
-		runtime.TypeMeta{}.OpenAPIModelName():             schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
-		runtime.Unknown{}.OpenAPIModelName():              schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
-		version.Info{}.OpenAPIModelName():                 schema_k8sio_apimachinery_pkg_version_Info(ref),
+		v1alpha1.ClusterReport{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ClusterReport(ref),
+		v1alpha1.ClusterReportList{}.OpenAPIModelName():    schema_vexplain_api_cluster_v1alpha1_ClusterReportList(ref),
+		v1alpha1.Evidence{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_Evidence(ref),
+		v1alpha1.EvidenceList{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref),
+		v1alpha1.ObjectRef{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
+		v1alpha1.Report{}.OpenAPIModelName():               schema_vexplain_api_cluster_v1alpha1_Report(ref),
+		v1alpha1.ReportList{}.OpenAPIModelName():           schema_vexplain_api_cluster_v1alpha1_ReportList(ref),
+		v1alpha1.ReportResult{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
+		v1alpha1.ReportScope{}.OpenAPIModelName():          schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
+		v1alpha1.ReportSummary{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
+		fleetv1alpha1.Evidence{}.OpenAPIModelName():        schema_vexplain_api_fleet_v1alpha1_Evidence(ref),
+		fleetv1alpha1.EvidenceList{}.OpenAPIModelName():    schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref),
+		fleetv1alpha1.LedgerEntry{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref),
+		fleetv1alpha1.LedgerEntryList{}.OpenAPIModelName(): schema_vexplain_api_fleet_v1alpha1_LedgerEntryList(ref),
+		fleetv1alpha1.LedgerRecord{}.OpenAPIModelName():    schema_vexplain_api_fleet_v1alpha1_LedgerRecord(ref),
+		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():       schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
+		fleetv1alpha1.Result{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_Result(ref),
+		fleetv1alpha1.ResultList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
+		v1.APIGroup{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_APIGroup(ref),
+		v1.APIGroupList{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_APIGroupList(ref),
+		v1.APIResource{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_APIResource(ref),
+		v1.APIResourceList{}.OpenAPIModelName():            schema_pkg_apis_meta_v1_APIResourceList(ref),
+		v1.APIVersions{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_APIVersions(ref),
+		v1.ApplyOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_ApplyOptions(ref),
+		v1.Condition{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_Condition(ref),
+		v1.CreateOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_CreateOptions(ref),
+		v1.DeleteOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_DeleteOptions(ref),
+		v1.Duration{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_Duration(ref),
+		v1.FieldSelectorRequirement{}.OpenAPIModelName():   schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
+		v1.FieldsV1{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_FieldsV1(ref),
+		v1.GetOptions{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_GetOptions(ref),
+		v1.GroupKind{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_GroupKind(ref),
+		v1.GroupResource{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_GroupResource(ref),
+		v1.GroupVersion{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_GroupVersion(ref),
+		v1.GroupVersionForDiscovery{}.OpenAPIModelName():   schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
+		v1.GroupVersionKind{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_GroupVersionKind(ref),
+		v1.GroupVersionResource{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_GroupVersionResource(ref),
+		v1.InternalEvent{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_InternalEvent(ref),
+		v1.LabelSelector{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_LabelSelector(ref),
+		v1.LabelSelectorRequirement{}.OpenAPIModelName():   schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
+		v1.List{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_List(ref),
+		v1.ListMeta{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_ListMeta(ref),
+		v1.ListOptions{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_ListOptions(ref),
+		v1.ManagedFieldsEntry{}.OpenAPIModelName():         schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
+		v1.MicroTime{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_MicroTime(ref),
+		v1.ObjectMeta{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_ObjectMeta(ref),
+		v1.OwnerReference{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_OwnerReference(ref),
+		v1.PartialObjectMetadata{}.OpenAPIModelName():      schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
+		v1.PartialObjectMetadataList{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
+		v1.Patch{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_Patch(ref),
+		v1.PatchOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_PatchOptions(ref),
+		v1.Preconditions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_Preconditions(ref),
+		v1.RootPaths{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_RootPaths(ref),
+		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
+		v1.ShardInfo{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_ShardInfo(ref),
+		v1.Status{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_Status(ref),
+		v1.StatusCause{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_StatusCause(ref),
+		v1.StatusDetails{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_StatusDetails(ref),
+		v1.Table{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_Table(ref),
+		v1.TableColumnDefinition{}.OpenAPIModelName():      schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
+		v1.TableOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_TableOptions(ref),
+		v1.TableRow{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_TableRow(ref),
+		v1.TableRowCondition{}.OpenAPIModelName():          schema_pkg_apis_meta_v1_TableRowCondition(ref),
+		v1.Time{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Time(ref),
+		v1.Timestamp{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_Timestamp(ref),
+		v1.TypeMeta{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_TypeMeta(ref),
+		v1.UpdateOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_UpdateOptions(ref),
+		v1.WatchEvent{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_WatchEvent(ref),
+		runtime.RawExtension{}.OpenAPIModelName():          schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
+		runtime.TypeMeta{}.OpenAPIModelName():              schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
+		runtime.Unknown{}.OpenAPIModelName():               schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
+		version.Info{}.OpenAPIModelName():                  schema_k8sio_apimachinery_pkg_version_Info(ref),
 	}
 }
 
@@ -940,6 +943,286 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref common.ReferenceCallbac
 		},
 		Dependencies: []string{
 			fleetv1alpha1.Evidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "LedgerEntry is one thing that an agent's run was given, called or submitted, whole. It is cluster-scoped, and written once: the server refuses every update, and an entry takes no finalizer and no owner reference. It lives in the hub's kept store, which a wipe of the data plane leaves alone, since the ledger can't be rebuilt.\n\nIts name is the case's digest, the last 40 characters of the Assessment's name, the attempt and the number of its ID, joined by dashes. fleet.vexplain.bedag.ch/assessment holds the case's digest, fleet.vexplain.bedag.ch/attempt the attempt, and fleet.vexplain.bedag.ch/submission is \"true\" on a Submission and absent otherwise. The hub refuses an entry whose name or labels disagree with its fields. An entry keeps no managed fields, since its output can be large.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard object metadata.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"assessment": {
+						SchemaProps: spec.SchemaProps{
+							Description: "assessment is the name of the Assessment of the run: the playbook, a dash and the case's 40 hex digits. Required, at most 104 characters.",
+							MaxLength:   ptr.To[int64](104),
+							Pattern:     "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?-[0-9a-f]{40}$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"attempt": {
+						SchemaProps: spec.SchemaProps{
+							Description: "attempt is the run's attempt at the Assessment. Required, at least 1.",
+							Minimum:     ptr.To[float64](1),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"id": {
+						SchemaProps: spec.SchemaProps{
+							Description: "id is the entry's ID in the run, which claims cite: ev- and the entry's number. Required, at most 12 characters.",
+							MaxLength:   ptr.To[int64](12),
+							Pattern:     "^ev-[1-9][0-9]*$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"entryKind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "entryKind is what the entry records. Required.\n\nPossible enum values:\n - `\"Context\"` is context that the agent was given, which supports no pass.\n - `\"Evidence\"` is a record of the hub that the agent was given or read.\n - `\"Submission\"` is the run's last entry: what the agent submitted.\n - `\"ToolResult\"` is the result of a tool that the agent called.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"Context", "Evidence", "Submission", "ToolResult"},
+						},
+					},
+					"tool": {
+						SchemaProps: spec.SchemaProps{
+							Description: "tool is the tool that the agent called. 1-127 characters.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](127),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"arguments": {
+						SchemaProps: spec.SchemaProps{
+							Description: "arguments are the call's arguments, as JSON. At most 65536 characters.",
+							MaxLength:   ptr.To[int64](65536),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"callResult": {
+						SchemaProps: spec.SchemaProps{
+							Description: "callResult says whether the call succeeded. Required.\n\nPossible enum values:\n - `\"Failed\"` is a call that failed.\n - `\"Succeeded\"` is a call that succeeded.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"Failed", "Succeeded"},
+						},
+					},
+					"error": {
+						SchemaProps: spec.SchemaProps{
+							Description: "error is why the call failed. 1-1024 characters.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](1024),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"durationMilliseconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "durationMilliseconds is how long the call took.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"record": {
+						SchemaProps: spec.SchemaProps{
+							Description: "record is the envelope of the record that the entry holds, for an entry of a record.",
+							Ref:         ref(fleetv1alpha1.LedgerRecord{}.OpenAPIModelName()),
+						},
+					},
+					"output": {
+						SchemaProps: spec.SchemaProps{
+							Description: "output is what the call returned, or the record's data, whole. At most 4 MiB, as stored.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
+					"outputContentEncoding": {
+						SchemaProps: spec.SchemaProps{
+							Description: "outputContentEncoding says how output is stored, as HTTP's Content-Encoding says it; absent when it is stored as it is.\n\nPossible enum values:\n - `\"gzip\"` is data compressed with gzip.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"gzip"},
+						},
+					},
+					"time": {
+						SchemaProps: spec.SchemaProps{
+							Description: "time is when the entry was made. Required.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"assessment", "attempt", "id", "entryKind", "callResult", "time"},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.LedgerRecord{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_LedgerEntryList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "LedgerEntryList is a list of LedgerEntry.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Description: "items are the entries.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.LedgerEntry{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.LedgerEntry{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_LedgerRecord(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "LedgerRecord is the envelope of a record of the hub, without its data: what the record is, where it came from, and how fresh it was when the agent read it.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.",
+							MaxLength:   ptr.To[int64](253),
+							Pattern:     "^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"source": {
+						SchemaProps: spec.SchemaProps{
+							Description: "source is the name of the Collector that delivered the record: a DNS label. Required, 1-63 characters.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"cluster": {
+						SchemaProps: spec.SchemaProps{
+							Description: "cluster is the cluster that the record came from, absent for what the hub produces. A DNS label, of 1-63 characters.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"subject": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subject is what the record is about. Required.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
+						},
+					},
+					"resources": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "resources are the Kubernetes objects that the record concerns. At most 4096.",
+							MaxItems:    ptr.To[int64](4096),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"time": {
+						SchemaProps: spec.SchemaProps{
+							Description: "time is when the record was made. Required.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"coveragePercent": {
+						SchemaProps: spec.SchemaProps{
+							Description: "coveragePercent is how much of the subject the record covers, 0-100.",
+							Minimum:     ptr.To[float64](0),
+							Maximum:     ptr.To[float64](100),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"staleSince": {
+						SchemaProps: spec.SchemaProps{
+							Description: "staleSince is when the record went stale, absent while it was fresh when the agent read it.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"type", "source", "subject", "time"},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.ObjectRef{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
 	}
 }
 

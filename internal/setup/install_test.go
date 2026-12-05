@@ -458,6 +458,9 @@ const (
 	// The resources of the reports in the spoke's group.
 	reports        = "reports"
 	clusterReports = "clusterreports"
+	// The resource of evidence in either group, and of the ledger in the hub's.
+	evidences     = "evidences"
+	ledgerEntries = "ledgerentries"
 )
 
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
@@ -778,13 +781,13 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 	}
 }
 
-// Evidence, results and the cluster-scoped reports reach admins, who hold every right, the SOC, which an admin binds
-// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose report
+// Evidence, results, the cluster-scoped reports and the ledger reach admins, who hold every right, the SOC, which an
+// admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose report
 // builder writes the reports, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
 // installs that run the hub, manager-role streamGrants in every install, and no other role of an install grants a verb
 // on them. A spoke's install ships no manager-hub, so its manager holds none of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
-	guarded := []string{"evidences", "results", clusterReports}
+	guarded := []string{evidences, "results", clusterReports, ledgerEntries}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		require.Equal(t, streamGrants,
@@ -816,10 +819,12 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 		}
 	}
 	hub, spoke := render(t, installHub), render(t, installSpoke)
-	require.Equal(t, readVerbs, verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, "evidences"))
-	require.Equal(t, readVerbs, verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, "results"))
+	for _, resource := range []string{evidences, "results", ledgerEntries} {
+		require.Equal(t, readVerbs,
+			verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, resource), resource)
+	}
 	socSpoke := as[rbacv1.ClusterRole](t, spoke["ClusterRole/vexplain-spoke-soc-reader"]).Rules
-	for _, resource := range []string{"evidences", reports, clusterReports} {
+	for _, resource := range []string{evidences, reports, clusterReports} {
 		require.Equal(t, readVerbs, verbsOn(socSpoke, groupSpoke, resource), resource)
 	}
 }

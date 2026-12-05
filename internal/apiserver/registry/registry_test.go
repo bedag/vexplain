@@ -64,7 +64,8 @@ var groups = []struct {
 }{
 	{clusterv1alpha1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
 		map[string]bool{"evidences": false, "reports": true, "clusterreports": false}},
-	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(), map[string]bool{"evidences": false, "results": false}},
+	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(),
+		map[string]bool{"evidences": false, "results": false, "ledgerentries": false}},
 }
 
 // kindOf returns the kind, of either group, that obj is.
@@ -458,6 +459,19 @@ func TestAWriteOnceObjectAlwaysFinishesDeleting(t *testing.T) {
 				require.ErrorContains(t, err, "metadata.finalizers: Forbidden: a write-once object takes no finalizers")
 			} else {
 				require.NoError(t, err, "a kind that isn't written once takes finalizers")
+			}
+			// The garbage collector patches an orphaned owner's reference out of its dependents, a patch that a
+			// write-once object refuses, and the owner would hang in its deletion.
+			owned := report()
+			owned.Name = "deployment-owned"
+			owned.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid-1"}}
+			_, err = reports.Create(ctx, owned, rest.ValidateAllObjectFunc, &metav1.CreateOptions{})
+			if createOnly {
+				require.True(t, apierrors.IsInvalid(err), err)
+				require.ErrorContains(t, err,
+					"metadata.ownerReferences: Forbidden: a write-once object takes no owner references")
+			} else {
+				require.NoError(t, err, "a kind that isn't written once takes owner references")
 			}
 
 			for _, policy := range []metav1.DeletionPropagation{metav1.DeletePropagationOrphan, metav1.DeletePropagationForeground} {

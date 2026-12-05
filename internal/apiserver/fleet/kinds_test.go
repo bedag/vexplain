@@ -21,6 +21,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,10 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 )
 
-const clusterA, clusterB = "cluster-a", "cluster-b"
+const (
+	clusterA, clusterB = "cluster-a", "cluster-b"
+	metadataName       = "metadata.name"
+)
 
 // validate validates obj as the kind of the fleet group that it is.
 func validate(t *testing.T, obj runtime.Object) field.ErrorList {
@@ -214,7 +218,7 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 	digest := strings.Repeat("ab", 20)
 	named := func(name string) change {
 		return change{func(r *fleetv1alpha1.Result) { r.Name = strings.ReplaceAll(name, "<playbook>", r.Playbook) },
-			field.ErrorTypeInvalid, "metadata.name"}
+			field.ErrorTypeInvalid, metadataName}
 	}
 	cases := map[string]change{
 		"as the engine writes it":                {apply: func(*fleetv1alpha1.Result) {}},
@@ -326,7 +330,7 @@ func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
 		path   string
 	}{
 		"a wrong name": {func(e *fleetv1alpha1.Evidence) { e.Name = "workloads-sbom" },
-			field.ErrorTypeInvalid, "metadata.name"},
+			field.ErrorTypeInvalid, metadataName},
 		"a missing label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
 			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/subject]"},
 		"a missing cluster label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelCluster) },
@@ -376,4 +380,128 @@ func TestWhatTheHubProducesMayNameAnyCluster(t *testing.T) {
 	errs := validate(t, delivered)
 	require.Len(t, errs, 1, errs)
 	require.Equal(t, "subject.cluster", errs[0].Field)
+}
+
+// entry returns a valid ledger entry of kind, the third of attempt 2 of a case of container-cves, named and labelled by
+// its fields.
+func entry(kind fleetv1alpha1.LedgerEntryKind) *fleetv1alpha1.LedgerEntry {
+	e := &fleetv1alpha1.LedgerEntry{
+		Assessment: "container-cves-" + strings.Repeat("ab", 20), Attempt: 2, ID: "ev-3", EntryKind: kind,
+		Tool: ptr.To("query_evidence"), Arguments: ptr.To(`{"type":"example.sbom.v1alpha1"}`),
+		CallResult: fleetv1alpha1.CallSucceeded, DurationMilliseconds: ptr.To[int64](12), Output: []byte(`{}`),
+		Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+	}
+	e.Identify()
+	return e
+}
+
+// The triage controller watches the submission label, and a reader lists a run by the case's and the attempt's labels,
+// so an entry whose name or labels disagreed with its fields would hide from them, or end a run that hasn't ended.
+func TestALedgerEntryIsNamedAndLabelledByItsFields(t *testing.T) {
+	labels := field.NewPath("metadata", "labels")
+	for name, tc := range map[string]struct {
+		kind   fleetv1alpha1.LedgerEntryKind
+		mutate func(*fleetv1alpha1.LedgerEntry)
+		typ    field.ErrorType // empty when the entry passes
+		path   string
+	}{
+		"a tool's result": {fleetv1alpha1.LedgerEntryToolResult, func(*fleetv1alpha1.LedgerEntry) {}, "", ""},
+		"a record with its envelope": {fleetv1alpha1.LedgerEntryEvidence, func(e *fleetv1alpha1.LedgerEntry) {
+			r := record(ptr.To(clusterA))
+			e.Record = &fleetv1alpha1.LedgerRecord{
+				Type: r.Type, Source: r.Source, Cluster: r.Cluster, Subject: shop(clusterA),
+				Resources: []fleetv1alpha1.ObjectRef{shop(clusterA)}, Time: r.Time, CoveragePercent: ptr.To[int32](100),
+				StaleSince: ptr.To(e.Time),
+			}
+		}, "", ""},
+		"a submission":   {fleetv1alpha1.LedgerEntrySubmission, func(*fleetv1alpha1.LedgerEntry) {}, "", ""},
+		"an extra label": {fleetv1alpha1.LedgerEntryContext, func(e *fleetv1alpha1.LedgerEntry) { e.Labels["team"] = "a" }, "", ""},
+		"a wrong name": {fleetv1alpha1.LedgerEntryToolResult, func(e *fleetv1alpha1.LedgerEntry) { e.Name += "0" },
+			field.ErrorTypeInvalid, metadataName},
+		"a missing label": {fleetv1alpha1.LedgerEntryToolResult,
+			func(e *fleetv1alpha1.LedgerEntry) { delete(e.Labels, fleetv1alpha1.LabelAttempt) },
+			field.ErrorTypeRequired, labels.Key(fleetv1alpha1.LabelAttempt).String()},
+		"another case's label": {fleetv1alpha1.LedgerEntryToolResult,
+			func(e *fleetv1alpha1.LedgerEntry) { e.Labels[fleetv1alpha1.LabelAssessment] = strings.Repeat("cd", 20) },
+			field.ErrorTypeInvalid, labels.Key(fleetv1alpha1.LabelAssessment).String()},
+		"a submission label on a tool's result": {fleetv1alpha1.LedgerEntryToolResult,
+			func(e *fleetv1alpha1.LedgerEntry) { e.Labels[fleetv1alpha1.LabelSubmission] = "true" },
+			field.ErrorTypeForbidden, labels.Key(fleetv1alpha1.LabelSubmission).String()},
+		"a submission without its label": {fleetv1alpha1.LedgerEntrySubmission,
+			func(e *fleetv1alpha1.LedgerEntry) { delete(e.Labels, fleetv1alpha1.LabelSubmission) },
+			field.ErrorTypeRequired, labels.Key(fleetv1alpha1.LabelSubmission).String()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := entry(tc.kind)
+			tc.mutate(e)
+			errs := validate(t, e)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+// The server refuses the zero value of each required field, which omitempty and omitzero drop, so the fields need no
+// pointers.
+func TestALedgerEntryRefusesEachZeroRequiredValue(t *testing.T) {
+	for path, zero := range map[string]func(*fleetv1alpha1.LedgerEntry){
+		"assessment":    func(e *fleetv1alpha1.LedgerEntry) { e.Assessment = "" },
+		"attempt":       func(e *fleetv1alpha1.LedgerEntry) { e.Attempt = 0 },
+		"id":            func(e *fleetv1alpha1.LedgerEntry) { e.ID = "" },
+		"entryKind":     func(e *fleetv1alpha1.LedgerEntry) { e.EntryKind = "" },
+		"callResult":    func(e *fleetv1alpha1.LedgerEntry) { e.CallResult = "" },
+		"time":          func(e *fleetv1alpha1.LedgerEntry) { e.Time = metav1.Time{} },
+		"record.type":   func(e *fleetv1alpha1.LedgerEntry) { e.Record.Type = "" },
+		"record.source": func(e *fleetv1alpha1.LedgerEntry) { e.Record.Source = "" },
+		"record.time":   func(e *fleetv1alpha1.LedgerEntry) { e.Record.Time = metav1.Time{} },
+	} {
+		t.Run(path, func(t *testing.T) {
+			e := entry(fleetv1alpha1.LedgerEntryEvidence)
+			r := record(nil)
+			e.Record = &fleetv1alpha1.LedgerRecord{Type: r.Type, Source: r.Source, Subject: r.Subject, Time: r.Time}
+			require.Empty(t, validate(t, e))
+			zero(e)
+			errs := validate(t, e)
+			require.True(t, slices.ContainsFunc(errs, func(err *field.Error) bool {
+				return err.Type == field.ErrorTypeRequired && err.Field == path
+			}), "%v", errs)
+		})
+	}
+}
+
+// The ledger holds a call's whole output, up to 4 MiB of stored bytes.
+func TestAnOutputPastFourMebibytesIsRefused(t *testing.T) {
+	e := entry(fleetv1alpha1.LedgerEntryToolResult)
+	e.Output = make([]byte, 4<<20)
+	require.Empty(t, validate(t, e))
+
+	e.Output = append(e.Output, 0)
+	errs := validate(t, e)
+	require.Len(t, errs, 1, errs)
+	require.Equal(t, field.ErrorTypeTooLong, errs[0].Type, errs[0].Error())
+	require.Equal(t, "output", errs[0].Field)
+}
+
+func TestTheLedgersTableShowsItsColumns(t *testing.T) {
+	var columns []registry.Column
+	for _, k := range fleet.Kinds() {
+		if k.Resource.Resource == "ledgerentries" {
+			columns = k.Columns
+		}
+	}
+	e := entry(fleetv1alpha1.LedgerEntryToolResult)
+	names, cells := make([]any, 0, len(columns)), make([]any, 0, len(columns))
+	for _, c := range columns {
+		names = append(names, c.Definition.Name)
+		cells = append(cells, c.Cell(e, e.Time.Add(5*time.Minute)))
+	}
+	require.Equal(t, []any{"ID", "Kind", "Tool", "Result", "Age"}, names)
+	require.Equal(t, []any{"ev-3", "ToolResult", "query_evidence", "Succeeded", "5m"}, cells)
+	e.Tool = nil
+	require.Nil(t, columns[2].Cell(e, e.Time.Time), "no tool")
 }

@@ -69,12 +69,44 @@ data: {}
 `, &v1alpha1.Evidence{})
 }
 
+func TestALedgerEntryKeepsItsShape(t *testing.T) {
+	apitest.RequireRoundTrip(t, `
+apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+kind: LedgerEntry
+metadata:
+  name: 0123456789abcdef0123456789abcdef01234567-1-1
+assessment: container-cves-0123456789abcdef0123456789abcdef01234567
+attempt: 1
+id: ev-1
+entryKind: Evidence
+tool: query_evidence
+arguments: '{"type":"ch.bedag.vexplain.presence.v1alpha1"}'
+callResult: Succeeded
+durationMilliseconds: 12
+record:
+  type: ch.bedag.vexplain.presence.v1alpha1
+  source: workloads
+  cluster: cluster-a
+  subject: {cluster: cluster-a, group: apps, kind: Deployment, namespace: team-a, name: shop}
+  resources:
+  - {cluster: cluster-a, group: apps, kind: Deployment, namespace: team-a, name: shop}
+  time: "2026-11-27T10:00:00Z"
+  coveragePercent: 100
+  staleSince: "2026-11-28T10:00:00Z"
+output: H4sIAAAAAAAAA6uuBQBDv6ajAgAAAA==
+outputContentEncoding: gzip
+time: "2026-11-28T12:00:00Z"
+`, &v1alpha1.LedgerEntry{})
+}
+
 func TestAddToSchemeRegistersEveryKind(t *testing.T) {
 	apitest.RequireKinds(t, v1alpha1.SchemeGroupVersion, v1alpha1.AddToScheme, map[string]runtime.Object{
-		"Evidence":     &v1alpha1.Evidence{},
-		"EvidenceList": &v1alpha1.EvidenceList{},
-		"Result":       &v1alpha1.Result{},
-		"ResultList":   &v1alpha1.ResultList{},
+		"Evidence":        &v1alpha1.Evidence{},
+		"EvidenceList":    &v1alpha1.EvidenceList{},
+		"Result":          &v1alpha1.Result{},
+		"ResultList":      &v1alpha1.ResultList{},
+		"LedgerEntry":     &v1alpha1.LedgerEntry{},
+		"LedgerEntryList": &v1alpha1.LedgerEntryList{},
 	})
 }
 
@@ -172,4 +204,24 @@ func TestTheHubsLabelsNameSourceClusterSubjectAndType(t *testing.T) {
 	}, e.Labels)
 	e.Cluster = nil
 	require.NotContains(t, e.DerivedLabels(), v1alpha1.LabelCluster)
+}
+
+// An entry's name and labels follow its case, its attempt and its number, so that one query lists a run, and a watch
+// of the submission label sees how each run ended.
+func TestALedgerEntrysNameIsItsCaseAttemptAndNumber(t *testing.T) {
+	const digest = "0123456789abcdef0123456789abcdef01234567"
+	e := v1alpha1.LedgerEntry{
+		Assessment: "container-cves-" + digest, Attempt: 2, ID: "ev-3", EntryKind: v1alpha1.LedgerEntryToolResult,
+	}
+	require.Equal(t, digest+"-2-3", v1alpha1.LedgerEntryName(e.Assessment, 2, 3))
+	e.Identify()
+	require.Equal(t, digest+"-2-3", e.Name)
+	require.Equal(t, map[string]string{
+		"fleet.vexplain.bedag.ch/assessment": digest,
+		"fleet.vexplain.bedag.ch/attempt":    "2",
+	}, e.Labels)
+
+	e.EntryKind = v1alpha1.LedgerEntrySubmission
+	e.Identify()
+	require.Equal(t, "true", e.Labels["fleet.vexplain.bedag.ch/submission"])
 }
