@@ -116,14 +116,15 @@ vet: ## Run go vet against code.
 # collectors' streams, operations and copier a second time, under the race detector and three times over: their
 # concurrency shows only under the race detector, and seldom in one run. The report builder's suite runs under the race
 # detector once more, and only once: its tests start API servers in the process, which takes most of a minute, and its
-# concurrency is one worker beside its watch and its drift check.
+# concurrency is one worker beside its watch and its drift check. So does the identity package's, whose token source
+# is called from several goroutines and whose suite starts an API server.
 .PHONY: test
 test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ \
 		./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
 		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/
-	go test -race -count=1 ./internal/controller/hub/reports/
+	go test -race -count=1 ./internal/controller/hub/reports/ ./internal/agent/identity/
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
 # test-postgres runs the SQL store's tests, and the API server's that run on both databases, against PostgreSQL: a

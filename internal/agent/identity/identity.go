@@ -23,6 +23,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -32,6 +33,7 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apiserver/pkg/authentication/serviceaccount"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // The audiences that the triage plane's servers take tokens for.
@@ -78,14 +80,23 @@ func Review(ctx context.Context, c client.Client, token, audience string) (Calle
 	return Caller{Name: review.Status.User.Username, Groups: review.Status.User.Groups}, nil
 }
 
+// ErrReviewFailed is what Verifier answers when the TokenReview itself fails: the SDK writes a verifier's error into
+// the answer, so a caller that isn't authenticated learns nothing of the API server's error.
+var ErrReviewFailed = errors.New("the token can't be reviewed now")
+
 // Verifier is Review as the MCP SDK's auth.TokenVerifier: TokenInfo.UserID is the caller's name, Extra["groups"] its
-// groups, as a []string. It sets no expiration, since a TokenReview returns none and every call is reviewed anew: its
-// auth.RequireBearerToken needs AllowMissingExpiration.
+// groups, as a []string. A refused token gives Review's error, which wraps auth.ErrInvalidToken; a review that fails
+// gives ErrReviewFailed, and the context's log gets its error. It sets no expiration, since a TokenReview returns none
+// and every call is reviewed anew: its auth.RequireBearerToken needs AllowMissingExpiration.
 func Verifier(c client.Client, audience string) auth.TokenVerifier {
 	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 		caller, err := Review(ctx, c, token, audience)
-		if err != nil {
+		if errors.Is(err, auth.ErrInvalidToken) {
 			return nil, err
+		}
+		if err != nil {
+			logf.FromContext(ctx).Error(err, "Could not review a token", "audience", audience)
+			return nil, ErrReviewFailed
 		}
 		return &auth.TokenInfo{UserID: caller.Name, Extra: map[string]any{"groups": caller.Groups}}, nil
 	}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,6 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -44,6 +46,8 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/testenv"
@@ -215,52 +219,63 @@ var _ = Describe("Verifier", func() {
 	})
 })
 
-// tokenAPI is a fake of the TokenRequest API that counts the tokens it issues. Each lives as long as it was asked
-// to, from the time on clock.
+// givenLife is how long a token of tokenAPI lives: shorter than the hour that a TokenSource asks for, so that a source
+// that renewed by the life it asked for would keep a token too long.
+const givenLife = 10 * time.Minute
+
+// tokenAPI is a fake of the TokenRequest API that counts the tokens it issues. It answers with status, or, when status
+// is nil, with a new token that lives givenLife from the time on clock. Its reactor runs on the goroutine of the call,
+// so it asserts and never requires.
 type tokenAPI struct {
 	clock  *clocktesting.FakeClock
+	status func(now time.Time) authenticationv1.TokenRequestStatus
 	issued atomic.Int32
 }
 
-// serviceAccounts returns the fake's ServiceAccounts of namespace.
-func (f *tokenAPI) serviceAccounts(t *testing.T) *fake.Clientset {
+// newTokenSource returns a fake of the TokenRequest API, and a TokenSource that asks it for tokens of agentAccount on
+// the fake's clock.
+func newTokenSource(t *testing.T) (*tokenAPI, *identity.TokenSource) {
+	api := &tokenAPI{clock: clocktesting.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))}
 	clientset := fake.NewClientset()
 	clientset.PrependReactor("create", "serviceaccounts",
 		func(action k8stesting.Action) (bool, runtime.Object, error) {
 			create := action.(k8stesting.CreateAction)
-			require.Equal(t, "token", create.GetSubresource())
+			assert.Equal(t, "token", create.GetSubresource())
 			request := create.GetObject().(*authenticationv1.TokenRequest)
-			require.Len(t, request.Spec.Audiences, 1)
-			require.NotNil(t, request.Spec.ExpirationSeconds)
-			f.issued.Add(1)
-			expires := f.clock.Now().Add(time.Duration(*request.Spec.ExpirationSeconds) * time.Second)
-			return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{
-				Token:               randomToken(),
-				ExpirationTimestamp: metav1.NewTime(expires),
-			}}, nil
+			assert.Len(t, request.Spec.Audiences, 1)
+			if assert.NotNil(t, request.Spec.ExpirationSeconds) {
+				assert.EqualValues(t, 3600, *request.Spec.ExpirationSeconds, "asks for an hour")
+			}
+			api.issued.Add(1)
+			status := authenticationv1.TokenRequestStatus{Token: randomToken(),
+				ExpirationTimestamp: metav1.NewTime(api.clock.Now().Add(givenLife))}
+			if api.status != nil {
+				status = api.status(api.clock.Now())
+			}
+			return true, &authenticationv1.TokenRequest{Status: status}, nil
 		})
-	return clientset
+	source := identity.NewTokenSource(clientset.CoreV1().ServiceAccounts(namespace), agentAccount)
+	identity.SetClock(source, api.clock)
+	return api, source
 }
 
 func TestTheTokenSourceKeepsATokenUntilFourFifthsOfItsLife(t *testing.T) {
-	api := &tokenAPI{clock: clocktesting.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))}
-	source := identity.NewTokenSource(api.serviceAccounts(t).CoreV1().ServiceAccounts(namespace), agentAccount)
-	identity.SetClock(source, api.clock)
+	api, source := newTokenSource(t)
 
 	first, err := source.Token(ctx, identity.AudienceMCP)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, api.issued.Load())
 
-	api.clock.Step(47 * time.Minute)
+	api.clock.Step(7 * time.Minute)
 	again, err := source.Token(ctx, identity.AudienceMCP)
 	require.NoError(t, err)
-	require.Equal(t, first, again, "kept within four fifths of an hour")
+	require.Equal(t, first, again, "kept within four fifths of the life that the API server gave")
 	require.EqualValues(t, 1, api.issued.Load())
 
 	api.clock.Step(time.Minute)
 	renewed, err := source.Token(ctx, identity.AudienceMCP)
 	require.NoError(t, err)
-	require.NotEqual(t, first, renewed, "issued again at four fifths of an hour")
+	require.NotEqual(t, first, renewed, "issued again at four fifths of the life that the API server gave")
 	require.EqualValues(t, 2, api.issued.Load())
 
 	other, err := source.Token(ctx, identity.AudienceAgent)
@@ -274,19 +289,108 @@ func TestTheTokenSourceKeepsATokenUntilFourFifthsOfItsLife(t *testing.T) {
 }
 
 func TestTheTokenSourceIssuesOnceForCallsAtOnce(t *testing.T) {
-	api := &tokenAPI{clock: clocktesting.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))}
-	source := identity.NewTokenSource(api.serviceAccounts(t).CoreV1().ServiceAccounts(namespace), agentAccount)
-	identity.SetClock(source, api.clock)
+	api, source := newTokenSource(t)
 
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
 			_, err := source.Token(ctx, identity.AudienceMCP)
-			require.NoError(t, err)
+			assert.NoError(t, err)
 		})
 	}
 	wg.Wait()
 	require.EqualValues(t, 1, api.issued.Load())
+}
+
+func TestTheTokenSourceRefusesAnAnswerWithoutALife(t *testing.T) {
+	for name, status := range map[string]func(now time.Time) authenticationv1.TokenRequestStatus{
+		"no token": func(now time.Time) authenticationv1.TokenRequestStatus {
+			return authenticationv1.TokenRequestStatus{ExpirationTimestamp: metav1.NewTime(now.Add(givenLife))}
+		},
+		"no expiration": func(time.Time) authenticationv1.TokenRequestStatus {
+			return authenticationv1.TokenRequestStatus{Token: randomToken()}
+		},
+		"expired": func(now time.Time) authenticationv1.TokenRequestStatus {
+			return authenticationv1.TokenRequestStatus{Token: randomToken(),
+				ExpirationTimestamp: metav1.NewTime(now.Add(-time.Second))}
+		},
+		"expiring now": func(now time.Time) authenticationv1.TokenRequestStatus {
+			return authenticationv1.TokenRequestStatus{Token: randomToken(), ExpirationTimestamp: metav1.NewTime(now)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, source := newTokenSource(t)
+			api.status = status
+			_, err := source.Token(ctx, identity.AudienceMCP)
+			require.Error(t, err)
+
+			api.status = nil
+			_, err = source.Token(ctx, identity.AudienceMCP)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, api.issued.Load(), "nothing of the refused answer was kept")
+		})
+	}
+}
+
+// reviewer returns a client whose TokenReviews the API server answers with status, or fails with err.
+func reviewer(status authenticationv1.TokenReviewStatus, err error) client.Client {
+	return ctrlfake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+			if err != nil {
+				return err
+			}
+			obj.(*authenticationv1.TokenReview).Status = status
+			return nil
+		},
+	}).Build()
+}
+
+func TestAReviewChecksTheAudiencesThatTheAPIServerReturns(t *testing.T) {
+	user := authenticationv1.UserInfo{Username: identity.ServiceAccountName(namespace, agentAccount)}
+	token := randomToken()
+
+	caller, err := identity.Review(ctx, reviewer(authenticationv1.TokenReviewStatus{Authenticated: true, User: user,
+		Audiences: []string{identity.AudienceMCP}}, nil), token, identity.AudienceMCP)
+	require.NoError(t, err)
+	require.Equal(t, user.Username, caller.Name)
+
+	for name, status := range map[string]authenticationv1.TokenReviewStatus{
+		"no audiences":     {Authenticated: true, User: user},
+		"another audience": {Authenticated: true, User: user, Audiences: []string{identity.AudienceAgent}},
+		"no user":          {Authenticated: true, Audiences: []string{identity.AudienceMCP}},
+	} {
+		_, err := identity.Review(ctx, reviewer(status, nil), token, identity.AudienceMCP)
+		require.ErrorIs(t, err, auth.ErrInvalidToken, name)
+		requireNoPieceOf(t, token, err.Error())
+	}
+}
+
+func TestAFailedReviewTellsTheCallerNothingOfIt(t *testing.T) {
+	failure := errors.New("the API server of cluster-a is unreachable")
+	c := reviewer(authenticationv1.TokenReviewStatus{}, failure)
+
+	_, err := identity.Review(ctx, c, randomToken(), identity.AudienceMCP)
+	require.ErrorIs(t, err, failure, "Review's Go caller gets the whole error")
+
+	handler := auth.RequireBearerToken(identity.Verifier(c, identity.AudienceMCP),
+		&auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the handler ran") }))
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", nil)
+	request.Header.Set("Authorization", "Bearer "+randomToken())
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	require.NotEqual(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Body.String(), identity.ErrReviewFailed.Error())
+	require.NotContains(t, recorder.Body.String(), "cluster-a")
+	require.NotContains(t, recorder.Body.String(), "unreachable")
+}
+
+// requireNoPieceOf fails when text holds a piece of token: any eight characters of it in a row.
+func requireNoPieceOf(t *testing.T, token, text string) {
+	t.Helper()
+	for i := 0; i+8 <= len(token); i++ {
+		require.NotContains(t, text, token[i:i+8], "the text holds a piece of the token")
+	}
 }
 
 func TestAFileTokenIsReadOnEveryCall(t *testing.T) {

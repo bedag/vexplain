@@ -75,6 +75,15 @@ func (s *TokenSource) Token(ctx context.Context, audience string) (string, error
 		return "", fmt.Errorf("ask for a token of the ServiceAccount %s for the audience %s: %w",
 			s.serviceAccount, audience, err)
 	}
+	// An answer without a token, or with a token that has no life left, is refused and nothing of it kept.
+	if answer.Status.Token == "" {
+		return "", fmt.Errorf("the API server gave no token of the ServiceAccount %s for the audience %s",
+			s.serviceAccount, audience)
+	}
+	if !answer.Status.ExpirationTimestamp.After(now) {
+		return "", fmt.Errorf("the API server gave a token of the ServiceAccount %s for the audience %s that "+
+			"expires at %s, not after now", s.serviceAccount, audience, answer.Status.ExpirationTimestamp.UTC())
+	}
 	life := answer.Status.ExpirationTimestamp.Sub(now)
 	s.kept[audience] = keptToken{token: answer.Status.Token, renewal: now.Add(life * 4 / 5)}
 	return answer.Status.Token, nil
