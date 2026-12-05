@@ -17,9 +17,11 @@ limitations under the License.
 package presence
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -35,6 +37,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/rand"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -43,7 +46,6 @@ import (
 
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -59,10 +61,14 @@ func TestTheCapabilities(t *testing.T) {
 	require.Empty(t, caps.Operations)
 	require.Len(t, caps.Produces, 1)
 	require.Equal(t, evidence.TypePresence, caps.Produces[0].Type)
-	require.Equal(t, collector.ScopeHub, caps.Produces[0].Scope)
-	schema, ok := evidence.Schema(evidence.TypePresence)
+	require.Equal(t, []schema.GroupKind{evidence.KindImage}, caps.Produces[0].Subjects)
+	require.Equal(t, evidence.WorkloadKinds, caps.Produces[0].Resources)
+	require.Zero(t, caps.Produces[0].MaxAge, "a presence record stays until the image no longer runs")
+	require.Equal(t, []collector.Kind{{GroupKind: evidence.KindImage, Key: "digest of the image that runs",
+		Scope: collector.KindScopeFleet}}, caps.Kinds)
+	presenceSchema, ok := evidence.Schema(evidence.TypePresence)
 	require.True(t, ok)
-	require.JSONEq(t, string(schema), string(caps.Produces[0].Schema))
+	require.JSONEq(t, string(presenceSchema), string(caps.Produces[0].Schema))
 	listAndWatch := []string{"list", "watch"}
 	require.Equal(t, []collector.Permission{
 		{APIGroups: []string{""}, Resources: []string{"pods", "namespaces", "nodes"}, Verbs: listAndWatch},
@@ -91,7 +97,7 @@ func TestASnapshotThenAnEventForEachChangedImageAndATombstoneForOneThatRunsNoMor
 	deletePod(t, first)
 	require.Len(t, dataOf(t, sink.nextChange(t, digest, 1)).Workloads, 1)
 	deletePod(t, second)
-	require.Equal(t, change{tombstone: subject.Image(digest)}, sink.nextChange(t, digest, 2))
+	require.Equal(t, change{tombstone: digest}, sink.nextChange(t, digest, 2))
 }
 
 // The events name the containers of each pod, and a container that has no image ID yet is a Reference image that gives
@@ -120,7 +126,61 @@ func TestTheEventsNameTheContainersAndAPendingImageGivesWayToItsDigest(t *testin
 	running := dataOf(t, sink.nextChange(t, digest, 0))
 	require.Equal(t, "RepoDigest", running.DigestKind)
 	require.Equal(t, appContainers, running.Workloads[0].Pods[0].Containers)
-	require.Equal(t, change{tombstone: subject.Image(reference)}, sink.nextChange(t, reference, 0))
+	require.Equal(t, change{tombstone: reference}, sink.nextChange(t, reference, 0))
+}
+
+// A record is about the image, by its digest, and its resources are the workloads that run it: a Deployment and a bare
+// pod are each named, as the kinds of workload that the collector names.
+func TestPresenceIsAboutTheImageAndNamesItsWorkloads(t *testing.T) {
+	ns := newNamespace(t, nil, nil).Name
+	d, rs := deployment(t, ns)
+	digest := newDigest()
+	pod{namespace: ns, name: webPod, node: nodeAMD64, owner: controlledBy(rs, "apps/v1", "ReplicaSet")}.run(t, digest)
+	pod{namespace: ns, name: toolPod, node: nodeAMD64}.run(t, digest)
+	sink := watch(t, newWatcher(t, nil), contextFor("vexplain-system", everything, ""))
+
+	record, ok := sink.recordIn(digest)
+
+	require.True(t, ok, "the initial records hold the image")
+	require.Equal(t, collector.Ref{Group: "vexplain.bedag.ch", Kind: "Image", Name: digest}, record.Subject)
+	require.ElementsMatch(t, []collector.Ref{
+		{Group: "apps", Kind: deploymentKind.Kind, Namespace: ns, Name: d.Name},
+		{Kind: podKind.Kind, Namespace: ns, Name: toolPod},
+	}, record.Resources)
+}
+
+// A pod whose controller is of a kind that the collector doesn't name is a resource itself, and its workload, the
+// controller, stays in the data.
+func TestAPodOfAnotherControllerIsNamedItself(t *testing.T) {
+	ns := newNamespace(t, nil, nil).Name
+	rollout := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: web, UID: "6f9619ff-8b86-4011-b42d-00c04fc964ff"}}
+	digest := newDigest()
+	pod{namespace: ns, name: webPod, node: nodeAMD64, owner: controlledBy(rollout, "example.com/v1", "Rollout")}.
+		run(t, digest)
+	sink := watch(t, newWatcher(t, nil), contextFor("vexplain-system", everything, ""))
+
+	record, ok := sink.recordIn(digest)
+
+	require.True(t, ok)
+	require.Equal(t, []collector.Ref{{Kind: podKind.Kind, Namespace: ns, Name: webPod}}, record.Resources)
+	data, _ := sink.inSnapshot(t, digest)
+	require.Len(t, data.Workloads, 1)
+	require.Equal(t, "Rollout", data.Workloads[0].Kind)
+	require.Equal(t, "example.com", data.Workloads[0].APIGroup)
+}
+
+// A record names at most 4096 resources, in order, and the rest are left to the data.
+func TestARecordNamesAtMostFourThousandNinetySixResources(t *testing.T) {
+	refs := make([]collector.Ref, 0, 5000)
+	for i := range 5000 {
+		refs = append(refs, collector.Ref{Kind: podKind.Kind, Namespace: "team-a", Name: fmt.Sprintf("pod-%04d", 4999-i)})
+	}
+
+	bound := boundResources(refs)
+
+	require.Len(t, bound, maxResources)
+	require.Equal(t, "pod-0000", bound[0].Name)
+	require.Equal(t, "pod-4095", bound[maxResources-1].Name)
 }
 
 // A change that leaves the presence of every image as it was, such as a new annotation on a pod, sends nothing.
@@ -153,7 +213,7 @@ func TestANamespaceThatTheScopeStartsToExcludeDropsOut(t *testing.T) {
 	namespace.Labels = map[string]string{"vexplain": "off"}
 	require.NoError(t, c.Update(t.Context(), namespace))
 
-	require.Equal(t, change{tombstone: subject.Image(digest)}, sink.nextChange(t, digest, 0))
+	require.Equal(t, change{tombstone: digest}, sink.nextChange(t, digest, 0))
 }
 
 // A pod can come before the ReplicaSet that runs it is adopted by a Deployment, and its workload is the ReplicaSet until
@@ -304,7 +364,7 @@ func TestAWatchWhoseInformerNeverSyncsFailsWithUnavailable(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() { _ = limited.Start(ctx) }()
-	w := NewWatcher(limited, Options{Name: "workloads", Version: "0.1.0", Settle: settle, SyncTimeout: time.Second})
+	w := NewWatcher(limited, Options{Version: "0.1.0", Settle: settle, SyncTimeout: time.Second})
 
 	done := make(chan error, 1)
 	go func() {
@@ -346,7 +406,7 @@ func TestAWatchRefusesAContextThatItCantRead(t *testing.T) {
 			require.Empty(t, sink.snapshot)
 			select {
 			case <-sink.ended:
-				require.Fail(t, "no snapshot ends")
+				require.Fail(t, "the initial records don't end")
 			default:
 			}
 		})
@@ -414,4 +474,22 @@ func labelValue(m *dto.Metric, name string) string {
 		}
 	}
 	return ""
+}
+
+// A cut of the resources is logged once for each put of the record: the digest and the two counts.
+func TestACutOfTheResourcesIsLoggedOncePerPut(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	sink := newRecordingSink()
+	b := built{data: []byte(`{}`), resources: make([]collector.Ref, maxResources), running: maxResources + 5}
+
+	require.NoError(t, put(sink, "sha256:abc", b))
+	require.NoError(t, put(sink, "sha256:def", built{data: []byte(`{}`), resources: make([]collector.Ref, 1), running: 1}))
+
+	require.Equal(t, 1, strings.Count(logs.String(), "level=WARN"), "only the cut put logs")
+	require.Contains(t, logs.String(), "image=sha256:abc")
+	require.Contains(t, logs.String(), "workloads=4101")
+	require.Contains(t, logs.String(), "named=4096")
 }

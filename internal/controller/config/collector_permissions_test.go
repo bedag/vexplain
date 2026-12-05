@@ -25,7 +25,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The permissions of the specs: a verb on resources of the core group.
@@ -46,10 +46,10 @@ var _ = Describe("Checking a collector's permissions", func() {
 
 	It("is MissingPermissions while its service account lacks what the collector declares, lists what it lacks, and is Healthy once it holds it all", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
-			caps.Permissions = []*collectorv1alpha1.PolicyRule{
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Permissions = []*collectorv1alpha2.PolicyRule{
 				{ApiGroups: []string{""}, Resources: []string{pods, podLogs}, Verbs: []string{verbGet}, Namespaced: true},
-				{ApiGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"list", "watch"}},
+				{ApiGroups: []string{groupApps}, Resources: []string{"deployments"}, Verbs: []string{"list", "watch"}},
 			}
 		})
 		name := newCollector(helloSpec(""))
@@ -84,7 +84,7 @@ var _ = Describe("Checking a collector's permissions", func() {
 		By("binding a ClusterRole, which grants what it needs across the cluster")
 		bind(account, &rbacv1.ClusterRole{
 			ObjectMeta: metav1.ObjectMeta{Name: apiName("collector")},
-			Rules:      []rbacv1.PolicyRule{{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"list", "watch"}}},
+			Rules:      []rbacv1.PolicyRule{{APIGroups: []string{groupApps}, Resources: []string{"deployments"}, Verbs: []string{"list", "watch"}}},
 		})
 		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
 		Expect(unhealthyEvents(name)(Default)).To(HaveLen(1), "recovering records no event")
@@ -92,8 +92,8 @@ var _ = Describe("Checking a collector's permissions", func() {
 
 	It("doesn't take a permission in the operator's namespace for one across the cluster", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
-			caps.Permissions = []*collectorv1alpha1.PolicyRule{{ApiGroups: []string{""}, Resources: []string{nodes}, Verbs: []string{verbGet}}}
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Permissions = []*collectorv1alpha2.PolicyRule{{ApiGroups: []string{""}, Resources: []string{nodes}, Verbs: []string{verbGet}}}
 		})
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)

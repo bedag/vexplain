@@ -18,6 +18,7 @@ package match
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/anchore/packageurl-go"
@@ -67,7 +68,7 @@ type document struct {
 	Distro                *release   `json:"distro,omitempty"`
 	Descriptor            descriptor `json:"descriptor"`
 	// Schema comes last, where Syft writes it and its decoder looks for it first.
-	Schema schema `json:"schema"`
+	Schema syftSchema `json:"schema"`
 }
 
 // artifact is a package of Syft's JSON.
@@ -96,7 +97,7 @@ type descriptor struct {
 	Version string `json:"version,omitempty"`
 }
 
-type schema struct {
+type syftSchema struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 }
@@ -125,20 +126,25 @@ type apkMetadata struct {
 	OriginPackage string `json:"originPackage"`
 }
 
-// documentOf returns the document of Syft's JSON that Grype matches the SBOM from: each package under its ID, with its
-// name, version, type, purl and CPEs, and the metadata that metadataOf gives it; the distribution of the SBOM; and the
-// producer of the SBOM as the document's.
-func documentOf(sbom evidence.SBOM) ([]byte, error) {
+// documentOf returns the document of Syft's JSON that Grype matches a platform's packages from: each package that was
+// found on the platform, under its ID, with its name, version, type, purl and CPEs, and the metadata that metadataOf
+// gives it; the distribution and the producer of the platform's scan.
+func documentOf(platform evidence.SBOMPlatform, packages []evidence.SBOMPackage) ([]byte, error) {
 	doc := document{
-		Artifacts:             make([]artifact, 0, len(sbom.Packages)),
+		Artifacts:             make([]artifact, 0, len(packages)),
 		ArtifactRelationships: []struct{}{},
-		Descriptor:            descriptor{Name: sbom.Producer.Name, Version: sbom.Producer.Version},
-		Schema:                schema{Version: syftSchemaVersion, URL: syftSchemaURL},
+		Schema:                syftSchema{Version: syftSchemaVersion, URL: syftSchemaURL},
 	}
-	if d := sbom.Distro; d != nil {
+	if p := platform.Producer; p != nil {
+		doc.Descriptor = descriptor{Name: p.Name, Version: p.Version}
+	}
+	if d := platform.Distro; d != nil {
 		doc.Distro = &release{ID: d.ID, IDLike: d.IDLike, VersionID: d.Version, VersionCodename: d.Codename}
 	}
-	for _, p := range sbom.Packages {
+	for _, p := range packages {
+		if !slices.Contains(p.Platforms, platform.Platform) {
+			continue
+		}
 		a := artifact{ID: p.ID, Name: p.Name, Version: p.Version, Type: p.Type, CPEs: p.CPEs, PURL: p.PURL}
 		a.MetadataType, a.Metadata = metadataOf(p)
 		doc.Artifacts = append(doc.Artifacts, a)

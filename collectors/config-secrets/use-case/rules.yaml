@@ -1,0 +1,42 @@
+# The rules of the config-secrets playbook, each reading what the config-secrets collector found in a ConfigMap. The
+# playbook runs them in this order, and the first that holds settles the ConfigMap.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: config-secret-known-format
+spec:
+  description: A value of the ConfigMap matches a known credential format, by one of gitleaks' default rules.
+  inputs:
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  condition: secrets.keys.exists(k, size(k.detectors) > 0)
+  outcome: Fail
+  messageExpression: >-
+    'a value matches a known credential format: ' + secrets.keys.filter(k, size(k.detectors) > 0).map(k, k.key +
+    ' (' + k.detectors.join(', ') + ')').join(', ')
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: config-secret-suspicious-name
+spec:
+  description: A key of the ConfigMap is named like a credential, whatever its value.
+  inputs:
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  condition: secrets.keys.exists(k, k.suspiciousName)
+  outcome: Warn
+  messageExpression: >-
+    'a key is named like a credential: ' + secrets.keys.filter(k, k.suspiciousName).map(k, k.key).join(', ')
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: config-secret-clean
+spec:
+  description: >-
+    The collector read every key of the ConfigMap, and no value nor key name looks like a credential. A ConfigMap with
+    keys of binaryData, which the collector doesn't read, is never clean.
+  inputs:
+  - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
+  condition: meta.secrets.coveragePercent == 100 && size(secrets.keys) == 0
+  outcome: Pass
+  messageExpression: "'no value or key name looks like a credential'"

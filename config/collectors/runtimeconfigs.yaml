@@ -55,20 +55,3 @@ spec:
           - name: tmp
             emptyDir:
               sizeLimit: 1Gi
----
-# The advisories collector reaches the internet, and never the Kubernetes API, so its pod gets no token. vexplain's
-# install sets no proxy (decision 0037): where the advisory hosts are reachable only through one, set HTTPS_PROXY on
-# the container collector here, as docs/collectors.md shows for the runtime config default.
-apiVersion: config.vexplain.bedag.ch/v1alpha1
-kind: CollectorRuntimeConfig
-metadata:
-  name: advisories
-  labels:
-    app.kubernetes.io/name: vexplain
-    app.kubernetes.io/managed-by: kustomize
-spec:
-  deploymentTemplate:
-    spec:
-      template:
-        spec:
-          automountServiceAccountToken: false

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/anchore/grype/grype/distro"
@@ -161,17 +162,46 @@ func keysOf(pkgs map[string]pkg.Package) []string {
 	return keys
 }
 
-// withoutDocument returns the scanner's sbom evidence of a root without its document, so that the vulnerabilities
-// collector builds Grype's document from the packages, as for a producer that sends none.
-func withoutDocument(t *testing.T, root string) evidence.SBOM {
+// scan is what the scanner finds on one platform of an image: its fixtures hold one for each root, from which the
+// image's SBOM is made.
+type scan struct {
+	Distro   *evidence.Distro       `json:"distro"`
+	Packages []evidence.SBOMPackage `json:"packages"`
+	Producer *evidence.Producer     `json:"producer"`
+	Document *evidence.SBOMDocument `json:"document"`
+}
+
+// sbomOf returns the SBOM of an image that ran on one platform, which the scan found: the platform's packages, and
+// its distribution, producer and document.
+func sbomOf(s scan) evidence.SBOM {
+	packages := slices.Clone(s.Packages)
+	for i := range packages {
+		packages[i].Platforms = []string{platform}
+	}
+	return evidence.SBOM{Packages: packages, Platforms: []evidence.SBOMPlatform{{
+		Platform: platform, Digest: manifestARM64, CoveragePercent: 100, Distro: s.Distro, Producer: s.Producer,
+		Document: s.Document,
+	}}}
+}
+
+// scanOf returns the scanner's scan of a root, as its fixture holds it.
+func scanOf(t *testing.T, root string) scan {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(scannerTestdata, "sbom-"+root+".json"))
 	require.NoError(t, err)
-	var sbom evidence.SBOM
-	require.NoError(t, json.Unmarshal(raw, &sbom))
-	require.NotNil(t, sbom.Document, "the scanner's evidence carries its document")
-	sbom.Document = nil
-	return sbom
+	var s scan
+	require.NoError(t, json.Unmarshal(raw, &s))
+	require.NotNil(t, s.Document, "the scanner's evidence carries its document")
+	return s
+}
+
+// withoutDocument returns the SBOM of a root without its document, so that the vulnerabilities collector builds Grype's
+// document from the packages, as for a producer that sends none.
+func withoutDocument(t *testing.T, root string) evidence.SBOM {
+	t.Helper()
+	s := scanOf(t, root)
+	s.Document = nil
+	return sbomOf(s)
 }
 
 // withoutFileLists returns the path of a file that holds Syft's JSON at path without its file lists, as the scanner
@@ -210,17 +240,15 @@ func requireIdenticalPackages(t *testing.T, wantPath, path string) {
 }
 
 // documentOf returns the path of a file that holds the document that the vulnerabilities collector hands Grype, through
-// its operation match, for the sbom evidence whose data is sbom.
-func documentOf(t *testing.T, sbom any) string {
+// its operation match, for the SBOM of one platform.
+func documentOf(t *testing.T, sbom evidence.SBOM) string {
 	t.Helper()
 	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	m := loaded(t, g)
 
-	_, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, sbom)))
+	_, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, sbom, 100)))
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
 	documents, _ := g.matched()
 	require.Len(t, documents, 1)
 	path := filepath.Join(t.TempDir(), "document.json")
@@ -300,14 +328,14 @@ func TestTheDocumentGivesGrypeTheDistributionOfTheSBOM(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := tc.distro
-			sbom := evidence.SBOM{
+			sbom := sbomOf(scan{
 				Distro: &d,
 				Packages: []evidence.SBOMPackage{{
 					ID: pkg1, Name: "libssl3", Version: "3.0.2-0ubuntu1.15", Type: "deb",
 					PURL: "pkg:deb/" + d.ID + "/libssl3@3.0.2-0ubuntu1.15?arch=amd64&upstream=openssl",
 				}},
-				Producer: evidence.Producer{Name: syft, Version: syftVersion},
-			}
+				Producer: &evidence.Producer{Name: syft, Version: syftVersion},
+			})
 
 			pkgs, got := grypeOf(t, documentOf(t, sbom))
 
@@ -327,11 +355,9 @@ func TestTheDocumentGivesGrypeTheDistributionOfTheSBOM(t *testing.T) {
 func TestTheSBOMsDocumentGivesGrypeWhatItGotBeforeTheSBOMType(t *testing.T) {
 	for _, root := range []string{rootAPK, rootDpkg, rootRPM} {
 		t.Run(root, func(t *testing.T) {
-			sbom, err := os.ReadFile(filepath.Join(scannerTestdata, "sbom-"+root+".json"))
-			require.NoError(t, err)
 			syftJSON := filepath.Join(scannerTestdata, "syft-"+root+".json")
 
-			path := documentOf(t, json.RawMessage(sbom))
+			path := documentOf(t, sbomOf(scanOf(t, root)))
 
 			requireIdenticalPackages(t, withoutFileLists(t, syftJSON), path)
 			full, _ := grypeOf(t, syftJSON)
@@ -354,7 +380,7 @@ func TestADocumentGetsTheMatchesThatTheGrypeWrappersInputGot(t *testing.T) {
 	content, err := os.ReadFile(old)
 	require.NoError(t, err)
 	sbom := sbomOfSyftJSON(t, old)
-	sbom.Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatSyftJSON, Content: content}
+	sbom.Platforms[0].Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatSyftJSON, Content: content}
 
 	path := documentOf(t, sbom)
 
@@ -394,7 +420,7 @@ func requireGoldenMatchesNamePackagesOf(t *testing.T, sbom evidence.SBOM) {
 // with its source package or without one.
 func TestTheDocumentGivesGrypeTheModularityLabelOfEachRPM(t *testing.T) {
 	const purl = "pkg:rpm/almalinux/"
-	sbom := evidence.SBOM{
+	sbom := sbomOf(scan{
 		Distro: &evidence.Distro{ID: "almalinux", Version: "8.9"},
 		Packages: []evidence.SBOMPackage{
 			{
@@ -415,8 +441,8 @@ func TestTheDocumentGivesGrypeTheModularityLabelOfEachRPM(t *testing.T) {
 			},
 			{ID: pkg4, Name: "app-tool", Version: "1.2-1", Type: typeRPM, ModularityLabel: new("app-tool:1:20251101:e5f6a7b8")},
 		},
-		Producer: evidence.Producer{Name: syft, Version: syftVersion},
-	}
+		Producer: &evidence.Producer{Name: syft, Version: syftVersion},
+	})
 
 	pkgs, _ := grypeOf(t, documentOf(t, sbom))
 
@@ -477,17 +503,17 @@ func sbomOfSyftJSON(t *testing.T, path string) evidence.SBOM {
 		} `json:"descriptor"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &doc))
-	sbom := evidence.SBOM{
+	s := scan{
 		Distro: &evidence.Distro{ID: doc.Distro.ID, Version: doc.Distro.VersionID, Codename: doc.Distro.VersionCodename,
 			IDLike: doc.Distro.IDLike},
-		Producer: evidence.Producer{Name: syft, Version: doc.Descriptor.Version},
+		Producer: &evidence.Producer{Name: syft, Version: doc.Descriptor.Version},
 	}
 	for _, a := range doc.Artifacts {
 		p := evidence.SBOMPackage{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, PURL: a.PURL}
 		for _, c := range a.CPEs {
 			p.CPEs = append(p.CPEs, c.CPE)
 		}
-		sbom.Packages = append(sbom.Packages, p)
+		s.Packages = append(s.Packages, p)
 	}
-	return sbom
+	return sbomOf(s)
 }

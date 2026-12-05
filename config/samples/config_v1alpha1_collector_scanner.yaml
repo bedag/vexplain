@@ -12,10 +12,10 @@ spec:
   # schema that it declares, and with its own check. These are the ones that say how its scan Jobs run, with their
   # defaults. A setting that is left out takes its default, and one outside its range is refused.
   settings:
-    # maxConcurrentScans is how many scan Jobs may run at once, from 1 to 16: vexplain asks a collector for at most
-    # 16 scans at once.
+    # maxConcurrentScans is how many scan Jobs may run at once, from 1 to 16. Keep the Collector's
+    # maxConcurrentOperations at or below it: an ask beyond it waits for a slot.
     maxConcurrentScans: 4
-    # scanTimeoutSeconds is how long a scan Job may run before it is stopped, from 60 to 21600.
+    # scanTimeoutSeconds is how long a scan Job may run before it is stopped, from 60 to 3300.
     scanTimeoutSeconds: 1800
     # workspaceMebibytes is the size of the scratch volume an image is unpacked into, and so the largest unpacked
     # image a scan accepts, from 1024 to 1048576.

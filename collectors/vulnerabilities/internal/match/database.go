@@ -48,7 +48,7 @@ func (m *Collector) Load(ctx context.Context) error {
 	return nil
 }
 
-// setDatabase makes db the database in use, and wakes the Watches, which say SourceChanged when its version is one that
+// setDatabase makes db the database in use, and wakes the Watches, which say FeedChanged when its version is one that
 // they have not said. The caller holds mu.
 func (m *Collector) setDatabase(db grype.Database) *grype.Database {
 	old := m.db.Swap(&db)
@@ -82,55 +82,60 @@ func (m *Collector) update(ctx context.Context) error {
 	return nil
 }
 
-// Sources reports the vulnerability database, with its version and the time it was built, once one is loaded: vexplain
-// shows its age, and matches the manifests again when its version changes.
-func (m *Collector) Sources() []collector.Source {
+// feedOf is the feed that names the database db.
+func feedOf(db *grype.Database) collector.Feed {
+	return collector.Feed{Name: feedName, Version: db.Version, BuiltTime: db.Built}
+}
+
+// Feeds reports the vulnerability database, with its version and the time it was built, once one is loaded: vexplain
+// shows its age, and matches the images again when its version changes.
+func (m *Collector) Feeds() []collector.Feed {
 	db := m.db.Load()
 	if db == nil {
 		return nil
 	}
-	return []collector.Source{{Name: sourceName, Version: db.Version, BuiltTime: db.Built}}
+	return []collector.Feed{feedOf(db)}
 }
 
-// Watch sends an empty snapshot, which no evidence belongs to, and then says SourceChanged, with no subjects, whenever
-// the database has a version that this Watch has not said, until ctx ends. Every open Watch says each new version. A
-// Watch that opens when the database has a version that an earlier Watch said, says nothing of it, but the first Watch
-// of the process says the version that it finds, since it can't know what the hub matched on.
+// Watch sends no record: it ends the initial events at once, and then says FeedChanged, without subjects, whenever
+// the database in use is replaced by one of another version, until ctx ends. Every open Watch says each new version.
+// A version that was in use when the Watch began is not said: GetInfo's feeds carry it, and vexplain matches again
+// what it matched on another one.
 //
-// It only reports: the maintainer keeps the database (Maintain). The snapshot comes first and at once, so that a
-// download of the database, which can take minutes, holds nothing up: a match asked for before it is done fails with
-// NotReady.
+// It only reports: the maintainer keeps the database (Maintain). The events end first and at once, so that a download
+// of the database, which can take minutes, holds nothing up: a match asked for before it is done fails as Unavailable.
 func (m *Collector) Watch(ctx context.Context, req collector.WatchRequest, sink collector.Sink) error {
 	set, problems := settingsOf(req.Settings)
 	if len(problems) > 0 {
 		return status.Error(codes.InvalidArgument, "the settings: "+problems[0])
 	}
 	m.useSettings(set)
-	if err := sink.SnapshotStart(); err != nil {
+	// The database in use is read before the stream is in sync: the hub reads the stream as live from then on, so a
+	// database that is replaced after this point is one that this Watch says.
+	m.notifyMu.Lock()
+	wake, db := m.wake, m.db.Load()
+	m.notifyMu.Unlock()
+	seen := ""
+	if db != nil {
+		seen = db.Version
+	}
+	if err := sink.Synced(); err != nil {
 		return err
 	}
-	if err := sink.SnapshotEnd(); err != nil {
-		return err
-	}
-	seen, first := "", true
 	for {
-		m.notifyMu.Lock()
-		wake, db := m.wake, m.db.Load()
-		say := db != nil && db.Version != seen && (!first || db.Version != m.notified)
-		if db != nil {
-			seen, m.notified = db.Version, db.Version
-		}
-		m.notifyMu.Unlock()
-		first = false
-		if say {
-			if err := sink.SourceChanged(); err != nil {
-				return err
-			}
-		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-wake:
+		}
+		m.notifyMu.Lock()
+		wake, db = m.wake, m.db.Load()
+		m.notifyMu.Unlock()
+		if db != nil && db.Version != seen {
+			seen = db.Version
+			if err := sink.FeedChanged(feedOf(db)); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -236,7 +241,7 @@ func (m *Collector) Maintain(ctx context.Context) error {
 			case set.DatabaseUpdates == updatesOffline:
 				if !reported {
 					log.Error(errors.New("no database"), "The vulnerabilities collector is offline and has no vulnerability database, "+
-						"so every match fails with NotReady", "dir", m.opts.DBDir)
+						"so every match fails as Unavailable", "dir", m.opts.DBDir)
 					reported = true
 				}
 			default:

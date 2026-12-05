@@ -32,14 +32,6 @@ func (e *Engine) Read(k Key, evidenceType string, kind schema.GroupKind, name st
 	e.read(k, read{evidenceType: evidenceType, kind: kind, name: name})
 }
 
-// Held returns the envelope that the index holds for the record of name.
-func (e *Engine) Held(name string) (playbook.Record, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	r, ok := e.records[name]
-	return r, ok
-}
-
 // RecordsAbout returns the names of the records about subject, sorted, as a run's lookup finds them.
 func (e *Engine) RecordsAbout(subject playbook.Ref) []string {
 	e.mu.Lock()

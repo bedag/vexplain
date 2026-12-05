@@ -35,7 +35,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	inventoryv1alpha1 "github.com/bedag/vexplain/api/inventory/v1alpha1"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 // Trust says how far a tool's output may count as evidence.

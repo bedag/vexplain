@@ -38,10 +38,9 @@ import (
 // Version 2 holds each manifest's SBOM as the data of the core type sbom, beside its contents.
 const SchemaVersion = 2
 
-// EvidenceType is the type of the scanner's own evidence about each platform manifest, the image
-// contents: a CloudEvent about manifest/ and the manifest's digest, whose data is the JSON of its
-// Manifest, and whose coverage is the Coverage of its Scanned. A scan delivers the manifest's SBOM
-// beside it, as evidence of the core type sbom (evidence.TypeSBOM), with the same coverage.
+// EvidenceType is the type of the scanner's own record about an image, its image contents: the data is the JSON of
+// ImageContents, and the coverage is the lowest of the platforms that ran the image. A scan delivers the image's SBOM
+// beside it, as a record of the core type sbom (evidence.TypeSBOM), with the same coverage.
 const EvidenceType = "ch.bedag.vexplain.scanner.image-contents.v1alpha1"
 
 // schema is the JSON Schema of the data of EvidenceType.
@@ -49,9 +48,9 @@ const EvidenceType = "ch.bedag.vexplain.scanner.image-contents.v1alpha1"
 //go:embed schema/ch.bedag.vexplain.scanner.image-contents.v1alpha1.json
 var schema []byte
 
-// Schema returns the JSON Schema of the data of the scanner's evidence: the JSON of a Manifest that
-// passed the collector's checks. Its $id is the dataschema of the type's events. The collector
-// declares it with its type, and testdata holds a manifest of every field that it accepts.
+// Schema returns the JSON Schema of the data of the scanner's evidence: the JSON of ImageContents,
+// whose Manifests passed the collector's checks. The collector declares it with its type, and
+// testdata holds a manifest of every field that it accepts.
 func Schema() []byte {
 	return slices.Clone(schema)
 }
@@ -80,13 +79,37 @@ type Result struct {
 }
 
 // Scanned is what a scan found in one platform manifest: the contents of its filesystem, and its
-// SBOM. The collector sends each as a piece of evidence about the manifest: the contents as the
-// scanner's own type, and the SBOM as the core type sbom.
+// SBOM. The collector joins the manifests of the platforms into the image's records: the contents as the
+// scanner's own type, and the SBOMs as the core type sbom.
 type Scanned struct {
 	Manifest
 	// SBOM is the manifest's package inventory: each package as Syft found it, with its ID, name,
 	// version, type, purl and CPEs, and the distribution.
-	SBOM evidence.SBOM `json:"sbom"`
+	SBOM PlatformSBOM `json:"sbom"`
+}
+
+// ImageContents is the data of the scanner's record about an image (EvidenceType): the contents of each
+// platform manifest that the scan found.
+type ImageContents struct {
+	// Platforms holds a Manifest for each platform scanned, sorted by platform.
+	Platforms []Manifest `json:"platforms"`
+}
+
+// PlatformSBOM is the package inventory of one platform manifest, as the scan prints it. The collector joins the
+// inventories of an image's platforms into one evidence.SBOM.
+type PlatformSBOM struct {
+	// Distro is the distribution of the manifest. It is left out when the scan found none.
+	Distro *evidence.Distro `json:"distro,omitempty"`
+	// Packages holds each package, with an ID of its own.
+	Packages []PlatformPackage `json:"packages"`
+	// Producer is what made the inventory.
+	Producer evidence.Producer `json:"producer"`
+	// FailedCatalogers names the producer's catalogers that failed, whose packages the inventory may lack.
+	FailedCatalogers []string `json:"failedCatalogers,omitempty"`
+	// CatalogerFailures lists the same catalogers, each with the package types that it catalogs.
+	CatalogerFailures []evidence.CatalogerFailure `json:"catalogerFailures,omitempty"`
+	// Document is the producer's SBOM document, as it wrote it. It is nil when there is none.
+	Document *evidence.SBOMDocument `json:"document,omitempty"`
 }
 
 // Manifest is what a scan found in the filesystem of one platform manifest of an image, but for
@@ -165,6 +188,18 @@ type Preload struct {
 	EtcLdSoPreload bool `json:"etcLdSoPreload"`
 }
 
+// PlatformPackage is a package of one platform manifest: an evidence.SBOMPackage, without the platforms, which the
+// collector adds when it joins the manifests.
+type PlatformPackage struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version,omitempty"`
+	Type            string   `json:"type"`
+	PURL            string   `json:"purl,omitempty"`
+	CPEs            []string `json:"cpes,omitempty"`
+	ModularityLabel *string  `json:"modularityLabel,omitempty"`
+}
+
 // ErrorReason says why a scan failed. Its values are those of the reasons of failures that vexplain
 // records that a scan can report: NotPullable, which vexplain's hub sets, and TimedOut, which the
 // collector sets for a scan Job past its deadline, are never a scan's, so they are not here. A test
@@ -200,7 +235,7 @@ func (r ErrorReason) Valid() bool {
 	return false
 }
 
-// Coverage returns the coverage of both of the manifest's events: its Completeness. A cataloger of the SBOM's
+// Coverage returns the coverage of the manifest: its Completeness. A cataloger of the SBOM's
 // producer that failed doesn't lower it, since the SBOM names the failure with its package types, and a guard holds
 // the findings of those types.
 func (s Scanned) Coverage() int32 {

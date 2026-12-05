@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -32,16 +33,20 @@ import (
 
 // TestConformance runs the conformance suite of the SDK against the collector. Every collector passes it, in its
 // own repository and in CI, before vexplain runs it. The suite checks what the collector API asks of a collector:
-// what it says about itself, how it streams its snapshot, and what its evidence looks like.
+// what it says about itself, how it streams its records, and what they look like.
 func TestConformance(t *testing.T) {
 	conformance.Run(t, conformance.Target{
 		Dial: serve(t, &hello{}),
 		// Settings are valid settings, which the suite sends with every call. InvalidSettings are settings that
 		// the collector must refuse: the suite then checks that the schema, or ValidateSettings, finds a problem.
-		Settings:        json.RawMessage(`{"greeting": "Hello", "workload": "web"}`),
-		InvalidSettings: json.RawMessage(`{"workload": "web/prod"}`),
-		// Context is what vexplain tells the collector about its cluster, in every Watch and Invoke.
+		Settings:        json.RawMessage(`{"greeting": "Hello", "namespace": "team-a"}`),
+		InvalidSettings: json.RawMessage(`{"namespace": "team-a/prod"}`),
+		// Context is what vexplain tells the collector about its cluster, in every Watch.
 		Context: collector.Context{Cluster: "cluster-a"},
+		// BookmarkWithin is how long the suite waits for a bookmark after the initial events: 45 seconds unless
+		// it says otherwise, for a collector that sends one every 30. This test serves the collector with a
+		// shorter interval, so that it stays fast.
+		BookmarkWithin: 5 * time.Second,
 	})
 }
 
@@ -57,7 +62,9 @@ func serve(t *testing.T, c collector.Collector) func(ctx context.Context) (*grpc
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- collector.Serve(ctx, c, collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health})
+		done <- collector.Serve(ctx, c, collector.Options{
+			Insecure: true, GRPCListener: listener, HealthListener: health, BookmarkInterval: time.Second,
+		})
 	}()
 	t.Cleanup(func() {
 		cancel()

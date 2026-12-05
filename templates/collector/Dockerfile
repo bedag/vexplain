@@ -2,8 +2,7 @@
 FROM golang:1.26 AS builder
 ARG TARGETOS
 ARG TARGETARCH
-# VERSION is the version that the collector reports in GetInfo. vexplain stores evidence at it, so a new version
-# replaces what an old one delivered.
+# VERSION is the version that the collector reports in GetInfo, which the Collector's status shows.
 ARG VERSION=0.1.0
 
 WORKDIR /workspace

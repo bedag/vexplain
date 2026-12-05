@@ -153,7 +153,7 @@ type ReportList struct {
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the reports.
 	// +optional
-	Items []Report `json:"items,omitempty"`
+	Items []Report `json:"items"`
 }
 
 // ClusterReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.
@@ -188,5 +188,5 @@ type ClusterReportList struct {
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the reports.
 	// +optional
-	Items []ClusterReport `json:"items,omitempty"`
+	Items []ClusterReport `json:"items"`
 }

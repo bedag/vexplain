@@ -6,7 +6,7 @@ APISERVER_IMG ?= apiserver:latest
 # Each built-in collector is an image of its own, which its Collector installs as its package, as it installs any
 # other collector: the built-ins take the path that other collectors depend on. The scanner's image also runs its scan
 # Jobs.
-ADVISORIES_IMG ?= advisories:latest
+CONFIG_SECRETS_IMG ?= config-secrets:latest
 NETWORK_REACH_IMG ?= network-reach:latest
 SCANNER_IMG ?= scanner:latest
 VULNERABILITIES_IMG ?= vulnerabilities:latest
@@ -112,14 +112,17 @@ fmt: ## Run go fmt against the code of every module.
 vet: ## Run go vet against code.
 	go vet ./...
 
-# test runs the suites of the stores, of the engine, of the playbooks and of the hub controller a second time, under the
-# race detector and three times over: their concurrency shows only under the race detector, and seldom in one run. The
-# report builder's suite runs under the race detector once more, and only once: its tests start API servers in the
-# process, which takes most of a minute, and its concurrency is one worker beside its watch and its drift check.
+# test runs the suites of the stores, of the engine, of the playbooks, of the catalog, of the hub controller and of the
+# collectors' streams, operations and copier a second time, under the race detector and three times over: their
+# concurrency shows only under the race detector, and seldom in one run. The report builder's suite runs under the race
+# detector once more, and only once: its tests start API servers in the process, which takes most of a minute, and its
+# concurrency is one worker beside its watch and its drift check.
 .PHONY: test
 test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
-	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/ ./internal/controller/hub/
+	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ \
+		./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
+		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/
 	go test -race -count=1 ./internal/controller/hub/reports/
 	@for dir in $(SUBMODULES); do (cd "$$dir" && KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test ./...) || exit 1; done
 
@@ -143,10 +146,12 @@ test-postgres: ## Run the SQL store's suite and the API server's tests against a
 	VEXPLAIN_TEST_POSTGRES_DSN="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
 		go test -race -count=3 -run '$(POSTGRES_TESTS)' ./internal/apiserver/sqlstore/ ./internal/apiserver/server/
 
-# The e2e suite runs on one kind cluster, KIND_CLUSTER, which setup-test-e2e creates and cleanup-test-e2e deletes,
-# with its kubeconfig. It builds and loads the images of the manager and the API servers, installs the CRDs, the RBAC,
-# the manager and both API servers from test/e2e/config, without the built-in collectors, and its own aggregated API
-# server from test/aggregation, and runs the scenarios of the current phase.
+# The e2e suite runs on one kind cluster, KIND_CLUSTER, beside a local registry, E2E_REGISTRY, which setup-test-e2e
+# starts and cleanup-test-e2e removes, with the cluster's kubeconfig. It builds the images of the manager, the API
+# servers and the built-in collectors, the vulnerabilities collector's with its database, since nothing in the cluster
+# reaches the internet, and loads them into kind, but the scanner's, which it pushes to the registry with the images
+# that its specs run. It installs the CRDs, the RBAC, the manager, both API servers and the built-in collectors from
+# test/e2e/config, and its own aggregated API server from test/aggregation, and runs the scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e
@@ -154,33 +159,60 @@ KIND_CLUSTER ?= vexplain-test-e2e
 # changed (AGENTS.md). The other targets keep using the one of the shell.
 E2E_KUBECONFIG ?= $(LOCALBIN)/kind-e2e.kubeconfig
 setup-test-e2e test-e2e cleanup-test-e2e: export KUBECONFIG = $(E2E_KUBECONFIG)
+# The local registry of the e2e cluster follows https://kind.sigs.k8s.io/docs/user/local-registry/. It listens on
+# localhost:5001, which test/e2e/e2e_suite_test.go, test/e2e/config and test/e2e/offline use as well. Its name is not
+# kind's default, so that cleanup can only remove the registry that this setup made.
+E2E_REGISTRY ?= vexplain-e2e-registry
+E2E_REGISTRY_PORT ?= 5001
+E2E_REGISTRY_IMAGE ?= registry:3.1.2@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3
 
-# setup-test-e2e creates the kind cluster KIND_CLUSTER with the kubeconfig E2E_KUBECONFIG, or writes its kubeconfig
-# when it exists. kind copies the proxy variables of the shell that creates the cluster into its nodes, where a proxy
-# on localhost would be the node itself. Nothing in the e2e cluster needs the internet, so it gets none.
+# setup-test-e2e starts the local registry, and creates the kind cluster KIND_CLUSTER with test/e2e/kind-config.yaml
+# and the kubeconfig E2E_KUBECONFIG, or writes its kubeconfig when it exists. The nodes pull
+# localhost:$(E2E_REGISTRY_PORT) from the registry container, which they reach by its name on the kind network. kind
+# copies the proxy variables of the shell that creates the cluster into its nodes, where a proxy on localhost would be
+# the node itself. Nothing in the e2e cluster needs the internet, so it gets none.
 .PHONY: setup-test-e2e
-setup-test-e2e: ## Set up the Kind cluster for e2e tests if it does not exist
+setup-test-e2e: ## Set up the Kind cluster and the local registry for e2e tests if they do not exist
 	@command -v $(KIND) >/dev/null 2>&1 || { \
 		echo "Kind is not installed. Please install Kind manually."; \
 		exit 1; \
 	}
+	@if ! $(CONTAINER_TOOL) container inspect $(E2E_REGISTRY) >/dev/null 2>&1; then \
+		echo "Starting the local registry '$(E2E_REGISTRY)' on localhost:$(E2E_REGISTRY_PORT)..."; \
+		$(CONTAINER_TOOL) run -d -p 127.0.0.1:$(E2E_REGISTRY_PORT):5000 --network bridge \
+			--name $(E2E_REGISTRY) $(E2E_REGISTRY_IMAGE) >/dev/null; \
+	elif [ "$$($(CONTAINER_TOOL) container inspect -f '{{.State.Running}}' $(E2E_REGISTRY))" != true ]; then \
+		$(CONTAINER_TOOL) start $(E2E_REGISTRY) >/dev/null; \
+	fi
 	@if $(KIND) get clusters | grep -qx "$(KIND_CLUSTER)"; then \
 		echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation."; \
 		$(KIND) export kubeconfig --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG); \
 	else \
 		echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
 		env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy \
-			$(KIND) create cluster --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG) --wait 120s; \
+			$(KIND) create cluster --name $(KIND_CLUSTER) --config test/e2e/kind-config.yaml \
+			--kubeconfig $(E2E_KUBECONFIG) --wait 120s; \
+	fi
+	@for node in $$($(KIND) get nodes --name $(KIND_CLUSTER)); do \
+		$(CONTAINER_TOOL) exec $$node mkdir -p /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT); \
+		printf '[host."http://%s:5000"]\n' $(E2E_REGISTRY) | \
+			$(CONTAINER_TOOL) exec -i $$node tee /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT)/hosts.toml >/dev/null; \
+	done
+	@if [ "$$($(CONTAINER_TOOL) container inspect -f '{{json .NetworkSettings.Networks.kind}}' $(E2E_REGISTRY))" = null ]; then \
+		$(CONTAINER_TOOL) network connect kind $(E2E_REGISTRY); \
 	fi
 
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KUSTOMIZE="$(KUSTOMIZE)" go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 60m
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KUSTOMIZE="$(KUSTOMIZE)" go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 90m
 	$(MAKE) cleanup-test-e2e
 
 .PHONY: cleanup-test-e2e
-cleanup-test-e2e: ## Tear down the Kind cluster of the e2e tests, and its kubeconfig
+cleanup-test-e2e: ## Tear down the Kind cluster of the e2e tests, its kubeconfig, and the local registry
 	@$(KIND) delete cluster --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+	@if $(CONTAINER_TOOL) container inspect $(E2E_REGISTRY) >/dev/null 2>&1; then \
+		$(CONTAINER_TOOL) rm -f -v $(E2E_REGISTRY) >/dev/null; \
+	fi
 	@rm -f $(E2E_KUBECONFIG)
 
 .PHONY: lint
@@ -249,7 +281,7 @@ docker-build: check-version ## Build docker images with the manager, the API ser
 	$(CONTAINER_TOOL) build -f collectors/scanner/Dockerfile --build-arg VERSION=${VERSION} -t ${SCANNER_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/workloads/Dockerfile --build-arg VERSION=${VERSION} -t ${WORKLOADS_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/network-reach/Dockerfile --build-arg VERSION=${VERSION} -t ${NETWORK_REACH_IMG} .
-	$(CONTAINER_TOOL) build -f collectors/advisories/Dockerfile --build-arg VERSION=${VERSION} -t ${ADVISORIES_IMG} .
+	$(CONTAINER_TOOL) build -f collectors/config-secrets/Dockerfile --build-arg VERSION=${VERSION} -t ${CONFIG_SECRETS_IMG} .
 
 # check-version stops a build of the collectors' images before it starts when VERSION is empty. An empty build argument
 # overrides the Dockerfiles' default, and the operator refuses a collector whose GetInfo gives no version, but only once
@@ -271,7 +303,7 @@ docker-push: ## Push docker images with the manager, the API server and every bu
 	$(CONTAINER_TOOL) push ${SCANNER_IMG}
 	$(CONTAINER_TOOL) push ${WORKLOADS_IMG}
 	$(CONTAINER_TOOL) push ${NETWORK_REACH_IMG}
-	$(CONTAINER_TOOL) push ${ADVISORIES_IMG}
+	$(CONTAINER_TOOL) push ${CONFIG_SECRETS_IMG}
 
 # PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
 # architectures. (i.e. make docker-buildx IMG=myregistry/mypoperator:0.0.1). To use this option you need to:
@@ -297,7 +329,7 @@ define set-images
 cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
 cd config/apiserver/base && "$(KUSTOMIZE)" edit set image apiserver=${APISERVER_IMG}
 cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG} scanner=${SCANNER_IMG} \
-	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} advisories=${ADVISORIES_IMG}
+	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} config-secrets=${CONFIG_SECRETS_IMG}
 endef
 
 .PHONY: build-installer

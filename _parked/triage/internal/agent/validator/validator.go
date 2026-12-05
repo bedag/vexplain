@@ -32,7 +32,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/core"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/verdict"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 // Case is what the validator knows of a case.

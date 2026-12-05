@@ -55,7 +55,7 @@
     },
     "entryPoint": {
       "type": "object",
-      "required": ["addresses", "objectRef", "subjects"],
+      "required": ["addresses", "objectRef"],
       "properties": {
         "addresses": {
           "description": "Host names or IP addresses.",
@@ -73,13 +73,6 @@
         "parentRef": {
           "description": "A route's Gateway.",
           "$ref": "#/$defs/objectRef"
-        },
-        "subjects": {
-          "description": "What the sources are asked about, one for each address, in normal form.",
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 256,
-          "items": { "type": "string", "pattern": "^(host|address)/" }
         }
       }
     },

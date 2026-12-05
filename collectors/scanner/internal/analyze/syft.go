@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bedag/vexplain/collectors/scanner/internal/result"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -133,18 +134,18 @@ type syftPath struct {
 //
 // The SBOM names the catalogers that failed (failedCatalogers), whose packages it may lack, each with its package types
 // where Syft is at checkedSyftVersion, and with none otherwise.
-func parseSBOM(raw []byte) ([]sbomPackage, evidence.SBOM, error) {
+func parseSBOM(raw []byte) ([]sbomPackage, result.PlatformSBOM, error) {
 	var doc syftDocument
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.Schema == nil || doc.Schema.Version == "" {
-		return nil, evidence.SBOM{}, ErrSBOM
+		return nil, result.PlatformSBOM{}, ErrSBOM
 	}
 	if major, _, _ := strings.Cut(doc.Schema.Version, "."); major != supportedSchema {
-		return nil, evidence.SBOM{}, ErrUnsupportedSBOM
+		return nil, result.PlatformSBOM{}, ErrUnsupportedSBOM
 	}
 
 	pkgs := make([]sbomPackage, 0, len(doc.Artifacts))
-	sbom := evidence.SBOM{
-		Packages: make([]evidence.SBOMPackage, 0, len(doc.Artifacts)),
+	sbom := result.PlatformSBOM{
+		Packages: make([]result.PlatformPackage, 0, len(doc.Artifacts)),
 		Producer: evidence.Producer{Name: syftName, Version: doc.Descriptor.Version},
 	}
 	if d := doc.Distro; d != nil && d.ID != "" {
@@ -153,7 +154,7 @@ func parseSBOM(raw []byte) ([]sbomPackage, evidence.SBOM, error) {
 	seen := make(map[string]bool, len(doc.Artifacts))
 	for _, a := range doc.Artifacts {
 		if a.ID == "" || seen[a.ID] {
-			return nil, evidence.SBOM{}, ErrSBOM
+			return nil, result.PlatformSBOM{}, ErrSBOM
 		}
 		seen[a.ID] = true
 		pkg := sbomPackage{id: a.ID, os: osMetadataTypes[a.MetadataType], locations: cleanPaths(a.Locations)}
@@ -162,13 +163,13 @@ func parseSBOM(raw []byte) ([]sbomPackage, evidence.SBOM, error) {
 				Files []syftPath `json:"files"`
 			}
 			if err := json.Unmarshal(a.Metadata, &metadata); err != nil {
-				return nil, evidence.SBOM{}, ErrSBOM
+				return nil, result.PlatformSBOM{}, ErrSBOM
 			}
 			pkg.files = cleanPaths(metadata.Files)
 		}
 		pkgs = append(pkgs, pkg)
 
-		identity := evidence.SBOMPackage{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, PURL: a.PURL}
+		identity := result.PlatformPackage{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, PURL: a.PURL}
 		for _, c := range a.CPEs {
 			identity.CPEs = append(identity.CPEs, c.CPE)
 		}
@@ -179,7 +180,7 @@ func parseSBOM(raw []byte) ([]sbomPackage, evidence.SBOM, error) {
 				ModularityLabel *string `json:"modularityLabel"`
 			}
 			if err := json.Unmarshal(a.Metadata, &metadata); err != nil {
-				return nil, evidence.SBOM{}, ErrSBOM
+				return nil, result.PlatformSBOM{}, ErrSBOM
 			}
 			identity.ModularityLabel = metadata.ModularityLabel
 		}
@@ -187,7 +188,7 @@ func parseSBOM(raw []byte) ([]sbomPackage, evidence.SBOM, error) {
 	}
 	document, err := reduceSBOM(raw)
 	if err != nil {
-		return nil, evidence.SBOM{}, err
+		return nil, result.PlatformSBOM{}, err
 	}
 	sbom.Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatSyftJSON, Content: document}
 	sbom.FailedCatalogers = failedCatalogers(doc)

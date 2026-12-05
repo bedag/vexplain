@@ -39,7 +39,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 const (

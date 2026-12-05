@@ -236,9 +236,13 @@ func entries(names []string) []configv1alpha1.PlaybookRule {
 	return out
 }
 
-// input is what a judgement of subject on resources reads: ev, now, and the maximum ages of f's catalog.
+// input is what a judgement of subject on resources reads: ev, now, and the maximum ages and the collectors' freshness
+// of f's catalog.
 func (f fixtures) input(ev *playbooktest.Evidence, subject playbook.Ref, resources ...playbook.Ref) playbook.Input {
-	return playbook.Input{Subject: subject, Resources: resources, Evidence: ev, Now: now, MaxAge: f.catalog.MaxAge}
+	return playbook.Input{
+		Subject: subject, Resources: resources, Evidence: ev, Now: now, MaxAge: f.catalog.MaxAge,
+		Fresh: func(source, cluster string) bool { return f.catalog.Fresh(source, cluster, now) },
+	}
 }
 
 // judge judges subject on resources with f's plan, which must be Ready.
@@ -693,7 +697,7 @@ func TestKeysBindTheRecordsTheyName(t *testing.T) {
 	byHosts.Keys = ptr.To("exposure.hosts")
 	hosts := []configv1alpha1.RuleInput{{Name: "exposure", Type: exposure}, byHosts}
 	f := imageReview("exposed", "counted")
-	f.catalog.SetType(exposure, playbook.Type{Subject: playbooktest.Deployment})
+	f.catalog.SetType(exposure, about(playbooktest.Deployment))
 	f.rules["exposed"] = ruleOf(configv1alpha1.RuleOutcomeFail, "answers.exists(a, a.internet)",
 		"'a host answers the internet'", hosts...)
 	f.rules["counted"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'answers: ' + string(answers.size())", hosts...)
@@ -726,6 +730,58 @@ func TestKeysBindTheRecordsTheyName(t *testing.T) {
 				ev.Set(exposure, record(t, shop, "exposure", `{"hosts": `+tc.hosts+`}`))
 			}
 			require.Equal(t, []playbook.Verdict{tc.want}, f.judge(t, ev, image, shop).Verdicts)
+		})
+	}
+}
+
+// A type's records about each of its kinds bind the resources of that kind: exposure, about every kind of workload.
+func TestATypeOfSeveralSubjectKindsBindsEachResourcesRecord(t *testing.T) {
+	shop := deploymentRef(clusterA, "shop")
+	db := playbook.Ref{
+		Cluster: clusterA, Group: playbooktest.StatefulSet.Group, Kind: playbooktest.StatefulSet.Kind, Namespace: teamA, Name: "db",
+	}
+	exposed := configv1alpha1.RuleInput{Name: "exposure", Type: exposure}
+	f := imageReview("internet-facing", "internal")
+	f.pb.Spec.Report = append(f.pb.Spec.Report, playbooktest.APIKind(playbooktest.StatefulSet))
+	f.catalog.SetType(exposure, about(playbooktest.Deployment, playbooktest.StatefulSet))
+	f.rules["internet-facing"] = ruleOf(configv1alpha1.RuleOutcomeFail, "exposure.internet", "'internet-facing'", exposed)
+	f.rules["internal"] = ruleOf(configv1alpha1.RuleOutcomePass, "!exposure.internet", "'internal'", exposed)
+	ev := &playbooktest.Evidence{}
+	ev.Set(exposure, record(t, shop, "network", `{"internet": false}`), record(t, db, "network", `{"internet": true}`))
+	require.Equal(t, []playbook.Verdict{
+		{Resource: shop, Outcome: pass, Rule: "internal", Message: "internal"},
+		{Resource: db, Outcome: fail, Rule: "internet-facing", Message: "internet-facing"},
+	}, f.judge(t, ev, image, shop, db).Verdicts)
+}
+
+// A collector whose heartbeat is stale or gone could no longer say that its records still hold: they count as stale,
+// whatever their maximum age.
+func TestARecordOfACollectorOutOfReachDoesntSettle(t *testing.T) {
+	t.Run("an input's record", func(t *testing.T) {
+		f := roleReview()
+		f.catalog.SetFresh(rbac, clusterA, false)
+		require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: warn, Message: unsettled},
+			f.verdict(t, viewerEvidence(t), viewer))
+	})
+	shop := deploymentRef(clusterA, "shop")
+	for _, tc := range []struct {
+		name, cluster, message string
+	}{
+		{"the findings source of the hub's collector", "",
+			"the findings source example.vulnerable-packages.v1alpha1 is stale: its collector scanner on the hub is out of reach"},
+		{"the findings source of a cluster's collector", clusterB,
+			"the findings source example.vulnerable-packages.v1alpha1 is stale: its collector scanner of cluster cluster-b " +
+				"is out of reach"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cves()
+			f.catalog.SetFresh("scanner", tc.cluster, false)
+			findings := record(t, image, "scanner", `{"vulnerabilities": []}`)
+			findings.Cluster, findings.CoveragePercent = tc.cluster, ptr.To[int32](100)
+			ev := &playbooktest.Evidence{}
+			ev.Set(playbooktest.VulnerablePackages, findings)
+			require.Equal(t, []playbook.Verdict{{Resource: shop, Outcome: failure, Message: tc.message}},
+				f.judge(t, ev, image, shop).Verdicts)
 		})
 	}
 }
@@ -829,6 +885,18 @@ func TestAJudgementWithoutMaximumAgesIsRefused(t *testing.T) {
 	in.MaxAge = nil
 	got, err := f.compile(t).Judge(t.Context(), in)
 	require.EqualError(t, err, "the judgement needs Input.MaxAge, without which it can't tell a stale record")
+	require.Empty(t, got.Verdicts)
+	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
+}
+
+// Without the collectors' freshness, a record of a collector out of reach would read as fresh.
+func TestAJudgementWithoutTheCollectorsFreshnessIsRefused(t *testing.T) {
+	f := roleReview()
+	ev := viewerEvidence(t)
+	in := f.input(ev, viewer, viewer)
+	in.Fresh = nil
+	got, err := f.compile(t).Judge(t.Context(), in)
+	require.EqualError(t, err, "the judgement needs Input.Fresh, without which it can't tell a collector out of reach")
 	require.Empty(t, got.Verdicts)
 	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
 }

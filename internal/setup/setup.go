@@ -26,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -44,17 +43,23 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
+	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
+	"github.com/bedag/vexplain/internal/controller/hub/copier"
+	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
 // defaultCollectorResync is how often the Collector controller checks each collector when Options does not say.
@@ -67,6 +72,7 @@ var (
 	schemeBuilder = runtime.NewSchemeBuilder(
 		clientgoscheme.AddToScheme,
 		configv1alpha1.AddToScheme,
+		clusterv1alpha1.AddToScheme,
 		fleetv1alpha1.AddToScheme,
 	)
 	// AddToScheme adds every API that the operator uses to a scheme: the built-in kinds and the
@@ -76,9 +82,8 @@ var (
 )
 
 // CacheOptions returns the options of the manager's cache. It holds no Secret: the manager reads
-// the Secrets of its certificates through the API reader, and so the Secrets of the MCP collectors'
-// headers, which it lists by their label vexplain.bedag.ch/mcp-headers=true. It never reads the LLM keys, so their
-// values stay out of the manager's memory, and it reads no Secret outside its namespace.
+// the Secrets of its certificates through the API reader. It never reads the LLM keys, so their values
+// stay out of the manager's memory, and it reads no Secret outside its namespace.
 //
 // It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
 // deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
@@ -148,10 +153,6 @@ type Options struct {
 	// them. Nil means the real clock. A test passes its own, so that no schedule fires at a time of
 	// day that the test happens to run at, unless the test moves the clock.
 	ScheduleClock clock.Clock
-	// HTTPClient is the HTTP client of the requests to the MCP collectors' servers, which the deployer
-	// checks. Nil means http.DefaultTransport, which honours HTTPS_PROXY and NO_PROXY. A test passes
-	// the client of its TLS test server.
-	HTTPClient *http.Client
 	// Mode says which roles the manager runs. The zero value means ModeHubAndSpoke.
 	Mode Mode
 	// SpokeTokenLifetime is how long a token that the hub asks a spoke for lives; the hub renews it at half its
@@ -167,12 +168,13 @@ const (
 )
 
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
-// Collector controller with its scheduler, and, with the hub role, the Spoke controller, the engine,
-// which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile them, and the
-// report builder, which writes each resource's report from the engine's results. Those of the hub role are the code of
-// internal/controller/hub and the packages below it, whose rights are the role manager-hub, which only the installs
-// that run the hub bind. It creates no Collector: the install does. It runs no ModelConfig and no AgentProfile
-// controller. It checks opts before it uses the manager.
+// Collector controller with its scheduler and the collectors' streams, and, with the hub role, the Spoke controller,
+// the engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile
+// them, the collectors' operations, which answer what the engine's runs miss, the copier of the hub's own cluster's
+// evidence into the hub API server, and the report builder, which writes each resource's report from the engine's
+// results. Those of the hub role are the code of internal/controller/hub and the packages below it, whose rights are
+// the role manager-hub, which only the installs that run the hub bind. It creates no Collector: the install does. It
+// runs no ModelConfig and no AgentProfile controller. It checks opts before it uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -182,10 +184,30 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		return err
 	}
 	runsHub := opts.Mode.Runs(configv1alpha1.CollectorRoleHub)
+	// What of a collector's declaration conflicts in the hub's catalog; nil where no hub runs.
+	var conflicts func(collector string) string
+	// The runtimes that the deployer tells of each Collector beside the streams: the operations where the hub runs.
+	var runtimes []configcontroller.CollectorRuntime
+	// What hears of the feed changes of the streams: the operations where the hub runs, which ask again what a change
+	// touches; nil where no hub runs.
+	var feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)
 	collectorResync := opts.CollectorResync
 	if collectorResync == 0 {
 		collectorResync = defaultCollectorResync
 	}
+	// One certificate authority for the process, which its first use loads from its Secret, whether the
+	// deployer's or the pool's, and one pool of connections to the collectors, which presents the client
+	// certificate that the authority issues. Whatever calls the collectors uses the pool. The authority
+	// reads its Secret and the collectors' TLS Secrets through the API reader, since the manager's cache
+	// doesn't hold them.
+	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace, time.Now)
+	pool := collectorclient.NewPool(authority.ClientTLS, opts.OperatorNamespace)
+	if opts.CollectorDialer != nil {
+		pool.Dialer = opts.CollectorDialer
+	}
+	// What vexplain tells its collectors about the cluster, which each fire of the scheduler, each stream and each ask
+	// carries.
+	clusterContext := collectorclient.ClusterContext(mgr.GetClient(), opts.OperatorNamespace)
 
 	if err := (&configcontroller.OperatorConfigReconciler{
 		Client: mgr.GetClient(),
@@ -213,48 +235,86 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return fmt.Errorf("build the client of the hub's own cluster: %w", err)
 		}
 		local := clusters.Local{Settings: mgr.GetClient(), Client: c}
-		if err := registerEngine(mgr, local); err != nil {
+		engine, ops, err := registerEngine(mgr, local, pool, clusterContext)
+		if err != nil {
 			return err
 		}
+		conflicts = engine.Catalog().Conflict
+		runtimes = append(runtimes, ops)
+		feeds = ops.Feed
 		if err := registerReports(mgr, c, local); err != nil {
 			return err
 		}
+		if err := mgr.Add(copier.New(copier.Options{
+			Spoke: c, Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
+		})); err != nil {
+			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
+		}
 	}
-	// One certificate authority for the process, which its first use loads from its Secret, whether the
-	// deployer's or the pool's, and one pool of connections to the collectors, which presents the client
-	// certificate that the authority issues. Whatever calls the collectors uses the pool. The authority
-	// reads its Secret and the collectors' TLS Secrets through the API reader, since the manager's cache
-	// doesn't hold them.
-	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace, time.Now)
-	pool := collectorclient.NewPool(authority.ClientTLS, opts.OperatorNamespace)
-	if opts.CollectorDialer != nil {
-		pool.Dialer = opts.CollectorDialer
-	}
-	// The MCP collectors' servers, which the deployer checks. The Secrets of their headers are listed through the API
-	// reader, by their label, since the manager's cache doesn't hold them.
-	mcpPool := &collectorclient.MCPPool{Reader: mgr.GetClient(), Secrets: mgr.GetAPIReader(),
-		Namespace: opts.OperatorNamespace, HTTPClient: opts.HTTPClient}
-	// What vexplain tells its collectors about the cluster, which each fire of the scheduler carries.
-	clusterContext := collectorclient.ClusterContext(mgr.GetClient(), opts.OperatorNamespace)
 	if err := registerAPIServers(mgr, opts, authority); err != nil {
 		return err
 	}
-	return registerDeployer(mgr, opts, collectorResync, authority, pool, mcpPool, clusterContext)
+	collectorStreams, err := registerStreams(mgr, opts, pool, clusterContext, feeds)
+	if err != nil {
+		return err
+	}
+	return registerDeployer(mgr, opts, collectorResync, authority, pool, clusterContext, conflicts,
+		append([]configcontroller.CollectorRuntime{collectorStreams}, runtimes...)...)
 }
 
-// registerEngine adds the engine, which runs on the leader and waits for the hub API server, the Rule controller, and
-// the Playbook controller, which hands the engine each playbook's plan and compiles again the playbooks that a change
-// of the engine's catalog concerns. A kind exists for the Playbook controller when one of provider's clusters serves it.
-func registerEngine(mgr ctrl.Manager, provider clusters.Clusters) error {
-	engine := hub.New(mgr, hub.Options{})
+// registerStreams adds the runtime that writes the collectors' streams, and their heartbeats, into the API server of
+// each role that the mode runs: the spoke API server for the spoke role, and the hub API server for the hub role. It
+// runs on the leader, as the deployer that tells it of the collectors does. feeds hears of the streams' feed changes,
+// unless it is nil.
+func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
+	clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
+	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {
+	stores := map[configv1alpha1.CollectorRole]streams.Store{}
+	if opts.Mode.Runs(configv1alpha1.CollectorRoleSpoke) {
+		stores[configv1alpha1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
+	}
+	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
+		stores[configv1alpha1.CollectorRoleHub] = hub.NewStore(mgr.GetClient(), mgr.GetAPIReader())
+	}
+	collectorStreams := streams.New(streams.Options{Pool: pool, Stores: stores, Context: clusterContext, Feeds: feeds})
+	if err := mgr.Add(collectorStreams); err != nil {
+		return nil, fmt.Errorf("add the collectors' streams: %w", err)
+	}
+	return collectorStreams, nil
+}
+
+// registerEngine adds the engine, which runs on the leader and waits for the hub API server, the collectors'
+// operations, which run on the leader, ask the collectors through pool with what clusterContext builds, and answer
+// what the engine's runs miss, the Rule controller, and the Playbook controller, which hands the engine each playbook's
+// plan and compiles again the playbooks that a change of the engine's catalog concerns. A kind exists for the Playbook
+// controller when one of provider's clusters serves it. It returns the engine, whose catalog the deployer asks for
+// conflicts, and the operations, which the deployer tells of each Collector.
+func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collectorclient.Pool,
+	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)) (*hub.Hub, *operations.Runtime, error) {
+	// The engine and the operations call each other: a run asks for what it misses and why it is missing, and an answer
+	// queues the runs that read it. Each reaches the other once both exist.
+	var ops *operations.Runtime
+	engine := hub.New(mgr, hub.Options{
+		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
+		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
+	})
+	ops = operations.New(operations.Options{
+		Pool: pool, Catalog: engine.Catalog(), Bodies: hub.NewBodies(mgr.GetAPIReader()),
+		Store:      hub.NewStore(mgr.GetClient(), mgr.GetAPIReader()),
+		Collectors: mgr.GetClient(), Context: clusterContext, Readers: engine.Readers, Queue: engine.Queue,
+	})
 	if err := mgr.Add(engine); err != nil {
-		return fmt.Errorf("add the engine: %w", err)
+		return nil, nil, fmt.Errorf("add the engine: %w", err)
+	}
+	if err := mgr.Add(ops); err != nil {
+		return nil, nil, fmt.Errorf("add the collectors' operations: %w", err)
 	}
 	if err := (&hubconfig.RuleReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the Rule controller: %w", err)
+		return nil, nil, fmt.Errorf("set up the Rule controller: %w", err)
 	}
 	if err := (&hubconfig.PlaybookReconciler{
 		Client:  mgr.GetClient(),
@@ -264,9 +324,9 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters) error {
 		Plans:   engine,
 		Changes: engine.PlaybookChanges(),
 	}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the Playbook controller: %w", err)
+		return nil, nil, fmt.Errorf("set up the Playbook controller: %w", err)
 	}
-	return nil
+	return engine, ops, nil
 }
 
 // registerReports adds the report builder, which runs on the leader and waits for the hub API server: it keeps the
@@ -303,16 +363,16 @@ func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authori
 }
 
 // registerDeployer sets up the Collector controller, the deployer, which runs each collector from
-// its package, with the certificates that authority issues, and checks it through pool, or checks the
-// server of an MCP collector through mcpPool.
+// its package, with the certificates that authority issues, checks it through pool, tells each of runtimes of it, and
+// keeps its Conflicted condition by what conflicts says, unless it is nil.
 //
 // It adds the deployer's scheduler, which fires the collectors' schedules through pool, with the
 // context that clusterContext builds. A fire for run now that failed fires again after a resync. The
 // scheduler is a runnable that the manager runs on its leader only, as it runs the deployer: two
 // replicas would fire each schedule twice.
 func registerDeployer(mgr ctrl.Manager, opts Options, resync time.Duration, authority *certs.Authority,
-	pool *collectorclient.Pool, mcpPool *collectorclient.MCPPool,
-	clusterContext func(context.Context) (*collectorv1alpha1.Context, error)) error {
+	pool *collectorclient.Pool, clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
+	conflicts func(collector string) string, runtimes ...configcontroller.CollectorRuntime) error {
 	scheduleClock := opts.ScheduleClock
 	if scheduleClock == nil {
 		scheduleClock = clock.RealClock{}
@@ -328,12 +388,13 @@ func registerDeployer(mgr ctrl.Manager, opts Options, resync time.Duration, auth
 		Recorder:          mgr.GetEventRecorder(eventSource),
 		Authority:         authority,
 		Pool:              pool,
-		MCP:               mcpPool,
 		OperatorNamespace: opts.OperatorNamespace,
 		Resync:            resync,
 		Now:               opts.CollectorClock,
 		Scheduler:         scheduler,
 		Runs:              opts.Mode.Runs,
+		Runtimes:          runtimes,
+		Conflicts:         conflicts,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Collector controller: %w", err)
 	}

@@ -94,7 +94,7 @@ func fixtures() []fleetv1alpha1.Result {
 	return []fleetv1alpha1.Result{shopPassed, shopFailed, viewerPassed, adminWarned, shopBFailed}
 }
 
-// servers starts a hub and a spoke API server in the process, each over a memory store, the spoke with the 32 MiB that
+// servers starts a hub and a spoke API server in the process, each over a memory store, the spoke with the 44 MiB that
 // its install allows a request, and returns a client of each over mapper(). They run until the test ends.
 func servers(t *testing.T) (hub, spoke client.WithWatch) {
 	t.Helper()
@@ -102,7 +102,7 @@ func servers(t *testing.T) (hub, spoke client.WithWatch) {
 	hub, err := clusters.NewClient(servertest.Start(t, server.ModeHub, newStore()), mapper())
 	require.NoError(t, err)
 	spoke, err = clusters.NewClient(servertest.Start(t, server.ModeSpoke, newStore(), func(o *server.Options) {
-		o.MaxRequestBytes = 32 << 20
+		o.MaxRequestBytes = 44 << 20
 	}), mapper())
 	require.NoError(t, err)
 	return hub, spoke

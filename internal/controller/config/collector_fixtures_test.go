@@ -30,7 +30,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
@@ -45,12 +44,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -75,8 +74,10 @@ const (
 	helloType    = "com.example.hello.v1alpha1"
 	greetingType = "com.example.greeting.v1alpha1"
 	greet        = "greet"
+	// helloKind is the kind of subject of the specs' types.
+	helloKind = "Hello"
 	// speaks is the version of the collector API that the specs' collectors speak, the operator's.
-	speaks = "v1alpha1"
+	speaks = collector.APIVersion
 	// collectorContainer is the name of the container that runs a collector.
 	collectorContainer = "collector"
 	// defaultRuntimeConfig is the runtime config of a Collector that names none.
@@ -192,17 +193,17 @@ func listen(t fixtureT) net.Listener {
 // and the standard health service, with whatever answers the test gives it, as a collector that isn't built with the
 // SDK can. It answers SERVING until the test says otherwise, and takes every fire until the test says otherwise.
 type fakeCollector struct {
-	collectorv1alpha1.UnimplementedIdentityServer
-	collectorv1alpha1.UnimplementedEvidenceServer
+	collectorv1alpha2.UnimplementedIdentityServer
+	collectorv1alpha2.UnimplementedEvidenceServer
 	health *health.Server
 
 	mu           sync.Mutex
-	info         *collectorv1alpha1.GetInfoResponse
-	capabilities *collectorv1alpha1.GetCapabilitiesResponse
+	info         *collectorv1alpha2.GetInfoResponse
+	capabilities *collectorv1alpha2.GetCapabilitiesResponse
 	problems     []string
 	// inTurn are the lists of permissions that GetCapabilities answers in turn, one per call, when there are any, and
 	// calls counts the calls.
-	inTurn [][]*collectorv1alpha1.PolicyRule
+	inTurn [][]*collectorv1alpha2.PolicyRule
 	calls  int
 	// fired are the schedules that Fire was called for, in order, and fireError what Fire answers, nil for a fire
 	// that the collector takes.
@@ -210,67 +211,68 @@ type fakeCollector struct {
 	fireError error
 }
 
-// newFakeCollector returns a collector that speaks v1alpha1, and whose capabilities are helloCapabilities.
+// newFakeCollector returns a collector that speaks v1alpha2, and whose capabilities are helloCapabilities.
 func newFakeCollector() *fakeCollector {
 	return &fakeCollector{
 		health:       health.NewServer(),
-		info:         &collectorv1alpha1.GetInfoResponse{Name: helloName, Version: "0.1.0", ApiVersions: []string{speaks}},
+		info:         &collectorv1alpha2.GetInfoResponse{Name: helloName, Version: "0.1.0", ApiVersions: []string{speaks}},
 		capabilities: helloCapabilities(),
 	}
 }
 
 // helloCapabilities is what the fake collector answers to GetCapabilities until a test changes it: the spoke role,
-// one type of evidence with its schema, a watch, and one operation.
-func helloCapabilities() *collectorv1alpha1.GetCapabilitiesResponse {
-	return &collectorv1alpha1.GetCapabilitiesResponse{
-		Roles: []collectorv1alpha1.Role{collectorv1alpha1.Role_ROLE_SPOKE},
-		Produces: []*collectorv1alpha1.EvidenceType{{
-			Type: helloType, Scope: collectorv1alpha1.Scope_SCOPE_SPOKE, Schema: []byte(`{"type": "object"}`),
+// both roles, one type of evidence with its schema, a watch, and one operation.
+func helloCapabilities() *collectorv1alpha2.GetCapabilitiesResponse {
+	return &collectorv1alpha2.GetCapabilitiesResponse{
+		Roles: []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB},
+		Produces: []*collectorv1alpha2.EvidenceType{{
+			Type: helloType, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
 		}},
 		Watches: true,
-		Operations: []*collectorv1alpha1.Operation{{
-			Name: greet, Role: collectorv1alpha1.Role_ROLE_SPOKE, Produces: []string{helloType},
+		Operations: []*collectorv1alpha2.Operation{{
+			Name: greet, Subject: &collectorv1alpha2.GroupKind{Kind: helloKind}, Produces: []string{helloType},
+			When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
 		}},
 		SettingsSchema: []byte(helloSettingsSchema),
 	}
 }
 
-func (f *fakeCollector) GetInfo(context.Context, *collectorv1alpha1.GetInfoRequest) (*collectorv1alpha1.GetInfoResponse, error) {
+func (f *fakeCollector) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequest) (*collectorv1alpha2.GetInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.info, nil
 }
 
-func (f *fakeCollector) GetCapabilities(context.Context, *collectorv1alpha1.GetCapabilitiesRequest) (
-	*collectorv1alpha1.GetCapabilitiesResponse, error) {
+func (f *fakeCollector) GetCapabilities(context.Context, *collectorv1alpha2.GetCapabilitiesRequest) (
+	*collectorv1alpha2.GetCapabilitiesResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.inTurn) == 0 {
 		return f.capabilities, nil
 	}
 	// A copy, since the server encodes the answer after the lock is released.
-	answer, _ := proto.Clone(f.capabilities).(*collectorv1alpha1.GetCapabilitiesResponse)
+	answer, _ := proto.Clone(f.capabilities).(*collectorv1alpha2.GetCapabilitiesResponse)
 	answer.Permissions = f.inTurn[f.calls%len(f.inTurn)]
 	f.calls++
 	return answer, nil
 }
 
 // answerInTurn makes the collector answer GetCapabilities with each of the lists of permissions in turn, one per call.
-func (f *fakeCollector) answerInTurn(permissions ...[]*collectorv1alpha1.PolicyRule) {
+func (f *fakeCollector) answerInTurn(permissions ...[]*collectorv1alpha2.PolicyRule) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.inTurn = permissions
 }
 
-func (f *fakeCollector) ValidateSettings(context.Context, *collectorv1alpha1.ValidateSettingsRequest) (
-	*collectorv1alpha1.ValidateSettingsResponse, error) {
+func (f *fakeCollector) ValidateSettings(context.Context, *collectorv1alpha2.ValidateSettingsRequest) (
+	*collectorv1alpha2.ValidateSettingsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &collectorv1alpha1.ValidateSettingsResponse{Problems: f.problems}, nil
+	return &collectorv1alpha2.ValidateSettingsResponse{Problems: f.problems}, nil
 }
 
 // answer changes what the collector answers to GetInfo and GetCapabilities.
-func (f *fakeCollector) answer(change func(*collectorv1alpha1.GetInfoResponse, *collectorv1alpha1.GetCapabilitiesResponse)) {
+func (f *fakeCollector) answer(change func(*collectorv1alpha2.GetInfoResponse, *collectorv1alpha2.GetCapabilitiesResponse)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	change(f.info, f.capabilities)
@@ -284,14 +286,14 @@ func (f *fakeCollector) refuseSettings(problems ...string) {
 }
 
 // Fire notes the schedule, and answers with what failFires said last.
-func (f *fakeCollector) Fire(_ context.Context, req *collectorv1alpha1.FireRequest) (*collectorv1alpha1.FireResponse, error) {
+func (f *fakeCollector) Fire(_ context.Context, req *collectorv1alpha2.FireRequest) (*collectorv1alpha2.FireResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fired = append(f.fired, req.GetSchedule())
 	if f.fireError != nil {
 		return nil, f.fireError
 	}
-	return &collectorv1alpha1.FireResponse{}, nil
+	return &collectorv1alpha2.FireResponse{}, nil
 }
 
 // fires returns the schedules that Fire was called for, in order.
@@ -333,8 +335,8 @@ func (f *fakeCollector) start(t fixtureT, dir string) string {
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    clients,
 	})))
-	collectorv1alpha1.RegisterIdentityServer(server, f)
-	collectorv1alpha1.RegisterEvidenceServer(server, f)
+	collectorv1alpha2.RegisterIdentityServer(server, f)
+	collectorv1alpha2.RegisterEvidenceServer(server, f)
 	healthpb.RegisterHealthServer(server, f.health)
 	listener := listen(t)
 	done := make(chan struct{})
@@ -357,28 +359,35 @@ func serveFake(name string, f *fakeCollector) {
 }
 
 // helloCollector is a collector of the specs that the SDK serves, as vexplain's own collectors are served. It takes
-// both roles, produces two types of evidence, watches, runs greet in the hub role, and checks its settings against
-// helloSettingsSchema and with refuse, when it is set.
+// both roles, introduces the kind Hello, produces two types of evidence about it, watches, runs greet in the hub role,
+// and checks its settings against helloSettingsSchema and with refuse, when it is set. It has the feeds that feeds
+// returns.
 type helloCollector struct {
 	refuse func(settings json.RawMessage) []string
+	feeds  []collector.Feed
 }
 
 func (h *helloCollector) Info() collector.Info {
 	return collector.Info{Name: helloName, Version: "1.2.3"}
 }
 
+func (h *helloCollector) Feeds() []collector.Feed { return h.feeds }
+
 func (h *helloCollector) Capabilities() collector.Capabilities {
+	hello := schema.GroupKind{Kind: helloKind}
 	return collector.Capabilities{
 		Roles: []collector.Role{collector.RoleSpoke, collector.RoleHub},
+		Kinds: []collector.Kind{{GroupKind: hello, Key: "the name of the greeting", Scope: collector.KindScopeCluster}},
 		Produces: []collector.EvidenceType{
-			{Type: helloType, Scope: collector.ScopeSpoke, Schema: []byte(`{"type": "object"}`), MaxAge: time.Hour},
-			{Type: greetingType, Scope: collector.ScopeHub, Schema: []byte(`{"type": "object", "required": ["text"]}`)},
+			{Type: helloType, Subjects: []schema.GroupKind{hello}, Resources: []schema.GroupKind{{Group: "apps", Kind: "Deployment"}},
+				Schema: []byte(`{"type": "object"}`), MaxAge: time.Hour},
+			{Type: greetingType, Subjects: []schema.GroupKind{hello}, Schema: []byte(`{"type": "object", "required": ["text"]}`)},
 		},
-		Consumes: []string{helloType},
-		Watches:  true,
+		Watches: true,
 		Operations: []collector.Operation{{
-			Name: greet, Role: collector.RoleHub, Produces: []string{greetingType}, Consumes: []string{helloType},
-			ParameterSchema: []byte(`{"type": "object", "properties": {"hosts": {"type": "array"}, "addresses": {"type": "array"}}}`),
+			Name: greet, Subject: hello, Produces: []string{greetingType},
+			Consumes: []collector.Consumed{{Type: helloType, OnChange: collector.OnChangeIgnore}},
+			When:     collector.WhenEverySubject,
 		}},
 		SettingsSchema: []byte(helloSettingsSchema),
 	}
@@ -389,8 +398,8 @@ func (h *helloCollector) Watch(ctx context.Context, _ collector.WatchRequest, _ 
 	return ctx.Err()
 }
 
-func (h *helloCollector) Invoke(context.Context, collector.InvokeRequest) ([]cloudevents.Event, *collector.Failure, error) {
-	return nil, nil, nil
+func (h *helloCollector) Invoke(context.Context, collector.InvokeRequest) ([]collector.Record, error) {
+	return nil, nil
 }
 
 func (h *helloCollector) ValidateSettings(settings json.RawMessage) []string {
@@ -399,6 +408,17 @@ func (h *helloCollector) ValidateSettings(settings json.RawMessage) []string {
 	}
 	return h.refuse(settings)
 }
+
+// scheduledHello is a helloCollector with one schedule.
+type scheduledHello struct{ helloCollector }
+
+func (s *scheduledHello) Capabilities() collector.Capabilities {
+	capabilities := s.helloCollector.Capabilities()
+	capabilities.Schedules = []collector.Schedule{{Name: scheduleRefresh, Cron: cronEverySixHours}}
+	return capabilities
+}
+
+func (s *scheduledHello) Fire(context.Context, collector.FireRequest) error { return nil }
 
 // serveSDK serves c with the SDK's server as the collector of the Collector of the name, with the certificates that
 // the deployer keeps for it, until the spec ends.
@@ -429,7 +449,7 @@ func newCollector(spec configv1alpha1.CollectorSpec) string {
 
 // helloSpec is the spec of a Collector of the specs, with settings unless they are empty.
 func helloSpec(settings string) configv1alpha1.CollectorSpec {
-	spec := configv1alpha1.CollectorSpec{Package: ptr.To(examplePackage)}
+	spec := configv1alpha1.CollectorSpec{Package: examplePackage}
 	if settings != "" {
 		spec.Settings = &runtime.RawExtension{Raw: []byte(settings)}
 	}

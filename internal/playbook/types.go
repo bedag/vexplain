@@ -63,8 +63,9 @@ func absentIfEmpty(s string) *string {
 
 // Type is what the collectors declare about an evidence type.
 type Type struct {
-	Subject schema.GroupKind // the kind its records are about
-	Schema  common.Schema    // nil: read untyped
+	Subjects []schema.GroupKind // the kinds its records are about
+	Schema   common.Schema      // nil: read untyped
+	Conflict string             // set: collectors declare it differently, and no rule that reads it compiles
 }
 
 // Catalog is what the collectors declare.
@@ -73,6 +74,7 @@ type Catalog interface {
 	Type(evidenceType string) (Type, bool)            // false: nothing produces it
 	Introduced(gk schema.GroupKind) bool              // a collector introduces the kind
 	MaxAge(evidenceType, source string) time.Duration // 0: a record stays current until it is replaced
+	Fresh(source, cluster string, now time.Time) bool // a fresh heartbeat of source from cluster; "": the hub's own
 }
 
 // Kinds says whether a kind is a Kubernetes kind: one that the API of at least one of the hub's clusters serves.
@@ -103,7 +105,8 @@ type Record struct {
 	CoveragePercent               *int32
 	Subject                       Ref
 	Resources                     []Ref
-	Data                          any // decoded JSON; nil where only the envelope is held
+	Data                          any               // decoded JSON; nil where only the envelope is held
+	Annotations                   map[string]string // the stored record's digest and, on an answer, its stamps
 }
 
 // Evidence gives a judgement the records it asks for.
@@ -121,6 +124,9 @@ type Input struct {
 	Evidence  Evidence
 	Now       time.Time
 	MaxAge    func(evidenceType, source string) time.Duration
+	Fresh     func(source, cluster string) bool // whether the heartbeat of the collector source from cluster is fresh at Now
+	// Missing says why evidenceType has no fresh record about about; "" when it can't say, and nil says nothing.
+	Missing func(evidenceType string, about Ref) string
 }
 
 // Verdict is what a judgement says about one finding of the subject on one resource.

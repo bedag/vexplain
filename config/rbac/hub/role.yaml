@@ -24,8 +24,17 @@ rules:
   - list
   - update
 - apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - evidences
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - config.vexplain.bedag.ch
   resources:
+  - collectors
   - operatorconfigs
   - playbooks
   - rules
@@ -54,13 +63,6 @@ rules:
   - fleet.vexplain.bedag.ch
   resources:
   - evidences
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - fleet.vexplain.bedag.ch
-  resources:
   - results
   verbs:
   - create

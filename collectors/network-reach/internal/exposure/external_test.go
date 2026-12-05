@@ -33,6 +33,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
+	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -77,9 +78,9 @@ func TestALoadBalancerServiceNamesEachPortWithItsStatusAddresses(t *testing.T) {
 	ref := serviceRef(ns, web)
 	require.Equal(t, exposedThrough(
 		evidence.EntryPoint{Addresses: []string{address}, Port: ptr.To[int32](80), Protocol: tcp,
-			ObjectRef: ref, Subjects: []string{"address/192.0.2.10:80"}},
+			ObjectRef: ref},
 		evidence.EntryPoint{Addresses: []string{address}, Port: ptr.To[int32](443), Protocol: tcp,
-			ObjectRef: ref, Subjects: []string{"address/192.0.2.10:443"}},
+			ObjectRef: ref},
 	), dataOf(t, sink.nextChange(t, subject, 0)).External)
 }
 
@@ -146,7 +147,7 @@ func TestANodeThatJoinsRewritesTheNodePortsEntryPoints(t *testing.T) {
 	// last returns what the last change about the workload says of its external exposure.
 	last := func() evidence.ExternalExposure {
 		changes := sink.changesAbout(subject)
-		if len(changes) == 0 || changes[len(changes)-1].event == nil {
+		if len(changes) == 0 || changes[len(changes)-1].record == nil {
 			return evidence.ExternalExposure{}
 		}
 		return dataOf(t, changes[len(changes)-1]).External
@@ -237,7 +238,6 @@ func TestAnIngressHostIsOn443WhenItsTLSNamesIt(t *testing.T) {
 	for name, tc := range cases {
 		require.Equal(t, exposedThrough(evidence.EntryPoint{
 			Addresses: []string{tc.host}, Port: ptr.To(tc.port), Protocol: tcp, ObjectRef: ingressRef(ns, name),
-			Subjects: []string{"host/" + tc.host},
 		}), sink.inSnapshot(t, podSubject(ns, name)).External, name)
 	}
 }
@@ -278,7 +278,6 @@ func TestAnIngressWithoutAHostNamesItsStatusAddresses(t *testing.T) {
 	for _, name := range []string{byRule, byDefault} {
 		require.Equal(t, exposedThrough(evidence.EntryPoint{
 			Addresses: []string{"192.0.2.30", hostname}, ObjectRef: ingressRef(ns, name),
-			Subjects: []string{"address/192.0.2.30", "host/" + hostname},
 		}), dataOf(t, sink.nextChange(t, podSubject(ns, name), 0)).External, name)
 	}
 }
@@ -373,7 +372,6 @@ spec:
 		require.Equal(t, exposedThrough(evidence.EntryPoint{
 			Addresses: []string{route.name + ".app.example"}, Port: ptr.To(route.port), Protocol: route.protocol,
 			ObjectRef: routeRef(ns, route.name), ParentRef: gatewayRef(ns, "shared"),
-			Subjects: []string{"host/" + route.name + ".app.example"},
 		}), sink.inSnapshot(t, podSubject(ns, route.name)).External, route.name)
 	}
 }
@@ -412,12 +410,11 @@ spec:
 
 	require.Equal(t, exposedThrough(evidence.EntryPoint{
 		Addresses: []string{appWildcard}, Port: ptr.To[int32](443), Protocol: tcp,
-		ObjectRef: routeRef(ns, onHostname), ParentRef: gatewayRef(ns, "shared"), Subjects: []string{"host/" + appWildcard},
+		ObjectRef: routeRef(ns, onHostname), ParentRef: gatewayRef(ns, "shared"),
 	}), sink.inSnapshot(t, podSubject(ns, onHostname)).External)
 	require.Equal(t, evidence.ExternalExposure{Exposed: true, EntryPoints: []evidence.EntryPoint{{
 		Addresses: []string{"192.0.2.50", "gw.app.example"}, Port: ptr.To[int32](8080), Protocol: tcp,
 		ObjectRef: routeRef(ns, onStatus), ParentRef: gatewayRef(ns, "shared"),
-		Subjects: []string{"address/192.0.2.50:8080", "host/gw.app.example"},
 	}}, Unchecked: []string{evidence.UncheckedNotASubject}}, sink.inSnapshot(t, podSubject(ns, onStatus)).External)
 }
 
@@ -608,8 +605,8 @@ spec:
 
 	through := entryPoint(routeRef(ns, web), 80, tcp, "web.app.example")
 	through.ParentRef = gatewayRef(ns, web)
-	for _, subject := range []string{api, shadow} {
-		require.Equal(t, exposedThrough(through), sink.inSnapshot(t, subject).External, subject)
+	for _, subject := range []collector.Ref{api, shadow} {
+		require.Equal(t, exposedThrough(through), sink.inSnapshot(t, subject).External, subject.Name)
 	}
 }
 
@@ -632,7 +629,7 @@ func TestAGRPCRouteAndATLSRouteExposeTheirBackends(t *testing.T) {
 
 	sink := watch(t, newWatcher(t), "")
 
-	for subject, kind := range map[string]string{grpc: kindGRPCRoute, tls: kindTLSRoute} {
+	for subject, kind := range map[collector.Ref]string{grpc: kindGRPCRoute, tls: kindTLSRoute} {
 		name := strings.ToLower(strings.TrimSuffix(kind, "Route"))
 		through := entryPoint(evidence.ObjectRef{APIGroup: gatewayGroup, Kind: kind, Namespace: ns, Name: name}, 80,
 			tcp, name+".artifacts.example")
@@ -773,7 +770,7 @@ func TestTheHostSettingsEachActAlone(t *testing.T) {
 	create(t, withPort)
 	nodePort := bare(t, ns, "node-port")
 	service(t, ns, "node-port", corev1.ServiceTypeNodePort, "node-port", nil, true)
-	subjects := map[string]string{
+	subjects := map[string]collector.Ref{
 		"hostNetwork": podSubject(ns, "host-network"), "hostPorts": podSubject(ns, "host-port"), "nodePorts": nodePort,
 	}
 
@@ -916,7 +913,7 @@ func TestIndirectExposureStaysAsItWas(t *testing.T) {
 			service(t, ns, frontend, corev1.ServiceTypeClusterIP, frontend, nil, false)
 		}, false},
 	}
-	backends := map[string]string{}
+	backends := map[string]collector.Ref{}
 	for name, tc := range cases {
 		ns := newNamespace(t, nil).Name
 		tc.expose(t, ns)

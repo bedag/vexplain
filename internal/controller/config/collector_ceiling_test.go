@@ -25,7 +25,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The guards that may refuse a rule that a collector declares, as the condition names them.
@@ -36,8 +36,8 @@ const (
 )
 
 // declared is a rule that a collector declares, across the cluster.
-func declared(groups, resources, verbs []string) *collectorv1alpha1.PolicyRule {
-	return &collectorv1alpha1.PolicyRule{ApiGroups: groups, Resources: resources, Verbs: verbs}
+func declared(groups, resources, verbs []string) *collectorv1alpha2.PolicyRule {
+	return &collectorv1alpha2.PolicyRule{ApiGroups: groups, Resources: resources, Verbs: verbs}
 }
 
 // everything is a ceiling that covers every rule.
@@ -54,7 +54,7 @@ func TestTheCeilingCoversARuleAsTheEscalationCheckDoes(t *testing.T) {
 		{APIGroups: []string{""}, Resources: []string{resourceSecrets}, Verbs: []string{verbGet}, ResourceNames: []string{"pull-secret"}},
 	}
 	for name, tc := range map[string]struct {
-		rule *collectorv1alpha1.PolicyRule
+		rule *collectorv1alpha2.PolicyRule
 		ok   bool
 	}{
 		"an exact match": {declared([]string{""}, []string{pods}, []string{verbGet}), true},
@@ -109,7 +109,7 @@ func TestADenyOverlapWinsOverTheCeiling(t *testing.T) {
 		{APIGroups: []string{""}, Resources: []string{"nodes/proxy"}, Verbs: []string{verbGet}},
 	}
 	for name, tc := range map[string]struct {
-		rule *collectorv1alpha1.PolicyRule
+		rule *collectorv1alpha2.PolicyRule
 		ok   bool
 	}{
 		"the denied permission": {declared([]string{""}, []string{resourceSecrets}, []string{verbWatch}), false},

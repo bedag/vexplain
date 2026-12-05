@@ -1,0 +1,20 @@
+# The playbook of secrets in configuration: it judges each ConfigMap by what the config-secrets collector found in it,
+# and reports the result on the ConfigMap and on the workloads that read it. A ConfigMap that no rule settles, as one
+# with keys the collector couldn't read, stays open as a warning.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: config-secrets
+spec:
+  subject: {kind: ConfigMap}
+  report:
+  - {kind: ConfigMap}
+  - {group: apps, kind: Deployment}
+  - {group: apps, kind: StatefulSet}
+  - {group: apps, kind: DaemonSet}
+  - {group: batch, kind: CronJob}
+  - {group: batch, kind: Job}
+  rules:
+  - rule: config-secret-known-format                    # Fail
+  - rule: config-secret-suspicious-name                 # Warn
+  - rule: config-secret-clean                           # Pass

@@ -19,6 +19,8 @@ limitations under the License.
 package cluster
 
 import (
+	"time"
+
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -54,9 +56,37 @@ func Kinds() []registry.Kind {
 			e := *obj.(*v1alpha1.Evidence)
 			var errs field.ErrorList
 			e.Data, errs = registry.StandInData(e.Data)
+			e.BinaryData = nil // the request limit bounds it, and the server never decodes it
 			return &e, errs
 		},
 		KeepsNoManagedFields: true,
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			e := obj.(*v1alpha1.Evidence)
+			errs := registry.EvidenceForm(e.Data, e.BinaryData, (*string)(e.DataContentEncoding))
+			// The copier and a reader find a record by its name and its labels, so a record whose own disagreed with its
+			// fields would hide from them or twin another.
+			return append(errs, registry.EvidenceIdentity(e.Name, v1alpha1.EvidenceName(e.Type, e.Subject, e.Source),
+				e.Labels, e.DerivedLabels())...)
+		},
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("Type", "The evidence type."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Type }},
+			{Definition: registry.StringColumn("Subject", "What the record is about."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					s := obj.(*v1alpha1.Evidence).Subject
+					return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
+				}},
+			{Definition: registry.StringColumn("Source", "The Collector that delivered the record."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Source }},
+			{Definition: registry.StringColumn("Coverage", "How much of the subject the record covers."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return registry.CoverageCell(obj.(*v1alpha1.Evidence).CoveragePercent)
+				}},
+			{Definition: registry.StringColumn("Age", "How long ago the record was made."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					return registry.AgeCell(obj.(*v1alpha1.Evidence).Time.Time, now)
+				}},
+		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "reports"},
 		Singular:   "report",

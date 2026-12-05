@@ -81,10 +81,10 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook) *playbook.Plan {
 	return plan
 }
 
-// newEngine returns an engine over the stand-in catalog that holds the plans of pbs.
+// newEngine returns an engine over playbooktest's catalog that holds the plans of pbs.
 func newEngine(t *testing.T, pbs ...*configv1alpha1.Playbook) *engine.Engine {
 	t.Helper()
-	e := engine.New(engine.Options{Bodies: &Bodies{}, Places: playbooktest.Places{}})
+	e := engine.New(engine.Options{Bodies: &Bodies{}, Places: playbooktest.Places{}, Catalog: playbooktest.NewCatalog()})
 	for _, pb := range pbs {
 		e.SetPlan(compile(t, pb))
 	}
@@ -178,122 +178,31 @@ func TestADeletedRecordQueuesWhatItsPutQueued(t *testing.T) {
 	})
 }
 
-func TestTheStandInCatalogFollowsTheRecords(t *testing.T) {
-	viewer := ref(clusterA, playbooktest.Role, teamA, "viewer")
-	view := ref(clusterA, playbooktest.ClusterRole, "", "view")
-	requireUnknown := func(t *testing.T, catalog playbook.Catalog, evidenceType string) {
-		t.Helper()
-		_, ok := catalog.Type(evidenceType)
-		require.False(t, ok)
+// A collector that goes out of reach, or comes back, makes its records from its cluster stale, or fresh: each run that a
+// change of one of them would queue runs again.
+func TestSourceChangedQueuesTheSubjectsOfItsRecords(t *testing.T) {
+	e := newEngine(t, playbooktest.RoleReview(), playbooktest.CVEs())
+	from := func(source, cluster string, r playbook.Record) playbook.Record {
+		r.Source, r.Cluster = source, cluster
+		return r
 	}
-	requireAbout := func(t *testing.T, catalog playbook.Catalog, evidenceType string, kind schema.GroupKind) {
-		t.Helper()
-		got, ok := catalog.Type(evidenceType)
-		require.True(t, ok)
-		require.Equal(t, playbook.Type{Subject: kind}, got)
-	}
-
-	t.Run("a type is known while a record of it is held", func(t *testing.T) {
-		e := newEngine(t)
-		requireUnknown(t, e.Catalog(), playbooktest.Grants)
-		require.Equal(t, []string{playbooktest.Grants}, e.Put(record("grants-admin", playbooktest.Grants, admin)).Types,
-			"its first record")
-		requireAbout(t, e.Catalog(), playbooktest.Grants, playbooktest.Role)
-		require.Empty(t, e.Put(record("grants-viewer", playbooktest.Grants, viewer)).Types, "another record")
-		require.Empty(t, e.Delete("grants-viewer").Types, "a record that leaves another")
-		require.Equal(t, []string{playbooktest.Grants}, e.Delete("grants-admin").Types, "its last record")
-		requireUnknown(t, e.Catalog(), playbooktest.Grants)
-	})
-	t.Run("a kind is introduced while a record is about it", func(t *testing.T) {
-		e := newEngine(t)
-		images := []schema.GroupKind{playbooktest.Image}
-		require.False(t, e.Catalog().Introduced(playbooktest.Image))
-		require.Equal(t, images, e.Put(record("presence", playbooktest.Presence, image)).Kinds, "the first record about it")
-		require.True(t, e.Catalog().Introduced(playbooktest.Image))
-		require.Empty(t, e.Put(record("findings", playbooktest.VulnerablePackages, otherImage)).Kinds,
-			"another record about it")
-		require.Empty(t, e.Delete("presence").Kinds, "a record that leaves another")
-		require.Equal(t, images, e.Delete("findings").Kinds, "the last record about it")
-		require.False(t, e.Catalog().Introduced(playbooktest.Image))
-	})
-	t.Run("a type about two kinds is unknown", func(t *testing.T) {
-		e := newEngine(t)
-		e.Put(record("attest-admin", playbooktest.Attest, admin))
-		require.Equal(t, []string{playbooktest.Attest}, e.Put(record("attest-view", playbooktest.Attest, view)).Types,
-			"a record about a second kind")
-		requireUnknown(t, e.Catalog(), playbooktest.Attest)
-		require.Equal(t, []string{playbooktest.Attest}, e.Delete("attest-view").Types, "the second kind gone")
-		requireAbout(t, e.Catalog(), playbooktest.Attest, playbooktest.Role)
-	})
-	t.Run("a record that changes kind changes its type and both kinds", func(t *testing.T) {
-		e := newEngine(t)
-		e.Put(record("attest", playbooktest.Attest, admin))
-		c := e.Put(record("attest", playbooktest.Attest, view))
-		require.Equal(t, []string{playbooktest.Attest}, c.Types)
-		require.ElementsMatch(t, []schema.GroupKind{playbooktest.Role, playbooktest.ClusterRole}, c.Kinds)
-		requireAbout(t, e.Catalog(), playbooktest.Attest, playbooktest.ClusterRole)
-		require.False(t, e.Catalog().Introduced(playbooktest.Role))
-	})
-	t.Run("no record expires", func(t *testing.T) {
-		e := newEngine(t)
-		e.Put(record("presence", playbooktest.Presence, image))
-		require.Zero(t, e.Catalog().MaxAge(playbooktest.Presence, "test"))
-	})
-	t.Run("it is synced once the engine is", func(t *testing.T) {
-		e := newEngine(t)
-		require.False(t, e.Catalog().Synced())
-		e.MarkSynced()
-		require.True(t, e.Catalog().Synced())
-	})
-}
-
-func TestAGivenCatalogReplacesTheStandIn(t *testing.T) {
-	catalog := playbooktest.NewCatalog()
-	e := engine.New(engine.Options{Catalog: catalog})
-	require.Same(t, catalog, e.Catalog())
-	c := e.Put(record("grants", playbooktest.Grants, admin))
-	require.Empty(t, c.Types, "no type of the stand-in changes")
-	require.Empty(t, c.Kinds, "no kind of the stand-in changes")
-	require.Zero(t, e.CatalogGeneration())
-}
-
-func TestTheCatalogGenerationMovesWithEveryChangeOfTheStandIn(t *testing.T) {
-	e := newEngine(t, playbooktest.RoleReview())
-	viewer := ref(clusterA, playbooktest.Role, teamA, "viewer")
-	view := ref(clusterA, playbooktest.ClusterRole, "", "view")
-	put := func(name, evidenceType string, subject playbook.Ref) func() engine.Change {
-		return func() engine.Change { return e.Put(record(name, evidenceType, subject)) }
-	}
-	nothing := func(do func()) func() engine.Change {
-		return func() engine.Change { do(); return engine.Change{} }
-	}
-	for _, step := range []struct {
-		name  string
-		do    func() engine.Change
-		moves bool
-	}{
-		{"a type's and a kind's first record", put("grants-admin", playbooktest.Grants, admin), true},
-		{"another record of the type about the kind", put("grants-viewer", playbooktest.Grants, viewer), false},
-		{"another type's first record, about another kind", put("attest-view", playbooktest.Attest, view), true},
-		{"a type's record about a second kind that another type introduced", put("grants-view", playbooktest.Grants, view),
-			true},
-		{"a third kind's first record, of a type whose kinds disagree",
-			put("grants-shop", playbooktest.Grants, deployment(clusterA, shop)), true},
-		{"a record that leaves the type and its kind as they were",
-			func() engine.Change { return e.Delete("grants-viewer") }, false},
-		{"a plan, a run's read and the load", nothing(func() {
-			e.SetPlan(compile(t, playbooktest.CVEs()))
-			e.Read(engine.Key{Playbook: cves, Subject: image}, playbooktest.WorkloadConfig, playbooktest.Deployment, shop)
-			e.MarkSynced()
-		}), false},
+	// The role review of admin read shop's config.
+	readsShop := engine.Key{Playbook: roleReview, Subject: admin}
+	e.Read(readsShop, playbooktest.WorkloadConfig, playbooktest.Deployment, shop)
+	for _, r := range []playbook.Record{
+		from("workloads", clusterA, record("presence-a", playbooktest.Presence, image)),
+		from("workloads", clusterA, record("config", playbooktest.WorkloadConfig, deployment(clusterA, shop))),
+		from("workloads", clusterB, record("presence-b", playbooktest.Presence, otherImage)),
+		from("rbac", clusterA, record("grants", playbooktest.Grants, admin)),
 	} {
-		t.Run(step.name, func(t *testing.T) {
-			was := e.CatalogGeneration()
-			c := step.do()
-			require.Equal(t, step.moves, len(c.Types)+len(c.Kinds) > 0, "what the change names")
-			require.Equal(t, step.moves, e.CatalogGeneration() != was, "whether the generation moved")
-		})
+		e.Put(r)
 	}
+	require.ElementsMatch(t, []engine.Key{{Playbook: cves, Subject: image}, readsShop},
+		e.SourceChanged("workloads", clusterA), "the image that its record is about, and the run that read its config")
+	require.ElementsMatch(t, []engine.Key{{Playbook: cves, Subject: otherImage}}, e.SourceChanged("workloads", clusterB),
+		"its records from another cluster")
+	require.Empty(t, e.SourceChanged("workloads", ""), "the hub's collector of the name, which delivered none")
+	require.Empty(t, e.SourceChanged("scanner", clusterA), "a collector without records")
 }
 
 func TestSetPlanQueuesTheSubjectsOfItsKind(t *testing.T) {
@@ -479,7 +388,7 @@ func TestPutHoldsACopyOfTheEnvelopeWithoutItsData(t *testing.T) {
 	r.Resources[0] = deployment(clusterA, shopCanary)
 	*r.CoveragePercent = 50
 
-	held, ok := e.Held("presence")
+	held, ok := e.Envelope("presence")
 	require.True(t, ok)
 	require.Nil(t, held.Data, "the index holds envelopes alone")
 	require.Equal(t, []playbook.Ref{deployment(clusterA, shop)}, held.Resources, "the resources as they were put")
@@ -534,10 +443,7 @@ func TestTheEngineServesWorkersAtOnce(t *testing.T) {
 				e.Version(name)
 				e.RecordsAbout(admin)
 				e.RecordsMatching(playbooktest.Grants, playbooktest.Role, admin.Name)
-				e.CatalogGeneration()
-				e.Catalog().Type(playbooktest.Grants)
-				e.Catalog().Introduced(playbooktest.Role)
-				e.Catalog().Synced()
+				e.SourceChanged("test", clusterA)
 				e.PlaybooksReading([]string{playbooktest.Grants})
 				e.ClusterChanged(clusterA)
 				e.NamespaceChanged()
@@ -548,6 +454,5 @@ func TestTheEngineServesWorkersAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	_, ok := e.Catalog().Type(playbooktest.Grants)
-	require.False(t, ok, "every record went")
+	require.Empty(t, e.RecordsAbout(admin), "every record went")
 }

@@ -56,8 +56,8 @@ func (p *plans) SetPlan(plan *playbook.Plan) { p.held[plan.Name()] = plan }
 func (p *plans) DeletePlan(name string)      { delete(p.held, name) }
 func (p *plans) CatalogGeneration() uint64   { return p.generation }
 
-// movingCatalog moves the generation of plans with each type that it answers, as a type's first record that lands in
-// the hub while a playbook compiles moves the engine's.
+// movingCatalog moves the generation of plans with each type that it answers, as a heartbeat that declares a type and
+// lands in the hub while a playbook compiles moves the catalog's.
 type movingCatalog struct {
 	*playbooktest.Catalog
 	plans *plans
@@ -225,7 +225,7 @@ func TestUnfedRulesShowInTheStatus(t *testing.T) {
 
 	// A collector comes to produce the type: only the list changes, while Ready and the generation stay, and the status
 	// is written for the list alone.
-	f.catalog.SetType(playbooktest.Grants, playbook.Type{Subject: playbooktest.Role})
+	f.catalog.SetType(playbooktest.Grants, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Role}})
 	_, fed := e.reconcile(t, f.pb.Name)
 	require.Empty(t, fed.Status.UnfedRules)
 	require.Equal(t, readyIn(t, got.Status.Conditions), readyIn(t, fed.Status.Conditions))
@@ -290,8 +290,8 @@ func TestANewPlaybookIsReconcilingWhileTheCatalogLoads(t *testing.T) {
 	require.Contains(t, e.plans.held, f.pb.Name)
 }
 
-// A type's first record can land in the hub while a playbook compiles, after the compile asked for the type: the plan
-// may have missed it, and the hub tells only the playbooks whose plans it holds of a type that changed.
+// A heartbeat that declares a type can land in the hub while a playbook compiles, after the compile asked for the type:
+// the plan may have missed it, and the hub tells only the playbooks whose plans it holds of a type that changed.
 func TestAPlaybookIsCompiledAgainWhenTheCatalogMovedMeanwhile(t *testing.T) {
 	f := newFixtures(playbooktest.RoleReview())
 	e := newPlaybookEnv(t, f)
@@ -315,28 +315,31 @@ func TestAPlaybookIsCompiledAgainWhenTheCatalogMovedMeanwhile(t *testing.T) {
 	})
 }
 
-// queuing is a PlanSink over an engine, which keeps the runs that each plan queued.
+// queuing is a PlanSink over an engine, which keeps the runs that each plan queued, with a catalog generation that a
+// test moves.
 type queuing struct {
 	*engine.Engine
-	queued [][]engine.Key
+	generation uint64
+	queued     [][]engine.Key
 }
 
-func (q *queuing) SetPlan(p *playbook.Plan) { q.queued = append(q.queued, q.Engine.SetPlan(p)) }
+func (q *queuing) SetPlan(p *playbook.Plan)  { q.queued = append(q.queued, q.Engine.SetPlan(p)) }
+func (q *queuing) CatalogGeneration() uint64 { return q.generation }
 
 // The controller compiles a playbook again after a while, as one that names a kind which isn't found: from the same
-// Playbook, Rules and catalog, its plan queues no run. A type's first record moves the catalog, after which the plan
-// queues them again.
+// Playbook, Rules and catalog, its plan queues no run. A change of the catalog moves its generation, after which the
+// plan queues them again.
 func TestARequeueThatCompilesTheSamePlanQueuesNoRun(t *testing.T) {
 	f := newFixtures(playbooktest.RoleReview())
 	e := newPlaybookEnv(t, f)
-	sink := &queuing{Engine: engine.New(engine.Options{})}
+	sink := &queuing{Engine: engine.New(engine.Options{Catalog: f.catalog})}
 	e.r.Plans = sink
 	admin := playbook.Ref{Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Name: "admin"}
 	sink.Put(playbook.Record{Name: "grants-admin", Type: playbooktest.Grants, Subject: admin})
 
 	e.reconcile(t, f.pb.Name)
 	e.reconcile(t, f.pb.Name)
-	sink.Put(playbook.Record{Name: "attest-admin", Type: playbooktest.Attest, Subject: admin})
+	sink.generation++ // as when a collector comes to declare a type
 	e.reconcile(t, f.pb.Name)
 
 	adminReview := []engine.Key{{Playbook: f.pb.Name, Subject: admin}}

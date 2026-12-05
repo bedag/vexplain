@@ -17,10 +17,13 @@ limitations under the License.
 package cluster_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -139,6 +142,9 @@ func TestTheDesignsExamplesPass(t *testing.T) {
 		evidenceExample: &clusterv1alpha1.Evidence{}, reportExample: &clusterv1alpha1.Report{},
 	} {
 		require.NoError(t, yaml.UnmarshalStrict([]byte(manifest), obj))
+		if e, ok := obj.(*clusterv1alpha1.Evidence); ok {
+			e.Identify()
+		}
 		require.Empty(t, validate(t, obj), "%T", obj)
 	}
 }
@@ -198,5 +204,94 @@ func TestAReportRowTakesWhatTheBuilderWritesAndNoMore(t *testing.T) {
 		for kind, obj := range reports(props) {
 			t.Run(name+" in a "+kind, func(t *testing.T) { refused(t, validate(t, obj), c.typ) })
 		}
+	}
+}
+
+// record returns a valid Evidence with data, named and labelled by its fields.
+func record() *clusterv1alpha1.Evidence {
+	e := &clusterv1alpha1.Evidence{
+		Type:    "example.sbom.v1alpha1",
+		Source:  "workloads",
+		Time:    metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		Subject: clusterv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+		Data:    runtime.RawExtension{Raw: []byte(`{}`)},
+	}
+	e.Identify()
+	return e
+}
+
+func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	_, err := zw.Write([]byte(`{}`))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	gz := ptr.To(clusterv1alpha1.DataContentEncodingGzip)
+	for name, tc := range map[string]struct {
+		data     []byte
+		binary   []byte
+		encoding *clusterv1alpha1.DataContentEncoding
+		typ      field.ErrorType // empty when the record passes
+		path     string
+	}{
+		"data":                           {[]byte(`{}`), nil, nil, "", ""},
+		"binaryData with gzip":           {nil, zipped.Bytes(), gz, "", ""},
+		"both":                           {[]byte(`{}`), zipped.Bytes(), gz, field.ErrorTypeForbidden, "binaryData"},
+		"neither":                        {nil, nil, nil, field.ErrorTypeRequired, "data"},
+		"binaryData without an encoding": {nil, zipped.Bytes(), nil, field.ErrorTypeRequired, "dataContentEncoding"},
+		"data with an encoding":          {[]byte(`{}`), nil, gz, field.ErrorTypeForbidden, "dataContentEncoding"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := record()
+			e.Data.Raw, e.BinaryData, e.DataContentEncoding = tc.data, tc.binary, tc.encoding
+			errs := validate(t, e)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(*clusterv1alpha1.Evidence)
+		typ    field.ErrorType // empty when the record passes
+		path   string
+	}{
+		"a wrong name": {func(e *clusterv1alpha1.Evidence) { e.Name = "workloads-sbom" },
+			field.ErrorTypeInvalid, "metadata.name"},
+		"a missing label": {func(e *clusterv1alpha1.Evidence) { e.Labels = nil },
+			field.ErrorTypeRequired, "metadata.labels[cluster.vexplain.bedag.ch/source]"},
+		"another label's value": {func(e *clusterv1alpha1.Evidence) { e.Labels[clusterv1alpha1.LabelSource] = "other" },
+			field.ErrorTypeInvalid, "metadata.labels[cluster.vexplain.bedag.ch/source]"},
+		"an extra label": {func(e *clusterv1alpha1.Evidence) { e.Labels["team"] = "a" }, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := record()
+			tc.mutate(e)
+			errs := validate(t, e)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+func TestASourceIsADNSLabel(t *testing.T) {
+	for _, source := range []string{"E2E", "a_b"} {
+		e := record()
+		e.Source = source
+		e.Identify()
+		errs := validate(t, e) // the name that the source gives is no subdomain either
+		require.NotEmpty(t, errs)
+		require.Equal(t, "source", errs[0].Field, errs)
 	}
 }

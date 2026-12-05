@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,7 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -47,12 +48,12 @@ func TestThePoolCallsACollectorAtItsServiceOverMutualTLS(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "hello", info.GetName())
 	require.Equal(t, "0.1.0", info.GetVersion())
-	require.Equal(t, []string{"v1alpha1"}, info.GetApiVersions())
+	require.Equal(t, []string{collector.APIVersion}, info.GetApiVersions())
 
 	capabilities, err := e.pool.Capabilities(ctx, "hello-pool")
 	require.NoError(t, err)
 	require.True(t, capabilities.GetWatches())
-	require.Equal(t, []collectorv1alpha1.Role{collectorv1alpha1.Role_ROLE_SPOKE, collectorv1alpha1.Role_ROLE_HUB},
+	require.Equal(t, []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB},
 		capabilities.GetRoles())
 	require.Len(t, capabilities.GetProduces(), 1)
 	require.Equal(t, helloType, capabilities.GetProduces()[0].GetType())
@@ -172,7 +173,7 @@ func TestForgetClosesTheConnection(t *testing.T) {
 	require.Equal(t, []string{address("hello-forget"), address("hello-forget")}, e.dialedAddresses())
 }
 
-func TestThePoolCompressesItsCallsAndTakesMessagesUpTo16MiB(t *testing.T) {
+func TestThePoolCompressesItsCallsAndTakesMessagesBeyondGRPCsDefault(t *testing.T) {
 	e := newEnv(t)
 	r := newRaw()
 	e.serveRaw("hello-gzip", r)
@@ -190,9 +191,45 @@ func TestThePoolCompressesItsCallsAndTakesMessagesUpTo16MiB(t *testing.T) {
 
 func TestACallToANameThatNoCollectorCanHaveFails(t *testing.T) {
 	e := newEnv(t)
-	for _, name := range []string{"", "Hello", "hello.other-namespace", "hello:8080", "hello/path"} {
+	for _, name := range []string{"", "HELLO", "hello.other-namespace", "hello:8080", "hello/path"} {
 		_, err := e.pool.Info(t.Context(), name)
 		require.Error(t, err, "%q", name)
 	}
 	require.Empty(t, e.dialedAddresses(), "the pool dials nothing for a name that no Collector can have")
+}
+
+func TestWatchAndInvokeReachTheCollectorOverMutualTLS(t *testing.T) {
+	e := newEnv(t)
+	e.serve("hello-stream", &streaming{*newHello(collector.RoleSpoke, collector.RoleHub)})
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+
+	stream, err := e.pool.Watch(ctx, "hello-stream", &collectorv1alpha2.WatchRequest{
+		Role: collectorv1alpha2.Role_ROLE_SPOKE, Context: &collectorv1alpha2.Context{Cluster: clusterA},
+	})
+	require.NoError(t, err)
+	first, err := stream.Recv()
+	require.NoError(t, err)
+	require.Equal(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, first.GetEvent().GetType())
+	require.Equal(t, "streamed", first.GetEvent().GetRecord().GetSubject().GetName())
+	second, err := stream.Recv()
+	require.NoError(t, err)
+	require.True(t, second.GetEvent().GetInitialEventsEnd(), "the stream is synced")
+	cancel()
+
+	answers, err := e.pool.Invoke(t.Context(), "hello-stream", &collectorv1alpha2.InvokeRequest{
+		Operation: "greet",
+		Subject:   &collectorv1alpha2.ObjectReference{Kind: "Hello", Name: "asked"},
+		Context:   &collectorv1alpha2.Context{Cluster: clusterA},
+	})
+	require.NoError(t, err)
+	answer, err := answers.Recv()
+	require.NoError(t, err)
+	require.Equal(t, helloType, answer.GetRecord().GetType())
+	require.Equal(t, "asked", answer.GetRecord().GetSubject().GetName())
+	_, err = answers.Recv()
+	require.ErrorIs(t, err, io.EOF)
+
+	_, err = e.pool.Invoke(t.Context(), "hello-nothing", &collectorv1alpha2.InvokeRequest{})
+	require.Error(t, err, "a collector that nothing serves answers no operation")
 }

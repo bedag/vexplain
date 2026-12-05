@@ -29,8 +29,8 @@ import (
 
 	inventoryv1alpha1 "github.com/bedag/vexplain/api/inventory/v1alpha1"
 	"github.com/bedag/vexplain/internal/evidence"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
-	subjects "github.com/bedag/vexplain/sdk/subject"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
+	subjects "github.com/bedag/vexplain/sdk/v1alpha1/subject"
 )
 
 // imageContentsType is the type of the scanner's evidence of what the filesystem of a platform manifest holds.

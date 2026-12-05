@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:vexplain:schema:ch.bedag.vexplain.presence.v1alpha1",
   "title": "Presence",
-  "description": "What runs where: one reported image digest, and every workload that runs it.",
+  "description": "What runs where: one reported image digest, and every workload that runs it. The record's resources name the workloads, which are of the kinds that a pod's controller can be, and a pod itself where its controller is of another kind.",
   "type": "object",
   "required": ["digestKind", "workloads"],
   "properties": {
@@ -24,13 +24,8 @@
   "$defs": {
     "workload": {
       "type": "object",
-      "required": ["subject", "apiGroup", "kind", "namespace", "name", "uid"],
+      "required": ["apiGroup", "kind", "namespace", "name", "uid"],
       "properties": {
-        "subject": {
-          "description": "The workload's subject, with its cluster, such as workload/cluster-a/team-a/Deployment.apps/web.",
-          "type": "string",
-          "pattern": "^workload/"
-        },
         "apiGroup": {
           "description": "Empty for the core group, such as for a bare Pod.",
           "type": "string"

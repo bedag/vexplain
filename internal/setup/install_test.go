@@ -71,8 +71,8 @@ func verbsOn(rules []rbacv1.PolicyRule, group, resource string) []string {
 }
 
 // The manager never reads the LLM key: no cache of the manager holds a Secret,
-// so its roles watch none. What it keeps on Secrets serves its own code: the certificates that it issues, the
-// check of the MCP collectors' headers, and the hub's tokens for its spokes.
+// so its roles watch none. What it keeps on Secrets serves its own code: the certificates that it issues and
+// the hub's tokens for its spokes.
 func TestTheManagersRoleWatchesNoSecret(t *testing.T) {
 	roles := managerRoles(t)
 	require.Contains(t, roles, "Role/manager-role")
@@ -225,17 +225,20 @@ func kinds(objects map[string]map[string]any, kind string) []string {
 	return names
 }
 
+// spokeCollectors are the collectors that a spoke ships: the ones that read its own cluster.
+var spokeCollectors = []string{"config-secrets", "network-reach", "workloads"}
+
 // Each install sets the mode that it runs. A spoke ships the collectors that need its cluster and the
-// hub's access, and not the scanner. A hub ships no presence and no network reach. The single-cluster
-// install passes no mode, so it stays HubAndSpoke.
+// hub's access, and not the scanner. A hub ships no presence, no network reach and no secrets in configuration. The
+// single-cluster install passes no mode, so it stays HubAndSpoke.
 func TestEachInstallRunsItsMode(t *testing.T) {
 	hub, spoke, single := render(t, installHub), render(t, installSpoke), render(t, installDefault)
 
 	require.Contains(t, managerArgs(t, hub), "--mode=Hub")
-	require.Equal(t, []string{"advisories", collectorScanner, "vulnerabilities"}, kinds(hub, "Collector"))
+	require.Equal(t, []string{collectorScanner, "vulnerabilities"}, kinds(hub, "Collector"))
 
 	require.Contains(t, managerArgs(t, spoke), "--mode=Spoke")
-	require.Equal(t, []string{"network-reach", "workloads"}, kinds(spoke, "Collector"))
+	require.Equal(t, spokeCollectors, kinds(spoke, "Collector"))
 	// A kind that a new default adds reaches every spoke, so the kinds that a spoke holds are pinned.
 	spokeKinds := make([]string, 0, len(spoke))
 	for key := range spoke {
@@ -251,6 +254,16 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 		require.NotContains(t, arg, "--mode")
 	}
 	require.Contains(t, kinds(single, "Collector"), "workloads")
+}
+
+// The installs ship the built-in collectors and no others: no advisories collector, nor a runtime config for one.
+func TestTheInstallsShipTheBuiltInCollectors(t *testing.T) {
+	single, spoke := render(t, installDefault), render(t, installSpoke)
+	require.Equal(t, []string{"config-secrets", "network-reach", collectorScanner, "vulnerabilities", "workloads"}, kinds(single, "Collector"))
+	require.Equal(t, spokeCollectors, kinds(spoke, "Collector"))
+	for _, objects := range []map[string]map[string]any{single, spoke, render(t, installHub)} {
+		require.NotContains(t, kinds(objects, "CollectorRuntimeConfig"), "advisories")
+	}
 }
 
 // A binding names a ServiceAccount that the install creates. One that it doesn't create would give its rights to
@@ -542,9 +555,9 @@ func TestEachAPIServerHasTheLimitsOfItsMode(t *testing.T) {
 		args               []string
 	}{
 		spokeServer: {"768Mi", "600MiB",
-			[]string{"--max-request-bytes=33554432", "--max-mutating-requests-inflight=2", "--max-requests-inflight=8"}},
+			[]string{"--max-request-bytes=46137344", "--max-mutating-requests-inflight=2", "--max-requests-inflight=8"}},
 		hubServer: {"1Gi", "800MiB",
-			[]string{"--max-request-bytes=52428800", "--max-mutating-requests-inflight=4", "--max-requests-inflight=16"}},
+			[]string{"--max-request-bytes=71303168", "--max-mutating-requests-inflight=4", "--max-requests-inflight=16"}},
 	} {
 		_, container := serverOf(t, objects, name)
 		require.Equal(t, want.memory, container.Resources.Limits.Memory().String(), name)
@@ -660,11 +673,16 @@ func grantsOnTheGroups(rules []rbacv1.PolicyRule) map[string][]string {
 // reportWrites are the verbs with which the report builder keeps the reports of the hub's own cluster.
 var reportWrites = []string{verbCreate, "delete", verbGet, verbList, verbUpdate}
 
+// recordWrites are the verbs with which the collectors' streams keep their records and heartbeats in an API server.
+var recordWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbUpdate, verbWatch}
+
 // managerGrants are what the manager holds on the two servers' groups, through manager-hub: the engine reads the hub's
-// evidence and keeps its results there, and the report builder reads the results and keeps the reports of the hub's
-// own cluster through its spoke API server.
+// evidence and keeps its results there, the streams of the hub's collectors keep their records there, and the report
+// builder reads the results and keeps the reports of the hub's own cluster through its spoke API server, and the copier
+// reads the hub's own cluster's evidence there.
 var managerGrants = map[string][]string{
-	groupHub + "/evidences":           readVerbs,
+	groupSpoke + "/evidences":         readVerbs,
+	groupHub + "/evidences":           recordWrites,
 	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
 	groupSpoke + "/" + reports:        reportWrites,
 	groupSpoke + "/" + clusterReports: reportWrites,
@@ -716,7 +734,7 @@ var (
 	}
 	everyModeNamespacedGrants = map[string][]string{
 		"/pods":                                  readVerbs,
-		"/secrets":                               {verbCreate, verbDelete, verbGet, verbList, verbUpdate},
+		"/secrets":                               {verbCreate, verbDelete, verbGet, verbUpdate},
 		"/serviceaccounts":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 		"/services":                              {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 		"apps/deployments":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
@@ -725,12 +743,17 @@ var (
 	}
 )
 
-// Every mode runs the Collector deployer and the OperatorConfig controller, so manager-role keeps every rule that they
-// use. It holds nothing that only the hub's controllers use: nothing on the hub's group, nothing but reading on Rules,
-// Playbooks and Spokes, and no write of the reports, so that a spoke's manager, which binds it alone, holds no right of
-// the hub's controllers.
+// streamGrants are what the manager holds on the two servers' groups through manager-role, in every mode: the streams of
+// the cluster's collectors keep their records and heartbeats in its spoke API server.
+var streamGrants = map[string][]string{groupSpoke + "/evidences": recordWrites}
+
+// Every mode runs the Collector deployer, with the collectors' streams, and the OperatorConfig controller, so
+// manager-role keeps every rule that they use. It holds nothing that only the hub's controllers use: nothing on the hub's
+// group, nothing but reading on Rules, Playbooks and Spokes, and no write of the reports, so that a spoke's manager,
+// which binds it alone, holds no right of the hub's controllers.
 func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 	roles := rolesIn(t, "role.yaml")
+	require.Equal(t, streamGrants, grantsOnTheGroups(roles["ClusterRole/manager-role"].Rules))
 	for name, want := range map[string]map[string][]string{
 		"ClusterRole/manager-role": everyModeGrants,
 		"Role/manager-role":        everyModeNamespacedGrants,
@@ -756,13 +779,16 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 }
 
 // Evidence, results and the cluster-scoped reports reach admins, who hold every right, the SOC, which an admin binds
-// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, and whose report
-// builder writes the reports: manager-hub holds managerGrants in the installs that run the hub, and no other role of an
-// install grants a verb on them. A spoke's install ships no manager-hub, so its manager holds none of them.
+// to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose report
+// builder writes the reports, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
+// installs that run the hub, manager-role streamGrants in every install, and no other role of an install grants a verb
+// on them. A spoke's install ships no manager-hub, so its manager holds none of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	guarded := []string{"evidences", "results", clusterReports}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
+		require.Equal(t, streamGrants,
+			grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-role"]).Rules), dir)
 		if dir == installSpoke {
 			require.NotContains(t, objects, "ClusterRole/vexplain-manager-hub", dir)
 		} else {
@@ -775,7 +801,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 				continue
 			}
 			if key == "ClusterRole/vexplain-spoke-soc-reader" || key == "ClusterRole/vexplain-hub-soc-reader" ||
-				key == "ClusterRole/vexplain-manager-hub" {
+				key == "ClusterRole/vexplain-manager-hub" || key == "ClusterRole/vexplain-manager-role" {
 				continue
 			}
 			for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {

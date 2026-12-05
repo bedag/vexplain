@@ -25,7 +25,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -40,8 +40,8 @@ import (
 //   - the label that marks vexplain's own pods, workloads.TaskLabel, which counts only in the operator's namespace
 //   - the scope, as JSON, or {} without one, which selects every pod
 //   - the allowlists of owner attribution, as JSON, or {} without any, which copies nothing
-func ClusterContext(r client.Reader, operatorNamespace string) func(context.Context) (*collectorv1alpha1.Context, error) {
-	return func(ctx context.Context) (*collectorv1alpha1.Context, error) {
+func ClusterContext(r client.Reader, operatorNamespace string) func(context.Context) (*collectorv1alpha2.Context, error) {
+	return func(ctx context.Context) (*collectorv1alpha2.Context, error) {
 		effective, err := settings.Load(ctx, r)
 		if err != nil {
 			return nil, err
@@ -58,7 +58,7 @@ func ClusterContext(r client.Reader, operatorNamespace string) func(context.Cont
 		if err != nil {
 			return nil, fmt.Errorf("encode the allowlists of owner attribution: %w", err)
 		}
-		return &collectorv1alpha1.Context{
+		return &collectorv1alpha2.Context{
 			Cluster:           effective.ClusterName,
 			OperatorNamespace: operatorNamespace,
 			OwnPodLabel:       workloads.TaskLabel,

@@ -47,6 +47,7 @@ func (e *Engine) Put(r playbook.Record) Change {
 	// a caller that changed what it passed would change a held envelope outside the lock.
 	r.Data = nil
 	r.Resources = slices.Clone(r.Resources)
+	r.Annotations = maps.Clone(r.Annotations)
 	if r.CoveragePercent != nil {
 		r.CoveragePercent = ptr.To(*r.CoveragePercent)
 	}
@@ -79,7 +80,7 @@ func (e *Engine) Version(name string) (string, bool) {
 }
 
 // change holds after in place of before, each nil where there is none, and returns what the change asks for: the runs
-// that either queues, and, with the stand-in, what changed in it, which moves its generation. e.mu is held.
+// that either queues. e.mu is held.
 func (e *Engine) change(before, after *playbook.Record) Change {
 	keys := map[Key]bool{}
 	if before != nil {
@@ -90,13 +91,7 @@ func (e *Engine) change(before, after *playbook.Record) Change {
 		e.queue(keys, *after)
 		e.hold(*after)
 	}
-	c := Change{Keys: slices.Collect(maps.Keys(keys))}
-	if e.opts.Catalog == nil {
-		if c.Types, c.Kinds = e.recount(before, after); len(c.Types)+len(c.Kinds) > 0 {
-			e.generation++
-		}
-	}
-	return c
+	return Change{Keys: slices.Collect(maps.Keys(keys))}
 }
 
 // queue adds to keys the runs that a change of r asks for: its subject's, for every plan of its kind, since a

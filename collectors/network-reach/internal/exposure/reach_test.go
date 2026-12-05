@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -87,7 +88,7 @@ func TestTheIngressPoliciesThatSelectAWorkloadDecideItsInternalReach(t *testing.
 		{name: "a pod on its node's network is reached from the whole cluster, whatever the policies say",
 			spec: nothingIn, hostNetwork: true, want: reachCluster},
 	}
-	subjects := make([]string, len(cases))
+	subjects := make([]collector.Ref, len(cases))
 	for i, tc := range cases {
 		ns := newNamespace(t, nil).Name
 		pod := podOf(ns, web, map[string]string{appLabel: web})
@@ -319,7 +320,7 @@ func TestTrustNarrowsNothingThatSomethingElseSets(t *testing.T) {
 			NamespaceSelector: &metav1.LabelSelector{},
 		}}, want: reachNamespace},
 	}
-	subjects := make([]string, len(cases))
+	subjects := make([]collector.Ref, len(cases))
 	for i, tc := range cases {
 		ns := newNamespace(t, nil).Name
 		pod := podOf(ns, web, map[string]string{appLabel: web})
@@ -383,7 +384,7 @@ func TestWidenedByNamesWhatSetTheReach(t *testing.T) {
 		sink.inSnapshot(t, noneSubject).WidenedBy)
 	require.Equal(t, []evidence.Widening{{Kind: namespaceKind.Kind, Name: others, Reason: reasonNotSelected + "ingress"}},
 		sink.inSnapshot(t, othersSubject).WidenedBy)
-	require.Equal(t, []evidence.Widening{{Kind: "Deployment", Namespace: onNode, Name: web, Reason: reasonHostNetwork}},
+	require.Equal(t, []evidence.Widening{{Kind: deploymentKind, Namespace: onNode, Name: web, Reason: reasonHostNetwork}},
 		sink.inSnapshot(t, host).WidenedBy)
 }
 

@@ -71,7 +71,7 @@ func TestAnRPMOfAModuleStreamKeepsTheMatchesOfItsStreamOnAlmaLinux(t *testing.T)
 		"at the fix of its stream": {version: "20.11.1-1.module_el8.9.0", want: []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sbom := evidence.SBOM{
+			sbom := sbomOf(scan{
 				Distro: &evidence.Distro{ID: "almalinux", Version: "8.9", IDLike: []string{"rhel", "centos", "fedora"}},
 				Packages: []evidence.SBOMPackage{{
 					ID: pkg1, Name: nodejs, Version: "1:" + tc.version, Type: typeRPM,
@@ -79,8 +79,8 @@ func TestAnRPMOfAModuleStreamKeepsTheMatchesOfItsStreamOnAlmaLinux(t *testing.T)
 						"&upstream=nodejs-" + tc.version + ".src.rpm",
 					ModularityLabel: new("nodejs:20:8090020240101000000:a1b2c3d4"),
 				}},
-				Producer: evidence.Producer{Name: syft, Version: syftVersion},
-			}
+				Producer: &evidence.Producer{Name: syft, Version: syftVersion},
+			})
 			pkgs, _ := grypeOf(t, documentOf(t, sbom))
 
 			matches, _, err := rpm.NewRpmMatcher(rpm.MatcherConfig{}).Match(provider, pkgs[pkg1])

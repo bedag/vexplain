@@ -36,7 +36,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/schedule"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 const (
@@ -51,7 +51,7 @@ const (
 
 // Firer fires a schedule of a collector, as collectorclient.Pool does.
 type Firer interface {
-	Fire(ctx context.Context, collector string, req *collectorv1alpha1.FireRequest) error
+	Fire(ctx context.Context, collector string, req *collectorv1alpha2.FireRequest) error
 }
 
 // Scheduler runs the schedules of the collectors. For each Collector that is Ready for its
@@ -81,7 +81,7 @@ type Firer interface {
 // otherwise: two replicas would fire each schedule twice.
 type Scheduler struct {
 	firer          Firer
-	clusterContext func(context.Context) (*collectorv1alpha1.Context, error)
+	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)
 	retry          time.Duration
 	clock          clock.Clock
 	// events carries the requests to reconcile a Collector, and wake tells the goroutine of Start that a Sync, or the
@@ -143,7 +143,7 @@ type fire struct {
 // NewScheduler returns a scheduler that fires through firer, the deployer's pool, with the context of the cluster that
 // clusterContext builds, as collectorclient.ClusterContext does. A schedule whose fire for run now failed fires again
 // after retry. The scheduler tells the time by clk.
-func NewScheduler(firer Firer, clusterContext func(context.Context) (*collectorv1alpha1.Context, error),
+func NewScheduler(firer Firer, clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
 	retry time.Duration, clk clock.Clock) *Scheduler {
 	return &Scheduler{
 		firer:          firer,
@@ -292,7 +292,7 @@ func (s *Scheduler) fireRunNow(ctx context.Context, e *entry, now time.Time) tim
 // "".
 func (s *Scheduler) start(ctx context.Context, e *entry, sl *slot, runNow string, now time.Time) {
 	sl.firing = true
-	request := &collectorv1alpha1.FireRequest{Schedule: sl.name, Settings: e.settings}
+	request := &collectorv1alpha2.FireRequest{Schedule: sl.name, Settings: e.settings}
 	s.fires.Go(func() {
 		err := s.fire(ctx, e.name, request)
 		s.finish(ctx, e, sl, runNow, now, err)
@@ -300,7 +300,7 @@ func (s *Scheduler) start(ctx context.Context, e *entry, sl *slot, runNow string
 }
 
 // fire calls the collector's Fire with the request, and the context of the cluster.
-func (s *Scheduler) fire(ctx context.Context, collector string, request *collectorv1alpha1.FireRequest) error {
+func (s *Scheduler) fire(ctx context.Context, collector string, request *collectorv1alpha2.FireRequest) error {
 	clusterContext, err := s.clusterContext(ctx)
 	if err != nil {
 		return fmt.Errorf("build the context of the collectors: %w", err)

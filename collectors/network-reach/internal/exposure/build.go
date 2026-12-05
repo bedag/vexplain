@@ -42,7 +42,6 @@ import (
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/scope"
-	"github.com/bedag/vexplain/sdk/subject"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -67,10 +66,15 @@ const maxWidenedBy = 8
 // name of its top-level owner. Two workloads of the same name that run at once, one being deleted, are one.
 type workloadKey struct{ namespace, group, kind, name string }
 
+// ref is the workload as a subject and as the resource of its record. The collector leaves out the cluster, which
+// vexplain adds.
+func (k workloadKey) ref() collector.Ref {
+	return collector.Ref{Group: k.group, Kind: k.kind, Namespace: k.namespace, Name: k.name}
+}
+
 // workload is what a build found of a workload.
 type workload struct {
-	key     workloadKey
-	subject string
+	key workloadKey
 	// inScope says that a pod of the workload is in the scope of the Watch's context: only such a workload gets an
 	// event. Every workload counts for the indirect exposure of the others.
 	inScope bool
@@ -201,32 +205,27 @@ func (wl *workload) encode() ([]byte, error) {
 	}
 	data, err := json.Marshal(exposure)
 	if err != nil {
-		return nil, fmt.Errorf("encode the exposure of %s: %w", wl.subject, err)
+		return nil, fmt.Errorf("encode the exposure of %s: %w", wl.key.ref(), err)
 	}
 	wl.data = data
 	return data, nil
 }
 
-// rules are what the context of a Watch says about the workloads: the cluster, which their subjects name, which pods
-// are in scope, and which are vexplain's own, which count only in vexplain's namespace.
+// rules are what the context of a Watch says about the workloads: which pods are in scope, and which are vexplain's
+// own, which count only in vexplain's namespace.
 type rules struct {
-	cluster                        string
 	scope                          *scope.Matcher
 	ownPodLabel, operatorNamespace string
 }
 
 // rulesOf reads the rules from the context of a Watch. It refuses a scope that it can't read fully, as scope.Parse
-// does, and a context without a cluster, whose events would have subjects that name none.
+// does.
 func rulesOf(c collector.Context) (rules, error) {
-	if c.Cluster == "" {
-		return rules{}, fmt.Errorf("the context names no cluster, which the subject of each event names")
-	}
 	matcher, err := scope.Parse(c.Scope)
 	if err != nil {
 		return rules{}, err
 	}
-	return rules{cluster: c.Cluster, scope: matcher, ownPodLabel: c.OwnPodLabel, operatorNamespace: c.OperatorNamespace},
-		nil
+	return rules{scope: matcher, ownPodLabel: c.OwnPodLabel, operatorNamespace: c.OperatorNamespace}, nil
 }
 
 // routing is what step 1 of a build reads.
@@ -349,9 +348,9 @@ func (b *builder) build(ctx context.Context, available map[schema.GroupKind]sche
 	return nil
 }
 
-// events returns the data of the event of each workload in scope, by subject.
-func (b *builder) events() (map[string][]byte, error) {
-	events := map[string][]byte{}
+// events returns the data of the record of each workload in scope, by workload.
+func (b *builder) events() (map[workloadKey][]byte, error) {
+	events := map[workloadKey][]byte{}
 	for _, found := range b.byNamespace {
 		for _, wl := range found {
 			if !wl.inScope {
@@ -361,7 +360,7 @@ func (b *builder) events() (map[string][]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			events[wl.subject] = data
+			events[wl.key] = data
 		}
 	}
 	return events, nil
@@ -595,12 +594,16 @@ func (b *builder) namespace(ctx context.Context, ns string, available map[schema
 		if err != nil {
 			return nil, err
 		}
+		if !slices.Contains(evidence.WorkloadKinds, schema.GroupKind{Group: owner.APIGroup, Kind: owner.Kind}) {
+			// A workload of a kind that the built-in collectors don't name has no record of its own: its pod is
+			// the workload.
+			owner = workloads.WorkloadRef{Kind: kindPod, Namespace: ns, Name: pod.Name, UID: pod.UID}
+		}
 		key := workloadKey{namespace: ns, group: owner.APIGroup, kind: owner.Kind, name: owner.Name}
 		wl := found[key]
 		if wl == nil {
-			wl = &workload{key: key, podsSeen: map[string]bool{}, subject: subject.ForWorkload(subject.Workload{
-				Cluster: b.rules.cluster, Namespace: ns, Group: owner.APIGroup, Kind: owner.Kind, Name: owner.Name,
-			}), services: map[namespaced]bool{}, hostPorts: map[hostPort][]string{}}
+			wl = &workload{key: key, podsSeen: map[string]bool{}, services: map[namespaced]bool{},
+				hostPorts: map[hostPort][]string{}}
 			found[key] = wl
 		}
 		view := podView{namespace: ns, labels: pod.Labels, serviceAccount: pod.Spec.ServiceAccountName}

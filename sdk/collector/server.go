@@ -17,23 +17,21 @@ limitations under the License.
 // Package collector serves the collector API, so that the author of a collector writes only what the
 // collector does. Every collector, vexplain's own and any other, is served by this package.
 //
-// A collector describes itself with Info and Capabilities. It implements Watcher when it streams
-// evidence, Invoker when it has operations, Firer when it has schedules, Sourcer when it has sources
-// of its own, and SettingsValidator when it checks its settings beyond their schema. Serve then runs two servers:
-//   - the services Identity and Evidence of the collector API, vexplain.collector.v1alpha1, and the
+// A collector describes itself with Info and Capabilities, and implements Feeder when it has feeds of
+// its own and SettingsValidator when it checks its settings beyond their schema. Serve then runs two
+// servers:
+//   - the services Identity and Evidence of the collector API, vexplain.collector.v1alpha2, and the
 //     standard gRPC health service, over mutual TLS, on port 9443
 //   - /healthz, /readyz and /metrics, in plain HTTP, on port 8081
 //
-// The server holds every collector to the API's contract, so that vexplain never gets what breaks it.
-// Settings pass their schema and the collector's own checks before a Watch or an Invoke runs. A Watch
-// stream keeps its order, and every event is valid evidence of a type that the collector declares.
-// An Invoke gets parameters that pass its operation's schema, and valid inputs of the types that the
-// operation consumes. A call that breaks the contract ends with an error. The design of collectors,
-// evidence and rules gives the reasons, in docs/design/2026-10-31-collectors-evidence-rules.md,
-// section 5.3.
+// The server holds every collector to the API's contract: it refuses capabilities that contradict
+// themselves (CheckCapabilities), and a Checker holds each record to the types that the collector
+// declares. The Evidence service streams a collector's records (Watcher), answers its operations
+// (Invoker) and runs its schedules (Firer).
 package collector
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,7 +54,7 @@ import (
 	// then compresses its answers, as vexplain's client asks for.
 	_ "google.golang.org/grpc/encoding/gzip"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The defaults of the options, which are the contract with vexplain's deployer: the ports of the
@@ -73,13 +71,6 @@ const (
 	envHealthAddress = "VEXPLAIN_HEALTH_LISTEN"
 	envTLSDir        = "VEXPLAIN_TLS_DIR"
 )
-
-// MaxMessageSize is the most bytes that a message of the collector API holds, both ways: an item of a
-// stream, such as an event with its data, or a request with the inputs of an operation. Evidence of
-// several megabytes fits, where gRPC's default allows 4 MiB. A receiver counts a message once it is
-// decompressed, so an event whose message is larger is lost, however well it compresses: a collector
-// that makes large evidence checks the size of its messages before it returns them.
-const MaxMessageSize = 16 << 20
 
 const (
 	// reloadInterval is how often the server checks its TLS files. It loads them again within 30
@@ -113,6 +104,9 @@ type Options struct {
 	// listener from bufconn, or on 127.0.0.1:0, that a test picked. Serve owns it from then on, and
 	// closes it when it returns, however it returns.
 	GRPCListener net.Listener
+	// BookmarkInterval is how often a live stream sends a bookmark: BookmarkInterval (30 seconds) by
+	// default.
+	BookmarkInterval time.Duration
 	// HealthListener, when set, is where the health server serves instead of HealthAddress. Serve owns
 	// it as it owns GRPCListener.
 	HealthListener net.Listener
@@ -144,9 +138,8 @@ func OptionsFromEnv() Options {
 }
 
 // Serve serves the collector c until ctx ends, and returns nil then. It returns an error at once when
-// the capabilities of c contradict themselves (see Capabilities), when c doesn't implement what they
-// say, when its settings schema or the parameter schema of an operation doesn't compile, when the
-// registry of the options can't be served, or when it can't listen, and later when one of its
+// the capabilities of c contradict themselves (see CheckCapabilities), when its settings schema
+// doesn't compile, when the registry of the options can't be served, or when it can't listen, and later when one of its
 // servers fails. It serves on the listeners of the options, and else listens
 // on their addresses. Either way, every listener is closed when Serve returns.
 //
@@ -203,12 +196,11 @@ type server struct {
 	ready atomic.Bool
 }
 
-// newServer prepares the servers of c from what it declares, which it reads once. It checks that c
-// implements what its capabilities say, and compiles its schemas. The TLS files are checked every
-// reload.
+// newServer prepares the servers of c from what it declares, which it reads once. The TLS files are
+// checked every reload.
 func newServer(c Collector, opts Options, reload time.Duration) (*server, error) {
 	caps := c.Capabilities()
-	if err := checkCapabilities(caps); err != nil {
+	if err := CheckCapabilities(caps); err != nil {
 		return nil, err
 	}
 	validator, _ := c.(SettingsValidator)
@@ -216,16 +208,29 @@ func newServer(c Collector, opts Options, reload time.Duration) (*server, error)
 	if err != nil {
 		return nil, err
 	}
-	watcher, isWatcher := c.(Watcher)
-	if caps.Watches && !isWatcher {
-		return nil, errors.New("the capabilities say that the collector watches, and it has no Watch method")
+	checker, err := NewChecker(caps.Produces)
+	if err != nil {
+		return nil, err
 	}
-	if !caps.Watches {
-		watcher = nil
+	// The registry comes last, so that a collector that is refused leaves nothing in it.
+	requests, gatherer, err := newRequests(opts.Registry)
+	if err != nil {
+		return nil, err
+	}
+	feeder, _ := c.(Feeder)
+	opts = opts.withDefaults()
+	evidence := &evidenceServer{roles: caps.Roles, checker: checker, settings: settings,
+		bookmark:   cmp.Or(opts.BookmarkInterval, BookmarkInterval),
+		operations: make(map[string]Operation, len(caps.Operations)), schedules: make(map[string]bool, len(caps.Schedules))}
+	if caps.Watches {
+		evidence.watcher, _ = c.(Watcher)
 	}
 	invoker, isInvoker := c.(Invoker)
 	if len(caps.Operations) > 0 && !isInvoker {
 		return nil, errors.New("the capabilities declare operations, and the collector has no Invoke method")
+	}
+	if len(caps.Operations) > 0 {
+		evidence.invoker = invoker
 	}
 	firer, isFirer := c.(Firer)
 	switch {
@@ -234,47 +239,22 @@ func newServer(c Collector, opts Options, reload time.Duration) (*server, error)
 	case len(caps.Schedules) == 0 && isFirer:
 		return nil, errors.New("the collector has a Fire method, and the capabilities declare no schedules")
 	}
-	schedules := make(map[string]bool, len(caps.Schedules))
-	for _, schedule := range caps.Schedules {
-		schedules[schedule.Name] = true
-	}
-	sourcer, _ := c.(Sourcer)
-	operations := make(map[string]operation, len(caps.Operations))
+	evidence.firer = firer
 	for _, op := range caps.Operations {
-		compiled, err := newOperation(op)
-		if err != nil {
-			return nil, err
-		}
-		operations[op.Name] = compiled
+		evidence.operations[op.Name] = op
 	}
-	// The registry comes last, so that a collector that is refused leaves nothing in it.
-	requests, gatherer, err := newRequests(opts.Registry)
-	if err != nil {
-		return nil, err
-	}
-
-	produces := make([]string, 0, len(caps.Produces))
-	for _, produced := range caps.Produces {
-		produces = append(produces, produced.Type)
+	for _, schedule := range caps.Schedules {
+		evidence.schedules[schedule.Name] = true
 	}
 	return &server{
-		opts:   opts.withDefaults(),
-		reload: reload,
+		opts:     opts,
+		evidence: evidence,
+		reload:   reload,
 		identity: &identityServer{
 			info:         c.Info(),
-			sourcer:      sourcer,
-			capabilities: capabilitiesResponse(caps),
+			feeder:       feeder,
+			capabilities: caps.Proto(),
 			settings:     settings,
-		},
-		evidence: &evidenceServer{
-			watcher:    watcher,
-			invoker:    invoker,
-			firer:      firer,
-			schedules:  schedules,
-			roles:      caps.Roles,
-			produces:   setOf(produces),
-			operations: operations,
-			settings:   settings,
 		},
 		requests: requests,
 		gatherer: gatherer,
@@ -337,8 +317,8 @@ func (s *server) transportCredentials(ctx context.Context, wg *sync.WaitGroup) (
 // startGRPC serves the collector API and the health service on listener, and returns the server and
 // the health service. The context of each call of the collector API ends with ctx. A failure of the
 // server cancels ctx.
-func (s *server) startGRPC(ctx context.Context, cancel context.CancelCauseFunc, creds credentials.TransportCredentials,
-	listener net.Listener, wg *sync.WaitGroup) (*grpc.Server, *health.Server) {
+func (s *server) startGRPC(stopping context.Context, cancel context.CancelCauseFunc,
+	creds credentials.TransportCredentials, listener net.Listener, wg *sync.WaitGroup) (*grpc.Server, *health.Server) {
 	grpcServer := grpc.NewServer(
 		grpc.Creds(creds),
 		grpc.MaxRecvMsgSize(MaxMessageSize),
@@ -346,11 +326,11 @@ func (s *server) startGRPC(ctx context.Context, cancel context.CancelCauseFunc, 
 		grpc.ChainUnaryInterceptor(countUnary(s.requests)),
 		grpc.ChainStreamInterceptor(countStream(s.requests)),
 	)
+	s.evidence.stopping = stopping
 	checks := newHealthService()
 	healthpb.RegisterHealthServer(grpcServer, checks)
-	collectorv1alpha1.RegisterIdentityServer(grpcServer, s.identity)
-	s.evidence.stopping = ctx
-	collectorv1alpha1.RegisterEvidenceServer(grpcServer, s.evidence)
+	collectorv1alpha2.RegisterIdentityServer(grpcServer, s.identity)
+	collectorv1alpha2.RegisterEvidenceServer(grpcServer, s.evidence)
 	wg.Go(func() {
 		if err := grpcServer.Serve(listener); err != nil {
 			cancel(serveError{fmt.Errorf("the gRPC server: %w", err)})

@@ -133,8 +133,7 @@ type AgentToolGrant struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Collector string `json:"collector,omitempty"`
 	// operations are the operations of the collector that the agent may use. When it is absent or empty, the agent may
-	// use every operation that a collector of a package runs in the hub's role, or every tool on the list of an MCP
-	// collector.
+	// use every operation that the collector runs.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=64

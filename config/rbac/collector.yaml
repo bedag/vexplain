@@ -70,8 +70,9 @@ subjects:
 # The defaults of vexplain-collector: exactly what the built-in collectors declare for the whole cluster, and no more.
 # The workloads collector and the network-reach collector list and watch the pods and the objects that place, own and
 # expose them; the network-reach collector reads the Gateway API's and Cilium's kinds only where the cluster serves
-# them, and RBAC grants rules for API groups that a cluster doesn't serve. The scanner's own are in
-# scanner/roles.yaml, which a spoke's install leaves out.
+# them, and RBAC grants rules for API groups that a cluster doesn't serve. The config-secrets collector reads the
+# ConfigMaps and the pods that read them, and the namespaces, ReplicaSets and Jobs that the others read too. The
+# scanner's own are in scanner/roles.yaml, which a spoke's install leaves out.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -89,6 +90,15 @@ rules:
   - nodes
   - services
   verbs:
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - pods
+  verbs:
+  - get
   - list
   - watch
 - apiGroups:

@@ -38,7 +38,6 @@ const (
 	cmdMatch  = "match"
 	cmdUpdate = "update"
 	cmdStatus = "status"
-	cmdSearch = "search"
 
 	// What a failing fake writes. It stands for text from the SBOM, or a proxy's address.
 	secretStderr = "SECRET-STDERR-OF-GRYPE"
@@ -145,7 +144,6 @@ func prints(statusFile string) string {
   ` + cmdMatch + `) cat ` + shellQuote(abs(goldenPath)) + ` ;;
   ` + cmdStatus + `) cat ` + shellQuote(abs(statusFile)) + ` ;;
   ` + cmdUpdate + `) echo "Vulnerability database updated to latest version!" ;;
-  ` + cmdSearch + `) echo '[]' ;;
 esac
 `
 }
@@ -185,7 +183,6 @@ var commands = map[string]func(context.Context, Grype) error{
 	cmdMatch:  func(ctx context.Context, g Grype) error { _, err := g.Match(ctx, someSBOMPath); return err },
 	cmdUpdate: func(ctx context.Context, g Grype) error { return g.Update(ctx) },
 	cmdStatus: func(ctx context.Context, g Grype) error { _, err := g.Status(ctx); return err },
-	cmdSearch: func(ctx context.Context, g Grype) error { _, _, err := g.Search(ctx, "CVE-2026-0001"); return err },
 }
 
 func TestMatchParsesTheGoldenOutput(t *testing.T) {
@@ -205,27 +202,6 @@ func TestMatchRunsGrypeOnTheSBOMByCVE(t *testing.T) {
 	// Grype reports by CVE: findings, the known exploited list and the owner's worklist are keyed by CVE.
 	require.Contains(t, args, "--by-cve")
 	require.Contains(t, strings.Join(args, " "), "-o json")
-}
-
-// A search runs Grype's two searches of its database for the IDs, each of which prints JSON: the records of the
-// providers, and the packages that they affect. The IDs come after the end of the flags, or as the values of flags, so
-// that no ID is taken for a flag of Grype's. Neither search has Grype's limit of 5000 rows, over which it fails.
-func TestSearchRunsBothSearchesOfTheIDs(t *testing.T) {
-	f := newFakeGrype(t, `printf '%s ' "$@" >> "$dir/calls"; echo >> "$dir/calls"
-case "$3" in
-  vuln) echo '["records"]' ;;
-  *) echo '["packages"]' ;;
-esac
-`)
-	records, packages, err := NewGrype(f.binary, t.TempDir()).Search(t.Context(), "GHSA-2c4m-59x9-fr2g", "CVE-2023-29401")
-	require.NoError(t, err)
-
-	require.JSONEq(t, `["records"]`, string(records))
-	require.JSONEq(t, `["packages"]`, string(packages))
-	calls, err := os.ReadFile(filepath.Join(f.dir, "calls"))
-	require.NoError(t, err)
-	require.Equal(t, "db search vuln -o json --limit 0 -- GHSA-2c4m-59x9-fr2g CVE-2023-29401 \n"+
-		"db search -o json --limit 0 --vuln=GHSA-2c4m-59x9-fr2g --vuln=CVE-2023-29401 \n", string(calls))
 }
 
 func TestUpdateRunsTheDatabaseUpdate(t *testing.T) {

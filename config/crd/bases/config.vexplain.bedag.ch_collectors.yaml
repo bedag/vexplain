@@ -40,8 +40,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Collector installs one collector, a source of evidence, from its package, or names an MCP server whose tools the
-          agent may call. It is cluster-scoped, and installed means enabled: deleting the Collector removes the collector,
+          Collector installs one collector, a source of evidence, from its package. It is cluster-scoped, and installed means enabled: deleting the Collector removes the collector,
           and the evidence that it delivered.
 
           A Collector is named with a DNS-1123 label, because playbooks name the collectors that they read,
@@ -73,84 +72,29 @@ spec:
             type: object
           spec:
             description: spec defines which package the Collector installs, and its
-              settings, or which MCP server it names
+              settings
             properties:
-              mcp:
+              graceSeconds:
                 description: |-
-                  mcp names an MCP server that runs elsewhere, whose tools on its list the agent may call, in place of a package
-                  (design of the agent on image cases, 5.9). vexplain deploys nothing for it: it connects, lists the server's
-                  tools, and the Collector is Ready while the server serves every tool on the list. Its tools' outputs are
-                  external evidence, always.
-                properties:
-                  headersFrom:
-                    description: |-
-                      headersFrom are the Secrets whose keys and values are the headers of every request to the server, such as its
-                      Authorization. A header that two of them name takes the value of the later. vexplain shows a header's value
-                      nowhere: an output or an error of the server that holds a value, or a word of one, of 8 bytes or more has it
-                      withheld.
-                    items:
-                      description: MCPHeaders names a Secret whose keys and values
-                        are headers of the requests to an MCP server.
-                      properties:
-                        secretRef:
-                          description: |-
-                            secretRef names a Secret in the operator's namespace that carries the label vexplain.bedag.ch/mcp-headers:
-                            "true". Each key of the Secret is a header's name, and its value, trimmed of whitespace, the header's value. A
-                            Secret without the label is treated as missing.
-                          properties:
-                            name:
-                              description: name is the name of the Secret.
-                              maxLength: 253
-                              minLength: 1
-                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                              type: string
-                          required:
-                          - name
-                          type: object
-                      required:
-                      - secretRef
-                      type: object
-                    maxItems: 8
-                    type: array
-                    x-kubernetes-list-type: atomic
-                  tools:
-                    description: |-
-                      tools are the names of the server's tools that vexplain may call, and the only ones: a tool off the list is never
-                      offered to the agent and never called, whatever an AgentProfile allows. vexplain calls tools unattended, with
-                      arguments that a model picked from text that anyone can write, so a tool that writes, such as one that deletes a
-                      page, stays off the list unless that is meant. A name has the characters that a model's tool takes, and the agent
-                      calls the tool <collector>__<tool>, which takes 64 characters at most: a name has 61 at most, what the shortest
-                      Collector's name leaves, and fewer for a longer one. An AgentProfile's operations, of 63 at most, name each.
-                    items:
-                      maxLength: 61
-                      minLength: 1
-                      pattern: ^[A-Za-z0-9_-]+$
-                      type: string
-                    maxItems: 64
-                    minItems: 1
-                    type: array
-                    x-kubernetes-list-type: set
-                  url:
-                    description: |-
-                      url is the endpoint of the server's Streamable HTTP transport of MCP, such as https://wiki-mcp.example/mcp: an
-                      https URL with a host. HTTPS only, because the headers travel with every request.
-                    maxLength: 2048
-                    minLength: 1
-                    type: string
-                    x-kubernetes-validations:
-                    - message: url is an https URL with a host
-                      rule: isURL(self) && url(self).getScheme() == 'https' && url(self).getHostname()
-                        != ''
-                required:
-                - tools
-                - url
-                type: object
+                  graceSeconds is how long the records that the collector delivered stay current after it stops being Ready, in
+                  seconds, from 120 to 3600. Absent, it is 300.
+                format: int32
+                maximum: 3600
+                minimum: 120
+                type: integer
+              maxConcurrentOperations:
+                description: |-
+                  maxConcurrentOperations is how many operations vexplain asks the collector to run at once, from 1 to 64. Absent,
+                  it is 4.
+                format: int32
+                maximum: 64
+                minimum: 1
+                type: integer
               package:
                 description: |-
                   package is the OCI image that holds the collector, referenced by tag or by digest, such as
                   artifacts.example/collectors/hello:0.1.0. Upgrading the collector means changing it, and
                   changing it back is the rollback. The digest that actually runs is in status.packageDigest.
-                  A Collector has exactly one of package and mcp.
                 maxLength: 512
                 minLength: 1
                 type: string
@@ -209,8 +153,7 @@ spec:
                   settings are the collector's own settings, an object of any shape: vexplain can't know the
                   settings of a collector that someone else wrote, so the schema keeps them as they are. The
                   operator checks them against the settings schema that the collector declares and with the
-                  collector's own check, and reports SettingsInvalid when they fail. A Collector of an MCP server has no
-                  use for them, and vexplain sends them nowhere.
+                  collector's own check, and reports SettingsInvalid when they fail.
                 x-kubernetes-preserve-unknown-fields: true
               triggers:
                 description: |-
@@ -245,18 +188,9 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+            required:
+            - package
             type: object
-            x-kubernetes-validations:
-            - message: a Collector has exactly one of package and mcp
-              rule: has(self.package) != has(self.mcp)
-            - message: 'a Collector of an MCP server has no runtimeConfigRef, triggers
-                or produces: vexplain deploys nothing for it'
-              rule: '!has(self.mcp) || !(has(self.runtimeConfigRef) || has(self.triggers)
-                || has(self.produces))'
-            - message: 'a Collector doesn''t change between a package and an MCP server:
-                delete it, and create it anew, so that what vexplain made for the
-                package goes'
-              rule: has(oldSelf.mcp) == has(self.mcp)
           status:
             description: status defines the observed state of Collector
             properties:
@@ -264,17 +198,48 @@ spec:
                 description: capabilities are what the collector's GetCapabilities
                   answered, bounded in size.
                 properties:
-                  consumes:
-                    description: consumes are the types of evidence that the collector's
-                      operations take as input.
+                  kinds:
+                    description: kinds are the kinds of subject that the collector
+                      introduces.
                     items:
-                      maxLength: 253
-                      minLength: 1
-                      pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
-                      type: string
-                    maxItems: 32
+                      description: IntroducedKind is a kind of subject that is not
+                        a Kubernetes object, which a collector introduces.
+                      properties:
+                        group:
+                          default: ""
+                          description: group is the API group of the kind. It may
+                            be empty.
+                          maxLength: 253
+                          type: string
+                        key:
+                          description: key says what names a subject of the kind,
+                            such as the digest of the image that runs.
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        kind:
+                          description: kind is the kind, in CamelCase.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                        scope:
+                          description: scope says where the subjects of the kind are
+                            known.
+                          enum:
+                          - Fleet
+                          - Cluster
+                          type: string
+                      required:
+                      - key
+                      - kind
+                      - scope
+                      type: object
+                    maxItems: 16
                     type: array
-                    x-kubernetes-list-type: set
+                    x-kubernetes-list-map-keys:
+                    - group
+                    - kind
+                    x-kubernetes-list-type: map
                   operations:
                     description: operations are the work that the collector does on
                       demand.
@@ -284,33 +249,41 @@ spec:
                       properties:
                         consumes:
                           description: |-
-                            consumes are the types of evidence that the operation takes as input. vexplain gets the evidence
-                            of these types for the subject before it runs the operation.
+                            consumes are the types of evidence that the operation takes as input, each with what vexplain does with the
+                            answer when it changes. vexplain gets the evidence of these types for the subject before it runs the operation.
                           items:
-                            maxLength: 253
-                            minLength: 1
-                            pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
-                            type: string
+                            description: ConsumedType is a type that an operation
+                              reads as an input.
+                            properties:
+                              onChange:
+                                description: onChange says what vexplain does with
+                                  the operation's answer when an input of the type
+                                  changes.
+                                enum:
+                                - Ask
+                                - Ignore
+                                type: string
+                              type:
+                                description: type is the type of the evidence.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
+                                type: string
+                            required:
+                            - onChange
+                            - type
+                            type: object
                           maxItems: 32
                           type: array
-                          x-kubernetes-list-type: set
+                          x-kubernetes-list-map-keys:
+                          - type
+                          x-kubernetes-list-type: map
                         name:
                           description: name is the name of the operation, which is
                             unique in the collector.
                           maxLength: 63
                           minLength: 1
                           type: string
-                        parameters:
-                          description: |-
-                            parameters are the names of the top-level properties of the operation's parameter schema, sorted, the first
-                            16 of them when there are more. They tell what the operation takes, such as hosts or addresses.
-                          items:
-                            maxLength: 63
-                            minLength: 1
-                            type: string
-                          maxItems: 16
-                          type: array
-                          x-kubernetes-list-type: set
                         produces:
                           description: produces are the types of evidence that the
                             operation returns.
@@ -322,15 +295,44 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: set
-                        role:
-                          description: role is the role that runs the operation. It
-                            is absent in a status that an older operator wrote.
+                        subject:
+                          description: subject is the kind of subject that the operation
+                            is asked for.
+                          properties:
+                            group:
+                              description: group is the API group of the kind. Absent,
+                                it is the core group.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                            kind:
+                              description: kind is the kind, in CamelCase.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[A-Z][A-Za-z0-9]*$
+                              type: string
+                          required:
+                          - kind
+                          type: object
+                        timeoutSeconds:
+                          description: timeoutSeconds is how long a call of the operation
+                            may take, in seconds.
+                          format: int64
+                          maximum: 3600
+                          minimum: 1
+                          type: integer
+                        when:
+                          description: when says when vexplain asks the operation.
                           enum:
-                          - Spoke
-                          - Hub
+                          - EverySubject
+                          - OnRequest
                           type: string
                       required:
                       - name
+                      - subject
+                      - timeoutSeconds
+                      - when
                       type: object
                     maxItems: 16
                     type: array
@@ -339,7 +341,7 @@ spec:
                     x-kubernetes-list-type: map
                   produces:
                     description: produces are the types of evidence that the collector
-                      produces, each with its scope.
+                      produces, each with its subjects and resources.
                     items:
                       description: ProducedType is a type of evidence that a collector
                         produces.
@@ -347,20 +349,67 @@ spec:
                         maxAgeSeconds:
                           description: |-
                             maxAgeSeconds is how long evidence of the type stays current, in seconds, as the collector declares it:
-                            past it, the evidence is missing for the rules, and vexplain asks the collector again. It applies to the
-                            evidence that operations return. It is absent when the collector declares none. spec.produces overrides it.
+                            past it, the evidence is missing for the rules, and vexplain asks the collector again. It is absent when the
+                            collector declares none. spec.produces overrides it.
                           format: int64
                           maximum: 2592000
                           minimum: 60
                           type: integer
-                        scope:
-                          description: |-
-                            scope says where the evidence of the type goes: to the hub, or nowhere but its cluster. More
-                            values may follow.
-                          enum:
-                          - Spoke
-                          - Hub
-                          type: string
+                        resources:
+                          description: resources are the kinds of Kubernetes objects
+                            that the records of the type name.
+                          items:
+                            description: |-
+                              GroupKind names a kind by its API group and its name: a Kubernetes kind, or, for a subject, a kind that a collector
+                              introduces.
+                            properties:
+                              group:
+                                description: group is the API group of the kind. Absent,
+                                  it is the core group.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                              kind:
+                                description: kind is the kind, in CamelCase.
+                                maxLength: 63
+                                minLength: 1
+                                pattern: ^[A-Z][A-Za-z0-9]*$
+                                type: string
+                            required:
+                            - kind
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        subjects:
+                          description: subjects are the kinds that the records of
+                            the type are about.
+                          items:
+                            description: |-
+                              GroupKind names a kind by its API group and its name: a Kubernetes kind, or, for a subject, a kind that a collector
+                              introduces.
+                            properties:
+                              group:
+                                description: group is the API group of the kind. Absent,
+                                  it is the core group.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                              kind:
+                                description: kind is the kind, in CamelCase.
+                                maxLength: 63
+                                minLength: 1
+                                pattern: ^[A-Z][A-Za-z0-9]*$
+                                type: string
+                            required:
+                            - kind
+                            type: object
+                          maxItems: 8
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: atomic
                         type:
                           description: |-
                             type is the type of the evidence, named in reverse-DNS with a version, such as
@@ -370,7 +419,7 @@ spec:
                           pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
                           type: string
                       required:
-                      - scope
+                      - subjects
                       - type
                       type: object
                     maxItems: 32
@@ -440,26 +489,23 @@ spec:
                   reached after that grace: a call of it fails, its Deployment has no available replica after
                   its rollout or exceeded its progress deadline, or an error keeps the operator from checking.
                   The other reasons of False say why the collector can't be used: PackageInvalid when its answer
-                  to GetInfo or GetCapabilities is malformed, IncompatibleAPI when it speaks no version of the
+                  to GetInfo or GetCapabilities is malformed, UnsupportedAPIVersion when it speaks no version of the
                   collector API that the operator knows, TriggersInvalid when spec.triggers names a trigger that it
                   doesn't declare or a schedule has a cron expression that the operator can't run, ProducesInvalid when
-                  spec.produces names a type that it doesn't produce, SettingsInvalid
-                  when spec.settings fail the collector's check, PermissionsNotAllowed when, in the Grant mode,
+                  spec.produces names a type that it doesn't produce or that no operation of it returns,
+                  SettingsInvalid when spec.settings fail the collector's check, PermissionsNotAllowed when, in the Grant mode,
                   the operator may not grant a permission that it declares, MissingPermissions when its service
                   account lacks permissions that it declares, and RuntimeConfigInvalid when what its runtime config
                   shapes can't be written. The message says what.
                   Reconciling and Stalled are present only while True, and give the reason and message of Ready,
                   so that kstatus can tell a collector in progress from one that is stuck. Reconciling comes with
                   Progressing and NoData: the operator waits on the rollout, or on the grace for health. Stalled
-                  comes with every reason of False: PackageInvalid, IncompatibleAPI, TriggersInvalid, ProducesInvalid,
+                  comes with every reason of False: PackageInvalid, UnsupportedAPIVersion, TriggersInvalid, ProducesInvalid,
                   SettingsInvalid, PermissionsNotAllowed, MissingPermissions and RuntimeConfigInvalid need a change
                   of the package, the spec, the permissions or the runtime config, and CollectorFailing is reported
                   only once the rollout and the grace are over. Healthy has neither.
-                  For a Collector of an MCP server, Ready is True with Healthy while the server serves every tool on
-                  spec.mcp.tools, False with ToolsMissing while it lacks one, which the message names, and False with
-                  CollectorFailing, and the error as its message, while it can't be reached: a Secret of its headers
-                  doesn't exist or doesn't carry the label, the connection or the listing fails. Its status holds no
-                  capabilities, since it streams nothing and runs no operation of the collector API.
+                  Conflicted is True with TypeConflict while a type that the collector declares is declared by a Collector of
+                  another name too, and False with NoConflict otherwise; it is absent where the operator doesn't check.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -519,6 +565,39 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              feeds:
+                description: |-
+                  feeds are the versions of the collector's own feeds, as its GetInfo reported them at the
+                  last check. The operator writes them only when they change.
+                items:
+                  description: CollectorFeed is a feed of a collector's own, such
+                    as a vulnerability database, as its GetInfo reported it.
+                  properties:
+                    builtTime:
+                      description: builtTime is when the feed's data was built, when
+                        the collector says.
+                      format: date-time
+                      type: string
+                    name:
+                      description: name is the name of the feed, which is unique in
+                        the collector.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    version:
+                      description: version is the version of the feed's data.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - version
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               lastHandledRunNow:
                 description: |-
                   lastHandledRunNow is the value of the annotation vexplain.bedag.ch/run-now that the operator handled
@@ -548,6 +627,53 @@ spec:
                 minLength: 1
                 pattern: ^sha256:[a-f0-9]{64}$
                 type: string
+              refusals:
+                description: |-
+                  refusals are the types of records that vexplain refused from the collector since the manager started, each with
+                  how many and the last reason. The runtimes that read the collector's records report them.
+                items:
+                  description: RefusedType is a type of records that vexplain refused
+                    from a collector.
+                  properties:
+                    count:
+                      description: count is how many records of the type were refused
+                        since the manager started.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    lastMessage:
+                      description: lastMessage says why, and can hold the collector's
+                        own text.
+                      maxLength: 1024
+                      minLength: 1
+                      type: string
+                    lastReason:
+                      description: lastReason is why the last record was refused,
+                        as a collector.Reason names it.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    lastTime:
+                      description: lastTime is when the last record was refused.
+                      format: date-time
+                      type: string
+                    type:
+                      description: type is the type of the refused records.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - count
+                  - lastMessage
+                  - lastReason
+                  - lastTime
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               schedules:
                 description: |-
                   schedules are the schedules that the operator runs for the collector: those that it declares, each
@@ -595,44 +721,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-              sources:
-                description: |-
-                  sources are the versions of the collector's own sources, as its GetInfo reported them at the
-                  last check. The operator writes them only when they change.
-                items:
-                  description: |-
-                    CollectorSource is a source of a collector's own, such as a vulnerability database, as its GetInfo
-                    reported it.
-                  properties:
-                    builtTime:
-                      description: builtTime is when the source's data was built,
-                        when the collector says.
-                      format: date-time
-                      type: string
-                    name:
-                      description: name is the name of the source, which is unique
-                        in the collector.
-                      maxLength: 63
-                      minLength: 1
-                      type: string
-                    version:
-                      description: version is the version of the source's data.
-                      maxLength: 128
-                      minLength: 1
-                      type: string
-                  required:
-                  - name
-                  - version
-                  type: object
-                maxItems: 8
-                type: array
-                x-kubernetes-list-map-keys:
-                - name
-                x-kubernetes-list-type: map
               version:
                 description: |-
-                  version is the version that the collector's GetInfo answered. Evidence is written at this
-                  version, so a new version replaces what an older one delivered.
+                  version is the version that the collector's GetInfo answered. A new version opens a new
+                  stream, and asks no operation again by itself.
                 maxLength: 128
                 minLength: 1
                 type: string
@@ -652,10 +744,6 @@ spec:
             named vexplain-collector-<name>, and the install's ceilings and their
             defaults take these names
           rule: '!(self.metadata.name in [''defaults'', ''namespaced'', ''namespaced-defaults''])'
-        - message: the agent calls each tool of an MCP collector <collector>__<tool>,
-            which takes 64 characters at most, as a model's tool does
-          rule: '!has(self.spec.mcp) || self.spec.mcp.tools.all(t, size(self.metadata.name)
-            + size(t) <= 62)'
         - message: 'a Collector isn''t named like an entry of the agent''s ledger,
             such as ev-3: the outputs of the agent''s tool calls are stored with their
             entry as their source, and deleting a Collector deletes the evidence whose

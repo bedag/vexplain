@@ -1,0 +1,409 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package catalog_test
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/catalog"
+	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/sdk/collector"
+)
+
+// The types of the fixtures.
+const (
+	presence           = "ch.bedag.vexplain.presence.v1alpha1"
+	sbom               = "ch.bedag.vexplain.sbom.v1alpha1"
+	vulnerablePackages = "ch.bedag.vexplain.vulnerable-packages.v1alpha1"
+	grants             = "example.grants.v1alpha1"
+)
+
+// The clusters that the fixtures' heartbeats come from: the hub's collectors' name none, and the hub's own cluster has
+// its default name.
+const (
+	hub      = ""
+	local    = "local"
+	clusterA = "cluster-a"
+	clusterB = "cluster-b"
+)
+
+// The schemas of the fixtures' types.
+const (
+	presenceSchema = `{"type": "object", "properties": {"running": {"type": "array", "items": {"type": "string"}}}}`
+	sbomSchema     = `{"type": "object", "properties": {"packages": {"type": "array", "items": {"type": "string"}}}}`
+	grantsSchema   = `{"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}}}`
+)
+
+// grace is how long the fixtures' heartbeats stay fresh: a Collector's default.
+const grace = 300 * time.Second
+
+var (
+	image       = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Image"}
+	deployment  = schema.GroupKind{Group: "apps", Kind: "Deployment"}
+	role        = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "Role"}
+	clusterRole = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "ClusterRole"}
+	// t0 is when the fixtures' heartbeats are first renewed.
+	t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+)
+
+// beat returns the heartbeat of the Collector name from cluster, renewed at renewed, which declares what
+// records.DeclarationOf gives for capabilities and feeds, with the default grace.
+func beat(name, cluster string, renewed time.Time, capabilities collector.Capabilities,
+	feeds ...collector.Feed) catalog.Heartbeat {
+	c := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	d := records.Declared{Version: "1.0.0", Feeds: feeds, Capabilities: capabilities}
+	return catalog.Heartbeat{
+		Name:        fmt.Sprintf("%s-%s", name, cluster),
+		Collector:   catalog.Collector{Source: name, Cluster: cluster},
+		Time:        renewed,
+		Declaration: records.DeclarationOf(c, &d, records.Stream{State: "Live", Since: renewed}),
+	}
+}
+
+// workloads is the heartbeat of the collector of the hub's own cluster that introduces the images and says where each
+// runs, renewed at renewed.
+func workloads(renewed time.Time) catalog.Heartbeat {
+	return beat("workloads", local, renewed, collector.Capabilities{
+		Kinds: []collector.Kind{{GroupKind: image, Key: "digest", Scope: collector.KindScopeFleet}},
+		Produces: []collector.EvidenceType{{
+			Type: presence, Subjects: []schema.GroupKind{image}, Resources: []schema.GroupKind{deployment},
+			Schema: []byte(presenceSchema), MaxAge: time.Hour,
+		}},
+	})
+}
+
+// scanner is the heartbeat of the hub's collector that scans each image into an SBOM, which stays current until
+// replaced, renewed at renewed.
+func scanner(renewed time.Time) catalog.Heartbeat {
+	return beat("scanner", hub, renewed, collector.Capabilities{
+		Produces: []collector.EvidenceType{{Type: sbom, Subjects: []schema.GroupKind{image}, Schema: []byte(sbomSchema)}},
+		Operations: []collector.Operation{{
+			Name: "scan", Subject: image, Produces: []string{sbom}, When: collector.WhenEverySubject,
+			Consumes: []collector.Consumed{{Type: presence, OnChange: collector.OnChangeIgnore}},
+		}},
+	})
+}
+
+// declaring is the heartbeat of the Collector name from cluster, renewed at renewed, which declares the grants about
+// subjects, with jsonSchema, "" for none, and maxAge.
+func declaring(name, cluster string, renewed time.Time, jsonSchema string, maxAge time.Duration,
+	subjects ...schema.GroupKind) catalog.Heartbeat {
+	t := collector.EvidenceType{Type: grants, Subjects: subjects, MaxAge: maxAge}
+	if jsonSchema != "" {
+		t.Schema = []byte(jsonSchema)
+	}
+	return beat(name, cluster, renewed, collector.Capabilities{Produces: []collector.EvidenceType{t}})
+}
+
+// introducing is the heartbeat of the Collector name from cluster, renewed at t0, which introduces the images in scope.
+func introducing(name, cluster string, scope collector.KindScope) catalog.Heartbeat {
+	return beat(name, cluster, t0, collector.Capabilities{
+		Kinds: []collector.Kind{{GroupKind: image, Key: "digest", Scope: scope}},
+	})
+}
+
+func TestTheCatalogIsTheUnionOfFreshDeclarations(t *testing.T) {
+	c := catalog.New()
+	require.Equal(t, catalog.Changes{Types: []string{presence}, Kinds: []schema.GroupKind{image}}, c.Put(workloads(t0), t0))
+	require.Equal(t, catalog.Changes{Types: []string{sbom}}, c.Put(scanner(t0), t0))
+
+	for evidenceType, field := range map[string]string{presence: "running", sbom: "packages"} {
+		got, ok := c.Type(evidenceType)
+		require.True(t, ok, evidenceType)
+		require.Equal(t, []schema.GroupKind{image}, got.Subjects, evidenceType)
+		require.Empty(t, got.Conflict, evidenceType)
+		require.NotNil(t, got.Schema, "%s is typed", evidenceType)
+		require.Contains(t, got.Schema.Properties(), field, evidenceType)
+	}
+	require.True(t, c.Introduced(image))
+	require.False(t, c.Introduced(deployment), "a kind that a type names as a resource")
+	require.Equal(t, time.Hour, c.MaxAge(presence, "workloads"))
+	require.Zero(t, c.MaxAge(sbom, "scanner"), "current until replaced")
+	_, ok := c.Type(grants)
+	require.False(t, ok, "a type that no collector declares")
+}
+
+func TestAStaleHeartbeatTakesItsDeclarationOut(t *testing.T) {
+	ofWorkloads := catalog.Collector{Source: "workloads", Cluster: local}
+	ofScanner := catalog.Collector{Source: "scanner", Cluster: hub}
+	presenceAndImages := catalog.Changes{Types: []string{presence}, Kinds: []schema.GroupKind{image}}
+	c := catalog.New()
+	c.Put(workloads(t0), t0)
+	c.Put(scanner(t0), t0)
+	_, flipped := c.Tick(t0)
+	require.ElementsMatch(t, []catalog.Collector{ofWorkloads, ofScanner}, flipped, "the first fresh heartbeat of each")
+	require.False(t, c.Fresh("workloads", clusterA, t0), "another cluster's collector of the name")
+	require.False(t, c.Fresh("vulnerabilities", hub, t0), "a collector without a heartbeat")
+
+	edge := t0.Add(grace)
+	c.Put(scanner(edge), edge) // the scanner is renewed, and workloads isn't
+	changes, flipped := c.Tick(edge)
+	require.Zero(t, changes, "a heartbeat as old as its grace is fresh")
+	require.Empty(t, flipped)
+	require.True(t, c.Fresh("workloads", local, edge))
+
+	later := edge.Add(time.Second)
+	changes, flipped = c.Tick(later)
+	require.Equal(t, presenceAndImages, changes)
+	require.Equal(t, []catalog.Collector{ofWorkloads}, flipped)
+	_, ok := c.Type(presence)
+	require.False(t, ok)
+	require.False(t, c.Introduced(image))
+	require.Zero(t, c.MaxAge(presence, "workloads"))
+	require.False(t, c.Fresh("workloads", local, later))
+	require.True(t, c.Fresh("scanner", hub, later))
+
+	t.Run("a renewal brings it back", func(t *testing.T) {
+		require.Equal(t, presenceAndImages, c.Put(workloads(later), later))
+		_, ok := c.Type(presence)
+		require.True(t, ok)
+		require.True(t, c.Introduced(image))
+		require.True(t, c.Fresh("workloads", local, later))
+		_, flipped := c.Tick(later)
+		require.Equal(t, []catalog.Collector{ofWorkloads}, flipped)
+	})
+	t.Run("a deleted heartbeat takes it out", func(t *testing.T) {
+		require.Equal(t, presenceAndImages, c.Delete(workloads(later).Name, later))
+		require.False(t, c.Fresh("workloads", local, later))
+		_, flipped := c.Tick(later)
+		require.Equal(t, []catalog.Collector{ofWorkloads}, flipped)
+		require.Zero(t, c.Delete(workloads(later).Name, later), "a heartbeat that the catalog no longer holds")
+	})
+}
+
+func TestTheGenerationMovesWithADeclarationNeverWithARenewal(t *testing.T) {
+	c := catalog.New()
+	down := workloads(t0.Add(2 * time.Minute))
+	down.Declaration.Stream = records.Stream{State: "Down", Since: t0.Add(2 * time.Minute)}
+	moreTypes := workloads(t0.Add(4 * time.Minute))
+	moreTypes.Declaration.Types = append(moreTypes.Declaration.Types, scanner(t0).Declaration.Types...)
+	// A maximum age changes no plan, but what a run judges stale: the playbooks that read the type compile again.
+	shorter := workloads(t0.Add(5 * time.Minute))
+	shorter.Declaration.Types = append([]records.DeclaredType{}, moreTypes.Declaration.Types...)
+	shorter.Declaration.Types[0].MaxAgeSeconds = ptr.To[int64](60)
+	fed := func(version string, renewed time.Time) catalog.Heartbeat {
+		return beat("vulnerabilities", hub, renewed, collector.Capabilities{}, collector.Feed{Name: "db", Version: version})
+	}
+	for _, step := range []struct {
+		name  string
+		do    func() catalog.Changes
+		moves bool
+	}{
+		{"a first declaration", func() catalog.Changes { return c.Put(workloads(t0), t0) }, true},
+		{"a renewal", func() catalog.Changes { return c.Put(workloads(t0.Add(time.Minute)), t0.Add(time.Minute)) }, false},
+		{"another state of the stream", func() catalog.Changes { return c.Put(down, down.Time) }, false},
+		{"a tick within the grace", func() catalog.Changes { changes, _ := c.Tick(t0.Add(3 * time.Minute)); return changes }, false},
+		{"a declaration of one more type", func() catalog.Changes { return c.Put(moreTypes, moreTypes.Time) }, true},
+		{"a shorter maximum age", func() catalog.Changes { return c.Put(shorter, shorter.Time) }, true},
+		{"a collector with a feed alone", func() catalog.Changes { return c.Put(fed("v1", moreTypes.Time), moreTypes.Time) }, false},
+		{"its feed's new version", func() catalog.Changes { return c.Put(fed("v2", moreTypes.Time), moreTypes.Time) }, false},
+		{"a heartbeat past its grace", func() catalog.Changes { changes, _ := c.Tick(t0.Add(time.Hour)); return changes }, true},
+		{"its renewal, which brings it back", func() catalog.Changes {
+			renewed := shorter
+			renewed.Time = t0.Add(time.Hour)
+			return c.Put(renewed, renewed.Time)
+		}, true},
+		{"the heartbeat as it was, stale", func() catalog.Changes { return c.Put(shorter, t0.Add(time.Hour)) }, true},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			was := c.Generation()
+			changes := step.do()
+			require.Equal(t, step.moves, len(changes.Types)+len(changes.Kinds) > 0, "what the change names")
+			require.Equal(t, step.moves, c.Generation() != was, "whether the generation moved")
+		})
+	}
+}
+
+func TestATypeHasOneProducer(t *testing.T) {
+	producedByBoth := "produced by grants-a and grants-b, and a type has one producer"
+	t.Run("by Collectors of two names, alike", func(t *testing.T) {
+		c := catalog.New()
+		c.Put(declaring("grants-a", clusterA, t0, grantsSchema, 0, role), t0)
+		c.Put(declaring("grants-b", clusterA, t0, grantsSchema, 0, role), t0)
+		got, ok := c.Type(grants)
+		require.True(t, ok, "a type in conflict is declared")
+		require.Equal(t, playbook.Type{Subjects: []schema.GroupKind{role}, Conflict: producedByBoth}, got)
+		for _, name := range []string{"grants-a", "grants-b"} {
+			require.Equal(t, grants+" is "+producedByBoth, c.Conflict(name), name)
+		}
+		require.Empty(t, c.Conflict("workloads"), "a collector that declares no such type")
+	})
+	t.Run("by one name's Collectors on two clusters, alike", func(t *testing.T) {
+		// The same schema in other JSON: the keys in another order, and other white space.
+		again := `{"properties":{"rules":{"items":{"type":"string"},"type":"array"}},"type":"object"}`
+		c := catalog.New()
+		c.Put(declaring("grants-a", clusterA, t0, grantsSchema, 0, role), t0)
+		c.Put(declaring("grants-a", clusterB, t0, again, 0, role), t0)
+		got, ok := c.Type(grants)
+		require.True(t, ok)
+		require.Empty(t, got.Conflict)
+		require.Equal(t, []schema.GroupKind{role}, got.Subjects)
+		require.Contains(t, got.Schema.Properties(), "rules", "typed")
+		require.Empty(t, c.Conflict("grants-a"))
+	})
+	t.Run("a kind introduced alike by Collectors of two names", func(t *testing.T) {
+		c := catalog.New()
+		c.Put(introducing("workloads", local, collector.KindScopeFleet), t0)
+		c.Put(introducing("inventory", clusterA, collector.KindScopeFleet), t0)
+		require.True(t, c.Introduced(image))
+		require.Empty(t, c.Conflict("workloads"))
+		require.Empty(t, c.Conflict("inventory"))
+	})
+	t.Run("a kind introduced with two scopes", func(t *testing.T) {
+		c := catalog.New()
+		c.Put(introducing("workloads", local, collector.KindScopeFleet), t0)
+		changes := c.Put(introducing("inventory", clusterA, collector.KindScopeCluster), t0)
+		require.Equal(t, []schema.GroupKind{image}, changes.Kinds, "a kind that the conflict takes out")
+		require.False(t, c.Introduced(image))
+		for _, name := range []string{"workloads", "inventory"} {
+			require.Equal(t, "vexplain.bedag.ch/Image is introduced by inventory and workloads with different keys or scopes",
+				c.Conflict(name), name)
+		}
+	})
+	t.Run("a collector in two conflicts", func(t *testing.T) {
+		c := catalog.New()
+		c.Put(declaring("grants-a", clusterA, t0, "", 0, role), t0)
+		both := declaring("grants-b", clusterA, t0, "", 0, role)
+		both.Declaration.Kinds = introducing("grants-b", clusterA, collector.KindScopeCluster).Declaration.Kinds
+		c.Put(both, t0)
+		c.Put(introducing("workloads", local, collector.KindScopeFleet), t0)
+		require.Equal(t, grants+" is "+producedByBoth+"; vexplain.bedag.ch/Image is introduced by grants-b and "+
+			"workloads with different keys or scopes", c.Conflict("grants-b"))
+	})
+}
+
+// A producer's clusters can declare a type differently while a new version rolls out: the type reads untyped, with the
+// union of their subjects and their shortest maximum age, until they agree again.
+func TestAProducersVersionSkewReadsUntyped(t *testing.T) {
+	v2 := `{"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, ` +
+		`"advisory": {"type": "string"}}}`
+	c := catalog.New()
+	c.Put(declaring("grants-a", clusterA, t0, grantsSchema, 2*time.Hour, role), t0)
+
+	generation := c.Generation()
+	require.Equal(t, catalog.Changes{Types: []string{grants}},
+		c.Put(declaring("grants-a", clusterB, t0, v2, time.Hour, role, clusterRole), t0))
+	require.NotEqual(t, generation, c.Generation())
+	got, ok := c.Type(grants)
+	require.True(t, ok)
+	require.Equal(t, playbook.Type{Subjects: []schema.GroupKind{clusterRole, role}}, got,
+		"both clusters' subjects, untyped, and no conflict")
+	require.Equal(t, time.Hour, c.MaxAge(grants, "grants-a"), "the shorter")
+	require.Empty(t, c.Conflict("grants-a"))
+
+	generation = c.Generation()
+	upgraded := t0.Add(time.Minute)
+	require.Equal(t, catalog.Changes{Types: []string{grants}},
+		c.Put(declaring("grants-a", clusterA, upgraded, v2, time.Hour, role, clusterRole), upgraded))
+	require.NotEqual(t, generation, c.Generation())
+	got, _ = c.Type(grants)
+	require.Equal(t, []schema.GroupKind{clusterRole, role}, got.Subjects)
+	require.Contains(t, got.Schema.Properties(), "advisory", "typed again, by the new version")
+}
+
+func TestMaxAgeIsEachSourcesOwn(t *testing.T) {
+	c := catalog.New()
+	c.Put(declaring("grants-a", clusterA, t0, "", 2*time.Hour, role), t0)
+	c.Put(declaring("grants-a", clusterB, t0, "", 0, role), t0)
+	c.Put(declaring("grants-b", clusterA, t0, "", 30*time.Minute, role), t0)
+	require.Equal(t, 2*time.Hour, c.MaxAge(grants, "grants-a"), "0 counts as none")
+	require.Equal(t, 30*time.Minute, c.MaxAge(grants, "grants-b"), "another source's own")
+	require.Zero(t, c.MaxAge(grants, "rbac"), "a source that doesn't declare the type")
+	require.Zero(t, c.MaxAge(sbom, "grants-a"), "a type that the source doesn't declare")
+
+	later := t0.Add(grace + time.Second)
+	c.Put(declaring("grants-a", clusterB, later, "", 0, role), later)
+	require.Zero(t, c.MaxAge(grants, "grants-a"), "a stale declaration's maximum age is none")
+}
+
+func TestOperationsAndFeedsComeFromFreshDeclarations(t *testing.T) {
+	built := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	vulnerabilities := func(renewed time.Time) catalog.Heartbeat {
+		return beat("vulnerabilities", hub, renewed, collector.Capabilities{
+			Produces: []collector.EvidenceType{{Type: vulnerablePackages, Subjects: []schema.GroupKind{image}}},
+			Operations: []collector.Operation{{
+				Name: "match", Subject: image, Produces: []string{vulnerablePackages}, When: collector.WhenEverySubject,
+				Consumes: []collector.Consumed{{Type: sbom, OnChange: collector.OnChangeAsk}},
+			}},
+		}, collector.Feed{Name: "db", Version: "2026-12-03", BuiltTime: built})
+	}
+	scan := catalog.Operation{Collector: "scanner", DeclaredOperation: scanner(t0).Declaration.Operations[0]}
+	match := catalog.Operation{Collector: "vulnerabilities", DeclaredOperation: vulnerabilities(t0).Declaration.Operations[0]}
+	c := catalog.New()
+	c.Put(vulnerabilities(t0), t0)
+	c.Put(scanner(t0), t0)
+	require.Equal(t, []catalog.Operation{scan, match}, c.Operations())
+	require.Equal(t, []collector.Feed{{Name: "db", Version: "2026-12-03", BuiltTime: built}}, c.Feeds("vulnerabilities"))
+	require.Empty(t, c.Feeds("scanner"), "a collector without feeds")
+
+	later := t0.Add(grace + time.Second)
+	c.Put(scanner(later), later)
+	require.Equal(t, []catalog.Operation{scan}, c.Operations(), "the vulnerabilities' heartbeat is stale")
+	require.Empty(t, c.Feeds("vulnerabilities"))
+}
+
+func TestTheCatalogIsntSyncedBeforeMarkSynced(t *testing.T) {
+	c := catalog.New()
+	require.False(t, c.Synced())
+	c.Put(workloads(t0), t0)
+	require.False(t, c.Synced(), "a heartbeat, while the hub's others may still come")
+	c.MarkSynced()
+	require.True(t, c.Synced())
+}
+
+// The Hub's record workers, its tick, the engine's runs, the Playbook controller and the deployer read the catalog at
+// once.
+func TestTheCatalogServesItsReadersAtOnce(t *testing.T) {
+	c := catalog.New()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			cluster := fmt.Sprintf("cluster-%d", i)
+			for j := range 50 {
+				now := t0.Add(time.Duration(j) * time.Minute)
+				h := workloads(now)
+				h.Name, h.Cluster = "workloads-"+cluster, cluster
+				c.Put(h, now)
+				c.Tick(now)
+				c.Type(presence)
+				c.Introduced(image)
+				c.MaxAge(presence, "workloads")
+				c.Fresh("workloads", cluster, now)
+				c.Conflict("workloads")
+				c.Operations()
+				c.Feeds("workloads")
+				c.Generation()
+				c.Synced()
+				c.MarkSynced()
+				c.Delete(h.Name, now)
+			}
+		})
+	}
+	wg.Wait()
+	_, ok := c.Type(presence)
+	require.False(t, ok, "every heartbeat went")
+}

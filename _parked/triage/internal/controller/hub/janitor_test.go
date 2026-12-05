@@ -40,8 +40,8 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/evidence"
 	"github.com/bedag/vexplain/internal/inventory"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
-	subjects "github.com/bedag/vexplain/sdk/subject"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
+	subjects "github.com/bedag/vexplain/sdk/v1alpha1/subject"
 )
 
 // These tests cover the Janitor: when it deletes the evidence and the sheet of a manifest that no

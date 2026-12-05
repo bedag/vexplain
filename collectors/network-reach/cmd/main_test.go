@@ -42,7 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 )
@@ -125,7 +125,7 @@ func serveCollector(t *testing.T) func(ctx context.Context) (*grpc.ClientConn, e
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	opts := collector.Options{Insecure: true, GRPCListener: listener, HealthListener: health}
-	go func() { done <- serve(ctx, cfg, opts, "network-reach") }()
+	go func() { done <- serve(ctx, cfg, opts) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -144,10 +144,10 @@ func serveCollector(t *testing.T) func(ctx context.Context) (*grpc.ClientConn, e
 	}
 }
 
-// TestConformance runs the conformance suite of the SDK against the collector, in a cluster with a workload that a
-// LoadBalancer Service exposes, so that the snapshot holds events whose data the suite checks against the schema of
-// the exposure type.
-func TestConformance(t *testing.T) {
+// TestTheCollectorConforms runs the conformance suite of the SDK against the collector, in a cluster with a workload
+// that a LoadBalancer Service exposes, so that the stream holds a record whose data the suite checks against the schema
+// of the exposure type.
+func TestTheCollectorConforms(t *testing.T) {
 	_, c := startAPI(t)
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-" + rand.String(6)}}
 	pod := &corev1.Pod{
@@ -184,8 +184,8 @@ func TestTheSettingsRefuseWhatTheCollectorCantRead(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	problems := func(settings string) []string {
 		t.Helper()
-		resp, err := collectorv1alpha1.NewIdentityClient(conn).ValidateSettings(t.Context(),
-			&collectorv1alpha1.ValidateSettingsRequest{Settings: []byte(settings)})
+		resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(t.Context(),
+			&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
 		require.NoError(t, err)
 		return resp.GetProblems()
 	}

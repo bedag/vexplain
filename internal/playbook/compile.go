@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -68,11 +69,11 @@ type step struct {
 type binding struct {
 	name, evidenceType string
 	from               source
-	kind               schema.GroupKind // the subject kind of the type: a key names a record of this kind
+	kind               schema.GroupKind // of a keyed input, the one subject kind of the type: a key names a record of it
 	list               bool             // a keys input binds a list, one record per key
 }
 
-// source is where the records of an input come from, by the subject kind of its type.
+// source is where the records of an input come from, by the subject kinds of its type.
 type source int
 
 const (
@@ -225,9 +226,11 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 	switch {
 	case !ok:
 		return nil, "", "nothing produces the findings type " + f.Type
-	case t.Subject != p.subject:
+	case t.Conflict != "":
+		return nil, fmt.Sprintf("spec.findings.type: %s is %s", f.Type, t.Conflict), ""
+	case !slices.Contains(t.Subjects, p.subject):
 		return nil, fmt.Sprintf("spec.findings.type: %s is about %s, not the subject kind %s",
-			f.Type, kindName(t.Subject), kindName(p.subject)), ""
+			f.Type, kindNames(t.Subjects), kindName(p.subject)), ""
 	case common.SchemaDeclType(t.Schema, false) == nil:
 		return nil, "", "" // a schema that gives CEL no type, such as {}, is read untyped, as the rules read it
 	}
@@ -256,7 +259,7 @@ func field(s common.Schema, name string) common.Schema {
 }
 
 // compileRule binds the inputs of a rule by the subject kinds of their types, and compiles its expressions with the
-// types' schemas. Its error is why the rule can't run in this playbook.
+// types' schemas. Its error is why the rule can't run in this playbook, such as an input of a type in conflict.
 func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Catalog, findingSchema common.Schema) (step, error) {
 	s := step{name: name, outcome: ptr.Deref(spec.Outcome, ""), once: true}
 	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil, FindingSchema: findingSchema}
@@ -281,16 +284,21 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 	return s, err
 }
 
-// bind returns where the records of an input of type t come from, or why the input can't read them: the records of the
-// subject, the resource and the resource's namespace follow from the subject, and those of any other kind need a key.
+// bind returns where the records of an input of type t come from, or why the input can't read them: those of the
+// subject when the subject kind is among the type's, else those of the resource when a report kind is, else those of
+// the resource's namespace when Namespace is; the records of any other kind need a key, which names a record of the
+// type's one subject kind, since a name could be one of each of two kinds. A type in conflict has no input.
 func (p *Plan) bind(in configv1alpha1.RuleInput, t Type) (binding, error) {
-	b := binding{name: in.Name, evidenceType: in.Type, from: byKey, kind: t.Subject, list: in.Keys != nil}
+	b := binding{name: in.Name, evidenceType: in.Type, from: byKey, list: in.Keys != nil}
+	if t.Conflict != "" {
+		return b, fmt.Errorf("spec.inputs[%s]: its type %s is %s", in.Name, in.Type, t.Conflict)
+	}
 	switch {
-	case t.Subject == p.subject:
+	case slices.Contains(t.Subjects, p.subject):
 		b.from = ofSubject
-	case p.report[t.Subject]:
+	case slices.ContainsFunc(t.Subjects, func(gk schema.GroupKind) bool { return p.report[gk] }):
 		b.from = ofResource
-	case t.Subject == namespaceKind:
+	case slices.Contains(t.Subjects, namespaceKind):
 		b.from = ofNamespace
 	}
 	keyed := in.Key != nil || in.Keys != nil
@@ -301,10 +309,15 @@ func (p *Plan) bind(in configv1alpha1.RuleInput, t Type) (binding, error) {
 			key = "keys"
 		}
 		return b, fmt.Errorf("spec.inputs[%s].%s: its type %s is about %s, whose record follows from the subject, so it takes no %s",
-			in.Name, key, in.Type, kindName(t.Subject), key)
+			in.Name, key, in.Type, kindNames(t.Subjects), key)
 	case b.from == byKey && !keyed:
 		return b, fmt.Errorf("spec.inputs[%s]: its type %s is about %s, so it needs key or keys",
-			in.Name, in.Type, kindName(t.Subject))
+			in.Name, in.Type, kindNames(t.Subjects))
+	case b.from == byKey && len(t.Subjects) != 1:
+		return b, fmt.Errorf("spec.inputs[%s]: its type %s is about %s, and a key names a subject of one kind",
+			in.Name, in.Type, kindNames(t.Subjects))
+	case b.from == byKey:
+		b.kind = t.Subjects[0]
 	}
 	return b, nil
 }
@@ -329,6 +342,18 @@ func kindName(gk schema.GroupKind) string {
 		return gk.Kind
 	}
 	return gk.Group + "/" + gk.Kind
+}
+
+// kindNames returns kinds as messages name them, in their order: A, B and C.
+func kindNames(kinds []schema.GroupKind) string {
+	names := make([]string, len(kinds))
+	for i, gk := range kinds {
+		names[i] = kindName(gk)
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // Name returns the name of the Playbook.

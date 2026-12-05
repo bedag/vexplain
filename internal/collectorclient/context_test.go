@@ -29,7 +29,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/attribution"
 	"github.com/bedag/vexplain/sdk/scope"
 )
@@ -93,7 +93,7 @@ func TestTheContextReadsAsTheSDKReadsIt(t *testing.T) {
 func TestTheContextCarriesNoPermissionPolicy(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	contextOf := func(spec configv1alpha1.OperatorConfigSpec) *collectorv1alpha1.Context {
+	contextOf := func(spec configv1alpha1.OperatorConfigSpec) *collectorv1alpha2.Context {
 		config := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}, Spec: spec}
 		reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(config).Build()
 		sent, err := collectorclient.ClusterContext(reader, namespace)(t.Context())

@@ -74,7 +74,7 @@ var _ = Describe("Playbook API", func() {
 	It("accepts one kind in two groups", func() {
 		playbook := playbookNamed(apiName("two-groups"))
 		playbook.Spec.Report = []configv1alpha1.GroupKind{
-			{Group: ptr.To("apps"), Kind: "Deployment"}, {Group: ptr.To("example.com"), Kind: "Deployment"},
+			{Group: ptr.To("apps"), Kind: kindDeployment}, {Group: ptr.To("example.com"), Kind: kindDeployment},
 		}
 		createObject(playbook)
 	})

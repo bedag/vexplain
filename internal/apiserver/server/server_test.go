@@ -66,6 +66,7 @@ const (
 	teamA, teamB, shop, cart = "team-a", "team-b", "shop", "cart"
 	clusterA                 = "cluster-a"
 	nameField                = "metadata.name"
+	evidences                = "evidences"
 	deployment               = "Deployment"
 	appLabel                 = "app"
 	big                      = "big" // the name of the large Evidence
@@ -107,13 +108,13 @@ func init() {
 func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 	_, config := start(t, server.ModeSpoke, newSQLite(t))
 	requireServes(t, config, clusterv1alpha1.SchemeGroupVersion,
-		map[string]bool{"evidences": false, "reports": true, "clusterreports": false},
+		map[string]bool{evidences: false, "reports": true, "clusterreports": false},
 		fleetv1alpha1.SchemeGroupVersion.Group)
 }
 
 func TestTheHubServesTheFleetGroup(t *testing.T) {
 	_, config := start(t, server.ModeHub, newSQLite(t))
-	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion, map[string]bool{"evidences": false, "results": false},
+	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion, map[string]bool{evidences: false, "results": false},
 		clusterv1alpha1.SchemeGroupVersion.Group)
 }
 
@@ -124,12 +125,13 @@ func TestA5MiBEvidenceRoundTrips(t *testing.T) {
 			for _, m := range modes {
 				t.Run(string(m.mode), func(t *testing.T) {
 					c, _ := start(t, m.mode, db.open(t))
-					w, err := c.Watch(t.Context(), m.list(), client.MatchingFields{nameField: big})
+					sent := m.evidence(big, data)
+					w, err := c.Watch(t.Context(), m.list(), client.MatchingFields{nameField: sent.GetName()})
 					require.NoError(t, err)
 					defer w.Stop()
-					require.NoError(t, c.Create(t.Context(), m.evidence(big, data)))
+					require.NoError(t, c.Create(t.Context(), sent))
 					got := m.evidence("", nil)
-					require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, got))
+					require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: sent.GetName()}, got))
 					require.True(t, bytes.Equal(data, dataOf(got)), "the data that Get returns differs")
 					e := next(t, w)
 					require.Equal(t, watch.Added, e.Type)
@@ -157,13 +159,13 @@ func TestAPatchThatWouldGrowAnObjectPastTheRequestLimitIsRefused(t *testing.T) {
 	e := clusterEvidence(big, sbom(600<<10))
 	require.NoError(t, c.Create(t.Context(), e))
 	var before, after clusterv1alpha1.Evidence
-	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, &before))
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(e), &before))
 
 	grow := client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"data":{"more":"%s"}}`, strings.Repeat("x", 600<<10)))
 	err := c.Patch(t.Context(), e, grow)
 	require.True(t, apierrors.IsRequestEntityTooLargeError(err), "%v", err)
 	require.ErrorContains(t, err, "limit is 1048576")
-	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: big}, &after))
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(e), &after))
 	require.Equal(t, before.ResourceVersion, after.ResourceVersion)
 	require.True(t, bytes.Equal(before.Data.Raw, after.Data.Raw), "the data changed")
 }
@@ -328,7 +330,10 @@ func TestTheFieldManagerWalksALargeEvidenceOnce(t *testing.T) {
 			e := m.evidence(big, data)
 			requireAllocatesLess(t, 50*len(data), "a create", func() error { return c.Create(t.Context(), e) })
 			// An update sends back what the create returned, as a client does that reads before it writes.
-			e.SetLabels(map[string]string{"updated": "yes"})
+			e.SetLabels(map[string]string{"updated": "yes"}) // Identify below sets the derived labels back
+			if i, ok := e.(interface{ Identify() }); ok {
+				i.Identify()
+			}
 			requireAllocatesLess(t, 35*len(data), "an update", func() error { return c.Update(t.Context(), e) })
 			patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"patched":"yes"}}}`))
 			requireAllocatesLess(t, 35*len(data), "a merge patch", func() error { return c.Patch(t.Context(), e, patch) })
@@ -642,32 +647,36 @@ func sbom(size int) []byte {
 	return b
 }
 
-// clusterEvidence returns a valid Evidence of the cluster group about the Deployment shop in team-a.
-func clusterEvidence(name string, data []byte) *clusterv1alpha1.Evidence {
-	return &clusterv1alpha1.Evidence{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Type:       "example.sbom.v1alpha1",
-		Source:     "workloads",
-		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		Subject:    clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop},
-		Data:       runtime.RawExtension{Raw: data},
+// clusterEvidence returns a valid Evidence of the cluster group about the Deployment called subject in team-a. Its name
+// is the one that its fields give.
+func clusterEvidence(subject string, data []byte) *clusterv1alpha1.Evidence {
+	e := &clusterv1alpha1.Evidence{
+		Type:    "example.sbom.v1alpha1",
+		Source:  "workloads",
+		Time:    metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		Subject: clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: subject},
+		Data:    runtime.RawExtension{Raw: data},
 	}
+	e.Identify()
+	return e
 }
 
-// fleetEvidence returns a valid Evidence of the fleet group from cluster-a about the Deployment shop in team-a there.
-func fleetEvidence(name string, data []byte) *fleetv1alpha1.Evidence {
-	c := clusterEvidence(name, data)
-	return &fleetv1alpha1.Evidence{
-		ObjectMeta: c.ObjectMeta,
-		Cluster:    ptr.To(clusterA),
-		Type:       c.Type,
-		Source:     c.Source,
-		Time:       c.Time,
+// fleetEvidence returns a valid Evidence of the fleet group from cluster-a about the Deployment called subject in team-a
+// there. Its name is the one that its fields give.
+func fleetEvidence(subject string, data []byte) *fleetv1alpha1.Evidence {
+	c := clusterEvidence(subject, data)
+	e := &fleetv1alpha1.Evidence{
+		Cluster: ptr.To(clusterA),
+		Type:    c.Type,
+		Source:  c.Source,
+		Time:    c.Time,
 		Subject: fleetv1alpha1.ObjectRef{
 			Cluster: ptr.To(clusterA), Group: c.Subject.Group, Kind: c.Subject.Kind, Namespace: c.Subject.Namespace, Name: c.Subject.Name,
 		},
 		Data: c.Data,
 	}
+	e.Identify()
+	return e
 }
 
 // dataOf returns the data of an Evidence of either group.
@@ -714,4 +723,24 @@ func keys(reports []clusterv1alpha1.Report) []string {
 		k = append(k, key(&reports[i]))
 	}
 	return k
+}
+
+// An empty list carries its items as an empty array: kubectl takes a list without them for one nameless object, and
+// kubectl delete with a label selector that matches nothing fails with "resource name may not be empty".
+func TestAnEmptyListHasItsItems(t *testing.T) {
+	for mode, paths := range map[server.Mode][]string{
+		server.ModeSpoke: {evidences, "reports", "clusterreports"},
+		server.ModeHub:   {evidences, "results"},
+	} {
+		_, config := start(t, mode, newSQLite(t))
+		group := clusterv1alpha1.SchemeGroupVersion
+		if mode == server.ModeHub {
+			group = fleetv1alpha1.SchemeGroupVersion
+		}
+		for _, resource := range paths {
+			var list map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(read(t, config, "/apis/"+group.String()+"/"+resource), &list))
+			require.JSONEq(t, `[]`, string(list["items"]), "%s of %s", resource, mode)
+		}
+	}
 }

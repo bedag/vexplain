@@ -18,10 +18,11 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,11 +32,12 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	"github.com/bedag/vexplain/sdk/collector"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -45,38 +47,57 @@ const (
 	maxTypeLength          = 253
 	maxOperations          = 16
 	maxOperationNameLength = 63
-	maxParameters          = 16
-	maxParameterLength     = 63
+	maxKinds               = 16
+	maxSubjects            = 8
+	maxResources           = 32
+	maxConsumed            = 32
+	maxKeyLength           = 256
 	maxSchedules           = 8
 	maxScheduleCronLength  = 128
-	maxSources             = 8
+	maxFeeds               = 8
 	maxVersionLength       = 128
 	// maxQuotedLength is how much of a name that a collector chose a message repeats.
 	maxQuotedLength = 64
-	// minMaxAgeSeconds and maxMaxAgeSeconds bound a type's maxAge, as the Collector's schema does.
-	minMaxAgeSeconds = 60
-	maxMaxAgeSeconds = 30 * 24 * 60 * 60
+	// defaultTimeout is the timeout of an operation that declares none, as the SDK has it.
+	defaultTimeout = 600 * time.Second
 )
 
-// The roles and scopes of the collector API, by those of a Collector's status.
+// The shapes that a status holds of a kind's group and name, as the API's schema has them.
 var (
-	collectorRoles = map[collectorv1alpha1.Role]configv1alpha1.CollectorRole{
-		collectorv1alpha1.Role_ROLE_SPOKE: configv1alpha1.CollectorRoleSpoke,
-		collectorv1alpha1.Role_ROLE_HUB:   configv1alpha1.CollectorRoleHub,
+	groupPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+	kindPattern  = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+)
+
+// The roles, scopes, answers to a change and moments of the collector API, by those of a Collector's status.
+var (
+	collectorRoles = map[collector.Role]configv1alpha1.CollectorRole{
+		collector.RoleSpoke: configv1alpha1.CollectorRoleSpoke,
+		collector.RoleHub:   configv1alpha1.CollectorRoleHub,
 	}
-	evidenceScopes = map[collectorv1alpha1.Scope]configv1alpha1.EvidenceScope{
-		collectorv1alpha1.Scope_SCOPE_SPOKE: configv1alpha1.EvidenceScopeSpoke,
-		collectorv1alpha1.Scope_SCOPE_HUB:   configv1alpha1.EvidenceScopeHub,
+	kindScopes = map[collector.KindScope]configv1alpha1.KindScope{
+		collector.KindScopeFleet:   configv1alpha1.KindScopeFleet,
+		collector.KindScopeCluster: configv1alpha1.KindScopeCluster,
+	}
+	// An unset OnChange reads as Ask.
+	onChanges = map[collector.OnChange]configv1alpha1.OnChange{
+		0:                        configv1alpha1.OnChangeAsk,
+		collector.OnChangeAsk:    configv1alpha1.OnChangeAsk,
+		collector.OnChangeIgnore: configv1alpha1.OnChangeIgnore,
+	}
+	operationWhens = map[collector.When]configv1alpha1.OperationWhen{
+		collector.WhenEverySubject: configv1alpha1.OperationWhenEverySubject,
+		collector.WhenOnRequest:    configv1alpha1.OperationWhenOnRequest,
 	}
 )
 
-// checkInfo returns the version of a collector's answer to GetInfo. It refuses, for IncompatibleAPI, an answer that
-// doesn't list the version of the collector API that this operator speaks, and, for PackageInvalid, one without a name
-// or a version, or with a version that the status can't hold.
-func checkInfo(info *collectorv1alpha1.GetInfoResponse) (string, *refusal) {
-	if !slices.Contains(info.GetApiVersions(), apiVersion) {
-		return "", refuse(configv1alpha1.ReasonIncompatibleAPI,
-			"The collector speaks %s of the collector API, and this operator speaks %s.", spoken(info.GetApiVersions()), apiVersion)
+// checkInfo returns the version of a collector's answer to GetInfo. It refuses, for UnsupportedAPIVersion, an answer
+// that doesn't list the version of the collector API that this operator speaks, and, for PackageInvalid, one without a
+// name or a version, or with a version that the status can't hold.
+func checkInfo(info *collectorv1alpha2.GetInfoResponse) (string, *refusal) {
+	if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
+		return "", refuse(configv1alpha1.ReasonUnsupportedAPIVersion,
+			"The collector speaks %s of the collector API, and this operator speaks %s.", spoken(info.GetApiVersions()),
+			collector.APIVersion)
 	}
 	version := info.GetVersion()
 	switch {
@@ -92,53 +113,60 @@ func checkInfo(info *collectorv1alpha1.GetInfoResponse) (string, *refusal) {
 	return version, nil
 }
 
-// sourcesOf returns the sources of a collector's answer to GetInfo, sorted by name, with the time of each built to
-// whole seconds, as the API keeps them, so that an answer that doesn't change doesn't change the status. It refuses,
-// for PackageInvalid, an answer with more sources than the status holds, and a source whose name or version the
-// status can't hold.
-func sourcesOf(info *collectorv1alpha1.GetInfoResponse) ([]configv1alpha1.CollectorSource, *refusal) {
-	sources := info.GetSources()
-	if len(sources) > maxSources {
+// feedsOf returns the feeds of a collector's answer to GetInfo, sorted by name, with the time of each built to whole
+// seconds, as the API keeps them, so that an answer that doesn't change doesn't change the status. It refuses, for
+// PackageInvalid, an answer with more feeds than the status holds, and a feed whose name or version the status can't
+// hold.
+func feedsOf(info *collectorv1alpha2.GetInfoResponse) ([]collector.Feed, *refusal) {
+	feeds := info.GetFeeds()
+	if len(feeds) > maxFeeds {
 		return nil, refuse(configv1alpha1.ReasonPackageInvalid,
-			"The collector's answer to GetInfo lists %d sources, more than the %d that the status holds.", len(sources), maxSources)
+			"The collector's answer to GetInfo lists %d feeds, more than the %d that the status holds.", len(feeds), maxFeeds)
 	}
-	var recorded []configv1alpha1.CollectorSource
-	for _, source := range sources {
-		name, version := source.GetName(), source.GetVersion()
+	var recorded []collector.Feed
+	for _, feed := range feeds {
+		name, version := feed.GetName(), feed.GetVersion()
 		var problem string
 		switch {
 		case name == "":
-			problem = "a source without a name"
+			problem = "a feed without a name"
 		case utf8.RuneCountInString(name) > maxOperationNameLength || text.Printable(name) != name:
-			problem = fmt.Sprintf("the source %s has a name that isn't at most %d printable characters", quote(name),
+			problem = fmt.Sprintf("the feed %s has a name that isn't at most %d printable characters", quote(name),
 				maxOperationNameLength)
-		case slices.ContainsFunc(recorded, func(s configv1alpha1.CollectorSource) bool { return s.Name == name }):
-			problem = fmt.Sprintf("the source %s twice", quote(name))
+		case slices.ContainsFunc(recorded, func(f collector.Feed) bool { return f.Name == name }):
+			problem = fmt.Sprintf("the feed %s twice", quote(name))
 		case version == "":
-			problem = fmt.Sprintf("the source %s has no version", quote(name))
+			problem = fmt.Sprintf("the feed %s has no version", quote(name))
 		case utf8.RuneCountInString(version) > maxVersionLength || text.Printable(version) != version:
-			problem = fmt.Sprintf("the source %s has a version that isn't at most %d printable characters", quote(name),
+			problem = fmt.Sprintf("the feed %s has a version that isn't at most %d printable characters", quote(name),
 				maxVersionLength)
 		}
 		if problem != "" {
 			return nil, refuse(configv1alpha1.ReasonPackageInvalid, "The collector's answer to GetInfo is malformed: %s.",
 				problem)
 		}
-		recorded = append(recorded, configv1alpha1.CollectorSource{Name: name, Version: version,
-			BuiltTime: builtTime(source)})
+		item := collector.Feed{Name: name, Version: version}
+		if feed.GetBuiltTime() != nil {
+			item.BuiltTime = feed.GetBuiltTime().AsTime().Truncate(time.Second)
+		}
+		recorded = append(recorded, item)
 	}
-	slices.SortFunc(recorded, func(a, b configv1alpha1.CollectorSource) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(recorded, func(a, b collector.Feed) int { return strings.Compare(a.Name, b.Name) })
 	return recorded, nil
 }
 
-// builtTime returns the time that a source says its data was built, in whole seconds, and nil for a source that says
-// none.
-func builtTime(source *collectorv1alpha1.Source) *metav1.Time {
-	if source.GetBuiltTime() == nil {
-		return nil
+// feedStatuses returns the status of feeds.
+func feedStatuses(feeds []collector.Feed) []configv1alpha1.CollectorFeed {
+	recorded := make([]configv1alpha1.CollectorFeed, 0, len(feeds))
+	for _, feed := range feeds {
+		item := configv1alpha1.CollectorFeed{Name: feed.Name, Version: feed.Version}
+		if !feed.BuiltTime.IsZero() {
+			built := metav1.NewTime(feed.BuiltTime)
+			item.BuiltTime = &built
+		}
+		recorded = append(recorded, item)
 	}
-	built := metav1.NewTime(source.GetBuiltTime().AsTime().Truncate(time.Second))
-	return &built
+	return recorded
 }
 
 // spoken lists the versions of the API that a collector speaks, for a message.
@@ -171,55 +199,55 @@ type declarations struct {
 	permissions []authorizationv1.ResourceAttributes
 }
 
-// capabilitiesOf checks a collector's answer to GetCapabilities, and returns what status.capabilities records of it,
-// each list sorted, so that the status doesn't change with the order of an answer. It returns an error instead, which
-// says what is malformed, for an answer that the Collector's schema would refuse, and for one that vexplain can't use:
-// a role or a scope that this version doesn't know, a type of evidence outside the pattern of types, a produced type
-// without a schema, a schema that doesn't compile, an operation's name that isn't printable, more than
-// the status holds, or more permissions than the deployer checks. Nothing of such an answer is recorded.
-func capabilitiesOf(answer *collectorv1alpha1.GetCapabilitiesResponse, namespace string) (
-	*configv1alpha1.CollectorCapabilities, *declarations, error) {
+// capabilitiesOf checks a collector's answer to GetCapabilities, and returns what it declares, and what
+// status.capabilities records of it, each list sorted, so that the status doesn't change with the order of an answer.
+// It returns an error instead, which says what is malformed, for an answer that the SDK's check refuses, one that the
+// Collector's schema would refuse, and one that vexplain can't use: a role, scope, moment or answer to a change that
+// this version doesn't know, a name that isn't printable, more than the status holds, a settings schema that doesn't
+// compile, or more permissions than the deployer checks. Nothing of such an answer is recorded.
+func capabilitiesOf(answer *collectorv1alpha2.GetCapabilitiesResponse, namespace string) (
+	collector.Capabilities, *configv1alpha1.CollectorCapabilities, *declarations, error) {
+	declared, err := collector.CapabilitiesOf(answer)
+	if err != nil {
+		return collector.Capabilities{}, nil, nil, err
+	}
 	capabilities := &configv1alpha1.CollectorCapabilities{Watch: configv1alpha1.CollectorWatchNotSupported}
-	if answer.GetWatches() {
+	if declared.Watches {
 		capabilities.Watch = configv1alpha1.CollectorWatchSupported
 	}
-	var err error
-	if capabilities.Roles, err = rolesOf(answer.GetRoles()); err != nil {
-		return nil, nil, err
+	if capabilities.Roles, err = rolesOf(declared.Roles); err != nil {
+		return collector.Capabilities{}, nil, nil, err
 	}
-	if capabilities.Produces, err = producedTypesOf(answer.GetProduces()); err != nil {
-		return nil, nil, err
+	if capabilities.Kinds, err = kindsOf(declared.Kinds); err != nil {
+		return collector.Capabilities{}, nil, nil, err
 	}
-	if capabilities.Consumes, err = typesOf("the consumed types", answer.GetConsumes()); err != nil {
-		return nil, nil, err
+	if capabilities.Produces, err = producedTypesOf(declared.Produces); err != nil {
+		return collector.Capabilities{}, nil, nil, err
 	}
-	if capabilities.Operations, err = operationsOf(answer.GetOperations()); err != nil {
-		return nil, nil, err
+	if capabilities.Operations, err = operationsOf(declared.Operations); err != nil {
+		return collector.Capabilities{}, nil, nil, err
 	}
-	if capabilities.Schedules, err = schedulesOf(answer.GetSchedules()); err != nil {
-		return nil, nil, err
+	if capabilities.Schedules, err = schedulesOf(declared.Schedules); err != nil {
+		return collector.Capabilities{}, nil, nil, err
 	}
 	settings, err := compileSchema(answer.GetSettingsSchema())
 	if err != nil {
-		return nil, nil, fmt.Errorf("the settings schema %w", err)
+		return collector.Capabilities{}, nil, nil, fmt.Errorf("the settings schema %w", err)
 	}
 	permissions, err := permissionChecks(answer.GetPermissions(), namespace)
 	if err != nil {
-		return nil, nil, err
+		return collector.Capabilities{}, nil, nil, err
 	}
-	return capabilities, &declarations{settings: settings, permissions: permissions}, nil
+	return declared, capabilities, &declarations{settings: settings, permissions: permissions}, nil
 }
 
 // rolesOf returns the roles of an answer, sorted.
-func rolesOf(roles []collectorv1alpha1.Role) ([]configv1alpha1.CollectorRole, error) {
+func rolesOf(roles []collector.Role) ([]configv1alpha1.CollectorRole, error) {
 	var recorded []configv1alpha1.CollectorRole
 	for _, role := range roles {
-		known, ok := collectorRoles[role]
-		switch {
-		case !ok:
-			return nil, fmt.Errorf("GetCapabilities lists the role %s, and a role is ROLE_SPOKE or ROLE_HUB", role)
-		case slices.Contains(recorded, known):
-			return nil, fmt.Errorf("GetCapabilities lists the role %s twice", role)
+		known := collectorRoles[role]
+		if slices.Contains(recorded, known) {
+			return nil, fmt.Errorf("GetCapabilities lists the role %s twice", known)
 		}
 		recorded = append(recorded, known)
 	}
@@ -227,36 +255,94 @@ func rolesOf(roles []collectorv1alpha1.Role) ([]configv1alpha1.CollectorRole, er
 	return recorded, nil
 }
 
-// producedTypesOf returns the produced types of an answer, sorted by type. Each has a scope and a schema that compiles.
-func producedTypesOf(produced []*collectorv1alpha1.EvidenceType) ([]configv1alpha1.ProducedType, error) {
+// kindsOf returns the introduced kinds of an answer, sorted by group and kind.
+func kindsOf(kinds []collector.Kind) ([]configv1alpha1.IntroducedKind, error) {
+	if len(kinds) > maxKinds {
+		return nil, fmt.Errorf("the introduced kinds are %d, more than the %d that the status holds", len(kinds), maxKinds)
+	}
+	recorded := make([]configv1alpha1.IntroducedKind, 0, len(kinds))
+	for _, kind := range kinds {
+		if err := checkGroupKind("the introduced kind", kind.GroupKind); err != nil {
+			return nil, err
+		}
+		if utf8.RuneCountInString(kind.Key) > maxKeyLength || text.Printable(kind.Key) != kind.Key {
+			return nil, fmt.Errorf("the key of the kind %s isn't at most %d printable characters", quote(kind.Kind), maxKeyLength)
+		}
+		recorded = append(recorded, configv1alpha1.IntroducedKind{
+			Group: kind.Group, Kind: kind.Kind, Key: kind.Key, Scope: kindScopes[kind.Scope],
+		})
+	}
+	slices.SortFunc(recorded, func(a, b configv1alpha1.IntroducedKind) int {
+		return cmp.Or(strings.Compare(a.Group, b.Group), strings.Compare(a.Kind, b.Kind))
+	})
+	return recorded, nil
+}
+
+// checkGroupKind says whether a status can hold gk: a group and a kind of the shapes that its schema takes.
+func checkGroupKind(what string, gk schema.GroupKind) error {
+	switch {
+	case gk.Group != "" && (len(gk.Group) > maxGroupLength || !groupPattern.MatchString(gk.Group)):
+		return fmt.Errorf("%s %s has a group that isn't an API group of at most %d characters", what, quote(gk.Kind), maxGroupLength)
+	case len(gk.Kind) > maxOperationNameLength || !kindPattern.MatchString(gk.Kind):
+		return fmt.Errorf("%s %s isn't a kind in CamelCase of at most %d characters", what, quote(gk.Kind), maxOperationNameLength)
+	}
+	return nil
+}
+
+// groupKindsOf returns the kinds, sorted, in the status's form, at most limit of them.
+func groupKindsOf(what string, kinds []schema.GroupKind, limit int) ([]configv1alpha1.GroupKind, error) {
+	if len(kinds) > limit {
+		return nil, fmt.Errorf("%s are %d, more than the %d that the status holds", what, len(kinds), limit)
+	}
+	sorted := slices.Clone(kinds)
+	slices.SortFunc(sorted, func(a, b schema.GroupKind) int {
+		return cmp.Or(strings.Compare(a.Group, b.Group), strings.Compare(a.Kind, b.Kind))
+	})
+	var recorded []configv1alpha1.GroupKind
+	for i, gk := range sorted {
+		if err := checkGroupKind(what, gk); err != nil {
+			return nil, err
+		}
+		if i > 0 && sorted[i-1] == gk {
+			return nil, fmt.Errorf("%s list %s twice", what, quote(gk.Kind))
+		}
+		recorded = append(recorded, groupKindOf(gk))
+	}
+	return recorded, nil
+}
+
+// groupKindOf returns gk in the status's form: the core group is no group.
+func groupKindOf(gk schema.GroupKind) configv1alpha1.GroupKind {
+	out := configv1alpha1.GroupKind{Kind: gk.Kind}
+	if gk.Group != "" {
+		out.Group = &gk.Group
+	}
+	return out
+}
+
+// producedTypesOf returns the produced types of an answer, sorted by type.
+func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.ProducedType, error) {
 	if len(produced) > maxTypes {
 		return nil, fmt.Errorf("the produced types are %d, more than the %d that the status holds", len(produced), maxTypes)
 	}
 	recorded := make([]configv1alpha1.ProducedType, 0, len(produced))
 	for _, p := range produced {
-		name := p.GetType()
-		if err := checkType(name); err != nil {
+		if err := checkType(p.Type); err != nil {
 			return nil, fmt.Errorf("the produced types: %w", err)
 		}
-		scope, ok := evidenceScopes[p.GetScope()]
-		switch {
-		case slices.ContainsFunc(recorded, func(t configv1alpha1.ProducedType) bool { return t.Type == name }):
-			return nil, fmt.Errorf("the produced types list %s twice", quote(name))
-		case !ok:
-			return nil, fmt.Errorf("the produced type %s has the scope %s, and a scope is SCOPE_SPOKE or SCOPE_HUB",
-				quote(name), p.GetScope())
-		case len(p.GetSchema()) == 0:
-			return nil, fmt.Errorf("the produced type %s has no schema, and each type describes its data in a JSON Schema",
-				quote(name))
-		}
-		if _, err := compileSchema(p.GetSchema()); err != nil {
-			return nil, fmt.Errorf("the schema of the produced type %s %w", quote(name), err)
-		}
-		maxAge, err := maxAgeOf(name, p.GetMaxAgeSeconds())
+		subjects, err := groupKindsOf("the subjects of the type "+quote(p.Type), p.Subjects, maxSubjects)
 		if err != nil {
 			return nil, err
 		}
-		recorded = append(recorded, configv1alpha1.ProducedType{Type: name, Scope: scope, MaxAgeSeconds: maxAge})
+		resources, err := groupKindsOf("the resources of the type "+quote(p.Type), p.Resources, maxResources)
+		if err != nil {
+			return nil, err
+		}
+		item := configv1alpha1.ProducedType{Type: p.Type, Subjects: subjects, Resources: resources}
+		if seconds := int64(p.MaxAge / time.Second); seconds != 0 {
+			item.MaxAgeSeconds = &seconds
+		}
+		recorded = append(recorded, item)
 	}
 	slices.SortFunc(recorded, func(a, b configv1alpha1.ProducedType) int { return strings.Compare(a.Type, b.Type) })
 	return recorded, nil
@@ -289,41 +375,15 @@ func checkProduces(overrides []configv1alpha1.ProducedTypeOverride, capabilities
 	return nil
 }
 
-// maxAgeOf returns the declared maxAge of the type for the status: nil when the collector declares none, an error
-// when it declares one outside the bounds that the status holds.
-func maxAgeOf(name string, seconds int64) (*int64, error) {
-	switch {
-	case seconds == 0:
-		return nil, nil
-	case seconds < minMaxAgeSeconds || seconds > maxMaxAgeSeconds:
-		return nil, fmt.Errorf("the produced type %s has a maxAge of %d seconds, and a maxAge is 0, for none, or from %d to %d",
-			quote(name), seconds, minMaxAgeSeconds, maxMaxAgeSeconds)
+// checkType says why name can't be the name of a type of evidence, or nil when it can.
+func checkType(name string) error {
+	if len(name) > maxTypeLength || !sdkevidence.ValidType(name) {
+		return fmt.Errorf("the type %s isn't reverse-DNS with a version, of at most %d characters", quote(name), maxTypeLength)
 	}
-	return &seconds, nil
+	return nil
 }
 
-// parametersOf returns the names of the top-level properties of a parameter schema, sorted, the first maxParameters
-// of them. A property whose name the status can't hold, for its length, or shows as it is, since it isn't printable,
-// is left out.
-func parametersOf(schema []byte) []string {
-	var parsed struct {
-		Properties map[string]json.RawMessage `json:"properties"`
-	}
-	// compileSchema accepted the schema, so it is JSON. A schema whose properties aren't an object gives none.
-	if len(schema) == 0 || json.Unmarshal(schema, &parsed) != nil {
-		return nil
-	}
-	var names []string
-	for name := range parsed.Properties {
-		if name != "" && utf8.RuneCountInString(name) <= maxParameterLength && text.Printable(name) == name {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return names[:min(len(names), maxParameters)]
-}
-
-// typesOf returns a list of types of an answer, which list names, sorted.
+// typesOf returns a list of types of an operation, which list names, sorted.
 func typesOf(list string, types []string) ([]string, error) {
 	if len(types) > maxTypes {
 		return nil, fmt.Errorf("%s are %d, more than the %d that the status holds", list, len(types), maxTypes)
@@ -341,79 +401,86 @@ func typesOf(list string, types []string) ([]string, error) {
 	return recorded, nil
 }
 
-// checkType says why name can't be the name of a type of evidence, or nil when it can.
-func checkType(name string) error {
-	switch {
-	case name == "":
-		return errors.New("a type without a name")
-	case len(name) > maxTypeLength || !sdkevidence.ValidType(name):
-		return fmt.Errorf("the type %s isn't reverse-DNS with a version, of at most %d characters", quote(name), maxTypeLength)
-	}
-	return nil
-}
-
-// operationsOf returns the operations of an answer, sorted by name, with their types sorted. Each runs in a role that
-// this version knows, and its parameter schema compiles.
-func operationsOf(operations []*collectorv1alpha1.Operation) ([]configv1alpha1.CollectorOperation, error) {
+// operationsOf returns the operations of an answer, sorted by name, with their types sorted.
+func operationsOf(operations []collector.Operation) ([]configv1alpha1.CollectorOperation, error) {
 	if len(operations) > maxOperations {
 		return nil, fmt.Errorf("the operations are %d, more than the %d that the status holds", len(operations), maxOperations)
 	}
 	recorded := make([]configv1alpha1.CollectorOperation, 0, len(operations))
 	for _, op := range operations {
-		name := op.GetName()
-		_, knownRole := collectorRoles[op.GetRole()]
+		name := op.Name
 		switch {
-		case name == "":
-			return nil, errors.New("GetCapabilities declares an operation without a name")
 		case utf8.RuneCountInString(name) > maxOperationNameLength:
 			return nil, fmt.Errorf("the operation %s has a name of more than %d characters", quote(name), maxOperationNameLength)
 		case text.Printable(name) != name:
 			return nil, fmt.Errorf("the name of the operation %s isn't printable", quote(name))
-		case slices.ContainsFunc(recorded, func(o configv1alpha1.CollectorOperation) bool { return o.Name == name }):
-			return nil, fmt.Errorf("GetCapabilities declares the operation %s twice", quote(name))
-		case !knownRole:
-			return nil, fmt.Errorf("the operation %s runs in the role %s, and a role is ROLE_SPOKE or ROLE_HUB",
-				quote(name), op.GetRole())
 		}
-		produces, err := typesOf("the types that the operation "+quote(name)+" produces", op.GetProduces())
+		if err := checkGroupKind("the subject of the operation "+quote(name)+", the kind", op.Subject); err != nil {
+			return nil, err
+		}
+		produces, err := typesOf("the types that the operation "+quote(name)+" produces", op.Produces)
 		if err != nil {
 			return nil, err
 		}
-		consumes, err := typesOf("the types that the operation "+quote(name)+" consumes", op.GetConsumes())
+		consumes, err := consumedOf(name, op.Consumes)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := compileSchema(op.GetParameterSchema()); err != nil {
-			return nil, fmt.Errorf("the parameter schema of the operation %s %w", quote(name), err)
+		when, ok := operationWhens[op.When]
+		if !ok {
+			return nil, fmt.Errorf("the operation %s is asked at a moment that this version doesn't know", quote(name))
+		}
+		timeout := op.Timeout
+		if timeout == 0 {
+			timeout = defaultTimeout
 		}
 		recorded = append(recorded, configv1alpha1.CollectorOperation{
-			Name: name, Role: ptr.To(collectorRoles[op.GetRole()]), Parameters: parametersOf(op.GetParameterSchema()),
-			Produces: produces, Consumes: consumes,
+			Name: name, Subject: groupKindOf(op.Subject), Produces: produces, Consumes: consumes, When: when,
+			TimeoutSeconds: int64(timeout / time.Second),
 		})
 	}
 	slices.SortFunc(recorded, func(a, b configv1alpha1.CollectorOperation) int { return strings.Compare(a.Name, b.Name) })
 	return recorded, nil
 }
 
+// consumedOf returns the types that an operation consumes, sorted by type.
+func consumedOf(operation string, consumed []collector.Consumed) ([]configv1alpha1.ConsumedType, error) {
+	list := "the types that the operation " + quote(operation) + " consumes"
+	if len(consumed) > maxConsumed {
+		return nil, fmt.Errorf("%s are %d, more than the %d that the status holds", list, len(consumed), maxConsumed)
+	}
+	var recorded []configv1alpha1.ConsumedType
+	for _, c := range consumed {
+		if err := checkType(c.Type); err != nil {
+			return nil, fmt.Errorf("%s: %w", list, err)
+		}
+		onChange, ok := onChanges[c.OnChange]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("the operation %s consumes %s with an answer to a change that this version doesn't know",
+				quote(operation), quote(c.Type))
+		case slices.ContainsFunc(recorded, func(r configv1alpha1.ConsumedType) bool { return r.Type == c.Type }):
+			return nil, fmt.Errorf("%s list %s twice", list, quote(c.Type))
+		}
+		recorded = append(recorded, configv1alpha1.ConsumedType{Type: c.Type, OnChange: onChange})
+	}
+	slices.SortFunc(recorded, func(a, b configv1alpha1.ConsumedType) int { return strings.Compare(a.Type, b.Type) })
+	return recorded, nil
+}
+
 // schedulesOf returns the schedules of an answer, sorted by name. Each has a printable name of its own and a cron
 // expression that the status can hold. The operator parses the expression when it runs the schedule.
-func schedulesOf(schedules []*collectorv1alpha1.Schedule) ([]configv1alpha1.CollectorSchedule, error) {
+func schedulesOf(schedules []collector.Schedule) ([]configv1alpha1.CollectorSchedule, error) {
 	if len(schedules) > maxSchedules {
 		return nil, fmt.Errorf("the schedules are %d, more than the %d that the status holds", len(schedules), maxSchedules)
 	}
 	var recorded []configv1alpha1.CollectorSchedule
 	for _, schedule := range schedules {
-		name, cron := schedule.GetName(), schedule.GetCron()
+		name, cron := schedule.Name, schedule.Cron
 		switch {
-		case name == "":
-			return nil, errors.New("GetCapabilities declares a schedule without a name")
 		case utf8.RuneCountInString(name) > maxOperationNameLength || text.Printable(name) != name:
 			return nil, fmt.Errorf("the name of the schedule %s isn't at most %d printable characters", quote(name),
 				maxOperationNameLength)
-		case slices.ContainsFunc(recorded, func(s configv1alpha1.CollectorSchedule) bool { return s.Name == name }):
-			return nil, fmt.Errorf("GetCapabilities declares the schedule %s twice", quote(name))
-		case cron == "":
-			return nil, fmt.Errorf("the schedule %s has no cron expression", quote(name))
 		case utf8.RuneCountInString(cron) > maxScheduleCronLength || text.Printable(cron) != cron:
 			return nil, fmt.Errorf("the cron expression of the schedule %s isn't at most %d printable characters",
 				quote(name), maxScheduleCronLength)
@@ -430,11 +497,11 @@ const schemaURL = "urn:vexplain:collector:schema"
 // compileSchema compiles a JSON Schema that a collector declares, or returns nil for none. The compiler loads nothing
 // but the metaschemas that it holds itself, so a schema stands alone, as the SDK requires, and compiling it never makes
 // the operator fetch anything. An error says what is wrong, as the end of a sentence about the schema.
-func compileSchema(schema []byte) (*jsonschema.Schema, error) {
-	if len(schema) == 0 {
+func compileSchema(document []byte) (*jsonschema.Schema, error) {
+	if len(document) == 0 {
 		return nil, nil
 	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(document))
 	if err != nil {
 		return nil, fmt.Errorf("isn't JSON: %w", err)
 	}
@@ -454,12 +521,12 @@ func compileSchema(schema []byte) (*jsonschema.Schema, error) {
 // with the collector's own check, which may rely on the schema. It returns what is wrong with them, and an error when
 // the collector's check fails.
 func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv1alpha1.Collector,
-	schema *jsonschema.Schema) ([]string, error) {
+	compiled *jsonschema.Schema) ([]string, error) {
 	var settings []byte
 	if obj.Spec.Settings != nil {
 		settings = obj.Spec.Settings.Raw
 	}
-	if problems := schemaProblems(schema, settings); len(problems) > 0 {
+	if problems := schemaProblems(compiled, settings); len(problems) > 0 {
 		return problems, nil
 	}
 	return Within(ctx, func(ctx context.Context) ([]string, error) {
@@ -469,7 +536,7 @@ func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv
 
 // schemaProblems returns the violations of schema by settings, sorted, as the SDK's server reports them: one for each
 // that has no causes of its own, such as "at '/greeting': got number, want string". No settings are an empty object.
-func schemaProblems(schema *jsonschema.Schema, settings []byte) []string {
+func schemaProblems(compiled *jsonschema.Schema, settings []byte) []string {
 	if len(bytes.TrimSpace(settings)) == 0 {
 		settings = []byte("{}")
 	}
@@ -477,10 +544,10 @@ func schemaProblems(schema *jsonschema.Schema, settings []byte) []string {
 	if err != nil {
 		return []string{"the settings are not JSON"}
 	}
-	if schema == nil {
+	if compiled == nil {
 		return nil
 	}
-	err = schema.Validate(doc)
+	err = compiled.Validate(doc)
 	if err == nil {
 		return nil
 	}

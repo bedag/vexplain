@@ -15,8 +15,7 @@ limitations under the License.
 */
 
 // Package jobs runs a throwaway Job for a collector, and reads the one line that its pod prints: the pattern of
-// the scanner's scans, which any collector can use, and none has to (the design of collectors,
-// evidence and rules gives the reasons, docs/design/2026-10-31-collectors-evidence-rules.md, section 5.4).
+// the scanner's scans, which any collector can use, and none has to.
 //
 // The Job keeps its isolation, whatever its Spec says:
 //   - its pod has no access to the Kubernetes API: no service account token, and no service links

@@ -1,7 +1,7 @@
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Collector
 metadata:
-  # This collector produces the findings that the default playbook judges.
+  # This collector produces an image's vulnerable packages, from its SBOM.
   name: vulnerabilities
   labels:
     app.kubernetes.io/name: vexplain

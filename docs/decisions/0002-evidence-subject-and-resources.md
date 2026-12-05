@@ -13,7 +13,8 @@ judged too complex to follow.
 
 - **Every evidence record has a `subject`,** what it is about, and **`resources`,** the Kubernetes objects it
   concerns. vexplain reads these two; rules read the record's data.
-- **A collector declares,** for each type it produces, its subject kind and the Kubernetes kinds its records name.
+- **A collector declares,** for each type it produces, its subject kinds, one or more when its records take one shape
+  about each, and the Kubernetes kinds its records name.
 - **vexplain doesn't check** that a collector may read the resources it names.
 
 ## Consequences

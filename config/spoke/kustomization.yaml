@@ -1,6 +1,6 @@
-# A spoke's install: the manager in Spoke mode, which only collects in its own cluster, with the presence and network
-# reach collectors, the spoke's API server, and the hub's read-only access (docs/remote-spokes.md). It runs no scanner and no rules,
-# since the hub judges what the spoke collects.
+# A spoke's install: the manager in Spoke mode, which only collects in its own cluster, with the presence, network
+# reach and config-secrets collectors, the spoke's API server, and the hub's read-only access
+# (docs/remote-spokes.md). It runs no scanner and no rules, since the hub judges what the spoke collects.
 namespace: vexplain-system
 
 resources:
@@ -72,30 +72,12 @@ patches:
 - patch: |-
     $patch: delete
     apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Collector
-    metadata:
-      name: removed
-  target:
-    kind: Collector
-    name: advisories
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
     kind: CollectorRuntimeConfig
     metadata:
       name: removed
   target:
     kind: CollectorRuntimeConfig
     name: vulnerabilities
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: CollectorRuntimeConfig
-    metadata:
-      name: removed
-  target:
-    kind: CollectorRuntimeConfig
-    name: advisories
 - patch: |-
     $patch: delete
     apiVersion: v1

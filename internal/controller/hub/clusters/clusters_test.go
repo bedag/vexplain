@@ -70,6 +70,13 @@ func TestLocalIsTheOperatorConfigsCluster(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]client.Client{clusterA: c}, clients)
 
+	name, err := Local{Settings: named, Client: c}.Name(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, clusterA, name)
+	name, err = Local{Settings: fake.NewClientBuilder().WithScheme(scheme).Build()}.Name(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "local", name)
+
 	failure := errors.New("the API server is gone")
 	failing := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
@@ -77,6 +84,8 @@ func TestLocalIsTheOperatorConfigsCluster(t *testing.T) {
 		},
 	}).Build()
 	_, err = Local{Settings: failing, Client: c}.Clients(t.Context())
+	require.ErrorIs(t, err, failure)
+	_, err = Local{Settings: failing}.Name(t.Context())
 	require.ErrorIs(t, err, failure)
 }
 

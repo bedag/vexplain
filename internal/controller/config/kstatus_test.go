@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // kstatusOf computes the status that kstatus gives obj, as Flux, kpt and Config Sync compute it.
@@ -153,7 +153,7 @@ var _ = Describe("kstatus", func() {
 
 		It("is Failed with an invalid package, and Stalled with the reason and message of Ready", func() {
 			f := newFakeCollector()
-			f.answer(func(_ *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
+			f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
 				caps.Produces[0].Type = "Hello Type"
 			})
 			name := newCollector(helloSpec(""))
@@ -167,6 +167,23 @@ var _ = Describe("kstatus", func() {
 			stalled := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)
 			Expect(stalled).NotTo(BeNil())
 			Expect(stalled.Reason).To(Equal(ready.Reason))
+		})
+
+		It("is Failed with a collector of an API version that the operator doesn't speak", func() {
+			f := newFakeCollector()
+			f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+				info.ApiVersions = []string{oldAPIVersion}
+			})
+			name := newCollector(helloSpec(""))
+			serveFake(name, f)
+			makeAvailable(name, runningDigest)
+
+			got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
+
+			Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+			expectConsistentConditions(got.Generation, ptr.Deref(got.Status.ObservedGeneration, 0), got.Status.Conditions)
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(
+				HaveField("Reason", ready.Reason))
 		})
 	})
 

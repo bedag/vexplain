@@ -51,8 +51,9 @@ import (
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-// The network-reach collector takes the spoke role, where the workloads are, and streams exposure, which goes to the
-// hub. It reads, in the whole cluster, what decides exposure: pods, namespaces, Services and EndpointSlices,
+// The network-reach collector takes the spoke role, where the workloads are, and streams exposure, about a workload of
+// any kind that the built-in collectors name, which each record names as its one resource, and which stays until the
+// workload changes. It reads, in the whole cluster, what decides exposure: pods, namespaces, Services and EndpointSlices,
 // Ingresses, NetworkPolicies, the Gateway API's Gateways and routes, Cilium's two kinds of policy, and the
 // ReplicaSets and Jobs through which it finds a pod's workload, and the nodes, on whose addresses node ports and host
 // ports are reached. It only lists and watches.
@@ -64,7 +65,11 @@ func TestTheCapabilities(t *testing.T) {
 	require.Empty(t, caps.Operations)
 	require.Len(t, caps.Produces, 1)
 	require.Equal(t, evidence.TypeExposure, caps.Produces[0].Type)
-	require.Equal(t, collector.ScopeHub, caps.Produces[0].Scope)
+	require.Equal(t, evidence.WorkloadKinds, caps.Produces[0].Subjects)
+	require.Equal(t, evidence.WorkloadKinds, caps.Produces[0].Resources)
+	require.Zero(t, caps.Produces[0].MaxAge, "an exposure record stays until the workload changes")
+	require.Empty(t, caps.Kinds)
+	require.NoError(t, collector.CheckCapabilities(caps))
 	want, ok := evidence.Schema(evidence.TypeExposure)
 	require.True(t, ok)
 	require.JSONEq(t, string(want), string(caps.Produces[0].Schema))
@@ -79,7 +84,7 @@ func TestTheCapabilities(t *testing.T) {
 			"grpcroutes"}, Verbs: listAndWatch},
 		{APIGroups: []string{"cilium.io"}, Resources: []string{"ciliumnetworkpolicies",
 			"ciliumclusterwidenetworkpolicies"}, Verbs: listAndWatch},
-		{APIGroups: []string{"apps"}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
+		{APIGroups: []string{appsGroup}, Resources: []string{"replicasets"}, Verbs: listAndWatch},
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: listAndWatch},
 	}, caps.Permissions)
 }
@@ -98,7 +103,68 @@ func TestASnapshotThenAChangeForAWorkloadWhoseExposureChangedAndATombstoneForOne
 	require.Equal(t, exposedUnchecked(evidence.UncheckedNoAddress), dataOf(t, sink.nextChange(t, subject, 0)).External)
 
 	remove(t, pod)
-	require.Equal(t, change{tombstone: subject}, sink.nextChange(t, subject, 1))
+	require.Equal(t, change{deleted: &subject}, sink.nextChange(t, subject, 1))
+}
+
+// recordsAbout returns the records of the snapshot about the subject.
+func (s *recordingSink) recordsAbout(about collector.Ref) []collector.Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(s.snapshot), func(r collector.Record) bool { return r.Subject != about })
+}
+
+// ownedPod creates a pod that a controller of the kind owns, without the controller's object, as a pod of a
+// StatefulSet is, and returns the pod's subject's namespace and name.
+func ownedPod(t *testing.T, namespace, name string, owner metav1.OwnerReference) {
+	t.Helper()
+	pod := podOf(namespace, name, map[string]string{appLabel: name})
+	pod.OwnerReferences = []metav1.OwnerReference{owner}
+	create(t, pod)
+}
+
+// A workload's record is about the workload, of the kind that its pods' controllers name, and names that workload as
+// its one resource: a Deployment through its ReplicaSet, and a StatefulSet that owns its pods. Each gets one record,
+// which carries the time that it was made.
+func TestExposureIsAboutTheWorkload(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	app := deployment(t, ns, web)
+	owner := metav1.OwnerReference{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "db", UID: "uid-db",
+		Controller: ptr.To(true)}
+	ownedPod(t, ns, "db-0", owner)
+	db := collector.Ref{Group: appsGroup, Kind: "StatefulSet", Namespace: ns, Name: "db"}
+	before := time.Now()
+
+	sink := watch(t, newWatcher(t), "")
+
+	for _, subject := range []collector.Ref{app, db} {
+		records := sink.recordsAbout(subject)
+		require.Len(t, records, 1, "one record about %v", subject)
+		require.Equal(t, evidence.TypeExposure, records[0].Type)
+		require.Equal(t, []collector.Ref{subject}, records[0].Resources, "the workload is its one resource")
+		require.False(t, records[0].Time.Before(before.Add(-time.Minute)), "the record carries the time it was made")
+		require.False(t, records[0].Time.IsZero())
+	}
+	for _, subject := range []collector.Ref{{Kind: "Pod", Namespace: ns, Name: "db-0"},
+		{Group: appsGroup, Kind: "ReplicaSet", Namespace: ns, Name: web + "-5d8f9"}} {
+		require.False(t, sink.mentions(t, subject), "no record is about %v", subject)
+	}
+}
+
+// A pod whose controller is of a kind that no collector names is a workload of its own: its record is about the pod,
+// and names the pod as its resource.
+func TestAPodOfAnotherControllerIsItsOwnSubject(t *testing.T) {
+	ns := newNamespace(t, nil).Name
+	owner := metav1.OwnerReference{APIVersion: "example.com/v1", Kind: "Widget", Name: "w", UID: "uid-w",
+		Controller: ptr.To(true)}
+	ownedPod(t, ns, "w-0", owner)
+	subject := podSubject(ns, "w-0")
+
+	sink := watch(t, newWatcher(t), "")
+
+	records := sink.recordsAbout(subject)
+	require.Len(t, records, 1)
+	require.Equal(t, []collector.Ref{subject}, records[0].Resources)
+	require.False(t, sink.mentions(t, collector.Ref{Group: "example.com", Kind: "Widget", Namespace: ns, Name: "w"}))
 }
 
 // A Watch reports the workloads in the scope of its context, and none of vexplain's own pods. A workload outside the
@@ -214,7 +280,7 @@ func limitedWatcher(t *testing.T, withheld string) *Watcher {
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() { _ = limited.Start(ctx) }()
-	return NewWatcher(limited, d, Options{Name: collectorName, Version: version, Settle: settle, SyncTimeout: time.Second})
+	return NewWatcher(limited, d, Options{Version: version, Settle: settle, SyncTimeout: time.Second})
 }
 
 // A collector whose service account lacks a right that it declares can't list a kind, and the informer of that kind
@@ -296,7 +362,7 @@ func TestTheGatewayAPIInstalledAfterTheStartIsWatchedWithinTheDiscoveryInterval(
 	}, &corev1.Service{})
 	subject := podSubject(ns, web)
 	w := NewWatcher(own.informers, own.discovery, Options{
-		Name: collectorName, Version: version, Settle: settle, DiscoveryInterval: 100 * time.Millisecond,
+		Version: version, Settle: settle, DiscoveryInterval: 100 * time.Millisecond,
 	})
 	sink := watch(t, w, "")
 	require.Equal(t, notExposed, sink.inSnapshot(t, subject).External)
@@ -591,20 +657,19 @@ spec:
 	}
 }
 
-// The sink's checks hold for the tests too: an event that isn't valid evidence of the exposure type, or whose data
+// The sink's checks hold for the tests too: a record that isn't valid evidence of the exposure type, or whose data
 // fails the schema, fails the test that watches.
 func TestTheSinkRefusesDataThatFailsTheSchema(t *testing.T) {
 	sink := newRecordingSink()
-	require.NoError(t, sink.SnapshotStart())
-	e, err := evidence.New(evidence.TypeExposure, podSubject("team-a", web),
-		json.RawMessage(`{"external": {"exposed": true, "entryPoints": [], "unchecked": ["HostNetwork"]},
+
+	require.NoError(t, sink.Put(collector.Record{
+		Type: evidence.TypeExposure, Subject: podSubject("team-a", web), Resources: []collector.Ref{podSubject("team-a", web)},
+		Time: time.Now(),
+		Data: json.RawMessage(`{"external": {"exposed": true, "entryPoints": [], "unchecked": ["HostNetwork"]},
 			"internalReach": "Everywhere", "indirect": false}`),
-		evidence.WithSource("/clusters/"+cluster+"/collectors/network-reach"))
-	require.NoError(t, err)
+	}))
 
-	require.NoError(t, sink.Event(e))
-
-	require.Len(t, sink.problems, 1)
+	require.NotEmpty(t, sink.problems)
 }
 
 // The collector reads an optional kind in the version that its group prefers, and in another version that serves it
@@ -657,7 +722,7 @@ func TestCiliumPoliciesInstalledAfterTheStartAreWatchedWithinTheDiscoveryInterva
 		&networkingv1.NetworkPolicy{})
 	subject := podSubject(ns, web)
 	w := NewWatcher(own.informers, own.discovery, Options{
-		Name: collectorName, Version: version, Settle: settle, DiscoveryInterval: 100 * time.Millisecond,
+		Version: version, Settle: settle, DiscoveryInterval: 100 * time.Millisecond,
 	})
 	sink := watch(t, w, "")
 	require.Equal(t, reachNamespace, sink.inSnapshot(t, subject).InternalReach)
@@ -703,7 +768,7 @@ spec:
 	require.Eventually(t, func() bool {
 		changes := sink.changesAbout(subject)
 		last := changes[len(changes)-1]
-		return last.event != nil && dataOf(t, last).InternalReach == reachNamespace
+		return last.record != nil && dataOf(t, last).InternalReach == reachNamespace
 	}, wait, tick, "the reach that the NetworkPolicy gives")
 	for _, kind := range []string{"CiliumNetworkPolicyList", "CiliumClusterwideNetworkPolicyList"} {
 		list := &unstructured.UnstructuredList{}
@@ -738,15 +803,15 @@ func TestPolicyKindsThatTheCollectorDoesntReadAreUnseen(t *testing.T) {
 		&networkingv1.NetworkPolicy{})
 	open, closed := podSubject(ns, web), podSubject(ns, backend)
 	w := NewWatcher(own.informers, own.discovery, Options{
-		Name: collectorName, Version: version, Settle: settle, DiscoveryInterval: 100 * time.Millisecond,
+		Version: version, Settle: settle, DiscoveryInterval: 100 * time.Millisecond,
 	})
 	sink := watch(t, w, "")
 	require.Empty(t, sink.inSnapshot(t, open).Unseen)
 	require.Empty(t, sink.inSnapshot(t, closed).Unseen)
 	// last returns the exposure that the last change about the workload of the subject says.
-	last := func(subject string) evidence.Exposure {
+	last := func(subject collector.Ref) evidence.Exposure {
 		changes := sink.changesAbout(subject)
-		if len(changes) == 0 || changes[len(changes)-1].event == nil {
+		if len(changes) == 0 || changes[len(changes)-1].record == nil {
 			return evidence.Exposure{}
 		}
 		return dataOf(t, changes[len(changes)-1])

@@ -19,15 +19,21 @@ limitations under the License.
 package e2e
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -35,6 +41,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/test/internal/localcluster"
 	"github.com/bedag/vexplain/test/utils"
 )
@@ -43,10 +50,34 @@ const (
 	managerImage   = "example.com/vexplain-manager:e2e"
 	apiServerImage = "example.com/vexplain-apiserver:e2e"
 	namespace      = "vexplain-system"
+	// registry is the suite's local registry, which make setup-test-e2e starts. The nodes pull from it, and
+	// test/e2e/offline tells the scanner where a scan pod reaches it.
+	registry = "localhost:5001"
+	// scannerImage is pushed to the registry, where kind loads every other image: the scanner's scan Jobs run the image
+	// of its pod by the repository digest that the pod's status reports, which a node knows only for an image that it
+	// pulled from a registry.
+	scannerImage = registry + "/vexplain-scanner:e2e"
 )
 
-// k8s talks to the kind cluster of the suite, which localcluster.Connect has checked.
-var k8s client.WithWatch
+// loadedImages are the images that make docker-build builds and kind loads, by the variable of make that names each:
+// the manager's, the API servers', and those of the built-in collectors but the scanner, which the install's Collectors
+// name as their packages. test/e2e/config names them all.
+var loadedImages = map[string]string{
+	"IMG":                 managerImage,
+	"APISERVER_IMG":       apiServerImage,
+	"WORKLOADS_IMG":       "example.com/vexplain-workloads:e2e",
+	"VULNERABILITIES_IMG": "example.com/vexplain-vulnerabilities:e2e",
+	"NETWORK_REACH_IMG":   "example.com/vexplain-network-reach:e2e",
+	"CONFIG_SECRETS_IMG":  "example.com/vexplain-config-secrets:e2e",
+}
+
+var (
+	// k8s talks to the kind cluster of the suite, which localcluster.Connect has checked.
+	k8s client.WithWatch
+	// linkedDigest is the digest of the planted image linked, which BeforeSuite pushes to the registry: Alpine 3.12 with
+	// libxml2 and a command that links it, and packages enough besides for an SBOM above 64 KiB.
+	linkedDigest string
+)
 
 // TestE2E runs the end-to-end suite on the kind cluster that the Makefile creates, with its own kubeconfig.
 func TestE2E(t *testing.T) {
@@ -67,47 +98,102 @@ var _ = BeforeSuite(func() {
 	k8s, err = localcluster.Connect(scheme)
 	Expect(err).NotTo(HaveOccurred(), "the suite runs only on a local kind cluster with its own kubeconfig")
 
-	By("building and loading the manager's image")
-	_, err = utils.Run(exec.Command("docker", "build", "--target", "manager", "-t", managerImage, "."))
+	By("building the images of the manager, the API servers and the built-in collectors, the vulnerabilities " +
+		"collector's with its database")
+	build := make([]string, 0, 3+len(loadedImages))
+	build = append(build, "docker-build", "VULNERABILITIES_DB=true", "SCANNER_IMG="+scannerImage)
+	for variable, image := range loadedImages {
+		build = append(build, variable+"="+image)
+	}
+	_, err = utils.Run(exec.Command("make", build...))
 	Expect(err).NotTo(HaveOccurred())
-	Expect(utils.LoadImageToKindClusterWithName(managerImage)).To(Succeed())
-
-	By("building and loading the API servers' image")
-	_, err = utils.Run(exec.Command("docker", "build", "--target", "apiserver", "-t", apiServerImage, "."))
+	for _, image := range loadedImages {
+		By("loading " + image)
+		Expect(utils.LoadImageToKindClusterWithName(image)).To(Succeed())
+	}
+	By("pushing the scanner's image to the registry")
+	pushImage(scannerImage)
+	// Without provenance or an SBOM, the push makes one manifest and no index, so that the digest that the pods run is
+	// the digest of the manifest that is scanned.
+	By("building the planted image linked, and pushing it to the registry")
+	linked := registry + "/linked:e2e"
+	_, err = utils.Run(exec.Command("docker", "build", "--provenance=false", "--sbom=false", "-t", linked,
+		"test/e2e/images/linked"))
 	Expect(err).NotTo(HaveOccurred())
-	Expect(utils.LoadImageToKindClusterWithName(apiServerImage)).To(Succeed())
+	linkedDigest = pushImage(linked)
 
-	By("installing the CRDs, the manager and the API servers")
-	applyTheInstall()
+	// The install holds Collectors and an OperatorConfig, which kubectl can apply only once their CRDs are there.
+	By("installing the CRDs, and then the manager, the API servers and the built-in collectors")
+	apply("config/crd")
 	_, err = utils.Run(exec.Command("kubectl", "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s"))
 	Expect(err).NotTo(HaveOccurred())
+	applyTheInstall()
+	createTheRegistryLogin()
 
 	By("waiting until the aggregator finds both API servers available")
 	for _, s := range apiServers {
 		waitForTheAPIService(s.apiService, s.evidences)
 	}
+	startStandIns()
 })
+
+// createTheRegistryLogin creates the login of the suite's registry in vexplain's namespace, as an admin provides one,
+// which test/e2e/offline names in the scanner's adminPullSecrets. The registry asks for none, so a scan never sends it,
+// but every scan Job gets it in its Secret, as one of a registry that asks for a login does. Its password is drawn at
+// run time, so that the repository holds no credential.
+func createTheRegistryLogin() {
+	auths, err := json.Marshal(map[string]any{"auths": map[string]any{
+		"vexplain-e2e-registry:5000": map[string]string{"username": "e2e-puller", "password": rand.Text()},
+	}})
+	Expect(err).NotTo(HaveOccurred())
+	login := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "e2e-registry-login", Namespace: namespace},
+		Type:       corev1.SecretTypeDockerConfigJson,
+		Data:       map[string][]byte{corev1.DockerConfigJsonKey: auths},
+	}
+	Expect(client.IgnoreAlreadyExists(k8s.Create(context.Background(), login))).To(Succeed())
+}
 
 // applyTheInstall renders the suite's install with kustomize and applies it with kubectl: before the specs, and again
 // where a spec has taken part of it away.
-func applyTheInstall() {
+func applyTheInstall() { apply("test/e2e/config") }
+
+// apply renders the kustomization in dir with kustomize, and applies it with kubectl.
+func apply(dir string) {
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
 		kustomize = "bin/kustomize"
 	}
-	rendered, err := utils.RunStdout(exec.Command(kustomize, "build", "test/e2e/config"))
+	rendered, err := utils.RunStdout(exec.Command(kustomize, "build", dir))
 	Expect(err).NotTo(HaveOccurred())
-	apply := exec.Command("kubectl", "apply", "-f", "-")
-	apply.Stdin = strings.NewReader(rendered)
-	_, err = utils.Run(apply)
+	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd.Stdin = strings.NewReader(rendered)
+	_, err = utils.Run(cmd)
 	Expect(err).NotTo(HaveOccurred())
 }
 
-// AfterSuite checks the pods of the manager and the API servers once every spec has run, in whatever order Ginkgo ran
-// the containers.
+// pushedDigest finds the digest of a pushed manifest in the output of docker push.
+var pushedDigest = regexp.MustCompile(`digest: (sha256:[0-9a-f]{64})`)
+
+// pushImage pushes the image of reference to the registry, and returns the digest that the registry holds for it.
+func pushImage(reference string) string {
+	out, err := utils.Run(exec.Command("docker", "push", reference))
+	Expect(err).NotTo(HaveOccurred(), "make setup-test-e2e starts the registry")
+	found := pushedDigest.FindStringSubmatch(out)
+	Expect(found).NotTo(BeNil(), "the output of docker push names no digest:\n%s", out)
+	return found[1]
+}
+
+// AfterSuite checks the pods of the manager, the API servers and the built-in collectors once every spec has run, in
+// whatever order Ginkgo ran the containers.
 var _ = AfterSuite(func() {
 	if k8s == nil {
 		return // BeforeSuite refused the cluster, which is never touched
 	}
-	requireNoRestarts(managerPods, spokeServer.pods, hubServer.pods)
+	stopStandIns()
+	pods := []client.MatchingLabels{managerPods, spokeServer.pods, hubServer.pods}
+	for _, c := range builtInCollectors {
+		pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c.Source})
+	}
+	requireNoRestarts(pods...)
 })

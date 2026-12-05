@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Declaration",
+  "description": "A Collector's declaration, and the state of its stream.",
+  "type": "object",
+  "required": ["version", "graceSeconds", "kinds", "types", "operations", "feeds", "stream"],
+  "properties": {
+    "version": {"type": "string"},
+    "graceSeconds": {"type": "integer", "minimum": 0},
+    "kinds": {"type": "array", "items": {"$ref": "#/$defs/kind"}},
+    "types": {"type": "array", "items": {"$ref": "#/$defs/type"}},
+    "operations": {"type": "array", "items": {"$ref": "#/$defs/operation"}},
+    "feeds": {"type": "array", "items": {"$ref": "#/$defs/feed"}},
+    "stream": {
+      "type": "object",
+      "required": ["state", "since", "renewTime"],
+      "properties": {
+        "state": {"type": "string", "enum": ["None", "Starting", "Live", "Down"]},
+        "since": {"type": "string", "format": "date-time"},
+        "renewTime": {"type": "string", "format": "date-time"}
+      }
+    }
+  },
+  "$defs": {
+    "groupKind": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {"group": {"type": "string"}, "kind": {"type": "string", "minLength": 1}}
+    },
+    "kind": {
+      "type": "object",
+      "required": ["kind", "key", "scope"],
+      "properties": {
+        "group": {"type": "string"},
+        "kind": {"type": "string", "minLength": 1},
+        "key": {"type": "string"},
+        "scope": {"type": "string", "enum": ["Fleet", "Cluster"]}
+      }
+    },
+    "type": {
+      "type": "object",
+      "required": ["type", "subjects"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "subjects": {"type": "array", "items": {"$ref": "#/$defs/groupKind"}},
+        "resources": {"type": "array", "items": {"$ref": "#/$defs/groupKind"}},
+        "maxAgeSeconds": {"type": "integer", "minimum": 0},
+        "schema": {"type": ["object", "boolean"]}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "required": ["name", "subject", "when", "timeoutSeconds"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "subject": {"$ref": "#/$defs/groupKind"},
+        "produces": {"type": "array", "items": {"type": "string"}},
+        "consumes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "onChange"],
+            "properties": {"type": {"type": "string"}, "onChange": {"type": "string", "enum": ["Ask", "Ignore"]}}
+          }
+        },
+        "when": {"type": "string", "enum": ["EverySubject", "OnRequest"]},
+        "timeoutSeconds": {"type": "integer", "minimum": 1}
+      }
+    },
+    "feed": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "version": {"type": "string"},
+        "builtTime": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

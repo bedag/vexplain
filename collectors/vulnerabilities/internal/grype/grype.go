@@ -102,10 +102,6 @@ type Grype interface {
 	Update(ctx context.Context) error
 	// Status describes the database in use. It is an error when there is none that Grype calls valid.
 	Status(ctx context.Context) (Database, error)
-	// Search runs Grype's two searches of the database for the vulnerabilities of the IDs, and returns the JSON that
-	// each printed: `db search vuln`, the records of every provider, and `db search --vuln`, the packages that the
-	// records affect. Neither reaches the network.
-	Search(ctx context.Context, ids ...string) (records, packages []byte, err error)
 }
 
 // outputJSON is the value of Grype's flag -o that has it print JSON.
@@ -350,26 +346,6 @@ func constraintFormat(found json.RawMessage) version.Format {
 		return version.UnknownFormat
 	}
 	return version.ParseFormat(constraint[open+1 : len(constraint)-1])
-}
-
-// Both searches run with --limit 0: Grype's default of 5000 rows makes it fail for a vulnerability that more rows list,
-// and describe must judge every row, so none is dropped by a limit or a filter.
-func (c *cli) Search(ctx context.Context, ids ...string) ([]byte, []byte, error) {
-	// The IDs come after the end of the flags, or as the values of flags, so that Grype takes none for a flag.
-	records, err := c.run(ctx, "search",
-		append([]string{"db", "search", "vuln", "-o", outputJSON, "--limit", "0", "--"}, ids...)...)
-	if err != nil {
-		return nil, nil, err
-	}
-	args := []string{"db", "search", "-o", outputJSON, "--limit", "0"}
-	for _, id := range ids {
-		args = append(args, "--vuln="+id)
-	}
-	packages, err := c.run(ctx, "search", args...)
-	if err != nil {
-		return nil, nil, err
-	}
-	return records, packages, nil
 }
 
 func (c *cli) Update(ctx context.Context) error {

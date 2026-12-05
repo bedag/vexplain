@@ -33,10 +33,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
-	subjects "github.com/bedag/vexplain/sdk/subject"
 )
 
 // The presence check puts nodes and pods in a cluster, which the collector reads, and checks what the collector
@@ -288,40 +286,44 @@ func (sc *scene) cleanup(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
-// listing is what the events of a snapshot say about pods.
+// listing is what the records of a snapshot say about pods.
 type listing struct {
-	// images are the digests that an event is about.
+	// images are the digests that a record is about.
 	images map[string]bool
-	// pods are the pods that an event lists, as workloads or as the pods of a workload.
+	// pods are the pods that a record lists, as the workloads that its resources name or as the pods of a workload.
 	pods map[podRef]bool
-	// details are what an event says about the pods of a workload: the node and the platform of each.
+	// resources are the resources of the record about each image, by digest.
+	resources map[string][]collector.Ref
+	// details are what a record says about the pods of a workload: the node and the platform of each.
 	details map[podRef]evidence.PresencePod
 }
 
 type podRef struct{ namespace, name string }
 
-// listingOf reads the presence events of a snapshot.
-func listingOf(events []received) listing {
+// listingOf reads the presence records of a snapshot.
+func listingOf(records []received) listing {
 	found := listing{
-		images:  make(map[string]bool),
-		pods:    make(map[podRef]bool),
-		details: make(map[podRef]evidence.PresencePod),
+		images:    make(map[string]bool),
+		pods:      make(map[podRef]bool),
+		resources: make(map[string][]collector.Ref),
+		details:   make(map[podRef]evidence.PresencePod),
 	}
-	for _, e := range events {
-		if e.err != nil || e.event.Type() != evidence.TypePresence {
+	for _, e := range records {
+		if e.err != nil || e.record.Type != evidence.TypePresence || e.record.Subject.GroupKind() != evidence.KindImage {
 			continue
 		}
-		about, err := subjects.Parse(e.event.Subject())
-		if err != nil || about.Kind != subjects.KindImage {
-			continue
+		found.images[e.record.Subject.Name] = true
+		found.resources[e.record.Subject.Name] = e.record.Resources
+		for _, resource := range e.record.Resources {
+			if resource.GroupKind().Kind == "Pod" && resource.Group == "" {
+				found.pods[podRef{resource.Namespace, resource.Name}] = true
+			}
 		}
-		found.images[about.Digest] = true
 		var data evidence.Presence
-		if json.Unmarshal(e.event.Data(), &data) != nil {
+		if json.Unmarshal(e.record.Data, &data) != nil {
 			continue
 		}
 		for _, workload := range data.Workloads {
-			found.pods[podRef{workload.Namespace, workload.Name}] = true
 			for _, pod := range workload.Pods {
 				ref := podRef{workload.Namespace, pod.Name}
 				found.pods[ref] = true
@@ -343,40 +345,40 @@ func (sc *scene) of(rules ...rule) []standIn {
 	return pods
 }
 
-// missing lists the pods that must be listed, according to the rules, and whose image no event is about.
+// missing lists the pods that must be listed, according to the rules, and whose image no record is about.
 func (sc *scene) missing(found listing, rules ...rule) []string {
 	var problems []string
 	for _, in := range sc.of(rules...) {
 		if !found.images[sc.digest(in.image)] {
-			problems = append(problems, fmt.Sprintf("no event is about the image of pod %s/%s, which the collector must "+
+			problems = append(problems, fmt.Sprintf("no record is about the image of pod %s/%s, which the collector must "+
 				"list: %s", sc.namespace(in.namespace), in.name, in.why))
 		}
 	}
 	return problems
 }
 
-// leaks lists the pods that must be left out, according to the rules, and that an event lists, or whose image an
-// event is about, when no pod that must be listed runs it.
+// leaks lists the pods that must be left out, according to the rules, and that a record lists, or whose image an
+// record is about, when no pod that must be listed runs it.
 func (sc *scene) leaks(found listing, rules ...rule) []string {
 	var problems []string
 	for _, in := range sc.of(rules...) {
 		ref := podRef{sc.namespace(in.namespace), in.name}
 		if found.pods[ref] {
-			problems = append(problems, fmt.Sprintf("an event lists pod %s/%s, which the collector must leave out: %s",
+			problems = append(problems, fmt.Sprintf("a record lists pod %s/%s, which the collector must leave out: %s",
 				ref.namespace, ref.name, in.why))
 		}
 		if found.images[sc.digest(in.image)] && len(sc.runningImage(in.image, ruleSelected, ruleLabelled)) == 0 {
-			problems = append(problems, fmt.Sprintf("an event is about the image of pod %s/%s, which only pods that the "+
+			problems = append(problems, fmt.Sprintf("a record is about the image of pod %s/%s, which only pods that the "+
 				"collector must leave out run: %s", ref.namespace, ref.name, in.why))
 		}
 	}
 	return problems
 }
 
-// placement lists the pods that must be listed, according to the rules, and whose image an event is about, when no
-// event gives the node that the pod itself runs on and the platform of that node, from the labels
+// placement lists the pods that must be listed, according to the rules, and whose image a record is about, when no
+// record gives the node that the pod itself runs on and the platform of that node, from the labels
 // kubernetes.io/os and kubernetes.io/arch. The hub uses the platforms of presence to notice an image that runs on
-// a platform that it has not seen. A pod whose image no event is about is for missing to list.
+// a platform that it has not seen. A pod whose image no record is about is for missing to list.
 func (sc *scene) placement(found listing, rules ...rule) []string {
 	var problems []string
 	for _, in := range sc.of(rules...) {
@@ -388,25 +390,42 @@ func (sc *scene) placement(found listing, rules ...rule) []string {
 		pod, listed := found.details[podRef{sc.namespace(in.namespace), in.name}]
 		switch {
 		case !listed:
-			problems = append(problems, fmt.Sprintf("an event is about the image of pod %s, and doesn't list the pod among "+
+			problems = append(problems, fmt.Sprintf("a record is about the image of pod %s, and doesn't list the pod among "+
 				"the pods of a workload, with its node and platform", name))
 		case pod.Node == "":
-			problems = append(problems, fmt.Sprintf("an event lists pod %s without its node, which is %s", name, node))
+			problems = append(problems, fmt.Sprintf("a record lists pod %s without its node, which is %s", name, node))
 		case pod.Node != node:
-			problems = append(problems, fmt.Sprintf("an event lists pod %s on the node %q, and it runs on %s", name, pod.Node,
+			problems = append(problems, fmt.Sprintf("a record lists pod %s on the node %q, and it runs on %s", name, pod.Node,
 				node))
 		case pod.Platform == "":
-			problems = append(problems, fmt.Sprintf("an event lists pod %s without its platform, which its node's labels %s "+
+			problems = append(problems, fmt.Sprintf("a record lists pod %s without its platform, which its node's labels %s "+
 				"and %s say is %s", name, osLabel, archLabel, platform))
 		case pod.Platform != platform:
-			problems = append(problems, fmt.Sprintf("an event lists pod %s with the platform %q, and its node's labels %s "+
+			problems = append(problems, fmt.Sprintf("a record lists pod %s with the platform %q, and its node's labels %s "+
 				"and %s say %s", name, pod.Platform, osLabel, archLabel, platform))
 		}
 	}
 	return problems
 }
 
-// containers lists the pods that must be listed, according to the rules, whose event names containers that aren't the
+// workloads lists the pods that must be listed, according to the rules, whose image's record doesn't name the pod
+// among its resources: a pod of the check is a bare pod, so its workload is the pod itself. A pod whose image no record
+// is about is for missing to list. The resources are how vexplain tells which workloads an image's results belong to.
+func (sc *scene) workloads(found listing, rules ...rule) []string {
+	var problems []string
+	for _, in := range sc.of(rules...) {
+		resources, listed := found.resources[sc.digest(in.image)]
+		want := collector.Ref{Kind: "Pod", Namespace: sc.namespace(in.namespace), Name: in.name}
+		if listed && !slices.Contains(resources, want) {
+			problems = append(problems, fmt.Sprintf("the record about the image of pod %s/%s doesn't name the pod among its "+
+				"resources, which are the workloads that run the image: a bare pod is its own workload, of kind Pod",
+				want.Namespace, want.Name))
+		}
+	}
+	return problems
+}
+
+// containers lists the pods that must be listed, according to the rules, whose record names containers that aren't the
 // pod's: a pod of the check runs one regular container, appContainer. Naming containers is optional, so a pod that
 // lists none passes.
 func (sc *scene) containers(found listing, rules ...rule) []string {
@@ -416,7 +435,7 @@ func (sc *scene) containers(found listing, rules ...rule) []string {
 		name := sc.namespace(in.namespace) + "/" + in.name
 		pod, listed := found.details[podRef{sc.namespace(in.namespace), in.name}]
 		if listed && len(pod.Containers) > 0 && !slices.Equal(pod.Containers, []evidence.PresenceContainer{want}) {
-			problems = append(problems, fmt.Sprintf("an event lists pod %s with the containers %v, and it runs one container, "+
+			problems = append(problems, fmt.Sprintf("a record lists pod %s with the containers %v, and it runs one container, "+
 				"%s, of kind %s", name, pod.Containers, want.Name, want.Kind))
 		}
 	}
@@ -435,9 +454,9 @@ func (sc *scene) runningImage(image string, rules ...rule) []standIn {
 func (s *session) presenceChecks(r Reporter) {
 	r.Helper()
 	var (
-		sc     *scene
-		events []received
-		found  listing
+		sc      *scene
+		records []received
+		found   listing
 	)
 	defer func() {
 		if sc == nil {
@@ -457,7 +476,7 @@ func (s *session) presenceChecks(r Reporter) {
 		if err := sc.create(ctx); err != nil {
 			r.Fatalf("%v", err)
 		}
-		events, found = s.presenceSnapshot(r, sc)
+		records, found = s.presenceSnapshot(r, sc)
 	})
 	if !prepared {
 		return
@@ -471,10 +490,13 @@ func (s *session) presenceChecks(r Reporter) {
 	r.Run("gives the node and the platform of each pod that it lists", func(r Reporter) {
 		report(r, sc.placement(found, ruleSelected, ruleLabelled))
 	})
+	r.Run("names each listed pod's workload among the record's resources", func(r Reporter) {
+		report(r, sc.workloads(found, ruleSelected, ruleLabelled))
+	})
 	r.Run("names the containers that the pods run, when it names any", func(r Reporter) {
 		report(r, sc.containers(found, ruleSelected, ruleLabelled))
 	})
-	s.eventChecks(r, events)
+	s.recordChecks(r, records)
 }
 
 // presencePrerequisites ends the check when it can't run: it needs a client of the cluster that the collector
@@ -485,10 +507,10 @@ func (s *session) presencePrerequisites(r Reporter) {
 	case s.target.Client == nil:
 		r.Fatalf("a collector that produces %s is checked against a cluster, and its conformance needs a Kubernetes "+
 			"client: set Target.Client to a client of the cluster that the collector reads", evidence.TypePresence)
-	case !s.caps.GetWatches():
+	case !s.caps.Watches:
 		r.Fatalf("a collector that produces %s delivers it from Watch, and this one says that it doesn't watch",
 			evidence.TypePresence)
-	case !slices.Contains(s.caps.GetRoles(), collectorv1alpha1.Role_ROLE_SPOKE):
+	case !slices.Contains(s.caps.Roles, collector.RoleSpoke):
 		r.Fatalf("a collector that produces %s takes the spoke role, where the pods are, and this one doesn't",
 			evidence.TypePresence)
 	}
@@ -503,19 +525,18 @@ func (s *session) presenceSnapshot(r Reporter, sc *scene) ([]received, listing) 
 	deadline := time.Now().Add(s.lim.presence)
 	c := sc.context(s.target.Context)
 	for {
-		snap := s.snapshot(collectorv1alpha1.Role_ROLE_SPOKE, c, s.target.Settings)
-		if snap.start != "" {
-			r.Fatalf("%s", snap.start)
-		}
+		snap := s.openWith(collector.RoleSpoke, c, s.target.Settings)
 		if snap.end != "" {
+			snap.close()
 			r.Fatalf("%s", snap.end)
 		}
-		found := listingOf(snap.events)
+		snap.close()
+		found := listingOf(snap.records)
 		incomplete := len(sc.missing(found, ruleSelected, ruleLabelled)) > 0 ||
 			len(sc.placement(found, ruleSelected, ruleLabelled)) > 0
 		waiting := incomplete && len(sc.leaks(found, ruleScope, ruleOwn)) == 0 && time.Now().Before(deadline)
 		if !waiting {
-			return snap.events, found
+			return snap.records, found
 		}
 		time.Sleep(retryInterval)
 	}

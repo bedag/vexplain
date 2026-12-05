@@ -104,8 +104,6 @@ var _ = BeforeSuite(func() {
 		// The scheduler's clock stands still, so that no schedule of a spec's collector fires at a time of day
 		// that the suite happens to run at, and writes a status that the spec doesn't expect. Run now fires.
 		ScheduleClock: clocktesting.NewFakeClock(time.Now()),
-		// The client of the TLS test server, which trusts its certificate.
-		HTTPClient: llmServer.Client(),
 	})
 	k8sClient, k8sManager = env.Client, env.Manager
 	modelConfigs = env.StartManager(models.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {

@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -64,6 +65,67 @@ func (r ObjectRef) LabelValue() string {
 	return hex.EncodeToString(sum[:])[:40]
 }
 
+// DataContentEncoding says how binaryData holds a record's data, as HTTP's Content-Encoding says it. It is an open
+// enum: a later version may add an encoding.
+// +enum
+type DataContentEncoding string
+
+// DataContentEncodingGzip is data compressed with gzip.
+const DataContentEncodingGzip DataContentEncoding = "gzip"
+
+// The labels of an Evidence besides LabelSubject and LabelCluster, which a Result's share.
+const (
+	// LabelSource holds the name of the Collector that delivered the record.
+	LabelSource = "fleet.vexplain.bedag.ch/source"
+	// LabelType holds the record's TypeLabelValue.
+	LabelType = "fleet.vexplain.bedag.ch/type"
+)
+
+// TypeLabelValue is the value of LabelType for evidenceType: the first 40 hex digits of the SHA-256 of the type. It is
+// a valid label value, which the type itself, at 253 characters, may not be.
+func TypeLabelValue(evidenceType string) string {
+	sum := sha256.Sum256([]byte(evidenceType))
+	return hex.EncodeToString(sum[:])[:40]
+}
+
+// EvidenceName returns the name of the record of evidenceType about subject from source, and from cluster; nil for
+// what the hub produces: the source, a dash and the first 40 hex digits of the SHA-256 of the JSON of the type, the
+// subject, the source and the cluster, left out when absent. A collector's newer record of the same fact replaces the
+// older.
+func EvidenceName(evidenceType string, subject ObjectRef, source string, cluster *string) string {
+	b, _ := json.Marshal(struct { // strings and a ref of strings cannot fail to marshal
+		Type    string    `json:"type"`
+		Subject ObjectRef `json:"subject"`
+		Source  string    `json:"source"`
+		Cluster *string   `json:"cluster,omitempty"`
+	}{evidenceType, subject, source, cluster})
+	sum := sha256.Sum256(b)
+	return source + "-" + hex.EncodeToString(sum[:])[:40]
+}
+
+// DerivedLabels returns the labels that e's fields give it: LabelSource, LabelCluster where the record sets a cluster,
+// LabelSubject and LabelType.
+func (e Evidence) DerivedLabels() map[string]string {
+	labels := map[string]string{
+		LabelSource:  e.Source,
+		LabelSubject: e.Subject.LabelValue(),
+		LabelType:    TypeLabelValue(e.Type),
+	}
+	if e.Cluster != nil {
+		labels[LabelCluster] = *e.Cluster
+	}
+	return labels
+}
+
+// Identify sets e's name and derived labels from its fields, keeping the labels that others set.
+func (e *Evidence) Identify() {
+	e.Name = EvidenceName(e.Type, e.Subject, e.Source, e.Cluster)
+	if e.Labels == nil {
+		e.Labels = map[string]string{}
+	}
+	maps.Copy(e.Labels, e.DerivedLabels())
+}
+
 // Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.
 //
 // Its name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster
@@ -90,10 +152,11 @@ type Evidence struct {
 	// +k8s:validation:maxLength=253
 	// +k8s:validation:pattern="^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$"
 	Type string `json:"type,omitempty"`
-	// source is the name of the Collector that delivered the record. Required, 1-63 characters.
+	// source is the name of the Collector that delivered the record: a DNS label. Required, 1-63 characters.
 	// +required
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=63
+	// +k8s:validation:pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 	Source string `json:"source,omitempty"`
 	// time is when the record was made. Required.
 	// +required
@@ -111,11 +174,19 @@ type Evidence struct {
 	// +listType=atomic
 	// +k8s:validation:maxItems=4096
 	Resources []ObjectRef `json:"resources,omitempty"`
-	// data is the type's own data. Required. It is atomic for server-side apply, which replaces it whole rather than
-	// merging the keys inside it.
-	// +required
+	// data is the type's own data, as JSON. A record holds data or binaryData, never both. It is atomic for server-side
+	// apply, which replaces it whole rather than merging the keys inside it.
+	// +optional
 	// +mapType=atomic
 	Data runtime.RawExtension `json:"data,omitzero"`
+	// dataContentEncoding says how binaryData holds the data, as HTTP's Content-Encoding says it. It is set exactly with
+	// binaryData.
+	// +optional
+	DataContentEncoding *DataContentEncoding `json:"dataContentEncoding,omitempty"`
+	// binaryData is the type's data, gzipped, in place of data. The API server never decodes it; its size is bounded by
+	// the request limit.
+	// +optional
+	BinaryData []byte `json:"binaryData,omitempty"`
 }
 
 // EvidenceList is a list of Evidence.
@@ -126,5 +197,5 @@ type EvidenceList struct {
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the records.
 	// +optional
-	Items []Evidence `json:"items,omitempty"`
+	Items []Evidence `json:"items"`
 }

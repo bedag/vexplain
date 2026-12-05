@@ -47,7 +47,12 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
 
-const teamA, shop = "team-a", "shop"
+const (
+	teamA, shop = "team-a", "shop"
+	sbomType    = "example.sbom.v1alpha1"
+	workloads   = "workloads"
+	nameColumn  = "Name"
+)
 
 // groups are the two groups that the servers serve, each with its kinds and the scope of each of their resources.
 var groups = []struct {
@@ -78,16 +83,17 @@ func kindOf(t *testing.T, obj runtime.Object) registry.Kind {
 // evidence returns a valid Evidence of the cluster group.
 func evidence() *clusterv1alpha1.Evidence {
 	deployment := clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop}
-	return &clusterv1alpha1.Evidence{
-		ObjectMeta:      metav1.ObjectMeta{Name: "shop-sbom"},
-		Type:            "example.sbom.v1alpha1",
-		Source:          "workloads",
+	e := &clusterv1alpha1.Evidence{
+		Type:            sbomType,
+		Source:          workloads,
 		Time:            metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
 		CoveragePercent: ptr.To[int32](100),
 		Subject:         deployment,
 		Resources:       []clusterv1alpha1.ObjectRef{deployment},
 		Data:            runtime.RawExtension{Raw: []byte(`{"packages":[]}`)},
 	}
+	e.Identify()
+	return e
 }
 
 // record is an Evidence of either group, beside a pointer to its data.
@@ -100,16 +106,16 @@ type record struct {
 func evidenceOfEachGroup(raw []byte) []record {
 	c := evidence()
 	f := &fleetv1alpha1.Evidence{
-		ObjectMeta: c.ObjectMeta,
-		Cluster:    ptr.To("cluster-a"),
-		Type:       c.Type,
-		Source:     c.Source,
-		Time:       c.Time,
+		Cluster: ptr.To("cluster-a"),
+		Type:    c.Type,
+		Source:  c.Source,
+		Time:    c.Time,
 		Subject: fleetv1alpha1.ObjectRef{
 			Cluster: ptr.To("cluster-a"), Group: c.Subject.Group, Kind: c.Subject.Kind, Namespace: c.Subject.Namespace, Name: c.Subject.Name,
 		},
 	}
 	c.Data.Raw, f.Data.Raw = raw, raw
+	f.Identify()
 	return []record{{c, &c.Data}, {f, &f.Data}}
 }
 
@@ -151,12 +157,19 @@ func TestValidateRefusesWhatTheOpenAPIRefuses(t *testing.T) {
 		t.Run(tc.change, func(t *testing.T) {
 			e := evidence()
 			tc.mutate(e)
+			if e.Name != "Shop_1" { // the name and the labels follow the fields, but for a name that the fields don't give
+				e.Identify()
+			}
 			errs := registry.Validate(kindOf(t, e), e)
 			if tc.errType == "" {
 				require.Empty(t, errs)
 				return
 			}
-			require.Len(t, errs, 1, errs)
+			if tc.change == "name Shop_1" { // neither a DNS subdomain nor the name that the fields give
+				require.Len(t, errs, 2, errs)
+			} else {
+				require.Len(t, errs, 1, errs)
+			}
 			require.Equal(t, tc.errType, errs[0].Type, errs[0].Error())
 			require.Equal(t, tc.field, errs[0].Field, errs[0].Error())
 		})
@@ -183,7 +196,7 @@ func TestEvidenceDataMustBeAJSONObject(t *testing.T) {
 	}{
 		{[]byte(`{"packages":[]}`), "", ""},
 		{[]byte(" \n{}"), "", ""},
-		{nil, field.ErrorTypeRequired, ""},
+		{nil, field.ErrorTypeRequired, "a record holds data or binaryData"},
 		{[]byte(`"text"`), field.ErrorTypeTypeInvalid, notAnObject},
 		{[]byte(`[{}]`), field.ErrorTypeTypeInvalid, notAnObject},
 		{[]byte(`1`), field.ErrorTypeTypeInvalid, notAnObject},
@@ -300,4 +313,84 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 	items := listed.(*clusterv1alpha1.ReportList).Items
 	require.Len(t, items, 1)
 	require.Equal(t, map[string]string{"app": shop}, items[0].Labels)
+}
+
+func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
+	image := clusterv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	fresh := metav1.NewTime(time.Now().Add(-5 * time.Minute))
+	clusterEvidence := func(coverage *int32) *clusterv1alpha1.Evidence {
+		e := evidence()
+		e.Subject, e.Time, e.CoveragePercent = image, fresh, coverage
+		e.Identify()
+		return e
+	}
+	fleetEvidence := func(coverage *int32) *fleetv1alpha1.Evidence {
+		e := &fleetv1alpha1.Evidence{
+			Cluster: ptr.To("local"), Type: sbomType, Source: workloads, Time: fresh, CoveragePercent: coverage,
+			Subject: fleetv1alpha1.ObjectRef{Group: image.Group, Kind: image.Kind, Name: image.Name},
+		}
+		e.Identify()
+		return e
+	}
+	for _, tc := range []struct {
+		name    string
+		install func(*runtime.Scheme) error
+		gv      schema.GroupVersion
+		whole   runtime.Object
+		other   runtime.Object // the same with no coverage
+		list    runtime.Object
+		headers []string
+		cells   []any
+	}{
+		{"cluster", cluster.Install, clusterv1alpha1.SchemeGroupVersion, clusterEvidence(ptr.To[int32](100)), clusterEvidence(nil),
+			&clusterv1alpha1.EvidenceList{Items: []clusterv1alpha1.Evidence{*clusterEvidence(nil), *clusterEvidence(nil)}},
+			[]string{nameColumn, "Type", "Subject", "Source", "Coverage", "Age"},
+			[]any{sbomType, "Image.vexplain.bedag.ch/sha256:aa11", workloads, "100%", "5m"}},
+		{"fleet", fleet.Install, fleetv1alpha1.SchemeGroupVersion, fleetEvidence(ptr.To[int32](100)), fleetEvidence(nil),
+			&fleetv1alpha1.EvidenceList{Items: []fleetv1alpha1.Evidence{*fleetEvidence(nil), *fleetEvidence(nil)}},
+			[]string{nameColumn, "Type", "Subject", "Source", "Cluster", "Coverage", "Age"},
+			[]any{sbomType, "Image.vexplain.bedag.ch/sha256:aa11", workloads, "local", "100%", "5m"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, tc.install(scheme))
+			options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
+				Codec: serializer.NewCodecFactory(scheme).LegacyCodec(tc.gv)}
+			s, err := registry.NewStore(kindOf(t, tc.whole), scheme, options)
+			require.NoError(t, err)
+			headers := func(table *metav1.Table) (names []string) {
+				for _, c := range table.ColumnDefinitions {
+					names = append(names, c.Name)
+				}
+				return names
+			}
+
+			table, err := s.TableConvertor.ConvertToTable(t.Context(), tc.whole, &metav1.TableOptions{})
+			require.NoError(t, err)
+			require.Equal(t, tc.headers, headers(table))
+			require.Len(t, table.Rows, 1)
+			name := table.Rows[0].Cells[0]
+			require.Equal(t, tc.cells, table.Rows[0].Cells[1:])
+			require.Contains(t, name, "workloads-")
+
+			table, err = s.TableConvertor.ConvertToTable(t.Context(), tc.other, &metav1.TableOptions{NoHeaders: true})
+			require.NoError(t, err)
+			require.Empty(t, table.ColumnDefinitions)
+			require.Nil(t, table.Rows[0].Cells[len(tc.cells)-1], "no coverage") // Coverage is the last but one cell
+			table, err = s.TableConvertor.ConvertToTable(t.Context(), tc.list, &metav1.TableOptions{})
+			require.NoError(t, err)
+			require.Len(t, table.Rows, 2)
+		})
+	}
+
+	// reports keep the default table
+	scheme := runtime.NewScheme()
+	require.NoError(t, cluster.Install(scheme))
+	options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
+		Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+	reports, err := registry.NewStore(kindOf(t, report()), scheme, options)
+	require.NoError(t, err)
+	table, err := reports.TableConvertor.ConvertToTable(t.Context(), report(), &metav1.TableOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{nameColumn, "Created At"}, []string{table.ColumnDefinitions[0].Name, table.ColumnDefinitions[1].Name})
 }

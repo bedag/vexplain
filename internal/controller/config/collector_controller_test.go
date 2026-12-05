@@ -21,7 +21,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode"
@@ -48,20 +50,22 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
+	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/setup"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	"github.com/bedag/vexplain/sdk/collector"
 )
 
-// The names and values of the schedules and sources of the tests.
+// The names and values of the schedules and feeds of the tests.
 const (
 	cronEverySixHours = "0 */6 * * *"
 	cronHourly        = "0 * * * *"
 	cronWeekly        = "30 2 * * 0"
 	scheduleCompact   = "compact"
 	scheduleRefresh   = "refresh"
-	databaseSource    = "vulnerability-db"
+	databaseFeed      = "vulnerability-db"
 	aboutAMissingName = "without a name"
 )
 
@@ -88,32 +92,51 @@ var _ = Describe("Checking a collector", func() {
 			got, _ := readyOf(name)(g)
 			return got.Status.PackageDigest
 		}, deployTimeout, deployPoll).Should(HaveValue(Equal(runningDigest)), "the digest that the pod reports")
-		Expect(got.Status.Capabilities).To(Equal(&configv1alpha1.CollectorCapabilities{
-			Roles: []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke},
-			Produces: []configv1alpha1.ProducedType{
-				{Type: greetingType, Scope: configv1alpha1.EvidenceScopeHub},
-				{Type: helloType, Scope: configv1alpha1.EvidenceScopeSpoke, MaxAgeSeconds: ptr.To[int64](3600)},
-			},
-			Consumes: []string{helloType},
-			Watch:    configv1alpha1.CollectorWatchSupported,
-			Operations: []configv1alpha1.CollectorOperation{{
-				Name: greet, Role: ptr.To(configv1alpha1.CollectorRoleHub), Parameters: []string{"addresses", "hosts"},
-				Produces: []string{greetingType}, Consumes: []string{helloType},
-			}},
-		}))
 		Expect(got.Status.LastSuccessTime).NotTo(BeNil(), "the health check succeeded")
 		Expect(unhealthyEvents(name)(Default)).To(BeEmpty())
 	})
 
-	It("records the schedules and the sources of a collector, and writes the sources only when they change", func() {
+	It("shows the declaration in the status: the kind, the types, the operation, the schedule and the feeds", func() {
+		built := time.Date(2026, 11, 8, 3, 0, 0, 0, time.UTC).Add(500 * time.Millisecond)
+		name := newCollector(helloSpec(""))
+		serveSDK(name, &scheduledHello{helloCollector{feeds: []collector.Feed{{Name: databaseFeed, Version: "v7", BuiltTime: built}}}})
+		makeAvailable(name, runningDigest)
+
+		got, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		hello := configv1alpha1.GroupKind{Kind: helloKind}
+		Expect(got.Status.Capabilities).To(Equal(&configv1alpha1.CollectorCapabilities{
+			Roles: []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke},
+			Kinds: []configv1alpha1.IntroducedKind{{
+				Kind: helloKind, Key: "the name of the greeting", Scope: configv1alpha1.KindScopeCluster,
+			}},
+			Produces: []configv1alpha1.ProducedType{
+				{Type: greetingType, Subjects: []configv1alpha1.GroupKind{hello}},
+				{Type: helloType, Subjects: []configv1alpha1.GroupKind{hello}, MaxAgeSeconds: ptr.To[int64](3600),
+					Resources: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}}},
+			},
+			Watch: configv1alpha1.CollectorWatchSupported,
+			Operations: []configv1alpha1.CollectorOperation{{
+				Name: greet, Subject: hello, Produces: []string{greetingType}, When: configv1alpha1.OperationWhenEverySubject,
+				Consumes:       []configv1alpha1.ConsumedType{{Type: helloType, OnChange: configv1alpha1.OnChangeIgnore}},
+				TimeoutSeconds: 600,
+			}},
+			Schedules: []configv1alpha1.CollectorSchedule{{Name: scheduleRefresh, Cron: cronEverySixHours}},
+		}))
+		Expect(got.Status.Feeds).To(ConsistOf(And(
+			HaveField("Name", databaseFeed),
+			HaveField("Version", "v7"),
+			HaveField("BuiltTime.Time", BeTemporally("==", built.Truncate(time.Second))))))
+	})
+
+	It("records the schedules and the feeds of a collector, and writes the feeds only when they change", func() {
 		built := time.Date(2026, 11, 8, 3, 0, 0, 0, time.UTC)
 		f := newFakeCollector()
-		f.answer(func(info *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
-			caps.Schedules = []*collectorv1alpha1.Schedule{
+		f.answer(func(info *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Schedules = []*collectorv1alpha2.Schedule{
 				{Name: scheduleRefresh, Cron: cronEverySixHours}, {Name: scheduleCompact, Cron: cronWeekly},
 			}
-			info.Sources = []*collectorv1alpha1.Source{
-				{Name: databaseSource, Version: "v7", BuiltTime: timestamppb.New(built)},
+			info.Feeds = []*collectorv1alpha2.Feed{
+				{Name: databaseFeed, Version: "v7", BuiltTime: timestamppb.New(built)},
 			}
 		})
 		name := newCollector(helloSpec(""))
@@ -124,52 +147,53 @@ var _ = Describe("Checking a collector", func() {
 		Expect(got.Status.Capabilities.Schedules).To(Equal([]configv1alpha1.CollectorSchedule{
 			{Name: scheduleCompact, Cron: cronWeekly}, {Name: scheduleRefresh, Cron: cronEverySixHours},
 		}))
-		Expect(got.Status.Sources).To(ConsistOf(And(
-			HaveField("Name", databaseSource),
+		Expect(got.Status.Feeds).To(ConsistOf(And(
+			HaveField("Name", databaseFeed),
 			HaveField("Version", "v7"),
 			HaveField("BuiltTime.Time", BeTemporally("==", built)))))
 
-		By("writing nothing while the sources stay the same")
+		By("writing nothing while the feeds stay the same")
 		Consistently(func(g Gomega) string {
 			got, _ := readyOf(name)(g)
 			return got.ResourceVersion
 		}, 3*time.Second, 500*time.Millisecond).Should(Equal(got.ResourceVersion))
 
-		By("writing the new version of a source")
-		f.answer(func(info *collectorv1alpha1.GetInfoResponse, _ *collectorv1alpha1.GetCapabilitiesResponse) {
-			info.Sources[0].Version = "v8"
+		By("writing the new version of a feed")
+		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+			info.Feeds[0].Version = "v8"
 		})
-		Eventually(func(g Gomega) []configv1alpha1.CollectorSource {
+		Eventually(func(g Gomega) []configv1alpha1.CollectorFeed {
 			got, _ := readyOf(name)(g)
-			return got.Status.Sources
+			return got.Status.Feeds
 		}, deployTimeout, deployPoll).Should(ConsistOf(HaveField("Version", "v8")))
 	})
 
-	It("is PackageInvalid for a collector whose sources are malformed, and records none of them", func() {
+	It("is PackageInvalid for a collector whose feeds are malformed, and records none of them", func() {
 		f := newFakeCollector()
-		f.answer(func(info *collectorv1alpha1.GetInfoResponse, _ *collectorv1alpha1.GetCapabilitiesResponse) {
-			info.Sources = []*collectorv1alpha1.Source{{Name: databaseSource}}
+		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+			info.Feeds = []*collectorv1alpha2.Feed{{Name: databaseFeed}}
 		})
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
 		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
-		Expect(ready.Message).To(ContainSubstring(databaseSource))
-		Expect(got.Status.Sources).To(BeEmpty())
+		Expect(ready.Message).To(ContainSubstring(databaseFeed))
+		Expect(got.Status.Feeds).To(BeEmpty())
 	})
 
-	It("is IncompatibleAPI for a collector that speaks only v9, records none of its answer, and says so once", func() {
+	It("is UnsupportedAPIVersion for a collector that speaks only v1alpha1, records none of its answer, and says so once", func() {
 		f := newFakeCollector()
-		f.answer(func(info *collectorv1alpha1.GetInfoResponse, _ *collectorv1alpha1.GetCapabilitiesResponse) {
-			info.ApiVersions = []string{"v9"}
+		f.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+			info.ApiVersions = []string{oldAPIVersion}
 		})
 		name := newCollector(helloSpec(""))
 		serveFake(name, f)
 		makeAvailable(name, runningDigest)
 
-		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonIncompatibleAPI)
-		Expect(ready.Message).To(And(ContainSubstring(`"v9"`), ContainSubstring("v1alpha1")))
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnsupportedAPIVersion)
+		Expect(ready.Message).To(And(ContainSubstring(`"v1alpha1"`), ContainSubstring("v1alpha2")))
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
 		Expect(got.Status.Capabilities).To(BeNil())
 		Expect(got.Status.Version).To(BeNil())
 		Eventually(unhealthyEvents(name), deployTimeout, deployPoll).Should(HaveLen(1))
@@ -178,7 +202,7 @@ var _ = Describe("Checking a collector", func() {
 
 	It("is PackageInvalid for a collector that declares a type outside the pattern of types, and records none of its capabilities", func() {
 		f := newFakeCollector()
-		f.answer(func(_ *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
 			caps.Produces[0].Type = "Hello Type"
 		})
 		name := newCollector(helloSpec(""))
@@ -190,13 +214,13 @@ var _ = Describe("Checking a collector", func() {
 		Expect(got.Status.Capabilities).To(BeNil(), "nothing partial is written")
 
 		By("recording the capabilities once the package declares types that it may")
-		f.answer(func(_ *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
 			caps.Produces[0].Type = helloType
 		})
 		got, _ = expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
 		Expect(got.Status.Capabilities).NotTo(BeNil())
 		Expect(got.Status.Capabilities.Produces).To(Equal([]configv1alpha1.ProducedType{
-			{Type: helloType, Scope: configv1alpha1.EvidenceScopeSpoke},
+			{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}},
 		}))
 	})
 
@@ -340,17 +364,17 @@ var _ = Describe("Checking a collector", func() {
 
 func TestAnAnswerToGetInfoWithoutANameOrAVersionIsPackageInvalid(t *testing.T) {
 	for name, tc := range map[string]struct {
-		change func(*collectorv1alpha1.GetInfoResponse)
+		change func(*collectorv1alpha2.GetInfoResponse)
 		reason string
 		says   string
 	}{
-		"no name":                        {func(i *collectorv1alpha1.GetInfoResponse) { i.Name = "" }, configv1alpha1.ReasonPackageInvalid, "no name"},
-		"no version":                     {func(i *collectorv1alpha1.GetInfoResponse) { i.Version = "" }, configv1alpha1.ReasonPackageInvalid, "no version"},
-		"a version of 129 characters":    {func(i *collectorv1alpha1.GetInfoResponse) { i.Version = strings.Repeat("1", 129) }, configv1alpha1.ReasonPackageInvalid, "128"},
-		"a version that isn't printable": {func(i *collectorv1alpha1.GetInfoResponse) { i.Version = "1.0\n" }, configv1alpha1.ReasonPackageInvalid, "printable"},
-		"no version of the API":          {func(i *collectorv1alpha1.GetInfoResponse) { i.ApiVersions = nil }, configv1alpha1.ReasonIncompatibleAPI, "v1alpha1"},
-		"only another version of the API": {func(i *collectorv1alpha1.GetInfoResponse) { i.ApiVersions = []string{"v9", "v1beta1"} },
-			configv1alpha1.ReasonIncompatibleAPI, `"v9", "v1beta1"`},
+		"no name":                        {func(i *collectorv1alpha2.GetInfoResponse) { i.Name = "" }, configv1alpha1.ReasonPackageInvalid, "no name"},
+		"no version":                     {func(i *collectorv1alpha2.GetInfoResponse) { i.Version = "" }, configv1alpha1.ReasonPackageInvalid, "no version"},
+		"a version of 129 characters":    {func(i *collectorv1alpha2.GetInfoResponse) { i.Version = strings.Repeat("1", 129) }, configv1alpha1.ReasonPackageInvalid, "128"},
+		"a version that isn't printable": {func(i *collectorv1alpha2.GetInfoResponse) { i.Version = "1.0\n" }, configv1alpha1.ReasonPackageInvalid, "printable"},
+		"no version of the API":          {func(i *collectorv1alpha2.GetInfoResponse) { i.ApiVersions = nil }, configv1alpha1.ReasonUnsupportedAPIVersion, "v1alpha2"},
+		"only another version of the API": {func(i *collectorv1alpha2.GetInfoResponse) { i.ApiVersions = []string{"v9", "v1beta1"} },
+			configv1alpha1.ReasonUnsupportedAPIVersion, `"v9", "v1beta1"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			info := newFakeCollector().info
@@ -364,7 +388,7 @@ func TestAnAnswerToGetInfoWithoutANameOrAVersionIsPackageInvalid(t *testing.T) {
 		})
 	}
 
-	version, reason, message := configcontroller.CheckInfo(&collectorv1alpha1.GetInfoResponse{
+	version, reason, message := configcontroller.CheckInfo(&collectorv1alpha2.GetInfoResponse{
 		Name: helloName, Version: "1.2.3", ApiVersions: []string{"v9", speaks},
 	})
 	require.Equal(t, "1.2.3", version, "a collector that also speaks another version is fine")
@@ -380,7 +404,6 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 	const (
 		saysRole          = "role"
 		saysTwice         = "twice"
-		saysScope         = "scope"
 		saysNoCompile     = "doesn't compile"
 		saysTooMany       = "32"
 		outsideThePattern = "hello"
@@ -389,154 +412,187 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 		saysLabelLength   = "63"
 	)
 	// rule returns a permission rule of the groups, resources and verbs.
-	rule := func(groups, resources, verbs []string) []*collectorv1alpha1.PolicyRule {
-		return []*collectorv1alpha1.PolicyRule{{ApiGroups: groups, Resources: resources, Verbs: verbs}}
+	rule := func(groups, resources, verbs []string) []*collectorv1alpha2.PolicyRule {
+		return []*collectorv1alpha2.PolicyRule{{ApiGroups: groups, Resources: resources, Verbs: verbs}}
 	}
 	core, secrets, get := []string{""}, []string{"secrets"}, []string{verbGet}
 	typeNamed := func(n int) string { return fmt.Sprintf("com.example.type%d.v1alpha1", n) }
 	for name, tc := range map[string]struct {
-		change func(*collectorv1alpha1.GetCapabilitiesResponse)
+		change func(*collectorv1alpha2.GetCapabilitiesResponse)
 		says   string
 	}{
-		"no role": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Roles = []collectorv1alpha1.Role{collectorv1alpha1.Role_ROLE_UNSPECIFIED}
+		"no role": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_UNSPECIFIED}
 		}, saysRole},
-		"a role that no version knows": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Roles = []collectorv1alpha1.Role{7}
+		"a role that no version knows": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Roles = []collectorv1alpha2.Role{7}
 		}, saysRole},
-		"a role listed twice": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Roles = []collectorv1alpha1.Role{collectorv1alpha1.Role_ROLE_SPOKE, collectorv1alpha1.Role_ROLE_SPOKE}
+		"a role listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_HUB, collectorv1alpha2.Role_ROLE_HUB}
 		}, saysTwice},
-		"a produced type without a name": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a produced type without a name": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces[0].Type = ""
-		}, aboutAMissingName},
-		"a produced type outside the pattern of types": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		}, `the type ""`},
+		"a produced type outside the pattern of types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces[0].Type = outsideThePattern
 		}, saysNamedHello},
-		"a produced type of 254 characters": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a produced type of 254 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces[0].Type = "com." + strings.Repeat("a", 241) + ".v1alpha1"
 		}, "253"},
-		"a produced type without a scope": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Produces[0].Scope = collectorv1alpha1.Scope_SCOPE_UNSPECIFIED
-		}, saysScope},
-		"a scope that no version knows": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Produces[0].Scope = 7
-		}, saysScope},
-		"a produced type without a schema": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Produces[0].Schema = nil
-		}, "no schema"},
-		"a schema that isn't JSON": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a produced type without subjects": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Produces[0].Subjects = nil
+		}, "no subjects"},
+		"a subject kind that isn't in CamelCase": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Produces[0].Subjects = []*collectorv1alpha2.GroupKind{{Kind: "hello kind"}}
+		}, "CamelCase"},
+		"a subject kind of an API group that no group is": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Produces[0].Subjects = []*collectorv1alpha2.GroupKind{{Group: "Hello_Group", Kind: helloKind}}
+		}, "API group"},
+		"9 subject kinds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Produces[0].Subjects = nil
+			for i := range 9 {
+				c.Produces[0].Subjects = append(c.Produces[0].Subjects, &collectorv1alpha2.GroupKind{Kind: "Kind" + strings.Repeat("X", i)})
+			}
+		}, moreThan8},
+		"33 resource kinds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			for i := range 33 {
+				c.Produces[0].Resources = append(c.Produces[0].Resources, &collectorv1alpha2.GroupKind{Kind: "Kind" + strings.Repeat("X", i)})
+			}
+		}, "more than the 32"},
+		"a maximum age of 59 seconds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Produces[0].MaxAgeSeconds = 59
+		}, "maxAge"},
+		"a kind without a key": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Kinds = []*collectorv1alpha2.IntroducedKind{{Kind: &collectorv1alpha2.GroupKind{Kind: helloKind},
+				Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET}}
+		}, "no key"},
+		"a kind without a scope": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Kinds = []*collectorv1alpha2.IntroducedKind{{Kind: &collectorv1alpha2.GroupKind{Kind: helloKind}, Key: itsName}}
+		}, "no scope"},
+		"a kind key of 257 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Kinds = []*collectorv1alpha2.IntroducedKind{{Kind: &collectorv1alpha2.GroupKind{Kind: helloKind},
+				Key: strings.Repeat("k", 257), Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET}}
+		}, "256"},
+		"17 kinds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			for i := range 17 {
+				c.Kinds = append(c.Kinds, &collectorv1alpha2.IntroducedKind{Kind: &collectorv1alpha2.GroupKind{Kind: "Kind" + strings.Repeat("X", i)},
+					Key: itsName, Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET})
+			}
+		}, "more than the 16"},
+		"a schema that isn't JSON": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces[0].Schema = []byte(`{"type":`)
 		}, "schema"},
-		"a schema that doesn't compile": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a schema that doesn't compile": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces[0].Schema = []byte(`{"type": 5}`)
 		}, saysNoCompile},
-		"a schema that refers outside itself": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a schema that refers outside itself": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces[0].Schema = []byte(`{"$ref": "https://schemas.example/hello.json"}`)
 		}, saysNoCompile},
-		"a produced type listed twice": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a produced type listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces = append(c.Produces, c.Produces[0])
 		}, saysTwice},
-		"33 produced types": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"33 produced types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Produces = nil
 			for i := range 33 {
-				c.Produces = append(c.Produces, &collectorv1alpha1.EvidenceType{
-					Type: typeNamed(i), Scope: collectorv1alpha1.Scope_SCOPE_HUB, Schema: []byte(`{}`),
+				c.Produces = append(c.Produces, &collectorv1alpha2.EvidenceType{
+					Type: typeNamed(i), Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{}`),
 				})
 			}
 		}, saysTooMany},
-		"a consumed type outside the pattern of types": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Consumes = []string{"Findings"}
-		}, `"Findings"`},
-		"a consumed type listed twice": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Consumes = []string{helloType, helloType}
-		}, saysTwice},
-		"33 consumed types": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			for i := range 33 {
-				c.Consumes = append(c.Consumes, typeNamed(i))
-			}
-		}, saysTooMany},
-		"an operation without a name": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"an operation without a name": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Operations[0].Name = ""
-		}, aboutAMissingName},
-		"an operation of a name of 64 characters": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		}, "without a name"},
+		"an operation of a name of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Operations[0].Name = strings.Repeat("o", 64)
 		}, saysLabelLength},
-		"an operation whose name isn't printable": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"an operation whose name isn't printable": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Operations[0].Name = "greet\n"
 		}, saysPrintable},
-		"an operation listed twice": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"an operation listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Operations = append(c.Operations, c.Operations[0])
-		}, saysTwice},
-		"17 operations": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		}, "two operations named"},
+		"17 operations": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Operations = nil
 			for i := range 17 {
-				c.Operations = append(c.Operations, &collectorv1alpha1.Operation{
-					Name: fmt.Sprintf("op-%d", i), Role: collectorv1alpha1.Role_ROLE_SPOKE,
+				c.Operations = append(c.Operations, &collectorv1alpha2.Operation{
+					Name: fmt.Sprintf("op-%d", i), Subject: &collectorv1alpha2.GroupKind{Kind: helloKind},
+					When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
 				})
 			}
 		}, "16"},
-		"an operation in a role that no version knows": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Operations[0].Role = 7
-		}, saysRole},
-		"an operation that produces a type outside the pattern of types": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Operations[0].Produces = []string{outsideThePattern}
-		}, saysNamedHello},
-		"an operation that consumes a type listed twice": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Operations[0].Consumes = []string{helloType, helloType}
-		}, saysTwice},
-		"an operation that produces 33 types": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Operations[0].Produces = nil
+		"an operation of a subject kind that its type doesn't have": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].Subject = &collectorv1alpha2.GroupKind{Kind: "Other"}
+			c.Operations[0].Produces = []string{helloType}
+		}, "isn't a subject kind"},
+		"an operation without a moment": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].When = collectorv1alpha2.When_WHEN_UNSPECIFIED
+		}, "no When"},
+		"an operation with a timeout of 3601 seconds": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].TimeoutSeconds = 3601
+		}, "timeout"},
+		"an operation that consumes a type outside the pattern of types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = []*collectorv1alpha2.ConsumedType{{Type: "Findings"}}
+		}, `"Findings"`},
+		"an operation that consumes 33 types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = nil
 			for i := range 33 {
-				c.Operations[0].Produces = append(c.Operations[0].Produces, typeNamed(i))
+				c.Operations[0].Consumes = append(c.Operations[0].Consumes, &collectorv1alpha2.ConsumedType{Type: typeNamed(i)})
 			}
 		}, saysTooMany},
-		"a parameter schema that doesn't compile": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
-			c.Operations[0].ParameterSchema = []byte(`{"minimum": "one"}`)
-		}, saysNoCompile},
-		"a settings schema that doesn't compile": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"an operation that consumes an answer to a change that no version knows": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = []*collectorv1alpha2.ConsumedType{{Type: helloType, OnChange: 7}}
+		}, "answer to a change"},
+		"an operation that produces a type outside the pattern of types": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].Produces = []string{outsideThePattern}
+		}, saysNamedHello},
+		"an operation that consumes a type listed twice": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
+			c.Operations[0].Consumes = []*collectorv1alpha2.ConsumedType{{Type: helloType}, {Type: helloType}}
+		}, saysTwice},
+		"a settings schema that doesn't compile": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.SettingsSchema = []byte(`{"properties": []}`)
 		}, saysNoCompile},
-		"a permission rule without an API group": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a permission rule without an API group": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(nil, secrets, get)
 		}, "API group"},
-		"a permission rule without a resource": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a permission rule without a resource": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, nil, get)
 		}, "resource"},
-		"a permission rule without a verb": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a permission rule without a verb": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, nil)
 		}, "verb"},
-		"a permission rule with an empty resource": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a permission rule with an empty resource": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, []string{""}, get)
 		}, "resource"},
-		"a permission rule with an empty verb": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a permission rule with an empty verb": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, []string{""})
 		}, "verb"},
-		"an API group of 254 characters": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"an API group of 254 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule([]string{strings.Repeat("g", 254)}, secrets, get)
 		}, "253"},
-		"a resource of 64 characters": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a resource of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, []string{strings.Repeat("r", 64)}, get)
 		}, saysLabelLength},
-		"a subresource of 64 characters": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a subresource of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, []string{"pods/" + strings.Repeat("s", 64)}, get)
 		}, saysLabelLength},
-		"a verb of 64 characters": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a verb of 64 characters": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, []string{strings.Repeat("v", 64)})
 		}, saysLabelLength},
-		"a verb that isn't printable": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"a verb that isn't printable": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			c.Permissions = rule(core, secrets, []string{"get\x1b[31m"})
 		}, saysPrintable},
-		"more permissions than the deployer checks": {func(c *collectorv1alpha1.GetCapabilitiesResponse) {
+		"more permissions than the deployer checks": {func(c *collectorv1alpha2.GetCapabilitiesResponse) {
 			verbs := make([]string, 0, 129)
 			for i := range 129 {
 				verbs = append(verbs, fmt.Sprintf("verb-%d", i))
 			}
-			c.Permissions = []*collectorv1alpha1.PolicyRule{{ApiGroups: []string{""}, Resources: []string{"secrets"}, Verbs: verbs}}
+			c.Permissions = []*collectorv1alpha2.PolicyRule{{ApiGroups: []string{""}, Resources: []string{"secrets"}, Verbs: verbs}}
 		}, "128"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			answer := helloCapabilities()
+			// The SDK checks what an operation produces first, so the cases of the types reach their own checks.
+			answer.Operations[0].Produces = nil
 			tc.change(answer)
 
 			recorded, err := configcontroller.CapabilitiesOf(answer)
@@ -550,96 +606,71 @@ func TestAMalformedAnswerToGetCapabilitiesIsPackageInvalidAndNothingOfItIsRecord
 // What status.capabilities records doesn't depend on the order in which a collector lists what it declares, so a
 // collector that answers in another order each time doesn't change the status each time.
 func TestTheCapabilitiesAreRecordedInOrder(t *testing.T) {
-	answer := &collectorv1alpha1.GetCapabilitiesResponse{
-		Roles: []collectorv1alpha1.Role{collectorv1alpha1.Role_ROLE_SPOKE, collectorv1alpha1.Role_ROLE_HUB},
-		Produces: []*collectorv1alpha1.EvidenceType{
-			{Type: helloType, Scope: collectorv1alpha1.Scope_SCOPE_SPOKE, Schema: []byte(`{}`)},
-			{Type: greetingType, Scope: collectorv1alpha1.Scope_SCOPE_HUB, Schema: []byte(`{}`)},
+	kind := func(group, name string) *collectorv1alpha2.GroupKind {
+		return &collectorv1alpha2.GroupKind{Group: group, Kind: name}
+	}
+	answer := &collectorv1alpha2.GetCapabilitiesResponse{
+		Roles: []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB},
+		Kinds: []*collectorv1alpha2.IntroducedKind{
+			{Kind: kind("", "Zone"), Key: itsName, Scope: collectorv1alpha2.KindScope_KIND_SCOPE_CLUSTER},
+			{Kind: kind("", "Image"), Key: "its digest", Scope: collectorv1alpha2.KindScope_KIND_SCOPE_FLEET},
 		},
-		Consumes: []string{helloType, greetingType},
-		Operations: []*collectorv1alpha1.Operation{
-			{Name: "wave", Role: collectorv1alpha1.Role_ROLE_HUB, Produces: []string{helloType, greetingType}},
-			{Name: greet, Role: collectorv1alpha1.Role_ROLE_SPOKE, Consumes: []string{helloType, greetingType}},
+		// An operation asked on request needs the maximum age of what it produces.
+		Produces: []*collectorv1alpha2.EvidenceType{
+			{Type: helloType, Subjects: []*collectorv1alpha2.GroupKind{kind("", "Zone"), kind("", "Image")}, MaxAgeSeconds: 600,
+				Resources: []*collectorv1alpha2.GroupKind{kind("apps", "StatefulSet"), kind("apps", "Deployment")}},
+			{Type: greetingType, Subjects: []*collectorv1alpha2.GroupKind{kind("", "Image")}, MaxAgeSeconds: 600},
+		},
+		Operations: []*collectorv1alpha2.Operation{
+			{Name: "wave", Subject: kind("", "Image"), Produces: []string{helloType, greetingType},
+				When: collectorv1alpha2.When_WHEN_ON_REQUEST},
+			{Name: greet, Subject: kind("", "Image"), When: collectorv1alpha2.When_WHEN_EVERY_SUBJECT,
+				Consumes: []*collectorv1alpha2.ConsumedType{{Type: helloType},
+					{Type: greetingType, OnChange: collectorv1alpha2.OnChange_ON_CHANGE_IGNORE}}},
 		},
 	}
 
 	recorded, err := configcontroller.CapabilitiesOf(answer)
 
 	require.NoError(t, err)
+	image, zone := configv1alpha1.GroupKind{Kind: "Image"}, configv1alpha1.GroupKind{Kind: "Zone"}
 	require.Equal(t, &configv1alpha1.CollectorCapabilities{
 		Roles: []configv1alpha1.CollectorRole{configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke},
-		Produces: []configv1alpha1.ProducedType{
-			{Type: greetingType, Scope: configv1alpha1.EvidenceScopeHub},
-			{Type: helloType, Scope: configv1alpha1.EvidenceScopeSpoke},
+		Kinds: []configv1alpha1.IntroducedKind{
+			{Kind: "Image", Key: "its digest", Scope: configv1alpha1.KindScopeFleet},
+			{Kind: "Zone", Key: itsName, Scope: configv1alpha1.KindScopeCluster},
 		},
-		Consumes: []string{greetingType, helloType},
-		Watch:    configv1alpha1.CollectorWatchNotSupported,
+		Produces: []configv1alpha1.ProducedType{
+			{Type: greetingType, Subjects: []configv1alpha1.GroupKind{image}, MaxAgeSeconds: ptr.To[int64](600)},
+			{Type: helloType, Subjects: []configv1alpha1.GroupKind{image, zone}, MaxAgeSeconds: ptr.To[int64](600),
+				Resources: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}, {Group: ptr.To("apps"), Kind: "StatefulSet"}}},
+		},
+		Watch: configv1alpha1.CollectorWatchNotSupported,
 		Operations: []configv1alpha1.CollectorOperation{
-			{Name: greet, Role: ptr.To(configv1alpha1.CollectorRoleSpoke), Consumes: []string{greetingType, helloType}},
-			{Name: "wave", Role: ptr.To(configv1alpha1.CollectorRoleHub), Produces: []string{greetingType, helloType}},
+			{Name: greet, Subject: image, When: configv1alpha1.OperationWhenEverySubject, TimeoutSeconds: 600,
+				Consumes: []configv1alpha1.ConsumedType{
+					{Type: greetingType, OnChange: configv1alpha1.OnChangeIgnore},
+					{Type: helloType, OnChange: configv1alpha1.OnChangeAsk},
+				}},
+			{Name: "wave", Subject: image, When: configv1alpha1.OperationWhenOnRequest, TimeoutSeconds: 600,
+				Produces: []string{greetingType, helloType}},
 		},
 	}, recorded)
 }
 
-// The status records an operation's role and the names of the top-level properties of its parameter schema, which tell
-// the hub what the operation takes without reading the schema, and a type's declared maxAge.
-func TestTheStatusRecordsTheMaxAgeTheRoleAndTheParametersOfAnOperation(t *testing.T) {
+// The status records a type's declared maxAge, and an operation's timeout.
+func TestTheStatusRecordsTheMaxAgeAndTheTimeoutOfAnOperation(t *testing.T) {
 	answer := helloCapabilities()
 	answer.Produces[0].MaxAgeSeconds = 3600
-	answer.Operations[0].ParameterSchema = []byte(`{"type": "object", "properties": {"hosts": {}, "addresses": {}}}`)
+	answer.Operations[0].TimeoutSeconds = 90
 
 	recorded, err := configcontroller.CapabilitiesOf(answer)
 
 	require.NoError(t, err)
 	require.Equal(t, []configv1alpha1.ProducedType{
-		{Type: helloType, Scope: configv1alpha1.EvidenceScopeSpoke, MaxAgeSeconds: ptr.To[int64](3600)},
+		{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}, MaxAgeSeconds: ptr.To[int64](3600)},
 	}, recorded.Produces)
-	require.Equal(t, ptr.To(configv1alpha1.CollectorRoleSpoke), recorded.Operations[0].Role)
-	require.Equal(t, []string{"addresses", "hosts"}, recorded.Operations[0].Parameters)
-}
-
-func TestASchemaWithoutPropertiesGivesNoParameters(t *testing.T) {
-	for name, schema := range map[string]string{
-		"none": "", "no properties": `{"type": "object"}`, "an empty list": `{"properties": {}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			answer := helloCapabilities()
-			answer.Operations[0].ParameterSchema = []byte(schema)
-
-			recorded, err := configcontroller.CapabilitiesOf(answer)
-
-			require.NoError(t, err)
-			require.Empty(t, recorded.Operations[0].Parameters)
-		})
-	}
-}
-
-// The status shows a parameter's name as the collector chose it, so a name that isn't printable is left out, as one
-// that the status can't hold for its length is.
-func TestAParameterWhoseNameIsntPrintableIsLeftOut(t *testing.T) {
-	answer := helloCapabilities()
-	answer.Operations[0].ParameterSchema = []byte(`{"properties": {"points": {}, "poin\u0007ts": {}}}`)
-
-	recorded, err := configcontroller.CapabilitiesOf(answer)
-
-	require.NoError(t, err)
-	require.Equal(t, []string{"points"}, recorded.Operations[0].Parameters)
-}
-
-func TestOnlyTheFirst16ParametersAreRecorded(t *testing.T) {
-	properties := make([]string, 0, 20)
-	for i := range 20 {
-		properties = append(properties, fmt.Sprintf(`"p%02d": {}`, i))
-	}
-	answer := helloCapabilities()
-	answer.Operations[0].ParameterSchema = []byte(`{"properties": {` + strings.Join(properties, ",") + `}}`)
-
-	recorded, err := configcontroller.CapabilitiesOf(answer)
-
-	require.NoError(t, err)
-	require.Len(t, recorded.Operations[0].Parameters, 16)
-	require.Equal(t, "p00", recorded.Operations[0].Parameters[0])
-	require.Equal(t, "p15", recorded.Operations[0].Parameters[15])
+	require.Equal(t, int64(90), recorded.Operations[0].TimeoutSeconds)
 }
 
 // An override of the maxAge of a type that the collector doesn't produce is a typo, and the Collector says so.
@@ -670,9 +701,9 @@ func TestAnOverrideOfATypeTheCollectorDoesntProduceIsProducesInvalid(t *testing.
 func TestAnOverrideOfATypeThatNoOperationReturnsIsProducesInvalid(t *testing.T) {
 	const streamed = "com.example.streamed.v1alpha1"
 	e := newGraceEnv(t)
-	e.collector.answer(func(_ *collectorv1alpha1.GetInfoResponse, caps *collectorv1alpha1.GetCapabilitiesResponse) {
-		caps.Produces = append(caps.Produces, &collectorv1alpha1.EvidenceType{
-			Type: streamed, Scope: collectorv1alpha1.Scope_SCOPE_HUB, Schema: []byte(`{"type": "object"}`),
+	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		caps.Produces = append(caps.Produces, &collectorv1alpha2.EvidenceType{
+			Type: streamed, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: []byte(`{"type": "object"}`),
 		})
 	})
 	obj := e.collectorObject()
@@ -694,9 +725,25 @@ func TestAnOverrideOfATypeThatNoOperationReturnsIsProducesInvalid(t *testing.T) 
 	require.NotContains(t, ready.Message, helloType)
 }
 
+// The type that an operation returns takes an override of its maxAge.
+func TestAnOverrideOfATypeThatAnOperationReturnsIsAccepted(t *testing.T) {
+	e := newGraceEnv(t)
+	obj := e.collectorObject()
+	obj.Spec.Produces = []configv1alpha1.ProducedTypeOverride{{Type: helloType, MaxAgeSeconds: 600}}
+	require.NoError(t, e.client.Update(t.Context(), obj))
+	r := e.start()
+	e.reconcile(r)
+	e.makeAvailable()
+	e.serve()
+
+	ready := e.reconcile(r)
+
+	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason, ready.Message)
+}
+
 func TestTheSchedulesAreRecordedInOrder(t *testing.T) {
 	answer := helloCapabilities()
-	answer.Schedules = []*collectorv1alpha1.Schedule{
+	answer.Schedules = []*collectorv1alpha2.Schedule{
 		{Name: scheduleRefresh, Cron: cronEverySixHours}, {Name: scheduleCompact, Cron: cronWeekly},
 	}
 
@@ -709,25 +756,25 @@ func TestTheSchedulesAreRecordedInOrder(t *testing.T) {
 }
 
 func TestMalformedSchedulesAreRefused(t *testing.T) {
-	many := make([]*collectorv1alpha1.Schedule, 9)
+	many := make([]*collectorv1alpha2.Schedule, 9)
 	for i := range many {
-		many[i] = &collectorv1alpha1.Schedule{Name: fmt.Sprintf("schedule-%d", i), Cron: cronHourly}
+		many[i] = &collectorv1alpha2.Schedule{Name: fmt.Sprintf("schedule-%d", i), Cron: cronHourly}
 	}
 	tests := map[string]struct {
-		schedules []*collectorv1alpha1.Schedule
+		schedules []*collectorv1alpha2.Schedule
 		says      string
 	}{
-		"a schedule without a name": {[]*collectorv1alpha1.Schedule{{Cron: cronHourly}}, aboutAMissingName},
-		"a schedule without a cron": {[]*collectorv1alpha1.Schedule{{Name: scheduleRefresh}}, `"refresh"`},
+		"a schedule without a name": {[]*collectorv1alpha2.Schedule{{Cron: cronHourly}}, aboutAMissingName},
+		"a schedule without a cron": {[]*collectorv1alpha2.Schedule{{Name: scheduleRefresh}}, `"refresh"`},
 		"a name that isn't printable": {
-			[]*collectorv1alpha1.Schedule{{Name: "re\x07fresh", Cron: cronHourly}}, "printable"},
+			[]*collectorv1alpha2.Schedule{{Name: "re\x07fresh", Cron: cronHourly}}, "printable"},
 		"a name that is too long": {
-			[]*collectorv1alpha1.Schedule{{Name: strings.Repeat("a", 64), Cron: cronHourly}}, "63"},
+			[]*collectorv1alpha2.Schedule{{Name: strings.Repeat("a", 64), Cron: cronHourly}}, "63"},
 		"a cron that is too long": {
-			[]*collectorv1alpha1.Schedule{{Name: scheduleRefresh, Cron: strings.Repeat("*", 129)}}, "128"},
+			[]*collectorv1alpha2.Schedule{{Name: scheduleRefresh, Cron: strings.Repeat("*", 129)}}, "128"},
 		"a name twice": {
-			[]*collectorv1alpha1.Schedule{{Name: scheduleRefresh, Cron: cronHourly}, {Name: scheduleRefresh, Cron: "1 * * * *"}}, "twice"},
-		"more schedules than the status holds": {many, "more than the 8"},
+			[]*collectorv1alpha2.Schedule{{Name: scheduleRefresh, Cron: cronHourly}, {Name: scheduleRefresh, Cron: "1 * * * *"}}, "two schedules"},
+		"more schedules than the status holds": {many, moreThan8},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -742,50 +789,50 @@ func TestMalformedSchedulesAreRefused(t *testing.T) {
 	}
 }
 
-func TestTheSourcesAreRecordedInOrderInWholeSeconds(t *testing.T) {
+func TestTheFeedsAreRecordedInOrderInWholeSeconds(t *testing.T) {
 	built := time.Date(2026, 11, 8, 3, 0, 0, 500, time.UTC)
 	info := newFakeCollector().info
-	info.Sources = []*collectorv1alpha1.Source{
-		{Name: databaseSource, Version: "v7", BuiltTime: timestamppb.New(built)},
+	info.Feeds = []*collectorv1alpha2.Feed{
+		{Name: databaseFeed, Version: "v7", BuiltTime: timestamppb.New(built)},
 		{Name: advisoriesName, Version: "2026-11-01"},
 	}
 
-	sources, reason, message := configcontroller.SourcesOf(info)
+	feeds, reason, message := configcontroller.FeedsOf(info)
 
 	require.Empty(t, reason, message)
-	require.Equal(t, []configv1alpha1.CollectorSource{
+	require.Equal(t, []configv1alpha1.CollectorFeed{
 		{Name: advisoriesName, Version: "2026-11-01"},
-		{Name: databaseSource, Version: "v7", BuiltTime: ptr.To(metav1.NewTime(built.Truncate(time.Second)))},
-	}, sources)
+		{Name: databaseFeed, Version: "v7", BuiltTime: ptr.To(metav1.NewTime(built.Truncate(time.Second)))},
+	}, feeds)
 }
 
-func TestMalformedSourcesArePackageInvalid(t *testing.T) {
-	many := make([]*collectorv1alpha1.Source, 9)
+func TestMalformedFeedsArePackageInvalid(t *testing.T) {
+	many := make([]*collectorv1alpha2.Feed, 9)
 	for i := range many {
-		many[i] = &collectorv1alpha1.Source{Name: fmt.Sprintf("source-%d", i), Version: "v1"}
+		many[i] = &collectorv1alpha2.Feed{Name: fmt.Sprintf("feed-%d", i), Version: "v1"}
 	}
 	tests := map[string]struct {
-		sources []*collectorv1alpha1.Source
-		says    string
+		feeds []*collectorv1alpha2.Feed
+		says  string
 	}{
-		"a source without a name":    {[]*collectorv1alpha1.Source{{Version: "v1"}}, aboutAMissingName},
-		"a source without a version": {[]*collectorv1alpha1.Source{{Name: databaseSource}}, "\"" + databaseSource + "\""},
+		"a feed without a name":    {[]*collectorv1alpha2.Feed{{Version: "v1"}}, aboutAMissingName},
+		"a feed without a version": {[]*collectorv1alpha2.Feed{{Name: databaseFeed}}, "\"" + databaseFeed + "\""},
 		"a version that is too long": {
-			[]*collectorv1alpha1.Source{{Name: databaseSource, Version: strings.Repeat("v", 129)}}, "128"},
+			[]*collectorv1alpha2.Feed{{Name: databaseFeed, Version: strings.Repeat("v", 129)}}, "128"},
 		"a name twice": {
-			[]*collectorv1alpha1.Source{{Name: "a", Version: "1"}, {Name: "a", Version: "2"}}, "twice"},
-		"more sources than the status holds": {many, "more than the 8"},
+			[]*collectorv1alpha2.Feed{{Name: "a", Version: "1"}, {Name: "a", Version: "2"}}, "twice"},
+		"more feeds than the status holds": {many, moreThan8},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			info := newFakeCollector().info
-			info.Sources = tc.sources
+			info.Feeds = tc.feeds
 
-			sources, reason, message := configcontroller.SourcesOf(info)
+			feeds, reason, message := configcontroller.FeedsOf(info)
 
 			require.Equal(t, configv1alpha1.ReasonPackageInvalid, reason)
 			require.Contains(t, message, tc.says)
-			require.Nil(t, sources)
+			require.Nil(t, feeds)
 		})
 	}
 }
@@ -849,7 +896,7 @@ func newGraceEnv(t *testing.T) *graceEnv {
 		WithScheme(scheme).
 		WithObjects(&configv1alpha1.Collector{
 			ObjectMeta: metav1.ObjectMeta{Name: graceCollector, Generation: 1},
-			Spec:       configv1alpha1.CollectorSpec{Package: ptr.To(examplePackage)},
+			Spec:       configv1alpha1.CollectorSpec{Package: examplePackage},
 		}).
 		WithStatusSubresource(&configv1alpha1.Collector{}).
 		WithInterceptorFuncs(interceptor.Funcs{
@@ -991,7 +1038,7 @@ func (e *graceEnv) healthy(r *configcontroller.CollectorReconciler) {
 func (e *graceEnv) changePackage(pkg string) {
 	e.t.Helper()
 	obj := e.collectorObject()
-	obj.Spec.Package = &pkg
+	obj.Spec.Package = pkg
 	require.NoError(e.t, e.client.Update(e.t.Context(), obj))
 }
 
@@ -1426,6 +1473,9 @@ func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
 	e := newGraceEnv(t)
 	r := e.start()
 	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
+	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		caps.Roles, caps.Operations = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE}, nil
+	})
 
 	e.reconcile(r)
 	e.makeAvailable()
@@ -1442,4 +1492,205 @@ func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
 	require.Equal(t, configv1alpha1.ReasonWrongRole, e.reconcile(r).Reason)
 	require.Equal(t, written, e.collectorObject().ResourceVersion)
 	require.Nil(t, e.collectorObject().Status.LastSuccessTime)
+}
+
+// --- the runtimes, the refusals and the conflicts ---
+
+// recordingRuntime is a CollectorRuntime of the tests: it notes what the deployer tells it, and answers Refused and
+// Forget as a test says.
+type recordingRuntime struct {
+	mu        sync.Mutex
+	synced    []*records.Declared
+	synces    int
+	refused   []configv1alpha1.RefusedType
+	forgetErr error
+	forgot    []string
+}
+
+func (r *recordingRuntime) Sync(_ *configv1alpha1.Collector, d *records.Declared) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.synced, r.synces = append(r.synced, d), r.synces+1
+}
+
+func (r *recordingRuntime) Forget(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.forgetErr != nil {
+		return r.forgetErr
+	}
+	r.forgot = append(r.forgot, name)
+	return nil
+}
+
+func (r *recordingRuntime) Refused(string) []configv1alpha1.RefusedType {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.refused)
+}
+
+// last returns what the last Sync got: nothing for a collector that isn't Ready.
+func (r *recordingRuntime) last() *records.Declared {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.synced[len(r.synced)-1]
+}
+
+func TestACollectorOfV1alpha1IsUnsupportedAPIVersion(t *testing.T) {
+	e := newGraceEnv(t)
+	e.collector.answer(func(info *collectorv1alpha2.GetInfoResponse, _ *collectorv1alpha2.GetCapabilitiesResponse) {
+		info.ApiVersions = []string{oldAPIVersion}
+	})
+	r := e.start()
+	e.reconcile(r)
+	e.makeAvailable()
+	e.serve()
+
+	ready := e.reconcile(r)
+
+	require.Equal(t, metav1.ConditionFalse, ready.Status)
+	require.Equal(t, configv1alpha1.ReasonUnsupportedAPIVersion, ready.Reason)
+	require.Contains(t, ready.Message, "v1alpha1")
+	require.Contains(t, ready.Message, "v1alpha2")
+	require.True(t, meta.IsStatusConditionTrue(e.collectorObject().Status.Conditions, configv1alpha1.ConditionStalled))
+}
+
+func TestRuntimesGetTheDeclarationOfAReadyCollector(t *testing.T) {
+	e := newGraceEnv(t)
+	first, second := &recordingRuntime{}, &recordingRuntime{}
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{first, second}
+	e.reconcile(r)
+	require.Nil(t, first.last(), "the collector isn't Ready while its Deployment rolls out")
+	e.makeAvailable()
+	e.serve()
+
+	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
+
+	for _, recorded := range []*recordingRuntime{first, second} {
+		d := recorded.last()
+		require.NotNil(t, d)
+		require.Equal(t, "0.1.0", d.Version)
+		require.Len(t, d.Capabilities.Produces, 1)
+		require.Equal(t, helloType, d.Capabilities.Produces[0].Type)
+		require.JSONEq(t, `{"type": "object"}`, string(d.Capabilities.Produces[0].Schema), "each type's schema")
+		require.Equal(t, greet, d.Capabilities.Operations[0].Name)
+	}
+
+	// Settings that fail make the collector not Ready, and the runtimes get nothing.
+	e.collector.refuseSettings("the greeting must be in English")
+	require.Equal(t, configv1alpha1.ReasonSettingsInvalid, e.reconcile(r).Reason)
+	require.Nil(t, first.last())
+	require.Nil(t, second.last())
+}
+
+func TestADeletedCollectorWaitsForItsRuntimes(t *testing.T) {
+	e := newGraceEnv(t)
+	forgetting := &recordingRuntime{forgetErr: errors.New("the copies can't be deleted")}
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{forgetting}
+	e.healthy(r)
+	require.NoError(t, e.client.Delete(t.Context(), &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: graceCollector}}))
+
+	_, err := r.Reconcile(t.Context(), e.request)
+
+	require.ErrorContains(t, err, "the copies can't be deleted")
+	require.Contains(t, e.collectorObject().Finalizers, evidenceFinalizer, "the Collector stays until its runtimes forgot it")
+
+	forgetting.mu.Lock()
+	forgetting.forgetErr = nil
+	forgetting.mu.Unlock()
+	_, err = r.Reconcile(t.Context(), e.request)
+
+	require.NoError(t, err)
+	require.True(t, apierrors.IsNotFound(e.client.Get(t.Context(), e.request.NamespacedName, &configv1alpha1.Collector{})))
+	require.Equal(t, []string{graceCollector}, forgetting.forgot)
+}
+
+func TestRefusalsShowInTheStatus(t *testing.T) {
+	e := newGraceEnv(t)
+	earlier := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	later := earlier.Add(time.Hour).Add(500 * time.Millisecond)
+	first := &recordingRuntime{refused: []configv1alpha1.RefusedType{
+		{Type: greetingType, Count: 2, LastReason: "SchemaViolation", LastMessage: "the data breaks the schema", LastTime: metav1.NewTime(later)},
+		{Type: helloType, Count: 1, LastReason: "Malformed", LastMessage: "no subject", LastTime: metav1.NewTime(earlier)},
+	}}
+	second := &recordingRuntime{refused: []configv1alpha1.RefusedType{
+		{Type: greetingType, Count: 3, LastReason: "TooLarge", LastMessage: "the record is too large", LastTime: metav1.NewTime(earlier)},
+	}}
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{first, second}
+	e.healthy(r)
+
+	got := e.collectorObject().Status.Refusals
+	require.Len(t, got, 2, "sorted by type")
+	require.Equal(t, greetingType, got[0].Type)
+	require.Equal(t, int64(5), got[0].Count, "the counts add up")
+	require.Equal(t, "SchemaViolation", got[0].LastReason, "the latest reason stands")
+	require.Equal(t, "the data breaks the schema", got[0].LastMessage)
+	require.True(t, got[0].LastTime.Equal(&metav1.Time{Time: later.Truncate(time.Second)}), "the latest time, in whole seconds")
+	require.Equal(t, helloType, got[1].Type)
+	require.Equal(t, int64(1), got[1].Count)
+
+	written := e.collectorObject().ResourceVersion
+	e.reconcile(r)
+	require.Equal(t, written, e.collectorObject().ResourceVersion, "an unchanged tally writes nothing")
+
+	second.mu.Lock()
+	second.refused[0].Count = 4
+	second.mu.Unlock()
+	e.reconcile(r)
+	require.Equal(t, int64(6), e.collectorObject().Status.Refusals[0].Count)
+}
+
+func TestAConflictShowsAsConflicted(t *testing.T) {
+	e := newGraceEnv(t)
+	conflict := "The type com.example.hello.v1alpha1 is also declared by the Collector other."
+	r := e.start()
+	r.Conflicts = func(string) string { return conflict }
+	e.healthy(r)
+
+	conflicted := meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionConflicted)
+	require.NotNil(t, conflicted)
+	require.Equal(t, metav1.ConditionTrue, conflicted.Status)
+	require.Equal(t, configv1alpha1.ReasonTypeConflict, conflicted.Reason)
+	require.Equal(t, conflict, conflicted.Message)
+	require.Equal(t, configv1alpha1.ReasonHealthy, e.collectorReady().Reason, "a conflicting Collector is still Ready")
+
+	conflict = ""
+	e.reconcile(r)
+	conflicted = meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionConflicted)
+	require.NotNil(t, conflicted)
+	require.Equal(t, metav1.ConditionFalse, conflicted.Status)
+	require.Equal(t, configv1alpha1.ReasonNoConflict, conflicted.Reason)
+
+	// Without a check there is no condition: a deployer that doesn't know the catalog says nothing of it.
+	unchecked := e.start()
+	e.reconcile(unchecked)
+	require.Nil(t, meta.FindStatusCondition(e.collectorObject().Status.Conditions, configv1alpha1.ConditionConflicted))
+}
+
+// A transient error within the grace records nothing, and the stored status still reads Ready: the runtimes keep their
+// view of the collector, and are told nothing, until a reconcile says more or the errors outlast the grace.
+func TestARuntimeKeepsItsViewThroughATransientError(t *testing.T) {
+	e := newGraceEnv(t)
+	kept := &recordingRuntime{}
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{kept}
+	e.healthy(r)
+	declared, synces := kept.last(), kept.synces
+	require.NotNil(t, declared)
+	e.changePackage("artifacts.example/vexplain/hello:0.2.0")
+	e.refuse = func(verb string, obj client.Object) error {
+		if _, ok := obj.(*appsv1.Deployment); ok && verb == verbUpdate {
+			return apierrors.NewInternalError(errors.New("the API server is busy"))
+		}
+		return nil
+	}
+
+	_, err := e.reconcileFailing(r)
+
+	require.True(t, apierrors.IsInternalError(err), err)
+	require.Equal(t, synces, kept.synces, "the runtime isn't told of a reconcile that found nothing")
+	require.Same(t, declared, kept.last(), "its last declaration stands")
 }

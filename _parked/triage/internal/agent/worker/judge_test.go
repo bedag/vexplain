@@ -64,8 +64,8 @@ import (
 	"github.com/bedag/vexplain/internal/metrics"
 	"github.com/bedag/vexplain/internal/settings"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
-	subjects "github.com/bedag/vexplain/sdk/subject"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
+	subjects "github.com/bedag/vexplain/sdk/v1alpha1/subject"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 

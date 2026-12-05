@@ -28,20 +28,20 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 const (
@@ -51,8 +51,9 @@ const (
 	checkOwn      = "Presence/leaves out vexplain's own pods"
 	checkLabelled = "Presence/counts the own-pod label only in the operator's namespace"
 	checkNode     = "Presence/gives the node and the platform of each pod that it lists"
+	checkNamed    = "Presence/names each listed pod's workload among the record's resources"
 	checkContains = "Presence/names the containers that the pods run, when it names any"
-	checkSchema   = "Presence/every event's data validates against its type's schema"
+	checkSchemaOf = "Presence/every record's data validates against its type's schema"
 
 	// managedBy is the label that the suite puts on the namespaces and the node it creates, so that anyone can tell
 	// them, as a selector.
@@ -62,14 +63,18 @@ const (
 
 	// The labels of a node that say its platform.
 	osLabel, archLabel = "kubernetes.io/os", "kubernetes.io/arch"
+
+	// slowWait is the bound of a test of a collector that is only slow: a loaded runner with the race detector can
+	// take longer than the second that the other tests give a pod that never comes.
+	slowWait = 5 * time.Second
 )
 
 // presenceChecks are the checks that a presence collector adds, in the order that they run.
 var presenceChecks = []string{
-	"Presence", checkPrepared, checkSelected, checkExcluded, checkOwn, checkLabelled, checkNode, checkContains,
-	"Presence/every event is valid evidence",
-	"Presence/every event is of a declared type",
-	checkSchema,
+	"Presence", checkPrepared, checkSelected, checkExcluded, checkOwn, checkLabelled, checkNode, checkNamed, checkContains,
+	"Presence/every record is of a declared type",
+	"Presence/every record is valid",
+	checkSchemaOf,
 }
 
 // cluster is the API server of the presence tests. It starts when the first test needs it, and TestMain stops it.
@@ -148,9 +153,12 @@ type flaws struct {
 	omitPlatform  bool // names the node, and not the platform
 	wrongNode     bool // names a node that the pod doesn't run on
 	wrongPlatform bool // names a platform that the node's labels don't say
+	noResources   bool // names no workload among the record's resources
+	wrongResource bool // names the pod in another namespace
+	wrongKind     bool // names the pod as a Deployment, which it isn't
 	workloadsOnly bool // lists a pod as a workload, and the pods of a workload not at all
 
-	// The presence of a pod may name its containers: a kind that the schema doesn't know breaks the event.
+	// The presence of a pod may name its containers: a kind that the schema doesn't know breaks the record.
 	unknownContainerKind bool // names a container of a kind that presence doesn't have
 	wrongContainerName   bool // names a container that the pod doesn't have
 
@@ -196,15 +204,20 @@ func (p *presenceCollector) Info() collector.Info {
 }
 
 func (p *presenceCollector) Capabilities() collector.Capabilities {
-	schema, _ := evidence.Schema(evidence.TypePresence)
+	presenceSchema, _ := evidence.Schema(evidence.TypePresence)
 	roles := []collector.Role{collector.RoleSpoke}
 	if p.flaws.hubOnly {
 		roles = []collector.Role{collector.RoleHub}
 	}
 	return collector.Capabilities{
-		Roles:    roles,
-		Produces: []collector.EvidenceType{{Type: evidence.TypePresence, Scope: collector.ScopeSpoke, Schema: schema}},
-		Watches:  !p.flaws.doesNotWatch,
+		Roles: roles,
+		Kinds: []collector.Kind{{GroupKind: evidence.KindImage, Key: "digest of the image that runs",
+			Scope: collector.KindScopeFleet}},
+		Produces: []collector.EvidenceType{{
+			Type: evidence.TypePresence, Subjects: []schema.GroupKind{evidence.KindImage},
+			Resources: evidence.WorkloadKinds, Schema: presenceSchema,
+		}},
+		Watches: !p.flaws.doesNotWatch,
 		Permissions: []collector.Permission{{
 			APIGroups: []string{""}, Resources: []string{"pods", "namespaces"}, Verbs: []string{"list", "watch"},
 		}},
@@ -212,19 +225,16 @@ func (p *presenceCollector) Capabilities() collector.Capabilities {
 }
 
 func (p *presenceCollector) Watch(ctx context.Context, req collector.WatchRequest, sink collector.Sink) error {
-	events, err := p.snapshot(ctx, req.Context)
+	records, err := p.snapshot(ctx, req.Context)
 	if err != nil {
 		return err
 	}
-	if err := sink.SnapshotStart(); err != nil {
-		return err
-	}
-	for _, e := range events {
-		if err := sink.Event(e); err != nil {
+	for _, r := range records {
+		if err := sink.Put(r); err != nil {
 			return err
 		}
 	}
-	if err := sink.SnapshotEnd(); err != nil {
+	if err := sink.Synced(); err != nil {
 		return err
 	}
 	<-ctx.Done()
@@ -265,7 +275,7 @@ func digestOf(imageID string) (digest, repository string, ok bool) {
 	return digest, repository, ok && strings.HasPrefix(digest, "sha256:")
 }
 
-func (p *presenceCollector) snapshot(ctx context.Context, c collector.Context) ([]cloudevents.Event, error) {
+func (p *presenceCollector) snapshot(ctx context.Context, c collector.Context) ([]collector.Record, error) {
 	if p.flaws.listNothing {
 		return nil, nil
 	}
@@ -320,18 +330,18 @@ func (p *presenceCollector) snapshot(ctx context.Context, c collector.Context) (
 			}
 		}
 	}
-	var events []cloudevents.Event
+	var records []collector.Record
 	for digest, running := range listed {
 		if p.flaws.leakWorkloads {
 			running = every[digest]
 		}
-		e, err := presenceOf(digest, repositories[digest], running, platforms, flaws)
+		r, err := presenceOf(digest, repositories[digest], running, platforms, flaws)
 		if err != nil {
 			return nil, err
 		}
-		events = append(events, e)
+		records = append(records, r)
 	}
-	return events, nil
+	return records, nil
 }
 
 // skips says whether the collector leaves a pod out: it is one of vexplain's own, or the scope excludes it.
@@ -372,14 +382,15 @@ func (p *presenceCollector) platforms(ctx context.Context) (map[string]string, e
 	return platforms, nil
 }
 
-// presenceOf returns the event about an image that the pods run. Each pod is its own workload, and its pods list
-// it, with its node and the node's platform, except for the flaws.
+// presenceOf returns the record about an image that the pods run. Each pod is its own workload, which the record's
+// resources name, and its pods list it, with its node and the node's platform, except for the flaws.
 func presenceOf(digest, repository string, pods []corev1.Pod, platforms map[string]string,
-	flaws flaws) (cloudevents.Event, error) {
+	flaws flaws) (collector.Record, error) {
 	slices.SortFunc(pods, func(a, b corev1.Pod) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
 	data := evidence.Presence{DigestKind: "RepoDigest", Repositories: []string{repository}}
+	resources := make([]collector.Ref, 0, len(pods))
 	for _, pod := range pods {
 		running := evidence.PresencePod{Name: pod.Name, Node: pod.Spec.NodeName, Platform: platforms[pod.Spec.NodeName]}
 		switch {
@@ -401,14 +412,23 @@ func presenceOf(digest, repository string, pods []corev1.Pod, platforms map[stri
 			}
 			name := container.Name
 			if flaws.wrongContainerName {
-				name = "other"
+				name = "renamed"
 			}
 			running.Containers = append(running.Containers, evidence.PresenceContainer{Name: name, Kind: kind})
 		}
+		resource := collector.Ref{Kind: "Pod", Namespace: pod.Namespace, Name: pod.Name}
+		switch {
+		case flaws.noResources:
+			resource = collector.Ref{}
+		case flaws.wrongResource:
+			resource.Namespace = "elsewhere"
+		case flaws.wrongKind:
+			resource.Group, resource.Kind = "apps", "Deployment"
+		}
+		if resource != (collector.Ref{}) {
+			resources = append(resources, resource)
+		}
 		workload := evidence.PresenceWorkload{
-			Subject: subject.ForWorkload(subject.Workload{
-				Cluster: "cluster-a", Namespace: pod.Namespace, Kind: "Pod", Name: pod.Name,
-			}),
 			Kind: "Pod", Namespace: pod.Namespace, Name: pod.Name, UID: string(pod.UID),
 			Pods: []evidence.PresencePod{running},
 		}
@@ -417,7 +437,15 @@ func presenceOf(digest, repository string, pods []corev1.Pod, platforms map[stri
 		}
 		data.Workloads = append(data.Workloads, workload)
 	}
-	return evidence.New(evidence.TypePresence, subject.Image(digest), data, evidence.WithSource(eventSource))
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return collector.Record{}, err
+	}
+	return collector.Record{
+		Type:      evidence.TypePresence,
+		Subject:   collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: digest},
+		Resources: resources, Time: observed, Data: raw,
+	}, nil
 }
 
 // presenceTarget serves a presence collector with the flaws, and returns a target for it with a client of the
@@ -434,7 +462,7 @@ func presenceTargetOf(t *testing.T, f flaws) (conformance.Target, *presenceColle
 	api := startCluster(t)
 	c := &presenceCollector{reader: api, flaws: f}
 	return conformance.Target{
-		Dial:     serve(t, c),
+		Dial:     serve(t, c, bookmarkEvery),
 		Settings: json.RawMessage(`{}`),
 		Context:  testContext(),
 		Client:   api,
@@ -471,14 +499,18 @@ func TestEachBreakOfThePresenceContractFailsItsCheck(t *testing.T) {
 			[]string{checkNode}, `"node-b"`},
 		{"it names a platform that the labels of the node don't say", flaws{wrongPlatform: true},
 			[]string{checkNode}, `"linux/arm64"`},
+		{"it names no workload among the resources", flaws{noResources: true}, []string{checkNamed}, "resources"},
+		{"it names the pod in another namespace", flaws{wrongResource: true}, []string{checkNamed}, "resources"},
+		{"it names the pod as a kind of workload that it isn't", flaws{wrongKind: true}, []string{checkNamed}, "kind Pod"},
 		{"it lists a pod as a workload and not among the pods of a workload", flaws{workloadsOnly: true},
 			[]string{checkNode}, "among the pods"},
 		{"it names linux/amd64 as the platform of every pod, and never reads the labels of the node",
 			flaws{hardCodePlatform: true}, []string{checkNode}, "linux/arm64"},
+		// The SDK's server ends a stream whose record breaks the schema, so the initial records never end.
 		{"it names a container of a kind that presence doesn't have", flaws{unknownContainerKind: true},
-			[]string{"Watch/spoke/every event's data validates against its type's schema", checkContains, checkSchema}, ""},
+			[]string{"Watch/spoke/reaches initial_events_end in time", checkPrepared}, "Internal"},
 		{"it names a container that the pod doesn't have", flaws{wrongContainerName: true},
-			[]string{checkContains}, "{other Container}"},
+			[]string{checkContains}, "{renamed Container}"},
 		{"it takes every pod of the operator's namespace for vexplain's own, and not only those with the label",
 			flaws{skipOperatorNamespace: true}, []string{checkSelected}, "operator's namespace"},
 	}
@@ -508,7 +540,7 @@ func TestThePresenceCheckWaitsForWhatACacheHasntSeen(t *testing.T) {
 			target, c := presenceTargetOf(t, test.flaws)
 
 			rec := newRecorder()
-			conformance.RunWithin(rec, target, slowWait, slowWait)
+			conformance.RunWithinPresence(rec, target, initialWait, slowWait)
 
 			requirePassed(t, rec, presenceChecks...)
 			require.Equal(t, 3, c.presenceSnapshots(), "the first two snapshots lacked what the cache hadn't seen")

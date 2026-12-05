@@ -489,6 +489,78 @@ func TestAGuardKeyedByTheFindingHoldsOpenWhatItCantCheck(t *testing.T) {
 	}}, f.judge(t, ev, image, shop).Verdicts)
 }
 
+// A record that is missing says why, as Input.Missing tells it: the subject's own result of a findings source without
+// a fresh record, and a rule held open by an input without one, end with it. Missing hears the type and what the record
+// would be about: the subject for the findings source, a key's subject for a keyed input, and the resource for an input
+// about it. Where it says nothing, the message stays as it is.
+func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
+	shop := deploymentRef(clusterA, "shop")
+	vulnerability := func(id string) playbook.Ref {
+		return playbook.Ref{Group: playbooktest.Vulnerability.Group, Kind: playbooktest.Vulnerability.Kind, Name: id}
+	}
+	type missing struct {
+		evidenceType string
+		about        playbook.Ref
+	}
+	const (
+		scanFailed = "match of vulnerabilities waits for example.sbom.v1alpha1: " +
+			"scan of scanner failed: NotFound: manifest unknown"
+		notAnswered = "look-up of advisories hasn't answered yet"
+		readFailed  = "read of configs failed: Unavailable: the cluster doesn't answer"
+	)
+	whys := map[missing]string{
+		{playbooktest.VulnerablePackages, image}:           scanFailed,
+		{playbooktest.KnownExploited, vulnerability(cve2)}: notAnswered,
+		{playbooktest.WorkloadConfig, shop}:                readFailed,
+	}
+	judge := func(t *testing.T, f fixtures, ev *playbooktest.Evidence) []playbook.Verdict {
+		t.Helper()
+		in := f.input(ev, image, shop)
+		in.Missing = func(evidenceType string, about playbook.Ref) string { return whys[missing{evidenceType, about}] }
+		got, err := f.compile(t).Judge(t.Context(), in)
+		require.NoError(t, err)
+		return got.Verdicts
+	}
+
+	t.Run("a findings source without a record", func(t *testing.T) {
+		require.Equal(t, ownResult(shop, failure, "no record of example.vulnerable-packages.v1alpha1 is about the subject: "+
+			"the findings source is missing: "+scanFailed, nil), judge(t, cves(), &playbooktest.Evidence{})[0])
+	})
+	t.Run("a findings source of stale records alone", func(t *testing.T) {
+		f := cves()
+		f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
+		findings := findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA)))
+		findings.Time = now.Add(-2 * time.Hour)
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.VulnerablePackages, findings)
+		require.Equal(t, ownResult(shop, failure, "the findings source example.vulnerable-packages.v1alpha1 is stale: its "+
+			"newest record is from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s: "+scanFailed, nil),
+			judge(t, f, ev)[0])
+	})
+	t.Run("rules held open by a keyed input and by an input about the resource", func(t *testing.T) {
+		f := cves()
+		f.pb.Spec.Rules = entries([]string{knownExploited, "feature-on", "removed"})
+		f.rules[knownExploited] = ruleOf(configv1alpha1.RuleOutcomeWarn, "kev.exploited", "'known to be exploited'",
+			configv1alpha1.RuleInput{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")})
+		f.rules["feature-on"] = ruleOf(configv1alpha1.RuleOutcomeWarn, "!config.featureDisabled", "'the feature is on'",
+			configv1alpha1.RuleInput{Name: "config", Type: playbooktest.WorkloadConfig})
+		f.rules["removed"] = ruleOf(configv1alpha1.RuleOutcomePass, "true", "'removed in a later layer'")
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, ptr.To[int32](100),
+			vulnerabilities(vulnerable(cve1, pkgA), vulnerable(cve2, pkgB), vulnerable(cve3, pkgC))))
+		ev.Set(playbooktest.KnownExploited, record(t, vulnerability(cve1), "advisories", `{"exploited": false}`))
+		heldOpen := func(id, pkg, rule, lacked, why string) playbook.Verdict {
+			return playbook.Verdict{Finding: findingKey(id, pkg), Resource: shop, Outcome: warn, Rule: rule,
+				Message: "held open: " + rule + " couldn't run: no fresh record of " + lacked + why}
+		}
+		require.Equal(t, []playbook.Verdict{
+			heldOpen(cve1, pkgA, "feature-on", playbooktest.WorkloadConfig, ": "+readFailed),
+			heldOpen(cve2, pkgB, knownExploited, playbooktest.KnownExploited, ": "+notAnswered),
+			heldOpen(cve3, pkgC, knownExploited, playbooktest.KnownExploited, ""),
+		}, judge(t, f, ev)[1:])
+	})
+}
+
 // A rule that reads only the subject's evidence holds for every resource, and each entry is a finding of its own to
 // it: it runs once per entry, not once per resource.
 func TestRulesOnTheSubjectsEvidenceRunOncePerEntry(t *testing.T) {

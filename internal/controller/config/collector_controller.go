@@ -25,7 +25,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -50,10 +49,13 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
+	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
 // The deployer reads the Collectors, adds and removes its finalizer, and writes their status.
@@ -73,11 +75,9 @@ const (
 	// eventReasonCollectorUnhealthy is the reason of the Warning event that a Collector gets when it turns to
 	// Ready=False.
 	eventReasonCollectorUnhealthy = "CollectorUnhealthy"
-	// evidenceFinalizer keeps a deleted Collector until the deployer has deleted the collector's TLS Secret and closed
-	// the pool's connection to it.
+	// evidenceFinalizer keeps a deleted Collector until the deployer has deleted the collector's TLS Secret, closed
+	// the pool's connection to it, and the runtimes forgot it.
 	evidenceFinalizer = "vexplain.bedag.ch/evidence"
-	// apiVersion is the version of the collector API that this operator speaks.
-	apiVersion = "v1alpha1"
 	// healthGrace is how long after the operator's start, or after a collector's certificate was issued again, a
 	// call of the collector that fails says nothing about its health. A start that makes a new authority issues every
 	// certificate again, and a collector refuses the operator until the kubelet has updated its mounted Secret, within
@@ -96,6 +96,19 @@ const (
 	grantReview = 2 * time.Second
 )
 
+// CollectorRuntime runs a collector's work besides its Deployment. The deployer tells it of each Collector after each
+// reconcile, shows what it refused, and lets a deleted Collector go only once it forgot it.
+type CollectorRuntime interface {
+	// Sync tells the runtime of the Collector as the reconcile left it. d is what the collector declared while it is
+	// Ready, and nil while it isn't. It isn't called for a reconcile that learnt nothing: one that left the review of a
+	// grant to the next, or failed with an error that may pass within the grace. The runtime keeps what it has.
+	Sync(c *configv1alpha1.Collector, d *records.Declared)
+	// Forget deletes what the runtime wrote for the collector. An error is tried again.
+	Forget(ctx context.Context, collector string) error
+	// Refused lists the types of records that the runtime refused from the collector, each with its tally.
+	Refused(collector string) []configv1alpha1.RefusedType
+}
+
 // CollectorReconciler is the deployer: it runs the collector that each Collector installs, from its package, and
 // keeps its Ready condition.
 //
@@ -109,7 +122,7 @@ const (
 // policy stops allowing it.
 //
 // Ready is Unknown with Progressing while the Deployment rolls out, and then False for the first thing that keeps the
-// collector from being used: RuntimeConfigInvalid, IncompatibleAPI, PackageInvalid, ProducesInvalid, TriggersInvalid,
+// collector from being used: RuntimeConfigInvalid, UnsupportedAPIVersion, PackageInvalid, ProducesInvalid, TriggersInvalid,
 // SettingsInvalid, PermissionsNotAllowed or MissingPermissions. Otherwise it follows the health check: True with Healthy, or False with
 // CollectorFailing. A collector that can't be reached, because the call fails or its Deployment has no available
 // replica after its rollout, is failing too. Within the grace after a start, or after the collector's certificate was
@@ -118,10 +131,9 @@ const (
 // coming back for longer than the grace, counts as the collector not being reached, since Ready can't say that it
 // works. A failed reconcile is tried again within a resync. A change to False records the CollectorUnhealthy event.
 //
-// A deleted Collector keeps the deployer's finalizer until the deployer has deleted its TLS Secret, and closed the
-// pool's connection to it.
-//
-// A Collector of an MCP server gets nothing deployed and nothing granted (checkMCP).
+// Each runtime is told of the Collector after each reconcile, with what the collector declared while it is Ready, and
+// shows what it refused, which the status lists. A deleted Collector keeps the deployer's finalizer until the deployer
+// has deleted its TLS Secret, closed the pool's connection to it, and every runtime forgot it.
 //
 // The deployer writes certificates, so it runs on the leader only, as every controller does: two processes would issue
 // each other's certificates again and again.
@@ -137,8 +149,6 @@ type CollectorReconciler struct {
 	// issues to the operator. The scheduler fires the collectors' schedules through the same pool.
 	Authority *certs.Authority
 	Pool      *collectorclient.Pool
-	// MCP lists the tools of the servers that the MCP collectors name.
-	MCP *collectorclient.MCPPool
 	// OperatorNamespace is where the collectors run.
 	OperatorNamespace string
 	// Resync is how long the deployer waits before it checks a collector again: its health check, its answers, its
@@ -153,6 +163,11 @@ type CollectorReconciler struct {
 	// Runs says whether the manager runs a role. A collector that takes none of the roles that it runs is WrongRole,
 	// and isn't used. Nil means that every role runs.
 	Runs func(configv1alpha1.CollectorRole) bool
+	// Runtimes run the collectors' work besides their Deployments, such as their streams and operations.
+	Runtimes []CollectorRuntime
+	// Conflicts says what of a collector's declaration conflicts with another Collector's in the catalog, as a
+	// message, and nothing when it doesn't. Nil means that nothing checks, and no Conflicted condition is kept.
+	Conflicts func(collector string) string
 
 	// mu guards started, issued, owned, failing and deferred.
 	mu sync.Mutex
@@ -190,9 +205,31 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		r.Scheduler.Forget(obj.Name)
 		return ctrl.Result{}, r.finalize(ctx, &obj)
 	}
-	// The scheduler takes the Collector as the reconcile leaves it, whatever came of the reconcile: Ready for the
-	// generation that the deployer checked, or not, with the schedules that run and its run-now annotation.
-	defer r.Scheduler.Sync(&obj)
+	var found finding
+	// kept says that a transient error within the grace ended the reconcile, which records nothing.
+	var kept bool
+	// The scheduler and the runtimes take the Collector as the reconcile leaves it, whatever came of the reconcile: Ready
+	// for the generation that the deployer checked, or not, with the schedules that run and its run-now annotation. A
+	// check that left a review of the grant to the next says nothing of the collector, and they keep what they have; so
+	// does a transient error within the grace, for the runtimes, which keep their view of a collector that the status
+	// still reads as Ready.
+	defer func() {
+		if found.reviewSoon {
+			return
+		}
+		r.Scheduler.Sync(&obj)
+		if kept {
+			return
+		}
+		var declared *records.Declared
+		if ready := meta.FindStatusCondition(obj.Status.Conditions, configv1alpha1.ConditionReady); ready != nil &&
+			ready.Status == metav1.ConditionTrue && ready.Reason == configv1alpha1.ReasonHealthy {
+			declared = found.declared
+		}
+		for _, rt := range r.Runtimes {
+			rt.Sync(&obj, declared)
+		}
+	}()
 	if controllerutil.AddFinalizer(&obj, evidenceFinalizer) {
 		if err := r.Update(ctx, &obj); err != nil {
 			return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -211,6 +248,8 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		if recordErr := r.record(ctx, &obj, found); recordErr != nil {
 			logf.FromContext(ctx).Error(recordErr, "Could not write the Ready condition of the Collector")
 		}
+	default:
+		kept = true
 	}
 	if err != nil {
 		return ctrl.Result{}, err
@@ -253,9 +292,11 @@ type finding struct {
 	digest       *string
 	version      *string
 	capabilities *configv1alpha1.CollectorCapabilities
-	// sources are what GetInfo reported. They are recorded when sourcesKnown, even when there are none.
-	sources      []configv1alpha1.CollectorSource
-	sourcesKnown bool
+	// feeds are what GetInfo reported. They are recorded when feedsKnown, even when there are none.
+	feeds      []sdkcollector.Feed
+	feedsKnown bool
+	// declared is what the runtimes get while the collector is Ready.
+	declared *records.Declared
 	// schedules are the schedules that run: those that the collector declares, with the cron expressions of
 	// spec.triggers. They are recorded when schedulesKnown, even when there are none.
 	schedules      []configv1alpha1.CollectorSchedule
@@ -287,9 +328,6 @@ func (r *refusal) of(found finding) finding {
 // until then; Reconcile decides whether the error says that the collector can't be reached. A write that the API
 // server refuses is no error: it is RuntimeConfigInvalid.
 func (r *CollectorReconciler) check(ctx context.Context, obj *configv1alpha1.Collector) (finding, error) {
-	if obj.Spec.MCP != nil {
-		return r.checkMCP(ctx, obj), nil
-	}
 	// The certificate comes first, whatever else fails: a running collector needs one that the authority kept in the
 	// Secret vexplain-collector-ca issued, and one renewed in time.
 	renewed, err := r.Authority.EnsureServer(ctx, obj.Name)
@@ -348,31 +386,6 @@ func (r *CollectorReconciler) check(ctx context.Context, obj *configv1alpha1.Col
 	return found, err
 }
 
-// checkMCP connects to the MCP server that obj names, and lists its tools. The collector is healthy while the server
-// serves every tool on the Collector's list, and ToolsMissing while it lacks one. A server that can't be reached is
-// failing at once: no certificate of vexplain's makes it wait for a grace. The deployer deploys and grants nothing for
-// it.
-func (r *CollectorReconciler) checkMCP(ctx context.Context, obj *configv1alpha1.Collector) finding {
-	tools, err := Within(ctx, func(ctx context.Context) ([]*mcp.Tool, error) { return r.MCP.Tools(ctx, obj.Name) })
-	if err != nil {
-		return finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonCollectorFailing, message: err.Error(),
-			progress: conditions.Stalled}
-	}
-	var missing []string
-	for _, name := range obj.Spec.MCP.Tools {
-		if !slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == name }) {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) > 0 {
-		return refuse(configv1alpha1.ReasonToolsMissing, "The MCP server doesn't serve these tools on the Collector's "+
-			"list: %s.", strings.Join(missing, ", ")).of(finding{})
-	}
-	now := r.now()
-	return finding{status: metav1.ConditionTrue, reason: configv1alpha1.ReasonHealthy, succeeded: &now,
-		message: "The MCP server serves every tool on the Collector's list."}
-}
-
 // refusalOf returns the finding of a refusal, or nothing for none.
 func refusalOf(refused *refusal) finding {
 	if refused == nil {
@@ -415,7 +428,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetInfoResponse, error) {
+	info, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
 	if err != nil {
@@ -425,24 +438,25 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	sources, refused := sourcesOf(info)
+	feeds, refused := feedsOf(info)
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha1.GetCapabilitiesResponse, error) {
+	answer, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {
 		return r.unreachable(name, err), nil
 	}
-	capabilities, declares, err := capabilitiesOf(answer, r.OperatorNamespace)
+	declared, capabilities, declares, err := capabilitiesOf(answer, r.OperatorNamespace)
 	if err != nil {
 		return refuse(configv1alpha1.ReasonPackageInvalid, "The collector's answer to GetCapabilities is malformed: %v.", err).
 			of(finding{}), nil
 	}
 
 	// What the package declares is recorded from here on, whatever keeps the collector from being used.
-	found := finding{version: &version, capabilities: capabilities, sources: sources, sourcesKnown: true}
+	found := finding{version: &version, capabilities: capabilities, feeds: feeds, feedsKnown: true,
+		declared: &records.Declared{Version: version, Feeds: feeds, Capabilities: declared}}
 	if refused := checkProduces(obj.Spec.Produces, capabilities); refused != nil {
 		return refused.of(found), nil
 	}
@@ -573,9 +587,11 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 	if found.capabilities != nil {
 		obj.Status.Capabilities = found.capabilities
 	}
-	if found.sourcesKnown {
-		obj.Status.Sources = found.sources
+	if found.feedsKnown {
+		obj.Status.Feeds = feedStatuses(found.feeds)
 	}
+	obj.Status.Refusals = r.refusals(obj.Name)
+	r.recordConflict(obj)
 	if found.schedulesKnown {
 		obj.Status.Schedules = scheduleStatuses(found.schedules, obj.Status.Schedules)
 	}
@@ -605,9 +621,54 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 	return nil
 }
 
+// refusals returns what the runtimes refused from the collector, merged by type: the counts add up, and the latest
+// reason, message and time stand. It is sorted by type, and the times are whole seconds, as the API keeps them, so that
+// a tally that doesn't change leaves the status as it is.
+func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.RefusedType {
+	merged := map[string]configv1alpha1.RefusedType{}
+	for _, rt := range r.Runtimes {
+		for _, refused := range rt.Refused(collector) {
+			refused.LastTime = metav1.NewTime(refused.LastTime.Truncate(time.Second))
+			known, ok := merged[refused.Type]
+			switch {
+			case !ok:
+				merged[refused.Type] = refused
+			case refused.LastTime.After(known.LastTime.Time):
+				refused.Count += known.Count
+				merged[refused.Type] = refused
+			default:
+				known.Count += refused.Count
+				merged[refused.Type] = known
+			}
+		}
+	}
+	list := make([]configv1alpha1.RefusedType, 0, len(merged))
+	for _, refused := range merged {
+		list = append(list, refused)
+	}
+	slices.SortFunc(list, func(a, b configv1alpha1.RefusedType) int { return strings.Compare(a.Type, b.Type) })
+	return list[:min(len(list), streams.MaxRefusedTypes)]
+}
+
+// recordConflict sets the Conflicted condition from what the catalog says, or removes it where nothing checks.
+func (r *CollectorReconciler) recordConflict(obj *configv1alpha1.Collector) {
+	if r.Conflicts == nil {
+		meta.RemoveStatusCondition(&obj.Status.Conditions, configv1alpha1.ConditionConflicted)
+		return
+	}
+	conflicted := metav1.Condition{Type: configv1alpha1.ConditionConflicted, Status: metav1.ConditionFalse,
+		Reason: configv1alpha1.ReasonNoConflict, Message: "No type that the collector declares is declared by another Collector.",
+		ObservedGeneration: obj.Generation}
+	if message := r.Conflicts(obj.Name); message != "" {
+		conflicted.Status, conflicted.Reason, conflicted.Message = metav1.ConditionTrue, configv1alpha1.ReasonTypeConflict,
+			Truncate(text.Printable(message))
+	}
+	meta.SetStatusCondition(&obj.Status.Conditions, conflicted)
+}
+
 // finalize deletes the TLS Secret of the collector of a deleted Collector itself, so that its key goes even when the
-// Secret never got the Collector as its owner. It closes the pool's connection to the collector, and then lets the
-// Collector go. The rest of what the deployer made for the collector goes by garbage collection, since the Collector
+// Secret never got the Collector as its owner. It closes the pool's connection to the collector, has every runtime
+// forget it, and then lets the Collector go. The rest of what the deployer made for the collector goes by garbage collection, since the Collector
 // owns it. A step that fails is returned, and the whole is tried again: each step does nothing the second time.
 func (r *CollectorReconciler) finalize(ctx context.Context, obj *configv1alpha1.Collector) error {
 	if !controllerutil.ContainsFinalizer(obj, evidenceFinalizer) {
@@ -618,6 +679,11 @@ func (r *CollectorReconciler) finalize(ctx context.Context, obj *configv1alpha1.
 		return fmt.Errorf("delete the TLS Secret of collector %s: %w", obj.Name, err)
 	}
 	r.Pool.Forget(obj.Name)
+	for _, rt := range r.Runtimes {
+		if err := rt.Forget(ctx, obj.Name); err != nil {
+			return fmt.Errorf("forget collector %s: %w", obj.Name, err)
+		}
+	}
 	r.mu.Lock()
 	delete(r.issued, obj.Name)
 	delete(r.owned, obj.Name)

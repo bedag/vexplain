@@ -47,9 +47,8 @@ const (
 var typePlaces = map[string][][]string{
 	"config.vexplain.bedag.ch_collectors.yaml": {
 		{statusField, capabilitiesField, producesField, items, typeField},
-		{statusField, capabilitiesField, "consumes", items},
 		{statusField, capabilitiesField, "operations", items, "produces", items},
-		{statusField, capabilitiesField, "operations", items, "consumes", items},
+		{statusField, capabilitiesField, "operations", items, "consumes", items, typeField},
 	},
 	"config.vexplain.bedag.ch_playbooks.yaml": {
 		{specField, findingsField, typeField},

@@ -72,10 +72,15 @@ spec:
           initialDelaySeconds: 5
           periodSeconds: 10
           timeoutSeconds: 5
-        # The memory follows one write of the largest record that a request admits, as measured: a create holds up to
-        # about 15 times the record's data at its peak, beside the history of up to twice the data that the server
-        # keeps for its watches, and SQLite's allocations. The spoke admits data of about 30 MiB: 768Mi, with the
-        # runtime's soft limit at 600MiB. The hub's overlay raises both.
+        # The memory follows one write of the largest record that a request admits, as measured: a create of plain
+        # data holds up to about 15 times the data at its peak, beside the history of up to twice the data that the
+        # server keeps for its watches, and SQLite's allocations. On kind, with samples two seconds apart, a create of
+        # plain data of 30 MiB took the spoke's memory to 712 MiB, 596 MiB of it anonymous; one of the largest record
+        # that vexplain writes there, 32 MiB of gzipped data in a request of 42 MiB, to the limit of 768Mi
+        # (memory.peak), with about 400 MiB anonymous and the rest file cache, which the kernel reclaims. The runtime's
+        # soft limit is 600MiB. The hub's overlay raises both. shortcut: requests of 44 MiB admit plain data of about
+        # 42 MiB, which no measurement covered; only an admin writes plain data above 64 KiB, so measure such a write
+        # before anyone does.
         # There is no CPU limit: the runtime sets GOMAXPROCS from it, and the
         # health probes share that budget with the requests being served.
         resources:

@@ -35,7 +35,6 @@ import (
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/scope"
-	"github.com/bedag/vexplain/sdk/subject"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -50,14 +49,14 @@ const (
 // reasons are the reasons for which a container has no digest, sorted.
 var reasons = []string{reasonPending, reasonUnparsable}
 
-// maxPodsPerWorkload is the most pods of a workload that an event lists, unless the workload runs on more platforms:
+// maxPodsPerWorkload is the most pods of a workload that a record lists, unless the workload runs on more platforms:
 // one of each platform that it runs on, and then the others by name. What reads the pods needs no more. The spoke's
 // executor names at most 16 pods of an image in a request, one of each platform first, and the inventory and the
 // reports read the platforms only. So a workload of many replicas, such as a DaemonSet on every node of a large
-// cluster, adds to an event no more than one of 16 does.
+// cluster, adds to a record no more than one of 16 does.
 const maxPodsPerWorkload = 16
 
-// maxContainersPerPod is the most containers that an event names for one pod and one image, which the schema of
+// maxContainersPerPod is the most containers that a record names for one pod and one image, which the schema of
 // presence bounds. A pod with more names the first of them by name, and leaves the others out of its list: the pod and
 // its image stay in presence.
 const maxContainersPerPod = 32
@@ -67,6 +66,7 @@ const maxContainersPerPod = 32
 // of the cluster. ResolveOwner reads ReplicaSets and Jobs as metadata too.
 var (
 	namespaceKind   = corev1.SchemeGroupVersion.WithKind("Namespace")
+	podKind         = corev1.SchemeGroupVersion.WithKind("Pod")
 	nodeKind        = corev1.SchemeGroupVersion.WithKind("Node")
 	replicaSetKind  = appsv1.SchemeGroupVersion.WithKind("ReplicaSet")
 	jobKind         = batchv1.SchemeGroupVersion.WithKind("Job")
@@ -76,7 +76,7 @@ var (
 	cronJobKind     = batchv1.SchemeGroupVersion.WithKind("CronJob")
 )
 
-// labelledKinds are the kinds of workload whose own labels an event copies, by their API group and kind, in the
+// labelledKinds are the kinds of workload whose own labels a record copies, by their API group and kind, in the
 // version that the collector reads them in: the workloads that people deploy and label. Kubernetes copies none of
 // their own labels to their pods, only the labels of their pod templates, so the pods can't say them. Any other
 // workload's labels are its pods': those of a bare pod or a mirror pod are its own, and the collector reads no kind
@@ -88,23 +88,21 @@ var labelledKinds = map[schema.GroupKind]schema.GroupVersionKind{
 	cronJobKind.GroupKind():     cronJobKind,
 }
 
-// rules are what the context of a Watch says about the pods: which count, which are vexplain's own, and what an event
+// rules are what the context of a Watch says about the pods: which count, which are vexplain's own, and what a record
 // copies of them: the labels and annotations that the allowlists of owner attribution name.
 type rules struct {
-	// cluster is the cluster that the subject of each workload names.
-	cluster string
-	scope   *scope.Matcher
+	scope *scope.Matcher
 	// ownPodLabel marks vexplain's own pods, and counts only in operatorNamespace.
 	ownPodLabel, operatorNamespace string
 	allow                          attribution.Allowlists
 }
 
 // rulesOf reads the rules from the context of a Watch. It refuses a scope or allowlists that it can't read fully, as
-// scope.Parse and attribution.Parse do, and a context without a cluster, whose workloads would have subjects that name
-// none.
+// scope.Parse and attribution.Parse do, and a context without a cluster, which the gauge of containers without a digest
+// would count under no name.
 func rulesOf(c collector.Context) (rules, error) {
 	if c.Cluster == "" {
-		return rules{}, fmt.Errorf("the context names no cluster, which the subject of each workload names")
+		return rules{}, fmt.Errorf("the context names no cluster, which the gauge of containers without a digest names")
 	}
 	matcher, err := scope.Parse(c.Scope)
 	if err != nil {
@@ -114,14 +112,23 @@ func rulesOf(c collector.Context) (rules, error) {
 	if err != nil {
 		return rules{}, err
 	}
-	return rules{cluster: c.Cluster, scope: matcher, ownPodLabel: c.OwnPodLabel, operatorNamespace: c.OperatorNamespace, allow: allow}, nil
+	return rules{scope: matcher, ownPodLabel: c.OwnPodLabel, operatorNamespace: c.OperatorNamespace, allow: allow}, nil
 }
 
-// state is what a build finds: the presence of each digest that a pod in scope runs, by digest, how many
-// containers in scope without a digest, by why, and the pods that run more containers of one image than an event names,
+// maxResources is the most resources that a record names, which the SDK's checker refuses to exceed.
+const maxResources = 4096
+
+// state is what a build finds: the presence of each digest that a pod in scope runs, by digest, the workloads that
+// name it as the resources of its record, how many
+// containers in scope without a digest, by why, and the pods that run more containers of one image than a record names,
 // as namespace/name, sorted.
 type state struct {
-	images        map[string]evidence.Presence
+	images map[string]evidence.Presence
+	// resources are the resources of each image's record: its workloads of the kinds in evidence.WorkloadKinds, and the
+	// pods whose controller is of another kind, each by name, sorted, and at most maxResources.
+	resources map[string][]collector.Ref
+	// running counts the resources that each image has before the cut to maxResources.
+	running       map[string]int
 	withoutDigest map[string]int
 	truncated     []string
 }
@@ -135,13 +142,13 @@ type state struct {
 //     workload of its own. It lists its pods that run the digest, each with its node and the platform that the
 //     node's labels kubernetes.io/os and kubernetes.io/arch say: at most 16 of them, one of each platform first
 //     (maxPodsPerWorkload).
-//   - An event copies the labels and the annotations that the allowlists name, and no others. A workload's labels are
+//   - A record copies the labels and the annotations that the allowlists name, and no others. A workload's labels are
 //     its own object's for a Deployment, a StatefulSet, a DaemonSet or a CronJob (labelledKinds), read as metadata,
 //     and none while r doesn't hold the object yet. Any other workload's labels are its pods': when they differ in
 //     an allowlisted label, the first pod by name decides.
 //
 // Every pod counts, whatever its phase, so that the image of a finished Job doesn't come and go. The order of what
-// build returns depends on the cluster alone, so that the same cluster gives the same events.
+// build returns depends on the cluster alone, so that the same cluster gives the same records.
 func build(ctx context.Context, r client.Reader, rl rules) (state, error) {
 	namespaces, err := listMetadata(ctx, r, namespaceKind)
 	if err != nil {
@@ -223,7 +230,7 @@ type builder struct {
 	truncated map[string]bool
 }
 
-// ownLabels are the labels of a workload, as an event copies them.
+// ownLabels are the labels of a workload, as a record copies them.
 type ownLabels struct {
 	// read says whether the labels are the workload's own object's, which its kind has (labelledKinds), and not its
 	// pods'.
@@ -238,6 +245,7 @@ type image struct {
 	reference    bool
 	repositories map[string]bool
 	workloads    map[workloads.WorkloadRef]*evidence.PresenceWorkload
+	resources    map[collector.Ref]bool
 }
 
 // add adds what a pod runs, when it is in scope, and counts the containers of it whose image has no digest, by why. An
@@ -262,6 +270,11 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 	if err != nil {
 		return err
 	}
+	resource := collector.Ref{Group: owner.APIGroup, Kind: owner.Kind, Namespace: owner.Namespace, Name: owner.Name}
+	if !slices.Contains(evidence.WorkloadKinds, resource.GroupKind()) {
+		// A workload of a kind that the built-in collectors don't name stays in the data, and its pod is the resource.
+		resource = collector.Ref{Kind: podKind.Kind, Namespace: pod.Namespace, Name: pod.Name}
+	}
 	for _, ref := range images {
 		running := evidence.PresencePod{Name: pod.Name, Node: pod.Spec.NodeName, Platform: b.platforms[pod.Spec.NodeName]}
 		containers := ref.Containers
@@ -274,9 +287,11 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 		}
 		img := b.images[ref.Digest]
 		if img == nil {
-			img = &image{reference: ref.Reference, repositories: map[string]bool{}, workloads: map[workloads.WorkloadRef]*evidence.PresenceWorkload{}}
+			img = &image{reference: ref.Reference, repositories: map[string]bool{},
+				workloads: map[workloads.WorkloadRef]*evidence.PresenceWorkload{}, resources: map[collector.Ref]bool{}}
 			b.images[ref.Digest] = img
 		}
+		img.resources[resource] = true
 		if !ref.IsImageID() {
 			// For a Reference image the repository is the reference itself.
 			img.repositories[ref.Repository] = true
@@ -284,9 +299,6 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 		workload := img.workloads[owner]
 		if workload == nil {
 			workload = &evidence.PresenceWorkload{
-				Subject: subject.ForWorkload(subject.Workload{
-					Cluster: b.rules.cluster, Namespace: owner.Namespace, Group: owner.APIGroup, Kind: owner.Kind, Name: owner.Name,
-				}),
 				APIGroup: owner.APIGroup, Kind: owner.Kind, Namespace: owner.Namespace, Name: owner.Name,
 				UID:                  string(owner.UID),
 				Labels:               slices.Clone(own.labels),
@@ -305,7 +317,7 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 
 // labelsOf returns the labels of a workload whose kind has its own (labelledKinds), read through r as metadata, once
 // per build. The object must be the workload's, by its UID: one of the same name that took its place has labels of
-// its own. While r holds no such object, the workload has none, and the object's event builds again once it comes.
+// its own. While r holds no such object, the workload has none, and the object's change builds again once it comes.
 // Any other workload's labels are its pods', which add reports.
 func (b *builder) labelsOf(ctx context.Context, r client.Reader, owner workloads.WorkloadRef) (ownLabels, error) {
 	if known, ok := b.owners[owner]; ok {
@@ -368,7 +380,7 @@ func allowed(allowlist []string, from map[string]string, kept []evidence.KeyValu
 // compareNames orders pods by name.
 func compareNames(a, b evidence.PresencePod) int { return cmp.Compare(a.Name, b.Name) }
 
-// boundPods returns the pods of a workload, sorted by name, that an event lists: all of them up to
+// boundPods returns the pods of a workload, sorted by name, that a record lists: all of them up to
 // maxPodsPerWorkload, and else the first of each platform, and then the others in their order until there are
 // maxPodsPerWorkload, sorted by name. A workload on more platforms than that keeps one pod of each.
 func boundPods(pods []evidence.PresencePod) []evidence.PresencePod {
@@ -396,12 +408,30 @@ func boundPods(pods []evidence.PresencePod) []evidence.PresencePod {
 	return kept
 }
 
+// boundResources sorts the resources of a record by kind, namespace and name, and keeps the first maxResources.
+//
+// shortcut: an image run by more workloads than that names the first of them, though the data lists every one. The
+// workloads beyond the first 4096 by kind, namespace and name miss the image's results in their reports, so a
+// vulnerable image can be missing from their reports. Upgrade by raising the SDK's limit on both sides (the SDK and
+// the hub, which checks with the same Checker), or by another model, once a cluster runs an image in more workloads.
+func boundResources(refs []collector.Ref) []collector.Ref {
+	slices.SortFunc(refs, func(a, b collector.Ref) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Group, b.Group), cmp.Compare(a.Namespace, b.Namespace),
+			cmp.Compare(a.Name, b.Name))
+	})
+	return refs[:min(len(refs), maxResources)]
+}
+
 // state returns what the builder collected, in an order that depends on the cluster alone: the repositories sorted,
 // and the workloads by namespace, kind, name, API group and UID, each with its pods by name, as many as boundPods
 // keeps.
 func (b *builder) state() state {
 	images := make(map[string]evidence.Presence, len(b.images))
+	resources := make(map[string][]collector.Ref, len(b.images))
+	running := make(map[string]int, len(b.images))
 	for digest, img := range b.images {
+		running[digest] = len(img.resources)
+		resources[digest] = boundResources(slices.Collect(maps.Keys(img.resources)))
 		presence := evidence.Presence{
 			DigestKind:   evidence.DigestKindImageID,
 			Repositories: slices.Sorted(maps.Keys(img.repositories)),
@@ -423,5 +453,5 @@ func (b *builder) state() state {
 		})
 		images[digest] = presence
 	}
-	return state{images: images, withoutDigest: maps.Clone(b.withoutDigest), truncated: slices.Sorted(maps.Keys(b.truncated))}
+	return state{images: images, resources: resources, running: running, withoutDigest: maps.Clone(b.withoutDigest), truncated: slices.Sorted(maps.Keys(b.truncated))}
 }

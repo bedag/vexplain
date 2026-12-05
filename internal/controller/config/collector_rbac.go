@@ -30,7 +30,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The deployer grants each collector the permissions that it declares, within the ceilings and outside the deny list:
@@ -69,7 +69,7 @@ func (r *CollectorReconciler) grantObjectsOf(collector string) grantObjects {
 // with its message: the operator then takes back what it granted the collector, since a grant holds only while every
 // rule is allowed. In any other mode, it grants nothing.
 func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1alpha1.Collector, account string,
-	rules []*collectorv1alpha1.PolicyRule, policy permissionPolicy) (changed bool, refused *refusal, err error) {
+	rules []*collectorv1alpha2.PolicyRule, policy permissionPolicy) (changed bool, refused *refusal, err error) {
 	if !policy.grants() {
 		return false, nil, nil
 	}
@@ -99,7 +99,7 @@ func (r *CollectorReconciler) permit(ctx context.Context, obj *configv1alpha1.Co
 // account that the collector's Deployment runs as, which a runtime config may change. grant returns whether it changed
 // anything.
 func (r *CollectorReconciler) grant(ctx context.Context, obj *configv1alpha1.Collector, account string,
-	rules []*collectorv1alpha1.PolicyRule) (bool, error) {
+	rules []*collectorv1alpha2.PolicyRule) (bool, error) {
 	var clusterRules, namespacedRules []rbacv1.PolicyRule
 	for _, rule := range rules {
 		if rule.GetNamespaced() {
@@ -207,7 +207,7 @@ func (r *CollectorReconciler) takeBack(ctx context.Context, obj *configv1alpha1.
 // grantedRules returns the rules that the grant of the collector of obj holds, as rules that a collector declares:
 // those of its ClusterRole across the cluster, and those of its Role in the collector's own namespace.
 func (r *CollectorReconciler) grantedRules(ctx context.Context, obj *configv1alpha1.Collector) (
-	[]*collectorv1alpha1.PolicyRule, error) {
+	[]*collectorv1alpha2.PolicyRule, error) {
 	g := r.grantObjectsOf(obj.Name)
 	for _, role := range []client.Object{g.clusterRole, g.role} {
 		if err := r.Get(ctx, client.ObjectKeyFromObject(role), role); client.IgnoreNotFound(err) != nil {
@@ -218,10 +218,10 @@ func (r *CollectorReconciler) grantedRules(ctx context.Context, obj *configv1alp
 }
 
 // declaredOf returns the rules of a role as rules that a collector declares, for its own namespace when namespaced.
-func declaredOf(rules []rbacv1.PolicyRule, namespaced bool) []*collectorv1alpha1.PolicyRule {
-	declared := make([]*collectorv1alpha1.PolicyRule, 0, len(rules))
+func declaredOf(rules []rbacv1.PolicyRule, namespaced bool) []*collectorv1alpha2.PolicyRule {
+	declared := make([]*collectorv1alpha2.PolicyRule, 0, len(rules))
 	for _, rule := range rules {
-		declared = append(declared, &collectorv1alpha1.PolicyRule{
+		declared = append(declared, &collectorv1alpha2.PolicyRule{
 			ApiGroups: rule.APIGroups, Resources: rule.Resources, Verbs: rule.Verbs, Namespaced: namespaced,
 		})
 	}

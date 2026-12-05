@@ -148,5 +148,5 @@ type ResultList struct {
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the results.
 	// +optional
-	Items []Result `json:"items,omitempty"`
+	Items []Result `json:"items"`
 }

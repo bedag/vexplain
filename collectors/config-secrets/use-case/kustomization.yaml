@@ -1,0 +1,5 @@
+# The use case of the config-secrets collector, for an admin to apply on the hub: kubectl apply -k
+# collectors/config-secrets/use-case. No install ships a playbook.
+resources:
+- rules.yaml
+- playbook.yaml

@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,8 +42,11 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/catalog"
+	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
@@ -51,6 +55,9 @@ const (
 	runWorkers    = 1
 	// defaultAPIPoll is how often the hub probes its API server before it starts, unless Options says otherwise.
 	defaultAPIPoll = 10 * time.Second
+	// defaultTick is how often the hub tells the catalog the time, unless Options says otherwise: a heartbeat past its
+	// grace goes then.
+	defaultTick = 10 * time.Second
 	// loadPoll is how often the load looks whether the index holds every record that the hub listed.
 	loadPoll = 100 * time.Millisecond
 	// pendingChanges is how many playbooks to compile again wait for the Playbook controller before the next one waits
@@ -64,16 +71,23 @@ const (
 
 // Options are what a Hub reads through.
 type Options struct {
-	Catalog playbook.Catalog            // nil: the engine's stand-in; the collector API's catalog comes in here
 	Places  playbook.Places             // nil: the Spokes' labels and the hub's own Namespaces', whose changes queue runs
 	Bodies  engine.Bodies               // nil: the hub API server; a test passes its own
 	Probe   func(context.Context) error // nil: a list of one Evidence, metadata only, through the API reader
 	APIPoll time.Duration               // how often it probes before it starts; 0: 10 seconds
+	Tick    time.Duration               // how often it tells the catalog the time; 0: 10 seconds
+	// Observe hears of each change of the index: a record's envelope, or nil once it went; nil: nothing hears. Ask and
+	// Why are the engine's. The collectors' operations take them.
+	Observe func(name string, r *playbook.Record)
+	Ask     func(evidenceType string, subject playbook.Ref)
+	Why     func(evidenceType string, about playbook.Ref) string
 }
 
-// Hub runs the engine, on the leader only. It satisfies config.PlanSink.
+// Hub runs the engine, on the leader only, over the catalog that it gathers from the heartbeats in the hub API server.
+// It satisfies config.PlanSink.
 type Hub struct {
 	engine      *engine.Engine
+	catalog     *catalog.Catalog
 	opts        Options
 	cache       cache.Cache   // the manager's, which holds the hub's records and the Namespaces metadata-only, and the Spokes
 	reader      client.Reader // the manager's API reader, so that no record or result enters the cache whole
@@ -89,6 +103,7 @@ type Hub struct {
 // New returns a Hub that runs the engine in mgr, through opts.
 func New(mgr ctrl.Manager, opts Options) *Hub {
 	h := &Hub{
+		catalog:     catalog.New(),
 		cache:       mgr.GetCache(),
 		reader:      mgr.GetAPIReader(),
 		watchSpokes: opts.Places == nil,
@@ -100,18 +115,21 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 		opts.Places = newSpokes(mgr.GetCache())
 	}
 	if opts.Bodies == nil {
-		opts.Bodies = newBodies(mgr.GetAPIReader())
+		opts.Bodies = NewBodies(mgr.GetAPIReader())
 	}
 	if opts.Probe == nil {
 		opts.Probe = func(ctx context.Context) error { return h.reader.List(ctx, evidenceList(), client.Limit(1)) }
 	}
 	opts.APIPoll = cmp.Or(opts.APIPoll, defaultAPIPoll)
+	opts.Tick = cmp.Or(opts.Tick, defaultTick)
 	h.opts = opts
 	h.engine = engine.New(engine.Options{
 		Bodies:  opts.Bodies,
 		Results: newResults(mgr.GetAPIReader(), mgr.GetClient()),
 		Places:  opts.Places,
-		Catalog: opts.Catalog,
+		Catalog: h.catalog,
+		Ask:     opts.Ask,
+		Why:     opts.Why,
 	})
 	return h
 }
@@ -119,11 +137,16 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 // NeedLeaderElection says that the Hub runs on the leader only, since two would write every result twice.
 func (h *Hub) NeedLeaderElection() bool { return true }
 
-// Catalog returns the engine's catalog: Options.Catalog, or the stand-in that the hub's records give.
-func (h *Hub) Catalog() playbook.Catalog { return h.engine.Catalog() }
+// Catalog returns the catalog that the hub gathers from the heartbeats in the hub API server.
+func (h *Hub) Catalog() *catalog.Catalog { return h.catalog }
 
-// CatalogGeneration returns the engine's, which moves with every change of the stand-in that can change a plan.
-func (h *Hub) CatalogGeneration() uint64 { return h.engine.CatalogGeneration() }
+// CatalogGeneration returns the catalog's, which moves with every change of it that can change a plan.
+func (h *Hub) CatalogGeneration() uint64 { return h.catalog.Generation() }
+
+// Readers returns the runs whose last reads include the records of evidenceType about about, as the engine's Readers.
+func (h *Hub) Readers(evidenceType string, about playbook.Ref) []engine.Key {
+	return h.engine.Readers(evidenceType, about)
+}
 
 // SetPlan holds p in place of its playbook's last plan, and queues the runs of its subjects, unless the last plan has
 // p's fingerprint; they start once the hub has loaded its records. At the first plan of a Playbook, by its UID, it also
@@ -132,7 +155,7 @@ func (h *Hub) CatalogGeneration() uint64 { return h.engine.CatalogGeneration() }
 // removes them. The UID tells a Playbook created again under its name also when one reconcile merges its delete and
 // its create, and DeletePlan never comes between them.
 func (h *Hub) SetPlan(p *playbook.Plan) {
-	h.queue(h.engine.SetPlan(p))
+	h.Queue(h.engine.SetPlan(p))
 	if listed, _ := h.listed.Swap(p.Name(), p.Owner().UID); listed != p.Owner().UID {
 		h.runs.Add(engine.Key{Playbook: p.Name()}) // no subject: the playbook's results in the hub
 	}
@@ -151,8 +174,9 @@ func (h *Hub) PlaybookChanges() <-chan event.GenericEvent { return h.changes }
 
 // Start runs the engine until ctx ends, and returns nil then, also while it waits for the hub API server: the manager
 // never exits for a hub API server that doesn't serve yet, as on a fresh install, whose certificate the manager issues.
-// It probes the server every APIPoll until it answers, indexes the hub's records, and only then starts the runs, since a
-// run over part of the records would miss one that settles a finding or names a resource.
+// It probes the server every APIPoll until it answers, indexes the hub's records and takes their heartbeats into the
+// catalog, and only then starts the runs, since a run over part of the records would miss one that settles a finding or
+// names a resource. From then on it tells the catalog the time every Tick.
 func (h *Hub) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("engine"))
 	var workers sync.WaitGroup
@@ -166,14 +190,18 @@ func (h *Hub) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// shortcut: a worker holds a record's JSON while it reads its envelope, so memory peaks at the workers times the largest record, up to the hub's request limit of 50 MiB; a metadata-only informer also lists again, decoding every body on the hub, after each 410; stream the envelope, or lower the workers, when a live run shows it
+	// shortcut: a worker holds a record's JSON while it reads its envelope, so memory peaks at the workers times the largest record, up to the hub's request limit of 68 MiB; a metadata-only informer also lists again, decoding every body on the hub, after each 410; stream the envelope, or lower the workers, when a live run shows it
 	for range recordWorkers {
 		workers.Go(func() { work(ctx, h.records, "Could not index a record, trying again", h.index) })
 	}
 	if !toolscache.WaitForCacheSync(ctx.Done(), synced...) || !h.load(ctx) {
 		return nil
 	}
-	h.queue(h.engine.MarkSynced())
+	// A tick before the first run, so that the next ticks compare the collectors' freshness with what the first runs saw.
+	h.tick(ctx)
+	h.catalog.MarkSynced()
+	h.Queue(h.engine.MarkSynced())
+	workers.Go(func() { wait.UntilWithContext(ctx, h.tick, h.opts.Tick) })
 	// The runs go through one workqueue, which hands a key to one worker at a time, so two runs of one key never
 	// overlap: each forgets at its start what the key's last run read.
 	// shortcut: one run worker, since a run keeps every record that it read, decoded to about ten times its JSON, and two runs that each decode a bulky record pass the manager's 1Gi; so does one run that reads two bulky records, such as two sources' SBOMs of one image, or a keyed type with records in many clusters; a per-run evidence budget, or compressed bulky evidence, lifts both
@@ -239,7 +267,7 @@ func (h *Hub) handle(ctx context.Context, obj client.Object, handler toolscache.
 // spokeEvents queues the runs of the playbooks that match clusters when a Spoke appears, goes or changes its spec,
 // which holds the cluster's labels. A change of its status changes no label.
 func (h *Hub) spokeEvents() toolscache.ResourceEventHandler {
-	changed := func(obj any) { h.queue(h.engine.ClusterChanged(nameOf(obj))) }
+	changed := func(obj any) { h.Queue(h.engine.ClusterChanged(nameOf(obj))) }
 	return toolscache.ResourceEventHandlerFuncs{
 		AddFunc: changed,
 		UpdateFunc: func(old, obj any) {
@@ -257,7 +285,7 @@ func (h *Hub) spokeEvents() toolscache.ResourceEventHandler {
 // namespaceEvents queues the runs of the playbooks that match namespaces when a Namespace appears, goes or changes its
 // labels. Any other change of a Namespace changes no label.
 func (h *Hub) namespaceEvents() toolscache.ResourceEventHandler {
-	changed := func(any) { h.queue(h.engine.NamespaceChanged()) }
+	changed := func(any) { h.Queue(h.engine.NamespaceChanged()) }
 	return toolscache.ResourceEventHandlerFuncs{
 		AddFunc: changed,
 		UpdateFunc: func(old, obj any) {
@@ -280,34 +308,108 @@ func nameOf(obj any) string {
 // when the index holds its version, and else its envelope as the hub holds it, never the record whole, since the index
 // drops the data, and decoded, data is several times its JSON. Any other version reads the envelope, an older one too,
 // since a store wiped under a clock that stepped back hands out lower versions; an envelope at the version held changes
-// nothing, as when the cache was behind the hub.
+// nothing, as when the cache was behind the hub. A heartbeat also goes into the catalog, or out of it, and before it
+// goes into the index, so that the load, which waits for the index, ends with the catalog holding it; Observe hears of
+// a record before it goes into the index too, so that the load ends with the collectors' operations holding it. A
+// change that only renews a record queues no run.
 func (h *Hub) index(ctx context.Context, name string) (time.Duration, error) {
 	cached := evidenceMetadata()
 	switch err := h.cache.Get(ctx, client.ObjectKey{Name: name}, cached); {
 	case apierrors.IsNotFound(err):
-		h.changed(ctx, h.engine.Delete(name))
+		h.changed(ctx, h.catalog.Delete(name, time.Now()))
+		h.Queue(h.engine.Delete(name).Keys)
+		h.observe(name, nil)
 		return 0, nil
 	case err != nil:
 		return 0, err
 	}
-	held, indexed := h.engine.Version(name)
-	if indexed && held == cached.ResourceVersion {
+	held, indexed := h.engine.Envelope(name)
+	if indexed && held.ResourceVersion == cached.ResourceVersion {
 		return 0, nil
 	}
 	r, found, err := h.opts.Bodies.Envelope(ctx, name)
 	if err != nil || !found { // one that went since the cache had it goes with the cache's next event
 		return 0, err
 	}
-	if !indexed || r.ResourceVersion != held {
-		h.changed(ctx, h.engine.Put(r))
+	if indexed && r.ResourceVersion == held.ResourceVersion {
+		return 0, nil
+	}
+	if r.Type == evidence.TypeCollector {
+		if err := h.beat(ctx, name); err != nil {
+			return 0, err
+		}
+	}
+	h.observe(name, &r)
+	keys := h.engine.Put(r).Keys
+	// shortcut: a renewal queues no run, so that a rule that reads a record's time, meta.<input>.time, sees the renewed
+	// time only at the subject's next run, at the latest when the record held would have expired, a third of its
+	// maximum age after its renewal; queue the runs of the plans whose rules read the time, if one needs it sooner.
+	if !indexed || !h.renews(held, r, time.Now()) {
+		h.Queue(keys)
 	}
 	return 0, nil
 }
 
-// changed queues the runs that c asks for, and asks the Playbook controller to compile again the playbooks that read a
-// type, or name a kind, whose entry in the catalog changed. A send waits for the controller, or ends with ctx.
-func (h *Hub) changed(ctx context.Context, c engine.Change) {
-	h.queue(c.Keys)
+// renews says whether r, the record of held's name as the hub holds it now, only renews held, which is fresh at now: it
+// differs in its version, an answer's stamps and a time no earlier alone, and carries held's digest, which stands for
+// its data. A run reads the same data, source, subject, resources and coverage of it as of held, and finds it as fresh
+// until held's expiry; only its time differs, which a rule can read. So it queues none: the run that held's expiry
+// queued runs once, and writes nothing unless a rule reads the time. A record without a digest, as one written by
+// hand, renews nothing.
+func (h *Hub) renews(held, r playbook.Record, now time.Time) bool {
+	digest := r.Annotations[records.AnnotationDigest]
+	maxAge := h.catalog.MaxAge(held.Type, held.Source)
+	return digest != "" && digest == held.Annotations[records.AnnotationDigest] && !r.Time.Before(held.Time) &&
+		r.Source == held.Source && r.Type == held.Type && r.Cluster == held.Cluster && r.Subject == held.Subject &&
+		slices.Equal(r.Resources, held.Resources) && ptr.Equal(r.CoveragePercent, held.CoveragePercent) &&
+		h.catalog.Fresh(held.Source, held.Cluster, now) && (maxAge == 0 || held.Time.Add(maxAge).After(now))
+}
+
+// observe tells Options.Observe of a change of the index, if it hears.
+func (h *Hub) observe(name string, r *playbook.Record) {
+	if h.opts.Observe != nil {
+		h.opts.Observe(name, r)
+	}
+}
+
+// beat takes the heartbeat of name into the catalog, read whole from the hub, since its data is the collector's
+// declaration. A heartbeat whose declaration doesn't read never will: it is logged, and leaves its collector out of the
+// catalog, whose records then count as stale.
+func (h *Hub) beat(ctx context.Context, name string) error {
+	var e fleetv1alpha1.Evidence
+	if err := h.reader.Get(ctx, client.ObjectKey{Name: name}, &e); err != nil {
+		return client.IgnoreNotFound(err) // one that went since its envelope was read goes with the cache's next event
+	}
+	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
+	var d records.Declaration
+	if err == nil {
+		d, err = records.DeclarationFrom(data)
+	}
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "The heartbeat doesn't read, so the catalog leaves its collector out", "record", name)
+		h.changed(ctx, h.catalog.Delete(name, time.Now()))
+		return nil
+	}
+	h.changed(ctx, h.catalog.Put(catalog.Heartbeat{
+		Name: name, Collector: catalog.Collector{Source: e.Source, Cluster: ptr.Deref(e.Cluster, "")}, Time: e.Time.Time,
+		Declaration: d,
+	}, time.Now()))
+	return nil
+}
+
+// tick tells the catalog the time: the playbooks of the types and kinds that heartbeats gone stale changed compile
+// again, and the runs that the records of each collector whose freshness flipped asked for run again.
+func (h *Hub) tick(ctx context.Context) {
+	changes, flipped := h.catalog.Tick(time.Now())
+	for _, c := range flipped {
+		h.Queue(h.engine.SourceChanged(c.Source, c.Cluster))
+	}
+	h.changed(ctx, changes)
+}
+
+// changed asks the Playbook controller to compile again the playbooks that read a type, or name a kind, whose entry in
+// the catalog changed. A send waits for the controller, or ends with ctx.
+func (h *Hub) changed(ctx context.Context, c catalog.Changes) {
 	for _, name := range slices.Concat(h.engine.PlaybooksReading(c.Types), h.engine.PlaybooksNaming(c.Kinds)) {
 		select {
 		case h.changes <- event.GenericEvent{Object: &configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
@@ -317,8 +419,8 @@ func (h *Hub) changed(ctx context.Context, c engine.Change) {
 	}
 }
 
-// queue adds the runs of keys.
-func (h *Hub) queue(keys []engine.Key) {
+// Queue adds the runs of keys.
+func (h *Hub) Queue(keys []engine.Key) {
 	for _, k := range keys {
 		h.runs.Add(k)
 	}

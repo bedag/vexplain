@@ -1,0 +1,463 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package catalog
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apiserver/pkg/cel/common"
+	"k8s.io/utils/ptr"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/sdk/collector"
+)
+
+// Collector names the Collectors of one name in one cluster: the source of their records, and the cluster that the
+// records come from, "" for the hub's own.
+type Collector struct{ Source, Cluster string }
+
+// Heartbeat is a collector's record of evidence.TypeCollector as the hub holds it: the record's name, whose it is,
+// when it was last renewed, and what the collector declares.
+type Heartbeat struct {
+	Name string
+	Collector
+	Time        time.Time
+	Declaration records.Declaration
+}
+
+// expiry is when h goes stale: its declaration's grace after its renewal.
+func (h Heartbeat) expiry() time.Time {
+	return h.Time.Add(time.Duration(h.Declaration.GraceSeconds) * time.Second)
+}
+
+// Changes are what a change of the catalog changed in its answers.
+type Changes struct {
+	Types []string           // whose entry appeared, went or changed: its Type, or a source's maximum age
+	Kinds []schema.GroupKind // whose Introduced answer changed
+}
+
+// Operation is an operation that a collector declares.
+type Operation struct {
+	Collector string
+	records.DeclaredOperation
+}
+
+// Catalog is the union of the declarations that the collectors' fresh heartbeats carry, a playbook.Catalog. Its
+// methods share one lock, since the hub's record workers, its tick, the engine's runs and the controllers call it at
+// once.
+type Catalog struct {
+	mu         sync.Mutex
+	heartbeats map[string]Heartbeat    // by the name of their record
+	expiries   map[Collector]time.Time // when each collector's freshest heartbeat goes stale
+	reported   map[Collector]bool      // the collectors that the last Tick found fresh
+	now        time.Time               // the latest time that the catalog was changed at, which its view holds for
+	view       view
+	generation uint64
+	synced     bool
+}
+
+// view is what the fresh declarations say.
+type view struct {
+	types      map[string]entry
+	introduced map[schema.GroupKind]bool   // the kinds whose every fresh declaration has one key and one scope
+	conflicts  map[string][]string         // by source, what of its declaration conflicts, sorted
+	operations []Operation                 // one per collector and name, sorted by them
+	feeds      map[string][]collector.Feed // by source, one per name, sorted by it
+}
+
+// entry is what the catalog answers for a type.
+type entry struct {
+	playbook.Type
+	schema  string                   // the JSON of the schema that its declarations agree on, Type.Schema's; "": none
+	maxAges map[string]time.Duration // by source, the shortest that its fresh declarations give; absent: none
+}
+
+// same says whether e and other answer alike.
+func (e entry) same(other entry) bool {
+	return slices.Equal(e.Subjects, other.Subjects) && e.schema == other.schema && e.Conflict == other.Conflict &&
+		maps.Equal(e.maxAges, other.maxAges)
+}
+
+// declared is a fresh declaration of a type or a kind, and its collector's source.
+type declared[T any] struct {
+	source string
+	of     T
+}
+
+// New returns a catalog that holds no heartbeat, and isn't synced.
+func New() *Catalog {
+	return &Catalog{heartbeats: map[string]Heartbeat{}, reported: map[Collector]bool{}, view: view{
+		types: map[string]entry{}, introduced: map[schema.GroupKind]bool{},
+	}}
+}
+
+// Put holds h in place of the heartbeat of its name, and returns what changed in the catalog as of now.
+func (c *Catalog) Put(h Heartbeat, now time.Time) Changes {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.heartbeats[h.Name] = h
+	return c.rebuild(now)
+}
+
+// Delete drops the heartbeat of name, and returns what changed in the catalog as of now.
+func (c *Catalog) Delete(name string, now time.Time) Changes {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.heartbeats[name]; !ok {
+		return Changes{}
+	}
+	delete(c.heartbeats, name)
+	return c.rebuild(now)
+}
+
+// Tick returns what changed in the catalog as of now, as heartbeats went stale, and the collectors whose freshness
+// changed since the last Tick: their records went stale, or are fresh again. A collector before its first heartbeat
+// is not fresh.
+func (c *Catalog) Tick(now time.Time) (Changes, []Collector) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	changes := c.rebuild(now)
+	fresh := map[Collector]bool{}
+	for col, expiry := range c.expiries {
+		if !c.now.After(expiry) {
+			fresh[col] = true
+		}
+	}
+	var flipped []Collector
+	for col := range fresh {
+		if !c.reported[col] {
+			flipped = append(flipped, col)
+		}
+	}
+	for col := range c.reported {
+		if !fresh[col] {
+			flipped = append(flipped, col)
+		}
+	}
+	c.reported = fresh
+	slices.SortFunc(flipped, func(a, b Collector) int {
+		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Cluster, b.Cluster))
+	})
+	return changes, flipped
+}
+
+// MarkSynced records that the catalog holds every heartbeat of the hub, so that it answers for every type.
+func (c *Catalog) MarkSynced() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.synced = true
+}
+
+// Synced says whether the catalog holds every heartbeat of the hub, before which a type could be missing.
+func (c *Catalog) Synced() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.synced
+}
+
+// Generation returns a number that moves with each change of the catalog that Changes names, which can change a plan,
+// and never with a heartbeat's renewal: a plan compiled at one generation and set at another may have missed a change.
+func (c *Catalog) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+// Type returns what the fresh declarations of evidenceType say: those of its one producer, the Collectors of one
+// name, typed while each of their clusters declares it alike, and else untyped with the union of their subjects, until
+// they agree again, as while a new version rolls out. A type that Collectors of two names declare is in conflict, alike
+// or not. False: no fresh declaration has it.
+func (c *Catalog) Type(evidenceType string) (playbook.Type, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.view.types[evidenceType]
+	return e.Type, ok
+}
+
+// Introduced says whether a fresh declaration introduces gk, and every one that does with the same key and scope.
+func (c *Catalog) Introduced(gk schema.GroupKind) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.view.introduced[gk]
+}
+
+// MaxAge returns the shortest maximum age that source's fresh declarations give evidenceType, a 0 counting as none; 0
+// when none gives one.
+func (c *Catalog) MaxAge(evidenceType, source string) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.view.types[evidenceType].maxAges[source]
+}
+
+// Fresh says whether the collector source has a heartbeat from cluster, "" for the hub's own, that is at most its
+// grace old at now.
+func (c *Catalog) Fresh(source, cluster string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	expiry, ok := c.expiries[Collector{Source: source, Cluster: cluster}]
+	return ok && !now.After(expiry)
+}
+
+// Conflict says what of source's fresh declarations conflicts with another's, each conflict apart; "": nothing.
+func (c *Catalog) Conflict(source string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.view.conflicts[source], "; ")
+}
+
+// Operations returns the operations of the fresh declarations, one per collector and name, the hub's own declaration's
+// before a cluster's, sorted by collector and name.
+func (c *Catalog) Operations() []Operation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.view.operations)
+}
+
+// Feeds returns the feeds of source's fresh declarations, one per name, the hub's own declaration's before a
+// cluster's, sorted by name.
+func (c *Catalog) Feeds(source string) []collector.Feed {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.view.feeds[source])
+}
+
+// rebuild makes the view what the heartbeats fresh at now declare, or at the latest time that the catalog was changed
+// at, should now be earlier, so that what went stale never comes back on a call that took its time from the clock
+// before it waited for the lock. It returns what changed, which moves the generation. c.mu is held.
+func (c *Catalog) rebuild(now time.Time) Changes {
+	if now.After(c.now) {
+		c.now = now
+	}
+	c.expiries = map[Collector]time.Time{}
+	var fresh []Heartbeat
+	for _, h := range c.heartbeats {
+		if expiry := h.expiry(); expiry.After(c.expiries[h.Collector]) {
+			c.expiries[h.Collector] = expiry
+		}
+		if !c.now.After(h.expiry()) {
+			fresh = append(fresh, h)
+		}
+	}
+	// By collector, the hub's own declaration before a cluster's, so that the first of a collector's declarations is
+	// the same one at every rebuild.
+	slices.SortFunc(fresh, func(a, b Heartbeat) int {
+		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Name, b.Name))
+	})
+	next := c.viewOf(fresh)
+	var changes Changes
+	for evidenceType := range joined(c.view.types, next.types) {
+		was, had := c.view.types[evidenceType]
+		is, has := next.types[evidenceType]
+		if had != has || !was.same(is) {
+			changes.Types = append(changes.Types, evidenceType)
+		}
+	}
+	for gk := range joined(c.view.introduced, next.introduced) {
+		if c.view.introduced[gk] != next.introduced[gk] {
+			changes.Kinds = append(changes.Kinds, gk)
+		}
+	}
+	slices.Sort(changes.Types)
+	slices.SortFunc(changes.Kinds, compareKinds)
+	if len(changes.Types)+len(changes.Kinds) > 0 {
+		c.generation++
+	}
+	c.view = next
+	return changes
+}
+
+// viewOf returns what the fresh heartbeats declare, in their order. c.mu is held.
+func (c *Catalog) viewOf(fresh []Heartbeat) view {
+	v := view{
+		types: map[string]entry{}, introduced: map[schema.GroupKind]bool{}, conflicts: map[string][]string{},
+		feeds: map[string][]collector.Feed{},
+	}
+	types := map[string][]declared[records.DeclaredType]{}
+	kinds := map[schema.GroupKind][]declared[records.DeclaredKind]{}
+	for _, h := range fresh {
+		for _, t := range h.Declaration.Types {
+			types[t.Type] = append(types[t.Type], declared[records.DeclaredType]{source: h.Source, of: t})
+		}
+		for _, k := range h.Declaration.Kinds {
+			gk := schema.GroupKind{Group: k.Group, Kind: k.Kind}
+			kinds[gk] = append(kinds[gk], declared[records.DeclaredKind]{source: h.Source, of: k})
+		}
+		for _, o := range h.Declaration.Operations {
+			if !slices.ContainsFunc(v.operations, func(held Operation) bool {
+				return held.Collector == h.Source && held.Name == o.Name
+			}) {
+				v.operations = append(v.operations, Operation{Collector: h.Source, DeclaredOperation: o})
+			}
+		}
+		for _, f := range h.Declaration.Feeds {
+			if !slices.ContainsFunc(v.feeds[h.Source], func(held collector.Feed) bool { return held.Name == f.Name }) {
+				v.feeds[h.Source] = append(v.feeds[h.Source],
+					collector.Feed{Name: f.Name, Version: f.Version, BuiltTime: ptr.Deref(f.BuiltTime, time.Time{})})
+			}
+		}
+	}
+	slices.SortFunc(v.operations, func(a, b Operation) int {
+		return cmp.Or(cmp.Compare(a.Collector, b.Collector), cmp.Compare(a.Name, b.Name))
+	})
+	for _, feeds := range v.feeds {
+		slices.SortFunc(feeds, func(a, b collector.Feed) int { return cmp.Compare(a.Name, b.Name) })
+	}
+	for evidenceType, decls := range types {
+		e := c.entryOf(decls)
+		v.types[evidenceType] = e
+		if e.Conflict != "" {
+			for _, source := range sourcesOf(decls) {
+				v.conflicts[source] = append(v.conflicts[source], evidenceType+" is "+e.Conflict)
+			}
+		}
+	}
+	for gk, decls := range kinds {
+		if !slices.ContainsFunc(decls, func(d declared[records.DeclaredKind]) bool {
+			return d.of.Key != decls[0].of.Key || d.of.Scope != decls[0].of.Scope
+		}) {
+			v.introduced[gk] = true
+			continue
+		}
+		sources := sourcesOf(decls)
+		for _, source := range sources {
+			v.conflicts[source] = append(v.conflicts[source],
+				fmt.Sprintf("%s is introduced by %s with different keys or scopes", kindName(gk), and(sources)))
+		}
+	}
+	for _, conflicts := range v.conflicts {
+		slices.Sort(conflicts)
+	}
+	return v
+}
+
+// entryOf returns what the catalog answers for a type from its fresh declarations, in their order: in conflict when
+// Collectors of two names declare it; typed when one name's declarations agree, as each of its clusters declares it
+// alike; and else untyped. Its subjects are the union of theirs. c.mu is held.
+func (c *Catalog) entryOf(decls []declared[records.DeclaredType]) entry {
+	e := entry{maxAges: map[string]time.Duration{}}
+	var subjects []configv1alpha1.GroupKind
+	alike := true
+	for _, d := range decls {
+		subjects = append(subjects, d.of.Subjects...)
+		if maxAge := time.Duration(ptr.Deref(d.of.MaxAgeSeconds, 0)) * time.Second; maxAge > 0 &&
+			(e.maxAges[d.source] == 0 || maxAge < e.maxAges[d.source]) {
+			e.maxAges[d.source] = maxAge
+		}
+		alike = alike && same(decls[0].of, d.of)
+	}
+	e.Subjects = kindSet(subjects)
+	switch sources := sourcesOf(decls); {
+	case len(sources) > 1:
+		e.Conflict = "produced by " + and(sources) + ", and a type has one producer"
+	case alike && len(decls[0].of.Schema) > 0:
+		e.schema = string(decls[0].of.Schema)
+		e.Schema = c.schemaOf(e.schema)
+	}
+	return e
+}
+
+// schemaOf returns the schema raw as a CEL type: the view's, while a type there has the same JSON, since a conversion
+// takes a while, and heartbeats are renewed every minute. c.mu is held.
+func (c *Catalog) schemaOf(raw string) common.Schema {
+	for _, e := range c.view.types {
+		if e.schema == raw {
+			return e.Schema
+		}
+	}
+	return Schema([]byte(raw))
+}
+
+// same says whether a and b declare a type alike: the same subjects and resources, whatever their order, and the same
+// schema, whatever the order of its keys and its white space.
+func same(a, b records.DeclaredType) bool {
+	return slices.Equal(kindSet(a.Subjects), kindSet(b.Subjects)) &&
+		slices.Equal(kindSet(a.Resources), kindSet(b.Resources)) && sameJSON(a.Schema, b.Schema)
+}
+
+// sameJSON says whether a and b hold the same JSON; two absent ones do.
+func sameJSON(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// kindSet returns kinds sorted, each once.
+func kindSet(kinds []configv1alpha1.GroupKind) []schema.GroupKind {
+	out := make([]schema.GroupKind, len(kinds))
+	for i, k := range kinds {
+		out[i] = schema.GroupKind{Group: ptr.Deref(k.Group, ""), Kind: k.Kind}
+	}
+	slices.SortFunc(out, compareKinds)
+	return slices.Compact(out)
+}
+
+// compareKinds orders kinds by group, then kind.
+func compareKinds(a, b schema.GroupKind) int {
+	return cmp.Or(cmp.Compare(a.Group, b.Group), cmp.Compare(a.Kind, b.Kind))
+}
+
+// sourcesOf returns the sources of decls, sorted, each once.
+func sourcesOf[T any](decls []declared[T]) []string {
+	sources := make([]string, len(decls))
+	for i, d := range decls {
+		sources[i] = d.source
+	}
+	slices.Sort(sources)
+	return slices.Compact(sources)
+}
+
+// joined returns the keys of a and b, each once.
+func joined[K comparable, V any](a, b map[K]V) map[K]bool {
+	keys := make(map[K]bool, len(a)+len(b))
+	for k := range a {
+		keys[k] = true
+	}
+	for k := range b {
+		keys[k] = true
+	}
+	return keys
+}
+
+// kindName returns gk as messages name a kind: <group>/<Kind>, or <Kind> in the core group.
+func kindName(gk schema.GroupKind) string {
+	if gk.Group == "" {
+		return gk.Kind
+	}
+	return gk.Group + "/" + gk.Kind
+}
+
+// and joins names as a sentence lists them: a, b and c.
+func and(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
