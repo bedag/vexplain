@@ -1,6 +1,7 @@
 # 0016 Cases are handed to runners over A2A
 
-- **Status:** Accepted on 2026-12-04, with the triage plane's design. It replaces the pull model that the owner chose before V1.
+- **Status:** Accepted on 2026-12-04, with the triage plane's design. It replaces the pull model that
+  the owner chose before V1.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3 and 14.
 
 ## Context

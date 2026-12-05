@@ -11,7 +11,7 @@
   [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md),
   [0018](../decisions/0018-two-stage-validator.md); it builds on [0001](../decisions/0001-two-planes.md),
   [0019](../decisions/0019-vexplain-writes-every-record.md) and [0021](../decisions/0021-no-is-an-answer.md), and
-  would change [0013](../decisions/0013-what-stays-a-crd.md) (section 21).
+  changes [0013](../decisions/0013-what-stays-a-crd.md) (section 21).
 
 ## 1. In one paragraph
 
@@ -550,8 +550,9 @@ the check of a proposal reads it, and a reviewer reads it to see what a proposal
 - **A run's last entry is its submission,** and that is how vexplain knows that a runner is done. The triage
   controller watches the hub API server for submissions, as it watches results, and reads the outcome from there. So
   the ledger is the one source for how a run ended, whatever the runner reports.
-- **The ledger can't be rebuilt.** It lives in the hub's database, in tables of its own, which a wipe of the data
-  plane leaves alone. The hub's database held only what can be rebuilt; with the ledger it needs a backup.
+- **The ledger can't be rebuilt.** It lives in a store of its own, a second file beside the hub's database, which a
+  wipe of the data plane leaves alone. The hub's database holds only what can be rebuilt; the ledger's store needs a
+  backup.
 - **Entries are kept** while their Assessment exists, earlier runs included, up to a retention that the operator sets
   **[call]**.
 

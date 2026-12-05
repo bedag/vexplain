@@ -303,8 +303,8 @@ spec:
 - **A warn finding is open.** The triage plane may take it; how is its design.
 - **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
   rules read it. The outcomes move only towards caution on their own: an agent's proposed fail shows at once, a
-  proposed pass only once a person accepts it. How they come back is in the [triage plane](triage-plane.md#10-how-decisions-come-back);
-  the data plane is designed and built without it.
+  proposed pass only once a person accepts it. How they come back is in the
+  [triage plane](triage-plane.md#10-how-decisions-come-back); the data plane is designed and built without it.
 
 ## 6. The engine
 
@@ -537,8 +537,8 @@ build on them later **[call]**.
 - **While a server is down,** deleting a namespace in its cluster waits, and discovery reports an unavailable group;
   both recover when it is back. Uninstalling removes the APIService first.
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
-  own.** A spoke that loses its store gets its reports again from the hub and
-  its evidence from its collectors; a hub that loses its store pulls and scans again.
+  own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
+  that loses its store pulls and scans again.
 
 ### 8.3 What the hub's credential on a spoke allows
 
