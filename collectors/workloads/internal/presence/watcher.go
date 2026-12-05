@@ -15,15 +15,15 @@ limitations under the License.
 */
 
 // Package presence is the workloads collector: it reports which workloads run which image digests in its cluster,
-// as vexplain's presence evidence, one event per digest. It applies what vexplain's context gives each Watch: the
+// as vexplain's presence evidence, one record per digest. It applies what vexplain's context gives each Watch: the
 // scope, the allowlists of owner attribution, and the label of vexplain's own pods, which counts only in vexplain's
-// namespace. The design of collectors, evidence and rules gives the reasons, in
-// docs/design/2026-10-31-collectors-evidence-rules.md, sections 5.4, 5.5 and 5.12.
+// namespace. The collector API's design gives the reasons, in docs/design/collector-api.md, sections 7 and 13.
 package presence
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -48,7 +48,6 @@ import (
 
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 const (
@@ -73,7 +72,7 @@ const settingsSchema = `{
 
 // permissions are what the collector reads in the whole cluster: the pods, their namespaces and nodes, the ReplicaSets
 // and Jobs that workloads.ResolveOwner looks through, and the Deployments, StatefulSets, DaemonSets and CronJobs whose
-// own labels an event copies, all of which but the pods it reads as metadata. It reads no other kind, and writes
+// own labels a record copies, all of which but the pods it reads as metadata. It reads no other kind, and writes
 // nothing.
 var permissions = []collector.Permission{
 	{APIGroups: []string{corev1.GroupName}, Resources: []string{"pods", "namespaces", "nodes"}, Verbs: listAndWatch},
@@ -87,8 +86,6 @@ var listAndWatch = []string{"list", "watch"}
 
 // Options configure a Watcher.
 type Options struct {
-	// Name is the name of the collector's Collector, which the source of its events names.
-	Name string
 	// Version is the version that GetInfo reports.
 	Version string
 	// Settle is how long a Watch waits after a change for more before it builds the presence again. Zero means a
@@ -96,7 +93,7 @@ type Options struct {
 	Settle time.Duration
 	// WithoutDigest counts the containers that the Watches keep as images without a digest. Nil counts nothing.
 	WithoutDigest *WithoutDigest
-	// SyncTimeout is how long a Watch waits for the informers to sync before its snapshot. Zero means a minute.
+	// SyncTimeout is how long a Watch waits for the informers to sync before its first build. Zero means a minute.
 	SyncTimeout time.Duration
 }
 
@@ -201,26 +198,31 @@ func (w *Watcher) Info() collector.Info {
 	return collector.Info{Name: collectorName, Version: w.opts.Version}
 }
 
-// Capabilities say that the collector takes the spoke role, where the pods are, and watches. It produces presence,
-// which goes to the hub too, and has no operations and no settings.
+// Capabilities say that the collector takes the spoke role, where the pods are, and watches. It introduces the kind
+// of an image, which is the same in every cluster, and produces presence about it: the resources of a record are the
+// workloads that run the image, and the record stays until the image no longer runs. It has no operations and no
+// settings.
 func (w *Watcher) Capabilities() collector.Capabilities {
 	presenceSchema, _ := evidence.Schema(evidence.TypePresence)
 	return collector.Capabilities{
 		Roles: []collector.Role{collector.RoleSpoke},
-		Produces: []collector.EvidenceType{
-			{Type: evidence.TypePresence, Scope: collector.ScopeHub, Schema: presenceSchema},
-		},
+		Kinds: []collector.Kind{{GroupKind: evidence.KindImage, Key: "digest of the image that runs",
+			Scope: collector.KindScopeFleet}},
+		Produces: []collector.EvidenceType{{
+			Type: evidence.TypePresence, Subjects: []schema.GroupKind{evidence.KindImage},
+			Resources: evidence.WorkloadKinds, Schema: presenceSchema,
+		}},
 		Watches:        true,
 		SettingsSchema: []byte(settingsSchema),
 		Permissions:    permissions,
 	}
 }
 
-// Watch sends a snapshot of the presence of every digest that runs in the scope of its context, and then each change
-// until ctx ends: an event for a digest whose presence changed, whole, and a tombstone for a digest that no workload
-// in scope runs any more. A context whose scope or allowlists it can't read fully gets InvalidArgument, before the
-// snapshot. A Watch whose informers don't sync within Options.SyncTimeout gets Unavailable, naming the kind that
-// didn't, as when the collector's service account lacks the right to list it.
+// Watch sends the presence of every digest that runs in the scope of its context, calls Synced, and then sends each
+// change until ctx ends: a record for a digest whose presence changed, whole, and a deletion for a digest that no
+// workload in scope runs any more. A context whose scope or allowlists it can't read fully gets InvalidArgument,
+// before the first record. A Watch whose informers don't sync within Options.SyncTimeout gets Unavailable, naming the
+// kind that didn't, as when the collector's service account lacks the right to list it.
 //
 // Each change of a pod, a namespace, a node, or a workload of a kind that it reads, that can change presence builds it
 // again, after the Watch waits for more changes for Options.Settle, and the Watch sends what differs from what it
@@ -230,8 +232,8 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "the context: "+err.Error())
 	}
-	// The Watch hears of the changes from the start, so that none between its snapshot and its first change is
-	// lost. Subscribing waits until each informer has synced, so the snapshot sees the whole cluster, for
+	// The Watch hears of the changes from the start, so that none between its first build and its first change is
+	// lost. Subscribing waits until each informer has synced, so the build sees the whole cluster, for
 	// Options.SyncTimeout at most.
 	changes := make(chan struct{}, 1)
 	unsubscribe, err := w.subscribe(ctx, changes)
@@ -242,7 +244,6 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 
 	watch := w.watches.Add(1)
 	defer w.opts.WithoutDigest.forget(watch)
-	source := "/clusters/" + req.Context.Cluster + "/collectors/" + w.opts.Name
 	// What the informers held before this build is in it.
 	drain(changes)
 	// logged holds the pods that a build logged as running too many containers of one image, so that a pod is logged
@@ -252,7 +253,10 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 	if err != nil {
 		return err
 	}
-	if err := sendSnapshot(sink, source, sent); err != nil {
+	if err := sendChanges(sink, nil, sent); err != nil {
+		return err
+	}
+	if err := sink.Synced(); err != nil {
 		return err
 	}
 	for {
@@ -263,7 +267,7 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 		if err != nil {
 			return err
 		}
-		if err := sendChanges(sink, source, sent, next); err != nil {
+		if err := sendChanges(sink, sent, next); err != nil {
 			return err
 		}
 		sent = next
@@ -296,64 +300,61 @@ func drain(changes chan struct{}) {
 	}
 }
 
-// build builds the presence of every digest in scope, encoded as the data of its event, and counts the containers
-// without a digest for the gauge. It logs each pod that runs more containers of one image than an event names, unless
+// built is the record of one digest, encoded: its data, and the workloads that it names as its resources.
+type built struct {
+	data      []byte
+	resources []collector.Ref
+	// running is how many workloads run the image, which resources holds all of or the first maxResources.
+	running int
+}
+
+// build builds the presence of every digest in scope, encoded as the data of its record, and counts the containers
+// without a digest for the gauge. It logs each pod that runs more containers of one image than a record names, unless
 // logged holds it, and then makes logged the pods of this build.
 func (w *Watcher) build(ctx context.Context, watch uint64, cluster string, rl rules, logged map[string]bool) (
-	map[string][]byte, error) {
+	map[string]built, error) {
 	w.builds.Add(1)
-	built, err := build(ctx, w.informers, rl)
+	state, err := build(ctx, w.informers, rl)
 	if err != nil {
 		return nil, err
 	}
-	w.opts.WithoutDigest.set(watch, cluster, built.withoutDigest)
-	for _, pod := range built.truncated {
+	w.opts.WithoutDigest.set(watch, cluster, state.withoutDigest)
+	for _, pod := range state.truncated {
 		if !logged[pod] {
 			slog.Warn("A pod runs more containers of one image than presence names; the others are left out of its list",
 				"pod", pod, "limit", maxContainersPerPod)
 		}
 	}
 	clear(logged)
-	for _, pod := range built.truncated {
+	for _, pod := range state.truncated {
 		logged[pod] = true
 	}
-	encoded := make(map[string][]byte, len(built.images))
-	for digest, presence := range built.images {
+	encoded := make(map[string]built, len(state.images))
+	for digest, presence := range state.images {
 		data, err := json.Marshal(presence)
 		if err != nil {
 			return nil, fmt.Errorf("encode the presence of %s: %w", digest, err)
 		}
-		encoded[digest] = data
+		encoded[digest] = built{data: data, resources: state.resources[digest], running: state.running[digest]}
 	}
 	return encoded, nil
 }
 
-// sendSnapshot sends the presence of every digest, as the snapshot of a Watch, in the order of the digests.
-func sendSnapshot(sink collector.Sink, source string, images map[string][]byte) error {
-	if err := sink.SnapshotStart(); err != nil {
-		return err
-	}
-	for _, digest := range slices.Sorted(maps.Keys(images)) {
-		if err := sendEvent(sink, source, digest, images[digest]); err != nil {
-			return err
-		}
-	}
-	return sink.SnapshotEnd()
-}
-
-// sendChanges sends what differs between the presence that a Watch sent and the next: an event for each digest whose
-// presence is new or changed, and a tombstone for each digest that has none any more.
-func sendChanges(sink collector.Sink, source string, sent, next map[string][]byte) error {
+// sendChanges sends what differs between the presence that a Watch sent and the next: a record for each digest whose
+// presence is new or changed, and a deletion for each digest that has none any more. The first call, with nothing
+// sent, sends every record.
+func sendChanges(sink collector.Sink, sent, next map[string]built) error {
 	for _, digest := range slices.Sorted(maps.Keys(next)) {
-		if before, ok := sent[digest]; !ok || string(before) != string(next[digest]) {
-			if err := sendEvent(sink, source, digest, next[digest]); err != nil {
+		if before, ok := sent[digest]; !ok || string(before.data) != string(next[digest].data) ||
+			!slices.Equal(before.resources, next[digest].resources) {
+			if err := put(sink, digest, next[digest]); err != nil {
 				return err
 			}
 		}
 	}
 	for _, digest := range slices.Sorted(maps.Keys(sent)) {
 		if _, ok := next[digest]; !ok {
-			if err := sink.Tombstone(evidence.TypePresence, subject.Image(digest)); err != nil {
+			if err := sink.Delete(evidence.TypePresence, imageRef(digest)); err != nil {
 				return err
 			}
 		}
@@ -361,14 +362,26 @@ func sendChanges(sink collector.Sink, source string, sent, next map[string][]byt
 	return nil
 }
 
-// sendEvent sends the presence of a digest, about image/<digest>.
-func sendEvent(sink collector.Sink, source, digest string, data []byte) error {
-	e, err := evidence.New(evidence.TypePresence, subject.Image(digest), json.RawMessage(data),
-		evidence.WithSource(source))
-	if err != nil {
-		return err
+// imageRef is the subject of the presence of the image of digest.
+func imageRef(digest string) collector.Ref {
+	return collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: digest}
+}
+
+// put sends the presence of a digest, about the image. A record that is too large for the server is logged and left
+// out: the other images go on.
+func put(sink collector.Sink, digest string, b built) error {
+	if b.running > len(b.resources) {
+		slog.Warn("The presence of an image names only the first of the workloads that run it",
+			"image", digest, "workloads", b.running, "named", len(b.resources))
 	}
-	return sink.Event(e)
+	err := sink.Put(collector.Record{
+		Type: evidence.TypePresence, Subject: imageRef(digest), Resources: b.resources, Time: time.Now(), Data: b.data,
+	})
+	if errors.Is(err, collector.ErrTooLarge) {
+		slog.Warn("The presence of an image is larger than vexplain takes, and is left out", "image", digest)
+		return nil
+	}
+	return err
 }
 
 // watchedKind is a kind whose changes can change presence: its group and kind, an object of it, as the informers
@@ -388,7 +401,7 @@ func watchedKinds() []watchedKind {
 		return watchedKind{kind: kind.GroupKind(), object: metadata, changed: changed}
 	}
 	return []watchedKind{
-		{kind: corev1.SchemeGroupVersion.WithKind("Pod").GroupKind(), object: &corev1.Pod{}, changed: podChanged},
+		{kind: podKind.GroupKind(), object: &corev1.Pod{}, changed: podChanged},
 		asMetadata(namespaceKind, namespaceChanged),
 		asMetadata(nodeKind, nodeChanged),
 		asMetadata(replicaSetKind, workloadChanged),
@@ -403,7 +416,7 @@ func watchedKinds() []watchedKind {
 // subscribe has the informers tell changes of each kind that can change presence, and returns the function that
 // ends that. It waits until each informer has synced, for Options.SyncTimeout at most. An informer that can't list
 // its kind, as when the collector's service account lacks the right, never syncs: subscribe then fails with
-// Unavailable, naming the kind, where the Watch would never send its snapshot while the collector's health check says
+// Unavailable, naming the kind, where the Watch would never send its first records while the collector's health check says
 // SERVING. The informer keeps trying, and a later Watch finds it synced once the right is there.
 func (w *Watcher) subscribe(ctx context.Context, changes chan struct{}) (func(), error) {
 	var registered []func()
@@ -501,8 +514,8 @@ func imageIDs(pod *corev1.Pod) []string {
 	return ids
 }
 
-// namespaceChanged says whether an update of a namespace can change presence: its labels select its pods, and an
-// event copies its allowlisted labels and annotations.
+// namespaceChanged says whether an update of a namespace can change presence: its labels select its pods, and a
+// record copies its allowlisted labels and annotations.
 func namespaceChanged(old, updated any) bool {
 	before, after, ok := metadataOf(old, updated)
 	return !ok || !maps.Equal(before.Labels, after.Labels) || !maps.Equal(before.Annotations, after.Annotations)
@@ -516,7 +529,7 @@ func nodeChanged(old, updated any) bool {
 }
 
 // workloadChanged says whether an update of a ReplicaSet, a Job, a Deployment, a StatefulSet, a DaemonSet or a
-// CronJob can change presence: its labels, which an event copies, or its owner references, which say its controller.
+// CronJob can change presence: its labels, which a record copies, or its owner references, which say its controller.
 // Its annotations change often, as a ReplicaSet's at every scale, and presence reads none of them.
 func workloadChanged(old, updated any) bool {
 	before, after, ok := metadataOf(old, updated)

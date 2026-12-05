@@ -2,36 +2,37 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:vexplain:schema:ch.bedag.vexplain.sbom.v1alpha1",
   "title": "SBOM",
-  "description": "A subject's package inventory, such as what a scanner found in the filesystem of a platform manifest: its distribution, each package with its ID, name, version, type, purl and CPEs, and the producer's SBOM document when it has one. The event's coverage is the producer's: the scanner's is the share of the ELF files that packages own.",
+  "description": "An image's package inventory: the union of the packages of every platform that ran it at the scan, each package with its ID, name, version, type, purl, CPEs and the platforms that it was found on, and what the scan found for each platform, scanned or not. The record's coverage is the lowest of the platforms'.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["packages", "producer"],
+  "required": [
+    "packages",
+    "platforms"
+  ],
   "properties": {
-    "distro": { "$ref": "#/$defs/distro" },
     "packages": {
-      "description": "The packages, each with an ID of its own. Empty when the subject has none.",
+      "description": "The packages, each with an ID of its own. Empty when there are none.",
       "type": "array",
-      "items": { "$ref": "#/$defs/package" }
+      "items": {
+        "$ref": "#/$defs/package"
+      }
     },
-    "producer": { "$ref": "#/$defs/producer" },
-    "failedCatalogers": {
-      "description": "The producer's catalogers that failed, whose packages the inventory may lack.",
+    "platforms": {
+      "description": "Each platform that ran the image at the scan, scanned or not.",
       "type": "array",
-      "items": { "type": "string", "minLength": 1 }
-    },
-    "catalogerFailures": {
-      "description": "The failed catalogers, each with the package types that it catalogs, so that a rule can hold only the findings of those types.",
-      "type": "array",
-      "items": { "$ref": "#/$defs/catalogerFailure" }
-    },
-    "document": { "$ref": "#/$defs/document" }
+      "items": {
+        "$ref": "#/$defs/platform"
+      }
+    }
   },
   "$defs": {
     "distro": {
       "description": "The distribution of the subject, as its os-release file names it. Absent when the producer found none.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "properties": {
         "id": {
           "description": "os-release's ID, such as debian or alpine.",
@@ -51,34 +52,53 @@
         "idLike": {
           "description": "os-release's ID_LIKE: the distributions that this one derives from.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
     "catalogerFailure": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["cataloger"],
+      "required": [
+        "cataloger"
+      ],
       "properties": {
-        "cataloger": { "type": "string", "minLength": 1 },
+        "cataloger": {
+          "type": "string",
+          "minLength": 1
+        },
         "packageTypes": {
           "description": "The types of the packages that the cataloger finds, as a package's type names them. Absent when the producer doesn't know them.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
     "package": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "type"],
+      "required": [
+        "id",
+        "name",
+        "type",
+        "platforms"
+      ],
       "properties": {
         "id": {
           "description": "The package's ID, unique within the SBOM. A match names its package by it.",
           "type": "string",
           "minLength": 1
         },
-        "name": { "type": "string", "minLength": 1 },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "version": {
           "description": "Absent for a package that has none.",
           "type": "string",
@@ -96,11 +116,23 @@
         "cpes": {
           "description": "The package's CPEs, in the producer's order.",
           "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "modularityLabel": {
           "description": "An RPM's modularity label, name:stream:version:context, such as nodejs:20:8090020240101000000:a1b2c3d4: the module stream that the RPM comes from. The empty string for an RPM of no module stream, and absent when the producer doesn't know. An RPM-based distribution publishes advisories per module stream, and a matcher that doesn't know a package's stream applies those of every stream to it: then an advisory that another stream is fixed, as AlmaLinux publishes them, hides the vulnerability of the package's own.",
           "type": "string"
+        },
+        "platforms": {
+          "description": "The platforms that the package was found on, sorted.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/platformName"
+          }
         }
       }
     },
@@ -108,11 +140,18 @@
       "description": "The producer's SBOM document, which a vulnerability matcher reads as it is, so that it matches all that the document holds. The packages stay, each with the ID that the document gives it, by which rules join a finding to its package. Absent when the producer has none: a matcher then reads the packages.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["format", "content"],
+      "required": [
+        "format",
+        "content"
+      ],
       "properties": {
         "format": {
           "description": "The document's format, in Syft's names. Grype reads all three.",
-          "enum": ["syft-json", "cyclonedx-json", "spdx-json"]
+          "enum": [
+            "syft-json",
+            "cyclonedx-json",
+            "spdx-json"
+          ]
         },
         "content": {
           "description": "The document itself, as the producer wrote it, such as Syft's JSON without its file lists.",
@@ -124,10 +163,69 @@
       "description": "What made the inventory, such as Syft at its version.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "version": { "type": "string", "minLength": 1 }
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "platformName": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+/[a-z0-9_]+(/[a-z0-9]+)?$"
+    },
+    "platform": {
+      "description": "What the scan found for one platform that ran the image.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "coveragePercent"
+      ],
+      "properties": {
+        "platform": {
+          "$ref": "#/$defs/platformName"
+        },
+        "digest": {
+          "description": "The digest of the platform manifest. Absent for a platform that wasn't scanned.",
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "coveragePercent": {
+          "description": "0 for a platform that couldn't be scanned.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "failure": {
+          "description": "Why the platform wasn't scanned, such as NoMatchingPlatform.",
+          "type": "string",
+          "minLength": 1
+        },
+        "distro": {
+          "$ref": "#/$defs/distro"
+        },
+        "producer": {
+          "$ref": "#/$defs/producer"
+        },
+        "catalogerFailures": {
+          "description": "The platform's failed catalogers, each with the package types that it catalogs, so that a rule can hold only the findings of those types.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/catalogerFailure"
+          }
+        },
+        "document": {
+          "$ref": "#/$defs/document"
+        }
       }
     }
   }

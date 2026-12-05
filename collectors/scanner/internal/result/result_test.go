@@ -63,9 +63,9 @@ func sampleResult() result.Result {
 					}},
 					Preload: result.Preload{LDPreload: true, LDAudit: true, EtcLdSoPreload: true},
 				},
-				SBOM: evidence.SBOM{
+				SBOM: result.PlatformSBOM{
 					Distro: &evidence.Distro{ID: "debian", Version: "12", Codename: "bookworm"},
-					Packages: []evidence.SBOMPackage{{
+					Packages: []result.PlatformPackage{{
 						ID: "p1", Name: "libfoo1", Version: "1.0-1", Type: "deb",
 						PURL: "pkg:deb/debian/libfoo1@1.0-1?arch=amd64&distro=debian-12&upstream=foo",
 						CPEs: []string{"cpe:2.3:a:libfoo1:libfoo1:1.0-1:*:*:*:*:*:*:*"},
@@ -79,7 +79,7 @@ func sampleResult() result.Result {
 					Digest:    "sha256:3333",
 					Libraries: []result.Library{{Path: "/lib/libbar.so", Soname: "libbar.so"}},
 				},
-				SBOM: evidence.SBOM{Packages: []evidence.SBOMPackage{}, Producer: evidence.Producer{Name: syft}},
+				SBOM: result.PlatformSBOM{Packages: []result.PlatformPackage{}, Producer: evidence.Producer{Name: syft}},
 			},
 		},
 	}

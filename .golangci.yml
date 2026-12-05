@@ -73,8 +73,8 @@ linters:
         # the spoke's versioned API is the only contract between them. The hub's controllers,
         # internal/controller/hub and the packages below it, join the hub's rule; the spoke's
         # controller package joins the spoke's rule when it exists. What every mode runs,
-        # internal/controller/config, never imports the hub's controllers, so that the code a spoke
-        # runs never reaches into the hub's.
+        # internal/controller/config and internal/collector, never imports the hub's controllers, so
+        # that the code a spoke runs never reaches into the hub's.
         spoke-imports-no-hub-code:
           files:
             - "**/internal/apiserver/cluster/**"
@@ -93,6 +93,7 @@ linters:
         every-mode-imports-no-hub-code:
           files:
             - "**/internal/controller/config/**"
+            - "**/internal/collector/**"
           deny:
             - pkg: github.com/bedag/vexplain/internal/controller/hub
               desc: what every mode runs never imports the controllers that only the hub runs
@@ -104,6 +105,7 @@ linters:
             - "**/internal/rules/**"
             - "**/internal/playbook/**"
             - "**/internal/engine/**"
+            - "**/internal/catalog/**"
           deny:
             - pkg: sigs.k8s.io/controller-runtime
               desc: the engine reaches Kubernetes only through its interfaces
@@ -177,15 +179,28 @@ linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
         text: "maxlength: "
+      # An Evidence holds data or binaryData, and the servers refuse one that holds neither, which omitzero drops before
+      # they validate it; the schema can't say it, since a RawExtension has no pointer form here.
+      - linters:
+          - kubeapilinter
+        path: ^api/(cluster|fleet)/
+        text: "optionalfields: field Evidence\\.Data "
       # Nor can it see that the servers refuse the zero value of these required fields: a minimum
-      # length, a pattern or an enum refuses an empty string, and the required list a zero time or
-      # data, which omitzero drops before the servers validate an object.
+      # length, a pattern or an enum refuses an empty string, and the required list a zero time,
+      # which omitzero drops before the servers validate an object.
       # TestValidateRefusesWhatTheOpenAPIRefuses shows both. A required field joins the list only if
       # the servers refuse its zero value; every other field stays under requiredfields.
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
-        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time|Data)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)) '
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)) '
+      # In the config group's status the empty value is the same as the absent one: the empty group of an introduced
+      # kind is the core group, and a refused type has a count of one or more and a time, which omitempty and omitzero
+      # drop when they are empty, and the required list then refuses.
+      - linters:
+          - kubeapilinter
+        path: ^api/config/
+        text: '(optionalfields: field IntroducedKind\.Group |requiredfields: field RefusedType\.(Count|LastTime) )'
       - linters:
           - lll
         path: api/*

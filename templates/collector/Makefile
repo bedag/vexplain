@@ -1,5 +1,5 @@
-# The image that docker-build makes, and the version that the collector reports in GetInfo. vexplain stores evidence
-# at the version, so a new version replaces what an old one delivered.
+# The image that docker-build makes, and the version that the collector reports in GetInfo, which the Collector's
+# status shows.
 IMG ?= collector-template:latest
 VERSION ?= 0.1.0
 

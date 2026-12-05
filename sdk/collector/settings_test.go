@@ -26,7 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -72,7 +72,7 @@ func (v *validated) take() []string {
 func (s *testServer) problems(t *testing.T, settings string) []string {
 	t.Helper()
 	resp, err := s.identityClient().ValidateSettings(callContext(t),
-		&collectorv1alpha1.ValidateSettingsRequest{Settings: []byte(settings)})
+		&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
 	require.NoError(t, err)
 	return resp.GetProblems()
 }
@@ -175,11 +175,6 @@ func TestServeRefusesASchemaThatDoesNotCompile(t *testing.T) {
 	collectors := map[string]func(schema string) collector.Collector{
 		"the settings schema": func(schema string) collector.Collector {
 			return plainCollector{caps: collector.Capabilities{SettingsSchema: []byte(schema)}}
-		},
-		"the parameter schema of an operation": func(schema string) collector.Collector {
-			caps := capabilities()
-			caps.Operations[0].ParameterSchema = []byte(schema)
-			return &fakeCollector{caps: caps}
 		},
 	}
 

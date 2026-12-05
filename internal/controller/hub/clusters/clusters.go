@@ -52,14 +52,23 @@ type Local struct {
 	Client   client.Client // the cluster's API
 }
 
-// Clients returns the hub's own cluster alone, under the name that settings.Load gives it. A failed read of the
-// OperatorConfig is the error, never the default name, under which the cluster's reports would have no results.
-func (l Local) Clients(ctx context.Context) (map[string]client.Client, error) {
+// Name returns the hub's own cluster's name, as settings.Load gives it. A failed read of the OperatorConfig is the
+// error, never the default name, under which the cluster's reports would have no results.
+func (l Local) Name(ctx context.Context) (string, error) {
 	s, err := settings.Load(ctx, l.Settings)
+	if err != nil {
+		return "", err
+	}
+	return s.ClusterName, nil
+}
+
+// Clients returns the hub's own cluster alone, under its Name.
+func (l Local) Clients(ctx context.Context) (map[string]client.Client, error) {
+	name, err := l.Name(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]client.Client{s.ClusterName: l.Client}, nil
+	return map[string]client.Client{name: l.Client}, nil
 }
 
 // NewClient returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the

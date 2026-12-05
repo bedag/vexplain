@@ -34,8 +34,8 @@ import (
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/metrics"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/hosts"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 // These tests fetch through the stand-in of the collectors, never from the internet: vexplain's MCP server forwards a

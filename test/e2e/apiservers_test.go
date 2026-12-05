@@ -19,10 +19,15 @@ limitations under the License.
 package e2e
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -105,7 +110,7 @@ var (
 		list:         &fleetv1alpha1.EvidenceList{},
 		// The hub holds what each cluster delivered: here, what cluster-a delivered about an image that a Deployment
 		// there runs.
-		fields: map[string]any{"cluster": "cluster-a", "resources": []any{deployment(shop)}},
+		fields: map[string]any{"cluster": clusterA, "resources": []any{deployment(shop)}},
 	}
 	// apiServers are both servers, which the suite installs, as the default install does.
 	apiServers = []apiServer{spokeServer, hubServer}
@@ -119,11 +124,17 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	var sbom any
 	// applied is the Evidence that the last spec applies, which each server refuses.
 	const applied = "e2e-applied"
+	// nameOf is the name of the Evidence about the image called subject that a spec stores in s.
+	nameOf := func(s apiServer, subject string) string { return evidenceNameOf(s.groupVersion, subject, s.fields) }
 
 	BeforeAll(func() {
 		// The servers outlast these specs, so what the specs store goes once the last of them has run.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "sbom", "sbom-30mib", applied)
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "sbom", "sbom-48mib", applied)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, nameOf(spokeServer, "sbom"),
+			nameOf(spokeServer, "sbom-30mib"), nameOf(spokeServer, "sbom-32mib-gzipped"), nameOf(spokeServer, applied),
+			nameOf(spokeServer, "e2e-shown"))
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, nameOf(hubServer, "sbom"),
+			nameOf(hubServer, "sbom-48mib"), nameOf(hubServer, "sbom-50mib-gzipped"), nameOf(hubServer, applied),
+			nameOf(hubServer, "e2e-shown"))
 	})
 
 	AfterEach(func() {
@@ -138,10 +149,10 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	It("an SBOM larger than etcd allows is stored and served", func() {
 		for _, s := range apiServers {
 			By("storing it in " + s.deployment)
-			events := watchEvidence(s.groupVersion, "sbom", s.list)
+			events := watchEvidence(s.groupVersion, nameOf(s, "sbom"), s.list)
 			manifest, data := bigEvidence(s.groupVersion, "sbom", 5<<20, s.fields)
 			createEvidence(manifest)
-			Expect(reflect.DeepEqual(getData(s.evidences, "sbom"), data)).To(BeTrue(),
+			Expect(reflect.DeepEqual(getData(s.evidences, nameOf(s, "sbom")), data)).To(BeTrue(),
 				"kubectl get gives other data than the %d bytes of JSON that were sent", len(manifest))
 
 			var event watch.Event
@@ -149,7 +160,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			Expect(event.Type).To(Equal(watch.Added), "%v", errorOf(event))
 			evidence, ok := event.Object.(client.Object)
 			Expect(ok).To(BeTrue(), "the watch gives %T", event.Object)
-			Expect(evidence.GetName()).To(Equal("sbom"))
+			Expect(evidence.GetName()).To(Equal(nameOf(s, "sbom")))
 			Expect(reflect.DeepEqual(dataOf(evidence), data)).To(BeTrue(),
 				"the watch gives other data than the %d bytes of JSON that were sent", len(manifest))
 			sbom = data
@@ -167,7 +178,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			out, err = kubectl("", "rollout", "status", "deployment/"+s.deployment, "-n", namespace, "--timeout=180s")
 			Expect(err).NotTo(HaveOccurred(), out)
 			waitForTheAPIService(s.apiService, s.evidences)
-			Expect(reflect.DeepEqual(getData(s.evidences, "sbom"), sbom)).To(BeTrue(),
+			Expect(reflect.DeepEqual(getData(s.evidences, nameOf(s, "sbom")), sbom)).To(BeTrue(),
 				"%s gives other data than it stored before the restart", s.deployment)
 		}
 	})
@@ -211,19 +222,30 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	It("reports the largest Evidence each server admits to a metadata-only watch, and serves its body to a get", func() {
 		// client-go decodes a watch event of at most 16 MiB, so a client of bulky evidence watches its metadata alone,
 		// as client-go's metadata informer asks for it, and gets each body. Each server's memory follows the largest
-		// request that it admits; the suite's end checks that neither restarted, out of memory or otherwise.
+		// request that it admits: the largest record that vexplain writes there, of the server's record limit after
+		// gzip, whose request carries the gzipped data in base64, a third larger; and plain data of the size that a
+		// request took before records were gzipped, which only an admin writes now. The suite's end checks that neither
+		// server restarted, out of memory or otherwise. The hub's records come first: the copier brings each spoke record
+		// into the hub, which takes one large write at a time.
 		for _, r := range []struct {
 			server   apiServer
 			name     string
 			size     int
+			gzipped  bool
 			evidence client.Object
 		}{
-			{spokeServer, "sbom-30mib", 30 << 20, &clusterv1alpha1.Evidence{}},
-			{hubServer, "sbom-48mib", 48 << 20, &fleetv1alpha1.Evidence{}},
+			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1alpha1.Evidence{}},
+			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1alpha1.Evidence{}},
+			{spokeServer, "sbom-30mib", 30 << 20, false, &clusterv1alpha1.Evidence{}},
+			{spokeServer, "sbom-32mib-gzipped", 32 << 20, true, &clusterv1alpha1.Evidence{}},
 		} {
 			By("storing " + r.name + " in " + r.server.deployment)
-			events := watchEvidence(r.server.groupVersion, r.name, &metav1.PartialObjectMetadataList{})
+			name := nameOf(r.server, r.name)
+			events := watchEvidence(r.server.groupVersion, name, &metav1.PartialObjectMetadataList{})
 			manifest, data := bigEvidence(r.server.groupVersion, r.name, r.size, r.server.fields)
+			if r.gzipped {
+				manifest, data = gzippedEvidence(r.server.groupVersion, r.name, r.size, r.server.fields)
+			}
 			createEvidence(manifest)
 
 			var event watch.Event
@@ -231,18 +253,67 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			Expect(event.Type).To(Equal(watch.Added), "%v", errorOf(event))
 			metadata, ok := event.Object.(*metav1.PartialObjectMetadata)
 			Expect(ok).To(BeTrue(), "a metadata-only watch gives PartialObjectMetadata, not %T", event.Object)
-			Expect(metadata.Name).To(Equal(r.name))
+			Expect(metadata.Name).To(Equal(name))
 
 			// An informer relists as a list of metadata alone, which client-go takes only as PartialObjectMetadata: the
 			// record is there, without its body.
 			var listed metav1.PartialObjectMetadataList
 			listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(r.server.groupVersion, "EvidenceList"))
 			Expect(k8s.List(context.Background(), &listed)).To(Succeed())
-			Expect(listed.Items).To(ContainElement(HaveField("Name", r.name)))
+			Expect(listed.Items).To(ContainElement(HaveField("Name", name)))
 
-			Expect(k8s.Get(context.Background(), client.ObjectKey{Name: r.name}, r.evidence)).To(Succeed())
+			Expect(k8s.Get(context.Background(), client.ObjectKey{Name: name}, r.evidence)).To(Succeed())
 			Expect(reflect.DeepEqual(dataOf(r.evidence), data)).To(BeTrue(),
 				"the get gives other data than the %d bytes of JSON that were sent", len(manifest))
+		}
+	})
+
+	It("shows each record's type, subject, source, coverage and age, and on the hub its cluster", func() {
+		for _, tc := range []struct {
+			server  apiServer
+			columns []string
+			cells   []string // the cells after the name, but the age
+		}{
+			{spokeServer, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "COVERAGE", "AGE"},
+				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, "100%"}},
+			{hubServer, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "CLUSTER", "COVERAGE", "AGE"},
+				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, clusterA, "100%"}},
+		} {
+			By("reading a record of " + tc.server.deployment + " with kubectl get")
+			manifest, _ := bigEvidence(tc.server.groupVersion, "e2e-shown", 0, tc.server.fields)
+			var record map[string]any
+			Expect(json.Unmarshal([]byte(manifest), &record)).To(Succeed())
+			record["coveragePercent"] = 100
+			covered, err := json.Marshal(record)
+			Expect(err).NotTo(HaveOccurred())
+			createEvidence(string(covered))
+
+			name := nameOf(tc.server, "e2e-shown")
+			out, err := kubectl("", "get", tc.server.evidences, name)
+			Expect(err).NotTo(HaveOccurred(), out)
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			Expect(lines).To(HaveLen(2), out)
+			Expect(strings.Fields(lines[0])).To(Equal(tc.columns))
+			cells := strings.Fields(lines[1])
+			Expect(cells).To(HaveLen(len(tc.columns)), out)
+			Expect(cells[:len(cells)-1]).To(Equal(append([]string{name}, tc.cells...)), out)
+			Expect(cells[len(cells)-1]).To(MatchRegexp(`^[0-9]+[smhdy]`), "the age")
+		}
+	})
+
+	It("refuses a record whose fields don't give its name", func() {
+		for _, s := range apiServers {
+			By("creating one in " + s.deployment)
+			manifest, _ := bigEvidence(s.groupVersion, "e2e-misnamed", 0, s.fields)
+			var record map[string]any
+			Expect(json.Unmarshal([]byte(manifest), &record)).To(Succeed())
+			record["metadata"].(map[string]any)["name"] = "e2e-misnamed"
+			misnamed, err := json.Marshal(record)
+			Expect(err).NotTo(HaveOccurred())
+			out, err := kubectl(string(misnamed), "create", "-f", "-")
+			Expect(err).To(HaveOccurred(), out)
+			Expect(out).To(ContainSubstring("metadata.name: Invalid value"))
+			Expect(out).To(ContainSubstring("as the record's type, subject, source and cluster give it"))
 		}
 	})
 
@@ -272,18 +343,56 @@ summary: {pass: 0, fail: 0, warn: 0, error: 0, skip: 0}
 `, ns)
 }
 
-// dataOf returns the data of a typed Evidence of either group, as a JSON decoder gives it.
+// dataOf returns the data of a typed Evidence of either group: its gzipped bytes when it holds them in binaryData, and
+// else its data, as a JSON decoder gives it.
 func dataOf(obj runtime.Object) any {
-	var raw []byte
+	var raw, binary []byte
 	switch e := obj.(type) {
 	case *clusterv1alpha1.Evidence:
-		raw = e.Data.Raw
+		raw, binary = e.Data.Raw, e.BinaryData
 	case *fleetv1alpha1.Evidence:
-		raw = e.Data.Raw
+		raw, binary = e.Data.Raw, e.BinaryData
 	default:
 		Fail(fmt.Sprintf("%T is no typed Evidence", obj))
+	}
+	if len(binary) > 0 {
+		return binary
 	}
 	var data any
 	Expect(json.Unmarshal(raw, &data)).To(Succeed())
 	return data
+}
+
+// gzippedEvidence returns an Evidence as bigEvidence does, but with its data gzipped in binaryData, as vexplain stores
+// data above 64 KiB, and that gzipped data. The data is random base64 text, which gzips to about three quarters of
+// itself, sized so that it takes at most size bytes once gzipped, and within a MiB of it: the largest record of a
+// record limit of size, whose envelope takes the rest.
+func gzippedEvidence(groupVersion, subject string, size int, fields map[string]any) (string, []byte) {
+	random := make([]byte, size)
+	_, err := rand.Read(random)
+	Expect(err).NotTo(HaveOccurred())
+	text := base64.StdEncoding.EncodeToString(random)
+	zipped := gzipBlob(text)
+	// The gzipped size follows the text's length closely: one cut in proportion takes it below size.
+	text = text[:int(float64(len(text))*float64(size-(512<<10))/float64(len(zipped)))]
+	zipped = gzipBlob(text)
+	Expect(len(zipped)).To(And(BeNumerically("<=", size), BeNumerically(">", size-(1<<20))))
+	manifest, _ := bigEvidence(groupVersion, subject, 0, fields)
+	var evidence map[string]any
+	Expect(json.Unmarshal([]byte(manifest), &evidence)).To(Succeed())
+	delete(evidence, "data")
+	evidence["binaryData"], evidence["dataContentEncoding"] = zipped, "gzip"
+	gzipped, err := json.Marshal(evidence)
+	Expect(err).NotTo(HaveOccurred())
+	return string(gzipped), zipped
+}
+
+// gzipBlob returns the gzip of the JSON object that holds text as its blob.
+func gzipBlob(text string) []byte {
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	_, err := zw.Write([]byte(`{"blob":"` + text + `"}`))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(zw.Close()).To(Succeed())
+	return zipped.Bytes()
 }

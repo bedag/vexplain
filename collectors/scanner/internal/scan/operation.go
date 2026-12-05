@@ -15,19 +15,19 @@ limitations under the License.
 */
 
 // Package scan is the scanner collector: its operation scan runs a throwaway Job for an image digest,
-// and returns what the Job found in each platform manifest of the image, two pieces
-// of evidence per manifest: its SBOM, of the core type ch.bedag.vexplain.sbom.v1alpha1, which the
-// vulnerabilities collector matches, and its image contents, of the scanner's own type
+// and answers with two records about the image, over every platform that the fleet runs it on: its SBOM, of the core
+// type ch.bedag.vexplain.sbom.v1alpha1, which holds the union of the platforms' packages and which the vulnerabilities
+// collector matches, and its image contents, of the scanner's own type
 // ch.bedag.vexplain.scanner.image-contents.v1alpha1, which the rules read.
 //
-// A scan Job runs the collector's own image, with the scan subcommand, without access to the Kubernetes API. It pulls
-// the image with the logins of the pull secrets of a pod that runs it, then with those that the admin provides,
-// from a Secret that the Job owns, and prints one line to its log: what it found, or why it failed.
-// The collector reads that line back through the SDK's Job runner, checks it against the scan that it asked for, and
-// only then makes evidence of it.
+// The operation reads the image's presence records as its inputs: they name the repositories that the image was
+// pulled from, the pods that run it, and the platforms of their nodes. A scan Job runs the collector's own image, with
+// the scan subcommand, without access to the Kubernetes API. It pulls the image with the logins of the pull secrets of
+// a pod of the collector's own cluster that runs it, then with those that the admin provides, from a Secret that the
+// Job owns, and prints one line to its log: what it found, or why it failed. The collector reads that line back
+// through the SDK's Job runner, checks it against the scan that it asked for, and only then makes records of it.
 //
-// The design of collectors, evidence and rules gives the reasons, in docs/design/2026-10-31-collectors-evidence-rules.md,
-// sections 5.4, 5.6 and 5.12.
+// The collector API's design gives the reasons, in docs/design/collector-api.md, sections 8 and 13.
 package scan
 
 import (
@@ -44,26 +44,23 @@ import (
 	"sync"
 	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/jobs"
 	"github.com/bedag/vexplain/sdk/podtemplate"
-	"github.com/bedag/vexplain/sdk/subject"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -85,6 +82,10 @@ const (
 	scannerLabel = "vexplain.bedag.ch/scanner"
 	// maxManifests is the most platforms that the facts of an image hold.
 	maxManifests = 16
+	// maxPods is the most pods of the presence that a scan reads, to find one whose pull secrets pull the image.
+	maxPods = 16
+	// maxRepositories is the most repositories of the presence that a scan takes.
+	maxRepositories = 256
 	// maxPlatformLength is the longest platform that the API holds.
 	maxPlatformLength = 64
 	// maxResultBytes is the most JSON that a result line may decode to: 64 MiB.
@@ -119,8 +120,8 @@ type Runner interface {
 
 // Options configure a Scanner.
 type Options struct {
-	// Name is the name of the collector's Collector, which the source of its events names, and Version the version
-	// that GetInfo reports.
+	// Name is the name of the collector's Collector, which labels its scan Jobs, and Version the version that GetInfo
+	// reports.
 	Name, Version string
 	// Image finds the collector's own image, which its scan Jobs run. A scan asks for it once it holds a slot, and
 	// before it reads anything else: the collector starts without its permissions, which vexplain grants once it has
@@ -128,7 +129,7 @@ type Options struct {
 	Image func(ctx context.Context) (string, error)
 	// Namespace is the collector's namespace, where its scan Jobs run.
 	Namespace string
-	// Client reads the pods that a request names, and their nodes, one at a time with get, from the API server.
+	// Client reads the pods that the image's presence names, one at a time with get, from the API server.
 	Client client.Reader
 	// Credentials builds the pull credentials of a scan from a pod that runs the image, and from the Secrets that the
 	// admin provides, and names those of the admin that gave none.
@@ -140,7 +141,7 @@ type Options struct {
 	// SlotWait is how long a scan that waits for a slot waits before it counts the scan Jobs again, for those that
 	// another process of the collector runs, such as one that a restart left. Zero means 30 seconds.
 	SlotWait time.Duration
-	// Now tells the time at which a scan ended. Nil means time.Now.
+	// Now tells the time at which a scan ended, which its records carry. Nil means time.Now.
 	Now func() time.Time
 }
 
@@ -171,46 +172,6 @@ func New(opts Options) *Scanner {
 
 // ---- what the collector declares ----
 
-// parameterSchema is the schema of the parameters of scan: the repositories to pull the image from, as presence names
-// them, the platforms to scan, and the pods that run it, of which the scan takes the credentials and more platforms.
-const parameterSchema = `{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "What a scan of an image needs: the repositories that the image was pulled from, the platforms to scan, and pods that run it.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["repositories"],
-  "properties": {
-    "repositories": {
-      "description": "The repositories that the image was pulled from. The scan pulls it from one that a pod pulled it from, or else from the first. Without a pod, it tries up to 4 in turn until one pulls: those that the admin's logins cover first, then the others, each in sorted order.",
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 256,
-      "items": { "type": "string", "minLength": 1, "maxLength": 255 }
-    },
-    "platforms": {
-      "description": "The platforms to scan, as os/architecture with an optional variant. The scan adds those of the pods' nodes, so that it can scan an image that no pod of its own cluster runs.",
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 16,
-      "items": { "type": "string", "pattern": "^[a-z0-9]+/[a-z0-9_]+(/[a-z0-9]+)?$" }
-    },
-    "pods": {
-      "description": "Pods that run the image. The scan pulls the image with the credentials of one of them, and scans the platforms of their nodes.",
-      "type": "array",
-      "maxItems": 16,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["namespace", "name"],
-        "properties": {
-          "namespace": { "type": "string", "minLength": 1, "maxLength": 63 },
-          "name": { "type": "string", "minLength": 1, "maxLength": 253 }
-        }
-      }
-    }
-  }
-}`
-
 // settingsSchema is the schema of the collector's settings, with podtemplate's schema as that of scanPod.
 var settingsSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -219,12 +180,12 @@ var settingsSchema = `{
   "additionalProperties": false,
   "properties": {
     "maxConcurrentScans": {
-      "description": "How many scan Jobs may run at once. 4 by default, and 16 at most: vexplain asks a collector for at most 16 scans at once.",
+      "description": "How many scan Jobs may run at once. 4 by default, and 16 at most. Keep the Collector's maxConcurrentOperations at or below it: a scan beyond them waits for a slot within its hour.",
       "type": "integer", "minimum": 1, "maximum": 16
     },
     "scanTimeoutSeconds": {
-      "description": "How long a scan Job may run before it is stopped. 1800 by default.",
-      "type": "integer", "minimum": 60, "maximum": 21600
+      "description": "How long a scan Job may run before it is stopped. 1800 by default, and 3300 at most: vexplain gives a scan an hour, and the rest is for the wait for a slot.",
+      "type": "integer", "minimum": 60, "maximum": 3300
     },
     "workspaceMebibytes": {
       "description": "The size of the scratch volume that an image is unpacked into, and so the largest unpacked image that a scan takes. 10240 by default.",
@@ -260,25 +221,30 @@ func (s *Scanner) Info() collector.Info {
 	return collector.Info{Name: collectorName, Version: s.opts.Version}
 }
 
-// Capabilities say that the collector takes the hub role, which scans every image of the fleet itself,
-// and has the operation scan, which consumes nothing and produces each manifest's SBOM and its image contents. It
-// doesn't watch.
+// Capabilities say that the collector takes the hub role, which scans every image of the fleet itself, and has the
+// operation scan: it reads the image's presence, whose changes it ignores, since an image's content never changes
+// under its digest, and answers with the image's SBOM and its image contents, about the image, which stay current until
+// they are replaced. It runs for every image that has a presence record. It doesn't watch, and introduces no kind: the
+// workloads collector introduces the image.
 func (s *Scanner) Capabilities() collector.Capabilities {
 	sbomSchema, _ := evidence.Schema(evidence.TypeSBOM)
+	images := []schema.GroupKind{evidence.KindImage}
 	return collector.Capabilities{
 		Roles: []collector.Role{collector.RoleHub},
 		Produces: []collector.EvidenceType{
-			{Type: evidence.TypeSBOM, Scope: collector.ScopeHub, Schema: sbomSchema},
-			{Type: result.EvidenceType, Scope: collector.ScopeHub, Schema: result.Schema()},
+			{Type: evidence.TypeSBOM, Subjects: images, Schema: sbomSchema},
+			{Type: result.EvidenceType, Subjects: images, Schema: result.Schema()},
 		},
 		Operations: []collector.Operation{{
 			Name: operationName,
 			Description: "Scans an image digest in a Job of its own: what the filesystem of each platform manifest " +
-				"of the platforms that the request names and that the pods' nodes run holds, as an SBOM, and the facts of its " +
-				"files and libraries.",
-			Role:            collector.RoleHub,
-			Produces:        []string{evidence.TypeSBOM, result.EvidenceType},
-			ParameterSchema: []byte(parameterSchema),
+				"of the platforms that the image's presence names holds, as one SBOM of the union of the packages, " +
+				"each with the platforms that it was found on, and the facts of the files and libraries of each platform.",
+			Subject:  evidence.KindImage,
+			Produces: []string{evidence.TypeSBOM, result.EvidenceType},
+			Consumes: []collector.Consumed{{Type: evidence.TypePresence, OnChange: collector.OnChangeIgnore}},
+			When:     collector.WhenEverySubject,
+			Timeout:  collector.MaxTimeout,
 		}},
 		SettingsSchema: []byte(settingsSchema),
 		Permissions:    permissions,
@@ -294,12 +260,12 @@ const (
 	remove  = "delete"
 )
 
-// permissions are what the scanner needs from the Kubernetes API: in the whole cluster, the pods that a request names
-// and their nodes, and the pull secrets and service accounts of those pods, each read with get, never listed or
-// watched, which covers the pull secrets that the admin provides in the operator's namespace; in its own namespace, its
-// scan Jobs, their Secrets, their pods and their logs.
+// permissions are what the scanner needs from the Kubernetes API: in the whole cluster, the pods that the presence
+// names, and the pull secrets and service accounts of those pods, each read with get, never listed or watched, which
+// covers the pull secrets that the admin provides in the operator's namespace; in its own namespace, its scan Jobs,
+// their Secrets, their pods and their logs. A pod's platform comes from the presence, so it reads no node.
 var permissions = []collector.Permission{
-	{APIGroups: []string{corev1.GroupName}, Resources: []string{pods, "nodes", secrets, "serviceaccounts"},
+	{APIGroups: []string{corev1.GroupName}, Resources: []string{pods, secrets, "serviceaccounts"},
 		Verbs: []string{get}},
 	{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs"},
 		Verbs: []string{create, get, "list", "watch", remove}, Namespaced: true},
@@ -311,19 +277,6 @@ var permissions = []collector.Permission{
 
 // ---- the operation ----
 
-// parameters are the parameters of scan.
-type parameters struct {
-	Repositories []string `json:"repositories"`
-	Platforms    []string `json:"platforms"`
-	Pods         []podRef `json:"pods"`
-}
-
-// podRef names a pod.
-type podRef struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-}
-
 // scanCall is what a scan Job asks the scanner for.
 type scanCall struct {
 	// digest is the digest that the Job scans, and image its --image argument: the repository to pull from, and the
@@ -333,47 +286,96 @@ type scanCall struct {
 	platforms []string
 }
 
-// Invoke runs scan for an image, image/ and a digest:
+// failure is why a scan failed, in the scanner's own vocabulary: a reason, which the metrics count, and a message
+// that says it in a fixed text, with nothing of a log or a secret in it.
+type failure struct{ reason, message string }
+
+// status returns the failure as the gRPC status that vexplain gets: the reasons that a pull can fail for are
+// Unavailable, PermissionDenied and NotFound, which vexplain asks again with backoff, and a scan that can't go on for
+// what it was given, such as an image with no platform that matches, is a failed precondition.
+func (f failure) status() error {
+	code := codes.Internal
+	switch result.ErrorReason(f.reason) {
+	case result.ErrorReasonPullFailed:
+		code = codes.Unavailable
+	case result.ErrorReasonUnauthorized:
+		code = codes.PermissionDenied
+	case result.ErrorReasonNotFound:
+		code = codes.NotFound
+	case result.ErrorReasonNoMatchingPlatform, result.ErrorReasonTooLarge:
+		code = codes.FailedPrecondition
+	}
+	switch f.reason {
+	case timedOut:
+		code = codes.DeadlineExceeded
+	case notRunning:
+		code = codes.FailedPrecondition
+	}
+	return status.Error(code, f.message)
+}
+
+// Invoke runs scan for an image, whose subject is named by its digest:
+//   - It reads the image's presence records, one for each cluster that runs it: the repositories that the image was
+//     pulled from, the pods that run it, and the platforms of those pods. Only a presence of a digest that a registry
+//     can serve counts. Without a repository, the scan fails with NotRunning.
 //   - It waits for a slot, while maxConcurrentScans scan Jobs of its Collector run. It reads nothing of the cluster
 //     before it has one, so that a scan that waits holds no credentials, and scans what runs once it starts.
 //   - It finds the collector's own image, which its Job runs.
-//   - It takes the pods that the parameters name and whose status says that they run the digest. Without any pod and
-//     without a platform in the parameters, it fails with NotRunning.
-//   - It builds the pull credentials from one of the pods: a pod that pulled the digest from one of
-//     the parameters' repositories, from that repository, or else the first pod, from the first repository. They are
-//     the logins of the pod's pull secrets and of its service account's, then those of the Secrets that
-//     adminPullSecrets names, each for the registry that the scan pulls from: the repository's, or
-//     its mirror's. Without a pod, they are the admin's alone, and the scan tries up to maxPullSources of the
-//     parameters' repositories in turn, until one pulls: see pullOrder.
-//   - It scans the platforms of the parameters, joined with those of the pods' nodes. Without any platform, it fails
-//     with Internal.
-//   - It runs the Job with its own image and the scan subcommand, with the flags that jobSpec gives it.
-//   - It checks the Job's line, and returns two events per manifest, about manifest/ and its digest:
-//     its SBOM and its image contents, each with its platform, its completeness as the coverage, and the time the
-//     scan ended. An event whose data compresses above what vexplain's evidence store holds, or whose message is more
-//     than the collector API holds, fails the scan as TooLarge, and none of the evidence is returned.
+//   - It takes the pods of the presence of its own cluster, the one that the request's context names, whose status
+//     says that they run the digest, up to maxPods of them. Without any platform in the presence of any cluster, it
+//     fails with NotRunning.
+//   - It builds the pull credentials from one of those pods: a pod that pulled the digest from one of the presence's
+//     repositories, from that repository, or else the first pod, from the first repository. They are the logins of
+//     the pod's pull secrets and of its service account's, then those of the Secrets that adminPullSecrets names,
+//     each for the registry that the scan pulls from: the repository's, or its mirror's. Without a pod, they are the
+//     admin's alone, and the scan tries up to maxPullSources of the repositories in turn, until one pulls: see
+//     pullOrder.
+//   - It scans the platforms of the pods of every cluster, in one Job, with its own image and the scan subcommand, and
+//     the flags that jobSpec gives it.
+//   - It checks the Job's line, and answers with two records about the image, as recordsOf says.
 //
-// A Job that failed gives these reasons: those of the scan's error line, TimedOut for a Job past its deadline,
-// and Internal for a scan that doesn't fit what was asked. Unauthorized, when the registry took none of the logins,
-// names the registry and the pull secrets that it tried, and nothing of their content. An error is for what keeps the
-// scan from running at all, such as the collector's own image, a pod or a pull secret that can't be read, or a Job
-// that can't be created.
+// A Job that failed gives these reasons: those of the scan's error line, TimedOut for a Job past its deadline, and
+// Internal for a scan that doesn't fit what was asked. Unauthorized, when the registry took none of the logins, names
+// the registry and the pull secrets that it tried, and nothing of their content. Each reason is a status, as
+// failure.status says. An error that is no status is for what keeps the scan from running at all, such as the
+// collector's own image, a pod or a pull secret that can't be read, or a Job that can't be created.
 //
 // The metrics count each scan that held a slot, by its result, and how long it held it.
-func (s *Scanner) Invoke(ctx context.Context, req collector.InvokeRequest) (events []cloudevents.Event,
-	failure *collector.Failure, err error) {
-	about, err := subject.Parse(req.Subject)
-	if err != nil || about.Kind != subject.KindImage {
-		return nil, nil, status.Error(codes.InvalidArgument, "the scanner scans an image: image/ and a digest")
+func (s *Scanner) Invoke(ctx context.Context, req collector.InvokeRequest) ([]collector.Record, error) {
+	records, failed, err := s.scan(ctx, req)
+	if failed != nil {
+		return nil, failed.status()
 	}
-	var params parameters
-	if err := json.Unmarshal(req.Parameters, &params); err != nil || len(params.Repositories) == 0 {
-		return nil, nil, status.Error(codes.InvalidArgument, "the parameters name no repository to pull the image from")
+	return records, err
+}
+
+func (s *Scanner) scan(ctx context.Context, req collector.InvokeRequest) (records []collector.Record, failed *failure,
+	err error) {
+	digest := req.Subject.Name
+	if req.Subject.GroupKind() != evidence.KindImage || !digestPattern.MatchString(digest) {
+		return nil, nil, status.Error(codes.InvalidArgument, "the scanner scans an image, named by its sha256 digest")
+	}
+	presence, err := readPresence(req.Inputs, req.Context.Cluster)
+	if err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	set, problems := s.settingsOf(req.Settings)
 	if len(problems) > 0 {
 		return nil, nil, status.Error(codes.InvalidArgument, "the settings: "+strings.Join(problems, "; "))
 	}
+	if len(presence.repositories) == 0 {
+		return nil, &failure{reason: notRunning, message: "the image can't be scanned: no presence of it holds a repository digest, which names a repository that a registry serves it from"}, nil
+	}
+	if len(presence.platforms) == 0 {
+		return nil, &failure{reason: notRunning, message: "no pod that runs the image says its platform"}, nil
+	}
+	if len(presence.platforms) > maxPlatforms {
+		return nil, &failure{reason: internal, message: fmt.Sprintf(
+			"the scan would name %d platforms, and a scan names at most %d", len(presence.platforms), maxPlatforms)}, nil
+	}
+	// shortcut: a call that waits for a slot still counts against the operation's timeout, so it can pass it when the
+	// Collector's maxConcurrentOperations is above maxConcurrentScans; hold the call's timeout until it has a slot, or
+	// give the operation a timeout of its own per call, if a fleet's scans queue for that long.
 	release, err := s.takeSlot(ctx, set.MaxConcurrentScans, s.slotLabels(req.Context))
 	if err != nil {
 		return nil, nil, err
@@ -381,21 +383,18 @@ func (s *Scanner) Invoke(ctx context.Context, req collector.InvokeRequest) (even
 	defer release()
 	started := s.opts.Now()
 	defer func() {
-		s.opts.Metrics.scanned(req.Context.Cluster, scanResult(failure, err), s.opts.Now().Sub(started))
+		s.opts.Metrics.scanned(req.Context.Cluster, scanResult(failed, err), s.opts.Now().Sub(started))
 	}()
 	image, err := s.opts.Image(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("find the image that the scan Jobs run, the collector's own: %w", err)
 	}
 
-	pods, err := s.podsRunning(ctx, about.Digest, params.Pods)
+	pods, err := s.podsRunning(ctx, digest, presence.pods)
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(pods) == 0 && len(params.Platforms) == 0 {
-		return nil, &collector.Failure{Reason: notRunning, Message: "no pod that the request names runs the image"}, nil
-	}
-	pod, repository := pullSource(pods, about.Digest, params.Repositories)
+	pod, repository := pullSource(pods, digest, presence.repositories)
 	var origins []origin
 	if pod != nil {
 		from, err := set.pullFrom(repository)
@@ -407,56 +406,45 @@ func (s *Scanner) Invoke(ctx context.Context, req collector.InvokeRequest) (even
 			return nil, nil, err
 		}
 		origins = []origin{o}
-	} else if origins, err = s.pullOrder(ctx, params.Repositories, set); err != nil {
+	} else if origins, err = s.pullOrder(ctx, presence.repositories, set); err != nil {
 		return nil, nil, err
-	}
-	platforms, err := scanPlatforms(ctx, s.opts.Client, pods)
-	switch {
-	case errors.Is(err, errNoPlatform) && len(params.Platforms) == 0:
-		return nil, &collector.Failure{Reason: internal, Message: err.Error()}, nil
-	case err != nil && !errors.Is(err, errNoPlatform):
-		return nil, nil, err
-	}
-	platforms = slices.Compact(slices.Sorted(slices.Values(append(platforms, params.Platforms...))))
-	if len(platforms) > maxPlatforms {
-		return nil, &collector.Failure{Reason: internal, Message: fmt.Sprintf(
-			"the scan would name %d platforms, and a scan names at most %d", len(platforms), maxPlatforms)}, nil
 	}
 
-	var first *collector.Failure
+	var first *failure
 	for _, o := range origins {
-		call := scanCall{digest: about.Digest, image: o.repository + "@" + about.Digest, platforms: platforms}
+		call := scanCall{digest: digest, image: o.repository + "@" + digest, platforms: presence.platforms}
 		ran, err := s.opts.Runner.Run(ctx, s.jobSpec(req.Context, call, image, o.creds.Logins, set))
 		if err != nil {
-			return nil, nil, fmt.Errorf("run the scan Job of %s: %w", about.Digest, err)
+			return nil, nil, fmt.Errorf("run the scan Job of %s: %w", digest, err)
 		}
 		outcome := outcomeOf(ran, call)
 		if pod == nil {
-			slog.InfoContext(ctx, "A scan without a pod tried a registry", "digest", about.Digest,
+			slog.InfoContext(ctx, "A scan without a pod tried a registry", "digest", digest,
 				"registry", o.from.RegistryStr(), "outcome", cmp.Or(outcome.reason, "Pulled"))
 		}
 		if outcome.result != nil {
-			return s.eventsOf(req.Context.Cluster, s.opts.Now(), outcome.result.Manifests)
+			records, err := recordsOf(req.Subject, s.opts.Now(), call.platforms, outcome.result)
+			return records, nil, err
 		}
 		why := outcome.why
 		if outcome.reason == unauthorized {
 			why = noLoginWorked(o.from.RegistryStr(), o.creds)
 		}
-		failure := &collector.Failure{Reason: outcome.reason, Message: why}
+		failed := &failure{reason: outcome.reason, message: why}
 		if !pullFailed(outcome.reason) {
-			return nil, failure, nil
+			return nil, failed, nil
 		}
-		first = cmp.Or(first, failure)
+		first = cmp.Or(first, failed)
 	}
 	// Each repository failed to pull: the first one's failure says why, as a scan of one repository's does.
 	return nil, first, nil
 }
 
-// maxPullSources is how many of the parameters' repositories a scan without a pod tries at most, one after another:
+// maxPullSources is how many of the presence's repositories a scan without a pod tries at most, one after another:
 // each try is a scan Job.
 const maxPullSources = 4
 
-// origin is a repository of the parameters that a scan pulls from, the repository that it pulls from in fact, which is
+// origin is a repository of the presence that a scan pulls from, the repository that it pulls from in fact, which is
 // its mirror's where the settings give one, and the credentials for that.
 type origin struct {
 	repository string
@@ -483,7 +471,7 @@ func (s *Scanner) originOf(ctx context.Context, pod *corev1.Pod, repository stri
 func (s *Scanner) pullOrder(ctx context.Context, repositories []string, set settings) ([]origin, error) {
 	var covered, others []origin
 	var unusable error
-	// shortcut: reads the admin's Secrets once for each repository of the parameters, up to 256, until it has
+	// shortcut: reads the admin's Secrets once for each repository of the presence, up to 256, until it has
 	// maxPullSources that they cover; read each Secret once per scan if a fleet's requests make the reads show.
 	for _, repository := range slices.Compact(slices.Sorted(slices.Values(repositories))) {
 		from, err := set.pullFrom(repository)
@@ -522,7 +510,8 @@ func pullFailed(reason string) bool {
 	return false
 }
 
-// maxPlatforms is the most platforms that one scan names: those of the request and of the pods' nodes together.
+// maxPlatforms is the most platforms that one scan names: those that the presence's pods run the image on, in every
+// cluster together.
 const maxPlatforms = 16
 
 // maxMessage is the most characters of a failure's message that vexplain keeps: the spoke cuts a longer one.
@@ -589,11 +578,11 @@ func (s *Scanner) podsRunning(ctx context.Context, digest string, refs []podRef)
 	var running []corev1.Pod
 	for _, ref := range refs {
 		var pod corev1.Pod
-		if err := s.opts.Client.Get(ctx, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, &pod); err != nil {
+		if err := s.opts.Client.Get(ctx, client.ObjectKey{Namespace: ref.namespace, Name: ref.name}, &pod); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return nil, fmt.Errorf("read pod %s/%s: %w", ref.Namespace, ref.Name, err)
+			return nil, fmt.Errorf("read pod %s/%s: %w", ref.namespace, ref.name, err)
 		}
 		images, _ := workloads.PodImages(&pod)
 		// An image that has no digest can't be pulled by one: its key is the hash of its reference.
@@ -674,63 +663,83 @@ func jobName(digest string) string {
 	return "scan-" + strings.TrimPrefix(digest, "sha256:")[:12] + "-" + utilrand.String(5)
 }
 
-// eventsOf returns the scanner's evidence about each manifest that a scan found, which ended at the time ended: two
-// events about the manifest, its SBOM and its image contents, each with its platform and its coverage, which is its
-// completeness, and with the collector in the cluster as the source. A piece of evidence
-// that the store can't hold, or an event that is more than a message of the collector API holds, fails the scan as
-// TooLarge, and no event is returned.
-func (s *Scanner) eventsOf(cluster string, ended time.Time, manifests []result.Scanned) ([]cloudevents.Event,
-	*collector.Failure, error) {
-	source := "/clusters/" + cluster + "/collectors/" + s.opts.Name
-	events := make([]cloudevents.Event, 0, 2*len(manifests))
-	for _, m := range manifests {
-		for _, of := range []struct {
-			eventType string
-			data      any
-		}{{evidence.TypeSBOM, m.SBOM}, {result.EvidenceType, m.Manifest}} {
-			e, err := evidence.New(of.eventType, subject.Manifest(m.Digest), of.data,
-				evidence.WithPlatform(m.Platform), evidence.WithCoverage(m.Coverage()),
-				evidence.WithTime(ended), evidence.WithSource(source))
-			if err == nil {
-				err = evidence.Validate(e)
+// recordsOf returns the scanner's two records about the image of subject, from the manifests of a scan that ended at
+// the time ended, which asked for the requested platforms, those that the image's pods run on:
+//   - The SBOM has a platform entry for each manifest that matches a requested platform, named as the pods run it,
+//     such as linux/arm for a manifest of linux/arm/v7, with the digest, the coverage and the failures of that
+//     manifest. A node's platform names no variant, so which of several matching manifests it pulls is unknown, and
+//     the SBOM holds every candidate. A requested platform that no manifest matches has coverage 0 and the failure
+//     NoMatchingPlatform. An image of one manifest, and no index, is scanned whatever its platform, so that manifest
+//     matches every one. The packages are the union of the entries' by ID, each with the platforms that it was found on.
+//   - The image contents hold a Manifest for each manifest that matched, once.
+//
+// Both carry as their coverage the lowest of the entries', and so 0 when a platform couldn't be scanned.
+func recordsOf(subject collector.Ref, ended time.Time, requested []string, r *result.Result) ([]collector.Record, error) {
+	manifests := slices.SortedFunc(slices.Values(r.Manifests), func(a, b result.Scanned) int {
+		return strings.Compare(a.Platform, b.Platform)
+	})
+	single := len(manifests) == 1 && manifests[0].Digest == subject.Name
+	sbom := evidence.SBOM{Packages: []evidence.SBOMPackage{}, Platforms: []evidence.SBOMPlatform{}}
+	contents := result.ImageContents{Platforms: []result.Manifest{}}
+	coverage := int32(100)
+	byID := map[string]int{}
+	listed := map[string]bool{}
+	for _, platform := range requested {
+		matched := false
+		for _, m := range manifests {
+			if !single && !result.PlatformMatches(platform, m.Platform) {
+				continue
 			}
-			if err != nil {
-				// The checks of the result make every manifest evidence, so this is a failure of the scanner's own. The
-				// error can quote the result, which came from a log, so it isn't passed on.
-				return nil, &collector.Failure{Reason: internal, Message: "the result of the scan can't be made into evidence"}, nil
+			matched = true
+			producer := m.SBOM.Producer
+			sbom.Platforms = append(sbom.Platforms, evidence.SBOMPlatform{
+				Platform: platform, Digest: m.Digest, CoveragePercent: m.Coverage(), Distro: m.SBOM.Distro,
+				Producer: &producer, CatalogerFailures: m.SBOM.CatalogerFailures, Document: m.SBOM.Document,
+			})
+			coverage = min(coverage, m.Coverage())
+			if !listed[m.Digest] {
+				listed[m.Digest] = true
+				contents.Platforms = append(contents.Platforms, m.Manifest)
 			}
-			if failure, err := fits(e); failure != nil || err != nil {
-				return nil, failure, err
+			for _, p := range m.SBOM.Packages {
+				i, ok := byID[p.ID]
+				if !ok {
+					i = len(sbom.Packages)
+					byID[p.ID] = i
+					sbom.Packages = append(sbom.Packages, evidence.SBOMPackage{ID: p.ID, Name: p.Name, Version: p.Version,
+						Type: p.Type, PURL: p.PURL, CPEs: p.CPEs, ModularityLabel: p.ModularityLabel})
+				}
+				if !slices.Contains(sbom.Packages[i].Platforms, platform) {
+					sbom.Packages[i].Platforms = append(sbom.Packages[i].Platforms, platform)
+				}
 			}
-			events = append(events, e)
+		}
+		if !matched {
+			sbom.Platforms = append(sbom.Platforms, evidence.SBOMPlatform{
+				Platform: platform, Failure: string(result.ErrorReasonNoMatchingPlatform),
+			})
+			coverage = 0
 		}
 	}
-	return events, nil, nil
-}
+	slices.SortFunc(contents.Platforms, func(a, b result.Manifest) int { return strings.Compare(a.Platform, b.Platform) })
+	slices.SortFunc(sbom.Packages, func(a, b evidence.SBOMPackage) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(sbom.Platforms, func(a, b evidence.SBOMPlatform) int { return strings.Compare(a.Platform, b.Platform) })
 
-// fits checks that the message that carries the event e is no more than the collector API holds. The evidence store's
-// own cap is its setting, and the store refuses what is over it. It returns the failure TooLarge when the message is
-// too large, which names the type of the evidence, its size and the limit.
-func fits(e cloudevents.Event) (*collector.Failure, error) {
-	size, err := messageSize(e)
-	if err != nil {
-		return nil, fmt.Errorf("measure the evidence of %s: %w", e.Subject(), err)
+	records := make([]collector.Record, 0, 2)
+	for _, of := range []struct {
+		recordType string
+		data       any
+	}{{evidence.TypeSBOM, sbom}, {result.EvidenceType, contents}} {
+		data, err := json.Marshal(of.data)
+		if err != nil {
+			// The checks of the result make every manifest encodable, so this is a failure of the scanner's own.
+			return nil, errors.New("the result of the scan can't be made into records")
+		}
+		records = append(records, collector.Record{
+			Type: of.recordType, Subject: subject, Time: ended, CoveragePercent: &coverage, Data: data,
+		})
 	}
-	if size > collector.MaxMessageSize {
-		return &collector.Failure{Reason: tooLarge, Message: fmt.Sprintf("the evidence %s of a manifest is a message of "+
-			"%d bytes, more than the %d that the collector API holds", e.Type(), size, collector.MaxMessageSize)}, nil
-	}
-	return nil, nil
-}
-
-// messageSize returns the size of the message that carries e to vexplain, an item of the answer of Invoke, as the SDK
-// sends it and vexplain counts it, once decompressed.
-func messageSize(e cloudevents.Event) (int, error) {
-	p, err := evidence.ToProto(e)
-	if err != nil {
-		return 0, err
-	}
-	return proto.Size(&collectorv1alpha1.InvokeResponse{Item: &collectorv1alpha1.InvokeResponse_Event{Event: p}}), nil
+	return records, nil
 }
 
 // ---- the metrics ----
@@ -753,13 +762,13 @@ func NewMetrics() *Metrics {
 			Help: "Scans of images, by the cluster that the request names and the result: Succeeded, the reason of " +
 				"the failure, or Error for a scan that couldn't run.",
 		}, labels),
-		// A scan takes from seconds to the 6 hours that scanTimeoutSeconds allows at most, where the default buckets stop
+		// A scan takes from seconds to the 55 minutes that scanTimeoutSeconds allows at most, where the default buckets stop
 		// at 10 seconds.
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "vexplain_scanner_scan_duration_seconds",
 			Help: "How long a scan of an image held its slot, from before it read anything until its Job was done, by " +
 				"the cluster that the request names and the result, in seconds.",
-			Buckets: []float64{10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 21600},
+			Buckets: []float64{10, 30, 60, 120, 300, 600, 1200, 1800, 3300},
 		}, labels),
 	}
 }
@@ -782,14 +791,14 @@ func (m *Metrics) scanned(cluster, outcome string, took time.Duration) {
 	m.duration.WithLabelValues(cluster, outcome).Observe(took.Seconds())
 }
 
-// scanResult returns the result of a scan that ended with failure or err, as the metrics name it: Error for an error,
-// the reason of a failure, which comes from the scanner's own vocabulary, and Succeeded for evidence.
-func scanResult(failure *collector.Failure, err error) string {
+// scanResult returns the result of a scan that ended with failed or err, as the metrics name it: Error for an error,
+// the reason of a failure, which comes from the scanner's own vocabulary, and Succeeded for records.
+func scanResult(failed *failure, err error) string {
 	switch {
 	case err != nil:
 		return "Error"
-	case failure != nil:
-		return failure.Reason
+	case failed != nil:
+		return failed.reason
 	}
 	return "Succeeded"
 }

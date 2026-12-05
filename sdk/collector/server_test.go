@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-    http://www.apache.org/licenses/LICENSE-2.0
+	http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -28,35 +27,38 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudevents/sdk-go/binding/format/protobuf/v2/pb"
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 const (
+	// The kinds and the schedule that the tests name more than once.
+	groupApps       = "apps"
+	kindDeployment  = "Deployment"
+	kindStatefulSet = "StatefulSet"
+	kindPod         = "Pod"
+	kindSecret      = "Secret"
+	scheduleRefresh = "refresh"
+	reasonMaxAge    = "maxAge"
+	encodingGzip    = "gzip"
+	typeOther       = "com.example.other.v1alpha1"
+
 	collectorName    = "hello"
 	collectorVersion = "1.2.3"
-	// typeHello is the type that the fake collector produces, and typeInput the one that its
-	// operation consumes. typeUndeclared is neither.
-	typeHello       = "com.example.hello.v1alpha1"
-	typeInput       = "com.example.input.v1alpha1"
-	typeUndeclared  = "com.example.undeclared.v1alpha1"
-	operationGreet  = "greet"
-	greetsAWorkload = "Greets a workload."
-	clusterA        = "cluster-a"
-	digest          = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	eventSource     = "/clusters/cluster-a/collectors/hello"
+	// typeHello is the type that the fake collector produces, typeInput the one that its operation
+	// consumes, and typeUndeclared neither.
+	typeHello      = "com.example.hello.v1alpha1"
+	typeInput      = "com.example.input.v1alpha1"
+	typeUndeclared = "com.example.undeclared.v1alpha1"
+	operationGreet = "greet"
+	clusterA       = "cluster-a"
 
 	// settingsSchema is the schema of the fake collector's settings. It takes an empty object.
 	settingsSchema = `{
@@ -68,14 +70,10 @@ const (
 		"additionalProperties": false
 	}`
 	validSettings = `{"greeting": "hello", "repeat": 2}`
-	// brokenSettings break settingsSchema.
-	brokenSettings = `{"repeat": 0}`
 	// refusedSettings pass settingsSchema, and the fake collector's validator refuses them.
 	refusedSettings = `{"greeting": "goodbye"}`
 	refusal         = "greeting: the collector only says hello"
 	helloSchema     = `{"type": "object", "properties": {"greeting": {"type": "string"}}, "required": ["greeting"]}`
-	parameterSchema = `{"type": "object", "properties": {"name": {"type": "string"}}}`
-	parameters      = `{"name": "web"}`
 
 	// reload is how often the tests' servers check their TLS files.
 	reload = 20 * time.Millisecond
@@ -90,44 +88,50 @@ const (
 )
 
 var (
-	// workload is what the tests' events are about.
-	workload = subject.ForWorkload(subject.Workload{
-		Cluster: clusterA, Namespace: "team-a", Group: "apps", Kind: "Deployment", Name: "web",
-	})
+	// deployment is the kind that the fake collector's records are about.
+	deployment = schema.GroupKind{Group: groupApps, Kind: kindDeployment}
 	// readPods is a permission that the fake collector needs.
 	readPods = collector.Permission{
-		APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "watch"},
+		APIGroups: []string{""}, Resources: []string{pods}, Verbs: []string{"get", "list", "watch"},
 	}
 )
 
-// capabilities are what the fake collector declares: it takes the spoke role, watches, and has one
-// operation, which consumes typeInput and produces typeHello.
+// capabilities are what the fake collector declares: it takes both roles, watches, and has one
+// operation, which consumes typeInput and produces typeHello, and a schedule.
 func capabilities() collector.Capabilities {
 	return collector.Capabilities{
-		Roles:    []collector.Role{collector.RoleSpoke},
-		Produces: []collector.EvidenceType{{Type: typeHello, Scope: collector.ScopeSpoke, Schema: []byte(helloSchema)}},
-		Consumes: []string{typeInput},
-		Watches:  true,
-		Operations: []collector.Operation{{
-			Name:            operationGreet,
-			Description:     greetsAWorkload,
-			Role:            collector.RoleSpoke,
-			Produces:        []string{typeHello},
-			Consumes:        []string{typeInput},
-			ParameterSchema: []byte(parameterSchema),
+		Roles: []collector.Role{collector.RoleSpoke, collector.RoleHub},
+		Kinds: []collector.Kind{{
+			GroupKind: schema.GroupKind{Group: "example.com", Kind: "Greeting"},
+			Key:       "the greeting's name", Scope: collector.KindScopeFleet,
 		}},
+		Produces: []collector.EvidenceType{{
+			Type: typeHello, Subjects: []schema.GroupKind{deployment}, Schema: []byte(helloSchema), MaxAge: time.Hour,
+		}},
+		Watches: true,
+		Operations: []collector.Operation{{
+			Name:        operationGreet,
+			Description: "Greets a workload.",
+			Subject:     deployment,
+			Produces:    []string{typeHello},
+			Consumes:    []collector.Consumed{{Type: typeInput, OnChange: collector.OnChangeIgnore}},
+			When:        collector.WhenOnRequest,
+			Timeout:     time.Minute,
+		}},
+		Schedules:      []collector.Schedule{{Name: scheduleRefresh, Cron: "0 * * * *"}},
 		SettingsSchema: []byte(settingsSchema),
 		Permissions:    []collector.Permission{readPods},
 	}
 }
 
-// fakeCollector describes itself with caps, and watches, invokes and validates its settings with
-// the functions that a test sets. Without them, it watches until its context ends, an invocation
-// returns nothing, and it refuses only settings that say goodbye, as refusedSettings do.
+// fakeCollector describes itself with caps, and validates its settings with validate. Without it,
+// it refuses only settings that say goodbye, as refusedSettings do. Its feeds are what a test sets.
 type fakeCollector struct {
 	caps     collector.Capabilities
 	watch    func(ctx context.Context, req collector.WatchRequest, sink collector.Sink) error
-	invoke   func(ctx context.Context, req collector.InvokeRequest) ([]cloudevents.Event, *collector.Failure, error)
+	invoke   func(ctx context.Context, req collector.InvokeRequest) ([]collector.Record, error)
+	fire     func(ctx context.Context, req collector.FireRequest) error
+	feeds    []collector.Feed
 	validate func(settings json.RawMessage) []string
 }
 
@@ -145,13 +149,26 @@ func (f *fakeCollector) Watch(ctx context.Context, req collector.WatchRequest, s
 	return f.watch(ctx, req, sink)
 }
 
-func (f *fakeCollector) Invoke(ctx context.Context, req collector.InvokeRequest) (
-	[]cloudevents.Event, *collector.Failure, error) {
+// Invoke answers with nothing unless a test sets invoke, which the server refuses as an answer.
+func (f *fakeCollector) Invoke(ctx context.Context, req collector.InvokeRequest) ([]collector.Record, error) {
 	if f.invoke == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	return f.invoke(ctx, req)
 }
+
+// firing is a fakeCollector that also has a Fire method, which start gives to one that declares
+// schedules: a collector with a Fire and no schedules is refused.
+type firing struct{ *fakeCollector }
+
+func (f firing) Fire(ctx context.Context, req collector.FireRequest) error {
+	if f.fire == nil {
+		return nil
+	}
+	return f.fire(ctx, req)
+}
+
+func (f *fakeCollector) Feeds() []collector.Feed { return f.feeds }
 
 func (f *fakeCollector) ValidateSettings(settings json.RawMessage) []string {
 	if f.validate != nil {
@@ -163,8 +180,7 @@ func (f *fakeCollector) ValidateSettings(settings json.RawMessage) []string {
 	return nil
 }
 
-// plainCollector only describes itself. It neither watches nor invokes, and leaves its settings to
-// their schema.
+// plainCollector only describes itself. It has no feeds, and leaves its settings to their schema.
 type plainCollector struct{ caps collector.Capabilities }
 
 func (p plainCollector) Info() collector.Info {
@@ -172,6 +188,13 @@ func (p plainCollector) Info() collector.Info {
 }
 
 func (p plainCollector) Capabilities() collector.Capabilities { return p.caps }
+
+// invokingCollector is a plainCollector with an Invoke and no Fire.
+type invokingCollector struct{ plainCollector }
+
+func (invokingCollector) Invoke(context.Context, collector.InvokeRequest) ([]collector.Record, error) {
+	return nil, nil
+}
 
 // running is a server that Serve runs until stop is called, or until the test ends.
 type running struct {
@@ -201,6 +224,9 @@ func (r *running) stop() error {
 // nil.
 func start(t *testing.T, c collector.Collector, opts collector.Options) *running {
 	t.Helper()
+	if f, ok := c.(*fakeCollector); ok && len(f.caps.Schedules) > 0 {
+		c = firing{f}
+	}
 	require.NotNil(t, opts.GRPCListener, "the test picks the gRPC listener")
 	healthListener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -246,12 +272,12 @@ func dial(t *testing.T, listener *bufconn.Listener) *grpc.ClientConn {
 	return conn
 }
 
-func (s *testServer) identityClient() collectorv1alpha1.IdentityClient {
-	return collectorv1alpha1.NewIdentityClient(s.conn)
+func (s *testServer) identityClient() collectorv1alpha2.IdentityClient {
+	return collectorv1alpha2.NewIdentityClient(s.conn)
 }
 
-func (s *testServer) evidenceClient() collectorv1alpha1.EvidenceClient {
-	return collectorv1alpha1.NewEvidenceClient(s.conn)
+func (s *testServer) evidenceClient() collectorv1alpha2.EvidenceClient {
+	return collectorv1alpha2.NewEvidenceClient(s.conn)
 }
 
 // callContext bounds a test's call, so that a server that never answers fails the test instead of
@@ -261,85 +287,6 @@ func callContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	t.Cleanup(cancel)
 	return ctx
-}
-
-// protoContext is the context that the tests' requests carry.
-func protoContext() *collectorv1alpha1.Context {
-	return &collectorv1alpha1.Context{
-		Cluster:           clusterA,
-		OperatorNamespace: "vexplain-system",
-		OwnPodLabel:       "vexplain.bedag.ch/task",
-		Scope:             []byte(`{"namespaces": {"exclude": ["kube-system"]}}`),
-		OwnerAttribution:  []byte(`{"namespaceLabels": ["team"]}`),
-	}
-}
-
-// watchRequest is a request for a Watch in the spoke role, with valid settings and a context.
-func watchRequest() *collectorv1alpha1.WatchRequest {
-	return &collectorv1alpha1.WatchRequest{
-		Role:     collectorv1alpha1.Role_ROLE_SPOKE,
-		Settings: []byte(validSettings),
-		Context:  protoContext(),
-	}
-}
-
-// invokeRequest is a request for the fake collector's operation in the spoke role, with valid
-// settings, a context, parameters and inputs.
-func invokeRequest(t *testing.T, inputs ...cloudevents.Event) *collectorv1alpha1.InvokeRequest {
-	t.Helper()
-	req := &collectorv1alpha1.InvokeRequest{
-		Operation:  operationGreet,
-		Subject:    workload,
-		Parameters: []byte(parameters),
-		Settings:   []byte(validSettings),
-		Context:    protoContext(),
-		Role:       collectorv1alpha1.Role_ROLE_SPOKE,
-	}
-	for _, input := range inputs {
-		p, err := evidence.ToProto(input)
-		require.NoError(t, err)
-		req.Inputs = append(req.Inputs, p)
-	}
-	return req
-}
-
-// receiveAll reads a stream to its end. It returns the items, and the error that the stream ended
-// with, which is nil for a stream that ended well.
-func receiveAll[T any](stream grpc.ServerStreamingClient[T]) ([]*T, error) {
-	var items []*T
-	for {
-		item, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
-			return items, nil
-		}
-		if err != nil {
-			return items, err
-		}
-		items = append(items, item)
-	}
-}
-
-// newEvent returns valid evidence of eventType about the workload.
-func newEvent(t *testing.T, eventType string) cloudevents.Event {
-	t.Helper()
-	return eventAbout(t, eventType, workload)
-}
-
-// eventAbout returns evidence of eventType about what. It is valid unless what makes it not.
-func eventAbout(t *testing.T, eventType, what string) cloudevents.Event {
-	t.Helper()
-	e, err := evidence.New(eventType, what, map[string]string{"greeting": "hello"}, evidence.WithSource(eventSource))
-	require.NoError(t, err)
-	return e
-}
-
-// requireEvent checks that p is the event want, after its trip through the wire.
-func requireEvent(t *testing.T, want cloudevents.Event, p *pb.CloudEvent) {
-	t.Helper()
-	require.NotNil(t, p, "an event")
-	got, err := evidence.FromProto(p)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
 }
 
 // httpClient is the client of the tests' health servers. Its timeout fails a test where a server
@@ -406,12 +353,12 @@ func serveInBackground(t *testing.T, c collector.Collector, opts collector.Optio
 }
 
 // infoAt calls GetInfo on the server at address, without TLS, once it serves.
-func infoAt(t *testing.T, address string) (*collectorv1alpha1.GetInfoResponse, error) {
+func infoAt(t *testing.T, address string) (*collectorv1alpha2.GetInfoResponse, error) {
 	t.Helper()
 	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
-	return collectorv1alpha1.NewIdentityClient(conn).GetInfo(callContext(t), &collectorv1alpha1.GetInfoRequest{},
+	return collectorv1alpha2.NewIdentityClient(conn).GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{},
 		grpc.WaitForReady(true))
 }
 
@@ -468,7 +415,7 @@ func TestServeClosesTheListenersOfTheOptionsWhenItRefuses(t *testing.T) {
 		healthAddress func(t *testing.T) string
 	}{
 		"a collector that contradicts its capabilities": {
-			c:             plainCollector{caps: collector.Capabilities{Watches: true}},
+			c:             plainCollector{caps: collector.Capabilities{Roles: []collector.Role{7}}},
 			healthAddress: freeAddress,
 		},
 		"an address that is taken": {c: plainCollector{}, healthAddress: takenAddress},
@@ -492,14 +439,19 @@ func TestServeRefuses(t *testing.T) {
 		c    collector.Collector
 		opts collector.Options
 	}{
-		"a collector that says it watches, and has no Watch": {
-			c: plainCollector{caps: collector.Capabilities{Watches: true}},
+		"capabilities that contradict themselves": {
+			c: plainCollector{caps: collector.Capabilities{Roles: []collector.Role{7}}},
 		},
-		"a collector that declares an operation, and has no Invoke": {
-			c: plainCollector{caps: collector.Capabilities{
-				Roles:      []collector.Role{collector.RoleSpoke},
-				Operations: []collector.Operation{{Name: operationGreet, Role: collector.RoleSpoke}},
-			}},
+		"operations without an Invoke": {
+			c: plainCollector{caps: capabilities()},
+		},
+		"schedules without a Fire": {
+			c: invokingCollector{plainCollector{caps: collector.Capabilities{
+				Roles: []collector.Role{collector.RoleHub}, Schedules: capabilities().Schedules,
+			}}},
+		},
+		"a Fire without schedules": {
+			c: firing{&fakeCollector{caps: collector.Capabilities{Roles: []collector.Role{collector.RoleHub}}}},
 		},
 		"an address that is taken": {
 			c: plainCollector{},
@@ -582,147 +534,4 @@ func TestServeStopsWhileItWaitsForItsTLSFiles(t *testing.T) {
 	require.NoError(t, r.stop(), "Serve returns nil once its context ends")
 	_, err = net.Dial("tcp", listener.Addr().String())
 	require.Error(t, err, "the gRPC listener is closed, though it never served")
-}
-
-func TestServeEndsTheCallsThatRunWhenItStops(t *testing.T) {
-	event := newEvent(t, typeHello)
-	// A collector's call returns once the stop has ended its context. Whether it returns its context's
-	// error or nil, the call ends with Unavailable: what it returns may be cut short, and must not
-	// look complete.
-	results := map[string]func(ctx context.Context) error{
-		"returning its context's error": func(ctx context.Context) error { return ctx.Err() },
-		"returning nil":                 func(context.Context) error { return nil },
-	}
-	for name, result := range results {
-		t.Run("a Watch "+name, func(t *testing.T) {
-			s := serve(t, &fakeCollector{caps: capabilities(), watch: func(ctx context.Context, _ collector.WatchRequest,
-				sink collector.Sink) error {
-				if err := sink.SnapshotStart(); err != nil {
-					return err
-				}
-				<-ctx.Done()
-				return result(ctx)
-			}})
-			stream, err := s.evidenceClient().Watch(callContext(t), watchRequest())
-			require.NoError(t, err)
-			item, err := stream.Recv()
-			require.NoError(t, err)
-			require.NotNil(t, item.GetSnapshotStart())
-
-			stopping := time.Now()
-			require.NoError(t, s.stop(), "Serve returns nil once its context ends")
-			items, err := receiveAll(stream)
-			require.Empty(t, items)
-			requireStopping(t, err, stopping)
-		})
-		t.Run("an Invoke "+name+", with an answer", func(t *testing.T) {
-			invoked := make(chan struct{})
-			s := serve(t, &fakeCollector{caps: capabilities(), invoke: func(ctx context.Context, _ collector.InvokeRequest) (
-				[]cloudevents.Event, *collector.Failure, error) {
-				close(invoked)
-				<-ctx.Done()
-				return []cloudevents.Event{event}, nil, result(ctx)
-			}})
-			stream, err := s.evidenceClient().Invoke(callContext(t), invokeRequest(t, newEvent(t, typeInput)))
-			require.NoError(t, err)
-			select {
-			case <-invoked:
-			case <-time.After(wait):
-				t.Fatal("the collector's Invoke wasn't called")
-			}
-
-			stopping := time.Now()
-			require.NoError(t, s.stop(), "Serve returns nil once its context ends")
-			items, err := receiveAll(stream)
-			require.Empty(t, items, "nothing of an answer that the stop cut short arrives")
-			requireStopping(t, err, stopping)
-		})
-	}
-}
-
-// requireStopping checks that a call ended with Unavailable because Serve stopped at stopping.
-func requireStopping(t *testing.T, err error, stopping time.Time) {
-	t.Helper()
-	require.Equal(t, codes.Unavailable, status.Code(err), "a stopping collector is unavailable: %v", err)
-	// The call ended because its context did, and not because its connection was closed when the
-	// grace period was over.
-	require.Equal(t, "the collector is stopping", status.Convert(err).Message())
-	require.Less(t, time.Since(stopping), 5*time.Second)
-}
-
-// The test names the compressor rather than importing its package. A call with gzip then works only
-// if the collector package registers the compressor.
-func TestServerTakesGzip(t *testing.T) {
-	event := newEvent(t, typeHello)
-	c := &fakeCollector{caps: capabilities(), watch: func(ctx context.Context, _ collector.WatchRequest,
-		sink collector.Sink) error {
-		for _, call := range []func() error{sink.SnapshotStart, func() error { return sink.Event(event) }, sink.SnapshotEnd} {
-			if err := call(); err != nil {
-				return err
-			}
-		}
-		return nil
-	}}
-	s := serve(t, c)
-	gzip := grpc.UseCompressor("gzip")
-
-	_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha1.GetInfoRequest{}, gzip)
-	require.NoError(t, err)
-
-	stream, err := s.evidenceClient().Watch(callContext(t), watchRequest(), gzip)
-	require.NoError(t, err)
-	items, err := receiveAll(stream)
-	require.NoError(t, err)
-	require.Len(t, items, 3)
-	requireEvent(t, event, items[1].GetEvent())
-}
-
-func TestMessagesUpTo16MiB(t *testing.T) {
-	const mib = 1 << 20
-	// sized returns valid evidence of eventType whose data is a little over size bytes.
-	sized := func(t *testing.T, eventType string, size int) cloudevents.Event {
-		t.Helper()
-		e, err := evidence.New(eventType, workload, map[string]string{"blob": strings.Repeat("a", size)},
-			evidence.WithSource(eventSource))
-		require.NoError(t, err)
-		return e
-	}
-	// echo answers with answer, or with evidence of typeHello as large as the first input.
-	echo := func(answer *cloudevents.Event) *fakeCollector {
-		return &fakeCollector{caps: capabilities(), invoke: func(_ context.Context, req collector.InvokeRequest) (
-			[]cloudevents.Event, *collector.Failure, error) {
-			if answer != nil {
-				return []cloudevents.Event{*answer}, nil, nil
-			}
-			e, err := evidence.New(typeHello, workload, json.RawMessage(req.Inputs[0].Data()), evidence.WithSource(eventSource))
-			return []cloudevents.Event{e}, nil, err
-		}}
-	}
-	// The client takes up to 32 MiB, so that only the server's limit counts.
-	clientLimit := grpc.MaxCallRecvMsgSize(32 * mib)
-
-	t.Run("15 MiB each way", func(t *testing.T) {
-		s := serve(t, echo(nil))
-		stream, err := s.evidenceClient().Invoke(callContext(t), invokeRequest(t, sized(t, typeInput, 15*mib)), clientLimit)
-		require.NoError(t, err)
-		items, err := receiveAll(stream)
-		require.NoError(t, err)
-		require.Len(t, items, 1)
-		require.Greater(t, len(items[0].GetEvent().GetBinaryData()), 15*mib)
-	})
-	t.Run("a request over 16 MiB is refused", func(t *testing.T) {
-		s := serve(t, echo(nil))
-		stream, err := s.evidenceClient().Invoke(callContext(t), invokeRequest(t, sized(t, typeInput, 17*mib)), clientLimit)
-		require.NoError(t, err)
-		_, err = receiveAll(stream)
-		require.Equal(t, codes.ResourceExhausted, status.Code(err), "%v", err)
-	})
-	t.Run("an answer over 16 MiB is refused", func(t *testing.T) {
-		answer := sized(t, typeHello, 17*mib)
-		s := serve(t, echo(&answer))
-		stream, err := s.evidenceClient().Invoke(callContext(t), invokeRequest(t, newEvent(t, typeInput)), clientLimit)
-		require.NoError(t, err)
-		_, err = receiveAll(stream)
-		require.Equal(t, codes.ResourceExhausted, status.Code(err), "%v", err)
-	})
 }

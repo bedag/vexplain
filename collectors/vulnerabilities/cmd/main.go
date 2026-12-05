@@ -15,9 +15,10 @@ limitations under the License.
 */
 
 // Command vulnerabilities is vexplain's vulnerabilities collector: the hub's one vulnerability database, which turns
-// the SBOM of a manifest into findings. It runs the Grype CLI on the SBOM's document, or on a document of Syft's JSON
-// that it makes of the SBOM's packages when there is none, and keeps the database that Grype matches against current:
-// it loads the one on its volume at start, and updates it when the operator fires its schedule.
+// the SBOM of an image into its vulnerable packages. It runs the Grype CLI on the document of each platform of the
+// SBOM, or on a document of Syft's JSON that it makes of the platform's packages when there is none, and keeps the
+// database that Grype matches against current: it loads the one on its volume at start, and updates it when the
+// operator fires its schedule.
 //
 //	vulnerabilities
 //

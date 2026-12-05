@@ -17,63 +17,78 @@ limitations under the License.
 package scan
 
 import (
-	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"sigs.k8s.io/controller-runtime/pkg/client"
+	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-// errNoPlatform is the failure of a scan whose pods' nodes say no platform.
-var errNoPlatform = errors.New("no node that runs the image says its platform with the labels kubernetes.io/os and " +
-	"kubernetes.io/arch")
+// podRef names a pod.
+type podRef struct{ namespace, name string }
 
-// scanPlatforms returns the platforms to scan an image for, sorted: those of the nodes that the scheduler put the
-// image's pods on, read through nodes one at a time. The collector may get nodes, and never lists them. A pod that
-// isn't scheduled yet runs nowhere, and says nothing; a pod that runs the image is scheduled.
-//
-// A node says its platform with the labels kubernetes.io/os and kubernetes.io/arch, which name no variant. A node
-// without both, or whose labels make no platform that the API holds, is skipped, and so is a node that is gone. With
-// no platform at all, it returns errNoPlatform.
-func scanPlatforms(ctx context.Context, nodes client.Reader, pods []corev1.Pod) ([]string, error) {
-	found := map[string]bool{}
-	read := map[string]bool{}
-	for i := range pods {
-		nodeName := pods[i].Spec.NodeName
-		if nodeName == "" || read[nodeName] {
-			continue
-		}
-		read[nodeName] = true
-		var node corev1.Node
-		if err := nodes.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return nil, fmt.Errorf("read node %q: %w", nodeName, err)
-		}
-		if platform, ok := platformOf(&node); ok {
-			found[platform] = true
-		}
-	}
-	if len(found) == 0 {
-		return nil, errNoPlatform
-	}
-	return slices.Sorted(maps.Keys(found)), nil
+// presenceOf is what a scan takes from the presence records of the image, which are its inputs.
+type presenceOf struct {
+	// repositories are the repositories that the image was pulled from, sorted, maxRepositories at most.
+	repositories []string
+	// pods are the pods of the collector's own cluster that run the image, sorted, maxPods at most: the pods whose
+	// pull secrets the collector can read.
+	pods []podRef
+	// platforms are the platforms of the pods of every cluster, sorted: the platforms that the fleet runs the image on.
+	platforms []string
 }
 
-// platformOf returns the platform that node's labels say, as os/architecture.
-func platformOf(node *corev1.Node) (string, bool) {
-	osName, arch := node.Labels[corev1.LabelOSStable], node.Labels[corev1.LabelArchStable]
-	if osName == "" || arch == "" {
-		return "", false
+// readPresence reads the presence records among inputs. Only a presence of a digest that a registry can serve counts:
+// that of an image that has none can't be pulled. A pod that says no platform, or one that the API can't hold, adds no
+// platform. It fails when a record's data isn't a presence, which vexplain checks against the type's schema.
+//
+// shortcut: it takes the first maxPods pods and maxRepositories repositories in sorted order, as a scan reads each pod
+// and each repository's login once; take them in the order of the pods' age if a fleet's images show a sorted pick
+// failing to pull.
+func readPresence(inputs []collector.Input, cluster string) (presenceOf, error) {
+	repositories := map[string]bool{}
+	pods := map[podRef]bool{}
+	platforms := map[string]bool{}
+	for _, in := range inputs {
+		if in.Type != evidence.TypePresence {
+			continue
+		}
+		var presence evidence.Presence
+		if err := json.Unmarshal(in.Data, &presence); err != nil {
+			return presenceOf{}, errors.New("an input of the presence type isn't a presence")
+		}
+		if presence.DigestKind != evidence.DigestKindRepoDigest {
+			continue
+		}
+		for _, repository := range presence.Repositories {
+			repositories[repository] = true
+		}
+		for _, workload := range presence.Workloads {
+			for _, pod := range workload.Pods {
+				if in.Cluster == cluster {
+					pods[podRef{workload.Namespace, pod.Name}] = true
+				}
+				if validPlatform(pod.Platform) {
+					platforms[pod.Platform] = true
+				}
+			}
+		}
 	}
-	platform := osName + "/" + arch
-	if len(platform) > maxPlatformLength || !platformPattern.MatchString(platform) {
-		return "", false
+	found := presenceOf{
+		repositories: slices.Sorted(maps.Keys(repositories)), platforms: slices.Sorted(maps.Keys(platforms)),
+		pods: slices.SortedFunc(maps.Keys(pods), func(a, b podRef) int {
+			return strings.Compare(a.namespace+"/"+a.name, b.namespace+"/"+b.name)
+		}),
 	}
-	return platform, true
+	found.repositories = found.repositories[:min(len(found.repositories), maxRepositories)]
+	found.pods = found.pods[:min(len(found.pods), maxPods)]
+	return found, nil
+}
+
+// validPlatform reports whether platform is one that the API holds: os/architecture[/variant].
+func validPlatform(platform string) bool {
+	return platform != "" && len(platform) <= maxPlatformLength && platformPattern.MatchString(platform)
 }

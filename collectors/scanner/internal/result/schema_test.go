@@ -107,6 +107,18 @@ func requireEveryField(t *testing.T, typ reflect.Type, doc map[string]any, at st
 	}
 }
 
+// contentsOf returns the data of an image's contents record that holds the manifests in raw, each a JSON object.
+func contentsOf(t *testing.T, manifests ...[]byte) []byte {
+	t.Helper()
+	list := make([]json.RawMessage, 0, len(manifests))
+	for _, m := range manifests {
+		list = append(list, m)
+	}
+	raw, err := json.Marshal(map[string]any{"platforms": list})
+	require.NoError(t, err)
+	return raw
+}
+
 func compileSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(result.Schema()))
@@ -133,10 +145,27 @@ func TestTheSchemaIsTheTypes(t *testing.T) {
 
 func TestTheSchemaAcceptsAManifestWithEveryField(t *testing.T) {
 	schema := compileSchema(t)
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(golden(t, "manifest-every-field.json")))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(contentsOf(t, golden(t, "manifest-every-field.json"))))
 	require.NoError(t, err)
 
 	require.NoError(t, schema.Validate(doc))
+}
+
+func TestTheSchemaAcceptsTheContentsOfTwoPlatformsAndOfNone(t *testing.T) {
+	schema := compileSchema(t)
+	for name, data := range map[string]result.ImageContents{
+		"two platforms": {Platforms: []result.Manifest{everyField(), {Platform: "linux/amd64", Digest: everyField().Digest}}},
+		"no platform":   {Platforms: []result.Manifest{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(data)
+			require.NoError(t, err)
+			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+			require.NoError(t, err)
+
+			require.NoError(t, schema.Validate(doc))
+		})
+	}
 }
 
 // What a scan finds in an image without packages or libraries leaves both lists null, which the schema takes.
@@ -144,7 +173,7 @@ func TestTheSchemaAcceptsAManifestWithoutPackagesOrLibraries(t *testing.T) {
 	schema := compileSchema(t)
 	m := everyField()
 	m.Packages, m.Libraries, m.ELF = nil, nil, result.ELFSummary{}
-	raw, err := json.Marshal(m)
+	raw, err := json.Marshal(result.ImageContents{Platforms: []result.Manifest{m}})
 	require.NoError(t, err)
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	require.NoError(t, err)

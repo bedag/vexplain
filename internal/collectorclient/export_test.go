@@ -16,11 +16,6 @@ limitations under the License.
 
 package collectorclient
 
-import (
-	"net/http"
-	"strings"
-)
-
 // Connected says whether p holds a connection to the collector.
 func (p *Pool) Connected(collector string) bool {
 	p.mu.Lock()
@@ -31,6 +26,3 @@ func (p *Pool) Connected(collector string) bool {
 
 // FireTimeout is how long a Fire may take.
 const FireTimeout = fireTimeout
-
-// Withholding returns the replacer that withholds the values of the headers.
-func Withholding(header http.Header) *strings.Replacer { return withholding(header) }

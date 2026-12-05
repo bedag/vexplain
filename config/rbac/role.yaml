@@ -27,6 +27,17 @@ rules:
   verbs:
   - create
 - apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - evidences
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
   - config.vexplain.bedag.ch
   resources:
   - collectorruntimeconfigs
@@ -110,7 +121,6 @@ rules:
   - create
   - delete
   - get
-  - list
   - update
 - apiGroups:
   - ""

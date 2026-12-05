@@ -1,10 +1,11 @@
 # vexplain: the data plane
 
-- **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation.
+- **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation, and
+  those of 2026-12-04 were approved with the [collector API](collector-api.md).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
-  The collector API and the triage plane have designs of their own.
+  The [collector API](collector-api.md) and the triage plane have designs of their own.
 
 ## 1. In one paragraph
 
@@ -26,7 +27,7 @@ Every record has the same envelope. vexplain reads `subject` and `resources`; ru
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
 kind: Evidence
 metadata:
-  name: 3f9c…                       # derived from type, subject and source
+  name: workloads-f6b60776fd36d890cd03b29706df08f82a3fcfbf   # the source, and a hash of type, subject and source
 type: ch.bedag.vexplain.presence.v1alpha1
 source: workloads                   # the Collector that delivered it
 time: "2026-11-27T10:00:00Z"
@@ -46,6 +47,8 @@ data: {}                            # the type's own schema
 - **On the hub,** a Kubernetes object carries the cluster it came from, in `subject` and `resources` alike: a Role
   `team-a/admin` on two clusters is two subjects. A kind a collector introduces is the same thing on every cluster
   unless its collector declares it per cluster, so an image is one subject for the whole fleet **[call]**.
+- **`data` is JSON.** Above a size threshold it is stored gzipped, in `binaryData`, and `dataContentEncoding` says so;
+  rules always read it decoded ([collector API](collector-api.md), section 6).
 - A record keeps no history. A newer record of the same type, subject and source replaces it; on the hub, the cluster
   it came from is part of that key, so each cluster's presence record about one image stays its own.
 
@@ -64,7 +67,7 @@ data: {}                            # the type's own schema
 
 ### 2.3 What a collector declares
 
-The [collector API](architecture.md#11-what-comes-next) designs the contract. The data plane needs four things from
+The [collector API](collector-api.md) designs the contract. The data plane needs four things from
 it, shown in the Collector's status:
 
 ```yaml
@@ -76,7 +79,7 @@ status:
       scope: Fleet
     produces:
     - type: ch.bedag.vexplain.presence.v1alpha1
-      subject: vexplain.bedag.ch/Image       # what its records are about
+      subjects: [vexplain.bedag.ch/Image]    # what its records are about, one kind or more
       resources: [apps/Deployment, apps/StatefulSet, apps/DaemonSet, batch/CronJob, batch/Job, Pod]
       maxAgeSeconds: 0                       # how long a record stays current; 0: until replaced
       schema: {}                             # the JSON Schema of the type's data
@@ -143,7 +146,9 @@ spec:
   nothing of VEX and checks no property's value. Their spelling is the rule author's.
 - **What the CEL sees,** and nothing else:
   - each input by its name, standing for its record's `data`;
-  - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**;
+  - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**. A
+    renewal of an unchanged answer runs no rule, so a rule that reads `meta.<input>.time` sees the renewed time only at
+    its next run, at most a third of the maximum age later;
   - `finding`, the entry being judged, when the playbook has a findings line (section 4.2);
   - `variables.<name>`, the rule's own named expressions, as in ValidatingAdmissionPolicy;
   - standard CEL and Kubernetes' CEL libraries: lists, strings, regular expressions, IP addresses and CIDRs, URLs,
@@ -153,7 +158,7 @@ spec:
   evidence. So vexplain works the same with no built-in collectors at all.
 - **Rules are type-checked** against the schema that each producing collector declares for an input's type, so a
   misspelt field keeps the rule from compiling. A type without a schema is read untyped **[call]**.
-- **Which record an input gets** follows from its type's subject kind: the subject's record, the resource's record,
+- **Which record an input gets** follows from its type's subject kinds: the subject's record, the resource's record,
   or the record of the resource's namespace (section 6.2). For evidence about any other kind, the input says where
   its key comes from, in `key` for one record or `keys` for a list, from the finding and the inputs bound before it:
 
@@ -181,10 +186,11 @@ spec:
   `&&` and `||` do: `true || role.noSuchField` holds. A limit never decides that way: a rule that hits one, in any of
   its expressions, fails. The list never falls through to a later rule **[call]**. A note that fails does the same,
   even after a rule settled the finding, since its properties would otherwise be missing without a word.
-- **When several collectors deliver one input** for a subject, the rule is evaluated once per record. A rule towards
-  pass or skip settles only when it holds for every record; a rule towards fail or warn settles when it holds for any
-  **[call]**. A record that leaves another input missing, such as a key with no record, keeps a rule towards pass or
-  skip from settling, and doesn't keep a rule towards fail or warn from settling on a record that holds (section 6.4).
+- **When several records deliver one input** for a subject, such as one collector's from several clusters, the rule is
+  evaluated once per record. A rule towards pass or skip settles only when it holds for every record; a rule towards
+  fail or warn settles when it holds for any **[call]**. A record that leaves another input missing, such as a key with
+  no record, keeps a rule towards pass or skip from settling, and doesn't keep a rule towards fail or warn from
+  settling on a record that holds (section 6.4).
 
 ## 4. Playbooks
 
@@ -259,12 +265,13 @@ spec:
 - **The list must be there.** A findings record whose data holds no list `each`, or an entry without a value for one
   of the fields of `key`, makes the subject's own result error, naming the list or the entry; an empty list is no
   findings. So a misspelt `each` never reads as clean.
-- **Several producers of the findings type** add up: the findings are the union by `key`. A finding that several
-  sources deliver is judged once per source's entry, and the most cautious outcome stands, in the order fail, warn,
-  error, pass, skip **[call]**. A stale record still lists its findings, but adds no coverage: a finding that only
-  stale records list is held open, its pass or skip turning into warn. A finding that a fresh record lists is judged on
-  the fresh records' entries alone: a stale record's entry for it is not walked. A source whose every record is stale,
-  beside fresh records, makes the subject's own result warn, naming the first such source in record order.
+- **Several records of the findings type,** such as one collector's from several clusters, add up: the findings are
+  the union by `key`. A finding that several sources deliver is judged once per source's entry, and the most cautious
+  outcome stands, in the order fail, warn, error, pass, skip **[call]**. A stale record still lists its findings, but
+  adds no coverage: a finding that only stale records list is held open, its pass or skip turning into warn. A finding
+  that a fresh record lists is judged on the fresh records' entries alone: a stale record's entry for it is not
+  walked. A source whose every record is stale, beside fresh records, makes the subject's own result warn, naming the
+  first such source in record order.
 - **Without a findings line,** the subject itself is the one finding, as in the role review.
 - **Rules never raise findings.** They settle them or add notes.
 
@@ -311,8 +318,9 @@ subject, and an index from each resource to the subjects whose evidence names it
 - The playbook or one of its rules changes: every subject of that playbook, and only of that one, is queued.
 - One of its records reaches its maximum age: the engine queues the subject at the earliest expiry among its records,
   so a pass that rested on it doesn't outlive it **[call]**.
-- A collector reports that a source of its own changed, such as its vulnerability database; the collector API designs
-  how.
+- A feed of a collector changes, such as its vulnerability database ([collector API](collector-api.md), section 9).
+- A collector goes out of reach, or comes back: the subjects of its records from that cluster are queued (section 6.7)
+  **[call]**.
 
 ### 6.2 A run
 
@@ -321,13 +329,14 @@ For one playbook and one subject:
 1. **Gather** the subject's evidence of the types the rules read, and find its resources: the `resources` of its
    records, of the report kinds, within `match`.
 2. **List the findings:** the entries of the findings line, or the subject itself.
-3. **Bind each rule's inputs** by the subject kind of their type:
-   - a type about the playbook's subject kind binds the subject's record, and the rule runs once per finding;
-   - a type about a report kind binds the resource's record, and the rule runs once per finding and resource;
-   - a type about `Namespace` binds the record of the resource's namespace **[call]**;
-   - a type about any other kind binds the records that the input's `key` or `keys` name. A key with no record yet
-     leaves the input missing, and the engine asks the collectors that produce the type about that subject; the
-     collector API designs how **[call]**.
+3. **Bind each rule's inputs** by the subject kinds of their type:
+   - a type about the playbook's subject kind, among its subject kinds, binds the subject's record, and the rule runs
+     once per finding;
+   - else a type about a report kind binds the resource's record, and the rule runs once per finding and resource;
+   - else a type about `Namespace` binds the record of the resource's namespace **[call]**;
+   - else a type binds the records that the input's `key` or `keys` name, and has one subject kind, since a key is a
+     name that two kinds could each hold. A key with no record yet leaves the input missing, and the engine asks the
+     operation that answers the type for that subject ([collector API](collector-api.md), section 8) **[call]**.
 4. **Evaluate** per finding and resource, in the playbook's order, until a rule settles. Rules that read only the
    subject's evidence are evaluated once, and their outcome is reused for every resource.
 5. **Store** the results in the hub API server: one per playbook, subject, finding and resource.
@@ -379,12 +388,24 @@ Results by the cluster label.
 - When the last record about a subject goes, its results go, and the reports that held them are rebuilt.
 - When no record names a resource any more, its results go, and the report builder deletes its report from its
   cluster.
+- **An operation's answers go when nothing needs them** **[call]**. The answers about a subject go 24 hours after the
+  last stream record about it went, so a rollback within a day rescans nothing. An answer asked for by key goes when
+  it reaches its maximum age, and the engine asks again if a run still needs it. Reports don't wait for either: once
+  no record names a resource, its results go, as above ([collector API](collector-api.md), section 8).
 
 ### 6.6 A cluster out of reach
 
 When the hub can't reach a spoke for longer than the grace its Spoke object sets, the hub treats that cluster's
 copies as stale: the cluster's results turn to error in the fleet view, saying since when. The spoke's own reports
 keep their last state and time until the hub reaches it again **[call]**.
+
+### 6.7 A collector out of reach
+
+Each collector's heartbeat reaches the hub as a record of its own ([collector API](collector-api.md), section 7). When
+that record goes stale, because the collector's stream stopped, the collector died, or its cluster's vexplain died
+while its API server kept serving the old records, the hub treats that collector's records from that cluster as stale
+until the heartbeat is fresh again. Stale records then count as sections 4.2, 6.3 and 6.4 say: they settle nothing,
+and the findings that rest on them are held open, never passed **[call]**.
 
 ## 7. Results and reports
 

@@ -36,7 +36,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/verdict"
 	"github.com/bedag/vexplain/internal/evidence"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 // Validator checks a verdict against the case and its ledger (main design 6.7). It returns the problems that it finds,

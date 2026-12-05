@@ -17,6 +17,7 @@ limitations under the License.
 package match
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,7 +31,7 @@ import (
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-// The limits of the findings schema (sdk/evidence/schemas). A string over its limit is left out, and never cut where
+// The limits of the vulnerable-packages schema (sdk/evidence/schemas). A string over its limit is left out, and never cut where
 // that would make it another string: an ID, an alias or a version.
 const (
 	maxIDLength     = 256
@@ -139,7 +140,7 @@ func setUpdateTargets(matches []evidence.Match, formats []grypeversion.Format) {
 	}
 }
 
-// matchOf maps one of Grype's matches onto the findings' type, and returns the version scheme that its fix target was
+// matchOf maps one of Grype's matches onto the vulnerable packages' type, and returns the version scheme that its fix target was
 // made in.
 func matchOf(g grype.Match) (evidence.Match, grypeversion.Format) {
 	format := formatOf(g)
@@ -183,4 +184,69 @@ func aliasesOf(g grype.Match) []string {
 	slices.Sort(aliases)
 	aliases = slices.Compact(aliases)
 	return aliases[:min(len(aliases), maxAliases)]
+}
+
+// severityRank orders Grype's severities, the most severe highest. A severity that is none of them ranks below all.
+var severityRank = map[string]int{"Unknown": 0, "Negligible": 1, "Low": 2, "Medium": 3, "High": 4, "Critical": 5}
+
+// fixStateRank orders the fix states by how little they promise, the least promising highest: a state that names no
+// fix (wont-fix, not-fixed, unknown, or none at all) outranks "fixed", which names one. A state that is none of these
+// ranks as unknown.
+var fixStateRank = map[string]int{"fixed": 0, "": 1, "unknown": 2, "not-fixed": 3, "wont-fix": 4}
+
+// rankOf returns the rank of a name, and unknown for a name that has none, with a tie between two such names broken
+// by the names themselves: the greater wins.
+func rankOf(ranks map[string]int, name string, unranked int) int {
+	if r, ok := ranks[name]; ok {
+		return r
+	}
+	return unranked
+}
+
+// more returns the greater of two names by rank, and by the name itself when their ranks are equal.
+func more(ranks map[string]int, unranked int, a, b string) string {
+	ra, rb := rankOf(ranks, a, unranked), rankOf(ranks, b, unranked)
+	if ra != rb {
+		if ra > rb {
+			return a
+		}
+		return b
+	}
+	return max(a, b)
+}
+
+// mergeMatches merges two matches of one vulnerability and package into one, so that the result is the same whichever
+// comes first, and never less cautious than either: the highest severity; known exploitation if either says so; the
+// union of the fixed versions, the CVSS vectors, the aliases and the version schemes; the highest EPSS score, with its
+// date; and the fix state that promises least (fixStateRank).
+func mergeMatches(a, b grype.Match) grype.Match {
+	m := a
+	m.Severity = more(severityRank, -1, a.Severity, b.Severity)
+	m.FixState = more(fixStateRank, fixStateRank["unknown"], a.FixState, b.FixState)
+	m.KnownExploited = a.KnownExploited || b.KnownExploited
+	m.FixedVersions = unionOf(a.FixedVersions, b.FixedVersions, cmp.Compare[string])
+	m.Aliases = unionOf(a.Aliases, b.Aliases, cmp.Compare[string])
+	m.CVSS = unionOf(a.CVSS, b.CVSS, func(x, y grype.CVSS) int {
+		return cmp.Or(cmp.Compare(x.Version, y.Version), cmp.Compare(x.Vector, y.Vector))
+	})
+	m.ConstraintFormats = unionOf(a.ConstraintFormats, b.ConstraintFormats, cmp.Compare[grypeversion.Format])
+	switch {
+	case a.EPSSPermille == nil:
+		m.EPSSPermille, m.EPSSDate = b.EPSSPermille, b.EPSSDate
+	case b.EPSSPermille != nil && (*b.EPSSPermille > *a.EPSSPermille ||
+		*b.EPSSPermille == *a.EPSSPermille && b.EPSSDate > a.EPSSDate):
+		m.EPSSPermille, m.EPSSDate = b.EPSSPermille, b.EPSSDate
+	}
+	return m
+}
+
+// unionOf returns the sorted, duplicate-free union of two lists, nil when both are empty.
+func unionOf[T comparable](a, b []T, compare func(x, y T) int) []T {
+	out := slices.Concat(a, b)
+	slices.SortFunc(out, compare)
+	out = slices.Compact(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

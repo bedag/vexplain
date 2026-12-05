@@ -562,7 +562,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 		name: "invalid", refusal: invalid, refused: apierrors.IsInvalid,
 		holds: "the cluster's API refused the report (Invalid)",
 	}, {
-		name: "too large", refusal: apierrors.NewRequestEntityTooLargeError("limit is 33554432"),
+		name: "too large", refusal: apierrors.NewRequestEntityTooLargeError("limit is 46137344"),
 		refused: apierrors.IsRequestEntityTooLargeError, holds: "the cluster's API refused the report (RequestEntityTooLarge)",
 	}, {
 		name:    "changed since it was read",
@@ -659,7 +659,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 // refused, since each delete is made at its listed version.
 func TestAnOrphanGoesAfterTwoLooksThoughTheSpokeRefusesAReport(t *testing.T) {
 	for name, refusal := range map[string]error{
-		"too large":                 apierrors.NewRequestEntityTooLargeError("limit is 33554432"),
+		"too large":                 apierrors.NewRequestEntityTooLargeError("limit is 46137344"),
 		"changed since it was read": apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified")),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -787,7 +787,7 @@ func TestAClusterThatIsntThereKeepsItsReports(t *testing.T) {
 	require.NotContains(t, b.orphans, clusterA)
 }
 
-// The spoke allows a request 32 MiB, and the builder writes a report of at most 10000 rows and 8 MiB of them.
+// The spoke allows a request 44 MiB, and the builder writes a report of at most 10000 rows and 8 MiB of them.
 func TestTheSpokeTakesTheLargestReportTheBuilderWrites(t *testing.T) {
 	_, spoke := servers(t)
 	many := make([]fleetv1alpha1.Result, 0, MaxResults+1)

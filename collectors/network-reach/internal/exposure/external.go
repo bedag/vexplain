@@ -23,6 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -708,9 +711,9 @@ type exposer struct {
 }
 
 // way adds the way in through the exposer, and parent for a route, on the addresses, with the port and the protocol,
-// or none for port 0: an entry point of the addresses that make subjects, sorted, with their subjects, at most
+// or none for port 0: an entry point of the addresses that a source can be asked about, sorted, at most
 // evidence.MaxEntryPointAddresses of them. It records what keeps a source from being asked about the way in: no
-// address, an address that makes no subject, and the addresses past the cap.
+// address, an address that a source can't be asked about, and the addresses past the cap.
 func (e *exposer) way(parent *evidence.ObjectRef, addresses []string, port int32, protocol string) {
 	// An entry of a load balancer's status sets an IP or a hostname, and leaves the other empty.
 	addresses = slices.DeleteFunc(slices.Sorted(slices.Values(addresses)), func(a string) bool { return a == "" })
@@ -718,7 +721,7 @@ func (e *exposer) way(parent *evidence.ObjectRef, addresses []string, port int32
 		e.unchecked = append(e.unchecked, evidence.UncheckedNoAddress)
 		return
 	}
-	kept, subjects, refused := evidence.EntryPointSubjects(slices.Compact(addresses), port)
+	kept, refused := usable(slices.Compact(addresses), port)
 	if refused > 0 {
 		e.unchecked = append(e.unchecked, evidence.UncheckedNotASubject)
 	}
@@ -726,15 +729,51 @@ func (e *exposer) way(parent *evidence.ObjectRef, addresses []string, port int32
 		return
 	}
 	if len(kept) > evidence.MaxEntryPointAddresses {
-		kept, subjects = kept[:evidence.MaxEntryPointAddresses], subjects[:evidence.MaxEntryPointAddresses]
+		kept = kept[:evidence.MaxEntryPointAddresses]
 		e.unchecked = append(e.unchecked, evidence.UncheckedTooManyAddresses)
 	}
-	entryPoint := evidence.EntryPoint{Addresses: kept, ObjectRef: e.ref, ParentRef: parent, Subjects: subjects}
+	entryPoint := evidence.EntryPoint{Addresses: kept, ObjectRef: e.ref, ParentRef: parent}
 	if port != 0 {
 		entryPoint.Port, entryPoint.Protocol = &port, protocol
 	}
 	e.entryPoints = append(e.entryPoints, entryPoint)
 }
+
+// usable returns the addresses that a source can be asked about, as given: an IP address without a zone, which needs
+// a port that fits one where port isn't 0, and a host name of at least two DNS labels, with a leading *. label
+// standing for any host below it. It counts the others in refused.
+func usable(addresses []string, port int32) (kept []string, refused int) {
+	for _, a := range addresses {
+		if ip, err := netip.ParseAddr(a); err == nil {
+			if ip.Zone() != "" || port < 0 || port > math.MaxUint16 {
+				refused++
+				continue
+			}
+		} else if !isHost(a) {
+			refused++
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return kept, refused
+}
+
+// isHost reports whether name is a host name that a source looks up: at most 253 characters of at least two DNS
+// labels, once a trailing dot and a leading *. are taken off.
+func isHost(name string) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	parts := strings.Split(strings.TrimPrefix(name, "*."), ".")
+	if len(name) > maxHostLength || len(parts) < 2 {
+		return false
+	}
+	return !slices.ContainsFunc(parts, func(l string) bool { return !dnsLabel.MatchString(l) })
+}
+
+// maxHostLength is the most characters that a host name has.
+const maxHostLength = 253
+
+// dnsLabel is a DNS label: 1 to 63 lowercase letters, digits and hyphens, none at either end.
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // compareEntryPoints orders entry points by object, port, addresses, protocol and parent. An entry point without a
 // port comes first.

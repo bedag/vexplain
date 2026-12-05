@@ -12,16 +12,17 @@ labels:
   includeSelectors: true
 
 patches:
-# The spoke's limits follow its memory (see the base): requests of up to 32 MiB, data of about 30 MiB. Two writes and
-# eight reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a
-# bound that fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
+# The spoke's limits follow its memory (see the base): requests of up to 44 MiB, so that the largest record that a spoke
+# takes, 32 MiB after compression, fits once its gzipped data is base64 in JSON, a third larger. Two writes and eight
+# reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a bound that
+# fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
 - patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --mode=spoke
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --max-request-bytes=33554432
+      value: --max-request-bytes=46137344
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --max-mutating-requests-inflight=2

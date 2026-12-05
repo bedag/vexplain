@@ -35,7 +35,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/evidence"
 	"github.com/bedag/vexplain/internal/inventory"
-	subjects "github.com/bedag/vexplain/sdk/subject"
+	subjects "github.com/bedag/vexplain/sdk/v1alpha1/subject"
 )
 
 // Janitor deletes the evidence about the platform manifests that no facts name any more, with their

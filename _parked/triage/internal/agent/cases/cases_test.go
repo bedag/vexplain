@@ -38,8 +38,8 @@ import (
 	"github.com/bedag/vexplain/internal/inventory"
 	"github.com/bedag/vexplain/internal/rules/engine"
 	"github.com/bedag/vexplain/internal/urgency"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
-	subjects "github.com/bedag/vexplain/sdk/subject"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
+	subjects "github.com/bedag/vexplain/sdk/v1alpha1/subject"
 )
 
 const (

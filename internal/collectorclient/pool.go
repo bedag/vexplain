@@ -14,9 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package collectorclient is the operator's side of the collector API, vexplain.collector.v1alpha1: it calls the
-// collectors over mutual TLS. The design of collectors, evidence and rules describes the API, in
-// docs/design/2026-10-31-collectors-evidence-rules.md, section 5.3.
+// Package collectorclient is the operator's side of the collector API, vexplain.collector.v1alpha2: it calls the
+// collectors over mutual TLS.
 //
 // A Pool holds one connection to each collector, which the deployer and its scheduler share. What a collector answers
 // is untrusted: a collector needn't be built with the SDK, whose server checks what it sends.
@@ -43,15 +42,12 @@ import (
 	"google.golang.org/grpc/encoding/gzip"
 
 	"github.com/bedag/vexplain/internal/collector/certs"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
 
-const (
-	// port is where a collector's Service serves the collector API.
-	port = "9443"
-	// maxMessageSize bounds every message, both ways, as the SDK's server bounds them, where gRPC's default takes 4 MiB.
-	maxMessageSize = 16 << 20
-)
+// port is where a collector's Service serves the collector API.
+const port = "9443"
 
 // connectBackoff is how long a connection waits before it connects again after a failure: a second, then twice as long
 // as the last time, and a minute at most, where gRPC's default would wait up to two minutes.
@@ -65,7 +61,7 @@ var connectBackoff = grpc.ConnectParams{
 //
 // The pool reaches a collector at its Service, vexplain-collector-<name>.<namespace>.svc, on port 9443, over mutual
 // TLS: it checks the collector's certificate for that name, from certs.ServerName, and presents the operator's
-// client certificate. Calls are compressed with gzip, and messages take up to 16 MiB.
+// client certificate. Calls are compressed with gzip, and messages take up to sdkcollector.MaxMessageSize.
 //
 // The message of an error that a call returns can hold text that the collector chose, as the message of the status
 // that it answered with: a caller that shows or records it treats it as such.
@@ -120,8 +116,8 @@ func (p *Pool) conn(collector string) (*grpc.ClientConn, error) {
 		grpc.WithConnectParams(connectBackoff),
 		grpc.WithDefaultCallOptions(
 			grpc.UseCompressor(gzip.Name),
-			grpc.MaxCallRecvMsgSize(maxMessageSize),
-			grpc.MaxCallSendMsgSize(maxMessageSize),
+			grpc.MaxCallRecvMsgSize(sdkcollector.MaxMessageSize),
+			grpc.MaxCallSendMsgSize(sdkcollector.MaxMessageSize),
 		),
 	)
 	if err != nil {
@@ -145,12 +141,12 @@ func (p *Pool) Forget(collector string) {
 }
 
 // Info calls the collector's GetInfo: its name, its version, and the versions of the collector API that it speaks.
-func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1alpha1.GetInfoResponse, error) {
+func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1alpha2.GetInfoResponse, error) {
 	conn, err := p.conn(collector)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := collectorv1alpha1.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha1.GetInfoRequest{})
+	resp, err := collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
 	if err != nil {
 		return nil, callError("GetInfo", collector, err)
 	}
@@ -159,13 +155,13 @@ func (p *Pool) Info(ctx context.Context, collector string) (*collectorv1alpha1.G
 
 // Capabilities calls the collector's GetCapabilities: its roles, the evidence that it produces and consumes, whether
 // it watches, its operations, the schema of its settings, and the permissions that it needs.
-func (p *Pool) Capabilities(ctx context.Context, collector string) (*collectorv1alpha1.GetCapabilitiesResponse, error) {
+func (p *Pool) Capabilities(ctx context.Context, collector string) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
 	conn, err := p.conn(collector)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := collectorv1alpha1.NewIdentityClient(conn).GetCapabilities(ctx,
-		&collectorv1alpha1.GetCapabilitiesRequest{})
+	resp, err := collectorv1alpha2.NewIdentityClient(conn).GetCapabilities(ctx,
+		&collectorv1alpha2.GetCapabilitiesRequest{})
 	if err != nil {
 		return nil, callError("GetCapabilities", collector, err)
 	}
@@ -179,12 +175,42 @@ func (p *Pool) ValidateSettings(ctx context.Context, collector string, settings 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := collectorv1alpha1.NewIdentityClient(conn).ValidateSettings(ctx,
-		&collectorv1alpha1.ValidateSettingsRequest{Settings: settings})
+	resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(ctx,
+		&collectorv1alpha2.ValidateSettingsRequest{Settings: settings})
 	if err != nil {
 		return nil, callError("ValidateSettings", collector, err)
 	}
 	return resp.GetProblems(), nil
+}
+
+// Watch opens a stream of the collector's records, as the collector's Watch serves it. The caller reads the stream
+// until it ends or ctx does, and cancels ctx to close it. The messages of the stream are the collector's text.
+func (p *Pool) Watch(ctx context.Context, collector string, req *collectorv1alpha2.WatchRequest) (
+	grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse], error) {
+	conn, err := p.conn(collector)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Watch(ctx, req)
+	if err != nil {
+		return nil, callError("Watch", collector, err)
+	}
+	return stream, nil
+}
+
+// Invoke asks the collector to run an operation, and returns the stream of its answers. The caller reads the stream
+// until it ends or ctx does, and sets the operation's timeout as ctx's deadline.
+func (p *Pool) Invoke(ctx context.Context, collector string, req *collectorv1alpha2.InvokeRequest) (
+	grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error) {
+	conn, err := p.conn(collector)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Invoke(ctx, req)
+	if err != nil {
+		return nil, callError("Invoke", collector, err)
+	}
+	return stream, nil
 }
 
 // Health runs the standard gRPC health check of the collector, for its server as a whole. It returns nil when the

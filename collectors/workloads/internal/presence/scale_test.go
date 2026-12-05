@@ -33,8 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
-	"github.com/bedag/vexplain/sdk/evidence"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The measurement of presence at scale: 200 Deployments in 20 namespaces, each with 10 pods of two
@@ -134,24 +133,24 @@ func TestPresenceAtScale(t *testing.T) {
 		require.Len(t, workload.Pods, scalePods, "the pods of %s/%s", workload.Namespace, workload.Name)
 	}
 
-	// The operator counts the size of each message of a snapshot, in protocol buffers: SnapshotStart, an event for each
-	// image, and SnapshotEnd.
-	size := proto.Size(&collectorv1alpha1.WatchResponse{Item: &collectorv1alpha1.WatchResponse_SnapshotStart{
-		SnapshotStart: &collectorv1alpha1.SnapshotStart{},
-	}}) + proto.Size(&collectorv1alpha1.WatchResponse{Item: &collectorv1alpha1.WatchResponse_SnapshotEnd{
-		SnapshotEnd: &collectorv1alpha1.SnapshotEnd{},
+	// The operator counts the size of each message of the initial records, in protocol buffers: a record each, and
+	// the bookmark that ends them.
+	size := proto.Size(&collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
+		Event: &collectorv1alpha2.WatchEvent{Type: collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, InitialEventsEnd: true},
 	}})
 	largest := 0
-	for _, e := range snapshot {
-		event, err := evidence.ToProto(e)
+	for _, r := range snapshot {
+		wire, err := r.Proto()
 		require.NoError(t, err)
-		message := proto.Size(&collectorv1alpha1.WatchResponse{Item: &collectorv1alpha1.WatchResponse_Event{Event: event}})
+		message := proto.Size(&collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
+			Event: &collectorv1alpha2.WatchEvent{Type: collectorv1alpha2.EventType_EVENT_TYPE_ADDED, Record: wire},
+		}})
 		size += message
 		largest = max(largest, message)
 	}
 	require.Less(t, size, maxSnapshotBytes, "the snapshot passes the operator's bound")
-	t.Logf("snapshot: %d events, %d bytes (%.2f%% of the 64 MiB bound), the largest event %d bytes, %s from the Watch "+
-		"to SnapshotEnd", len(snapshot), size, 100*float64(size)/maxSnapshotBytes, largest,
+	t.Logf("initial records: %d records, %d bytes (%.2f%% of the 64 MiB bound), the largest record %d bytes, %s from the Watch "+
+		"to Synced", len(snapshot), size, 100*float64(size)/maxSnapshotBytes, largest,
 		snapshotTime.Round(time.Millisecond))
 
 	rl, err := rulesOf(watchContext)

@@ -21,9 +21,8 @@ limitations under the License.
 // what set that; whether a workload that is exposed may reach it, one hop away; and what the collector couldn't
 // evaluate. It applies the scope and the label of vexplain's own pods that vexplain's context gives each Watch, and
 // finds out itself which of the optional APIs that it reads the cluster serves: the Gateway API and Cilium's policies,
-// and the kinds of policy that it doesn't read. The design of collectors, evidence and rules gives the reasons, in
-// docs/design/2026-10-31-collectors-evidence-rules.md, sections 5.2, 5.5 and 5.12. The evidence goes to the hub, which
-// asks the sources whether they publish the entry points: design section 5.1 of docs/design/2026-11-20-entry-points.md.
+// and the kinds of policy that it doesn't read. A rule builds the keys that it asks the sources about from the
+// addresses of each entry point.
 //
 // Exposure changes urgency, never a verdict. So wherever the collector can't tell what an object
 // means, it takes the meaning that makes the workload more exposed, and says so where it does: what it can't evaluate
@@ -31,9 +30,12 @@ limitations under the License.
 package exposure
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -114,8 +116,6 @@ var listAndWatch = []string{"list", "watch"}
 
 // Options configure a Watcher.
 type Options struct {
-	// Name is the name of the collector's Collector, which the source of its events names.
-	Name string
 	// Version is the version that GetInfo reports.
 	Version string
 	// Settle is how long a Watch waits after a change for more before it builds again. Zero means a second.
@@ -182,23 +182,25 @@ func (w *Watcher) ValidateSettings(raw json.RawMessage) []string {
 }
 
 // Capabilities say that the collector takes the spoke role, where the workloads are, and watches. It produces
-// exposure, which goes to the hub, where the sources are asked about its entry points, and has no operations.
+// exposure, about a workload of any of the kinds that the built-in collectors name, and naming that workload as its
+// one resource. An exposure record stays until the workload changes or goes. The collector has no operations.
 func (w *Watcher) Capabilities() collector.Capabilities {
 	exposureSchema, _ := evidence.Schema(evidence.TypeExposure)
 	return collector.Capabilities{
 		Roles: []collector.Role{collector.RoleSpoke},
-		Produces: []collector.EvidenceType{
-			{Type: evidence.TypeExposure, Scope: collector.ScopeHub, Schema: exposureSchema},
-		},
+		Produces: []collector.EvidenceType{{
+			Type: evidence.TypeExposure, Subjects: evidence.WorkloadKinds, Resources: evidence.WorkloadKinds,
+			Schema: exposureSchema,
+		}},
 		Watches:        true,
 		SettingsSchema: []byte(settingsSchema),
 		Permissions:    permissions,
 	}
 }
 
-// Watch sends a snapshot of the exposure of every workload in the scope of its context, and then each change until
-// ctx ends: an event for a workload whose exposure changed, whole, and a tombstone for a workload that is gone or
-// left the scope. A context or settings that it can't read fully get InvalidArgument, before the snapshot. A Watch
+// Watch sends the exposure of every workload in the scope of its context, calls Synced, and then sends each change
+// until ctx ends: a record for a workload whose exposure changed, whole, and a deletion for a workload that is gone
+// or left the scope. A context or settings that it can't read fully get InvalidArgument, before the snapshot. A Watch
 // whose informers don't sync within Options.SyncTimeout gets Unavailable, naming the kind that didn't, as when the
 // collector's service account lacks the right to list it, and so does one that can't ask the API discovery at its
 // start.
@@ -225,7 +227,6 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 		return err
 	}
 	b := newBuilder(w, rl, s)
-	source := "/clusters/" + rl.cluster + "/collectors/" + w.opts.Name
 	// What the informers held before this build is in it.
 	drain(st.changes)
 	st.dirty.take()
@@ -236,7 +237,10 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 	if err != nil {
 		return err
 	}
-	if err := sendSnapshot(sink, source, sent); err != nil {
+	if err := sendChanges(sink, nil, sent); err != nil {
+		return err
+	}
+	if err := sink.Synced(); err != nil {
 		return err
 	}
 	discoveries := time.NewTicker(w.opts.DiscoveryInterval)
@@ -264,7 +268,7 @@ func (w *Watcher) Watch(ctx context.Context, req collector.WatchRequest, sink co
 		if err != nil {
 			return err
 		}
-		if err := sendChanges(sink, source, sent, next); err != nil {
+		if err := sendChanges(sink, sent, next); err != nil {
 			return err
 		}
 		sent = next
@@ -299,32 +303,28 @@ func notify(changes chan struct{}) {
 	}
 }
 
-// sendSnapshot sends the exposure of every workload, as the snapshot of a Watch, in the order of the subjects.
-func sendSnapshot(sink collector.Sink, source string, events map[string][]byte) error {
-	if err := sink.SnapshotStart(); err != nil {
-		return err
-	}
-	for _, about := range slices.Sorted(maps.Keys(events)) {
-		if err := sendEvent(sink, source, about, events[about]); err != nil {
-			return err
-		}
-	}
-	return sink.SnapshotEnd()
-}
-
-// sendChanges sends what differs between the exposure that a Watch sent and the next: an event for each workload
-// whose exposure is new or changed, and a tombstone for each workload that has none any more.
-func sendChanges(sink collector.Sink, source string, sent, next map[string][]byte) error {
-	for _, about := range slices.Sorted(maps.Keys(next)) {
-		if before, ok := sent[about]; !ok || string(before) != string(next[about]) {
-			if err := sendEvent(sink, source, about, next[about]); err != nil {
+// sendChanges sends what differs between the exposure that a Watch sent and the next: a record for each workload
+// whose exposure is new or changed, and a deletion for each workload that has none any more. The first call, with
+// nothing sent, sends every record. A record that is too large for the server is logged and left out: the other
+// workloads go on.
+func sendChanges(sink collector.Sink, sent, next map[workloadKey][]byte) error {
+	for _, key := range slices.SortedFunc(maps.Keys(next), compareKeys) {
+		if before, ok := sent[key]; !ok || string(before) != string(next[key]) {
+			err := sink.Put(collector.Record{
+				Type: evidence.TypeExposure, Subject: key.ref(), Resources: []collector.Ref{key.ref()},
+				Time: time.Now(), Data: next[key],
+			})
+			if errors.Is(err, collector.ErrTooLarge) {
+				slog.Warn("The exposure of a workload is larger than vexplain takes, and is left out",
+					"namespace", key.namespace, "kind", key.kind, "name", key.name)
+			} else if err != nil {
 				return err
 			}
 		}
 	}
-	for _, about := range slices.Sorted(maps.Keys(sent)) {
-		if _, ok := next[about]; !ok {
-			if err := sink.Tombstone(evidence.TypeExposure, about); err != nil {
+	for _, key := range slices.SortedFunc(maps.Keys(sent), compareKeys) {
+		if _, ok := next[key]; !ok {
+			if err := sink.Delete(evidence.TypeExposure, key.ref()); err != nil {
 				return err
 			}
 		}
@@ -332,13 +332,10 @@ func sendChanges(sink collector.Sink, source string, sent, next map[string][]byt
 	return nil
 }
 
-// sendEvent sends the exposure of a workload, about its subject.
-func sendEvent(sink collector.Sink, source, about string, data []byte) error {
-	e, err := evidence.New(evidence.TypeExposure, about, json.RawMessage(data), evidence.WithSource(source))
-	if err != nil {
-		return err
-	}
-	return sink.Event(e)
+// compareKeys orders workloads by namespace, API group, kind and name.
+func compareKeys(a, b workloadKey) int {
+	return cmp.Or(cmp.Compare(a.namespace, b.namespace), cmp.Compare(a.group, b.group), cmp.Compare(a.kind, b.kind),
+		cmp.Compare(a.name, b.name))
 }
 
 // dirt is what changed since a Watch's last build: the namespaces whose workloads a change can have changed, and all

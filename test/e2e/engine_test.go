@@ -34,6 +34,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/collector/records"
 )
 
 const (
@@ -49,7 +50,7 @@ const (
 	// The Deployments in team-a of cluster-a that run the image.
 	shop       = "shop"
 	shopCanary = "shop-canary"
-	// The evidence types of the fixtures, which the engine's stand-in catalog takes from the records in the hub.
+	// The evidence types of the fixtures, which the collector e2e of cluster-a declares.
 	grantsType         = "example.grants.v1alpha1"
 	presenceType       = "example.presence.v1alpha1"
 	findingsType       = "example.vulnerable-packages.v1alpha1"
@@ -66,17 +67,32 @@ var cve = map[string]string{"vulnerabilityID": "CVE-2026-1111", "packageID": "pk
 // playbooks, and keeps the results in the hub API server. Its specs run in the order written, on what the ones before
 // them left: the role review gains and loses rules as they go.
 var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
+	// grantsOfBroad is the record of the grants of the broad Role, which a spec deletes.
+	var grantsOfBroad *fleetv1alpha1.Evidence
+
 	BeforeAll(func() {
 		ctx := context.Background()
 		// The manager and the servers outlast these specs, so what the specs write goes once the last of them has
-		// run: the playbooks first, whose results go with them, then the Rules and the records.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "e2e-grants-viewer",
-			"e2e-grants-platform-view", "e2e-grants-broad", "e2e-presence", "e2e-findings", "e2e-config-shop",
-			"e2e-config-shop-canary")
+		// run: the playbooks first, whose results go with them, then the Rules, the records and last the heartbeat,
+		// without which the records would turn stale while they go.
+		DeferCleanup(standInGone, e2eSource, clusterA)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "-l",
+			fleetv1alpha1.LabelSource+"="+e2eSource)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", platformDefault,
 			readOnly, readsSecrets, broken, mitigatedByConfig, affected)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", roleReview,
 			containerCVEs)
+
+		By("playing the collector e2e of cluster-a, which introduces the images and declares the records' types")
+		standIn(e2eSource, clusterA, records.Declaration{
+			Kinds: []records.DeclaredKind{reportsImageKind},
+			Types: []records.DeclaredType{
+				declaring(grantsType, groupKind("rbac.authorization.k8s.io", "Role")),
+				declaring(presenceType, groupKind("vexplain.bedag.ch", "Image")),
+				declaring(findingsType, groupKind("vexplain.bedag.ch", "Image")),
+				declaring(workloadConfigType, groupKind("apps", "Deployment")),
+			},
+		})
 
 		By("writing the records into the hub")
 		grants := func(byPlatform bool, verbs, resources []string) map[string]any {
@@ -86,17 +102,18 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			return map[string]any{"platformDefault": byPlatform,
 				"rules": []any{map[string]any{"verbs": verbs, "resources": resources}}}
 		}
-		findings := record("e2e-findings", findingsType, image, map[string]any{"vulnerabilities": []any{cve}})
+		grantsOfBroad = record(grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"}))
+		findings := record(findingsType, image, map[string]any{"vulnerabilities": []any{cve}})
 		findings.CoveragePercent = ptr.To[int32](100)
 		for _, e := range []*fleetv1alpha1.Evidence{
-			record("e2e-grants-viewer", grantsType, role("viewer"),
+			record(grantsType, role("viewer"),
 				grants(false, []string{"get", "list"}, []string{"pods", "secrets"})),
-			record("e2e-grants-platform-view", grantsType, role("platform-view"), grants(true, nil, nil)),
-			record("e2e-grants-broad", grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"})),
-			record("e2e-presence", presenceType, image, map[string]any{}, deployment(shop), deployment(shopCanary)),
+			record(grantsType, role("platform-view"), grants(true, nil, nil)),
+			grantsOfBroad,
+			record(presenceType, image, map[string]any{}, deployment(shop), deployment(shopCanary)),
 			findings,
-			record("e2e-config-shop", workloadConfigType, deployment(shop), map[string]any{"featureDisabled": true}),
-			record("e2e-config-shop-canary", workloadConfigType, deployment(shopCanary),
+			record(workloadConfigType, deployment(shop), map[string]any{"featureDisabled": true}),
+			record(workloadConfigType, deployment(shopCanary),
 				map[string]any{"featureDisabled": false}),
 		} {
 			Expect(k8s.Create(ctx, e)).To(Succeed())
@@ -158,7 +175,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 					fleetv1alpha1.LabelPlaybook: roleReview,
 					fleetv1alpha1.LabelSubject:  ref.LabelValue(),
 					fleetv1alpha1.LabelResource: ref.LabelValue(),
-					fleetv1alpha1.LabelCluster:  "cluster-a",
+					fleetv1alpha1.LabelCluster:  clusterA,
 				}))
 				g.Expect(r.OwnerReferences).To(ConsistOf(owner))
 			}
@@ -235,7 +252,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 
 	It("removes the results of a subject whose last record goes", func() {
 		Expect(k8s.Delete(context.Background(),
-			&fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: "e2e-grants-broad"}})).To(Succeed())
+			&fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: grantsOfBroad.Name}})).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, roleReview))).To(ConsistOf(
 				HaveField("Resource", role("viewer")), HaveField("Resource", role("platform-view"))))
@@ -387,21 +404,22 @@ func inTeamA(group, kind, name string) fleetv1alpha1.ObjectRef {
 }
 
 // record returns an Evidence of evidenceType that the collector e2e delivered from cluster-a about subject, with data,
-// naming resources.
-func record(name, evidenceType string, subject fleetv1alpha1.ObjectRef, data any,
+// naming resources, with the name and the labels that its fields give it.
+func record(evidenceType string, subject fleetv1alpha1.ObjectRef, data any,
 	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.Evidence {
 	raw, err := json.Marshal(data)
 	Expect(err).NotTo(HaveOccurred())
-	return &fleetv1alpha1.Evidence{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Cluster:    ptr.To("cluster-a"),
-		Type:       evidenceType,
-		Source:     "e2e",
-		Time:       metav1.Now(),
-		Subject:    subject,
-		Resources:  resources,
-		Data:       runtime.RawExtension{Raw: raw},
+	e := &fleetv1alpha1.Evidence{
+		Cluster:   ptr.To(clusterA),
+		Type:      evidenceType,
+		Source:    e2eSource,
+		Time:      metav1.Now(),
+		Subject:   subject,
+		Resources: resources,
+		Data:      runtime.RawExtension{Raw: raw},
 	}
+	e.Identify()
+	return e
 }
 
 // resultsOf returns the results of the playbook name, listed by their label.

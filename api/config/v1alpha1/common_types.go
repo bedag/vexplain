@@ -56,6 +56,10 @@ const (
 	// something that it names. It is present only while True, and then gives the reason and message of
 	// Ready, which is False. kstatus reads it as failed.
 	ConditionStalled = "Stalled"
+	// ConditionConflicted says whether a type that a Collector declares is declared by a Collector of another name
+	// too, as a Gateway API listener has a condition besides Ready for it. It isn't a Ready condition's reason: a
+	// Collector that conflicts is still Ready.
+	ConditionConflicted = "Conflicted"
 )
 
 // Reasons of the Ready condition. The set is open: more reasons may follow, so code that reads
@@ -129,9 +133,9 @@ const (
 	// it names no collector or version, declares a type of evidence outside the pattern or without a
 	// schema, or holds more than status.capabilities can. Ready is False, and the message says what.
 	ReasonPackageInvalid = "PackageInvalid"
-	// ReasonIncompatibleAPI means the collector speaks no version of the collector API that this
-	// version of the operator knows. Ready is False, and the collector gets no requests.
-	ReasonIncompatibleAPI = "IncompatibleAPI"
+	// ReasonUnsupportedAPIVersion means the collector speaks no version of the collector API that this version of the
+	// operator knows. Ready is False, and the collector gets no requests.
+	ReasonUnsupportedAPIVersion = "UnsupportedAPIVersion"
 	// ReasonSettingsInvalid means spec.settings fail the check against the settings schema that the
 	// collector declares, or the collector's own check. Ready is False, and the message gives the
 	// first problems.
@@ -142,7 +146,8 @@ const (
 	// False, and the message names the trigger or the schedule.
 	ReasonTriggersInvalid = "TriggersInvalid"
 	// ReasonProducesInvalid means spec.produces overrides the maxAge of a type that the collector doesn't
-	// declare as produced. Ready is False, and the message names the types.
+	// declare as produced, or that no operation of the collector returns. Ready is False, and the message
+	// names the types.
 	ReasonProducesInvalid = "ProducesInvalid"
 	// ReasonMissingPermissions means the service account of the collector lacks permissions that the
 	// collector declares that it needs. Ready is False, and the message lists them. In the Check
@@ -162,9 +167,12 @@ const (
 	// admission webhook or a quota. Ready is False, the message says why, and what runs stays as it
 	// was.
 	ReasonRuntimeConfigInvalid = "RuntimeConfigInvalid"
-	// ReasonToolsMissing means the MCP server that a Collector names doesn't serve a tool on the Collector's list.
-	// Ready is False, and the message names the tools.
-	ReasonToolsMissing = "ToolsMissing"
+	// ReasonTypeConflict means a type that the collector declares is declared by a Collector of another name too. The
+	// Conflicted condition is True.
+	ReasonTypeConflict = "TypeConflict"
+	// ReasonNoConflict means no type that the collector declares is declared by a Collector of another name. The
+	// Conflicted condition is False.
+	ReasonNoConflict = "NoConflict"
 )
 
 // Reasons that the Ready condition of an AgentProfile takes when a case can't run with it. Its message names the

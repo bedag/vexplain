@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package hosts holds the allowlist of the hosts that a collector's fetch may reach, and the check of the URLs that it
-// takes, as the advisories collector and vexplain's safety core both use them: the collector to refuse a URL, the core
+// takes, as a collector that fetches and vexplain's safety core both use them: the collector to refuse a URL, the core
 // to tell the agent which references it can't fetch.
 package hosts
 

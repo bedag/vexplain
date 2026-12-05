@@ -42,7 +42,7 @@ func definitions() map[string]common.OpenAPIDefinition {
 	return openapi.GetOpenAPIDefinitions(func(path string) spec.Ref { return spec.MustCreateRef(path) })
 }
 
-var evidenceRequired = []string{"type", fSource, "time", fSubject, "data"}
+var evidenceRequired = []string{"type", fSource, "time", fSubject}
 
 // requiredFields are the fields that each kind's schema requires; the API servers' strategies enforce the rest of the bounds.
 var requiredFields = map[string][]string{
@@ -101,6 +101,8 @@ func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 		for prop, s := range def.Schema.Properties {
 			switch {
 			case hasMeta && (prop == "apiVersion" || prop == "kind"), strings.HasSuffix(name, "List") && prop == "items":
+			case prop == "binaryData":
+				// The request limit bounds it: no schema bound could stop a request before the body is read.
 			case s.Type.Contains("string"):
 				require.True(t, s.MaxLength != nil || len(s.Enum) > 0, "%s.%s needs maxLength or enum", name, prop)
 			case s.Type.Contains("array"):

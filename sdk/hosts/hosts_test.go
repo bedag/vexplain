@@ -70,7 +70,7 @@ func TestCheckRefusesAURLThatAFetchNeverTakes(t *testing.T) {
 	}
 }
 
-// The default is what the advisories collector reaches without settings: the hosts of Grype's providers' advisories.
+// The default is what a fetching collector reaches without settings: the hosts of Grype's providers' advisories.
 func TestTheDefaultHoldsTheProvidersHosts(t *testing.T) {
 	domains, bad := hosts.Domains(hosts.Default)
 	require.Empty(t, bad)

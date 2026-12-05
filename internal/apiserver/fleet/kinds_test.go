@@ -17,6 +17,8 @@ limitations under the License.
 package fleet_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"reflect"
 	"strings"
@@ -64,23 +66,22 @@ func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
 		resources []fleetv1alpha1.ObjectRef
 		refused   string // the field refused; empty when the record passes
 	}{
-		"a subject of another cluster":           {ptr.To(clusterA), shop(clusterB), nil, "subject.cluster"},
-		"a resource of another cluster":          {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterB)}, "resources[1].cluster"},
-		"a subject of a cluster, in no cluster":  {nil, shop(clusterA), nil, "subject.cluster"},
-		"a resource of a cluster, in no cluster": {nil, image, []fleetv1alpha1.ObjectRef{shop(clusterA)}, "resources[0].cluster"},
-		"an image and resources of its cluster":  {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
+		"a subject of another cluster":          {ptr.To(clusterA), shop(clusterB), nil, "subject.cluster"},
+		"a resource of another cluster":         {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterB)}, "resources[1].cluster"},
+		"an image and resources of its cluster": {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			errs := validate(t, &fleetv1alpha1.Evidence{
-				ObjectMeta: metav1.ObjectMeta{Name: "shop-sbom"},
-				Cluster:    tc.cluster,
-				Type:       "example.sbom.v1alpha1",
-				Source:     "workloads",
-				Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-				Subject:    tc.subject,
-				Resources:  tc.resources,
-				Data:       runtime.RawExtension{Raw: []byte(`{}`)},
-			})
+			e := &fleetv1alpha1.Evidence{
+				Cluster:   tc.cluster,
+				Type:      "example.sbom.v1alpha1",
+				Source:    "workloads",
+				Time:      metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+				Subject:   tc.subject,
+				Resources: tc.resources,
+				Data:      runtime.RawExtension{Raw: []byte(`{}`)},
+			}
+			e.Identify()
+			errs := validate(t, e)
 			if tc.refused == "" {
 				require.Empty(t, errs)
 				return
@@ -253,15 +254,7 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 // a result names.
 func TestAClusterIsADNSLabel(t *testing.T) {
 	const notALabel = "cluster/a"
-	evidence := &fleetv1alpha1.Evidence{
-		ObjectMeta: metav1.ObjectMeta{Name: "image-sbom"},
-		Cluster:    ptr.To(notALabel),
-		Type:       "example.sbom.v1alpha1",
-		Source:     "workloads",
-		Time:       metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		Subject:    fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
-		Data:       runtime.RawExtension{Raw: []byte(`{}`)},
-	}
+	evidence := record(ptr.To(notALabel))
 	result := example(t)
 	result.Resource = shop(notALabel)
 	result.Labels = result.DerivedLabels()
@@ -274,4 +267,113 @@ func TestAClusterIsADNSLabel(t *testing.T) {
 		require.Equal(t, field.ErrorTypeInvalid, errs[0].Type, errs[0].Error())
 		require.Equal(t, tc.path, errs[0].Field)
 	}
+}
+
+// record returns a valid Evidence of cluster, nil for what the hub produces, with data, named and labelled by its fields.
+func record(cluster *string) *fleetv1alpha1.Evidence {
+	e := &fleetv1alpha1.Evidence{
+		Cluster: cluster,
+		Type:    "example.sbom.v1alpha1",
+		Source:  "workloads",
+		Time:    metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+		Subject: fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"},
+		Data:    runtime.RawExtension{Raw: []byte(`{}`)},
+	}
+	e.Identify()
+	return e
+}
+
+func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	_, err := zw.Write([]byte(`{}`))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	gz := ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+	for name, tc := range map[string]struct {
+		data     []byte
+		binary   []byte
+		encoding *fleetv1alpha1.DataContentEncoding
+		typ      field.ErrorType // empty when the record passes
+		path     string
+	}{
+		"data":                           {[]byte(`{}`), nil, nil, "", ""},
+		"binaryData with gzip":           {nil, zipped.Bytes(), gz, "", ""},
+		"both":                           {[]byte(`{}`), zipped.Bytes(), gz, field.ErrorTypeForbidden, "binaryData"},
+		"neither":                        {nil, nil, nil, field.ErrorTypeRequired, "data"},
+		"binaryData without an encoding": {nil, zipped.Bytes(), nil, field.ErrorTypeRequired, "dataContentEncoding"},
+		"data with an encoding":          {[]byte(`{}`), nil, gz, field.ErrorTypeForbidden, "dataContentEncoding"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := record(ptr.To(clusterA))
+			e.Data.Raw, e.BinaryData, e.DataContentEncoding = tc.data, tc.binary, tc.encoding
+			errs := validate(t, e)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(*fleetv1alpha1.Evidence)
+		typ    field.ErrorType // empty when the record passes
+		path   string
+	}{
+		"a wrong name": {func(e *fleetv1alpha1.Evidence) { e.Name = "workloads-sbom" },
+			field.ErrorTypeInvalid, "metadata.name"},
+		"a missing label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
+			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/subject]"},
+		"a missing cluster label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelCluster) },
+			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/cluster]"},
+		"another label's value": {func(e *fleetv1alpha1.Evidence) { e.Labels[fleetv1alpha1.LabelType] = "other" },
+			field.ErrorTypeInvalid, "metadata.labels[fleet.vexplain.bedag.ch/type]"},
+		"an extra label": {func(e *fleetv1alpha1.Evidence) { e.Labels["team"] = "a" }, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := record(ptr.To(clusterA))
+			tc.mutate(e)
+			errs := validate(t, e)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, tc.path, errs[0].Field)
+		})
+	}
+}
+
+func TestASourceIsADNSLabel(t *testing.T) {
+	for _, source := range []string{"E2E", "a_b"} {
+		e := record(ptr.To(clusterA))
+		e.Source = source
+		e.Identify()
+		errs := validate(t, e) // the name that the source gives is no subdomain either
+		require.NotEmpty(t, errs)
+		require.Equal(t, "source", errs[0].Field, errs)
+	}
+}
+
+// What the hub produces, a record without a cluster, may name any cluster in its subject and resources, as a hub
+// collector's records about Kubernetes objects do; a record of a cluster still names no other.
+func TestWhatTheHubProducesMayNameAnyCluster(t *testing.T) {
+	hubs := record(nil)
+	hubs.Subject = shop(clusterA)
+	hubs.Resources = []fleetv1alpha1.ObjectRef{shop(clusterB)}
+	hubs.Identify()
+	require.Empty(t, validate(t, hubs))
+
+	delivered := record(ptr.To(clusterB))
+	delivered.Subject = shop(clusterA)
+	delivered.Identify()
+	errs := validate(t, delivered)
+	require.Len(t, errs, 1, errs)
+	require.Equal(t, "subject.cluster", errs[0].Field)
 }

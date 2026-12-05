@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -144,4 +145,31 @@ func TestLabelValueIsAStableDigestOfTheRef(t *testing.T) {
 	for _, r := range []v1alpha1.ObjectRef{shop, b, image} {
 		require.Empty(t, validation.IsValidLabelValue(r.LabelValue()))
 	}
+}
+
+func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
+	const presence = "ch.bedag.vexplain.presence.v1alpha1"
+	require.Equal(t, "workloads-dcb1d4897f0dc1063f70dffdfab3ea157206eb15", v1alpha1.EvidenceName(presence, image, "workloads", ptr.To("local")))
+	require.Equal(t, "workloads-7781d24c42a83974ccf5de2dad6593fc271c92fb", v1alpha1.EvidenceName(presence, image, "workloads", ptr.To("cluster-b")))
+	long := strings.Repeat("a", 63)
+	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName(presence, image, long, ptr.To("local"))))
+	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName(presence, image, long, nil)))
+}
+
+func TestTheHubsLabelsNameSourceClusterSubjectAndType(t *testing.T) {
+	e := v1alpha1.Evidence{
+		Cluster: ptr.To("local"),
+		Type:    "ch.bedag.vexplain.presence.v1alpha1",
+		Source:  "workloads",
+		Subject: image,
+	}
+	e.Identify()
+	require.Equal(t, map[string]string{
+		"fleet.vexplain.bedag.ch/source":  "workloads",
+		"fleet.vexplain.bedag.ch/cluster": "local",
+		"fleet.vexplain.bedag.ch/subject": "5284d4bcb9029d3664c1c7977a51496609b8725a",
+		"fleet.vexplain.bedag.ch/type":    "bb318cc7bf9dd0c3c21a98d3cddf86f806750c6d",
+	}, e.Labels)
+	e.Cluster = nil
+	require.NotContains(t, e.DerivedLabels(), v1alpha1.LabelCluster)
 }

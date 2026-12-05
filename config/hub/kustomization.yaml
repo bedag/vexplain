@@ -1,5 +1,5 @@
 # A hub's install: the single-cluster install with the manager in Hub mode, without the collectors that read the
-# cluster itself, workloads and network-reach. The hub judges the copies of the spokes' records instead,
+# cluster itself, workloads, network-reach and config-secrets. The hub judges the copies of the spokes' records instead,
 # which phase 6 brings back (docs/remote-spokes.md).
 resources:
 - ../default
@@ -21,3 +21,9 @@ patches:
     kind: Collector
     metadata:
       name: network-reach
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: config-secrets

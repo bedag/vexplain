@@ -5,10 +5,10 @@ go 1.26.8
 // context.
 use (
 	.
-	./collectors/advisories
+	./collectors/config-secrets
 	./collectors/network-reach
-	./collectors/vulnerabilities
 	./collectors/scanner
+	./collectors/vulnerabilities
 	./collectors/workloads
 	./sdk
 	./templates/collector

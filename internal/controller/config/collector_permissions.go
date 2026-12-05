@@ -26,7 +26,7 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 
 	"github.com/bedag/vexplain/internal/text"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The deployer asks the API server whether a collector's service account holds each permission that the collector
@@ -51,7 +51,7 @@ const (
 // since it names no API group, no resource or no verb, a name that isn't printable or that is longer than Kubernetes
 // names are, and more than maxPermissionChecks: what the reviews and their errors repeat of a rule is then safe to
 // show.
-func permissionChecks(rules []*collectorv1alpha1.PolicyRule, namespace string) ([]authorizationv1.ResourceAttributes, error) {
+func permissionChecks(rules []*collectorv1alpha2.PolicyRule, namespace string) ([]authorizationv1.ResourceAttributes, error) {
 	var checks []authorizationv1.ResourceAttributes
 	for i, rule := range rules {
 		// Each factor is bounded before they are multiplied, so that the product can't overflow, and before the names
@@ -83,7 +83,7 @@ func permissionChecks(rules []*collectorv1alpha1.PolicyRule, namespace string) (
 }
 
 // checkRule says why a declared rule can't be checked, as the end of a sentence about it, or nil when it can.
-func checkRule(rule *collectorv1alpha1.PolicyRule) error {
+func checkRule(rule *collectorv1alpha2.PolicyRule) error {
 	switch {
 	case len(rule.GetApiGroups()) == 0:
 		return errors.New("names no API group")

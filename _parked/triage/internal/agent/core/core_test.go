@@ -47,7 +47,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/verdict"
 	"github.com/bedag/vexplain/internal/evidence"
 	"github.com/bedag/vexplain/internal/inventory"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 // These tests talk to vexplain's MCP server as a runner does: through a client session over the in-memory transport.

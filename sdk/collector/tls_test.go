@@ -40,7 +40,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -158,7 +158,7 @@ func getInfo(address string, config *tls.Config) error {
 	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	_, err = collectorv1alpha1.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha1.GetInfoRequest{})
+	_, err = collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
 	return err
 }
 

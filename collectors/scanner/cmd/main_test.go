@@ -513,7 +513,8 @@ func TestScanPrintsOneResultLine(t *testing.T) {
 	require.Equal(t, evidence.SBOMFormatSyftJSON, m.SBOM.Document.Format)
 	require.JSONEq(t, validSBOM, string(m.SBOM.Document.Content))
 	m.SBOM.Document = nil
-	require.Equal(t, evidence.SBOM{Packages: []evidence.SBOMPackage{}, Producer: evidence.Producer{Name: "syft"}}, m.SBOM,
+	require.Equal(t, result.PlatformSBOM{Packages: []result.PlatformPackage{}, Producer: evidence.Producer{Name: "syft"}},
+		m.SBOM,
 		"the SBOM of the manifest, which Syft found no package in")
 	require.True(t, m.Preload.LDPreload, "the analysis gets the Env of the image's configuration")
 	require.NotEmpty(t, out.stderr, "progress goes to stderr")

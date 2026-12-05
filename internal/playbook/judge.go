@@ -36,14 +36,17 @@ const MaxCombinations = 256
 
 // Judge evaluates the rules for each finding of in.Subject on each of in.Resources: each entry of the findings line, or
 // the subject itself as its one finding; with a findings line, each resource also gets the subject's own result. Its
-// error is in.Evidence's, the context's when the judgement was cancelled, or a refusal of a zero in.Now or a nil
-// in.MaxAge; a rule that fails is a verdict.
+// error is in.Evidence's, the context's when the judgement was cancelled, or a refusal of a zero in.Now, a nil
+// in.MaxAge or a nil in.Fresh; a rule that fails is a verdict.
 func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 	if in.Now.IsZero() {
 		return Judgement{}, errors.New("the judgement needs Input.Now, without which every record would read as fresh")
 	}
 	if in.MaxAge == nil {
 		return Judgement{}, errors.New("the judgement needs Input.MaxAge, without which it can't tell a stale record")
+	}
+	if in.Fresh == nil {
+		return Judgement{}, errors.New("the judgement needs Input.Fresh, without which it can't tell a collector out of reach")
 	}
 	verdicts := make([]Verdict, 0, len(in.Resources))
 	if !p.readiness.Ready {
@@ -86,8 +89,8 @@ type judgement struct {
 // result is what one rule gives for one finding on one resource, over every combination of its records.
 type result struct {
 	held bool
-	// lacking is the type of the input that the first combination lacking one misses; "" when none lacks one.
-	lacking string
+	// lacking is the input that the first combination lacking one misses; the zero lack when none lacks one.
+	lacking lack
 	// failed is the message of a rule that failed: its CEL failed, or it hit a limit; "" when it didn't.
 	failed     string
 	message    string            // of the first combination that held
@@ -104,10 +107,11 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 	// The notes' properties, each key with its first value among them, are all that a walk ending as error keeps: the
 	// properties of a rule that settled would contradict the error, as a pass's vex.status would.
 	var notes map[string]string
-	// The first rule towards Fail or Warn that couldn't run, and the type it lacked. It holds the finding open, since
+	// The first rule towards Fail or Warn that couldn't run, and the input it lacked. It holds the finding open, since
 	// the evidence that it lacks could have settled the finding towards caution: missing evidence never moves an
 	// outcome towards pass.
-	var blind, lacked string
+	var blind string
+	var lacked lack
 	for i, s := range j.plan.steps {
 		if settled && s.outcome != "" {
 			continue
@@ -128,7 +132,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 			v.Outcome, v.Rule, v.Message, v.Properties = fleetv1alpha1.OutcomeError, s.name, r.failed, notes
 			return v, notes, nil
 		case !r.held:
-			if blind == "" && r.lacking != "" && towardsFailOrWarn(s.outcome) {
+			if blind == "" && r.lacking != (lack{}) && towardsFailOrWarn(s.outcome) {
 				blind, lacked = s.name, r.lacking
 			}
 		case s.outcome == "":
@@ -145,7 +149,8 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 	}
 	if v.Outcome == "" && blind != "" {
 		v.Outcome, v.Rule = fleetv1alpha1.OutcomeWarn, blind
-		v.Message = fmt.Sprintf("held open: %s couldn't run: no fresh record of %s", blind, lacked)
+		v.Message = j.why(fmt.Sprintf("held open: %s couldn't run: no fresh record of %s", blind, lacked.evidenceType),
+			lacked)
 	} else if v.Outcome == "" {
 		v.Outcome, v.Message = fleetv1alpha1.OutcomeWarn, "no rule settled the finding"
 	}
@@ -198,7 +203,7 @@ func (j *judgement) evaluate(ctx context.Context, s step, finding any, resource 
 	var r result
 	every := true
 	for _, c := range cs.list {
-		if c.lacking != "" {
+		if c.lacking != (lack{}) {
 			r.lacking = c.lacking
 			continue
 		}
@@ -214,7 +219,7 @@ func (j *judgement) evaluate(ctx context.Context, s step, finding any, resource 
 		every = every && got.Held
 	}
 	if s.outcome == configv1alpha1.RuleOutcomePass || s.outcome == configv1alpha1.RuleOutcomeSkip {
-		r.held = every && r.lacking == ""
+		r.held = every && r.lacking == (lack{})
 	}
 	return r, nil
 }
@@ -232,10 +237,27 @@ func failure(ctx context.Context, rule string, err error) (string, error) {
 	}
 }
 
-// combination is one combination of records: what it binds to the inputs so far, or the type of the input it lacks.
+// combination is one combination of records: what it binds to the inputs so far, or the input it lacks.
 type combination struct {
 	bound   map[string]rules.Value
-	lacking string
+	lacking lack
+}
+
+// lack is an input that a combination lacks: no fresh record of its type is about what its records would be about.
+type lack struct {
+	evidenceType string
+	about        Ref
+}
+
+// why returns message, followed by why lacked has no fresh record when in.Missing says so.
+func (j *judgement) why(message string, lacked lack) string {
+	if j.in.Missing == nil {
+		return message
+	}
+	if why := j.in.Missing(lacked.evidenceType, lacked.about); why != "" {
+		return message + ": " + why
+	}
+	return message
 }
 
 // combinations are combinations of records in the order of their records. Of those that lack an input, they keep the
@@ -249,7 +271,7 @@ type combinations struct {
 // add appends c, unless it lacks an input and one before it does too.
 func (cs *combinations) add(c combination) {
 	switch {
-	case c.lacking == "":
+	case c.lacking == (lack{}):
 		cs.complete++
 	case cs.complete < len(cs.list):
 		return
@@ -271,7 +293,7 @@ func (j *judgement) combine(ctx context.Context, s step, finding any, resource R
 		if b.from == byKey {
 			var next combinations
 			for _, c := range cs.list {
-				if c.lacking != "" {
+				if c.lacking != (lack{}) {
 					next.add(c)
 					continue
 				}
@@ -292,11 +314,11 @@ func (j *judgement) combine(ctx context.Context, s step, finding any, resource R
 			}
 			cs = next
 		} else {
-			records, err := j.records(ctx, b, resource)
+			records, about, err := j.records(ctx, b, resource)
 			if err != nil {
 				return combinations{}, "", err
 			}
-			if cs, err = j.grow(cs, b, records, MaxCombinations); err != nil {
+			if cs, err = j.grow(cs, b, about, records, MaxCombinations); err != nil {
 				return stop(s, err)
 			}
 		}
@@ -344,30 +366,31 @@ func (j *judgement) byKeys(ctx context.Context, b binding, resource Ref, c combi
 			return combinations{}, err
 		}
 		// Past the room, or once every combination lacks the input, nothing more binds.
-		if cs, err = j.grow(cs, b, records, room); err != nil || cs.complete == 0 {
+		about := Ref{Group: b.kind.Group, Kind: b.kind.Kind, Name: key}
+		if cs, err = j.grow(cs, b, about, records, room); err != nil || cs.complete == 0 {
 			return cs, err
 		}
 	}
 	return cs, nil
 }
 
-// grow returns the combinations that extend each of cs that lacks nothing with each of records, in their order: a
-// fresh record binds input b, or the next entry of its list for a keys input; a stale one, or none at all, leaves b
-// lacking. It builds at most room combinations that lack nothing, so that the work stays bounded before the last
-// input; past that, its error is errTooMany.
-func (j *judgement) grow(cs combinations, b binding, records []Record, room int) (combinations, error) {
+// grow returns the combinations that extend each of cs that lacks nothing with each of records, b's records about
+// about, in their order: a fresh record binds input b, or the next entry of its list for a keys input; a stale one, or
+// none at all, leaves b lacking. It builds at most room combinations that lack nothing, so that the work stays bounded
+// before the last input; past that, its error is errTooMany.
+func (j *judgement) grow(cs combinations, b binding, about Ref, records []Record, room int) (combinations, error) {
 	var out combinations
 	for _, c := range cs.list {
-		if c.lacking != "" {
+		if c.lacking != (lack{}) {
 			out.add(c)
 			continue
 		}
 		if len(records) == 0 {
-			out.add(combination{lacking: b.evidenceType})
+			out.add(combination{lacking: lack{evidenceType: b.evidenceType, about: about}})
 		}
 		for _, r := range records {
 			if !j.fresh(b.evidenceType, r) {
-				out.add(combination{lacking: b.evidenceType})
+				out.add(combination{lacking: lack{evidenceType: b.evidenceType, about: about}})
 				continue
 			}
 			if out.complete == room {
@@ -385,9 +408,13 @@ func (j *judgement) grow(cs combinations, b binding, records []Record, room int)
 	return out, nil
 }
 
-// fresh says whether record r of evidenceType is current: it stays so for its maximum age, when that isn't 0. The
-// earliest time that a fresh record stops being current is when the judgement has to run again.
+// fresh says whether record r of evidenceType is current: while its collector has a fresh heartbeat from its cluster,
+// for its maximum age, when that isn't 0. The earliest time that a fresh record stops being current by its age is when
+// the judgement has to run again; a heartbeat that goes stale runs it again by itself.
 func (j *judgement) fresh(evidenceType string, r Record) bool {
+	if !j.in.Fresh(r.Source, r.Cluster) {
+		return false
+	}
 	maxAge := j.in.MaxAge(evidenceType, r.Source)
 	if maxAge == 0 {
 		return true
@@ -403,8 +430,8 @@ func (j *judgement) fresh(evidenceType string, r Record) bool {
 }
 
 // records returns the records of input b, whose type is about the subject, the resource or its namespace, in their
-// order.
-func (j *judgement) records(ctx context.Context, b binding, resource Ref) ([]Record, error) {
+// order, and what they are about: none where the resource has no namespace or nothing produces the type.
+func (j *judgement) records(ctx context.Context, b binding, resource Ref) ([]Record, Ref, error) {
 	var about Ref
 	switch b.from {
 	case ofSubject:
@@ -413,17 +440,17 @@ func (j *judgement) records(ctx context.Context, b binding, resource Ref) ([]Rec
 		about = resource
 	case ofNamespace:
 		if resource.Namespace == "" {
-			return nil, nil // a cluster-scoped resource has no namespace
+			return nil, Ref{}, nil // a cluster-scoped resource has no namespace
 		}
 		about = Ref{Cluster: resource.Cluster, Kind: namespaceKind.Kind, Name: resource.Namespace}
 	default:
-		return nil, nil // nothing produces the type
+		return nil, Ref{}, nil // nothing produces the type
 	}
 	records, err := j.in.Evidence.About(ctx, b.evidenceType, about)
 	if err != nil {
-		return nil, err
+		return nil, Ref{}, err
 	}
-	return inOrder(records), nil
+	return inOrder(records), about, nil
 }
 
 // keyed returns the records of input b about key that name no cluster or resource's, and no namespace or resource's,

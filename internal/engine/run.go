@@ -19,6 +19,7 @@ package engine
 import (
 	"context"
 	"maps"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -52,9 +53,11 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 	j, err := plan.Judge(ctx, playbook.Input{
 		Subject:   k.Subject,
 		Resources: plan.ResourcesOf(k.Subject, records, e.opts.Places),
-		Evidence:  &evidence{e: e, k: k, bodies: map[string]*playbook.Record{}},
+		Evidence:  &evidence{e: e, k: k, now: now, bodies: map[string]*playbook.Record{}},
 		Now:       now,
-		MaxAge:    e.Catalog().MaxAge,
+		MaxAge:    e.opts.Catalog.MaxAge,
+		Fresh:     func(source, cluster string) bool { return e.opts.Catalog.Fresh(source, cluster, now) },
+		Missing:   e.opts.Why,
 	})
 	if err != nil {
 		return 0, err
@@ -95,8 +98,9 @@ func (e *Engine) lookUp(k Key, rd read) []playbook.Record {
 
 // evidence is the playbook.Evidence of a run: the records that the index finds, read whole from the hub.
 type evidence struct {
-	e *Engine
-	k Key
+	e   *Engine
+	k   Key
+	now time.Time // the run's
 	// bodies holds each record that the run read, by name, nil where the hub no longer holds it, so that the run reads
 	// each once: a rule that runs once per finding asks for the same records for every finding, and a record can be
 	// tens of MiB.
@@ -109,10 +113,23 @@ func (ev *evidence) About(ctx context.Context, evidenceType string, about playbo
 		func(r playbook.Record) bool { return r.Subject == about })
 }
 
-// Keyed returns the records of evidenceType about name of kind, in any cluster or namespace.
+// Keyed returns the records of evidenceType about name of kind, in any cluster or namespace. When none of them is
+// fresh, it asks for the key's record, outside the engine's lock, since an operation may answer it.
 func (ev *evidence) Keyed(ctx context.Context, evidenceType string, kind schema.GroupKind, name string) ([]playbook.Record, error) {
-	return ev.find(ctx, read{evidenceType: evidenceType, kind: kind, name: name},
+	records, err := ev.find(ctx, read{evidenceType: evidenceType, kind: kind, name: name},
 		func(playbook.Record) bool { return true })
+	if err == nil && ev.e.opts.Ask != nil && !slices.ContainsFunc(records, ev.fresh) {
+		ev.e.opts.Ask(evidenceType, playbook.Ref{Group: kind.Group, Kind: kind.Kind, Name: name})
+	}
+	return records, err
+}
+
+// fresh says whether r is current at the run's time, as the judgement reads it: while its collector has a fresh
+// heartbeat from its cluster, for its maximum age, when that isn't 0.
+func (ev *evidence) fresh(r playbook.Record) bool {
+	catalog := ev.e.opts.Catalog
+	maxAge := catalog.MaxAge(r.Type, r.Source)
+	return catalog.Fresh(r.Source, r.Cluster, ev.now) && (maxAge == 0 || r.Time.Add(maxAge).After(ev.now))
 }
 
 // find returns the records that rd matches and that about accepts, as the hub holds them now, and reads no other

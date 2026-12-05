@@ -69,8 +69,8 @@ func scannedManifest(platform, digest string) result.Scanned {
 			Packages: []result.PackageFacts{{ID: examplePackage, FilesListed: 2, FilesPresent: 2, SharedLibraries: 1}},
 			ELF:      result.ELFSummary{Total: 4, Owned: 3},
 		},
-		SBOM: evidence.SBOM{
-			Packages: []evidence.SBOMPackage{{ID: examplePackage, Name: "libexample1", Version: "1.2.3-1", Type: "deb"}},
+		SBOM: result.PlatformSBOM{
+			Packages: []result.PlatformPackage{{ID: examplePackage, Name: "libexample1", Version: "1.2.3-1", Type: "deb"}},
 			Producer: evidence.Producer{Name: "syft", Version: "1.55.0"},
 		},
 	}
@@ -233,7 +233,7 @@ func TestASucceededScanThatFailsACheckStoresNothing(t *testing.T) {
 		{"two packages of the SBOM with one ID", func(t *testing.T) string {
 			return resultLine(t, withManifest(func(m *result.Scanned) {
 				m.SBOM.Packages = append(m.SBOM.Packages,
-					evidence.SBOMPackage{ID: examplePackage, Name: "libexample2", Version: "2.0-1", Type: "deb"})
+					result.PlatformPackage{ID: examplePackage, Name: "libexample2", Version: "2.0-1", Type: "deb"})
 			}))
 		}, internal},
 		{"a negative count of ELF files", func(t *testing.T) string {

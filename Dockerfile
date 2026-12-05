@@ -11,7 +11,7 @@ WORKDIR /workspace
 # and this doesn't copy fails the download.
 COPY go.work go.work.sum go.mod go.sum ./
 COPY sdk/go.mod sdk/go.sum sdk/
-COPY collectors/advisories/go.mod collectors/advisories/go.sum collectors/advisories/
+COPY collectors/config-secrets/go.mod collectors/config-secrets/go.sum collectors/config-secrets/
 COPY collectors/network-reach/go.mod collectors/network-reach/go.sum collectors/network-reach/
 COPY collectors/vulnerabilities/go.mod collectors/vulnerabilities/go.sum collectors/vulnerabilities/
 COPY collectors/scanner/go.mod collectors/scanner/go.sum collectors/scanner/

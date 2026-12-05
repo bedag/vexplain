@@ -1,0 +1,354 @@
+// Copyright 2026.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The collector API: what vexplain asks of a collector. A collector is a gRPC server, shipped as an
+// image, that delivers evidence as records. The SDK implements these services, and the author of a
+// collector writes the handlers. The standard gRPC health checking protocol comes with them.
+//
+// A record keeps the attribute names of CloudEvents. A stream works like a Kubernetes watch.
+//
+// v1alpha2 makes no compatibility promise. A version reaches v1 together with the conformance
+// tests of the SDK.
+syntax = "proto3";
+
+package vexplain.collector.v1alpha2;
+
+option go_package = "github.com/bedag/vexplain/sdk/api/collector/v1alpha2;collectorv1alpha2";
+
+import "google/protobuf/timestamp.proto";
+
+// Identity describes a collector.
+service Identity {
+  // GetInfo returns the collector's name and version, and the versions of this API that it speaks.
+  // vexplain uses the newest version that both know.
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+
+  // GetCapabilities says what the collector does: the roles it takes, the kinds it introduces, the
+  // evidence it produces and consumes, its operations, the schema of its settings and the
+  // permissions it needs.
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse);
+
+  // ValidateSettings checks settings beyond what their schema can check.
+  rpc ValidateSettings(ValidateSettingsRequest) returns (ValidateSettingsResponse);
+}
+
+// Evidence is how a collector delivers evidence.
+service Evidence {
+  // Watch streams the collector's records like a Kubernetes watch: the current records first as
+  // ADDED events, then INITIAL_EVENTS_END, then each change. Every new stream starts again from
+  // the current records, so vexplain can reconnect at any time. A stream that ends with an error
+  // has delivered nothing complete.
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+
+  // Invoke runs one operation for one subject, and streams the records that it returns. The answer
+  // counts only once the stream ends without an error. A failure is the call's gRPC status.
+  rpc Invoke(InvokeRequest) returns (stream InvokeResponse);
+
+  // Fire runs one of the collector's schedules now: vexplain calls it when the schedule's cron
+  // expression says so, and returns within 10 seconds. It starts the work, such as a refresh of a
+  // feed, and answers without waiting for it to end, unless that is quick. The work reports its
+  // outcome through the collector's feeds and its records.
+  rpc Fire(FireRequest) returns (FireResponse);
+}
+
+// Role is where a collector runs.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  // ROLE_SPOKE is in a cluster.
+  ROLE_SPOKE = 1;
+  // ROLE_HUB is on the hub.
+  ROLE_HUB = 2;
+}
+
+// KindScope says where the subjects of an introduced kind are known.
+enum KindScope {
+  KIND_SCOPE_UNSPECIFIED = 0;
+  // KIND_SCOPE_FLEET subjects are the same in every cluster, such as an image by its digest.
+  KIND_SCOPE_FLEET = 1;
+  // KIND_SCOPE_CLUSTER subjects belong to one cluster.
+  KIND_SCOPE_CLUSTER = 2;
+}
+
+// When says when vexplain asks an operation.
+enum When {
+  WHEN_UNSPECIFIED = 0;
+  // WHEN_EVERY_SUBJECT asks for every subject of the operation's kind, without anything needing it.
+  WHEN_EVERY_SUBJECT = 1;
+  // WHEN_ON_REQUEST asks only when a rule needs the answer.
+  WHEN_ON_REQUEST = 2;
+}
+
+// OnChange says what vexplain does with an answer when an input of it changes.
+enum OnChange {
+  ON_CHANGE_UNSPECIFIED = 0;
+  // ON_CHANGE_ASK asks again. Unset reads as this.
+  ON_CHANGE_ASK = 1;
+  // ON_CHANGE_IGNORE keeps the answer until it is deleted or ages out.
+  ON_CHANGE_IGNORE = 2;
+}
+
+// EventType is what happened to a record, as in a Kubernetes watch.
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  // EVENT_TYPE_ADDED is a record that is new, or current when the stream began.
+  EVENT_TYPE_ADDED = 1;
+  // EVENT_TYPE_MODIFIED is a record that changed.
+  EVENT_TYPE_MODIFIED = 2;
+  // EVENT_TYPE_DELETED is a record that is gone.
+  EVENT_TYPE_DELETED = 3;
+  // EVENT_TYPE_BOOKMARK carries no record: it says that the stream is alive.
+  EVENT_TYPE_BOOKMARK = 4;
+}
+
+// GroupKind names a kind of subject or resource.
+message GroupKind {
+  // group is the API group, empty for the core group.
+  string group = 1;
+  // kind is the kind, such as Deployment.
+  string kind = 2;
+}
+
+// ObjectReference names one subject or resource, in the shape of Gateway API's references.
+message ObjectReference {
+  // cluster is the name of the cluster. It is set on the hub, and left out by a collector in a
+  // cluster.
+  string cluster = 1;
+  string group = 2;
+  string kind = 3;
+  // namespace is empty for a kind that has none.
+  string namespace = 4;
+  string name = 5;
+}
+
+// Record is the current state of one fact: one type, about one subject, from one collector. A newer
+// record of the same type, subject and source replaces it. Its fields keep the names of CloudEvents
+// where they have one.
+message Record {
+  // type is the CloudEvents type: reverse-DNS, with a version, such as
+  // ch.bedag.vexplain.presence.v1alpha1.
+  string type = 1;
+  // subject is what the record is about, of one of the type's subject kinds.
+  ObjectReference subject = 2;
+  // resources are the Kubernetes objects that the fact concerns.
+  repeated ObjectReference resources = 3;
+  // time is when the collector observed the fact.
+  google.protobuf.Timestamp time = 4;
+  // coverage_percent is how much of the subject the collector looked at, from 0 to 100. Unset means
+  // unknown: a type that lists findings sets it, since vexplain counts a findings source without it
+  // as 0, and a type whose facts have no partial form leaves it unset.
+  optional int32 coverage_percent = 5;
+  // data is JSON, as the type's schema describes.
+  bytes data = 6;
+  // data_content_encoding is gzip, or empty for plain data.
+  string data_content_encoding = 7;
+  // source is the Collector that delivered the record. vexplain sets it on the inputs of an
+  // operation; a collector leaves it out.
+  string source = 8;
+  // cluster is the cluster that the record comes from. vexplain sets it on the inputs of an
+  // operation; a collector leaves it out.
+  string cluster = 9;
+}
+
+message GetInfoRequest {}
+
+// Feed is a source of the collector's own, such as a vulnerability database.
+message Feed {
+  // name is the name of the feed, such as vulnerability-db.
+  string name = 1;
+  // version is the version of the feed's data, such as its schema or its build.
+  string version = 2;
+  // built_time is when the feed's data was built.
+  google.protobuf.Timestamp built_time = 3;
+}
+
+message GetInfoResponse {
+  // name is the collector's name, such as scanner.
+  string name = 1;
+  // version is the version of the collector.
+  string version = 2;
+  // api_versions are the versions of this API that the collector speaks, such as v1alpha2.
+  repeated string api_versions = 3;
+  // feeds are the versions of the collector's own feeds. A change in one tells vexplain that the
+  // records that depend on it may have changed.
+  repeated Feed feeds = 4;
+}
+
+message GetCapabilitiesRequest {}
+
+// IntroducedKind is a kind of subject that is not a Kubernetes object, which a collector brings.
+message IntroducedKind {
+  GroupKind kind = 1;
+  // key says what names a subject of the kind, such as the digest of an image.
+  string key = 2;
+  KindScope scope = 3;
+}
+
+// EvidenceType is a type of record that a collector produces.
+message EvidenceType {
+  // type is the record type, such as ch.bedag.vexplain.exposure.v1alpha1.
+  string type = 1;
+  // subjects are the kinds that the records are about, one or more when they take one shape about
+  // each.
+  repeated GroupKind subjects = 2;
+  // resources are the kinds of Kubernetes objects that the records name.
+  repeated GroupKind resources = 3;
+  // schema is the JSON Schema of the type's data.
+  bytes schema = 4;
+  // max_age_seconds is how long a record of the type stays current, in seconds: past it, vexplain
+  // treats the record as missing. vexplain asks an operation's answer again before it ages out; a
+  // streamed record keeps the time it last changed, so a streamed type takes none unless its
+  // records change within it. 0 means until replaced.
+  int64 max_age_seconds = 5;
+}
+
+// ConsumedType is a type that an operation reads as an input.
+message ConsumedType {
+  string type = 1;
+  // on_change says what happens to the answer when the input changes. Unset reads as ASK.
+  OnChange on_change = 2;
+}
+
+// Operation is something that vexplain can ask a collector to do for one subject.
+message Operation {
+  string name = 1;
+  string description = 2;
+  // subject is the kind that the operation answers for.
+  GroupKind subject = 3;
+  // produces are the types of the records that the operation returns.
+  repeated string produces = 4;
+  // consumes are the types of the records that the operation needs as inputs. vexplain gets them
+  // first.
+  repeated ConsumedType consumes = 5;
+  // when says when vexplain asks the operation.
+  When when = 6;
+  // timeout_seconds is how long a call may take. 0 means the default.
+  int64 timeout_seconds = 7;
+}
+
+// PolicyRule is a Kubernetes permission that a collector needs, in the form of an RBAC rule.
+message PolicyRule {
+  repeated string api_groups = 1;
+  repeated string resources = 2;
+  repeated string verbs = 3;
+  bool namespaced = 4; // true: only in the collector's own namespace
+}
+
+// Schedule is work that vexplain asks a collector to do on a schedule, by calling Fire.
+message Schedule {
+  // name is the name of the schedule, which Fire takes.
+  string name = 1;
+  // cron is a five-field cron expression, in UTC.
+  string cron = 2;
+}
+
+message GetCapabilitiesResponse {
+  // roles are the roles that the collector can take.
+  repeated Role roles = 1;
+  // kinds are the kinds of subject that the collector introduces.
+  repeated IntroducedKind kinds = 2;
+  // produces are the types of record that the collector produces.
+  repeated EvidenceType produces = 3;
+  // watches is true when the collector streams records from Watch.
+  bool watches = 4;
+  repeated Operation operations = 5;
+  // settings_schema is the JSON Schema of the collector's settings.
+  bytes settings_schema = 6;
+  // permissions are what the collector needs from the Kubernetes API.
+  repeated PolicyRule permissions = 7;
+  // schedules are the schedules that vexplain runs by calling Fire.
+  repeated Schedule schedules = 8;
+}
+
+message ValidateSettingsRequest {
+  // settings are the collector's settings, as JSON.
+  bytes settings = 1;
+}
+
+message ValidateSettingsResponse {
+  // problems are what is wrong with the settings. None means that they are valid.
+  repeated string problems = 1;
+}
+
+// Context is what vexplain tells a collector about its cluster. Every Watch and Invoke carries it,
+// so that a collector keeps no configuration state of its own. A change in it restarts the stream.
+message Context {
+  // cluster is the name of the cluster.
+  string cluster = 1;
+  // operator_namespace is the namespace of the operator.
+  string operator_namespace = 2;
+  // own_pod_label is the label that marks vexplain's own pods.
+  string own_pod_label = 3;
+  bytes scope = 4; // OperatorConfig.spec.scope, as JSON
+  bytes owner_attribution = 5; // OperatorConfig.spec.ownerAttribution, as JSON
+}
+
+message WatchRequest {
+  // role is the role that the stream is for.
+  Role role = 1;
+  // settings are the collector's settings, as JSON. A change in them restarts the stream.
+  bytes settings = 2;
+  Context context = 3;
+}
+
+// WatchEvent is one event of a stream, as in a Kubernetes watch.
+message WatchEvent {
+  EventType type = 1;
+  // record is the record that the event is about. A DELETED event's record has a type and a
+  // subject alone. A BOOKMARK has none.
+  Record record = 2;
+  // initial_events_end marks the end of the current records that a new stream starts with. Only a
+  // stream that got this far is complete.
+  bool initial_events_end = 3;
+}
+
+// FeedChange says that a feed of the collector's own changed, such as a vulnerability database.
+// vexplain then asks the collector's operations again.
+message FeedChange {
+  Feed feed = 1;
+  // subjects are the subjects that the change concerns. None means every subject.
+  repeated ObjectReference subjects = 2;
+}
+
+message WatchResponse {
+  oneof item {
+    WatchEvent event = 1;
+    FeedChange feed_change = 2;
+  }
+}
+
+message InvokeRequest {
+  // operation is the name of the operation.
+  string operation = 1;
+  // subject is what the operation is for.
+  ObjectReference subject = 2;
+  // inputs are the records of the types that the operation consumes.
+  repeated Record inputs = 3;
+  // settings are the collector's settings, as JSON.
+  bytes settings = 4;
+  Context context = 5;
+}
+
+message InvokeResponse {
+  Record record = 1;
+}
+
+message FireRequest {
+  // schedule is the name of one of the collector's schedules.
+  string schedule = 1;
+  // settings are the collector's settings, as JSON.
+  bytes settings = 2;
+  Context context = 3;
+}
+
+message FireResponse {}

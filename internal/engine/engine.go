@@ -22,6 +22,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 
@@ -59,14 +60,17 @@ type Options struct {
 	Bodies  Bodies
 	Results Results
 	Places  playbook.Places
-	Catalog playbook.Catalog // nil: the stand-in, derived from the records that the engine indexes
+	Catalog playbook.Catalog // required: the maximum ages and the collectors' freshness that the runs read
+	// Ask hears of a keyed lookup that found no fresh record: the key's group, kind and name, which an operation may
+	// answer; nil: nothing hears.
+	Ask func(evidenceType string, subject playbook.Ref)
+	// Why says why evidenceType has no fresh record about about, which the results of a run say; nil: nothing says.
+	Why func(evidenceType string, about playbook.Ref) string
 }
 
 // Change is what a record's change asks for.
 type Change struct {
-	Keys  []Key              // the runs to make again
-	Types []string           // the types whose entry in the stand-in catalog changed
-	Kinds []schema.GroupKind // the kinds whose Introduced answer in the stand-in catalog changed
+	Keys []Key // the runs to make again
 }
 
 // ErrNotSynced is a run's error until the index holds every record of the hub, since a run over part of them would
@@ -78,8 +82,7 @@ var ErrNotSynced = errors.New("the engine hasn't loaded the hub's evidence yet")
 type Engine struct {
 	opts Options
 
-	// mu guards what follows. Engine code never calls the catalog's methods while it holds mu: the stand-in's take it
-	// too, and a sync.Mutex isn't reentrant.
+	// mu guards what follows.
 	mu        sync.Mutex
 	records   map[string]playbook.Record       // by name, without their data
 	bySubject map[playbook.Ref]map[string]bool // the names of the records about each subject
@@ -87,10 +90,7 @@ type Engine struct {
 	plans     map[string]*playbook.Plan        // by playbook
 	reads     map[Key]map[read]bool            // what each run read
 	readers   map[read]map[Key]bool            // the runs that read each
-	// produced counts, by type, its records about each kind: what the stand-in catalog answers from.
-	produced   map[string]map[schema.GroupKind]int
-	generation uint64 // moves with each change of the stand-in that a Change names
-	synced     bool
+	synced    bool
 }
 
 // New returns an engine that holds no record and no plan.
@@ -98,20 +98,12 @@ func New(opts Options) *Engine {
 	return &Engine{
 		opts: opts, records: map[string]playbook.Record{}, bySubject: map[playbook.Ref]map[string]bool{},
 		byRead: map[read]map[string]bool{}, plans: map[string]*playbook.Plan{}, reads: map[Key]map[read]bool{},
-		readers: map[read]map[Key]bool{}, produced: map[string]map[schema.GroupKind]int{},
+		readers: map[read]map[Key]bool{},
 	}
 }
 
-// Catalog returns Options.Catalog, or the stand-in when it is nil.
-func (e *Engine) Catalog() playbook.Catalog {
-	if e.opts.Catalog != nil {
-		return e.opts.Catalog
-	}
-	return standIn{e}
-}
-
-// MarkSynced records that the index holds every record of the hub, so that runs may start and the stand-in answers for
-// every type, and returns the key of every subject of every plan.
+// MarkSynced records that the index holds every record of the hub, so that runs may start, and returns the key of
+// every subject of every plan.
 func (e *Engine) MarkSynced() []Key {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -190,6 +182,39 @@ func (e *Engine) NamespaceChanged() []Key {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.subjects(e.plansBy((*playbook.Plan).MatchesNamespaces))
+}
+
+// SourceChanged returns the runs that a change of each record of the collector source from cluster asks for, "" for
+// the hub's own: its subjects', and those that read it. The collector went out of reach, or came back, which makes
+// every record of it from the cluster stale, or fresh again.
+func (e *Engine) SourceChanged(source, cluster string) []Key {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	keys := map[Key]bool{}
+	for _, r := range e.records {
+		if r.Source == source && r.Cluster == cluster {
+			e.queue(keys, r)
+		}
+	}
+	return slices.Collect(maps.Keys(keys))
+}
+
+// Readers returns the runs whose last reads include the records of evidenceType about about, by its kind and name in
+// any cluster or namespace, as a run's lookup registers them.
+func (e *Engine) Readers(evidenceType string, about playbook.Ref) []Key {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rd := read{evidenceType: evidenceType, kind: about.GroupKind(), name: about.Name}
+	return slices.Collect(maps.Keys(e.readers[rd]))
+}
+
+// Envelope returns the envelope of the record of name that the index holds; false: it holds none. It shares its
+// resources and annotations with the index, which never changes a held envelope, so a caller only reads them.
+func (e *Engine) Envelope(name string) (playbook.Record, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, ok := e.records[name]
+	return r, ok
 }
 
 // plansBy returns the names of the plans that want accepts, by their subject kind. e.mu is held.

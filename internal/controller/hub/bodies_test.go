@@ -17,10 +17,13 @@ limitations under the License.
 package hub
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -34,17 +37,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
-const sbomType = "example.sbom.v1alpha1"
+const (
+	sbomType  = "example.sbom.v1alpha1"
+	workloads = "workloads"
+)
 
 func TestRecordReadsTheRecordWhole(t *testing.T) {
 	c := newHub(t)
 	raw, data := sbom(t, 5<<20)
 	e := createEvidence(t, c, raw)
-	got, found, err := newBodies(c).Record(t.Context(), e.Name)
+	got, found, err := NewBodies(c).Record(t.Context(), e.Name)
 	require.NoError(t, err)
 	require.True(t, found)
 	decoded, ok := got.Data.(map[string]any)
@@ -55,7 +62,7 @@ func TestRecordReadsTheRecordWhole(t *testing.T) {
 	require.True(t, reflect.DeepEqual(data, got.Data), "the data differs")
 	got.Data = nil
 	require.Equal(t, playbook.Record{
-		Name: e.Name, Source: "workloads", ResourceVersion: e.ResourceVersion, Type: sbomType, Cluster: clusterA,
+		Name: e.Name, Source: workloads, ResourceVersion: e.ResourceVersion, Type: sbomType, Cluster: clusterA,
 		Time: e.Time.Time, CoveragePercent: ptr.To[int32](90), Subject: image, Resources: []playbook.Ref{shop},
 	}, got)
 }
@@ -66,7 +73,7 @@ func TestEnvelopeReadsNoData(t *testing.T) {
 	c := newHub(t)
 	raw, _ := sbom(t, 5<<20)
 	e := createEvidence(t, c, raw)
-	b := newBodies(c)
+	b := NewBodies(c)
 	whole, _, err := b.Record(t.Context(), e.Name)
 	require.NoError(t, err)
 	bare, found, err := b.Envelope(t.Context(), e.Name)
@@ -77,11 +84,56 @@ func TestEnvelopeReadsNoData(t *testing.T) {
 	require.Equal(t, whole, bare)
 }
 
+// An envelope carries the record's digest and an answer's stamps, which the operations read, and no other annotation:
+// kubectl's last applied configuration of a record written by hand holds its whole data.
+func TestAnEnvelopeCarriesTheDigestAndTheStampsAlone(t *testing.T) {
+	c := newHub(t)
+	stamps := map[string]string{
+		records.AnnotationDigest: "0a1b", records.AnnotationInputs: "2c3d", records.AnnotationFeeds: "vulnerability-db=1",
+	}
+	e := &fleetv1alpha1.Evidence{Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
+		Data: runtime.RawExtension{Raw: []byte(`{}`)}}
+	e.Identify()
+	e.Annotations = maps.Clone(stamps)
+	e.Annotations["kubectl.kubernetes.io/last-applied-configuration"] = `{"data": {}}`
+	require.NoError(t, c.Create(t.Context(), e))
+	for method, read := range reads(NewBodies(c)) {
+		t.Run(method, func(t *testing.T) {
+			got, _, err := read(t.Context(), e.Name)
+			require.NoError(t, err)
+			require.Equal(t, stamps, got.Annotations)
+		})
+	}
+}
+
+func TestRecordDecodesGzippedData(t *testing.T) {
+	c := newHub(t)
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	_, err := zw.Write([]byte(`{"a":1}`))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	e := &fleetv1alpha1.Evidence{
+		Cluster: ptr.To(clusterA), Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
+		DataContentEncoding: ptr.To(fleetv1alpha1.DataContentEncodingGzip), BinaryData: zipped.Bytes(),
+	}
+	e.Identify()
+	require.NoError(t, c.Create(t.Context(), e))
+	b := NewBodies(c)
+	got, found, err := b.Record(t.Context(), e.Name)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, map[string]any{"a": int64(1)}, got.Data)
+	bare, _, err := b.Envelope(t.Context(), e.Name)
+	require.NoError(t, err)
+	require.Nil(t, bare.Data)
+}
+
 func TestTheRecordOfAGoneEvidenceIsNotFound(t *testing.T) {
 	c := newHub(t)
 	e := createEvidence(t, c, []byte(`{}`))
 	require.NoError(t, c.Delete(t.Context(), e))
-	for method, read := range reads(newBodies(c)) {
+	for method, read := range reads(NewBodies(c)) {
 		t.Run(method, func(t *testing.T) {
 			_, found, err := read(t.Context(), e.Name)
 			require.NoError(t, err)
@@ -98,7 +150,7 @@ func TestAReadThatFailsIsAnError(t *testing.T) {
 			return unavailable
 		},
 	})
-	for method, read := range reads(newBodies(c)) {
+	for method, read := range reads(NewBodies(c)) {
 		t.Run(method, func(t *testing.T) {
 			_, found, err := read(t.Context(), "shop-sbom")
 			require.ErrorIs(t, err, unavailable)
@@ -117,7 +169,6 @@ func reads(b engine.Bodies) map[string]func(context.Context, string) (playbook.R
 func createEvidence(t *testing.T, c client.Client, data []byte) *fleetv1alpha1.Evidence {
 	t.Helper()
 	e := &fleetv1alpha1.Evidence{
-		ObjectMeta:      metav1.ObjectMeta{Name: "shop-sbom"},
 		Cluster:         ptr.To(clusterA),
 		Type:            sbomType,
 		Source:          "workloads",
@@ -127,6 +178,7 @@ func createEvidence(t *testing.T, c client.Client, data []byte) *fleetv1alpha1.E
 		Resources:       []fleetv1alpha1.ObjectRef{shop.ObjectRef()},
 		Data:            runtime.RawExtension{Raw: data},
 	}
+	e.Identify()
 	require.NoError(t, c.Create(t.Context(), e))
 	return e
 }

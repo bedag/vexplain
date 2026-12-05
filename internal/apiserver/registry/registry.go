@@ -77,6 +77,8 @@ type Kind struct {
 	// metadata.namespace, by their names, such as scope.kind. It returns the same names for every object, an empty one
 	// included; nil when the kind has none.
 	Fields func(obj runtime.Object) fields.Set
+	// Columns are the columns of the kind's table that kubectl get shows after the name; nil keeps the default table.
+	Columns []Column
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -165,7 +167,7 @@ func NewStore(k Kind, typer runtime.ObjectTyper, options generic.RESTOptionsGett
 		CreateStrategy:            s,
 		UpdateStrategy:            s,
 		DeleteStrategy:            s,
-		TableConvertor:            rest.NewDefaultTableConvertor(k.Resource),
+		TableConvertor:            tableOf(k),
 	}
 	var attrs storage.AttrFunc = storage.DefaultClusterScopedAttr
 	if k.Namespaced {

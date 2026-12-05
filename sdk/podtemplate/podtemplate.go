@@ -16,9 +16,7 @@ limitations under the License.
 
 // Package podtemplate is the standard template of the pods that a collector creates itself, such as the scanner's
 // scan Jobs or the sandbox's pods: one shape, which a collector takes in its settings, so that an admin sets the pull
-// policy, the resources, where the pods run and their metadata the same way for every collector. The design of
-// collectors, evidence and rules gives the reasons, in docs/design/2026-10-31-collectors-evidence-rules.md, sections
-// 5.4 and 5.8.
+// policy, the resources, where the pods run and their metadata the same way for every collector.
 //
 // A template shapes what may differ between clusters, and nothing that keeps a pod isolated: it has no security
 // context, no volumes and no service account, which stay the collector's, and it never sets the annotations that

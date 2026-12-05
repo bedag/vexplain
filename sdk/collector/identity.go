@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-    http://www.apache.org/licenses/LICENSE-2.0
+	http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -18,19 +18,17 @@ package collector
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"slices"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // APIVersion is the version of the collector API that this SDK speaks. GetInfo lists it, and vexplain
 // uses the newest version that both sides know.
-const APIVersion = "v1alpha1"
+const APIVersion = "v1alpha2"
 
 // Role is where a collector runs. The zero value is no role.
 type Role int
@@ -38,82 +36,119 @@ type Role int
 // The roles, with the numbers of the API's enum.
 const (
 	// RoleSpoke runs in a cluster with the spoke role, next to its workloads.
-	RoleSpoke = Role(collectorv1alpha1.Role_ROLE_SPOKE)
+	RoleSpoke = Role(collectorv1alpha2.Role_ROLE_SPOKE)
 	// RoleHub runs on the hub.
-	RoleHub = Role(collectorv1alpha1.Role_ROLE_HUB)
+	RoleHub = Role(collectorv1alpha2.Role_ROLE_HUB)
 )
 
-// Scope says where the evidence of a type goes. The zero value is no scope.
-type Scope int
+// KindScope says where the subjects of an introduced kind are known. The zero value is no scope.
+type KindScope int
 
-// The scopes, with the numbers of the API's enum.
+// The scopes of a kind, with the numbers of the API's enum.
 const (
-	// ScopeSpoke evidence stays in its cluster.
-	ScopeSpoke = Scope(collectorv1alpha1.Scope_SCOPE_SPOKE)
-	// ScopeHub evidence goes to the hub, which collects it across clusters. Its subjects are unique
-	// across clusters.
-	ScopeHub = Scope(collectorv1alpha1.Scope_SCOPE_HUB)
+	// KindScopeFleet subjects are the same in every cluster, such as an image by its digest.
+	KindScopeFleet = KindScope(collectorv1alpha2.KindScope_KIND_SCOPE_FLEET)
+	// KindScopeCluster subjects belong to one cluster.
+	KindScopeCluster = KindScope(collectorv1alpha2.KindScope_KIND_SCOPE_CLUSTER)
 )
 
-// Info is what GetInfo answers: the collector's name and version. vexplain stores evidence at the
-// version, so a new version replaces what an old one delivered.
+// When says when vexplain asks an operation. The zero value is unset, which a declaration refuses.
+type When int
+
+// The values of When, with the numbers of the API's enum.
+const (
+	// WhenEverySubject asks for every subject of the operation's kind, without anything needing it.
+	WhenEverySubject = When(collectorv1alpha2.When_WHEN_EVERY_SUBJECT)
+	// WhenOnRequest asks only when a rule needs the answer.
+	WhenOnRequest = When(collectorv1alpha2.When_WHEN_ON_REQUEST)
+)
+
+// OnChange says what vexplain does with an answer when an input of it changes. The zero value is
+// unset, which reads as OnChangeAsk.
+type OnChange int
+
+// The values of OnChange, with the numbers of the API's enum.
+const (
+	// OnChangeAsk asks again.
+	OnChangeAsk = OnChange(collectorv1alpha2.OnChange_ON_CHANGE_ASK)
+	// OnChangeIgnore keeps the answer until it is deleted or ages out.
+	OnChangeIgnore = OnChange(collectorv1alpha2.OnChange_ON_CHANGE_IGNORE)
+)
+
+// Info is what GetInfo answers: the collector's name and version, which the Collector's status
+// shows. A new version opens a new stream, and asks no operation again by itself.
 type Info struct{ Name, Version string }
 
-// Source is a source of a collector's own, such as a vulnerability database: its name, the version
-// of its data, and when that data was built. A zero BuiltTime is no time. vexplain reads the sources
-// from GetInfo, and a change in a version tells it that the evidence that depends on the source may
-// have changed.
-type Source struct {
+// Feed is a source of a collector's own, such as a vulnerability database: its name, the version of
+// its data, and when that data was built. A zero BuiltTime is no time. A change in a version tells
+// vexplain that the records that depend on the feed may have changed.
+type Feed struct {
 	Name, Version string
 	BuiltTime     time.Time
 }
 
-// Sourcer is a collector that has sources of its own. Sources is called for every GetInfo, so it
-// answers quickly, and with the versions that the collector has at that moment.
-type Sourcer interface {
-	Sources() []Source
+// Feeder is a collector that has feeds of its own. Feeds is called for every GetInfo, so it answers
+// quickly, and with the versions that the collector has at that moment.
+type Feeder interface {
+	Feeds() []Feed
 }
 
 // Schedule is work that vexplain asks a collector to do on a schedule, by calling Fire. Name is the
 // name that Fire gets, and Cron a five-field cron expression, in UTC.
 type Schedule struct{ Name, Cron string }
 
-// EvidenceType is a type of evidence that a collector produces.
-//
-// Type is the CloudEvents type, reverse-DNS and versioned, such as
-// ch.bedag.vexplain.scanner.image-contents.v1alpha1. Schema is the JSON Schema of its data. The
-// capabilities name the type's dataschema as evidence.New gives it to the type's events.
-//
-// MaxAge is how long evidence of the type stays current: past it, vexplain treats the evidence as
-// missing and asks the collector again. 0 means none. Otherwise it is from MinMaxAge to MaxMaxAge, in
-// whole seconds. An admin can override it on the Collector. It applies to the evidence that operations
-// return: vexplain can't ask a stream again, and stores a streamed record only when it changes, so a
-// type that only a stream delivers declares none, or its records expire while they are current.
-type EvidenceType struct {
-	Type   string
-	Scope  Scope
-	Schema []byte
-	MaxAge time.Duration
+// Kind is a kind of subject that is not a Kubernetes object, which a collector introduces. Key says
+// what names a subject of the kind, such as "digest of the image that runs".
+type Kind struct {
+	schema.GroupKind
+	Key   string
+	Scope KindScope
 }
 
-// The bounds of EvidenceType.MaxAge.
+// EvidenceType is a type of record that a collector produces.
+//
+// Type is reverse-DNS and versioned, such as ch.bedag.vexplain.exposure.v1alpha1. Subjects are the
+// kinds that its records are about, one or more when they take one shape about each, and Resources
+// the kinds of Kubernetes objects that they name. Schema is the JSON Schema 2020-12 of the data,
+// and nil reads the type untyped.
+//
+// MaxAge is how long a record of the type stays current: past it, vexplain treats the record as
+// missing. vexplain asks an operation's answer again before it ages out; a streamed record keeps
+// the time it last changed, so a streamed type takes none unless its records change within it. 0
+// means until replaced. Otherwise it is from MinMaxAge to MaxMaxAge, in whole seconds.
+type EvidenceType struct {
+	Type      string
+	Subjects  []schema.GroupKind
+	Resources []schema.GroupKind
+	Schema    []byte
+	MaxAge    time.Duration
+}
+
+// The bounds of EvidenceType.MaxAge, and of Operation.Timeout.
 const (
-	MinMaxAge = time.Minute
-	MaxMaxAge = 30 * 24 * time.Hour
+	MinMaxAge  = time.Minute
+	MaxMaxAge  = 30 * 24 * time.Hour
+	MaxTimeout = time.Hour
 )
 
-// Operation is work that vexplain can ask a collector to do for one subject, through Invoke.
-//
-// Role is the role that runs it, one that the collector takes. It returns events of the types it
-// Produces, which the collector produces, and gets the evidence of the types it Consumes, which the
-// capabilities list as consumed, as its inputs. ParameterSchema is the JSON Schema of its parameters,
-// which the agent's tool for the operation takes as its input schema. Invoke checks the parameters
-// against it, and an operation without one takes any JSON. Like SettingsSchema, it stands alone.
+// Consumed is a type that an operation reads as an input, and what vexplain does with the operation's
+// answer when such an input changes.
+type Consumed struct {
+	Type     string
+	OnChange OnChange
+}
+
+// Operation is work that vexplain can ask a collector to do for one subject of a kind. It returns
+// records of the types it Produces, which the collector produces, and gets the records of the types
+// it Consumes as its inputs. Timeout is how long a call may take: 0 means 600 seconds, and otherwise
+// it is from one second to MaxTimeout in whole seconds.
 type Operation struct {
-	Name, Description  string
-	Role               Role
-	Produces, Consumes []string
-	ParameterSchema    []byte
+	Name, Description string
+	Subject           schema.GroupKind
+	Produces          []string
+	Consumes          []Consumed
+	When              When
+	Timeout           time.Duration
 }
 
 // Permission is something that a collector needs from the Kubernetes API, in the form of an RBAC
@@ -124,34 +159,25 @@ type Permission struct {
 }
 
 // Capabilities are what a collector does: what GetCapabilities answers. Serve reads them once, when
-// it starts, and holds the collector to them. It refuses capabilities that contradict themselves, or
-// that vexplain would have to guess the meaning of.
+// it starts, and holds the collector to them. It refuses capabilities that contradict themselves, as
+// CheckCapabilities lists.
 //
-//   - Roles are the roles that the collector takes, each RoleSpoke or RoleHub. A Watch or Invoke for
-//     another is refused.
-//   - Produces are the types of evidence that the collector produces, with their scopes and schemas.
-//     Each type has a name, is listed once, and has the scope ScopeSpoke or ScopeHub. Every event the
-//     collector sends is of one of them.
-//   - Consumes are the types that its operations consume.
-//   - Watches says that the collector streams evidence from Watch. It then implements Watcher.
-//   - Operations are what Invoke runs. A collector that declares any implements Invoker. Each has a
-//     name of its own and one of the collector's roles, produces only types of Produces, and consumes
-//     only types of Consumes.
-//   - Schedules are what vexplain runs by calling Fire, each with a name of its own and a cron
-//     expression. A collector that declares any implements Firer, and one that implements Firer
-//     declares at least one.
+//   - Roles are the roles that the collector takes, each RoleSpoke or RoleHub.
+//   - Kinds are the kinds of subject that the collector introduces.
+//   - Produces are the types of record that the collector produces. Every record it sends is of one
+//     of them.
+//   - Watches says that the collector streams records.
+//   - Operations are what vexplain asks the collector for one subject. They run on the hub, so the
+//     collector takes RoleHub to declare any.
+//   - Schedules are what vexplain runs by calling Fire.
 //   - SettingsSchema is the JSON Schema of the collector's settings. It stands alone: it refers to
 //     nothing outside itself. Without one, any JSON passes.
 //   - Permissions are what the collector needs from the Kubernetes API. vexplain grants them to its
-//     service account, within the ceilings that the admin sets and outside the deny list, and checks
-//     that the service account holds them. A collector that declares more than the ceilings allow
-//     gets none of them, and isn't used. The collector starts without them, since vexplain learns
-//     them from GetCapabilities: it uses them only for the work that it gets once it is Ready, and a
-//     read that is refused fails that work, never the collector.
+//     service account, within the ceilings that the admin sets and outside the deny list.
 type Capabilities struct {
 	Roles          []Role
+	Kinds          []Kind
 	Produces       []EvidenceType
-	Consumes       []string
 	Watches        bool
 	Operations     []Operation
 	Schedules      []Schedule
@@ -159,156 +185,127 @@ type Capabilities struct {
 	Permissions    []Permission
 }
 
-// Collector is what every collector implements: it describes itself. A collector that watches also
-// implements Watcher, one with operations Invoker, and one that checks its settings beyond their
-// schema SettingsValidator. One with schedules implements Firer, and one with sources of its own
-// Sourcer.
+// Collector is what every collector implements: it describes itself. A collector that checks its
+// settings beyond their schema also implements SettingsValidator, and one with feeds of its own
+// Feeder.
 type Collector interface {
 	Info() Info
 	Capabilities() Capabilities
 }
 
-// checkCapabilities refuses capabilities that contradict themselves, or that vexplain would have to
-// guess the meaning of, as the doc of Capabilities lists them. The errors repeat the capabilities'
-// own names: they go to the collector's author, not to vexplain.
-func checkCapabilities(caps Capabilities) error {
-	for _, role := range caps.Roles {
-		if role != RoleSpoke && role != RoleHub {
-			return fmt.Errorf("the capabilities list the role %d, which is neither RoleSpoke nor RoleHub", role)
-		}
-	}
-	produced := make(map[string]bool, len(caps.Produces))
-	for _, produces := range caps.Produces {
-		switch {
-		case produces.Type == "":
-			return errors.New("the capabilities produce a type without a name")
-		case produced[produces.Type]:
-			return fmt.Errorf("the capabilities produce the type %q twice", produces.Type)
-		case produces.Scope != ScopeSpoke && produces.Scope != ScopeHub:
-			return fmt.Errorf("the type %q has the scope %d, which is neither ScopeSpoke nor ScopeHub",
-				produces.Type, produces.Scope)
-		case produces.MaxAge != 0 && (produces.MaxAge < MinMaxAge || produces.MaxAge > MaxMaxAge ||
-			produces.MaxAge%time.Second != 0):
-			return fmt.Errorf("the type %q has the maxAge %s, which is none (0) or from %s to %s in whole seconds",
-				produces.Type, produces.MaxAge, MinMaxAge, MaxMaxAge)
-		}
-		produced[produces.Type] = true
-	}
-	consumed := setOf(caps.Consumes)
-	named := make(map[string]bool, len(caps.Operations))
-	for _, op := range caps.Operations {
-		switch {
-		case op.Name == "":
-			return errors.New("the capabilities declare an operation without a name")
-		case named[op.Name]:
-			return fmt.Errorf("the capabilities declare two operations named %q", op.Name)
-		case !slices.Contains(caps.Roles, op.Role):
-			// Roles holds no 0, so this refuses an operation without a role too.
-			return fmt.Errorf("operation %q runs in the role %d, which the collector doesn't take", op.Name, op.Role)
-		}
-		named[op.Name] = true
-		for _, t := range op.Produces {
-			if !produced[t] {
-				return fmt.Errorf("operation %q produces %q, which the collector doesn't produce", op.Name, t)
-			}
-		}
-		for _, t := range op.Consumes {
-			if !consumed[t] {
-				return fmt.Errorf("operation %q consumes %q, which the capabilities don't list as consumed", op.Name, t)
-			}
-		}
-	}
-	scheduled := make(map[string]bool, len(caps.Schedules))
-	for _, schedule := range caps.Schedules {
-		switch {
-		case schedule.Name == "":
-			return errors.New("the capabilities declare a schedule without a name")
-		case scheduled[schedule.Name]:
-			return fmt.Errorf("the capabilities declare two schedules named %q", schedule.Name)
-		case schedule.Cron == "":
-			return fmt.Errorf("schedule %q has no cron expression", schedule.Name)
-		}
-		scheduled[schedule.Name] = true
-	}
-	return nil
-}
-
-// dataSchemaPrefix starts the dataschema that evidence.New gives every event. What follows is the
-// event's type.
-const dataSchemaPrefix = "urn:vexplain:schema:"
-
 // identityServer serves the Identity service from what the collector declared when Serve started.
 type identityServer struct {
-	collectorv1alpha1.UnimplementedIdentityServer
+	collectorv1alpha2.UnimplementedIdentityServer
 	info         Info
-	sourcer      Sourcer // nil for a collector without sources of its own
-	capabilities *collectorv1alpha1.GetCapabilitiesResponse
+	feeder       Feeder // nil for a collector without feeds of its own
+	capabilities *collectorv1alpha2.GetCapabilitiesResponse
 	settings     *settingsCheck
 }
 
-func (s *identityServer) GetInfo(context.Context, *collectorv1alpha1.GetInfoRequest) (
-	*collectorv1alpha1.GetInfoResponse, error) {
-	resp := &collectorv1alpha1.GetInfoResponse{
+func (s *identityServer) GetInfo(context.Context, *collectorv1alpha2.GetInfoRequest) (
+	*collectorv1alpha2.GetInfoResponse, error) {
+	resp := &collectorv1alpha2.GetInfoResponse{
 		Name: s.info.Name, Version: s.info.Version, ApiVersions: []string{APIVersion},
 	}
-	if s.sourcer != nil {
-		for _, source := range s.sourcer.Sources() {
-			item := &collectorv1alpha1.Source{Name: source.Name, Version: source.Version}
-			if !source.BuiltTime.IsZero() {
-				item.BuiltTime = timestamppb.New(source.BuiltTime)
+	if s.feeder != nil {
+		for _, feed := range s.feeder.Feeds() {
+			item := &collectorv1alpha2.Feed{Name: feed.Name, Version: feed.Version}
+			if !feed.BuiltTime.IsZero() {
+				item.BuiltTime = timestamppb.New(feed.BuiltTime)
 			}
-			resp.Sources = append(resp.Sources, item)
+			resp.Feeds = append(resp.Feeds, item)
 		}
 	}
 	return resp, nil
 }
 
-func (s *identityServer) GetCapabilities(context.Context, *collectorv1alpha1.GetCapabilitiesRequest) (
-	*collectorv1alpha1.GetCapabilitiesResponse, error) {
+func (s *identityServer) GetCapabilities(context.Context, *collectorv1alpha2.GetCapabilitiesRequest) (
+	*collectorv1alpha2.GetCapabilitiesResponse, error) {
 	return s.capabilities, nil
 }
 
 // ValidateSettings checks the settings against their schema first. Only settings that pass it reach
 // the collector's own validator, which may rely on the schema.
-func (s *identityServer) ValidateSettings(_ context.Context, req *collectorv1alpha1.ValidateSettingsRequest) (
-	*collectorv1alpha1.ValidateSettingsResponse, error) {
+func (s *identityServer) ValidateSettings(_ context.Context, req *collectorv1alpha2.ValidateSettingsRequest) (
+	*collectorv1alpha2.ValidateSettingsResponse, error) {
 	_, problems := s.settings.problems(req.GetSettings())
-	return &collectorv1alpha1.ValidateSettingsResponse{Problems: problems}, nil
+	return &collectorv1alpha2.ValidateSettingsResponse{Problems: problems}, nil
 }
 
-func capabilitiesResponse(caps Capabilities) *collectorv1alpha1.GetCapabilitiesResponse {
-	resp := &collectorv1alpha1.GetCapabilitiesResponse{
-		Consumes:       caps.Consumes,
-		Watches:        caps.Watches,
-		SettingsSchema: caps.SettingsSchema,
+func groupKindProto(gk schema.GroupKind) *collectorv1alpha2.GroupKind {
+	return &collectorv1alpha2.GroupKind{Group: gk.Group, Kind: gk.Kind}
+}
+
+func groupKindsProto(gks []schema.GroupKind) []*collectorv1alpha2.GroupKind {
+	if len(gks) == 0 {
+		return nil
 	}
-	for _, role := range caps.Roles {
-		resp.Roles = append(resp.Roles, collectorv1alpha1.Role(role))
+	out := make([]*collectorv1alpha2.GroupKind, 0, len(gks))
+	for _, gk := range gks {
+		out = append(out, groupKindProto(gk))
 	}
-	for _, produced := range caps.Produces {
-		resp.Produces = append(resp.Produces, &collectorv1alpha1.EvidenceType{
+	return out
+}
+
+func groupKindOf(p *collectorv1alpha2.GroupKind) schema.GroupKind {
+	return schema.GroupKind{Group: p.GetGroup(), Kind: p.GetKind()}
+}
+
+func groupKindsOf(ps []*collectorv1alpha2.GroupKind) []schema.GroupKind {
+	if len(ps) == 0 {
+		return nil
+	}
+	out := make([]schema.GroupKind, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, groupKindOf(p))
+	}
+	return out
+}
+
+// Proto is the capabilities as GetCapabilities answers them.
+func (c Capabilities) Proto() *collectorv1alpha2.GetCapabilitiesResponse {
+	resp := &collectorv1alpha2.GetCapabilitiesResponse{
+		Watches:        c.Watches,
+		SettingsSchema: c.SettingsSchema,
+	}
+	for _, role := range c.Roles {
+		resp.Roles = append(resp.Roles, collectorv1alpha2.Role(role))
+	}
+	for _, kind := range c.Kinds {
+		resp.Kinds = append(resp.Kinds, &collectorv1alpha2.IntroducedKind{
+			Kind: groupKindProto(kind.GroupKind), Key: kind.Key, Scope: collectorv1alpha2.KindScope(kind.Scope),
+		})
+	}
+	for _, produced := range c.Produces {
+		resp.Produces = append(resp.Produces, &collectorv1alpha2.EvidenceType{
 			Type:          produced.Type,
-			Scope:         collectorv1alpha1.Scope(produced.Scope),
-			Dataschema:    dataSchemaPrefix + produced.Type,
+			Subjects:      groupKindsProto(produced.Subjects),
+			Resources:     groupKindsProto(produced.Resources),
 			Schema:        produced.Schema,
 			MaxAgeSeconds: int64(produced.MaxAge / time.Second),
 		})
 	}
-	for _, op := range caps.Operations {
-		resp.Operations = append(resp.Operations, &collectorv1alpha1.Operation{
-			Name:            op.Name,
-			Description:     op.Description,
-			Role:            collectorv1alpha1.Role(op.Role),
-			Produces:        op.Produces,
-			Consumes:        op.Consumes,
-			ParameterSchema: op.ParameterSchema,
-		})
+	for _, op := range c.Operations {
+		item := &collectorv1alpha2.Operation{
+			Name:           op.Name,
+			Description:    op.Description,
+			Subject:        groupKindProto(op.Subject),
+			Produces:       op.Produces,
+			When:           collectorv1alpha2.When(op.When),
+			TimeoutSeconds: int64(op.Timeout / time.Second),
+		}
+		for _, consumed := range op.Consumes {
+			item.Consumes = append(item.Consumes, &collectorv1alpha2.ConsumedType{
+				Type: consumed.Type, OnChange: collectorv1alpha2.OnChange(consumed.OnChange),
+			})
+		}
+		resp.Operations = append(resp.Operations, item)
 	}
-	for _, schedule := range caps.Schedules {
-		resp.Schedules = append(resp.Schedules, &collectorv1alpha1.Schedule{Name: schedule.Name, Cron: schedule.Cron})
+	for _, schedule := range c.Schedules {
+		resp.Schedules = append(resp.Schedules, &collectorv1alpha2.Schedule{Name: schedule.Name, Cron: schedule.Cron})
 	}
-	for _, permission := range caps.Permissions {
-		resp.Permissions = append(resp.Permissions, &collectorv1alpha1.PolicyRule{
+	for _, permission := range c.Permissions {
+		resp.Permissions = append(resp.Permissions, &collectorv1alpha2.PolicyRule{
 			ApiGroups:  permission.APIGroups,
 			Resources:  permission.Resources,
 			Verbs:      permission.Verbs,
@@ -316,4 +313,52 @@ func capabilitiesResponse(caps Capabilities) *collectorv1alpha1.GetCapabilitiesR
 		})
 	}
 	return resp
+}
+
+// CapabilitiesOf converts what GetCapabilities answered, and checks it as CheckCapabilities does.
+func CapabilitiesOf(resp *collectorv1alpha2.GetCapabilitiesResponse) (Capabilities, error) {
+	c := Capabilities{Watches: resp.GetWatches(), SettingsSchema: resp.GetSettingsSchema()}
+	for _, role := range resp.GetRoles() {
+		c.Roles = append(c.Roles, Role(role))
+	}
+	for _, kind := range resp.GetKinds() {
+		c.Kinds = append(c.Kinds, Kind{
+			GroupKind: groupKindOf(kind.GetKind()), Key: kind.GetKey(), Scope: KindScope(kind.GetScope()),
+		})
+	}
+	for _, produced := range resp.GetProduces() {
+		c.Produces = append(c.Produces, EvidenceType{
+			Type:      produced.GetType(),
+			Subjects:  groupKindsOf(produced.GetSubjects()),
+			Resources: groupKindsOf(produced.GetResources()),
+			Schema:    produced.GetSchema(),
+			MaxAge:    time.Duration(produced.GetMaxAgeSeconds()) * time.Second,
+		})
+	}
+	for _, op := range resp.GetOperations() {
+		item := Operation{
+			Name:        op.GetName(),
+			Description: op.GetDescription(),
+			Subject:     groupKindOf(op.GetSubject()),
+			Produces:    op.GetProduces(),
+			When:        When(op.GetWhen()),
+			Timeout:     time.Duration(op.GetTimeoutSeconds()) * time.Second,
+		}
+		for _, consumed := range op.GetConsumes() {
+			item.Consumes = append(item.Consumes, Consumed{Type: consumed.GetType(), OnChange: OnChange(consumed.GetOnChange())})
+		}
+		c.Operations = append(c.Operations, item)
+	}
+	for _, schedule := range resp.GetSchedules() {
+		c.Schedules = append(c.Schedules, Schedule{Name: schedule.GetName(), Cron: schedule.GetCron()})
+	}
+	for _, permission := range resp.GetPermissions() {
+		c.Permissions = append(c.Permissions, Permission{
+			APIGroups:  permission.GetApiGroups(),
+			Resources:  permission.GetResources(),
+			Verbs:      permission.GetVerbs(),
+			Namespaced: permission.GetNamespaced(),
+		})
+	}
+	return c, CheckCapabilities(c)
 }

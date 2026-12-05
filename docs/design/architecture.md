@@ -2,8 +2,8 @@
 
 - **Status:** approved by the owner on 2026-11-27. It replaces the earlier designs as the source of truth for V1.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
-  [data plane](data-plane.md) designs the core in detail. The collector API, the triage plane and metrics follow as
-  designs of their own.
+  [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract
+  between collectors and vexplain. The triage plane and metrics follow as designs of their own.
 - **Decisions:** [docs/decisions](../decisions/README.md). Statements marked **[call]** were the designer's proposals.
   The owner approved them with the design, so they stand, and they are the first candidates to revisit.
 
@@ -90,7 +90,7 @@ playbooks, to be read when the triage plane is designed.
 
 | Part | Plane | Runs on | Does |
 |---|---|---|---|
-| Collectors | data | spokes or hub | Packages called over gRPC that deliver evidence. Stream collectors watch a cluster; operation collectors are asked for one subject, such as an image to scan |
+| Collectors | data | spokes or hub | Packages called over gRPC that deliver evidence, which vexplain writes; they offer no tools to the agent. Stream collectors watch a cluster; operation collectors are asked for one subject, such as an image to scan |
 | Spoke controller | data | every cluster | Runs its cluster's collectors and keeps their evidence in the spoke API server |
 | Spoke API server | data | every cluster | Serves that cluster's evidence and its reports (`cluster.vexplain.bedag.ch`) |
 | Hub controller | data | hub | Copies each spoke's evidence, runs operation collectors such as the scanner, runs the engine, writes reports into each spoke |
@@ -148,8 +148,8 @@ cluster.
 - **The hub decides.** It runs every playbook, so each subject is judged once for the fleet and the engine runs in one
   place.
 - **Collectors run where their data is:** stream collectors on each spoke, watching its cluster; operation
-  collectors that pull images or query databases on the hub, once for the fleet. The collector API's design settles
-  the details.
+  collectors that pull images or query databases on the hub, once for the fleet. The [collector API](collector-api.md)
+  settles the details.
 
 When the hub is down, owners still read their reports from their spoke; the reports stop changing until it is back.
 
@@ -242,6 +242,6 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | Design | Covers |
 |---|---|
 | [Data plane](data-plane.md) | Evidence, rules, playbooks, the engine, results, reports, the API servers |
-| Collector API | The collector contract: packages, operations, streams, triggers, kinds, the agent's tools |
+| [Collector API](collector-api.md) | The collector contract: the package, streams, operations, schedules, feeds, the record, kinds and the catalog |
 | Triage plane | Investigations, the agent, Assessments, accepted verdicts and their review |
 | Metrics | What the fleet's metrics count, once the fleet view exists |

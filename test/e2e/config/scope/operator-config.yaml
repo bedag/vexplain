@@ -1,0 +1,10 @@
+# The cluster keeps the default name, local. The collectors read only the namespaces that phase 3's specs label.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: OperatorConfig
+metadata:
+  name: default
+spec:
+  scope:
+    includeNamespaces:
+      matchLabels:
+        e2e.vexplain.bedag.ch/collect: "true"

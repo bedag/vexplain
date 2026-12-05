@@ -17,7 +17,7 @@ limitations under the License.
 // Package conformance runs a collector against the contract of the collector API, as CSI's csi-sanity does for
 // storage drivers. Every collector of vexplain's own passes it in CI, and so should every collector that anyone
 // else writes. The collector is a server, in any language: the suite calls it over gRPC, as vexplain does, and
-// never looks inside it.
+// never looks inside it. The command vexplain-conformance runs it against a collector at an address.
 //
 // A test serves the collector, and runs the suite against what it serves:
 //
@@ -30,33 +30,29 @@ limitations under the License.
 //	}
 //
 // The suite checks that:
-//   - GetInfo has a name, a version and v1alpha1, and GetCapabilities answers.
-//   - Every schema in the capabilities compiles. Every type that the collector produces has a schema, is
-//     reverse-DNS and versioned, has a scope, and has no maxAge or one from a minute to 30 days. Every
-//     operation produces only types that the collector declares, and the collector takes a role.
+//   - GetInfo has a name, a version and v1alpha2, and every feed has a name and a version.
+//   - GetCapabilities answers, collector.CapabilitiesOf accepts the declaration, and the settings schema compiles.
 //   - The Target's Settings pass the schema and ValidateSettings, and its InvalidSettings, when it has any,
 //     don't.
-//   - A collector that watches starts each Watch, for each of its roles, with SnapshotStart, and reaches
-//     SnapshotEnd within a minute. Only events come in between. A second Watch starts with a snapshot again.
-//   - Every event of a snapshot is valid evidence, of a type that the collector declares, and its data validates
-//     against the schema of its type.
-//   - Each of the Target's Invocations answers with valid events, of types that the operation produces, or with
-//     a failure that has a reason.
-//   - Every source in GetInfo has a name and a version, and every schedule in the capabilities has a name of its
-//     own and a cron expression.
+//   - A collector that watches starts each Watch, for each of its roles, with ADDED events (and MODIFIED and
+//     DELETED ones of the records that it carried), and reaches a BOOKMARK with initial_events_end within a
+//     minute. Every record passes the Checker, a bookmark follows within Target.BookmarkWithin, and a second Watch
+//     starts over from the current records.
+//   - Each of the Target's Invocations answers with records that pass the Checker, are about its subject and are of
+//     types that the operation produces, or with a status other than OK.
 //   - A collector with schedules answers Fire for each of them within 10 seconds, and refuses a schedule that it
 //     doesn't declare with InvalidArgument.
 //   - A collector that produces the presence type applies the scope, leaves out vexplain's own pods, and gives the
-//     node and the platform of each pod that it lists. This presence check needs a Kubernetes client: see
-//     Target.Client.
+//     node and the platform of each pod that it lists, and names each such pod's workload among the record's
+//     resources. This presence check needs a Kubernetes client: see Target.Client.
 //
 // Each check is a subtest, or a Reporter's Run, named by its group and what it checks, such as
-// "Watch/spoke/reaches SnapshotEnd in time". The design of collectors, evidence and rules gives the reasons for
-// the contract, in docs/design/2026-10-31-collectors-evidence-rules.md, sections 5.3 and 5.5.
+// "Watch/spoke/reaches initial_events_end in time". The collector API's design gives the reasons for the contract.
 package conformance
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,8 +63,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudevents/sdk-go/binding/format/protobuf/v2/pb"
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -76,7 +70,7 @@ import (
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
 )
@@ -103,39 +97,36 @@ type Target struct {
 	// is done. The collector can run anywhere: in the process of the test, behind a listener of its own, or in
 	// a cluster.
 	Dial func(ctx context.Context) (*grpc.ClientConn, error)
-	// Settings are valid settings of the collector, as JSON, which the suite sends with every Watch and Invoke.
-	// Without any, the suite sends none, and the collector must take that as an empty object.
+	// Settings are valid settings of the collector, as JSON, which the suite sends with every Watch, Invoke and
+	// Fire. Without any, the suite sends none, and the collector must take that as an empty object.
 	Settings json.RawMessage
 	// InvalidSettings, when set, are settings that the collector must refuse: its settings schema, or its own
 	// check, finds a problem with them.
 	InvalidSettings json.RawMessage
-	// Context is what vexplain tells the collector about its cluster, which the suite sends with every Watch and
-	// Invoke. The presence check, which tests how a collector applies the scope and the label of vexplain's own
-	// pods, sets a scope, an operator namespace and an own-pod label of its own, and takes the rest from here.
+	// Context is what vexplain tells the collector about its cluster, which the suite sends with every Watch,
+	// Invoke and Fire.
 	Context collector.Context
-	// Invocations are the operations to call, each with a subject, parameters and inputs. The suite calls the
-	// operations of a collector only through them.
+	// Invocations are the operations to call, each with a subject and inputs. The suite calls the operations of a
+	// collector only through them.
 	Invocations []Invocation
 	// Client, when set, is a client of the cluster that the collector reads, which turns on the presence check
 	// for a collector that produces the presence type. The suite then creates two nodes, one for each of two
-	// platforms, and namespaces with pods that run on them, and sets the pods' image IDs as a kubelet would,
-	// through the status subresource. It deletes the nodes and the namespaces when it is done. It reaches the
-	// cluster only through this client, so give it a client of a cluster for tests, such as envtest or kind, and
-	// never of a cluster that anyone uses. A collector that produces the presence type, and gets no Client, fails
-	// the check: its conformance needs a Kubernetes client.
+	// architectures, and namespaces and pods that run on them, and deletes them when it is done. Give it a client
+	// of a cluster made for tests, such as envtest's or a local kind cluster, never of a cluster that anyone uses.
+	// A collector that produces the presence type, and gets no Client, fails the check.
 	Client client.Client
+	// BookmarkWithin is how long the suite waits for a bookmark after the initial events: 45 seconds when it is 0,
+	// which is what a collector that sends one every 30 seconds needs.
+	BookmarkWithin time.Duration
 }
 
 // Invocation is a call of one operation, with what it needs.
 type Invocation struct {
-	// Operation is the name of an operation that the collector declares, and Subject is what it runs for, such as
-	// image/sha256:<64 hex>.
-	Operation, Subject string
-	// Parameters are the operation's parameters, as JSON. The suite sends none for none.
-	Parameters json.RawMessage
-	// Inputs are evidence of the types that the operation consumes, which vexplain would gather first. Each must
-	// be valid evidence.
-	Inputs []cloudevents.Event
+	// Operation is the name of an operation that the collector declares, and Subject is what it runs for.
+	Operation string
+	Subject   collector.Ref
+	// Inputs are records of the types that the operation consumes, which vexplain would gather first.
+	Inputs []collector.Input
 }
 
 // Run runs the suite against the target, with each check a subtest of t.
@@ -161,54 +152,50 @@ func RunWith(r Reporter, target Target) {
 type limits struct {
 	// call bounds Dial, and each call that has one answer.
 	call time.Duration
-	// snapshot bounds a Watch from its start to SnapshotEnd. The API's contract says a minute.
-	snapshot time.Duration
+	// initial bounds a Watch from its start to initial_events_end. The API's contract says a minute.
+	initial time.Duration
 	// invoke bounds an Invoke, to the end of its answer.
 	invoke time.Duration
 	// fire bounds a Fire. The API's contract says 10 seconds.
 	fire time.Duration
-	// presence bounds how long the presence check waits for pods that it expects the snapshot to list. A
+	// presence bounds how long the presence check waits for pods that it expects the initial records to list. A
 	// collector that reads through a cache needs a moment to see pods that were created just now.
 	presence time.Duration
 }
 
 var defaultLimits = limits{
-	call:     30 * time.Second,
-	snapshot: time.Minute,
-	invoke:   5 * time.Minute,
-	fire:     10 * time.Second,
+	call: 30 * time.Second, initial: time.Minute, invoke: 5 * time.Minute, fire: 10 * time.Second,
 	presence: 30 * time.Second,
 }
 
-const (
-	// maxReported is how many problems of one check the suite lists. A collector that breaks a rule breaks it for
-	// every event, and a snapshot can have thousands: the first few are what the author needs.
-	maxReported = 10
-	// collectorSchemaURL names a schema of the settings or of an operation's parameters while it compiles, and
-	// typeSchemaPrefix starts the name of a type's schema, as evidence.New starts the dataschema of its events.
-	collectorSchemaURL = "urn:vexplain:collector:schema"
-	typeSchemaPrefix   = "urn:vexplain:schema:"
-)
+// defaultBookmarkWithin is Target.BookmarkWithin when it is 0: a collector sends a bookmark every 30 seconds.
+const defaultBookmarkWithin = 45 * time.Second
+
+// maxReported is how many problems of one check the suite lists. A collector that breaks a rule breaks it for every
+// record, and the initial events can be thousands: the first few are what the author needs.
+const maxReported = 10
 
 // session is the suite's connection to the collector, and what it learned from GetCapabilities.
 type session struct {
 	target   Target
 	lim      limits
+	bookmark time.Duration
 	conn     *grpc.ClientConn
-	identity collectorv1alpha1.IdentityClient
-	stream   collectorv1alpha1.EvidenceClient
-	caps     *collectorv1alpha1.GetCapabilitiesResponse
+	identity collectorv1alpha2.IdentityClient
+	stream   collectorv1alpha2.EvidenceClient
 
+	// answer is what GetCapabilities returned, and caps what collector.CapabilitiesOf made of it. checker is set
+	// only for a declaration that CapabilitiesOf accepts: without it, no record can be checked.
+	answer  *collectorv1alpha2.GetCapabilitiesResponse
+	caps    collector.Capabilities
+	checker *collector.Checker
 	// settings is the compiled schema of the settings. It is nil without one, and when it doesn't compile.
-	settings *jsonschema.Schema
-	// schemaErrors say which schemas of the capabilities don't compile, and why.
-	schemaErrors []string
-	// types are the types that the collector produces, by name, with their compiled schemas.
-	types      map[string]*jsonschema.Schema
-	operations map[string]*collectorv1alpha1.Operation
+	settings       *jsonschema.Schema
+	settingsSchema error
 }
 
-// callOptions are how the suite calls, as vexplain does: compressed, and with messages of up to 16 MiB.
+// callOptions are how the suite calls, as vexplain does: compressed, and with messages of up to
+// collector.MaxMessageSize.
 func callOptions() []grpc.CallOption {
 	return []grpc.CallOption{grpc.UseCompressor(gzip.Name), grpc.MaxCallRecvMsgSize(collector.MaxMessageSize)}
 }
@@ -221,24 +208,22 @@ func run(r Reporter, target Target, lim limits) {
 	}
 	defer func() { _ = s.conn.Close() }()
 
-	r.Run("Identity", s.identityChecks)
-	if s.caps == nil {
+	r.Run("GetInfo", s.infoChecks)
+	r.Run("GetCapabilities", s.capabilityChecks)
+	if s.checker == nil || !s.settingsChecks(r) {
 		return
 	}
-	r.Run("Capabilities", s.capabilityChecks)
-	if !s.settingsChecks(r) {
-		return
-	}
-	if s.caps.GetWatches() {
+	if s.caps.Watches {
 		r.Run("Watch", s.watchChecks)
 	}
 	if len(target.Invocations) > 0 {
 		r.Run("Invoke", s.invokeChecks)
 	}
-	if len(s.caps.GetSchedules()) > 0 {
+	if len(s.caps.Schedules) > 0 {
 		r.Run("Fire", s.fireChecks)
 	}
-	if _, presence := s.types[evidence.TypePresence]; presence {
+	producesPresence := func(t collector.EvidenceType) bool { return t.Type == evidence.TypePresence }
+	if slices.ContainsFunc(s.caps.Produces, producesPresence) {
 		r.Run("Presence", s.presenceChecks)
 	}
 }
@@ -261,9 +246,10 @@ func connect(r Reporter, target Target, lim limits) *session {
 	return &session{
 		target:   target,
 		lim:      lim,
+		bookmark: cmp.Or(target.BookmarkWithin, defaultBookmarkWithin),
 		conn:     conn,
-		identity: collectorv1alpha1.NewIdentityClient(conn),
-		stream:   collectorv1alpha1.NewEvidenceClient(conn),
+		identity: collectorv1alpha2.NewIdentityClient(conn),
+		stream:   collectorv1alpha2.NewEvidenceClient(conn),
 	}
 }
 
@@ -287,93 +273,90 @@ func report(r Reporter, problems []string) {
 	}
 }
 
-func (s *session) identityChecks(r Reporter) {
+func (s *session) infoChecks(r Reporter) {
 	r.Helper()
-	r.Run("GetInfo has a name, a version and v1alpha1", s.getInfo)
-	r.Run("every source has a name and a version", s.sourcesAreNamed)
-	r.Run("GetCapabilities answers", s.getCapabilities)
+	r.Run("has a name, a version and "+collector.APIVersion, func(r Reporter) {
+		r.Helper()
+		info := s.getInfo(r)
+		if info.GetName() == "" {
+			r.Errorf("GetInfo has no name")
+		}
+		if info.GetVersion() == "" {
+			r.Errorf("GetInfo has no version, and vexplain refuses a collector without one")
+		}
+		if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
+			r.Errorf("GetInfo lists the API versions %q, and not %s: vexplain uses the newest version that both sides speak",
+				info.GetApiVersions(), collector.APIVersion)
+		}
+	})
+	r.Run("every feed has a name and a version", func(r Reporter) {
+		r.Helper()
+		for i, feed := range s.getInfo(r).GetFeeds() {
+			if feed.GetName() == "" {
+				r.Errorf("feed %d has no name", i)
+			}
+			if feed.GetVersion() == "" {
+				r.Errorf("feed %d (%q) has no version, and vexplain tells a change in a feed by its version", i, feed.GetName())
+			}
+		}
+	})
 }
 
-func (s *session) getInfo(r Reporter) {
+func (s *session) getInfo(r Reporter) *collectorv1alpha2.GetInfoResponse {
 	r.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
 	defer cancel()
-	info, err := s.identity.GetInfo(ctx, &collectorv1alpha1.GetInfoRequest{}, callOptions()...)
+	info, err := s.identity.GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{}, callOptions()...)
 	if err != nil {
 		r.Fatalf("GetInfo: %s", describe(err))
 	}
-	if info.GetName() == "" {
-		r.Errorf("GetInfo has no name")
-	}
-	if info.GetVersion() == "" {
-		r.Errorf("GetInfo has no version, and vexplain stores evidence at the collector's version")
-	}
-	if !slices.Contains(info.GetApiVersions(), collector.APIVersion) {
-		r.Errorf("GetInfo lists the API versions %q, and not %s: vexplain uses the newest version that both sides speak",
-			info.GetApiVersions(), collector.APIVersion)
-	}
+	return info
 }
 
-// sourcesAreNamed checks the sources that GetInfo lists.
-func (s *session) sourcesAreNamed(r Reporter) {
+func (s *session) capabilityChecks(r Reporter) {
 	r.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
-	defer cancel()
-	info, err := s.identity.GetInfo(ctx, &collectorv1alpha1.GetInfoRequest{}, callOptions()...)
-	if err != nil {
-		r.Fatalf("GetInfo: %s", describe(err))
-	}
-	for i, source := range info.GetSources() {
-		if source.GetName() == "" {
-			r.Errorf("source %d has no name", i)
-		}
-		if source.GetVersion() == "" {
-			r.Errorf("source %d (%q) has no version, and vexplain tells a change in a source by its version", i,
-				source.GetName())
-		}
-	}
-}
-
-// getCapabilities reads what the collector does, and compiles its schemas.
-func (s *session) getCapabilities(r Reporter) {
-	r.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
-	defer cancel()
-	caps, err := s.identity.GetCapabilities(ctx, &collectorv1alpha1.GetCapabilitiesRequest{}, callOptions()...)
-	if err != nil {
-		r.Fatalf("GetCapabilities: %s", describe(err))
-	}
-	s.caps = caps
-	s.types = make(map[string]*jsonschema.Schema, len(caps.GetProduces()))
-	s.operations = make(map[string]*collectorv1alpha1.Operation, len(caps.GetOperations()))
-
-	settings, err := compile(collectorSchemaURL, caps.GetSettingsSchema())
-	if err != nil {
-		s.schemaErrors = append(s.schemaErrors, "the settings schema "+err.Error())
-	}
-	s.settings = settings
-	for _, produced := range caps.GetProduces() {
-		schema, err := compile(typeSchemaPrefix+produced.GetType(), produced.GetSchema())
+	r.Run("answers", func(r Reporter) {
+		r.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
+		defer cancel()
+		answer, err := s.identity.GetCapabilities(ctx, &collectorv1alpha2.GetCapabilitiesRequest{}, callOptions()...)
 		if err != nil {
-			s.schemaErrors = append(s.schemaErrors, fmt.Sprintf("the schema of type %q %v", produced.GetType(), err))
+			r.Fatalf("GetCapabilities: %s", describe(err))
 		}
-		s.types[produced.GetType()] = schema
+		s.answer = answer
+	})
+	if s.answer == nil {
+		return
 	}
-	for _, op := range caps.GetOperations() {
-		s.operations[op.GetName()] = op
-		if _, err := compile(collectorSchemaURL, op.GetParameterSchema()); err != nil {
-			s.schemaErrors = append(s.schemaErrors, fmt.Sprintf("the parameter schema of operation %q %v", op.GetName(), err))
+	r.Run("CapabilitiesOf accepts the declaration", func(r Reporter) {
+		r.Helper()
+		caps, err := collector.CapabilitiesOf(s.answer)
+		if err != nil {
+			r.Fatalf("%v", err)
 		}
-	}
+		checker, err := collector.NewChecker(caps.Produces)
+		if err != nil {
+			r.Fatalf("%v", err)
+		}
+		s.caps, s.checker = caps, checker
+	})
+	r.Run("the settings schema compiles", func(r Reporter) {
+		r.Helper()
+		s.settings, s.settingsSchema = compile(s.answer.GetSettingsSchema())
+		if s.settingsSchema != nil {
+			r.Fatalf("the settings schema %v", s.settingsSchema)
+		}
+	})
 }
 
-// compile compiles a schema of the capabilities, or returns nil for an empty one. A schema stands alone: vexplain
-// compiles it too, from the capabilities and without the collector's files, so nothing but the metaschemas is
-// loaded. An error says what is wrong, as a continuation of "the schema of …".
-func compile(url string, schema []byte) (*jsonschema.Schema, error) {
+// compile compiles the settings schema, or returns nil for an empty one. A schema stands alone: vexplain compiles
+// it too, from the capabilities and without the collector's files, so nothing but the metaschemas is loaded. An
+// error says what is wrong, as a continuation of "the settings schema".
+func compile(schema []byte) (*jsonschema.Schema, error) {
 	if len(schema) == 0 {
 		return nil, nil
 	}
+	const url = "urn:vexplain:collector:settings"
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
 	if err != nil {
 		return nil, fmt.Errorf("is not JSON: %w", err)
@@ -388,82 +371,6 @@ func compile(url string, schema []byte) (*jsonschema.Schema, error) {
 		return nil, fmt.Errorf("doesn't compile: %w", err)
 	}
 	return compiled, nil
-}
-
-func (s *session) capabilityChecks(r Reporter) {
-	r.Helper()
-	r.Run("every schema compiles", func(r Reporter) { report(r, s.schemaErrors) })
-	r.Run("every produced type has a schema", func(r Reporter) {
-		for _, produced := range s.caps.GetProduces() {
-			if len(produced.GetSchema()) == 0 {
-				r.Errorf("the type %q has no schema: every type describes its data in a JSON Schema, which the suite "+
-					"checks each of its events against", produced.GetType())
-			}
-		}
-	})
-	r.Run("the collector takes at least one role, spoke or hub", s.rolesAreValid)
-	r.Run("every produced type is reverse-DNS and versioned", func(r Reporter) {
-		for _, produced := range s.caps.GetProduces() {
-			if !evidence.ValidType(produced.GetType()) {
-				r.Errorf("the type %q is not reverse-DNS and versioned, such as com.example.hello.v1alpha1",
-					produced.GetType())
-			}
-		}
-	})
-	r.Run("every produced type has a scope", func(r Reporter) {
-		for _, produced := range s.caps.GetProduces() {
-			if scope := produced.GetScope(); scope != collectorv1alpha1.Scope_SCOPE_SPOKE &&
-				scope != collectorv1alpha1.Scope_SCOPE_HUB {
-				r.Errorf("the type %q has the scope %s, and a scope is SCOPE_SPOKE or SCOPE_HUB", produced.GetType(), scope)
-			}
-		}
-	})
-	r.Run("every produced type has no maxAge, or one from a minute to 30 days", func(r Reporter) {
-		for _, produced := range s.caps.GetProduces() {
-			if seconds := produced.GetMaxAgeSeconds(); seconds != 0 &&
-				(seconds < int64(collector.MinMaxAge/time.Second) || seconds > int64(collector.MaxMaxAge/time.Second)) {
-				r.Errorf("the type %q has a maxAge of %d seconds, and a maxAge is 0, for none, or from 60 seconds to 30 days",
-					produced.GetType(), seconds)
-			}
-		}
-	})
-	r.Run("every schedule has a unique name and a cron expression", func(r Reporter) {
-		named := map[string]bool{}
-		for _, schedule := range s.caps.GetSchedules() {
-			switch {
-			case schedule.GetName() == "":
-				r.Errorf("a schedule has no name, which Fire takes")
-			case named[schedule.GetName()]:
-				r.Errorf("the schedule %q is declared twice", schedule.GetName())
-			}
-			named[schedule.GetName()] = true
-			if schedule.GetCron() == "" {
-				r.Errorf("the schedule %q has no cron expression", schedule.GetName())
-			}
-		}
-	})
-	r.Run("every operation produces only declared types", func(r Reporter) {
-		for _, op := range s.caps.GetOperations() {
-			for _, produced := range op.GetProduces() {
-				if _, declared := s.types[produced]; !declared {
-					r.Errorf("operation %q produces %q, which the collector doesn't declare among the types it produces",
-						op.GetName(), produced)
-				}
-			}
-		}
-	})
-}
-
-func (s *session) rolesAreValid(r Reporter) {
-	r.Helper()
-	if len(s.caps.GetRoles()) == 0 {
-		r.Errorf("the collector takes no role: it takes the spoke role, the hub role, or both")
-	}
-	for _, role := range s.caps.GetRoles() {
-		if role != collectorv1alpha1.Role_ROLE_SPOKE && role != collectorv1alpha1.Role_ROLE_HUB {
-			r.Errorf("the collector takes the role %s, and a role is ROLE_SPOKE or ROLE_HUB", role)
-		}
-	}
 }
 
 // settingsChecks checks the settings. It reports whether the Target's valid settings are accepted: a collector that
@@ -508,7 +415,7 @@ func (s *session) settingsProblems(r Reporter, settings []byte) []string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.lim.call)
 	defer cancel()
-	resp, err := s.identity.ValidateSettings(ctx, &collectorv1alpha1.ValidateSettingsRequest{Settings: settings},
+	resp, err := s.identity.ValidateSettings(ctx, &collectorv1alpha2.ValidateSettingsRequest{Settings: settings},
 		callOptions()...)
 	if err != nil {
 		r.Fatalf("ValidateSettings: %s", describe(err))
@@ -542,85 +449,78 @@ func leaves(unit jsonschema.OutputUnit, problems []string) []string {
 	return problems
 }
 
-// received is an event that came over a stream: converted, or with the reason that it can't be. n counts the
-// events of the stream from 1.
+// received is a record that came over a stream: decoded, or with the reason that it can't be. n counts the
+// records of the stream from 1.
 type received struct {
-	n     int
-	event cloudevents.Event
-	err   error
+	n      int
+	record collector.Record
+	err    error
 }
 
-func convert(n int, p *pb.CloudEvent) received {
-	e, err := evidence.FromProto(p)
-	return received{n: n, event: e, err: err}
+func decode(n int, p *collectorv1alpha2.Record) received {
+	r, err := collector.RecordOf(p)
+	return received{n: n, record: r, err: err}
 }
 
 func (e received) String() string {
 	if e.err != nil {
-		return fmt.Sprintf("event %d", e.n)
+		return fmt.Sprintf("record %d", e.n)
 	}
-	return fmt.Sprintf("event %d (type %s, subject %s)", e.n, e.event.Type(), e.event.Subject())
+	subject := e.record.Subject
+	return fmt.Sprintf("record %d (type %s, subject %s)", e.n, e.record.Type, strings.Trim(
+		subject.Group+"/"+subject.Kind+"/"+subject.Namespace+"/"+subject.Name, "/"))
 }
 
-// validProblems says which events are not valid evidence.
-func validProblems(events []received) []string {
-	var problems []string
-	for _, e := range events {
-		err := e.err
-		if err == nil {
-			err = evidence.Validate(e.event)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s is not valid evidence: %v", e, err))
-		}
+// refusal says why the Checker, or the decoding before it, refuses a record: nil for a valid one.
+func (s *session) refusal(e received) *collector.Refusal {
+	err := e.err
+	if err == nil {
+		err = s.checker.Check(e.record)
 	}
-	return problems
+	var refused *collector.Refusal
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refused):
+		return refused
+	default:
+		return &collector.Refusal{Reason: collector.ReasonMalformed, Message: err.Error()}
+	}
 }
 
-// declaredProblems says which events are of a type that the collector doesn't declare among the types it produces.
-func (s *session) declaredProblems(events []received) []string {
-	var problems []string
-	for _, e := range events {
-		if _, declared := s.types[e.event.Type()]; e.err == nil && !declared {
-			problems = append(problems, e.String()+" is of a type that the collector doesn't declare among the types "+
-				"it produces")
-		}
-	}
-	return problems
-}
-
-// dataProblems says which events have data that breaks the schema of their type. An event of a type without a
-// schema, or with one that doesn't compile, can't be checked: the checks of the capabilities report both.
-func (s *session) dataProblems(events []received) []string {
-	var problems []string
-	for _, e := range events {
-		if e.err != nil || s.types[e.event.Type()] == nil {
-			continue
-		}
-		data, err := jsonschema.UnmarshalJSON(bytes.NewReader(e.event.Data()))
-		if err != nil {
-			continue // the data is not JSON, which the check of valid evidence reports
-		}
-		for _, violation := range violations(s.types[e.event.Type()].Validate(data)) {
-			problems = append(problems, fmt.Sprintf("%s: its data breaks the schema of its type: %s", e, violation))
-		}
-	}
-	return problems
-}
-
-// eventChecks are the checks of the events that a snapshot delivered.
-func (s *session) eventChecks(r Reporter, events []received) {
+// recordChecks are the three checks of what a Checker says about records: the type, the data's schema, and the rest.
+func (s *session) recordChecks(r Reporter, records []received) {
 	r.Helper()
-	r.Run("every event is valid evidence", func(r Reporter) { report(r, validProblems(events)) })
-	r.Run("every event is of a declared type", func(r Reporter) { report(r, s.declaredProblems(events)) })
-	r.Run("every event's data validates against its type's schema", func(r Reporter) {
-		report(r, s.dataProblems(events))
+	bucket := func(reasons ...string) func(Reporter) {
+		return func(r Reporter) {
+			r.Helper()
+			var problems []string
+			for _, e := range records {
+				if refused := s.refusal(e); refused != nil && slices.Contains(reasons, refused.Reason) == (len(reasons) > 0) {
+					problems = append(problems, fmt.Sprintf("%s is refused: %v", e, refused))
+				}
+			}
+			report(r, problems)
+		}
+	}
+	r.Run("every record is of a declared type", bucket(collector.ReasonUndeclaredType))
+	r.Run("every record is valid", func(r Reporter) {
+		r.Helper()
+		var problems []string
+		for _, e := range records {
+			if refused := s.refusal(e); refused != nil && refused.Reason != collector.ReasonUndeclaredType &&
+				refused.Reason != collector.ReasonSchemaViolation {
+				problems = append(problems, fmt.Sprintf("%s is refused: %v", e, refused))
+			}
+		}
+		report(r, problems)
 	})
+	r.Run("every record's data validates against its type's schema", bucket(collector.ReasonSchemaViolation))
 }
 
-// protoContext converts the context of a target to the message of the API.
-func protoContext(c collector.Context) *collectorv1alpha1.Context {
-	return &collectorv1alpha1.Context{
+// contextProto converts the context of a target to the message of the API.
+func contextProto(c collector.Context) *collectorv1alpha2.Context {
+	return &collectorv1alpha2.Context{
 		Cluster:           c.Cluster,
 		OperatorNamespace: c.OperatorNamespace,
 		OwnPodLabel:       c.OwnPodLabel,
@@ -629,18 +529,22 @@ func protoContext(c collector.Context) *collectorv1alpha1.Context {
 	}
 }
 
-// roleName is how a check names a role, such as spoke.
-func roleName(role collectorv1alpha1.Role) string {
-	return strings.ToLower(strings.TrimPrefix(role.String(), "ROLE_"))
+func refProto(ref collector.Ref) *collectorv1alpha2.ObjectReference {
+	return &collectorv1alpha2.ObjectReference{
+		Cluster: ref.Cluster, Group: ref.Group, Kind: ref.Kind, Namespace: ref.Namespace, Name: ref.Name,
+	}
 }
 
-// watchRoles returns the roles that the collector takes and that a Watch is for, each once. A role that is neither
-// the spoke nor the hub is for the check of the roles to report.
-func (s *session) watchRoles() []collectorv1alpha1.Role {
-	var roles []collectorv1alpha1.Role
-	for _, role := range s.caps.GetRoles() {
-		if (role == collectorv1alpha1.Role_ROLE_SPOKE || role == collectorv1alpha1.Role_ROLE_HUB) &&
-			!slices.Contains(roles, role) {
+// roleName is how a check names a role, such as spoke.
+func roleName(role collector.Role) string {
+	return strings.ToLower(strings.TrimPrefix(collectorv1alpha2.Role(role).String(), "ROLE_"))
+}
+
+// watchRoles returns the roles that the collector takes, each once.
+func (s *session) watchRoles() []collector.Role {
+	var roles []collector.Role
+	for _, role := range s.caps.Roles {
+		if !slices.Contains(roles, role) {
 			roles = append(roles, role)
 		}
 	}
@@ -655,130 +559,151 @@ func (s *session) watchChecks(r Reporter) {
 }
 
 // watchChecksFor checks the Watch of one role.
-func (s *session) watchChecksFor(r Reporter, role collectorv1alpha1.Role) {
+func (s *session) watchChecksFor(r Reporter, role collector.Role) {
 	r.Helper()
-	snap := s.snapshot(role, s.target.Context, s.target.Settings)
-	started := r.Run("starts with SnapshotStart", func(r Reporter) {
-		if snap.start != "" {
-			r.Fatalf("%s", snap.start)
+	first := s.open(role)
+	defer first.close()
+	r.Run("sends only ADDED before initial_events_end", func(r Reporter) { report(r, first.order) })
+	synced := r.Run("reaches initial_events_end in time", func(r Reporter) {
+		if first.end != "" {
+			r.Fatalf("%s", first.end)
 		}
 	})
-	if started {
-		r.Run("holds events only until SnapshotEnd", func(r Reporter) { report(r, snap.order) })
-		r.Run("reaches SnapshotEnd in time", func(r Reporter) {
-			if snap.end != "" {
-				r.Fatalf("%s", snap.end)
+	s.recordChecks(r, first.records)
+	if !synced {
+		return
+	}
+	r.Run("a bookmark follows the initial events in time", func(r Reporter) {
+		if problem := first.awaitBookmark(s.bookmark); problem != "" {
+			r.Fatalf("%s", problem)
+		}
+	})
+	r.Run("a second Watch starts over", func(r Reporter) {
+		second := s.open(role)
+		defer second.close()
+		if second.end != "" {
+			r.Fatalf("the second Watch: %s", second.end)
+		}
+		// It starts over, so it holds to the order and to the records of the first.
+		problems := slices.Clone(second.order)
+		for _, e := range second.records {
+			if refused := s.refusal(e); refused != nil {
+				problems = append(problems, fmt.Sprintf("%s is refused: %v", e, refused))
 			}
-		})
-	}
-	s.eventChecks(r, snap.events)
-	if started {
-		r.Run("a second Watch starts with a snapshot again", func(r Reporter) { s.secondWatch(r, role) })
-	}
+		}
+		for i, problem := range problems {
+			problems[i] = "the second Watch: " + problem
+		}
+		report(r, problems)
+	})
 }
 
-// snapshot is what a Watch delivered until SnapshotEnd.
-type snapshot struct {
-	// start says why the stream doesn't start with SnapshotStart. It is empty when the stream does.
-	start string
-	// end says why the snapshot doesn't reach SnapshotEnd, and is only set for a stream that started well.
+// watching is a Watch that the suite reads: what it sent until initial_events_end, and the stream to go on with.
+type watching struct {
+	stream grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse]
+	cancel context.CancelFunc
+	timer  *time.Timer
+	ctx    context.Context
+	lim    limits
+	// end says why the initial events don't end with initial_events_end: empty when they do.
 	end string
-	// order lists what came between SnapshotStart and SnapshotEnd, and was not an event.
-	order  []string
-	events []received
+	// order lists what came before initial_events_end and was neither an ADDED event nor a change of a record
+	// that the stream carries.
+	order   []string
+	records []received
 }
 
-// watchStream is the client side of a Watch.
-type watchStream = grpc.ServerStreamingClient[collectorv1alpha1.WatchResponse]
-
-// openWatch opens a Watch for the role, and reads its first item. what names the Watch in the problem that it
-// returns, which says why the stream doesn't start with SnapshotStart, and is empty when it does. The time that a
-// snapshot has is ctx's deadline.
-func (s *session) openWatch(ctx context.Context, what string, role collectorv1alpha1.Role, c collector.Context,
-	settings []byte) (watchStream, string) {
-	req := &collectorv1alpha1.WatchRequest{Role: role, Settings: settings, Context: protoContext(c)}
-	stream, err := s.stream.Watch(ctx, req, callOptions()...)
-	if err != nil {
-		return nil, fmt.Sprintf("%s failed: %s", what, describe(err))
-	}
-	item, err := stream.Recv()
-	switch {
-	case errors.Is(err, io.EOF):
-		return nil, what + " ended without an item, and a Watch starts with SnapshotStart"
-	case err != nil && ctx.Err() != nil:
-		return nil, fmt.Sprintf("%s sent nothing within %s, and a Watch starts with SnapshotStart", what, s.lim.snapshot)
-	case err != nil:
-		return nil, fmt.Sprintf("%s failed before its first item: %s", what, describe(err))
-	case item.GetSnapshotStart() == nil:
-		return nil, fmt.Sprintf("%s starts with %s, and a Watch starts with SnapshotStart: every Watch begins with a "+
-			"snapshot, so that vexplain can reconnect at any time", what, itemName(item))
-	}
-	return stream, ""
+func (w *watching) close() {
+	w.timer.Stop()
+	w.cancel()
 }
 
-// itemName says what an item of a Watch is.
-func itemName(item *collectorv1alpha1.WatchResponse) string {
-	switch {
-	case item.GetSnapshotStart() != nil:
-		return "SnapshotStart"
-	case item.GetEvent() != nil:
-		return "an event"
-	case item.GetTombstone() != nil:
-		return "a tombstone"
-	case item.GetSnapshotEnd() != nil:
-		return "SnapshotEnd"
-	case item.GetSourceChanged() != nil:
-		return "SourceChanged"
-	default:
-		return "an item without content"
-	}
+// open starts a Watch for the role and reads it until initial_events_end, an error, the end of the stream, or the
+// time that the initial events have.
+func (s *session) open(role collector.Role) *watching {
+	return s.openWith(role, s.target.Context, s.target.Settings)
 }
 
-// snapshot opens a Watch and reads it until SnapshotEnd, an error, the end of the stream, or the time that a
-// snapshot has. It then ends the Watch.
-func (s *session) snapshot(role collectorv1alpha1.Role, c collector.Context, settings []byte) *snapshot {
-	ctx, cancel := context.WithTimeout(context.Background(), s.lim.snapshot)
-	defer cancel()
-	snap := &snapshot{}
-	stream, problem := s.openWatch(ctx, "the Watch", role, c, settings)
-	if stream == nil {
-		snap.start = problem
-		return snap
+// openWith is open with a context and settings of its own.
+func (s *session) openWith(role collector.Role, c collector.Context, settings json.RawMessage) *watching {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &watching{ctx: ctx, cancel: cancel, lim: s.lim, timer: time.AfterFunc(s.lim.initial, cancel)}
+	req := &collectorv1alpha2.WatchRequest{
+		Role: collectorv1alpha2.Role(role), Settings: settings, Context: contextProto(c),
 	}
+	var err error
+	if w.stream, err = s.stream.Watch(ctx, req, callOptions()...); err != nil {
+		w.end = "the Watch failed: " + describe(err)
+		return w
+	}
+	type key struct {
+		recordType string
+		subject    collector.Ref
+	}
+	carried := map[key]bool{}
 	for {
-		item, err := stream.Recv()
+		item, err := w.stream.Recv()
 		switch {
 		case errors.Is(err, io.EOF):
-			snap.end = "the stream ended before SnapshotEnd, and a Watch ends only when its context does"
-			return snap
+			w.end = "the stream ended before initial_events_end, and a Watch ends only when its context does"
+			return w
 		case err != nil && ctx.Err() != nil:
-			snap.end = fmt.Sprintf("SnapshotEnd didn't come within %s", s.lim.snapshot)
-			return snap
+			w.end = fmt.Sprintf("initial_events_end didn't come within %s", s.lim.initial)
+			return w
 		case err != nil:
-			snap.end = "the stream failed before SnapshotEnd: " + describe(err)
-			return snap
+			w.end = "the stream failed before initial_events_end: " + describe(err)
+			return w
 		}
-		switch {
-		case item.GetSnapshotEnd() != nil:
-			return snap
-		case item.GetEvent() != nil:
-			snap.events = append(snap.events, convert(len(snap.events)+1, item.GetEvent()))
-		case item.GetSnapshotStart() != nil:
-			snap.order = append(snap.order, "a second SnapshotStart came before SnapshotEnd, and a stream holds one snapshot")
+		event := item.GetEvent()
+		if event == nil {
+			w.order = append(w.order, "a feed change came before initial_events_end, and it comes after")
+			continue
+		}
+		switch event.GetType() {
+		case collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK:
+			if event.GetInitialEventsEnd() {
+				return w
+			}
+			w.order = append(w.order, "a BOOKMARK without initial_events_end came before it")
+			continue
+		case collectorv1alpha2.EventType_EVENT_TYPE_ADDED, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED,
+			collectorv1alpha2.EventType_EVENT_TYPE_DELETED:
 		default:
-			snap.order = append(snap.order, fmt.Sprintf("%s came before SnapshotEnd, and only events come before it",
-				itemName(item)))
+			w.order = append(w.order, fmt.Sprintf("an event of the type %s came before initial_events_end", event.GetType()))
+			continue
 		}
+		got := decode(len(w.records)+1, event.GetRecord())
+		at := key{got.record.Type, got.record.Subject}
+		name := strings.TrimPrefix(event.GetType().String(), "EVENT_TYPE_")
+		if event.GetType() != collectorv1alpha2.EventType_EVENT_TYPE_ADDED && !carried[at] {
+			w.order = append(w.order, fmt.Sprintf("%s is a %s for a record that the stream doesn't carry, and only ADDED "+
+				"comes first", got, name))
+		}
+		if event.GetType() == collectorv1alpha2.EventType_EVENT_TYPE_DELETED {
+			delete(carried, at)
+			continue // a DELETED record has a type and a subject alone
+		}
+		carried[at] = true
+		w.records = append(w.records, got)
 	}
 }
 
-// secondWatch checks that a new Watch starts with a snapshot again, as one does after vexplain reconnects.
-func (s *session) secondWatch(r Reporter, role collectorv1alpha1.Role) {
-	r.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), s.lim.snapshot)
-	defer cancel()
-	if _, problem := s.openWatch(ctx, "the second Watch", role, s.target.Context, s.target.Settings); problem != "" {
-		r.Fatalf("%s", problem)
+// awaitBookmark reads the stream until a bookmark comes, and says why none did within the time.
+func (w *watching) awaitBookmark(within time.Duration) string {
+	w.timer.Reset(within)
+	for {
+		item, err := w.stream.Recv()
+		switch {
+		case errors.Is(err, io.EOF):
+			return "the stream ended before a BOOKMARK came, and a Watch ends only when its context does"
+		case err != nil && w.ctx.Err() != nil:
+			return fmt.Sprintf("no BOOKMARK came within %s of the initial events: a live stream sends one at least every "+
+				"%s", within, collector.BookmarkInterval)
+		case err != nil:
+			return "the stream failed before a BOOKMARK came: " + describe(err)
+		case item.GetEvent().GetType() == collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK:
+			return ""
+		}
 	}
 }
 
@@ -789,22 +714,89 @@ func (s *session) invokeChecks(r Reporter) {
 	}
 }
 
+// invoke calls one operation, and checks the answer.
+func (s *session) invoke(r Reporter, inv Invocation) {
+	r.Helper()
+	i := slices.IndexFunc(s.caps.Operations, func(op collector.Operation) bool { return op.Name == inv.Operation })
+	if i < 0 {
+		r.Fatalf("the collector declares no operation %q, and the Target's Invocation calls it", inv.Operation)
+	}
+	op := s.caps.Operations[i]
+	req := &collectorv1alpha2.InvokeRequest{
+		Operation: inv.Operation,
+		Subject:   refProto(inv.Subject),
+		Settings:  s.target.Settings,
+		Context:   contextProto(s.target.Context),
+	}
+	for n, in := range inv.Inputs {
+		p, err := in.Proto()
+		if err != nil {
+			r.Fatalf("input %d of the Invocation can't be encoded: %v", n, err)
+		}
+		p.Source, p.Cluster = in.Source, in.Cluster
+		req.Inputs = append(req.Inputs, p)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), s.lim.invoke)
+	defer cancel()
+	stream, err := s.stream.Invoke(ctx, req, callOptions()...)
+	var records []received
+	for err == nil {
+		var item *collectorv1alpha2.InvokeResponse
+		if item, err = stream.Recv(); err == nil {
+			records = append(records, decode(len(records)+1, item.GetRecord()))
+		}
+	}
+	if !errors.Is(err, io.EOF) {
+		if ctx.Err() != nil {
+			r.Errorf("the call gave no answer within %s", s.lim.invoke)
+			return
+		}
+		// An answer that is a status other than OK is an answer: vexplain keeps what it says, and asks again later.
+		if st, ok := status.FromError(err); !ok || st.Code() == codes.OK {
+			r.Errorf("the call failed without a status: %v", err)
+		}
+		return
+	}
+
+	var problems []string
+	if len(records) == 0 {
+		problems = append(problems, "the call answered OK with no record: a \"no\" is a record too")
+	}
+	seen := map[string]bool{}
+	for _, e := range records {
+		if refused := s.refusal(e); refused != nil {
+			problems = append(problems, fmt.Sprintf("%s is refused: %v", e, refused))
+			continue
+		}
+		switch {
+		case e.record.Subject != inv.Subject:
+			problems = append(problems, e.String()+" is about another subject than the one that the Invocation asks about")
+		case !slices.Contains(op.Produces, e.record.Type):
+			problems = append(problems, fmt.Sprintf("%s is of a type that operation %q doesn't produce", e, inv.Operation))
+		case seen[e.record.Type]:
+			problems = append(problems, e.String()+" is the second of its type, and an answer has one of each")
+		}
+		seen[e.record.Type] = true
+	}
+	report(r, problems)
+}
+
 // fireChecks fires every schedule that the collector declares, and a name that it doesn't.
 func (s *session) fireChecks(r Reporter) {
 	r.Helper()
-	for _, schedule := range s.caps.GetSchedules() {
-		r.Run(schedule.GetName(), func(r Reporter) {
+	for _, schedule := range s.caps.Schedules {
+		r.Run(schedule.Name, func(r Reporter) {
 			r.Helper()
-			if err := s.fire(schedule.GetName()); err != nil {
+			if err := s.fire(schedule.Name); err != nil {
 				r.Errorf("Fire didn't answer within %s: %s", s.lim.fire, describe(err))
 			}
 		})
 	}
-	r.Run("an unknown schedule is refused with InvalidArgument", func(r Reporter) {
+	r.Run("an undeclared schedule is refused with InvalidArgument", func(r Reporter) {
 		r.Helper()
 		name := "unknown"
-		declared := func(c *collectorv1alpha1.Schedule) bool { return c.GetName() == name }
-		for slices.ContainsFunc(s.caps.GetSchedules(), declared) {
+		for slices.ContainsFunc(s.caps.Schedules, func(c collector.Schedule) bool { return c.Name == name }) {
 			name += "-"
 		}
 		err := s.fire(name)
@@ -821,91 +813,10 @@ func (s *session) fireChecks(r Reporter) {
 func (s *session) fire(schedule string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.lim.fire)
 	defer cancel()
-	_, err := s.stream.Fire(ctx, &collectorv1alpha1.FireRequest{
+	_, err := s.stream.Fire(ctx, &collectorv1alpha2.FireRequest{
 		Schedule: schedule,
 		Settings: s.target.Settings,
-		Context:  protoContext(s.target.Context),
+		Context:  contextProto(s.target.Context),
 	}, callOptions()...)
 	return err
-}
-
-// answer is what an Invoke returned.
-type answer struct {
-	events  []received
-	failure *collectorv1alpha1.Failure
-	// err says why the call ended with an error, and is empty when it didn't.
-	err string
-}
-
-// invoke calls one operation, and checks the answer.
-func (s *session) invoke(r Reporter, inv Invocation) {
-	r.Helper()
-	op, declared := s.operations[inv.Operation]
-	if !declared {
-		r.Fatalf("the collector declares no operation %q, and the Target's Invocation calls it", inv.Operation)
-	}
-	inputs := make([]*pb.CloudEvent, 0, len(inv.Inputs))
-	for i, input := range inv.Inputs {
-		if err := evidence.Validate(input); err != nil {
-			r.Fatalf("input %d of the Invocation is not valid evidence: %v", i, err)
-		}
-		p, err := evidence.ToProto(input)
-		if err != nil {
-			r.Fatalf("input %d of the Invocation can't be converted: %v", i, err)
-		}
-		inputs = append(inputs, p)
-	}
-	ans := s.call(&collectorv1alpha1.InvokeRequest{
-		Operation:  inv.Operation,
-		Subject:    inv.Subject,
-		Parameters: inv.Parameters,
-		Inputs:     inputs,
-		Settings:   s.target.Settings,
-		Context:    protoContext(s.target.Context),
-		Role:       op.GetRole(),
-	})
-
-	var problems []string
-	if ans.err != "" {
-		problems = append(problems, "the call failed: "+ans.err)
-	}
-	problems = append(problems, validProblems(ans.events)...)
-	for _, e := range ans.events {
-		if e.err == nil && !slices.Contains(op.GetProduces(), e.event.Type()) {
-			problems = append(problems, fmt.Sprintf("%s is of a type that operation %q doesn't produce", e, inv.Operation))
-		}
-	}
-	problems = append(problems, s.dataProblems(ans.events)...)
-	if ans.failure != nil && ans.failure.GetReason() == "" {
-		problems = append(problems, "the failure has no reason: a failure always has one, such as NotFound")
-	}
-	report(r, problems)
-}
-
-// call runs an Invoke to the end of its answer.
-func (s *session) call(req *collectorv1alpha1.InvokeRequest) answer {
-	ctx, cancel := context.WithTimeout(context.Background(), s.lim.invoke)
-	defer cancel()
-	var ans answer
-	stream, err := s.stream.Invoke(ctx, req, callOptions()...)
-	if err != nil {
-		ans.err = describe(err)
-		return ans
-	}
-	for {
-		item, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
-			return ans
-		}
-		if err != nil {
-			ans.err = describe(err)
-			return ans
-		}
-		switch {
-		case item.GetEvent() != nil:
-			ans.events = append(ans.events, convert(len(ans.events)+1, item.GetEvent()))
-		case item.GetFailure() != nil && ans.failure == nil:
-			ans.failure = item.GetFailure()
-		}
-	}
 }

@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -43,9 +44,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/subject"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // These tests cover the subcommands of the binary, and what serve reads from its environment and its own pod. The
@@ -236,6 +237,13 @@ func TestServeNeedsItsNamespace(t *testing.T) {
 // collectorNamespace is the namespace of the collector, which vexplain's deployer sets.
 const collectorNamespace = "vexplain-system"
 
+// The repository, and the namespace and name of the pod, of the presence that the scans of these tests read.
+const (
+	presenceRepository = "artifacts.example/team-a/app"
+	presenceNamespace  = "team-a"
+	presencePodName    = "app-0"
+)
+
 // The collector starts without its permissions: vexplain grants them once it has read what the collector declares.
 // So it answers GetInfo and GetCapabilities with an API server that refuses it everything, without
 // reading anything of the cluster, and a scan that fails on a refused read fails alone: the collector serves on.
@@ -270,28 +278,38 @@ func TestServeAnswersTheIdentityCallsWithoutAnyPermission(t *testing.T) {
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	identity := collectorv1alpha1.NewIdentityClient(conn)
+	identity := collectorv1alpha2.NewIdentityClient(conn)
 
-	info, err := identity.GetInfo(ctx, &collectorv1alpha1.GetInfoRequest{})
+	info, err := identity.GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
 	require.NoError(t, err)
 	require.Equal(t, defaultName, info.GetName())
-	caps, err := identity.GetCapabilities(ctx, &collectorv1alpha1.GetCapabilitiesRequest{})
+	caps, err := identity.GetCapabilities(ctx, &collectorv1alpha2.GetCapabilitiesRequest{})
 	require.NoError(t, err)
 	require.NotEmpty(t, caps.GetPermissions())
 	require.Zero(t, requests.Load(), "the collector read nothing of the cluster")
 
 	require.Len(t, caps.GetOperations(), 1)
-	stream, err := collectorv1alpha1.NewEvidenceClient(conn).Invoke(ctx, &collectorv1alpha1.InvokeRequest{
-		Operation: caps.GetOperations()[0].GetName(), Subject: subject.Image(runningDigest),
-		Role: collectorv1alpha1.Role_ROLE_HUB, Settings: []byte(`{}`),
-		Parameters: []byte(`{"repositories": ["artifacts.example/team-a/app"],
-			"pods": [{"namespace": "team-a", "name": "app-0"}]}`),
+	presence, err := json.Marshal(evidence.Presence{
+		DigestKind: evidence.DigestKindRepoDigest, Repositories: []string{presenceRepository},
+		Workloads: []evidence.PresenceWorkload{{Kind: "Pod", Namespace: presenceNamespace, Name: presencePodName,
+			Pods: []evidence.PresencePod{{Name: presencePodName, Platform: "linux/amd64"}}}},
+	})
+	require.NoError(t, err)
+	image := collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: runningDigest}
+	input, err := collector.Record{Type: evidence.TypePresence, Subject: image, Time: time.Now(), Data: presence}.Proto()
+	require.NoError(t, err)
+	input.Source, input.Cluster = "workloads", "cluster-a"
+	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Invoke(ctx, &collectorv1alpha2.InvokeRequest{
+		Operation: caps.GetOperations()[0].GetName(),
+		Subject:   &collectorv1alpha2.ObjectReference{Group: image.Group, Kind: image.Kind, Name: image.Name},
+		Inputs:    []*collectorv1alpha2.Record{input}, Settings: []byte(`{}`),
+		Context: &collectorv1alpha2.Context{Cluster: "cluster-a"},
 	})
 	require.NoError(t, err)
 	_, err = stream.Recv()
 	require.Error(t, err, "the scan reads the cluster, which refuses it")
 	require.NotZero(t, requests.Load())
-	_, err = identity.GetInfo(ctx, &collectorv1alpha1.GetInfoRequest{})
+	_, err = identity.GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
 	require.NoError(t, err, "the collector serves on")
 	select {
 	case err := <-done:

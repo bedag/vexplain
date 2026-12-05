@@ -17,172 +17,96 @@ limitations under the License.
 package scan
 
 import (
-	"context"
-	"errors"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-// These tests cover which platforms a scan asks for: those of the nodes that run the digest's pods,
-// read from the nodes' labels. The collector reads each node with get, and never lists them.
+// These tests cover what a scan takes from the presence records that are its inputs: the repositories, the pods of its
+// own cluster, and the platforms of the pods of every cluster.
 
-// labelledNode returns a node whose labels say its platform. An empty os or arch leaves that label out.
-func labelledNode(name, os, arch string) *corev1.Node {
-	labels := map[string]string{}
-	if os != "" {
-		labels[corev1.LabelOSStable] = os
+const (
+	localCluster  = "local"
+	remoteCluster = "cluster-b"
+	repositoryA   = "artifacts.example/a"
+)
+
+// presenceInput returns an input of the presence type from a cluster, whose workload in namespace team-a has a pod on
+// each of the platforms, named pod-0, pod-1 and on. An empty platform is a pod that says none.
+func presenceInput(t *testing.T, cluster, kind string, repositories []string, platforms ...string) collector.Input {
+	t.Helper()
+	workload := evidence.PresenceWorkload{Kind: "Deployment", Namespace: "team-a", Name: "app"}
+	for i, platform := range platforms {
+		workload.Pods = append(workload.Pods, evidence.PresencePod{Name: "pod-" + string(rune('0'+i)), Platform: platform})
 	}
-	if arch != "" {
-		labels[corev1.LabelArchStable] = arch
+	data, err := json.Marshal(evidence.Presence{
+		DigestKind: kind, Repositories: repositories, Workloads: []evidence.PresenceWorkload{workload},
+	})
+	require.NoError(t, err)
+	return collector.Input{Record: collector.Record{Type: evidence.TypePresence, Data: data}, Source: "workloads", Cluster: cluster}
+}
+
+func TestThePlatformsAndRepositoriesComeFromThePresenceOfEveryCluster(t *testing.T) {
+	got, err := readPresence([]collector.Input{
+		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, []string{"artifacts.example/b", repositoryA},
+			"linux/amd64"),
+		presenceInput(t, remoteCluster, evidence.DigestKindRepoDigest, []string{repositoryA}, "linux/arm64",
+			"linux/amd64"),
+	}, localCluster)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"linux/amd64", "linux/arm64"}, got.platforms)
+	require.Equal(t, []string{repositoryA, "artifacts.example/b"}, got.repositories)
+	require.Equal(t, []podRef{{"team-a", "pod-0"}}, got.pods, "the pods of the collector's own cluster alone")
+}
+
+func TestAPresenceOfADigestNoRegistryServesCountsForNothing(t *testing.T) {
+	for _, kind := range []string{evidence.DigestKindImageID, evidence.DigestKindReference} {
+		got, err := readPresence([]collector.Input{
+			presenceInput(t, localCluster, kind, []string{repositoryA}, "linux/amd64"),
+		}, localCluster)
+
+		require.NoError(t, err)
+		require.Equal(t, presenceOf{}, got, kind)
 	}
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
 }
 
-// clusterNodes are the nodes of the tests: one of each architecture, and one that doesn't say its
-// architecture.
-func clusterNodes() []client.Object {
-	return []client.Object{
-		labelledNode("node-amd64", "linux", "amd64"),
-		labelledNode("node-arm64", "linux", "arm64"),
-		labelledNode("node-arm64-b", "linux", "arm64"),
-		labelledNode("node-unlabelled", "linux", ""),
+func TestAPodThatSaysNoPlatformOrOneTheAPICantHoldAddsNone(t *testing.T) {
+	got, err := readPresence([]collector.Input{
+		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, []string{repositoryA}, "", "linux", "Linux/AMD64",
+			"linux/arm64/v8"),
+	}, localCluster)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"linux/arm64/v8"}, got.platforms)
+	require.Len(t, got.pods, 4, "such a pod still has pull secrets")
+}
+
+func TestAScanTakesNoMoreThanItsMostPodsAndRepositories(t *testing.T) {
+	repositories, platforms := make([]string, 0, maxRepositories+5), make([]string, 0, maxPods+5)
+	for i := range maxRepositories + 5 {
+		repositories = append(repositories, "artifacts.example/r"+string(rune('a'+i/26))+string(rune('a'+i%26)))
 	}
-}
-
-// podOn returns a pod in phase that the scheduler put on the node named node. An empty node is a
-// pod that isn't scheduled yet.
-func podOn(name, node string, phase corev1.PodPhase) corev1.Pod {
-	return corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: name},
-		Spec:       corev1.PodSpec{NodeName: node},
-		Status:     corev1.PodStatus{Phase: phase},
+	for range maxPods + 5 {
+		platforms = append(platforms, "linux/amd64")
 	}
-}
-
-// nodeReads counts the reads of nodes, by kind of read.
-type nodeReads struct{ gets, lists int }
-
-// nodeReader returns a reader that holds objs and counts its reads.
-func nodeReader(objs ...client.Object) (client.Reader, *nodeReads) {
-	reads := &nodeReads{}
-	c := fake.NewClientBuilder().WithObjects(objs...).WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			reads.gets++
-			return c.Get(ctx, key, obj, opts...)
-		},
-		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			reads.lists++
-			return c.List(ctx, list, opts...)
-		},
-	}).Build()
-	return c, reads
-}
-
-func TestPlatformsOfTheNodesThatRunTheDigest(t *testing.T) {
-	reader, reads := nodeReader(clusterNodes()...)
-
-	platforms, err := scanPlatforms(t.Context(), reader, []corev1.Pod{
-		podOn("app-0", "node-arm64", corev1.PodRunning), podOn("app-1", "node-arm64-b", corev1.PodRunning),
-	})
+	got, err := readPresence([]collector.Input{
+		presenceInput(t, localCluster, evidence.DigestKindRepoDigest, repositories, platforms...),
+	}, localCluster)
 
 	require.NoError(t, err)
-	require.Equal(t, []string{linuxARM64}, platforms)
-	require.Equal(t, nodeReads{gets: 2}, *reads, "the nodes of the pods are read one by one, never listed")
+	require.Len(t, got.repositories, maxRepositories)
+	require.Len(t, got.pods, maxPods)
 }
 
-// A pod that the scheduler hasn't put on a node yet runs nowhere, so it says nothing about the
-// platforms.
-func TestPlatformsIgnoreAPodThatIsNotScheduled(t *testing.T) {
-	reader, _ := nodeReader(clusterNodes()...)
-
-	platforms, err := scanPlatforms(t.Context(), reader, []corev1.Pod{
-		podOn("app-0", "node-arm64", corev1.PodRunning), podOn("app-1", "", corev1.PodPending),
-	})
-
-	require.NoError(t, err)
-	require.Equal(t, []string{linuxARM64}, platforms)
-}
-
-// Every pod that the scheduler put on a node counts, whatever its phase: a pod that still pulls an
-// image of another container, and the finished pod of a Job, run or ran the digest there.
-func TestPlatformsCountEveryScheduledPod(t *testing.T) {
-	reader, _ := nodeReader(clusterNodes()...)
-
-	platforms, err := scanPlatforms(t.Context(), reader, []corev1.Pod{
-		podOn("app-0", "node-arm64", corev1.PodPending), podOn("job-0", "node-amd64", corev1.PodSucceeded),
-	})
-
-	require.NoError(t, err)
-	require.Equal(t, []string{linuxAMD64, linuxARM64}, platforms)
-}
-
-// A pod that the scheduler hasn't put anywhere yet says no platform, and neither does the cluster: the collector
-// reads nodes one at a time, and doesn't list them. A pod that runs the digest has been scheduled, so this is a
-// request whose pods aren't running yet, which fails, and is asked for again later.
-func TestPlatformsFailWhenNoPodIsScheduled(t *testing.T) {
-	reader, reads := nodeReader(clusterNodes()...)
-
-	_, err := scanPlatforms(t.Context(), reader, []corev1.Pod{podOn("app-0", "", corev1.PodPending)})
-
-	require.ErrorIs(t, err, errNoPlatform)
-	require.Equal(t, nodeReads{}, *reads)
-}
-
-// A node says its platform only with both labels; without them, it is skipped, and so is a node that
-// is gone.
-func TestPlatformsSkipANodeThatDoesNotSayItsPlatform(t *testing.T) {
-	reader, _ := nodeReader(clusterNodes()...)
-
-	platforms, err := scanPlatforms(t.Context(), reader, []corev1.Pod{
-		podOn("app-0", "node-unlabelled", corev1.PodRunning), podOn("app-1", "node-gone", corev1.PodRunning),
-		podOn("app-2", "node-amd64", corev1.PodRunning),
-	})
-	require.NoError(t, err)
-	require.Equal(t, []string{linuxAMD64}, platforms)
-
-	_, err = scanPlatforms(t.Context(), reader, []corev1.Pod{
-		podOn("app-0", "node-unlabelled", corev1.PodRunning), podOn("app-1", "node-gone", corev1.PodRunning),
-	})
-	require.ErrorIs(t, err, errNoPlatform)
-}
-
-// A label value that isn't a platform as the API writes one is no platform either.
-func TestPlatformsSkipALabelThatIsNoPlatform(t *testing.T) {
-	reader, _ := nodeReader(labelledNode("node-odd", "Linux", "amd64"), labelledNode("node-amd64", "linux", "amd64"))
-
-	platforms, err := scanPlatforms(t.Context(), reader, []corev1.Pod{
-		podOn("app-0", "node-odd", corev1.PodRunning), podOn("app-1", "node-amd64", corev1.PodRunning),
-	})
-
-	require.NoError(t, err)
-	require.Equal(t, []string{linuxAMD64}, platforms)
-}
-
-// Without a node that says its platform, there is nothing to ask the scanner for.
-func TestPlatformsFailWhenNoNodeSaysItsPlatform(t *testing.T) {
-	reader, _ := nodeReader(labelledNode("node-unlabelled", "linux", ""))
-
-	_, err := scanPlatforms(t.Context(), reader, []corev1.Pod{podOn("app-0", "node-unlabelled", corev1.PodRunning)})
-
-	require.ErrorIs(t, err, errNoPlatform)
-}
-
-// A node that can't be read is an error, and never a node without a platform.
-func TestPlatformsReturnAFailedRead(t *testing.T) {
-	failing := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
-			return errors.New("the API server is away")
-		},
-	}).Build()
-
-	_, err := scanPlatforms(t.Context(), failing, []corev1.Pod{podOn("app-0", "node-amd64", corev1.PodRunning)})
+func TestPresenceThatIsNoPresenceFails(t *testing.T) {
+	_, err := readPresence([]collector.Input{
+		{Record: collector.Record{Type: evidence.TypePresence, Data: json.RawMessage(`[1]`)}, Cluster: localCluster},
+	}, localCluster)
 
 	require.Error(t, err)
-	require.NotErrorIs(t, err, errNoPlatform)
 }

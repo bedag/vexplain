@@ -24,7 +24,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // HealthGrace is how long after a start of the operator, or after a collector's certificate was issued again, a
@@ -41,14 +41,14 @@ var EnsureDefaultRuntimeConfig = ensureDefaultRuntimeConfig
 
 // CapabilitiesOf returns what the deployer records of a collector's answer to GetCapabilities, or why the answer is
 // malformed.
-func CapabilitiesOf(answer *collectorv1alpha1.GetCapabilitiesResponse) (*configv1alpha1.CollectorCapabilities, error) {
-	capabilities, _, err := capabilitiesOf(answer, "vexplain-system")
+func CapabilitiesOf(answer *collectorv1alpha2.GetCapabilitiesResponse) (*configv1alpha1.CollectorCapabilities, error) {
+	_, capabilities, _, err := capabilitiesOf(answer, "vexplain-system")
 	return capabilities, err
 }
 
 // CheckInfo returns the version of a collector's answer to GetInfo, or the reason and the message of a Ready
 // condition that refuses it.
-func CheckInfo(answer *collectorv1alpha1.GetInfoResponse) (version, reason, message string) {
+func CheckInfo(answer *collectorv1alpha2.GetInfoResponse) (version, reason, message string) {
 	version, refused := checkInfo(answer)
 	if refused != nil {
 		return "", refused.reason, refused.message
@@ -56,14 +56,14 @@ func CheckInfo(answer *collectorv1alpha1.GetInfoResponse) (version, reason, mess
 	return version, "", ""
 }
 
-// SourcesOf returns what the deployer records of the sources in a collector's answer to GetInfo, or the reason and the
+// FeedsOf returns what the deployer records of the feeds in a collector's answer to GetInfo, or the reason and the
 // message of a Ready condition that refuses it.
-func SourcesOf(answer *collectorv1alpha1.GetInfoResponse) (sources []configv1alpha1.CollectorSource, reason, message string) {
-	sources, refused := sourcesOf(answer)
+func FeedsOf(answer *collectorv1alpha2.GetInfoResponse) (feeds []configv1alpha1.CollectorFeed, reason, message string) {
+	declared, refused := feedsOf(answer)
 	if refused != nil {
 		return nil, refused.reason, refused.message
 	}
-	return sources, "", ""
+	return feedStatuses(declared), "", ""
 }
 
 // DefaultDeployment returns the Deployment that the deployer wants for the collector of obj when no template shapes
@@ -95,7 +95,7 @@ var CollectorChanged = collectorChanged
 
 // Covered says whether the operator may grant a rule that a collector declares, under the rules of a ceiling and the
 // deny list, and names the guard that refuses it when it may not.
-func Covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1alpha1.PolicyRule) (
+func Covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1alpha2.PolicyRule) (
 	ok bool, guard string) {
 	return covered(ceiling, denied, rule)
 }

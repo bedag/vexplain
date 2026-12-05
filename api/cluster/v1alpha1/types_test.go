@@ -17,10 +17,13 @@ limitations under the License.
 package v1alpha1_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
@@ -115,4 +118,20 @@ func TestDeepCopySharesNothing(t *testing.T) {
 	apitest.RequireDeepCopySharesNothing(t, rr, func(c runtime.Object) {
 		c.(*v1alpha1.Report).Results[0].Properties["urgency"] = "low"
 	})
+}
+
+func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
+	image := v1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
+	name := v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1alpha1", image, "workloads")
+	require.Equal(t, "workloads-fe72dfbdee4b4a63c548c1f8ba58bad2ba917ce1", name)
+	long := strings.Repeat("a", 63)
+	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.EvidenceName("ch.bedag.vexplain.presence.v1alpha1", image, long)))
+}
+
+func TestEvidenceIsLabelledWithItsSource(t *testing.T) {
+	e := v1alpha1.Evidence{Type: "ch.bedag.vexplain.presence.v1alpha1", Source: "workloads"}
+	e.Labels = map[string]string{"team": "kept"}
+	e.Identify()
+	require.Equal(t, map[string]string{v1alpha1.LabelSource: "workloads", "team": "kept"}, e.Labels)
+	require.Equal(t, v1alpha1.EvidenceName(e.Type, e.Subject, e.Source), e.Name)
 }

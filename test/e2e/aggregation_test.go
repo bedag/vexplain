@@ -39,6 +39,8 @@ import (
 	"k8s.io/client-go/util/cert"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/test/utils"
 )
 
@@ -53,6 +55,12 @@ const (
 	// maxRequestBytes is the request limit of vexplain's API servers: the SBOM of a large image passes tens of MiB as
 	// JSON.
 	maxRequestBytes = 64 << 20
+	// e2eSource is the source of the fixtures' records, and of the rows of the reports that a spec writes by hand.
+	e2eSource = "e2e"
+	// clusterA is the cluster that the hub's fixtures come from.
+	clusterA = "cluster-a"
+	// sbomType is the type of the Evidence that bigEvidence makes.
+	sbomType = "example.sbom.v1alpha1"
 )
 
 // The aggregation layer proves, with a server of the suite's own, that kube-apiserver proxies objects far larger than
@@ -174,10 +182,40 @@ func waitForTheAPIService(apiService, resource string) {
 	}).Should(Succeed())
 }
 
-// bigEvidence returns an Evidence of groupVersion named name, with fields besides those of every group's Evidence, as
-// JSON, whose data passes size bytes as JSON, and that data as a JSON decoder gives it. The data has the shape of an
-// SBOM: a list of packages.
-func bigEvidence(groupVersion, name string, size int, fields map[string]any) (string, any) {
+// evidenceIdentity returns the name and the labels of the Evidence that bigEvidence makes for groupVersion, about the
+// image called subject, with fields: those that vexplain's API servers require of it, since they check that the fields
+// give them. The aggregation test server checks none, so its Evidence is named subject, and has no labels.
+func evidenceIdentity(groupVersion, subject string, fields map[string]any) (string, map[string]string) {
+	about := image
+	about.Name = subject
+	switch groupVersion {
+	case clusterv1alpha1.SchemeGroupVersion.String():
+		e := clusterv1alpha1.Evidence{
+			Type:    sbomType,
+			Source:  e2eSource,
+			Subject: clusterv1alpha1.ObjectRef{Group: about.Group, Kind: about.Kind, Name: about.Name},
+		}
+		e.Identify()
+		return e.Name, e.Labels
+	case fleetv1alpha1.SchemeGroupVersion.String():
+		cluster, _ := fields["cluster"].(string)
+		e := fleetv1alpha1.Evidence{Cluster: &cluster, Type: sbomType, Source: e2eSource, Subject: about}
+		e.Identify()
+		return e.Name, e.Labels
+	}
+	return subject, nil
+}
+
+// evidenceNameOf returns the name of the Evidence that bigEvidence makes for the same arguments.
+func evidenceNameOf(groupVersion, subject string, fields map[string]any) string {
+	name, _ := evidenceIdentity(groupVersion, subject, fields)
+	return name
+}
+
+// bigEvidence returns an Evidence of groupVersion about the image called subject, with fields besides those of every
+// group's Evidence, as JSON, whose data passes size bytes as JSON, and that data as a JSON decoder gives it. The data
+// has the shape of an SBOM: a list of packages. Its name is evidenceNameOf the same arguments.
+func bigEvidence(groupVersion, subject string, size int, fields map[string]any) (string, any) {
 	var data bytes.Buffer
 	data.WriteString(`{"packages":[`)
 	for i := 0; data.Len() <= size; i++ {
@@ -189,14 +227,21 @@ func bigEvidence(groupVersion, name string, size int, fields map[string]any) (st
 	data.WriteString(`]}`)
 	var decoded any
 	Expect(json.Unmarshal(data.Bytes(), &decoded)).To(Succeed())
+	name, labels := evidenceIdentity(groupVersion, subject, fields)
+	about := image
+	about.Name = subject
+	metadata := map[string]any{"name": name}
+	if labels != nil {
+		metadata["labels"] = labels
+	}
 	evidence := map[string]any{
 		"apiVersion": groupVersion,
 		"kind":       "Evidence",
-		"metadata":   map[string]any{"name": name},
-		"type":       "example.sbom.v1alpha1",
-		"source":     "e2e",
+		"metadata":   metadata,
+		"type":       sbomType,
+		"source":     e2eSource,
 		"time":       "2026-11-28T00:00:00Z",
-		"subject":    image,
+		"subject":    about,
 		"data":       json.RawMessage(data.Bytes()),
 	}
 	maps.Copy(evidence, fields)

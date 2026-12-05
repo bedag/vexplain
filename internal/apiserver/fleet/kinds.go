@@ -23,11 +23,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
@@ -52,15 +52,24 @@ func Kinds() []registry.Kind {
 			e := *obj.(*v1alpha1.Evidence)
 			var errs field.ErrorList
 			e.Data, errs = registry.StandInData(e.Data)
+			e.BinaryData = nil // the request limit bounds it, and the server never decodes it
 			return &e, errs
 		},
 		KeepsNoManagedFields: true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			// A record holds what one cluster delivered, so each cluster that it names is its own.
 			e := obj.(*v1alpha1.Evidence)
-			var errs field.ErrorList
+			errs := registry.EvidenceForm(e.Data, e.BinaryData, (*string)(e.DataContentEncoding))
+			// The engine, the copier and a reader of the triage plane find a record by its name and its labels, so a
+			// record whose own disagreed with its fields would hide from them or twin another.
+			errs = append(errs, registry.EvidenceIdentity(e.Name, v1alpha1.EvidenceName(e.Type, e.Subject, e.Source, e.Cluster),
+				e.Labels, e.DerivedLabels())...)
+			// A record holds what one cluster delivered, so each cluster that it names is its own. What the hub produces,
+			// a record without a cluster, may name any: a hub collector's records about Kubernetes objects do.
+			if e.Cluster == nil {
+				return errs
+			}
 			check := func(path *field.Path, cluster *string) {
-				if cluster != nil && *cluster != ptr.Deref(e.Cluster, "") {
+				if cluster != nil && *cluster != *e.Cluster {
 					errs = append(errs, field.Invalid(path, *cluster, "must be the record's cluster"))
 				}
 			}
@@ -69,6 +78,32 @@ func Kinds() []registry.Kind {
 				check(field.NewPath("resources").Index(i).Child("cluster"), r.Cluster)
 			}
 			return errs
+		},
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("Type", "The evidence type."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Type }},
+			{Definition: registry.StringColumn("Subject", "What the record is about."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					s := obj.(*v1alpha1.Evidence).Subject
+					return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
+				}},
+			{Definition: registry.StringColumn("Source", "The Collector that delivered the record."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Source }},
+			{Definition: registry.StringColumn("Cluster", "The cluster that the record came from."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					if c := obj.(*v1alpha1.Evidence).Cluster; c != nil {
+						return *c
+					}
+					return nil
+				}},
+			{Definition: registry.StringColumn("Coverage", "How much of the subject the record covers."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return registry.CoverageCell(obj.(*v1alpha1.Evidence).CoveragePercent)
+				}},
+			{Definition: registry.StringColumn("Age", "How long ago the record was made."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					return registry.AgeCell(obj.(*v1alpha1.Evidence).Time.Time, now)
+				}},
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "results"},

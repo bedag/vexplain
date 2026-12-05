@@ -73,6 +73,9 @@ type failingKinds struct{}
 
 func (failingKinds) Kubernetes(schema.GroupKind) (bool, error) { return false, errNoDiscovery }
 
+// about is a type whose records are about kinds, without a schema.
+func about(kinds ...schema.GroupKind) playbook.Type { return playbook.Type{Subjects: kinds} }
+
 // near is a selector with an operator that label selectors don't have.
 var near = &metav1.LabelSelector{
 	MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "zone", Operator: "Near", Values: []string{"zone-a"}}},
@@ -162,7 +165,7 @@ func TestReadiness(t *testing.T) {
 			"nothing produces the findings type example.vulnerable-packages.v1alpha1"},
 		{"a findings type about another kind than the subject", cves,
 			func(f fixtures) {
-				f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subject: playbooktest.Deployment})
+				f.catalog.SetType(playbooktest.VulnerablePackages, about(playbooktest.Deployment))
 			},
 			false, configv1alpha1.ReasonInvalid, "spec.findings.type: example.vulnerable-packages.v1alpha1 is about " +
 				"apps/Deployment, not the subject kind vexplain.bedag.ch/Image"},
@@ -240,20 +243,60 @@ func TestUnfedRulesAreListedAndThePlaybookStaysReady(t *testing.T) {
 	require.Equal(t, want, plan.Readiness(), "runs share a plan, so a caller gets a copy")
 }
 
+// A type that Collectors of two names declare has two producers, and none of its readers runs until one goes.
+func TestAConflictingTypeKeepsItsRulesFromCompiling(t *testing.T) {
+	const conflict = "produced by grants-a and grants-b, and a type has one producer"
+	t.Run("an input's type", func(t *testing.T) {
+		f := roleReview()
+		f.catalog.SetType(playbooktest.Grants, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Role}, Conflict: conflict})
+		got := f.compile(t).Readiness()
+		require.Equal(t, configv1alpha1.ReasonRuleInvalid, got.Reason)
+		require.Equal(t, "the rule platform-default doesn't compile: spec.inputs[role]: its type example.grants.v1alpha1 is "+
+			conflict, got.Message)
+		require.Empty(t, got.Unfed, "a type in conflict has producers")
+	})
+	t.Run("the findings type", func(t *testing.T) {
+		f := cves()
+		f.catalog.SetType(playbooktest.VulnerablePackages,
+			playbook.Type{Subjects: []schema.GroupKind{playbooktest.Image}, Conflict: conflict})
+		got := f.compile(t).Readiness()
+		require.Equal(t, configv1alpha1.ReasonInvalid, got.Reason)
+		require.Equal(t, "spec.findings.type: example.vulnerable-packages.v1alpha1 is "+conflict, got.Message)
+	})
+}
+
+// A key is a name, which two kinds could each hold: a type read by key has one subject kind.
+func TestATypeReadByKeyHasOneSubjectKind(t *testing.T) {
+	address := schema.GroupKind{Group: "example.com", Kind: "Address"}
+	f := roleReview()
+	byName := answersInput
+	byName.Key = ptr.To("'a.example'")
+	r := f.rules[playbooktest.ReadOnly]
+	r.Spec.Inputs = append(r.Spec.Inputs, byName)
+	require.True(t, f.compile(t).Readiness().Ready, "of a type about example.com/Host")
+
+	f.catalog.SetType(playbooktest.HostAnswers, about(playbooktest.Host, address))
+	got := f.compile(t).Readiness()
+	require.Equal(t, configv1alpha1.ReasonRuleInvalid, got.Reason)
+	require.Equal(t, "the rule read-only doesn't compile: spec.inputs[answers]: its type example.host-answers.v1alpha1 is "+
+		"about example.com/Host and example.com/Address, and a key names a subject of one kind", got.Message)
+}
+
 func TestSchemasTypeTheInputsAndTheFinding(t *testing.T) {
 	object := func() *spec.Schema { return new(spec.Schema).Typed("object", "") }
 	grants := &openapi.Schema{Schema: object().SetProperty("rules",
 		*spec.ArrayProperty(object().SetProperty("verbs", *spec.ArrayProperty(spec.StringProperty()))))}
 	entry := object().SetProperty("vulnerabilityID", *spec.StringProperty()).SetProperty("packageID", *spec.StringProperty())
 	findings := &openapi.Schema{Schema: object().SetProperty("vulnerabilities", *spec.ArrayProperty(entry))}
+	images := []schema.GroupKind{playbooktest.Image}
 
 	// typedGrants leaves read-only alone in the role review, since platform-default reads a field that the schema lacks.
 	typedGrants := func(f fixtures) {
 		f.pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
-		f.catalog.SetType(playbooktest.Grants, playbook.Type{Subject: playbooktest.Role, Schema: grants})
+		f.catalog.SetType(playbooktest.Grants, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Role}, Schema: grants})
 	}
 	typedFindings := func(f fixtures) {
-		f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subject: playbooktest.Image, Schema: findings})
+		f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subjects: images, Schema: findings})
 	}
 	tests := []struct {
 		name     string
@@ -281,7 +324,7 @@ func TestSchemasTypeTheInputsAndTheFinding(t *testing.T) {
 			[]string{"the rule affected doesn't compile: spec.messageExpression: ", "undefined field 'packageNmae'"}},
 		{"each naming a string", cves,
 			func(f fixtures) {
-				f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subject: playbooktest.Image,
+				f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subjects: images,
 					Schema: &openapi.Schema{Schema: object().SetProperty("vulnerabilities", *spec.StringProperty())}})
 			},
 			configv1alpha1.ReasonInvalid,
@@ -479,7 +522,7 @@ func TestTheFixturesMayChangeWhileCodeReadsThem(t *testing.T) {
 	}
 	t.Run("the catalog", func(t *testing.T) {
 		catalog := playbooktest.NewCatalog()
-		concurrently(func() { catalog.SetType(playbooktest.Grants, playbook.Type{Subject: playbooktest.Role}) }, func() {
+		concurrently(func() { catalog.SetType(playbooktest.Grants, about(playbooktest.Role)) }, func() {
 			_, err := playbook.Compile(playbooktest.RoleReview(), playbooktest.Rules(), catalog, 0, playbooktest.NewKinds())
 			require.NoError(t, err)
 		})

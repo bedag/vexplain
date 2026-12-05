@@ -20,26 +20,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 const (
-	// eventType is the type of the evidence that this collector produces. It is named in reverse-DNS by whoever
+	// recordType is the type of the records that this collector produces. It is named in reverse-DNS by whoever
 	// defines it, which is you: use a domain of your own, and a version. A change that breaks the shape of the
 	// data needs a new version, such as v1alpha2.
-	eventType = "com.example.hello.v1alpha1"
-	// defaultGreeting and defaultWorkload are what the collector says, and to whom, when its settings don't say
-	// otherwise.
-	defaultGreeting = "Hello"
-	defaultWorkload = "web"
+	recordType = "com.example.hello.v1alpha1"
+	// defaultGreeting and defaultNamespace are what the collector says, and about which Namespace, when its
+	// settings don't say otherwise.
+	defaultGreeting  = "Hello"
+	defaultNamespace = "team-a"
 )
 
-// helloSchema is the JSON Schema of the data of a hello event. Whoever writes a rule about the type reads it, and
-// the conformance suite checks every event against it. Say in each description what the field means, and what the
-// coverage of the evidence counts.
+// helloSchema is the JSON Schema of the data of a hello record. Whoever writes a rule about the type reads it, and
+// the conformance suite checks every record against it. Say in each description what the field means.
 const helloSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
@@ -47,7 +48,7 @@ const helloSchema = `{
   "required": ["greeting"],
   "properties": {
     "greeting": {
-      "description": "What the collector says about the workload.",
+      "description": "What the collector says about the namespace.",
       "type": "string",
       "minLength": 1
     }
@@ -68,8 +69,8 @@ const settingsSchema = `{
       "minLength": 1,
       "maxLength": 64
     },
-    "workload": {
-      "description": "The Deployment in team-a that the collector greets. It is web when the settings don't say.",
+    "namespace": {
+      "description": "The Namespace that the collector greets. It is team-a when the settings don't say.",
       "type": "string",
       "maxLength": 63,
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
@@ -77,25 +78,25 @@ const settingsSchema = `{
   }
 }`
 
-// version is the version of the collector, which GetInfo reports. vexplain stores evidence at it, so that a new
-// version replaces what an old one delivered. The build sets it: see the Makefile.
+// version is the version of the collector, which GetInfo reports and the Collector's status shows. The build sets
+// it: see the Makefile.
 var version = "0.1.0"
 
 // settings are the collector's settings, as the schema above describes them.
 type settings struct {
-	Greeting string `json:"greeting"`
-	Workload string `json:"workload"`
+	Greeting  string `json:"greeting"`
+	Namespace string `json:"namespace"`
 }
 
-// helloData is the data of a hello event, as helloSchema describes it.
+// helloData is the data of a hello record, as helloSchema describes it.
 type helloData struct {
 	Greeting string `json:"greeting"`
 }
 
 // hello is the collector. Every collector implements collector.Collector, which describes it: Info and
-// Capabilities. One that streams evidence also implements collector.Watcher, as this one does. One with operations
-// would implement collector.Invoker, and one that checks its settings beyond their schema
-// collector.SettingsValidator.
+// Capabilities. One that streams records also implements collector.Watcher, as this one does. One with operations
+// would implement collector.Invoker, one with schedules collector.Firer, one with feeds of its own
+// collector.Feeder, and one that checks its settings beyond their schema collector.SettingsValidator.
 type hello struct{}
 
 func (h *hello) Info() collector.Info {
@@ -104,22 +105,27 @@ func (h *hello) Info() collector.Info {
 
 // Capabilities say what the collector does. The SDK reads them once, when it starts, and holds the collector to
 // them: it refuses to start a collector whose capabilities contradict themselves, and it ends a stream that sends
-// evidence of a type that they don't list.
+// a record of a type that they don't list.
 func (h *hello) Capabilities() collector.Capabilities {
 	return collector.Capabilities{
 		// Roles say where the collector runs: in a cluster, next to its workloads (the spoke), or on the hub.
 		Roles: []collector.Role{collector.RoleSpoke},
-		// Produces lists the types of evidence, each with its scope, and the schema of its data. Spoke evidence
-		// stays in its cluster, and hub evidence goes to the hub, which collects it across clusters.
-		Produces: []collector.EvidenceType{{Type: eventType, Scope: collector.ScopeSpoke, Schema: []byte(helloSchema)}},
-		Watches:  true,
+		// Produces lists the types of records. Each has the kinds that its records are about (Subjects), the
+		// schema of its data, and, when its records go stale, a MaxAge. The kinds of the objects that a record
+		// names besides its subject go in Resources.
+		Produces: []collector.EvidenceType{{
+			Type:     recordType,
+			Subjects: []schema.GroupKind{{Kind: "Namespace"}},
+			Schema:   []byte(helloSchema),
+		}},
+		Watches: true,
 		// Permissions list what the collector needs from the Kubernetes API, as RBAC rules. This one needs none.
 		SettingsSchema: []byte(settingsSchema),
 	}
 }
 
-// Watch sends a snapshot of the collector's evidence, and then each change, until ctx ends. Every Watch has a
-// stream of its own, and starts with a snapshot of its own, so that vexplain can reconnect at any time.
+// Watch sends the collector's records, and then each change, until ctx ends. Every Watch has a stream of its own,
+// and starts with the current records, so that vexplain can reconnect at any time.
 func (h *hello) Watch(ctx context.Context, req collector.WatchRequest, sink collector.Sink) error {
 	var s settings
 	if err := json.Unmarshal(req.Settings, &s); err != nil {
@@ -128,38 +134,38 @@ func (h *hello) Watch(ctx context.Context, req collector.WatchRequest, sink coll
 	if s.Greeting == "" {
 		s.Greeting = defaultGreeting
 	}
-	if s.Workload == "" {
-		s.Workload = defaultWorkload
+	if s.Namespace == "" {
+		s.Namespace = defaultNamespace
 	}
-
-	// The evidence is about a workload. Its subject is workload/<cluster>/<namespace>/<Kind>[.<group>]/<name>,
-	// and the cluster is the one that vexplain's context names.
-	about := subject.ForWorkload(subject.Workload{
-		Cluster: req.Context.Cluster, Namespace: "team-a", Group: "apps", Kind: "Deployment", Name: s.Workload,
-	})
-	greeting, err := evidence.New(eventType, about, helloData{Greeting: s.Greeting},
-		evidence.WithSource("/clusters/"+req.Context.Cluster+"/collectors/hello"),
-		// The coverage says how much of the subject the evidence covers, as a percentage that the type's
-		// documentation explains. This collector looks at all of what it says something about.
-		evidence.WithCoverage(100))
+	data, err := json.Marshal(helloData{Greeting: s.Greeting})
 	if err != nil {
 		return err
 	}
 
-	// A snapshot is everything that the collector has now: SnapshotStart, an event for each piece of evidence,
-	// and SnapshotEnd. Only a snapshot that ended is complete, so vexplain takes nothing of it before.
-	if err := sink.SnapshotStart(); err != nil {
+	// A record is the current state of one fact: its type, about one subject, from this collector. The subject is
+	// of a kind that the type declares, and a newer record of the same type and subject replaces it.
+	greeting := collector.Record{
+		Type:    recordType,
+		Subject: collector.Ref{Kind: "Namespace", Name: s.Namespace},
+		Time:    time.Now(),
+		// The coverage says how much of the subject the collector looked at, as a percentage that the type's
+		// documentation explains. This collector looks at all of what it says something about.
+		CoveragePercent: ptr.To[int32](100),
+		Data:            data,
+	}
+
+	// The records that exist now go first, each with Put, and Synced ends them. Only a stream that got this far
+	// is complete, so vexplain takes nothing of it before.
+	if err := sink.Put(greeting); err != nil {
 		return err
 	}
-	if err := sink.Event(greeting); err != nil {
-		return err
-	}
-	if err := sink.SnapshotEnd(); err != nil {
+	if err := sink.Synced(); err != nil {
 		return err
 	}
 
-	// Changes come after the snapshot: sink.Event for evidence that is new or changed, and sink.Tombstone for
-	// evidence that is gone. This collector has nothing to watch, so it waits until vexplain ends the stream.
+	// Changes come after Synced: Put for a record that is new or changed, and Delete for one that is gone. The
+	// SDK sends a bookmark now and then to say that the stream is alive. This collector has nothing to watch, so
+	// it waits until vexplain ends the stream.
 	<-ctx.Done()
 	return ctx.Err()
 }

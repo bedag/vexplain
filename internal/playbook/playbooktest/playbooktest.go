@@ -53,6 +53,7 @@ var (
 	Role          = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "Role"}
 	ClusterRole   = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "ClusterRole"}
 	Deployment    = schema.GroupKind{Group: "apps", Kind: "Deployment"}
+	StatefulSet   = schema.GroupKind{Group: "apps", Kind: "StatefulSet"}
 	Namespace     = schema.GroupKind{Kind: "Namespace"}
 	Image         = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Image"}
 	Host          = schema.GroupKind{Group: "example.com", Kind: "Host"}
@@ -147,27 +148,31 @@ var introduced = map[schema.GroupKind]bool{Image: true, Host: true, Vulnerabilit
 // Catalog is a playbook.Catalog that a test sets; NewCatalog makes one. Its methods hold a lock, so that a test may
 // change it while code reads it.
 type Catalog struct {
-	mu       sync.Mutex
-	types    map[string]playbook.Type // what the collectors produce; nothing produces a type that isn't in it
-	maxAges  map[string]time.Duration // by type, for every source; absent: 0
-	unsynced bool
+	mu         sync.Mutex
+	types      map[string]playbook.Type // what the collectors produce; nothing produces a type that isn't in it
+	maxAges    map[string]time.Duration // by type, for every source; absent: 0
+	outOfReach map[[2]string]bool       // the collectors without a fresh heartbeat, by source and cluster
+	unsynced   bool
 }
 
-// NewCatalog returns a synced Catalog that knows the types of the fixtures, without schemas or maximum ages. Collectors
-// introduce Image, Host and Vulnerability in it.
+// NewCatalog returns a synced Catalog that knows the types of the fixtures, each about one kind, without schemas or
+// maximum ages, and in which every collector's heartbeat is fresh. Collectors introduce Image, Host and Vulnerability
+// in it.
 func NewCatalog() *Catalog {
+	about := func(kind schema.GroupKind) playbook.Type { return playbook.Type{Subjects: []schema.GroupKind{kind}} }
 	return &Catalog{
 		types: map[string]playbook.Type{
-			Grants:             {Subject: Role},
-			Attest:             {Subject: Role},
-			Presence:           {Subject: Image},
-			VulnerablePackages: {Subject: Image},
-			WorkloadConfig:     {Subject: Deployment},
-			NamespacePolicy:    {Subject: Namespace},
-			HostAnswers:        {Subject: Host},
-			KnownExploited:     {Subject: Vulnerability},
+			Grants:             about(Role),
+			Attest:             about(Role),
+			Presence:           about(Image),
+			VulnerablePackages: about(Image),
+			WorkloadConfig:     about(Deployment),
+			NamespacePolicy:    about(Namespace),
+			HostAnswers:        about(Host),
+			KnownExploited:     about(Vulnerability),
 		},
-		maxAges: map[string]time.Duration{},
+		maxAges:    map[string]time.Duration{},
+		outOfReach: map[[2]string]bool{},
 	}
 }
 
@@ -190,6 +195,13 @@ func (c *Catalog) SetMaxAge(evidenceType string, d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.maxAges[evidenceType] = d
+}
+
+// SetFresh makes the heartbeat of the collector source from cluster fresh, or, with false, stale or gone.
+func (c *Catalog) SetFresh(source, cluster string, fresh bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.outOfReach[[2]string{source, cluster}] = !fresh
 }
 
 // SetSynced sets what Synced answers: false, as before a catalog has loaded.
@@ -224,12 +236,20 @@ func (c *Catalog) MaxAge(evidenceType, _ string) time.Duration {
 	return c.maxAges[evidenceType]
 }
 
+// Fresh says whether the heartbeat of the collector source from cluster is fresh, whatever the time: true unless the
+// test made it stale.
+func (c *Catalog) Fresh(source, cluster string, _ time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.outOfReach[[2]string{source, cluster}]
+}
+
 // Kinds is a playbook.Kinds that knows the kinds it holds.
 type Kinds map[schema.GroupKind]bool
 
-// NewKinds returns Kinds that know Role, ClusterRole, Deployment and Namespace.
+// NewKinds returns Kinds that know Role, ClusterRole, Deployment, StatefulSet and Namespace.
 func NewKinds() Kinds {
-	return Kinds{Role: true, ClusterRole: true, Deployment: true, Namespace: true}
+	return Kinds{Role: true, ClusterRole: true, Deployment: true, StatefulSet: true, Namespace: true}
 }
 
 // Kubernetes says whether k holds gk.

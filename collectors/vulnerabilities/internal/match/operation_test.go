@@ -29,21 +29,22 @@ import (
 	"testing"
 	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/bedag/vexplain/collectors/vulnerabilities/internal/grype"
 	"github.com/bedag/vexplain/collectors/vulnerabilities/internal/match"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 // These tests run the vulnerabilities collector on a fake Grype, which answers from memory, and call its operation and its
@@ -58,40 +59,37 @@ const (
 	version       = "0.2.0"
 	clusterName   = "cluster-a"
 	matchName     = "match"
-	describeName  = "describe"
-	// debianCVE is the vulnerability of the testdata of describe.
-	debianCVE = "CVE-2026-111497"
-	// databaseSchedule is the schedule on which the operator has the database updated.
+	// databaseSchedule is the schedule on which the operator has the database updated, and databaseFeed the feed that
+	// is the version of the database in use.
 	databaseSchedule = "database"
-	// imageContentsType is the scanner's own type of evidence, which the vulnerabilities collector doesn't consume:
-	// its SBOM is evidence of the core type sbom.
-	imageContentsType = "ch.bedag.vexplain.scanner.image-contents.v1alpha1"
-	// The platform of the manifest.
-	platform = "linux/arm64/v8"
-
-	notReady     = "NotReady"
-	invalidInput = "InvalidInput"
-	internal     = "Internal"
+	databaseFeed     = "vulnerability-db"
+	// The platforms that the image runs on, as its pods run them.
+	platform, otherPlatform = "linux/arm64", "linux/amd64"
 
 	pkgA, pkgB = "pkg-a", "pkg-b"
 	typeAPK    = "apk"
 	typeRPM    = "rpm"
-	// The two packages of Alpine 3.12 that the SBOM of the manifest holds, by their names and versions, and Syft, which
+	// The two packages of Alpine 3.12 that the SBOM of the image holds, by their names and versions, and Syft, which
 	// found them.
 	brotliName, brotliVersion = "brotli-libs", "1.0.9-r1"
 	muslName, muslVersion     = "musl", "1.1.24-r8"
 	// muslFixed is the version of musl that fixes CVE-2020-28928.
 	muslFixed = "1.1.24-r10"
 	syft      = "syft"
+	// The CVSS version and a severity of the matches.
+	cvss31, medium, fixedState = "3.1", "Medium", "fixed"
 	// syftVersion is the version of Syft that made the SBOMs of the tests.
 	syftVersion = "1.55.0"
-	// The calls of the sink, as their names.
-	callStart, callEnd, callChanged = "SnapshotStart", "SnapshotEnd", "SourceChanged"
 )
 
 var (
-	// digest is the manifest that the SBOM is about.
-	digest = "sha256:" + strings.Repeat("cd", 32)
+	// digest is the image that the SBOM is about, and the manifests are the platforms' that were scanned.
+	digest        = "sha256:" + strings.Repeat("cd", 32)
+	manifestARM64 = "sha256:" + strings.Repeat("ab", 32)
+	manifestAMD64 = "sha256:" + strings.Repeat("ef", 32)
+
+	// now is the time of the records.
+	now = time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
 
 	dbOne = grype.Database{Version: "v6.1.10+2026-10-30T06:23:28Z", Built: time.Date(2026, 10, 30, 6, 23, 28, 0, time.UTC)}
 	dbTwo = grype.Database{Version: "v6.1.10+2026-10-31T06:24:11Z", Built: time.Date(2026, 10, 31, 6, 24, 11, 0, time.UTC)}
@@ -99,10 +97,10 @@ var (
 	critical = grype.Match{
 		VulnerabilityID: "CVE-2026-111497", PackageID: pkgA, Severity: "Critical", FixState: "unknown",
 		KnownExploited: true, PackageName: brotliName, PackageVersion: brotliVersion, PackageType: typeAPK,
-		CVSS: []grype.CVSS{{Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
+		CVSS: []grype.CVSS{{Version: cvss31, Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 	}
 	fixed = grype.Match{
-		VulnerabilityID: "CVE-2020-28928", PackageID: pkgB, Severity: "Medium", FixState: "fixed",
+		VulnerabilityID: "CVE-2020-28928", PackageID: pkgB, Severity: medium, FixState: fixedState,
 		FixedVersions: []string{muslFixed}, PackageName: muslName, PackageVersion: muslVersion, PackageType: typeAPK,
 	}
 )
@@ -130,8 +128,8 @@ type fakeGrype struct {
 	gate    chan struct{}
 	// running counts the matches that run, and mostRunning the most that ran at once.
 	running, mostRunning int
-	// searches counts the searches.
-	searches int
+	// byDocument, when set, answers a match from the document that it is asked to read, instead of matches.
+	byDocument func(document []byte) []grype.Match
 }
 
 func newGrype(db *grype.Database, matches ...grype.Match) *fakeGrype {
@@ -162,6 +160,9 @@ func (g *fakeGrype) Match(ctx context.Context, sbomPath string) ([]grype.Match, 
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+	if g.byDocument != nil {
+		return g.byDocument(content), matchErr
 	}
 	return matches, matchErr
 }
@@ -202,22 +203,6 @@ func (g *fakeGrype) Status(context.Context) (grype.Database, error) {
 	}
 	return *g.db, nil
 }
-
-// Search answers from the testdata of describe: what Grype printed for a Debian CVE. It counts the searches.
-func (g *fakeGrype) Search(context.Context, ...string) ([]byte, []byte, error) {
-	g.mu.Lock()
-	g.searches++
-	g.mu.Unlock()
-	records, err := os.ReadFile(filepath.Join(describeTestdata, "debian-records.json"))
-	if err != nil {
-		return nil, nil, err
-	}
-	packages, err := os.ReadFile(filepath.Join(describeTestdata, "debian-packages.json"))
-	return records, packages, err
-}
-
-// describeTestdata holds what Grype printed for the searches of describe's tests.
-var describeTestdata = filepath.Join("..", "describe", "testdata")
 
 func (g *fakeGrype) updateCount() int {
 	g.mu.Lock()
@@ -270,120 +255,251 @@ func (c *clock) tick(t *testing.T) {
 
 // collectorOf returns the vulnerabilities collector on the fake Grype, whose database directory is dir.
 func collectorOf(g *fakeGrype, dir string, c *clock) *match.Collector {
-	return match.New(match.Options{Name: collectorName, Version: version, Grype: g, DBDir: dir, After: c.After})
+	return match.New(match.Options{Name: collectorName, Version: version, Grype: g, DBDir: dir, After: c.After,
+		Now: func() time.Time { return now }})
 }
 
-// exampleSBOM is the SBOM of the manifest: two packages of Alpine 3.12, one built from a source package of another
-// name, as Syft found them.
+// imageRef is the image of the digest, as a record names its subject.
+func imageRef(name string) collector.Ref {
+	return collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: name}
+}
+
+// scanned is a platform of an SBOM that was scanned, with the distribution and the producer that the scan found.
+func scanned(name, manifest string) evidence.SBOMPlatform {
+	return evidence.SBOMPlatform{
+		Platform: name, Digest: manifest, CoveragePercent: 100,
+		Distro:   &evidence.Distro{ID: "alpine", Version: "3.12.0"},
+		Producer: &evidence.Producer{Name: syft, Version: syftVersion},
+	}
+}
+
+// exampleSBOM is the SBOM of the image on one platform: two packages of Alpine 3.12, one built from a source package of
+// another name, as Syft found them.
 func exampleSBOM() evidence.SBOM {
 	return evidence.SBOM{
-		Distro: &evidence.Distro{ID: "alpine", Version: "3.12.0"},
 		Packages: []evidence.SBOMPackage{
 			{
-				ID: pkgA, Name: brotliName, Version: brotliVersion, Type: typeAPK,
+				ID: pkgA, Name: brotliName, Version: brotliVersion, Type: typeAPK, Platforms: []string{platform},
 				PURL: "pkg:apk/alpine/brotli-libs@1.0.9-r1?arch=x86_64&distro=alpine-3.12.0&upstream=brotli",
 				CPEs: []string{"cpe:2.3:a:brotli-libs:brotli-libs:1.0.9-r1:*:*:*:*:*:*:*"},
 			},
 			{
-				ID: pkgB, Name: muslName, Version: muslVersion, Type: typeAPK,
+				ID: pkgB, Name: muslName, Version: muslVersion, Type: typeAPK, Platforms: []string{platform},
 				PURL: "pkg:apk/alpine/musl@1.1.24-r8?arch=x86_64&distro=alpine-3.12.0",
 				CPEs: []string{"cpe:2.3:a:musl-libc:musl:1.1.24-r8:*:*:*:*:*:*:*"},
 			},
 		},
-		Producer: evidence.Producer{Name: syft, Version: syftVersion},
+		Platforms: []evidence.SBOMPlatform{scanned(platform, manifestARM64)},
 	}
 }
 
-// sbomEvent returns the sbom evidence about the manifest, whose data is sbom, as the scanner delivers it.
-func sbomEvent(t *testing.T, sbom any) cloudevents.Event {
+// sbomInput returns the SBOM record of the image, whose data is sbom, with the coverage, as vexplain hands it to match.
+func sbomInput(t *testing.T, sbom any, coverage int32) collector.Input {
 	t.Helper()
-	e, err := evidence.New(evidence.TypeSBOM, subject.Manifest(digest), sbom,
-		evidence.WithPlatform(platform), evidence.WithCoverage(100),
-		evidence.WithSource("/clusters/"+clusterName+"/collectors/scanner"))
+	data, err := json.Marshal(sbom)
 	require.NoError(t, err)
-	require.NoError(t, evidence.Validate(e))
-	return e
+	return collector.Input{
+		Record: collector.Record{
+			Type: evidence.TypeSBOM, Subject: imageRef(digest), Time: now, CoveragePercent: &coverage, Data: data,
+		},
+		Source: "scanner",
+	}
 }
 
-// matchRequest is the request of match for the manifest, with the inputs.
-func matchRequest(settings string, inputs ...cloudevents.Event) collector.InvokeRequest {
+// matchRequest is the request of match for the image, with the inputs.
+func matchRequest(settings string, inputs ...collector.Input) collector.InvokeRequest {
 	return collector.InvokeRequest{
-		Operation: matchName, Subject: subject.Manifest(digest), Parameters: json.RawMessage(`{}`),
-		Settings: json.RawMessage(settings), Inputs: inputs, Role: collector.RoleHub,
+		Operation: matchName, Subject: imageRef(digest), Settings: json.RawMessage(settings), Inputs: inputs,
 		Context: collector.Context{Cluster: clusterName},
 	}
 }
 
-// findingsOf returns the data of a findings event.
-func findingsOf(t *testing.T, e cloudevents.Event) evidence.Findings {
+// matchOf matches the SBOM, and returns the answer's one record, after checking it as the SDK's server does.
+func matchOf(t *testing.T, m *match.Collector, sbom any) collector.Record {
 	t.Helper()
-	var found evidence.Findings
-	require.NoError(t, json.Unmarshal(e.Data(), &found))
-	return found
+	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, sbom, 100)))
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	checker, err := collector.NewChecker(m.Capabilities().Produces)
+	require.NoError(t, err)
+	require.NoError(t, checker.Check(records[0]))
+	return records[0]
+}
+
+// vulnerabilitiesOf returns the data of a vulnerable-packages record.
+func vulnerabilitiesOf(t *testing.T, r collector.Record) []evidence.Match {
+	t.Helper()
+	var found evidence.VulnerablePackages
+	require.NoError(t, json.Unmarshal(r.Data, &found))
+	return found.Vulnerabilities
+}
+
+// loaded returns the vulnerabilities collector on the fake Grype, with its database loaded.
+func loaded(t *testing.T, g *fakeGrype) *match.Collector {
+	t.Helper()
+	m := collectorOf(g, t.TempDir(), newClock())
+	require.NoError(t, m.Load(t.Context()))
+	return m
 }
 
 // ---- match ----
 
-func TestMatchMakesOneFindingsEventOfTheMatchesAboutTheManifest(t *testing.T) {
-	g := newGrype(&dbOne, fixed, critical)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+func TestMatchAnswersTheVulnerablePackagesOfTheImage(t *testing.T) {
+	m := loaded(t, newGrype(&dbOne, fixed, critical))
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
+	r := matchOf(t, m, exampleSBOM())
 
-	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Len(t, events, 1)
-	e := events[0]
-	require.NoError(t, evidence.Validate(e))
-	require.Equal(t, evidence.TypeFindings, e.Type())
-	require.Equal(t, subject.Manifest(digest), e.Subject())
-	got, ok := evidence.Platform(e)
-	require.True(t, ok)
-	require.Equal(t, platform, got, "the platform of the SBOM")
-	require.Equal(t, "/hub/collectors/"+collectorName, e.Source())
-	require.Equal(t, evidence.Findings{Version: dbOne.Version, Matches: []evidence.Match{
+	require.Equal(t, evidence.TypeVulnerablePackages, r.Type)
+	require.Equal(t, imageRef(digest), r.Subject)
+	require.Equal(t, now, r.Time)
+	require.Empty(t, r.Resources)
+	require.Equal(t, []evidence.Match{
 		{
 			ID: "CVE-2020-28928/" + pkgB, Title: "CVE-2020-28928 in musl 1.1.24-r8",
 			VulnerabilityID: "CVE-2020-28928", PackageID: pkgB, PackageName: muslName, PackageVersion: muslVersion,
-			PackageType: typeAPK, Severity: "Medium", FixState: "fixed", FixedVersions: []string{muslFixed},
+			PackageType: typeAPK, Severity: medium, FixState: fixedState, FixedVersions: []string{muslFixed},
 			FixTarget: muslFixed, UpdateTarget: muslFixed,
 		},
 		{
 			ID: "CVE-2026-111497/" + pkgA, Title: "CVE-2026-111497 in brotli-libs 1.0.9-r1",
 			VulnerabilityID: "CVE-2026-111497", PackageID: pkgA, PackageName: brotliName, PackageVersion: brotliVersion,
 			PackageType: typeAPK, Severity: "Critical", FixState: "unknown", KnownExploited: true,
-			CVSS: []evidence.CVSS{{Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
+			CVSS: []evidence.CVSS{{Version: cvss31, Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 		},
-	}}, findingsOf(t, e), "severities, fix states and fixed versions, KEV and the CVSS vectors, as Grype gives them")
+	}, vulnerabilitiesOf(t, r), "severities, fix states and fixed versions, KEV and the CVSS vectors, as Grype gives them")
 }
 
-func TestMatchWithNoMatchesWritesAnEmptyList(t *testing.T) {
-	m := collectorOf(newGrype(&dbOne), t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+// A package that is vulnerable on one platform only is found, and one that is vulnerable on both is found once. Each
+// scanned platform is matched from its own packages, and a platform that wasn't scanned is not matched.
+func TestMatchFindsTheVulnerabilitiesOfEveryPlatform(t *testing.T) {
+	g := newGrype(&dbOne)
+	// Grype finds what it is asked about: brotli on every platform, and musl where the document has it.
+	g.byDocument = func(document []byte) []grype.Match {
+		found := []grype.Match{critical}
+		if strings.Contains(string(document), `"id":"`+pkgB+`"`) {
+			found = append(found, fixed)
+		}
+		return found
+	}
+	m := loaded(t, g)
+	sbom := exampleSBOM()
+	sbom.Packages[0].Platforms = []string{otherPlatform, platform}
+	sbom.Packages[1].Platforms = []string{platform} // musl is on arm64 only
+	sbom.Platforms = []evidence.SBOMPlatform{
+		scanned(otherPlatform, manifestAMD64), scanned(platform, manifestARM64),
+		{Platform: "linux/s390x", Failure: "NoMatchingPlatform"},
+	}
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
+	found := vulnerabilitiesOf(t, matchOf(t, m, sbom))
+
+	require.Len(t, found, 2)
+	ids := []string{found[0].VulnerabilityID, found[1].VulnerabilityID}
+	require.ElementsMatch(t, []string{critical.VulnerabilityID, fixed.VulnerabilityID}, ids)
+	documents, _ := g.matched()
+	require.Len(t, documents, 2, "one match for each scanned platform")
+	require.NotContains(t, string(documents[0]), pkgB, "the first platform runs no musl")
+	require.Contains(t, string(documents[1]), pkgB)
+}
+
+// Matches of one vulnerability and package that differ, such as two matchers' answers, which Grype gives in no fixed
+// order, merge into one that is the same whichever comes first, and as cautious as the most cautious of them.
+func TestMatchesOfOneVulnerabilityAndPackageMergeTheSameWayInEveryOrder(t *testing.T) {
+	vectorA, vectorB := "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H"
+	lenient := grype.Match{
+		VulnerabilityID: "CVE-2026-5", PackageID: pkgB, PackageName: muslName, PackageVersion: muslVersion,
+		PackageType: typeAPK, Severity: medium, FixState: fixedState, FixedVersions: []string{muslFixed},
+		CVSS: []grype.CVSS{{Version: cvss31, Vector: vectorA}}, EPSSPermille: new(int32(100)), EPSSDate: "2026-12-01",
+	}
+	cautious := grype.Match{
+		VulnerabilityID: "CVE-2026-5", PackageID: pkgB, PackageName: muslName, PackageVersion: muslVersion,
+		PackageType: typeAPK, Severity: "High", FixState: "not-fixed", FixedVersions: []string{"1.1.24-r12"},
+		CVSS: []grype.CVSS{{Version: "4.0", Vector: vectorB}}, KnownExploited: true,
+		EPSSPermille: new(int32(300)), EPSSDate: "2026-12-02", Aliases: []string{"GHSA-aaaa"},
+	}
+
+	answers := make([][]evidence.Match, 0, 2)
+	for _, order := range [][]grype.Match{{lenient, cautious}, {cautious, lenient}} {
+		m := loaded(t, newGrype(&dbOne, order...))
+		answers = append(answers, vulnerabilitiesOf(t, matchOf(t, m, exampleSBOM())))
+	}
+
+	require.Equal(t, answers[0], answers[1], "the same answer whichever order Grype gives the matches in")
+	require.Len(t, answers[0], 1)
+	merged := answers[0][0]
+	require.Equal(t, "High", merged.Severity)
+	require.Equal(t, "not-fixed", merged.FixState, "a state that names no fix outranks one that does")
+	require.True(t, merged.KnownExploited)
+	require.Equal(t, []string{muslFixed, "1.1.24-r12"}, merged.FixedVersions)
+	require.Equal(t, []evidence.CVSS{{Version: cvss31, Vector: vectorA}, {Version: "4.0", Vector: vectorB}}, merged.CVSS)
+	require.Equal(t, []string{"GHSA-aaaa"}, merged.Aliases)
+	require.Equal(t, new(int32(300)), merged.EPSSPermille)
+	require.Equal(t, "2026-12-02", merged.EPSSDate)
+	require.Equal(t, merged.FixTarget, merged.UpdateTarget, "the update target follows from the merged match")
+	require.NotEmpty(t, merged.UpdateTarget)
+}
+
+// Platforms of one name, such as the manifests that an arm node may pull, which scanned alike, make one document.
+func TestPlatformsThatScannedAlikeAreMatchedOnce(t *testing.T) {
+	g := newGrype(&dbOne, critical)
+	m := loaded(t, g)
+	sbom := exampleSBOM()
+	sbom.Platforms = append(sbom.Platforms, scanned(platform, manifestAMD64))
+
+	require.Len(t, vulnerabilitiesOf(t, matchOf(t, m, sbom)), 1)
+
+	documents, _ := g.matched()
+	require.Len(t, documents, 1)
+}
+
+// A platform's own document is matched as it is, with the packages of the other platforms' documents left out.
+func TestMatchRunsGrypeOnThePlatformsOwnDocument(t *testing.T) {
+	g := newGrype(&dbOne)
+	m := loaded(t, g)
+	sbom := exampleSBOM()
+	sbom.Platforms[0].Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatCycloneDXJSON,
+		Content: json.RawMessage(`{"bomFormat": "CycloneDX"}`)}
+
+	matchOf(t, m, sbom)
+
+	documents, _ := g.matched()
+	require.Len(t, documents, 1)
+	require.JSONEq(t, `{"bomFormat": "CycloneDX"}`, string(documents[0]))
+}
+
+func TestTheAnswerCarriesTheSBOMsCoverage(t *testing.T) {
+	m := loaded(t, newGrype(&dbOne, critical))
+	sbom := exampleSBOM()
+	sbom.Platforms = append(sbom.Platforms, evidence.SBOMPlatform{Platform: otherPlatform, Failure: "Unauthorized"})
+	sbom.Platforms[0].CoveragePercent = 60
+
+	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, sbom, 0)))
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Len(t, events, 1)
-	require.JSONEq(t, `{"version": "`+dbOne.Version+`", "matches": []}`, string(events[0].Data()))
+	require.Equal(t, new(int32(0)), records[0].CoveragePercent, "the SBOM record's coverage: the lowest of its platforms")
+	records, err = m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, sbom, 60)))
+	require.NoError(t, err)
+	require.Equal(t, new(int32(60)), records[0].CoveragePercent)
 }
 
-// Grype reads the packages of a Syft JSON document. The vulnerabilities collector writes one of the SBOM: each package
-// under its ID, which a match names, with its name, version, type, purl and CPEs, and with the source package of an
+func TestNoVulnerabilityIsAnEmptyList(t *testing.T) {
+	m := loaded(t, newGrype(&dbOne))
+
+	r := matchOf(t, m, exampleSBOM())
+
+	require.JSONEq(t, `{"vulnerabilities": []}`, string(r.Data))
+}
+
+// Grype reads the packages of a Syft JSON document. The vulnerabilities collector writes one of the platform's packages:
+// each under its ID, which a match names, with its name, version, type, purl and CPEs, and with the source package of an
 // OS package where Grype reads it from such a document, in its metadata: here the origin of an Alpine package, which
 // its purl names in the qualifier upstream, and which is the package itself where the purl names none, as Syft writes
-// it. The distribution is the SBOM's.
-func TestMatchRunsGrypeOnADocumentOfTheSBOMAndLeavesNoFile(t *testing.T) {
+// it. The distribution and the producer are the platform's.
+func TestMatchRunsGrypeOnADocumentOfThePlatformsPackagesAndLeavesNoFile(t *testing.T) {
 	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	m := loaded(t, g)
 
-	_, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
+	matchOf(t, m, exampleSBOM())
 
-	require.NoError(t, err)
-	require.Nil(t, failure)
 	sboms, paths := g.matched()
 	require.Len(t, sboms, 1)
 	require.JSONEq(t, `{
@@ -412,134 +528,84 @@ func TestMatchRunsGrypeOnADocumentOfTheSBOMAndLeavesNoFile(t *testing.T) {
 	require.NoFileExists(t, paths[0], "the SBOM is the image's, and stays no longer than its match")
 }
 
-func TestMatchWithoutADatabaseFailsNotReady(t *testing.T) {
+// Before the collector has a database, a match fails as Unavailable, which vexplain asks again, and runs nothing.
+func TestNoDatabaseYetIsUnavailable(t *testing.T) {
 	g := newGrype(nil)
 	m := collectorOf(g, t.TempDir(), newClock())
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
+	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100)))
 
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.NotNil(t, failure)
-	require.Equal(t, notReady, failure.Reason)
+	require.Empty(t, records)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.Equal(t, "no vulnerability database yet", status.Convert(err).Message())
 	sboms, _ := g.matched()
 	require.Empty(t, sboms, "Grype is not run without a database")
 }
 
-// describe runs on the database too: without one it fails as match does, and runs no search.
-func TestDescribeWithoutADatabaseFailsNotReady(t *testing.T) {
-	g := newGrype(nil)
-	m := collectorOf(g, t.TempDir(), newClock())
-
-	events, failure, err := m.Invoke(t.Context(), describeRequest(`{}`))
-
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.NotNil(t, failure)
-	require.Equal(t, notReady, failure.Reason)
-	require.Zero(t, g.searches, "Grype is not run without a database")
-}
-
-// describe answers from the database that the collector loaded, about the vulnerability, from the hub's collector.
-func TestDescribeAnswersFromTheDatabase(t *testing.T) {
-	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
-
-	events, failure, err := m.Invoke(t.Context(), describeRequest(`{"databaseUpdates": "Offline"}`))
-
-	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Len(t, events, 1)
-	require.Equal(t, evidence.TypeDescription, events[0].Type())
-	require.Equal(t, "vulnerability/"+debianCVE, events[0].Subject())
-	require.Equal(t, "/hub/collectors/"+collectorName, events[0].Source())
-	require.Equal(t, 1, g.searches)
-}
-
-// describeRequest is the request of describe for debianCVE, with the settings.
-func describeRequest(settings string) collector.InvokeRequest {
-	return collector.InvokeRequest{
-		Operation: describeName, Subject: "vulnerability/" + debianCVE,
-		Parameters: json.RawMessage(`{"vulnerabilityID": "` + debianCVE + `"}`),
-		Settings:   json.RawMessage(settings), Role: collector.RoleHub, Context: collector.Context{Cluster: clusterName},
-	}
-}
-
 func TestMatchRefusesARequestThatDoesNotFitIt(t *testing.T) {
-	m := collectorOf(newGrype(&dbOne), t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
-	other := sbomEvent(t, exampleSBOM())
-	other.SetSubject(subject.Manifest("sha256:" + strings.Repeat("e", 64)))
-	imageRequest := matchRequest(`{}`, sbomEvent(t, exampleSBOM()))
-	imageRequest.Subject = subject.Image(digest)
-	contents := sbomEvent(t, exampleSBOM())
-	contents.SetType(imageContentsType)
+	m := loaded(t, newGrype(&dbOne))
 
 	for name, req := range map[string]collector.InvokeRequest{
-		"no input":                      matchRequest(`{}`),
-		"two inputs":                    matchRequest(`{}`, sbomEvent(t, exampleSBOM()), sbomEvent(t, exampleSBOM())),
-		"an input about another one":    matchRequest(`{}`, other),
-		"an input of the scanner's own": matchRequest(`{}`, contents),
-		"a subject that is no manifest": imageRequest,
-		"settings out of range":         matchRequest(`{"maxConcurrent": 9}`, sbomEvent(t, exampleSBOM())),
+		"no input":              matchRequest(`{}`),
+		"two inputs":            matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100), sbomInput(t, exampleSBOM(), 100)),
+		"settings out of range": matchRequest(`{"maxConcurrent": 9}`, sbomInput(t, exampleSBOM(), 100)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := m.Invoke(t.Context(), req)
+			_, err := m.Invoke(t.Context(), req)
 
-			require.Error(t, err)
+			require.Equal(t, codes.InvalidArgument, status.Code(err))
 		})
 	}
 }
 
-// An SBOM that isn't one, or names a package without an ID or a name, or two of one ID, is no input to match: Grype
-// would take two packages of one ID for one, and a match must name its package by an ID of its own. The match fails,
-// and runs nothing.
+// An SBOM that isn't one, or names a package without an ID or a name, or two of one ID, or holds a document that Grype
+// can't read as a document, is no input to match: Grype would take two packages of one ID for one, and a match must
+// name its package by an ID of its own. The match fails, and runs nothing.
 func TestMatchFailsForAnSBOMThatItCantMatch(t *testing.T) {
 	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
-	withPackages := func(change func(pkgs []evidence.SBOMPackage)) evidence.SBOM {
+	m := loaded(t, g)
+	withPackages := func(change func(sbom *evidence.SBOM)) evidence.SBOM {
 		sbom := exampleSBOM()
-		change(sbom.Packages)
+		change(&sbom)
 		return sbom
+	}
+	withDocument := func(document evidence.SBOMDocument) evidence.SBOM {
+		return withPackages(func(sbom *evidence.SBOM) { sbom.Platforms[0].Document = &document })
 	}
 
 	for name, data := range map[string]any{
-		"no packages":              map[string]any{"producer": map[string]any{"name": syft}},
-		"packages that are null":   map[string]any{"packages": nil, "producer": map[string]any{"name": syft}},
-		"no producer":              map[string]any{"packages": []any{}},
+		"packages that are null":   map[string]any{"packages": nil, "platforms": []any{}},
+		"no packages":              map[string]any{"platforms": []any{}},
 		"data that is no object":   []any{},
-		"a package without an ID":  withPackages(func(pkgs []evidence.SBOMPackage) { pkgs[1].ID = "" }),
-		"a package without a name": withPackages(func(pkgs []evidence.SBOMPackage) { pkgs[1].Name = "" }),
-		"two packages of one ID":   withPackages(func(pkgs []evidence.SBOMPackage) { pkgs[1].ID = pkgs[0].ID }),
+		"a package without an ID":  withPackages(func(sbom *evidence.SBOM) { sbom.Packages[1].ID = "" }),
+		"a package without a name": withPackages(func(sbom *evidence.SBOM) { sbom.Packages[1].Name = "" }),
+		"two packages of one ID":   withPackages(func(sbom *evidence.SBOM) { sbom.Packages[1].ID = sbom.Packages[0].ID }),
+		"a format that Grype doesn't read": withDocument(evidence.SBOMDocument{Format: "cyclonedx-xml",
+			Content: json.RawMessage(`{}`)}),
+		"content that is no object": withDocument(evidence.SBOMDocument{Format: evidence.SBOMFormatSyftJSON,
+			Content: json.RawMessage(`"{}"`)}),
+		"content that is null": withDocument(evidence.SBOMDocument{Format: evidence.SBOMFormatSyftJSON,
+			Content: json.RawMessage(`null`)}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, data)))
+			records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, data, 100)))
 
-			require.NoError(t, err)
-			require.Empty(t, events)
-			require.NotNil(t, failure)
-			require.Equal(t, invalidInput, failure.Reason)
+			require.Empty(t, records)
+			require.Equal(t, codes.InvalidArgument, status.Code(err), "%v", err)
 		})
 	}
 	sboms, _ := g.matched()
 	require.Empty(t, sboms)
 }
 
-// A manifest without packages, such as that of an image of one static binary, has an SBOM all the same, in which
-// Grype finds nothing.
+// An image without packages, such as that of one static binary, has an SBOM all the same, in which Grype finds nothing.
 func TestMatchOfAnSBOMWithoutPackages(t *testing.T) {
 	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	m := loaded(t, g)
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`,
-		sbomEvent(t, evidence.SBOM{Producer: evidence.Producer{Name: syft}})))
+	r := matchOf(t, m, evidence.SBOM{Platforms: []evidence.SBOMPlatform{scanned(platform, manifestARM64)}})
 
-	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Len(t, events, 1)
+	require.JSONEq(t, `{"vulnerabilities": []}`, string(r.Data))
 	sboms, _ := g.matched()
 	require.Len(t, sboms, 1)
 	var doc struct {
@@ -556,77 +622,39 @@ func TestMatchOfADocumentThatGrypeCantReadFails(t *testing.T) {
 	const unreadable = `{"bomFormat": "not CycloneDX"}`
 	g := newGrype(&dbOne)
 	g.matchErr = errors.New("grype match: exit status 1")
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	m := loaded(t, g)
 	sbom := exampleSBOM()
-	sbom.Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatCycloneDXJSON, Content: json.RawMessage(unreadable)}
+	sbom.Platforms[0].Document = &evidence.SBOMDocument{Format: evidence.SBOMFormatCycloneDXJSON,
+		Content: json.RawMessage(unreadable)}
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, sbom)))
+	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, sbom, 100)))
 
 	require.ErrorContains(t, err, "exit status 1")
-	require.Empty(t, events)
-	require.Nil(t, failure, "no answer is not an answer of no findings")
+	require.Empty(t, records, "no answer is not an answer of no vulnerabilities")
 	sboms, _ := g.matched()
 	require.Len(t, sboms, 1, "Grype ran on the document, and not again on the packages")
 	require.JSONEq(t, unreadable, string(sboms[0]))
 }
 
-// A document of a format that Grype doesn't read, or that is no JSON object, is no input to match: the schema refuses
-// both, and so does the match, as InvalidInput, without running Grype.
-func TestMatchRefusesADocumentThatIsNoSBOMDocument(t *testing.T) {
-	g := newGrype(&dbOne)
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
-
-	for name, document := range map[string]evidence.SBOMDocument{
-		"a format that Grype doesn't read": {Format: "cyclonedx-xml", Content: json.RawMessage(`{}`)},
-		"content that is no object":        {Format: evidence.SBOMFormatSyftJSON, Content: json.RawMessage(`"{}"`)},
-		"content that is null":             {Format: evidence.SBOMFormatSyftJSON, Content: json.RawMessage(`null`)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			sbom := exampleSBOM()
-			sbom.Document = &document
-			e, err := evidence.New(evidence.TypeSBOM, subject.Manifest(digest), sbom, evidence.WithPlatform(platform))
-			require.NoError(t, err)
-			require.Error(t, evidence.Validate(e), "the schema refuses the document")
-
-			events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, e))
-
-			require.NoError(t, err)
-			require.Empty(t, events)
-			require.NotNil(t, failure)
-			require.Equal(t, invalidInput, failure.Reason)
-		})
-	}
-	sboms, _ := g.matched()
-	require.Empty(t, sboms)
-}
-
 func TestMatchReturnsAnErrorWhenGrypeFails(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.matchErr = errors.New("grype match: exit status 1")
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	m := loaded(t, g)
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
+	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100)))
 
 	require.ErrorContains(t, err, "exit status 1")
-	require.Empty(t, events)
-	require.Nil(t, failure, "no answer is not an answer of no findings")
+	require.Empty(t, records)
 }
 
 func TestMatchFailsWhenAMatchIsNoEvidence(t *testing.T) {
-	// A match that names no package would be refused by the schema of the findings, and so by every reader.
-	g := newGrype(&dbOne, grype.Match{VulnerabilityID: "CVE-2026-1", PackageID: pkgA})
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	// A match that names no package would be refused by the schema of the vulnerable packages, and so by every reader.
+	m := loaded(t, newGrype(&dbOne, grype.Match{VulnerabilityID: "CVE-2026-1", PackageID: pkgA}))
 
-	events, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
+	records, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100)))
 
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.NotNil(t, failure)
-	require.Equal(t, internal, failure.Reason)
+	require.Empty(t, records)
+	require.Equal(t, codes.Internal, status.Code(err))
 }
 
 // The vulnerabilities collector runs as many matches at once as maxConcurrent says, 2 by default, and the others wait for a place.
@@ -638,14 +666,12 @@ func TestMatchesRunAtMostMaxConcurrentAtOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := newGrype(&dbOne)
 			g.gate = make(chan struct{})
-			m := collectorOf(g, t.TempDir(), newClock())
-			require.NoError(t, m.Load(t.Context()))
+			m := loaded(t, g)
 			var done sync.WaitGroup
 			for range tc.most + 2 {
 				done.Go(func() {
-					_, failure, err := m.Invoke(t.Context(), matchRequest(tc.settings, sbomEvent(t, exampleSBOM())))
+					_, err := m.Invoke(t.Context(), matchRequest(tc.settings, sbomInput(t, exampleSBOM(), 100)))
 					assert.NoError(t, err)
-					assert.Nil(t, failure)
 				})
 			}
 			for range tc.most {
@@ -668,17 +694,16 @@ func TestMatchesRunAtMostMaxConcurrentAtOnce(t *testing.T) {
 func TestAMatchThatWaitsForAPlaceStopsWithItsContext(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.gate = make(chan struct{})
-	m := collectorOf(g, t.TempDir(), newClock())
-	require.NoError(t, m.Load(t.Context()))
+	m := loaded(t, g)
 	ctx, cancel := context.WithCancel(t.Context())
 	var done sync.WaitGroup
 	done.Go(func() {
-		_, _, _ = m.Invoke(t.Context(), matchRequest(`{"maxConcurrent": 1}`, sbomEvent(t, exampleSBOM())))
+		_, _ = m.Invoke(t.Context(), matchRequest(`{"maxConcurrent": 1}`, sbomInput(t, exampleSBOM(), 100)))
 	})
 	<-g.started
 	errs := make(chan error, 1)
 	go func() {
-		_, _, err := m.Invoke(ctx, matchRequest(`{"maxConcurrent": 1}`, sbomEvent(t, exampleSBOM())))
+		_, err := m.Invoke(ctx, matchRequest(`{"maxConcurrent": 1}`, sbomInput(t, exampleSBOM(), 100)))
 		errs <- err
 	}()
 
@@ -696,21 +721,27 @@ func TestAMatchThatWaitsForAPlaceStopsWithItsContext(t *testing.T) {
 
 // ---- watch ----
 
+// ---- watch ----
+
+// The calls of the sink, as their names: a feed change is named for its feed and version.
+const callSynced = "Synced"
+
+func changed(db grype.Database) string { return "FeedChanged " + databaseFeed + " " + db.Version }
+
 // sink records what a Watch sends, as calls named by their kind.
 type sink struct{ calls chan string }
 
 func newSink() *sink { return &sink{calls: make(chan string, 64)} }
 
-func (s *sink) SnapshotStart() error          { s.calls <- callStart; return nil }
-func (s *sink) Event(cloudevents.Event) error { s.calls <- "Event"; return nil }
-func (s *sink) Tombstone(_, _ string) error   { s.calls <- "Tombstone"; return nil }
-func (s *sink) SnapshotEnd() error            { s.calls <- callEnd; return nil }
-func (s *sink) SourceChanged(subjects ...string) error {
+func (s *sink) Put(collector.Record) error         { s.calls <- "Put"; return nil }
+func (s *sink) Delete(string, collector.Ref) error { s.calls <- "Delete"; return nil }
+func (s *sink) Synced() error                      { s.calls <- callSynced; return nil }
+func (s *sink) FeedChanged(feed collector.Feed, subjects ...collector.Ref) error {
 	if len(subjects) > 0 {
-		s.calls <- "SourceChanged with subjects"
+		s.calls <- "FeedChanged with subjects"
 		return nil
 	}
-	s.calls <- callChanged
+	s.calls <- "FeedChanged " + feed.Name + " " + feed.Version
 	return nil
 }
 
@@ -787,6 +818,15 @@ func maintaining(t *testing.T, m *match.Collector) func() {
 	return stop
 }
 
+// maintained starts the maintainer of a collector whose volume holds a database, and waits until it has loaded it, so
+// that a Watch that opens next finds it, as one of a running collector does.
+func maintained(t *testing.T, m *match.Collector) func() {
+	t.Helper()
+	stop := maintaining(t, m)
+	require.Eventually(t, func() bool { return len(m.Feeds()) == 1 }, wait, 10*time.Millisecond)
+	return stop
+}
+
 // fire fires the schedule database with the settings.
 func fire(m *match.Collector, settings string) error {
 	return m.Fire(context.Background(), collector.FireRequest{
@@ -794,23 +834,23 @@ func fire(m *match.Collector, settings string) error {
 	})
 }
 
-// opening checks that a Watch starts with the snapshot, and then says SourceChanged for the database that it has.
+// opening checks that a Watch ends its initial events, which hold no record, and says nothing of the database that
+// it finds.
 func opening(t *testing.T, s *sink) {
 	t.Helper()
-	require.Equal(t, []string{callStart, callEnd, callChanged}, []string{s.next(t), s.next(t), s.next(t)})
+	require.Equal(t, callSynced, s.next(t))
+	s.silent(t)
 }
 
-func TestWatchSendsAnEmptySnapshotAndThenSaysWhenItHasTheDatabase(t *testing.T) {
+// A Watch sends no record, and says nothing of a database that is in use when it begins: GetInfo's feeds carry its version.
+func TestWatchSendsNoRecordAndSaysNothingOfTheDatabaseThatItFinds(t *testing.T) {
 	g := newGrype(&dbOne)
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 
 	s, _ := watching(t, m, `{}`)
 
-	require.Equal(t, callStart, s.next(t))
-	require.Equal(t, callEnd, s.next(t))
-	require.Equal(t, callChanged, s.next(t), "a manifest matched before may have been matched on another database")
-	s.silent(t)
+	opening(t, s)
 	require.Zero(t, g.updateCount(), "a database that is there needs no update")
 }
 
@@ -818,12 +858,12 @@ func TestWatchSendsAnEmptySnapshotAndThenSaysWhenItHasTheDatabase(t *testing.T) 
 func TestTheMaintainerLoadsTheDatabaseOfAVolumeBeforeAnyRequest(t *testing.T) {
 	g := newGrype(&dbOne)
 	m := collectorOf(g, t.TempDir(), newClock())
-	require.Empty(t, m.Sources(), "there is no database before it is loaded")
+	require.Empty(t, m.Feeds(), "there is no database before it is loaded")
 
 	maintaining(t, m)
 
-	require.Eventually(t, func() bool { return len(m.Sources()) == 1 }, wait, 10*time.Millisecond)
-	require.Equal(t, []collector.Source{{Name: "grype-db", Version: dbOne.Version, BuiltTime: dbOne.Built}}, m.Sources())
+	require.Eventually(t, func() bool { return len(m.Feeds()) == 1 }, wait, 10*time.Millisecond)
+	require.Equal(t, []collector.Feed{{Name: databaseFeed, Version: dbOne.Version, BuiltTime: dbOne.Built}}, m.Feeds())
 	time.Sleep(quiet)
 	require.Zero(t, g.updateCount(), "a restart with a database on the volume downloads nothing")
 }
@@ -838,33 +878,30 @@ func TestWithoutADatabaseTheFirstSettingsMakeItUpdateOnline(t *testing.T) {
 
 	s, _ := watching(t, m, `{}`)
 
-	require.Equal(t, callStart, s.next(t))
-	require.Equal(t, callEnd, s.next(t), "the snapshot is empty, and doesn't wait for a download")
-	require.Equal(t, callChanged, s.next(t))
+	require.Equal(t, callSynced, s.next(t), "the initial events don't wait for a download")
+	require.Equal(t, changed(dbOne), s.next(t), "the first database is a change: no answer was made on another")
 	require.Equal(t, 1, g.updateCount())
-	require.Equal(t, dbOne.Version, m.Sources()[0].Version)
+	require.Equal(t, dbOne.Version, m.Feeds()[0].Version)
 }
 
-func TestFireUpdatesTheDatabaseAndEveryOpenWatchSaysSourceChanged(t *testing.T) {
+func TestFireUpdatesTheDatabaseAndEveryOpenWatchSaysFeedChanged(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.afterUpdate = &dbTwo
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 	first, _ := watching(t, m, `{}`)
 	opening(t, first)
 	second, _ := watching(t, m, `{}`)
-	require.Equal(t, []string{callStart, callEnd}, []string{second.next(t), second.next(t)}, "a version that was said is not said again")
-	second.silent(t)
+	opening(t, second)
 
 	require.NoError(t, fire(m, `{}`))
 
-	require.Equal(t, callChanged, first.next(t))
-	require.Equal(t, callChanged, second.next(t))
+	require.Equal(t, changed(dbTwo), first.next(t))
+	require.Equal(t, changed(dbTwo), second.next(t))
 	first.silent(t)
 	second.silent(t)
 	require.Equal(t, 1, g.updateCount(), "two Watches share one maintainer, which updates once")
-	require.Equal(t, dbTwo.Version, m.Sources()[0].Version)
-	require.Equal(t, dbTwo.Built, m.Sources()[0].BuiltTime)
+	require.Equal(t, collector.Feed{Name: databaseFeed, Version: dbTwo.Version, BuiltTime: dbTwo.Built}, m.Feeds()[0])
 
 	// A fire that finds the same database says nothing.
 	require.NoError(t, fire(m, `{}`))
@@ -878,7 +915,7 @@ func TestFireReturnsAtOnceAndAFireDuringAnUpdateDoesNothing(t *testing.T) {
 	g.afterUpdate = &dbTwo
 	g.updateGate = make(chan struct{})
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 	s, _ := watching(t, m, `{}`)
 	opening(t, s)
 
@@ -889,7 +926,7 @@ func TestFireReturnsAtOnceAndAFireDuringAnUpdateDoesNothing(t *testing.T) {
 	s.silent(t)
 
 	close(g.updateGate)
-	require.Equal(t, callChanged, s.next(t))
+	require.Equal(t, changed(dbTwo), s.next(t))
 	require.Equal(t, 1, g.updateCount(), "the fires during the update started none")
 }
 
@@ -897,7 +934,7 @@ func TestFireKeepsTheDatabaseWhenTheUpdateFails(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.updateErr = errors.New("grype update: exit status 1")
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 	s, _ := watching(t, m, `{}`)
 	opening(t, s)
 
@@ -905,10 +942,9 @@ func TestFireKeepsTheDatabaseWhenTheUpdateFails(t *testing.T) {
 
 	require.Eventually(t, func() bool { return g.updateCount() == 1 }, wait, 10*time.Millisecond)
 	s.silent(t)
-	require.Equal(t, dbOne.Version, m.Sources()[0].Version)
-	_, failure, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
-	require.NoError(t, err)
-	require.Nil(t, failure, "the vulnerabilities collector still matches with the database that it has")
+	require.Equal(t, dbOne.Version, m.Feeds()[0].Version)
+	_, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100)))
+	require.NoError(t, err, "the vulnerabilities collector still matches with the database that it has")
 }
 
 func TestWithoutADatabaseItTriesAgainSoon(t *testing.T) {
@@ -918,7 +954,7 @@ func TestWithoutADatabaseItTriesAgainSoon(t *testing.T) {
 	m := collectorOf(g, t.TempDir(), c)
 	maintaining(t, m)
 	s, _ := watching(t, m, `{}`)
-	require.Equal(t, []string{callStart, callEnd}, []string{s.next(t), s.next(t)})
+	require.Equal(t, callSynced, s.next(t))
 
 	require.Equal(t, time.Minute, c.waited(t), "without a database the vulnerabilities collector doesn't wait for a schedule")
 	g.mu.Lock()
@@ -926,7 +962,7 @@ func TestWithoutADatabaseItTriesAgainSoon(t *testing.T) {
 	g.mu.Unlock()
 	c.tick(t)
 
-	require.Equal(t, callChanged, s.next(t))
+	require.Equal(t, changed(dbOne), s.next(t))
 }
 
 func TestOfflineNeverUpdatesNotEvenOnAFire(t *testing.T) {
@@ -936,15 +972,15 @@ func TestOfflineNeverUpdatesNotEvenOnAFire(t *testing.T) {
 			g.afterUpdate = &dbTwo
 			c := newClock()
 			m := collectorOf(g, t.TempDir(), c)
-			maintaining(t, m)
+			if db != nil {
+				maintained(t, m)
+			} else {
+				maintaining(t, m)
+			}
 
 			s, _ := watching(t, m, `{"databaseUpdates": "Offline"}`)
 
-			require.Equal(t, callStart, s.next(t))
-			require.Equal(t, callEnd, s.next(t))
-			if db != nil {
-				require.Equal(t, callChanged, s.next(t))
-			}
+			require.Equal(t, callSynced, s.next(t))
 			require.NoError(t, fire(m, `{"databaseUpdates": "Offline"}`))
 			s.silent(t)
 			select {
@@ -963,7 +999,7 @@ func TestTheLatestSettingsCount(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.afterUpdate = &dbTwo
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 	s, _ := watching(t, m, `{"databaseUpdates": "Offline"}`)
 	opening(t, s)
 	require.NoError(t, fire(m, `{"databaseUpdates": "Offline"}`))
@@ -971,12 +1007,12 @@ func TestTheLatestSettingsCount(t *testing.T) {
 
 	require.NoError(t, fire(m, `{"databaseUpdates": "Online"}`))
 
-	require.Equal(t, callChanged, s.next(t))
+	require.Equal(t, changed(dbTwo), s.next(t))
 }
 
 func TestFireRefusesSettingsThatAreWrong(t *testing.T) {
 	m := collectorOf(newGrype(&dbOne), t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 
 	require.Error(t, fire(m, `{"databaseUpdates": "Sometimes"}`))
 	require.Error(t, fire(m, `{"updateIntervalSeconds": 3600}`), "spec.triggers sets the schedule now")
@@ -996,7 +1032,8 @@ func TestTheFirstSettingsSeedTheDatabaseDirectoryWhenItHoldsNoDatabase(t *testin
 
 	s, _ := watching(t, m, `{"databaseUpdates": "Offline", "seedDatabase": "`+seed+`"}`)
 
-	opening(t, s)
+	require.Equal(t, callSynced, s.next(t))
+	require.Equal(t, changed(dbOne), s.next(t), "the seeded database is the first one")
 	require.FileExists(t, filepath.Join(dir, databaseFile))
 	require.Zero(t, g.updateCount())
 }
@@ -1022,7 +1059,7 @@ func TestASeedIsNotCopiedOverADatabaseThatIsThere(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(seed, "from-seed"), []byte("x"), 0o644))
 	dir := t.TempDir()
 	m := collectorOf(newGrype(&dbOne), dir, newClock())
-	maintaining(t, m)
+	maintained(t, m)
 
 	s, _ := watching(t, m, `{"databaseUpdates": "Offline", "seedDatabase": "`+seed+`"}`)
 
@@ -1030,26 +1067,21 @@ func TestASeedIsNotCopiedOverADatabaseThatIsThere(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, "from-seed"))
 }
 
-// A Watch that opens again, for new settings or after a break, starts with a snapshot again, and says nothing of a
-// database whose version it said before.
-func TestANewWatchSaysSourceChangedOnlyForAVersionThatItHasNotSaid(t *testing.T) {
+// A Watch that opens again, for new settings or after a break, says nothing of a database that was replaced while none
+// was open: GetInfo's feeds carry its version, which vexplain compares with the versions that it matched on.
+func TestANewWatchSaysNothingOfADatabaseThatWasReplacedBeforeItOpened(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.afterUpdate = &dbTwo
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 	s, stop := watching(t, m, `{}`)
 	opening(t, s)
 	stop()
 
-	s, stop = watching(t, m, `{}`)
-	require.Equal(t, []string{callStart, callEnd}, []string{s.next(t), s.next(t)})
-	s.silent(t)
-	stop()
-
-	// The database changed while no Watch was open.
 	require.NoError(t, fire(m, `{}`))
-	require.Eventually(t, func() bool { return m.Sources()[0].Version == dbTwo.Version }, wait, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return m.Feeds()[0].Version == dbTwo.Version }, wait, 10*time.Millisecond)
 	s, _ = watching(t, m, `{}`)
+
 	opening(t, s)
 }
 
@@ -1063,20 +1095,18 @@ func TestWatchRefusesSettingsThatAreOutOfRange(t *testing.T) {
 	}
 }
 
-// A match waits for the update that replaces the database's files, and the update waits for the matches that run, so
-// that a match always names the version of the database that it ran on.
-func TestAnUpdateWaitsForTheMatchesThatRunAndTheNextMatchNamesTheNewVersion(t *testing.T) {
+func TestAnUpdateWaitsForTheMatchesThatRun(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.afterUpdate = &dbTwo
 	g.gate = make(chan struct{})
 	m := collectorOf(g, t.TempDir(), newClock())
-	maintaining(t, m)
+	maintained(t, m)
 	s, _ := watching(t, m, `{}`)
 	opening(t, s)
-	matched := make(chan cloudevents.Event, 1)
+	matched := make(chan error, 1)
 	go func() {
-		events, _, _ := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
-		matched <- events[0]
+		_, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomInput(t, exampleSBOM(), 100)))
+		matched <- err
 	}()
 	<-g.started
 
@@ -1084,11 +1114,8 @@ func TestAnUpdateWaitsForTheMatchesThatRunAndTheNextMatchNamesTheNewVersion(t *t
 	s.silent(t) // the update waits for the match
 
 	close(g.gate)
-	require.Equal(t, dbOne.Version, findingsOf(t, <-matched).Version, "the match ran on the old database")
-	require.Equal(t, callChanged, s.next(t))
-	events, _, err := m.Invoke(t.Context(), matchRequest(`{}`, sbomEvent(t, exampleSBOM())))
-	require.NoError(t, err)
-	require.Equal(t, dbTwo.Version, findingsOf(t, events[0]).Version)
+	require.NoError(t, <-matched)
+	require.Equal(t, changed(dbTwo), s.next(t))
 }
 
 // The maintainer leaves no update running when it stops.
@@ -1096,7 +1123,7 @@ func TestTheMaintainerWaitsForAnUpdateThatRunsWhenItStops(t *testing.T) {
 	g := newGrype(&dbOne)
 	g.updateGate = make(chan struct{})
 	m := collectorOf(g, t.TempDir(), newClock())
-	stop := maintaining(t, m)
+	stop := maintained(t, m)
 	s, _ := watching(t, m, `{}`)
 	opening(t, s)
 	require.NoError(t, fire(m, `{}`))
@@ -1111,6 +1138,10 @@ func TestTheMaintainerWaitsForAnUpdateThatRunsWhenItStops(t *testing.T) {
 
 // ---- what the collector declares ----
 
+// The capabilities say what the collector and vexplain's install agree on: the hub role, the operation match, about an
+// image, which reads the SBOM and is asked again when it changes, and produces the image's vulnerable packages, which
+// stay until they are replaced; a stream that carries no record, the schedule that updates the database, and the
+// database as a feed.
 func TestTheCapabilitiesOfTheCollector(t *testing.T) {
 	m := collectorOf(newGrype(nil), t.TempDir(), newClock())
 
@@ -1118,30 +1149,21 @@ func TestTheCapabilitiesOfTheCollector(t *testing.T) {
 	caps := m.Capabilities()
 	require.Equal(t, []collector.Role{collector.RoleHub}, caps.Roles)
 	require.True(t, caps.Watches, "it watches, to signal the changes of its database")
-	require.Equal(t, []string{evidence.TypeSBOM}, caps.Consumes)
-	require.Len(t, caps.Produces, 2)
-	for i, eventType := range []string{evidence.TypeFindings, evidence.TypeDescription} {
-		require.Equal(t, eventType, caps.Produces[i].Type)
-		require.Equal(t, collector.ScopeHub, caps.Produces[i].Scope)
-		schema, ok := evidence.Schema(eventType)
-		require.True(t, ok)
-		require.Equal(t, schema, caps.Produces[i].Schema)
-	}
-	require.Len(t, caps.Operations, 2)
-	op := caps.Operations[0]
-	require.Equal(t, matchName, op.Name)
-	require.Equal(t, collector.RoleHub, op.Role)
-	require.Equal(t, []string{evidence.TypeSBOM}, op.Consumes)
-	require.Equal(t, []string{evidence.TypeFindings}, op.Produces)
-	// describe runs on the hub, for the agent, and consumes nothing: its parameters say what to describe.
-	op = caps.Operations[1]
-	require.Equal(t, describeName, op.Name)
-	require.Equal(t, collector.RoleHub, op.Role)
-	require.Empty(t, op.Consumes)
-	require.Equal(t, []string{evidence.TypeDescription}, op.Produces)
-	require.NotEmpty(t, op.ParameterSchema)
+	require.Empty(t, caps.Kinds)
+	data, ok := evidence.Schema(evidence.TypeVulnerablePackages)
+	require.True(t, ok)
+	require.Equal(t, []collector.EvidenceType{
+		{Type: evidence.TypeVulnerablePackages, Subjects: []schema.GroupKind{evidence.KindImage}, Schema: data},
+	}, caps.Produces)
+	require.Equal(t, []collector.Operation{{
+		Name: matchName, Description: caps.Operations[0].Description, Subject: evidence.KindImage,
+		Produces: []string{evidence.TypeVulnerablePackages},
+		Consumes: []collector.Consumed{{Type: evidence.TypeSBOM, OnChange: collector.OnChangeAsk}},
+		When:     collector.WhenEverySubject, Timeout: 300 * time.Second,
+	}}, caps.Operations)
 	require.Empty(t, caps.Permissions, "the vulnerabilities collector reads nothing of the Kubernetes API")
 	require.Equal(t, []collector.Schedule{{Name: databaseSchedule, Cron: "0 */6 * * *"}}, caps.Schedules)
+	require.NoError(t, collector.CheckCapabilities(caps))
 }
 
 // serve serves the vulnerabilities collector on a listener that only the test reaches, until the test ends, and returns a connection to
@@ -1175,8 +1197,8 @@ func serve(t *testing.T, m *match.Collector) *grpc.ClientConn {
 
 func validate(t *testing.T, conn *grpc.ClientConn, settings string) []string {
 	t.Helper()
-	resp, err := collectorv1alpha1.NewIdentityClient(conn).ValidateSettings(t.Context(),
-		&collectorv1alpha1.ValidateSettingsRequest{Settings: []byte(settings)})
+	resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(t.Context(),
+		&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
 	require.NoError(t, err)
 	return resp.GetProblems()
 }
@@ -1218,24 +1240,59 @@ func TestWithoutADatabaseTheHealthStaysServing(t *testing.T) {
 	require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus())
 }
 
-// TestConformance runs the conformance suite of the SDK against the vulnerabilities collector, on a fake Grype with a database that it
-// doesn't update.
-func TestConformance(t *testing.T) {
-	g := newGrype(&dbOne, fixed, critical)
+// After an update, the stream of the collector sends a change of its feed, without subjects, at the new version, and
+// GetInfo lists the feed at that version.
+func TestANewDatabaseIsAFeedChangeWithoutSubjects(t *testing.T) {
+	g := newGrype(&dbOne)
+	g.afterUpdate = &dbTwo
 	m := collectorOf(g, t.TempDir(), newClock())
+	maintained(t, m)
+	conn := serve(t, m)
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	info, err := collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	require.NoError(t, err)
+	require.Len(t, info.GetFeeds(), 1)
+	require.Equal(t, databaseFeed, info.GetFeeds()[0].GetName())
+	require.Equal(t, dbOne.Version, info.GetFeeds()[0].GetVersion())
+	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Watch(ctx, &collectorv1alpha2.WatchRequest{
+		Role: collectorv1alpha2.Role_ROLE_HUB, Settings: []byte(`{}`), Context: &collectorv1alpha2.Context{Cluster: clusterName},
+	})
+	require.NoError(t, err)
+	first, err := stream.Recv()
+	require.NoError(t, err)
+	require.True(t, first.GetEvent().GetInitialEventsEnd(), "the stream carries no record: it is in sync at once")
+
+	require.NoError(t, fire(m, `{}`))
+
+	for {
+		item, err := stream.Recv()
+		require.NoError(t, err)
+		if change := item.GetFeedChange(); change != nil {
+			require.Equal(t, databaseFeed, change.GetFeed().GetName())
+			require.Equal(t, dbTwo.Version, change.GetFeed().GetVersion())
+			require.True(t, dbTwo.Built.Equal(change.GetFeed().GetBuiltTime().AsTime()))
+			require.Empty(t, change.GetSubjects(), "none means every subject")
+			break
+		}
+	}
+	info, err = collectorv1alpha2.NewIdentityClient(conn).GetInfo(ctx, &collectorv1alpha2.GetInfoRequest{})
+	require.NoError(t, err)
+	require.Equal(t, dbTwo.Version, info.GetFeeds()[0].GetVersion())
+}
+
+// TestTheCollectorConforms runs the conformance suite of the SDK against the vulnerabilities collector, on a fake Grype
+// with a database that it doesn't update.
+func TestTheCollectorConforms(t *testing.T) {
+	m := loaded(t, newGrype(&dbOne, fixed, critical))
 	conn := serve(t, m)
 	conformance.Run(t, conformance.Target{
 		Dial:            func(context.Context) (*grpc.ClientConn, error) { return conn, nil },
 		Settings:        json.RawMessage(`{"databaseUpdates": "Offline", "maxConcurrent": 3}`),
 		InvalidSettings: json.RawMessage(`{"maxConcurrent": 9}`),
 		Context:         collector.Context{Cluster: clusterName},
-		Invocations: []conformance.Invocation{
-			{Operation: matchName, Subject: subject.Manifest(digest), Inputs: []cloudevents.Event{sbomEvent(t, exampleSBOM())}},
-			{
-				Operation: describeName, Subject: "vulnerability/" + debianCVE,
-				Parameters: json.RawMessage(`{"vulnerabilityID": "` + debianCVE + `", "packages": [{"name": "libbrotli1",
-					"version": "1.0.9-2", "type": "deb", "purl": "pkg:deb/debian/libbrotli1@1.0.9-2?distro=debian-12&upstream=brotli"}]}`),
-			},
-		},
+		Invocations: []conformance.Invocation{{
+			Operation: matchName, Subject: imageRef(digest), Inputs: []collector.Input{sbomInput(t, exampleSBOM(), 100)},
+		}},
 	})
 }

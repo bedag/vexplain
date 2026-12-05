@@ -25,7 +25,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/casefile"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/worker"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 const debian = "debian"

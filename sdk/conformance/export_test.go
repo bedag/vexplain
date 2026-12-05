@@ -18,19 +18,19 @@ package conformance
 
 import "time"
 
-// RunWithin is RunWith with shorter limits, so that a test of a collector that never ends its snapshot, or never
-// lists a pod, fails in seconds and not in a minute. snapshot is how long a Watch has to reach SnapshotEnd, and
-// presence is how long the presence check waits for pods that it expects to see listed.
-func RunWithin(r Reporter, target Target, snapshot, presence time.Duration) {
+// RunWithin is RunWith with shorter limits, so that a test of a collector that never ends its initial events, or
+// has a Fire that never answers, fails in seconds and not in a minute.
+func RunWithin(r Reporter, target Target, initial, fire, invoke time.Duration) {
 	lim := defaultLimits
-	lim.snapshot, lim.presence = snapshot, presence
+	lim.initial, lim.fire, lim.invoke = initial, fire, invoke
+	// A pod that the collector never lists fails the presence check within a second.
+	lim.presence = time.Second
 	run(r, target, lim)
 }
 
-// RunWithFireLimit is RunWith with a shorter limit for a Fire, so that a test of a Fire that is slow doesn't
-// wait for seconds.
-func RunWithFireLimit(r Reporter, target Target, fire time.Duration) {
+// RunWithinPresence is RunWithin with a longer wait of the presence check for what a slow collector hasn't seen yet.
+func RunWithinPresence(r Reporter, target Target, initial, presence time.Duration) {
 	lim := defaultLimits
-	lim.fire = fire
+	lim.initial, lim.presence = initial, presence
 	run(r, target, lim)
 }

@@ -31,7 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -40,7 +40,7 @@ func TestGRPCHealthCheckAnswersServing(t *testing.T) {
 	client := healthpb.NewHealthClient(s.conn)
 
 	// The deployer checks the server as a whole, and a client may check each service of the API.
-	for _, service := range []string{"", "vexplain.collector.v1alpha1.Identity", "vexplain.collector.v1alpha1.Evidence"} {
+	for _, service := range []string{"", "vexplain.collector.v1alpha2.Identity", "vexplain.collector.v1alpha2.Evidence"} {
 		resp, err := client.Check(callContext(t), &healthpb.HealthCheckRequest{Service: service})
 		require.NoError(t, err, service)
 		require.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus(), service)
@@ -64,19 +64,8 @@ func TestReadyzAnswers503UntilTheCertificatesLoad(t *testing.T) {
 }
 
 func TestHealthWhileTheServerStops(t *testing.T) {
-	release := make(chan struct{})
-	c := &fakeCollector{caps: capabilities(), watch: func(ctx context.Context, _ collector.WatchRequest,
-		sink collector.Sink) error {
-		if err := sink.SnapshotStart(); err != nil {
-			return err
-		}
-		<-ctx.Done()
-		// The collector takes its time to end the call, and the server waits for it.
-		<-release
-		return ctx.Err()
-	}}
 	listener := bufconn.Listen(bufferSize)
-	r := start(t, c, collector.Options{Insecure: true, GRPCListener: listener})
+	r := start(t, &fakeCollector{caps: capabilities()}, collector.Options{Insecure: true, GRPCListener: listener})
 	conn := dial(t, listener)
 	require.Eventually(t, func() bool { return httpStatus(r.health+"/readyz") == http.StatusOK }, wait, reload)
 
@@ -86,21 +75,12 @@ func TestHealthWhileTheServerStops(t *testing.T) {
 	check, err := checks.Recv()
 	require.NoError(t, err)
 	require.Equal(t, healthpb.HealthCheckResponse_SERVING, check.GetStatus())
-	stream, err := collectorv1alpha1.NewEvidenceClient(conn).Watch(callContext(t), watchRequest())
-	require.NoError(t, err)
-	_, err = stream.Recv()
-	require.NoError(t, err)
 
 	r.cancel()
 	check, err = checks.Recv()
 	require.NoError(t, err)
 	require.Equal(t, healthpb.HealthCheckResponse_NOT_SERVING, check.GetStatus())
 	stopChecks()
-	require.Eventually(t, func() bool { return httpStatus(r.health+"/readyz") == http.StatusServiceUnavailable },
-		wait, reload)
-	require.Equal(t, http.StatusOK, httpStatus(r.health+"/healthz"), "a stopping server is alive")
-
-	close(release)
 	require.NoError(t, r.stop())
 }
 
@@ -126,21 +106,18 @@ func scrape(t *testing.T, health string) string {
 func TestMetricsCountTheCallsOfTheCollectorAPI(t *testing.T) {
 	s := serve(t, &fakeCollector{caps: capabilities(), watch: func(_ context.Context, _ collector.WatchRequest,
 		sink collector.Sink) error {
-		if err := sink.SnapshotStart(); err != nil {
-			return err
-		}
-		return sink.SnapshotEnd()
+		return sink.Synced()
 	}})
 
-	_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha1.GetInfoRequest{})
+	_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{})
 	require.NoError(t, err)
-	watch, err := s.evidenceClient().Watch(callContext(t), watchRequest())
+	watch, err := s.evidenceClient().Watch(callContext(t), watchRequest(collectorv1alpha2.Role_ROLE_SPOKE))
 	require.NoError(t, err)
 	_, err = receiveAll(watch)
 	require.NoError(t, err)
-	unknown := invokeRequest(t)
-	unknown.Operation = "wave"
-	invoke, err := s.evidenceClient().Invoke(callContext(t), unknown)
+	invoke, err := s.evidenceClient().Invoke(callContext(t), &collectorv1alpha2.InvokeRequest{
+		Operation: "wave", Context: &collectorv1alpha2.Context{Cluster: clusterA},
+	})
 	require.NoError(t, err)
 	_, err = receiveAll(invoke)
 	require.Equal(t, codes.Unimplemented, status.Code(err))
@@ -176,7 +153,7 @@ func TestMetricsGoToTheRegistryOfTheOptions(t *testing.T) {
 	// Two servers can share a registry, as the tests of a collector may.
 	for range 2 {
 		s := serveWith(t, plainCollector{}, opts)
-		_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha1.GetInfoRequest{})
+		_, err := s.identityClient().GetInfo(callContext(t), &collectorv1alpha2.GetInfoRequest{})
 		require.NoError(t, err)
 
 		metrics := scrape(t, s.health)

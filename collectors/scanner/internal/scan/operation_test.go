@@ -30,9 +30,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +50,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -61,12 +60,11 @@ import (
 	"github.com/bedag/vexplain/collectors/scanner/internal/analyze"
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
 	"github.com/bedag/vexplain/collectors/scanner/internal/scan"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/conformance"
 	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/jobs"
-	"github.com/bedag/vexplain/sdk/subject"
 	"github.com/bedag/vexplain/sdk/workloads"
 )
 
@@ -92,6 +90,7 @@ const (
 	linuxAMD64    = "linux/amd64"
 	linuxARM64    = "linux/arm64"
 	linuxARM64v8  = "linux/arm64/v8"
+	linuxARM      = "linux/arm"
 	unauthorized  = "Unauthorized"
 	scanOperation = "scan"
 	// scannerLabel names the scanner Collector whose scan a Job is.
@@ -100,6 +99,11 @@ const (
 	internalReason = "Internal"
 	// examplePackage is the ID of the package that the scan finds in each manifest.
 	examplePackage = "pkg-1"
+	// The pods of the tests, the pod of a remote cluster, and the packages that only one platform holds.
+	appPod0, appPod1, remotePod = "app-0", "app-1", "remote-0"
+	onlyAMD64, onlyARM64        = "only-amd64", "only-arm64"
+	debType, syftVersion        = "deb", "1.55.0"
+	syftName                    = "syft"
 )
 
 var (
@@ -227,14 +231,14 @@ func manifestOf(platform, manifest string) result.Scanned {
 				{Path: "/usr/lib/libexample.so.1", Soname: "libexample.so.1", PackageID: examplePackage},
 			},
 		},
-		SBOM: evidence.SBOM{
+		SBOM: result.PlatformSBOM{
 			Distro: &evidence.Distro{ID: "debian", Version: "12", Codename: "bookworm"},
-			Packages: []evidence.SBOMPackage{{
-				ID: examplePackage, Name: "libexample1", Version: "1.0-1", Type: "deb",
+			Packages: []result.PlatformPackage{{
+				ID: examplePackage, Name: "libexample1", Version: "1.0-1", Type: debType,
 				PURL: "pkg:deb/debian/libexample1@1.0-1?arch=amd64&distro=debian-12&upstream=example",
 				CPEs: []string{"cpe:2.3:a:libexample1:libexample1:1.0-1:*:*:*:*:*:*:*"},
 			}},
-			Producer: evidence.Producer{Name: "syft", Version: "1.55.0"},
+			Producer: evidence.Producer{Name: syftName, Version: syftVersion},
 		},
 	}
 }
@@ -308,13 +312,6 @@ func (c *fakeCredentials) Credentials(_ context.Context, pod *corev1.Pod, reposi
 
 // ---- the cluster ----
 
-// node returns a node whose labels say its platform.
-func node(name, arch string) *corev1.Node {
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{
-		corev1.LabelOSStable: "linux", corev1.LabelArchStable: arch,
-	}}}
-}
-
 // appName names the container of a running pod, and its service account in the tests of pull secrets.
 const appName = "app"
 
@@ -353,11 +350,10 @@ func newFixture(t *testing.T, runner *fakeRunner, objs ...client.Object) *fixtur
 	return newFixtureNamed(t, collectorName, runner, fake.NewClientBuilder().WithObjects(objs...).Build())
 }
 
-// defaultCluster holds the amd64 and arm64 nodes, and a pod on each that runs the digest.
+// defaultCluster holds a pod on each of two nodes that runs the digest.
 func defaultCluster() []client.Object {
 	return []client.Object{
-		node(amd64Node, "amd64"), node(arm64Node, "arm64"),
-		runningPod("app-0", amd64Node, repository, digest), runningPod("app-1", arm64Node, repository, digest),
+		runningPod(appPod0, amd64Node, repository, digest), runningPod(appPod1, arm64Node, repository, digest),
 	}
 }
 
@@ -398,24 +394,43 @@ func (f *fixture) credentialsBuilt() int {
 	return len(f.credentials.calls)
 }
 
-// parameters are the parameters of a scan: the repositories of the request, and the pods by namespace and name.
-func parameters(repositories []string, pods ...string) json.RawMessage {
-	type podRef struct {
-		Namespace string `json:"namespace"`
-		Name      string `json:"name"`
-	}
-	params := struct {
-		Repositories []string `json:"repositories"`
-		Pods         []podRef `json:"pods"`
-	}{Repositories: repositories, Pods: []podRef{}}
+// imageRef is the subject of the scans: the image of the digest.
+func imageRef(name string) collector.Ref {
+	return collector.Ref{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: name}
+}
+
+// podOn is a pod of a presence record, on a platform.
+type podOn struct{ name, platform string }
+
+var (
+	// podAMD64 and podARM64 are the pods of the tests, which the default cluster holds, on a platform each.
+	podAMD64 = podOn{appPod0, linuxAMD64}
+	podARM64 = podOn{appPod1, linuxARM64}
+)
+
+// presenceFrom returns the presence of an image of a RepoDigest that a cluster reports: the repositories that it was
+// pulled from, and a workload of the pods, in team-a.
+func presenceFrom(cluster, kind string, repositories []string, pods ...podOn) collector.Input {
+	workload := evidence.PresenceWorkload{Kind: "Deployment", APIGroup: "apps", Namespace: teamNamespace, Name: appName,
+		UID: "uid-" + cluster}
 	for _, pod := range pods {
-		params.Pods = append(params.Pods, podRef{Namespace: teamNamespace, Name: pod})
+		workload.Pods = append(workload.Pods, evidence.PresencePod{Name: pod.name, Platform: pod.platform})
 	}
-	raw, err := json.Marshal(params)
+	data, err := json.Marshal(evidence.Presence{
+		DigestKind: kind, Repositories: repositories, Workloads: []evidence.PresenceWorkload{workload},
+	})
 	if err != nil {
 		panic(err)
 	}
-	return raw
+	return collector.Input{
+		Record: collector.Record{Type: evidence.TypePresence, Subject: imageRef(digest), Time: ended, Data: data},
+		Source: "workloads", Cluster: cluster,
+	}
+}
+
+// withPresence returns the inputs of a scan: the presence of the cluster that the scanner runs in, with the pods.
+func withPresence(repositories []string, pods ...podOn) []collector.Input {
+	return []collector.Input{presenceFrom(clusterName, evidence.DigestKindRepoDigest, repositories, pods...)}
 }
 
 // request is a scan of the digest, from the repository, with both pods, and the settings.
@@ -424,55 +439,269 @@ func request(settings string) collector.InvokeRequest {
 		settings = "{}"
 	}
 	return collector.InvokeRequest{
-		Operation:  scanOperation,
-		Subject:    subject.Image(digest),
-		Parameters: parameters([]string{repository}, "app-0", "app-1"),
-		Settings:   json.RawMessage(settings),
+		Operation: scanOperation,
+		Subject:   imageRef(digest),
+		Inputs:    withPresence([]string{repository}, podAMD64, podARM64),
+		Settings:  json.RawMessage(settings),
 		Context: collector.Context{
 			Cluster: clusterName, OperatorNamespace: ownNamespace, OwnPodLabel: ownPodLabel,
 			Scope: json.RawMessage(`{}`), OwnerAttribution: json.RawMessage(`{}`),
 		},
-		Role: collector.RoleHub,
 	}
 }
 
 // ---- the tests ----
 
-// A scan gives two events about each manifest: its SBOM, which the vulnerabilities collector matches, and the
-// scanner's own image contents, which the rules read. Both carry the platform, the time the scan ended and the
-// coverage, which is the share of the manifest's ELF files that packages own, and each fits a record of vexplain's
-// evidence store.
-func TestScanGivesTheSBOMAndTheImageContentsOfEachManifest(t *testing.T) {
+// A scan answers with two records about the image: its SBOM, which the vulnerabilities collector matches, and the
+// scanner's own image contents, which the rules read. Both carry the time the scan ended and the coverage, the lowest of
+// the platforms', which is the share of a manifest's ELF files that packages own. The SBOM holds the union of the
+// platforms' packages, here the one package that both hold, naming both platforms.
+func TestScanGivesTheSBOMAndTheImageContentsOfTheImage(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 
-	events, failure, err := f.scanner.Invoke(t.Context(), request(""))
+	records, err := f.scanner.Invoke(t.Context(), request(""))
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Len(t, events, 4, "two events about each of the two manifests")
-	for i, want := range []result.Scanned{manifestOf(linuxAMD64, amd64Manifest), manifestOf(linuxARM64v8, arm64Manifest)} {
-		for j, of := range []struct {
-			eventType string
-			data      any
-		}{{evidence.TypeSBOM, want.SBOM}, {result.EvidenceType, want.Manifest}} {
-			e := events[2*i+j]
-			require.NoError(t, evidence.Validate(e))
-			require.Equal(t, of.eventType, e.Type())
-			require.Equal(t, subject.Manifest(want.Digest), e.Subject())
-			require.Equal(t, "/clusters/"+clusterName+"/collectors/"+collectorName, e.Source())
-			require.Equal(t, "urn:vexplain:schema:"+of.eventType, e.DataSchema())
-			require.True(t, e.Time().Equal(ended), "the time the scan ended")
-			platform, _ := evidence.Platform(e)
-			require.Equal(t, want.Platform, platform)
-			coverage, ok := evidence.Coverage(e)
-			require.True(t, ok)
-			require.Equal(t, int32(75), coverage, "the share of the ELF files that packages own")
-			raw, err := json.Marshal(of.data)
-			require.NoError(t, err)
-			require.JSONEq(t, string(raw), string(e.Data()), "the data, unchanged")
-		}
+	require.Len(t, records, 2)
+	for i, wantType := range []string{evidence.TypeSBOM, result.EvidenceType} {
+		r := records[i]
+		require.Equal(t, wantType, r.Type)
+		require.Equal(t, imageRef(digest), r.Subject)
+		require.Empty(t, r.Resources)
+		require.True(t, r.Time.Equal(ended), "the time the scan ended")
+		require.Equal(t, ptr.To(int32(75)), r.CoveragePercent, "the share of the ELF files that packages own")
 	}
-	require.NotContains(t, string(events[1].Data()), `"sbom"`, "the image contents hold no SBOM")
+	var sbom evidence.SBOM
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+	want := manifestOf(linuxAMD64, amd64Manifest)
+	require.Equal(t, []evidence.SBOMPackage{{
+		ID: examplePackage, Name: "libexample1", Version: "1.0-1", Type: debType, PURL: want.SBOM.Packages[0].PURL,
+		CPEs: want.SBOM.Packages[0].CPEs, Platforms: []string{linuxAMD64, linuxARM64},
+	}}, sbom.Packages)
+	require.Equal(t, []evidence.SBOMPlatform{
+		{Platform: linuxAMD64, Digest: amd64Manifest, CoveragePercent: 75, Distro: want.SBOM.Distro,
+			Producer: &evidence.Producer{Name: syftName, Version: syftVersion}},
+		{Platform: linuxARM64, Digest: arm64Manifest, CoveragePercent: 75, Distro: want.SBOM.Distro,
+			Producer: &evidence.Producer{Name: syftName, Version: syftVersion}},
+	}, sbom.Platforms)
+	var contents result.ImageContents
+	require.NoError(t, json.Unmarshal(records[1].Data, &contents))
+	require.Equal(t, []result.Manifest{want.Manifest, manifestOf(linuxARM64v8, arm64Manifest).Manifest}, contents.Platforms)
+	require.NotContains(t, string(records[1].Data), `"sbom"`, "the image contents hold no SBOM")
+}
+
+// Presence from two clusters: the Job pulls with the pull secrets of the pod of the cluster that the scanner runs in,
+// and scans the platforms of the pods of both. The repositories come from both too.
+func TestAScanTakesItsRepositoriesPodsAndPlatformsFromItsInputs(t *testing.T) {
+	f := newFixture(t, newRunner(scanned), runningPod(appPod0, amd64Node, repository, digest),
+		runningPod("remote-0", arm64Node, repository, digest))
+	req := request("")
+	req.Inputs = []collector.Input{
+		presenceFrom(clusterName, evidence.DigestKindRepoDigest, []string{repository}, podAMD64),
+		presenceFrom("cluster-b", evidence.DigestKindRepoDigest, []string{repository}, podOn{remotePod, linuxARM64}),
+	}
+
+	records, err := f.scanner.Invoke(t.Context(), req)
+
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	require.Equal(t, []string{"team-a/app-0 " + repository}, f.credentials.calls,
+		"the pull secrets of the pod of the scanner's own cluster alone: a remote pod is never read")
+	spec := f.runner.ran()[0]
+	require.Equal(t, []string{linuxAMD64, linuxARM64}, argsOf(spec, "--platform"), "the platforms of both clusters' pods")
+	require.Equal(t, []string{repository + "@" + digest}, argsOf(spec, "--image"))
+	require.Len(t, f.runner.ran(), 1, "one Job for both platforms")
+}
+
+// The SBOM is the union of its platforms: amd64 and arm64 share a package's ID and hold one of their own each, which
+// makes three packages, the shared one naming both platforms. Their coverages, 95 and 80, give the record the lowest.
+func TestTheSBOMIsTheUnionOfItsPlatforms(t *testing.T) {
+	f := newFixture(t, newRunner(func(s jobs.Spec) (jobs.Result, error) {
+		amd64, arm64 := manifestOf(linuxAMD64, amd64Manifest), manifestOf(linuxARM64v8, arm64Manifest)
+		amd64.ELF, arm64.ELF = result.ELFSummary{Total: 100, Owned: 95}, result.ELFSummary{Total: 100, Owned: 80}
+		amd64.SBOM.Packages = append(amd64.SBOM.Packages, result.PlatformPackage{ID: onlyAMD64, Name: "a", Type: debType})
+		arm64.SBOM.Packages = append(arm64.SBOM.Packages, result.PlatformPackage{ID: onlyARM64, Name: "b", Type: debType})
+		line, err := result.Encode(result.Result{Image: argsOf(s, "--image")[0], Manifests: []result.Scanned{arm64, amd64}})
+		return jobs.Result{Line: line}, err
+	}))
+
+	records, err := f.scanner.Invoke(t.Context(), request(""))
+
+	require.NoError(t, err)
+	var sbom evidence.SBOM
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+	platformsOf := map[string][]string{}
+	for _, p := range sbom.Packages {
+		platformsOf[p.ID] = p.Platforms
+	}
+	require.Equal(t, map[string][]string{
+		onlyAMD64: {linuxAMD64}, examplePackage: {linuxAMD64, linuxARM64}, onlyARM64: {linuxARM64},
+	}, platformsOf)
+	require.Len(t, sbom.Packages, 3)
+	require.Equal(t, []string{onlyAMD64, onlyARM64, examplePackage}, []string{
+		sbom.Packages[0].ID, sbom.Packages[1].ID, sbom.Packages[2].ID,
+	}, "sorted by ID")
+	require.Equal(t, []int32{95, 80}, []int32{sbom.Platforms[0].CoveragePercent, sbom.Platforms[1].CoveragePercent})
+	for _, r := range records {
+		require.Equal(t, ptr.To(int32(80)), r.CoveragePercent, "the lowest of the platforms, in %s", r.Type)
+	}
+}
+
+// A platform that the image has no manifest for, as a pod on s390x runs it by emulation or by a mistake, can't be
+// scanned: it counts as 0 and says NoMatchingPlatform, and so the record's coverage is 0.
+func TestAPlatformThatCouldntBeScannedCountsAsZero(t *testing.T) {
+	f := newFixture(t, newRunner(scanned))
+	req := request("")
+	req.Inputs = withPresence([]string{repository}, podAMD64, podARM64, podOn{"app-2", "linux/s390x"})
+
+	records, err := f.scanner.Invoke(t.Context(), req)
+
+	require.NoError(t, err)
+	var sbom evidence.SBOM
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+	require.Len(t, sbom.Platforms, 3)
+	require.Equal(t, evidence.SBOMPlatform{Platform: "linux/s390x", CoveragePercent: 0, Failure: "NoMatchingPlatform"},
+		sbom.Platforms[2], "no digest, and no distro or producer, for a platform that wasn't scanned")
+	for _, r := range records {
+		require.Equal(t, ptr.To(int32(0)), r.CoveragePercent, r.Type)
+	}
+	var contents result.ImageContents
+	require.NoError(t, json.Unmarshal(records[1].Data, &contents))
+	require.Len(t, contents.Platforms, 2, "the image contents hold the platforms that were scanned")
+}
+
+// A pod on linux/arm64 runs an image whose index holds linux/arm64/v8: the SBOM names the platform as the pod runs it,
+// with the digest of the manifest that matched, and so do the packages found on it.
+func TestAnSBOMNamesItsPlatformsAsThePodsRunThem(t *testing.T) {
+	f := newFixture(t, newRunner(scanned))
+	req := request("")
+	req.Inputs = withPresence([]string{repository}, podARM64)
+
+	records, err := f.scanner.Invoke(t.Context(), req)
+
+	require.NoError(t, err)
+	var sbom evidence.SBOM
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+	require.Len(t, sbom.Platforms, 1)
+	require.Equal(t, linuxARM64, sbom.Platforms[0].Platform)
+	require.Equal(t, arm64Manifest, sbom.Platforms[0].Digest)
+	require.Equal(t, []string{linuxARM64}, sbom.Packages[0].Platforms)
+	var contents result.ImageContents
+	require.NoError(t, json.Unmarshal(records[1].Data, &contents))
+	require.Equal(t, linuxARM64v8, contents.Platforms[0].Platform, "the contents keep the manifest's own platform")
+}
+
+// A node's platform names no variant, so an index with linux/arm/v6 and linux/arm/v7 has two manifests that a pod on
+// linux/arm may pull: both are scanned, and the SBOM holds both as entries named linux/arm, with the packages of both
+// and the lower coverage.
+func TestEveryManifestThatARunningPlatformMayPullIsInTheSBOM(t *testing.T) {
+	v6, v7 := "sha256:"+strings.Repeat("6", 64), "sha256:"+strings.Repeat("7", 64)
+	f := newFixture(t, newRunner(func(s jobs.Spec) (jobs.Result, error) {
+		first, second := manifestOf("linux/arm/v6", v6), manifestOf("linux/arm/v7", v7)
+		first.ELF = result.ELFSummary{Total: 100, Owned: 90}
+		second.ELF = result.ELFSummary{Total: 100, Owned: 60}
+		first.SBOM.Packages = append(first.SBOM.Packages, result.PlatformPackage{ID: "only-v6", Name: "a", Type: debType})
+		second.SBOM.Packages = append(second.SBOM.Packages, result.PlatformPackage{ID: "only-v7", Name: "b", Type: debType})
+		line, err := result.Encode(result.Result{Image: argsOf(s, "--image")[0], Manifests: []result.Scanned{first, second}})
+		return jobs.Result{Line: line}, err
+	}))
+	req := request("")
+	req.Inputs = withPresence([]string{repository}, podOn{appPod0, linuxARM})
+
+	records, err := f.scanner.Invoke(t.Context(), req)
+
+	require.NoError(t, err)
+	var sbom evidence.SBOM
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+	require.Len(t, sbom.Platforms, 2)
+	for i, want := range []struct {
+		digest   string
+		coverage int32
+	}{{v6, 90}, {v7, 60}} {
+		require.Equal(t, linuxARM, sbom.Platforms[i].Platform)
+		require.Equal(t, want.digest, sbom.Platforms[i].Digest)
+		require.Equal(t, want.coverage, sbom.Platforms[i].CoveragePercent)
+	}
+	platformsOf := map[string][]string{}
+	for _, p := range sbom.Packages {
+		platformsOf[p.ID] = p.Platforms
+	}
+	require.Equal(t, map[string][]string{
+		"only-v6": {linuxARM}, "only-v7": {linuxARM}, examplePackage: {linuxARM},
+	}, platformsOf, "the packages of both manifests")
+	for _, r := range records {
+		require.Equal(t, ptr.To(int32(60)), r.CoveragePercent, r.Type)
+	}
+	var contents result.ImageContents
+	require.NoError(t, json.Unmarshal(records[1].Data, &contents))
+	require.Len(t, contents.Platforms, 2, "the contents of both manifests")
+}
+
+// An image of one manifest, and no index, is scanned whatever the platform of the pods: its one manifest is what runs.
+func TestAnImageOfOneManifestIsScannedForEveryPlatform(t *testing.T) {
+	f := newFixture(t, newRunner(func(s jobs.Spec) (jobs.Result, error) {
+		line, err := result.Encode(result.Result{Image: argsOf(s, "--image")[0],
+			Manifests: []result.Scanned{manifestOf(linuxAMD64, digest)}})
+		return jobs.Result{Line: line}, err
+	}))
+	req := request("")
+	req.Inputs = withPresence([]string{repository}, podARM64)
+
+	records, err := f.scanner.Invoke(t.Context(), req)
+
+	require.NoError(t, err)
+	var sbom evidence.SBOM
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+	require.Len(t, sbom.Platforms, 1)
+	require.Equal(t, linuxARM64, sbom.Platforms[0].Platform, "named as the pod runs it")
+	require.Equal(t, digest, sbom.Platforms[0].Digest)
+	require.Equal(t, ptr.To(int32(75)), records[0].CoveragePercent)
+}
+
+// A scan that fails is a status of the code that tells vexplain what to do: a pull that failed is asked again
+// (UNAVAILABLE), a registry that refuses is a permission (PERMISSION_DENIED), an image that isn't there is NOT_FOUND, and
+// a Job past its deadline is DEADLINE_EXCEEDED. A scan that can't go on for what it was given, an image with no
+// platform that matches, one that is too large, or one that no pod or platform names, is a FAILED_PRECONDITION, and a
+// scanner's own failure is INTERNAL.
+func TestAFailedScanIsAStatus(t *testing.T) {
+	for reason, want := range map[string]codes.Code{
+		"PullFailed":         codes.Unavailable,
+		unauthorized:         codes.PermissionDenied,
+		"NotFound":           codes.NotFound,
+		"TimedOut":           codes.DeadlineExceeded,
+		"NoMatchingPlatform": codes.FailedPrecondition,
+		tooLargeReason:       codes.FailedPrecondition,
+		"CatalogFailed":      codes.Internal,
+		internalReason:       codes.Internal,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			f := newFixture(t, newRunner(failedFor(reason)))
+
+			records, err := f.scanner.Invoke(t.Context(), request(""))
+
+			require.Empty(t, records)
+			require.Equal(t, want, status.Code(err))
+			require.NotEmpty(t, status.Convert(err).Message())
+		})
+	}
+	t.Run("no pod or platform", func(t *testing.T) {
+		f := newFixture(t, newRunner(scanned))
+		req := request("")
+		req.Inputs = withPresence([]string{repository})
+
+		records, err := f.scanner.Invoke(t.Context(), req)
+
+		require.Empty(t, records)
+		require.Equal(t, codes.FailedPrecondition, status.Code(err))
+		require.Empty(t, f.runner.ran())
+	})
+}
+
+// requireFailure requires that err is a status of the code, with the message.
+func requireFailure(t *testing.T, err error, code codes.Code, message string) {
+	t.Helper()
+	require.Equal(t, code, status.Code(err), "%v", err)
+	require.Equal(t, message, status.Convert(err).Message())
 }
 
 // The evidence of the analysis' fixtures fits a record of vexplain's evidence store: the SBOM, which carries Syft's
@@ -496,26 +725,25 @@ func TestTheEvidenceOfTheFixturesFitsTheStore(t *testing.T) {
 				return jobs.Result{Line: line}, err
 			}))
 
-			events, failure, err := f.scanner.Invoke(t.Context(), request(""))
+			records, err := f.scanner.Invoke(t.Context(), request(""))
 
 			require.NoError(t, err)
-			require.Nil(t, failure)
-			require.Len(t, events, 4)
-			for _, e := range events[:2] {
-				size := compressedSize(t, e.Data())
-				t.Logf("%s: %s is %d bytes, %d compressed, of %d", root, e.Type(), len(e.Data()), size, defaultStoreCap)
+			require.Len(t, records, 2)
+			for _, r := range records {
+				size := compressedSize(t, r.Data)
+				t.Logf("%s: %s is %d bytes, %d compressed, of %d", root, r.Type, len(r.Data), size, defaultStoreCap)
 				require.LessOrEqual(t, size, defaultStoreCap)
 			}
 			var sbom evidence.SBOM
-			require.NoError(t, json.Unmarshal(events[0].Data(), &sbom))
-			require.NotNil(t, sbom.Document, "the SBOM carries Syft's JSON")
+			require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
+			require.NotNil(t, sbom.Platforms[0].Document, "the SBOM carries Syft's JSON")
 		})
 	}
 }
 
-// The evidence store's cap is its operator's setting, so the scanner holds back nothing for being large: evidence that
-// compresses to more than the store's default cap is emitted, and the store decides. Only an event that the collector
-// API can't carry fails the scan, as TooLarge, which another test covers.
+// The evidence store's cap is its operator's setting, so the scanner holds back nothing for being large: a record
+// that compresses to more than the store's default cap is answered, and the store decides. The SDK refuses a record
+// that vexplain can't take at all.
 func TestScanEmitsEvidenceThatCompressesAboveTheStoresDefaultCap(t *testing.T) {
 	// Random bytes don't compress, so 1 MiB of them is more than the default cap of the evidence store, compressed.
 	random := make([]byte, 1<<20)
@@ -527,7 +755,7 @@ func TestScanEmitsEvidenceThatCompressesAboveTheStoresDefaultCap(t *testing.T) {
 		enlarge   func(s *result.Scanned)
 	}{
 		"the SBOM": {evidence.TypeSBOM, func(s *result.Scanned) {
-			s.SBOM.Packages = append(s.SBOM.Packages, evidence.SBOMPackage{ID: "pkg-noise", Name: noise, Type: "deb"})
+			s.SBOM.Packages = append(s.SBOM.Packages, result.PlatformPackage{ID: "pkg-noise", Name: noise, Type: debType})
 		}},
 		"the image contents": {result.EvidenceType, func(s *result.Scanned) {
 			s.Libraries = append(s.Libraries, result.Library{Path: "/usr/lib/" + noise, Soname: "libnoise.so.1"})
@@ -541,26 +769,25 @@ func TestScanEmitsEvidenceThatCompressesAboveTheStoresDefaultCap(t *testing.T) {
 				return jobs.Result{Line: line}, err
 			}))
 
-			events, failure, err := f.scanner.Invoke(t.Context(), request(""))
+			records, err := f.scanner.Invoke(t.Context(), request(""))
 
 			require.NoError(t, err)
-			require.Nil(t, failure)
-			require.Len(t, events, 4)
+			require.Len(t, records, 2)
 			over := false
-			for _, e := range events {
-				over = over || (e.Type() == tc.eventType && compressedSize(t, e.Data()) > defaultStoreCap)
+			for _, r := range records {
+				over = over || (r.Type == tc.eventType && compressedSize(t, r.Data) > defaultStoreCap)
 			}
-			require.True(t, over, "one event compresses to more than %d bytes", defaultStoreCap)
+			require.True(t, over, "one record compresses to more than %d bytes", defaultStoreCap)
 		})
 	}
 }
 
 const javaArchiveCataloger = "java-archive-cataloger"
 
-// A cataloger of Syft that failed may have left packages out of a manifest's SBOM. Both events of the manifest keep
-// their coverage, and its SBOM lists the failure with its package types: the completeness guard holds the findings of
-// those types.
-func TestAFailedCatalogerKeepsTheCoverageOfBothEventsOfItsManifest(t *testing.T) {
+// A cataloger of Syft that failed may have left packages out of a manifest's SBOM. The records keep their coverage,
+// and the platform's entry in the SBOM lists the failure with its package types: the completeness guard holds the
+// findings of those types.
+func TestAFailedCatalogerKeepsTheCoverageOfItsPlatform(t *testing.T) {
 	f := newFixture(t, newRunner(func(s jobs.Spec) (jobs.Result, error) {
 		failed := manifestOf(linuxAMD64, amd64Manifest)
 		failed.SBOM.FailedCatalogers = []string{javaArchiveCataloger}
@@ -571,21 +798,18 @@ func TestAFailedCatalogerKeepsTheCoverageOfBothEventsOfItsManifest(t *testing.T)
 		return jobs.Result{Line: line}, err
 	}))
 
-	events, failure, err := f.scanner.Invoke(t.Context(), request(""))
+	records, err := f.scanner.Invoke(t.Context(), request(""))
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Len(t, events, 4)
-	for i, want := range []int32{75, 75, 75, 75} {
-		coverage, ok := evidence.Coverage(events[i])
-		require.True(t, ok)
-		require.Equal(t, want, coverage, "event %d, of the type %s about %s", i, events[i].Type(), events[i].Subject())
+	require.Len(t, records, 2)
+	for _, r := range records {
+		require.Equal(t, ptr.To(int32(75)), r.CoveragePercent, r.Type)
 	}
 	var sbom evidence.SBOM
-	require.NoError(t, json.Unmarshal(events[0].Data(), &sbom))
-	require.Equal(t, []string{javaArchiveCataloger}, sbom.FailedCatalogers)
+	require.NoError(t, json.Unmarshal(records[0].Data, &sbom))
 	require.Equal(t, []evidence.CatalogerFailure{{Cataloger: javaArchiveCataloger,
-		PackageTypes: []string{"java-archive"}}}, sbom.CatalogerFailures)
+		PackageTypes: []string{"java-archive"}}}, sbom.Platforms[0].CatalogerFailures)
+	require.Empty(t, sbom.Platforms[1].CatalogerFailures)
 }
 
 // A registry that refuses every login, or wants one where there is none, fails the scan with Unauthorized, as the
@@ -604,27 +828,10 @@ func TestScanGivesUnauthorizedWhenTheRegistryRefusesThePull(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, newRunner(failedFor(unauthorized)))
 
-			events, failure, err := f.scanner.Invoke(t.Context(), request(tc.settings))
+			records, err := f.scanner.Invoke(t.Context(), request(tc.settings))
 
-			require.NoError(t, err)
-			require.Empty(t, events)
-			require.Equal(t, &collector.Failure{Reason: unauthorized, Message: tc.message}, failure)
-		})
-	}
-}
-
-// A scan Job that ran past its deadline timed out, and one whose pod said nothing that the runner could read failed
-// for a reason of the scanner's own.
-func TestScanGivesTheReasonOfTheJobsFailure(t *testing.T) {
-	for _, reason := range []string{"TimedOut", internalReason, "CatalogFailed", "NoMatchingPlatform", "NotFound"} {
-		t.Run(reason, func(t *testing.T) {
-			f := newFixture(t, newRunner(failedFor(reason)))
-
-			_, failure, err := f.scanner.Invoke(t.Context(), request(""))
-
-			require.NoError(t, err)
-			require.NotNil(t, failure)
-			require.Equal(t, reason, failure.Reason)
+			require.Empty(t, records)
+			requireFailure(t, err, codes.PermissionDenied, tc.message)
 		})
 	}
 }
@@ -635,11 +842,12 @@ func TestScanReturnsAnErrorOfTheJobRunner(t *testing.T) {
 		return jobs.Result{}, errors.New("create the Job: the API server is away")
 	}))
 
-	events, failure, err := f.scanner.Invoke(t.Context(), request(""))
+	records, err := f.scanner.Invoke(t.Context(), request(""))
 
 	require.Error(t, err)
-	require.Empty(t, events)
-	require.Nil(t, failure)
+	require.Empty(t, records)
+	_, isStatus := status.FromError(err)
+	require.False(t, isStatus, "it reaches vexplain as unknown")
 }
 
 // The collector finds its own image, which its scan Jobs run, when a scan needs it: it starts without its permissions,
@@ -656,25 +864,19 @@ func TestAScanThatCantFindTheCollectorsImageFailsAlone(t *testing.T) {
 		return ownImage, nil
 	}
 	runner := newRunner(scanned)
-	objs := []client.Object{
-		node(amd64Node, "amd64"), node(arm64Node, "arm64"),
-		runningPod("app-0", amd64Node, repository, digest), runningPod("app-1", arm64Node, repository, digest),
-	}
-	f := newFixtureFinding(t, collectorName, runner, fake.NewClientBuilder().WithObjects(objs...).Build(), image)
+	f := newFixtureFinding(t, collectorName, runner, fake.NewClientBuilder().WithObjects(defaultCluster()...).Build(), image)
 
-	events, failure, err := f.scanner.Invoke(t.Context(), request(""))
+	records, err := f.scanner.Invoke(t.Context(), request(""))
 
 	require.ErrorIs(t, err, refused)
 	require.ErrorContains(t, err, "the image that the scan Jobs run")
-	require.Nil(t, failure)
-	require.Empty(t, events)
+	require.Empty(t, records)
 	require.Empty(t, runner.ran(), "no Job runs")
 	require.Zero(t, f.credentialsBuilt(), "no pull secret is read")
 
-	_, failure, err = f.scanner.Invoke(t.Context(), request(""))
+	_, err = f.scanner.Invoke(t.Context(), request(""))
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
 	require.Equal(t, 2, asked)
 	require.Len(t, runner.ran(), 1)
 	require.Equal(t, ownImage, runner.ran()[0].Image)
@@ -689,7 +891,7 @@ func TestAThirdScanWaitsWhileTwoJobsRun(t *testing.T) {
 	done := make(chan error, 3)
 	for range 3 {
 		go func() {
-			_, _, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 2}`))
+			_, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 2}`))
 			done <- err
 		}()
 	}
@@ -727,7 +929,7 @@ func TestAFifthScanWaitsWhileFourJobsRunByDefault(t *testing.T) {
 	done := make(chan error, 5)
 	for range 5 {
 		go func() {
-			_, _, err := f.scanner.Invoke(t.Context(), request(""))
+			_, err := f.scanner.Invoke(t.Context(), request(""))
 			done <- err
 		}()
 	}
@@ -760,7 +962,7 @@ func TestAScanWaitsForAJobThatAnotherProcessRuns(t *testing.T) {
 	f := newFixture(t, runner)
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`))
+		_, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`))
 		done <- err
 	}()
 
@@ -784,12 +986,12 @@ func TestAScanThatWaitsForASlotEndsWithItsCall(t *testing.T) {
 	runner := newRunner(scanned)
 	runner.hold = make(chan struct{})
 	f := newFixture(t, runner)
-	go func() { _, _, _ = f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`)) }()
+	go func() { _, _ = f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`)) }()
 	<-runner.started
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := f.scanner.Invoke(ctx, request(`{"maxConcurrentScans": 1}`))
+		_, err := f.scanner.Invoke(ctx, request(`{"maxConcurrentScans": 1}`))
 		done <- err
 	}()
 
@@ -815,10 +1017,9 @@ func TestTheScanJobIsWhatTheSettingsSay(t *testing.T) {
 		"adminPullSecrets": ["admin-b", "admin-a"],
 		"scanPod": {"imagePullPolicy": "Always", "nodeSelector": {"kubernetes.io/os": "linux"}}}`
 
-	_, failure, err := f.scanner.Invoke(t.Context(), request(settings))
+	_, err := f.scanner.Invoke(t.Context(), request(settings))
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
 	specs := f.runner.ran()
 	require.Len(t, specs, 1)
 	s := specs[0]
@@ -864,7 +1065,7 @@ func defaultResources() *corev1.ResourceRequirements {
 func TestTheScanJobOfDefaultSettings(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 
-	_, _, err := f.scanner.Invoke(t.Context(), request(""))
+	_, err := f.scanner.Invoke(t.Context(), request(""))
 
 	require.NoError(t, err)
 	s := f.runner.ran()[0]
@@ -921,7 +1122,7 @@ func TestTheScanPodKeepsItsDefaultMemoryUnlessTheSettingsNameMemory(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, newRunner(scanned))
 
-			_, _, err := f.scanner.Invoke(t.Context(), request(`{"scanPod": {"resources": `+tc.settings+`}}`))
+			_, err := f.scanner.Invoke(t.Context(), request(`{"scanPod": {"resources": `+tc.settings+`}}`))
 
 			require.NoError(t, err)
 			got := f.runner.ran()[0].Template.Resources
@@ -940,110 +1141,125 @@ func nonEmpty(list corev1.ResourceList) corev1.ResourceList {
 	return list
 }
 
-// The scan takes the credentials of a pod that pulled the digest from a repository of the request, from that
+// The scan takes the credentials of a pod that pulled the digest from a repository of the presence, from that
 // repository, since the pod's pull secrets are for that registry. The pods are taken in the order of their namespaces
 // and names.
-func TestTheScanTakesTheCredentialsOfAPodThatPulledFromARepositoryOfTheRequest(t *testing.T) {
+func TestTheScanTakesTheCredentialsOfAPodThatPulledFromARepositoryOfThePresence(t *testing.T) {
 	f := newFixture(t, newRunner(scanned),
-		node(amd64Node, "amd64"),
-		runningPod("app-0", amd64Node, mirror, digest),
-		runningPod("app-1", amd64Node, repository, digest),
+		runningPod(appPod0, amd64Node, mirror, digest),
+		runningPod(appPod1, amd64Node, repository, digest),
 	)
 	req := request("")
-	req.Parameters = parameters([]string{repository, "other.example/team-a/app"}, "app-1", "app-0")
+	req.Inputs = withPresence([]string{repository, "other.example/team-a/app"}, podOn{appPod1, linuxAMD64},
+		podOn{appPod0, linuxAMD64})
 
-	_, _, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"team-a/app-1 " + repository}, f.credentials.calls)
 	require.Equal(t, []string{repository + "@" + digest}, argsOf(f.runner.ran()[0], "--image"))
 }
 
-// Without a pod that pulled from a repository of the request, the first pod pulls from the request's first.
+// Without a pod that pulled from a repository of the presence, the first pod pulls from the first repository.
 func TestTheScanFallsBackToTheFirstPodAndRepository(t *testing.T) {
 	f := newFixture(t, newRunner(scanned),
-		node(amd64Node, "amd64"),
-		runningPod("app-1", amd64Node, mirror, digest),
-		runningPod("app-0", amd64Node, mirror, digest),
+		runningPod(appPod1, amd64Node, mirror, digest),
+		runningPod(appPod0, amd64Node, mirror, digest),
 	)
 	req := request("")
-	req.Parameters = parameters([]string{repository}, "app-1", "app-0")
+	req.Inputs = withPresence([]string{repository}, podOn{appPod1, linuxAMD64}, podOn{appPod0, linuxAMD64})
 
-	_, _, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"team-a/app-0 " + repository}, f.credentials.calls)
 }
 
-// Only a pod whose status says that it runs the digest gives credentials and a platform: a pod that the request
-// names may have gone, or run another digest since.
-func TestTheScanTakesOnlyThePodsThatRunTheDigest(t *testing.T) {
+// Only a pod whose status says that it runs the digest gives credentials: a pod that the presence names may have gone,
+// or run another digest since. The platforms are the presence's, which the scan doesn't check against the pods.
+func TestTheScanTakesTheCredentialsOnlyOfPodsThatRunTheDigest(t *testing.T) {
 	f := newFixture(t, newRunner(scanned),
-		node(amd64Node, "amd64"), node(arm64Node, "arm64"),
-		runningPod("app-0", arm64Node, repository, "sha256:"+strings.Repeat("b", 64)),
-		runningPod("app-1", amd64Node, repository, ""),
+		runningPod(appPod0, arm64Node, repository, "sha256:"+strings.Repeat("b", 64)),
+		runningPod(appPod1, amd64Node, repository, ""),
 		runningPod("app-2", amd64Node, repository, digest),
 	)
 	req := request("")
-	req.Parameters = parameters([]string{repository}, "app-0", "app-1", "app-2", "gone")
+	req.Inputs = withPresence([]string{repository}, podOn{appPod0, linuxARM64}, podOn{appPod1, linuxAMD64},
+		podOn{"app-2", linuxAMD64}, podOn{"gone", linuxAMD64})
 
-	_, failure, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
 	require.Equal(t, []string{"team-a/app-2 " + repository}, f.credentials.calls)
-	require.Equal(t, []string{linuxAMD64}, argsOf(f.runner.ran()[0], "--platform"))
+	require.Equal(t, []string{linuxAMD64, linuxARM64}, argsOf(f.runner.ran()[0], "--platform"))
 }
 
-// A request that names no running pod and no platform has nothing to scan, and fails with NotRunning.
-func TestTheScanFailsWhenItNamesNeitherARunningPodNorAPlatform(t *testing.T) {
-	f := newFixture(t, newRunner(scanned),
-		node(amd64Node, "amd64"), runningPod("app-0", amd64Node, repository, ""),
-	)
-	for name, pods := range map[string][]string{"pods that don't run it": {"app-0", "gone"}, "no pod": nil} {
+// An image that can't be scanned fails at once, while every slot is taken: the checks that read nothing of the cluster
+// come before the wait for a slot.
+func TestAnImageThatCantBeScannedFailsWhileEverySlotIsTaken(t *testing.T) {
+	runner := newRunner(scanned)
+	end := runner.run(map[string]string{ownPodLabel: scanOperation, scannerLabel: collectorName})
+	defer end()
+	f := newFixture(t, runner)
+	req := request(`{"maxConcurrentScans": 1}`)
+	req.Inputs = withPresence([]string{repository})
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+
+	_, err := f.scanner.Invoke(ctx, req)
+
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "it doesn't wait for a slot")
+	require.Empty(t, runner.ran())
+}
+
+// A presence that names no platform, or no repository, or whose digest no registry serves, has nothing to scan: the
+// scan fails with a failed precondition, before it reads a pull secret or runs a Job.
+func TestTheScanFailsWhenItsPresenceNamesNothingToScan(t *testing.T) {
+	f := newFixture(t, newRunner(scanned))
+	for name, inputs := range map[string][]collector.Input{
+		"no input":                 nil,
+		"no pod":                   withPresence([]string{repository}),
+		"a pod without a platform": withPresence([]string{repository}, podOn{appPod0, ""}),
+		"no repository":            withPresence(nil, podAMD64),
+		"an image ID, which no registry serves": {presenceFrom(clusterName, evidence.DigestKindImageID, []string{repository},
+			podAMD64)},
+	} {
 		t.Run(name, func(t *testing.T) {
 			req := request("")
-			req.Parameters = parameters([]string{repository}, pods...)
+			req.Inputs = inputs
 
-			events, failure, err := f.scanner.Invoke(t.Context(), req)
+			records, err := f.scanner.Invoke(t.Context(), req)
 
-			require.NoError(t, err)
-			require.Empty(t, events)
-			require.Equal(t, "NotRunning", failure.Reason)
+			require.Empty(t, records)
+			require.Equal(t, codes.FailedPrecondition, status.Code(err))
 			require.Empty(t, f.runner.ran())
+			require.Zero(t, f.credentialsBuilt())
 		})
 	}
 }
 
-// withPlatforms returns the parameters of a scan with the platforms, and the pods, which may be none.
-func withPlatforms(repositories, platforms []string, pods ...string) json.RawMessage {
-	var params map[string]any
-	if err := json.Unmarshal(parameters(repositories, pods...), &params); err != nil {
-		panic(err)
-	}
-	params["platforms"] = platforms
-	raw, err := json.Marshal(params)
-	if err != nil {
-		panic(err)
-	}
-	return raw
-}
-
-// A scan of the platforms that the request names needs no pod: the hub scans an image that runs in no cluster of its
-// own, with the admin's logins alone.
-func TestTheScanOfPlatformsWithoutPodsTakesTheAdminsLogins(t *testing.T) {
+// A scan of platforms that no pod of its own cluster runs needs no pod: the hub scans an image that runs in other
+// clusters only, with the admin's logins alone.
+func TestTheScanOfAnImageThatRunsInOtherClustersTakesTheAdminsLogins(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 	req := request(`{"adminPullSecrets": ["admin-a"]}`)
-	req.Parameters = withPlatforms([]string{repository}, []string{linuxARM64, linuxAMD64})
+	req.Inputs = []collector.Input{presenceFrom("cluster-b", evidence.DigestKindRepoDigest, []string{repository},
+		podOn{remotePod, linuxARM64}, podOn{"remote-1", linuxAMD64})}
 
-	_, failure, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
 	require.Equal(t, []string{"no pod " + repository}, f.credentials.calls)
 	spec := f.runner.ran()[0]
 	require.Equal(t, []string{linuxAMD64, linuxARM64}, argsOf(spec, "--platform"))
 	require.Equal(t, [][]byte{adminConfig("admin-a")}, spec.DockerConfigs)
+}
+
+// remoteOnly returns the inputs of a scan whose image runs in another cluster alone, on amd64, so that the scanner has
+// no pod of its own to take pull secrets from.
+func remoteOnly(repositories []string) []collector.Input {
+	return []collector.Input{presenceFrom("cluster-b", evidence.DigestKindRepoDigest, repositories,
+		podOn{remotePod, linuxAMD64})}
 }
 
 // failedFrom answers a scan from each repository of failing with a failure for its reason, and every other as scanned
@@ -1086,13 +1302,12 @@ func TestAScanWithoutAPodTriesTheRepositoriesThatALoginCoversFirst(t *testing.T)
 	f := newFixture(t, newRunner(failedFrom(map[string]string{repository: unauthorized})))
 	f.credentials.uncovered = []string{"a.example"}
 	req := request(`{"adminPullSecrets": ["admin-a"]}`)
-	req.Parameters = withPlatforms([]string{secondRepository, uncoveredRepository, repository}, []string{linuxAMD64})
+	req.Inputs = remoteOnly([]string{secondRepository, uncoveredRepository, repository})
 
-	events, failure, err := f.scanner.Invoke(ctx, req)
+	records, err := f.scanner.Invoke(ctx, req)
 
 	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.NotEmpty(t, events)
+	require.NotEmpty(t, records)
 	require.Equal(t, []string{repository, secondRepository}, pulledFrom(f.runner),
 		"the covered registries first, in sorted order, until one pulls")
 	require.Equal(t, [][]byte{adminConfig("admin-a")}, f.runner.ran()[1].DockerConfigs)
@@ -1112,18 +1327,17 @@ func TestAScanWithoutAPodTriesFourRepositoriesAndFailsAsTheFirst(t *testing.T) {
 	f.credentials.uncovered = []string{"a.example", "c.example", "d.example", "artifacts.example"}
 	req := request(`{"adminPullSecrets": ["admin-a"], "registryMirrors": [{"host": "artifacts.example", ` +
 		`"url": "https://mirror.example"}]}`)
-	req.Parameters = withPlatforms([]string{"d.example/team-a/app", thirdRepository, secondRepository,
-		uncoveredRepository, repository}, []string{linuxAMD64})
+	req.Inputs = remoteOnly([]string{"d.example/team-a/app", thirdRepository, secondRepository,
+		uncoveredRepository, repository})
 
-	events, failure, err := f.scanner.Invoke(t.Context(), req)
+	records, err := f.scanner.Invoke(t.Context(), req)
 
-	require.NoError(t, err)
-	require.Empty(t, events)
+	require.Empty(t, records)
 	require.Equal(t, []string{repository, secondRepository, uncoveredRepository, thirdRepository}, pulledFrom(f.runner),
 		"the mirror's login covers artifacts.example")
 	require.Contains(t, argsOf(f.runner.ran()[0], "--registry-mirror"), "artifacts.example=https://mirror.example")
-	require.Equal(t, unauthorized, failure.Reason)
-	require.True(t, strings.HasPrefix(failure.Message, "registry mirror.example: no credentials worked"), failure.Message)
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	require.True(t, strings.HasPrefix(status.Convert(err).Message(), "registry mirror.example: no credentials worked"), err)
 }
 
 // A failure that isn't of the pull is of the image itself, which its digest binds: a scan without a pod tries no other
@@ -1131,77 +1345,48 @@ func TestAScanWithoutAPodTriesFourRepositoriesAndFailsAsTheFirst(t *testing.T) {
 func TestAScanWithoutAPodStopsAtAFailureOfTheImage(t *testing.T) {
 	f := newFixture(t, newRunner(failedFrom(map[string]string{repository: tooLargeReason})))
 	req := request(`{"adminPullSecrets": ["admin-a"]}`)
-	req.Parameters = withPlatforms([]string{repository, secondRepository}, []string{linuxAMD64})
+	req.Inputs = remoteOnly([]string{repository, secondRepository})
 
-	_, failure, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
-	require.NoError(t, err)
-	require.Equal(t, tooLargeReason, failure.Reason)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "TooLarge")
 	require.Equal(t, []string{repository}, pulledFrom(f.runner))
 }
 
-// The platforms of a request and those of its pods' nodes are scanned together, each once: amd64 comes from a pod
-// alone, s390x from the request alone, and arm64 from both.
-func TestTheScanJoinsThePodsAndTheRequestsPlatforms(t *testing.T) {
-	f := newFixture(t, newRunner(scanned), node(amd64Node, "amd64"), node(arm64Node, "arm64"),
-		runningPod("app-0", amd64Node, repository, digest), runningPod("app-1", arm64Node, repository, digest))
-	req := request("")
-	req.Parameters = withPlatforms([]string{repository}, []string{linuxARM64, "linux/s390x"}, "app-0", "app-1")
-
-	_, failure, err := f.scanner.Invoke(t.Context(), req)
-
-	require.NoError(t, err)
-	require.Nil(t, failure)
-	require.Equal(t, []string{linuxAMD64, linuxARM64, "linux/s390x"}, argsOf(f.runner.ran()[0], "--platform"))
-}
-
-// A scan names at most 16 platforms, those of the request and of the pods' nodes together: more fails before the Job.
-func TestTheScanFailsWhenTheJoinedPlatformsAreMoreThanSixteen(t *testing.T) {
-	f := newFixture(t, newRunner(scanned), node(amd64Node, "amd64"), runningPod("app-0", amd64Node, repository, digest))
-	platforms := make([]string, 0, 16)
-	for i := range 16 {
-		platforms = append(platforms, fmt.Sprintf("linux/arch%d", i))
+// A scan names at most 16 platforms, those of the pods of every cluster together: more fails before the Job.
+func TestTheScanFailsWhenThePlatformsAreMoreThanSixteen(t *testing.T) {
+	f := newFixture(t, newRunner(scanned))
+	pods := make([]podOn, 0, 17)
+	for i := range 17 {
+		pods = append(pods, podOn{fmt.Sprintf("app-%d", i), fmt.Sprintf("linux/arch%d", i)})
 	}
 	req := request("")
-	req.Parameters = withPlatforms([]string{repository}, platforms, "app-0")
+	req.Inputs = withPresence([]string{repository}, pods...)
 
-	events, failure, err := f.scanner.Invoke(t.Context(), req)
+	records, err := f.scanner.Invoke(t.Context(), req)
 
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.Equal(t, internalReason, failure.Reason)
+	require.Empty(t, records)
+	require.Equal(t, codes.Internal, status.Code(err))
 	require.Empty(t, f.runner.ran())
 }
 
-// An image that presence keeps by the hash of its reference has no digest to pull by: the scan never takes a pod for
-// it, whichever pod the request names, and fails with NotRunning where it would scan.
+// An image that presence keeps by the hash of its reference has no digest to pull by: the scan takes no pod for it,
+// whichever pod the presence names, and fails where it would scan.
 func TestTheScanNeverScansAnImageThatHasNoDigest(t *testing.T) {
-	f := newFixture(t, newRunner(scanned), node(amd64Node, "amd64"), runningPod("app-0", amd64Node, repository, ""))
+	f := newFixture(t, newRunner(scanned), runningPod(appPod0, amd64Node, repository, ""))
 	req := request("")
-	req.Subject = subject.Image(workloads.ReferenceDigest(repository + ":1.0"))
-	req.Parameters = parameters([]string{repository + ":1.0"}, "app-0")
+	reference := workloads.ReferenceDigest(repository + ":1.0")
+	req.Subject = imageRef(reference)
+	req.Inputs = []collector.Input{presenceFrom(clusterName, evidence.DigestKindReference, []string{repository + ":1.0"},
+		podAMD64)}
+	req.Inputs[0].Subject = req.Subject
 
-	events, failure, err := f.scanner.Invoke(t.Context(), req)
+	records, err := f.scanner.Invoke(t.Context(), req)
 
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.Equal(t, "NotRunning", failure.Reason)
+	require.Empty(t, records)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Empty(t, f.runner.ran())
 	require.Zero(t, f.credentialsBuilt())
-}
-
-// A scan needs a platform to ask for, and nodes that don't say theirs give none.
-func TestTheScanFailsWhenNoNodeOfThePodsSaysItsPlatform(t *testing.T) {
-	unlabelled := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: amd64Node}}
-	f := newFixture(t, newRunner(scanned), unlabelled, runningPod("app-0", amd64Node, repository, digest))
-	req := request("")
-	req.Parameters = parameters([]string{repository}, "app-0")
-
-	_, failure, err := f.scanner.Invoke(t.Context(), req)
-
-	require.NoError(t, err)
-	require.Equal(t, internalReason, failure.Reason)
-	require.Empty(t, f.runner.ran())
 }
 
 // The label that marks vexplain's own pods comes from the context, which names it.
@@ -1210,7 +1395,7 @@ func TestTheScanJobCarriesTheOwnPodLabelOfTheContext(t *testing.T) {
 	req := request("")
 	req.Context.OwnPodLabel = "example.com/own"
 
-	_, _, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
 	require.NoError(t, err)
 	require.Equal(t, scanOperation, f.runner.ran()[0].Labels["example.com/own"], "the task, which is a scan")
@@ -1220,14 +1405,14 @@ func TestTheScanJobCarriesTheOwnPodLabelOfTheContext(t *testing.T) {
 func TestTheScanRefusesASubjectThatIsNoImage(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 	req := request("")
-	req.Subject = subject.Manifest(amd64Manifest)
+	req.Subject = collector.Ref{Group: "vexplain.bedag.ch", Kind: "Manifest", Name: amd64Manifest}
 
-	_, _, err := f.scanner.Invoke(t.Context(), req)
+	_, err := f.scanner.Invoke(t.Context(), req)
 
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
-// A scan reads the pods, their pull secrets and their nodes once it has its slot, and not before: a scan that waits
+// A scan reads the pods and their pull secrets once it has its slot, and not before: a scan that waits
 // for hours holds no pull credentials meanwhile, and doesn't scan with pods that are gone by then, or with
 // credentials that expired.
 func TestAWaitingScanReadsNothingUntilItHasASlot(t *testing.T) {
@@ -1236,40 +1421,35 @@ func TestAWaitingScanReadsNothingUntilItHasASlot(t *testing.T) {
 	f := newFixture(t, runner)
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`))
+		_, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`))
 		first <- err
 	}()
 	<-runner.started
-	type answer struct {
-		failure *collector.Failure
-		err     error
-	}
-	second := make(chan answer, 1)
+	second := make(chan error, 1)
 	go func() {
-		_, failure, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`))
-		second <- answer{failure, err}
+		_, err := f.scanner.Invoke(t.Context(), request(`{"maxConcurrentScans": 1}`))
+		second <- err
 	}()
 
 	require.Never(t, func() bool { return f.credentialsBuilt() > 1 }, quiet, 10*time.Millisecond,
 		"the waiting scan builds no credentials")
-	for _, pod := range []string{"app-0", "app-1"} {
+	for _, pod := range []string{appPod0, appPod1} {
 		require.NoError(t, f.client.Delete(t.Context(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 			Namespace: teamNamespace, Name: pod,
 		}}))
 	}
-	runner.hold <- struct{}{}
+	close(runner.hold)
 	require.NoError(t, <-first)
 
 	select {
-	case got := <-second:
-		require.NoError(t, got.err)
-		require.NotNil(t, got.failure)
-		require.Equal(t, "NotRunning", got.failure.Reason, "the pods are gone by the time that the scan has its slot")
+	case err := <-second:
+		require.NoError(t, err)
 	case <-time.After(wait):
 		require.FailNow(t, "the waiting scan ends once it has its slot")
 	}
-	require.Equal(t, 1, f.credentialsBuilt())
-	require.Len(t, runner.ran(), 1)
+	require.Equal(t, []string{"team-a/app-0 " + repository, "no pod " + repository}, f.credentials.calls,
+		"the pods are gone by the time that the scan has its slot, so it takes the admin's logins alone")
+	require.Len(t, runner.ran(), 2)
 }
 
 // The slots of a scanner count its own scan Jobs: not the tasks of another collector that also scan, and not those of
@@ -1282,10 +1462,9 @@ func TestTheSlotsCountTheScanJobsOfThisCollector(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
 
-	_, failure, err := f.scanner.Invoke(ctx, request(`{"maxConcurrentScans": 1}`))
+	_, err := f.scanner.Invoke(ctx, request(`{"maxConcurrentScans": 1}`))
 
-	require.NoError(t, err, "the scan doesn't wait for the other scanner's Job")
-	require.Nil(t, failure, "the other scanner's Job holds no slot of this one")
+	require.NoError(t, err, "the scan doesn't wait for the other scanner's Job, which holds no slot of this one")
 	runner.mu.Lock()
 	defer runner.mu.Unlock()
 	require.NotEmpty(t, runner.selectors)
@@ -1293,62 +1472,6 @@ func TestTheSlotsCountTheScanJobsOfThisCollector(t *testing.T) {
 		require.Equal(t, map[string]string{ownPodLabel: scanOperation, scannerLabel: collectorName}, selector)
 	}
 }
-
-// Each event travels to vexplain as one message of the collector API, which holds 16 MiB at most. Evidence that
-// compresses well enough for the evidence store, and is more than a message holds, fails as TooLarge before it is
-// emitted, and isn't lost in transport after a whole scan. Each event of a manifest is a message of its own. The
-// failure names the type of the evidence, the size of its message, and the cap.
-func TestScanFailsAsTooLargeWhenAnEventIsMoreThanAMessageHolds(t *testing.T) {
-	over := regexp.MustCompile(`^the evidence (\S+) of a manifest is a message of (\d+) bytes, more than the (\d+) ` +
-		`that the collector API holds$`)
-	for name, tc := range map[string]struct {
-		size      int
-		pad       func(s *result.Scanned, padding string)
-		eventType string
-		failure   bool
-	}{
-		"17 MiB in the SBOM":           {size: 17 << 20, pad: padSBOM, eventType: evidence.TypeSBOM, failure: true},
-		"17 MiB in the image contents": {size: 17 << 20, pad: padContents, eventType: result.EvidenceType, failure: true},
-		"15 MiB in the SBOM":           {size: 15 << 20, pad: padSBOM},
-		"15 MiB in the image contents": {size: 15 << 20, pad: padContents},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, newRunner(func(s jobs.Spec) (jobs.Result, error) {
-				m := manifestOf(linuxAMD64, amd64Manifest)
-				tc.pad(&m, strings.Repeat("a", tc.size))
-				line, err := result.Encode(result.Result{Image: argsOf(s, "--image")[0], Manifests: []result.Scanned{m}})
-				return jobs.Result{Line: line}, err
-			}))
-			req := request("")
-			req.Parameters = parameters([]string{repository}, "app-0")
-
-			events, failure, err := f.scanner.Invoke(t.Context(), req)
-
-			require.NoError(t, err)
-			if tc.failure {
-				require.Empty(t, events)
-				require.NotNil(t, failure)
-				require.Equal(t, tooLargeReason, failure.Reason)
-				named := over.FindStringSubmatch(failure.Message)
-				require.NotNil(t, named, "the failure names the evidence, its size and the cap: %q", failure.Message)
-				require.Equal(t, tc.eventType, named[1])
-				size, err := strconv.Atoi(named[2])
-				require.NoError(t, err)
-				require.Greater(t, size, collector.MaxMessageSize)
-				require.Equal(t, strconv.Itoa(collector.MaxMessageSize), named[3])
-				return
-			}
-			require.Nil(t, failure)
-			require.Len(t, events, 2)
-		})
-	}
-}
-
-// padSBOM puts padding into the name of a package of the SBOM, and padContents into the path of a library of the
-// image contents.
-func padSBOM(s *result.Scanned, padding string) { s.SBOM.Packages[0].Name = padding }
-
-func padContents(s *result.Scanned, padding string) { s.Libraries[0].Path = "/" + padding }
 
 // ---- the settings, through the SDK's server ----
 
@@ -1384,8 +1507,8 @@ func serve(t *testing.T, s *scan.Scanner) *grpc.ClientConn {
 // validate asks the served scanner what is wrong with the settings.
 func validate(t *testing.T, conn *grpc.ClientConn, settings string) []string {
 	t.Helper()
-	resp, err := collectorv1alpha1.NewIdentityClient(conn).ValidateSettings(t.Context(),
-		&collectorv1alpha1.ValidateSettingsRequest{Settings: []byte(settings)})
+	resp, err := collectorv1alpha2.NewIdentityClient(conn).ValidateSettings(t.Context(),
+		&collectorv1alpha2.ValidateSettingsRequest{Settings: []byte(settings)})
 	require.NoError(t, err)
 	return resp.GetProblems()
 }
@@ -1468,7 +1591,7 @@ func TestAScanPodWithoutAMemoryLimitIsRefused(t *testing.T) {
 			require.NotEmpty(t, problems)
 			require.Contains(t, strings.Join(problems, "\n"), "must be more than 0")
 			require.Contains(t, strings.Join(problems, "\n"), "no memory limit", "the problem says why")
-			_, _, err := f.scanner.Invoke(t.Context(), request(settings))
+			_, err := f.scanner.Invoke(t.Context(), request(settings))
 			require.Equal(t, codes.InvalidArgument, status.Code(err))
 			require.Empty(t, f.runner.ran(), "no scan Job runs without a memory limit")
 		})
@@ -1481,7 +1604,7 @@ func TestSettingsAtTheEndsOfTheirRangesAreAccepted(t *testing.T) {
 		``,
 		`{}`,
 		`{"maxConcurrentScans": 1, "scanTimeoutSeconds": 60, "workspaceMebibytes": 1024}`,
-		`{"maxConcurrentScans": 16, "scanTimeoutSeconds": 21600, "workspaceMebibytes": 1048576}`,
+		`{"maxConcurrentScans": 16, "scanTimeoutSeconds": 3300, "workspaceMebibytes": 1048576}`,
 		`{"registryMirrors": [{"host": "localhost:5001", "url": "http://registry.example:5000"},` +
 			` {"host": "docker.io", "url": "https://mirror.example"}]}`,
 		`{"adminPullSecrets": []}`,
@@ -1500,9 +1623,10 @@ func TestAScanWithMaxConcurrentScansOfZeroIsRefused(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 	conn := serve(t, f.scanner)
 
-	stream, err := collectorv1alpha1.NewEvidenceClient(conn).Invoke(t.Context(), &collectorv1alpha1.InvokeRequest{
-		Operation: scanOperation, Subject: subject.Image(digest), Role: collectorv1alpha1.Role_ROLE_HUB,
-		Parameters: parameters([]string{repository}, "app-0"), Settings: []byte(`{"maxConcurrentScans": 0}`),
+	stream, err := collectorv1alpha2.NewEvidenceClient(conn).Invoke(t.Context(), &collectorv1alpha2.InvokeRequest{
+		Operation: scanOperation,
+		Subject:   &collectorv1alpha2.ObjectReference{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind, Name: digest},
+		Settings:  []byte(`{"maxConcurrentScans": 0}`),
 	})
 	require.NoError(t, err)
 	_, err = stream.Recv()
@@ -1529,9 +1653,9 @@ func TestTheSettingsOfTheSampleCollectorAreValid(t *testing.T) {
 
 // ---- the contract ----
 
-// TestConformance runs the conformance suite of the SDK against the scanner, with a scan that a fake Job runner
+// TestTheScannerConforms runs the conformance suite of the SDK against the scanner, with a scan that a fake Job runner
 // answers.
-func TestConformance(t *testing.T) {
+func TestTheScannerConforms(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
 	conn := serve(t, f.scanner)
 	conformance.Run(t, conformance.Target{
@@ -1543,15 +1667,14 @@ func TestConformance(t *testing.T) {
 		InvalidSettings: json.RawMessage(`{"maxConcurrentScans": 0}`),
 		Context:         collector.Context{Cluster: clusterName, OperatorNamespace: ownNamespace, OwnPodLabel: ownPodLabel},
 		Invocations: []conformance.Invocation{{
-			Operation: scanOperation, Subject: subject.Image(digest),
-			Parameters: parameters([]string{repository}, "app-0", "app-1"),
+			Operation: scanOperation, Subject: imageRef(digest), Inputs: withPresence([]string{repository}, podAMD64, podARM64),
 		}},
 	})
 }
 
-// The capabilities say what the brief of the collector and vexplain's install agree on: the hub role, the operation
-// scan, which consumes nothing and produces the sbom type and the scanner's own type, both with scope Hub, and the
-// permissions that the install binds.
+// The capabilities say what the collector and vexplain's install agree on: the hub role, the operation scan, about an
+// image, which reads presence and ignores its changes, and produces the sbom type and the scanner's own type, both
+// about an image, and the permissions that the install binds, with no node among them.
 func TestTheCapabilitiesOfTheScanner(t *testing.T) {
 	s := newFixture(t, newRunner(scanned)).scanner
 
@@ -1559,22 +1682,24 @@ func TestTheCapabilitiesOfTheScanner(t *testing.T) {
 	caps := s.Capabilities()
 	require.Equal(t, []collector.Role{collector.RoleHub}, caps.Roles)
 	require.False(t, caps.Watches)
-	require.Empty(t, caps.Consumes)
+	require.Empty(t, caps.Kinds, "the workloads collector introduces the image")
 	sbomSchema, ok := evidence.Schema(evidence.TypeSBOM)
 	require.True(t, ok)
+	images := []schema.GroupKind{evidence.KindImage}
 	require.Equal(t, []collector.EvidenceType{
-		{Type: evidence.TypeSBOM, Scope: collector.ScopeHub, Schema: sbomSchema},
-		{Type: result.EvidenceType, Scope: collector.ScopeHub, Schema: result.Schema()},
-	}, caps.Produces, "the core's SBOM, which the vulnerabilities collector consumes, and the scanner's own type")
-	require.Len(t, caps.Operations, 1)
-	op := caps.Operations[0]
-	require.Equal(t, scanOperation, op.Name)
-	require.Equal(t, collector.RoleHub, op.Role)
-	require.Equal(t, []string{evidence.TypeSBOM, result.EvidenceType}, op.Produces)
-	require.Empty(t, op.Consumes)
+		{Type: evidence.TypeSBOM, Subjects: images, Schema: sbomSchema},
+		{Type: result.EvidenceType, Subjects: images, Schema: result.Schema()},
+	}, caps.Produces, "the core's SBOM, which the vulnerabilities collector consumes, and the scanner's own type, "+
+		"each current until it is replaced")
+	require.Equal(t, []collector.Operation{{
+		Name: scanOperation, Description: caps.Operations[0].Description, Subject: evidence.KindImage,
+		Produces: []string{evidence.TypeSBOM, result.EvidenceType},
+		Consumes: []collector.Consumed{{Type: evidence.TypePresence, OnChange: collector.OnChangeIgnore}},
+		When:     collector.WhenEverySubject, Timeout: collector.MaxTimeout,
+	}}, caps.Operations)
 	const get, secrets = "get", "secrets"
 	require.ElementsMatch(t, []collector.Permission{
-		{APIGroups: []string{""}, Resources: []string{"pods", "nodes", secrets, "serviceaccounts"}, Verbs: []string{get}},
+		{APIGroups: []string{""}, Resources: []string{"pods", secrets, "serviceaccounts"}, Verbs: []string{get}},
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"create", get, "list", "watch", "delete"},
 			Namespaced: true},
 		{APIGroups: []string{""}, Resources: []string{secrets}, Verbs: []string{"create", get, "delete"}, Namespaced: true},
@@ -1605,9 +1730,8 @@ func scanPodEnvVars() []corev1.EnvVar {
 // isolation of a scan Job: no API token, no service links, a user without privilege, a read-only root filesystem.
 func TestTheScanJobsContainerGetsTheEnvironmentOfScanPodAndStaysIsolated(t *testing.T) {
 	f := newFixture(t, newRunner(scanned))
-	_, failure, err := f.scanner.Invoke(t.Context(), request(scanPodEnv))
+	_, err := f.scanner.Invoke(t.Context(), request(scanPodEnv))
 	require.NoError(t, err)
-	require.Nil(t, failure)
 	spec := f.runner.ran()[0]
 	require.Equal(t, scanPodEnvVars(), spec.Template.Env)
 
@@ -1725,11 +1849,11 @@ func TestTheMetricsCountTheScansByResult(t *testing.T) {
 	for _, cluster := range []string{clusterName, clusterName, clusterName, clusterName, "cluster-b"} {
 		req := request("")
 		req.Context.Cluster = cluster
-		_, _, _ = scanner.Invoke(t.Context(), req)
+		_, _ = scanner.Invoke(t.Context(), req)
 	}
 	refused := request("")
-	refused.Subject = subject.Manifest(amd64Manifest)
-	_, _, err := scanner.Invoke(t.Context(), refused)
+	refused.Subject = collector.Ref{Group: "vexplain.bedag.ch", Kind: "Manifest", Name: amd64Manifest}
+	_, err := scanner.Invoke(t.Context(), refused)
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 
 	const scans, durations = "vexplain_scanner_scans_total", "vexplain_scanner_scan_duration_seconds"
@@ -1815,24 +1939,23 @@ func TestAFailedPullNeverShowsTheContentOfThePullSecrets(t *testing.T) {
 		Runner: runner, Metrics: metrics, SlotWait: 20 * time.Millisecond, Now: func() time.Time { return ended },
 	})
 
-	events, failure, err := scanner.Invoke(ctx,
+	records, err := scanner.Invoke(ctx,
 		request(`{"adminPullSecrets": ["admin-pull", "admin-missing", "admin-other", "admin-opaque"]}`))
 
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.Equal(t, &collector.Failure{Reason: unauthorized, Message: "registry artifacts.example: no credentials " +
-		"worked; adminPullSecrets not found: admin-missing; adminPullSecrets without a login for it: admin-other, " +
-		"admin-opaque; tried: team-a/regcred, team-a/sacred, vexplain-system/admin-pull"}, failure)
+	require.Empty(t, records)
+	requireFailure(t, err, codes.PermissionDenied, "registry artifacts.example: no credentials "+
+		"worked; adminPullSecrets not found: admin-missing; adminPullSecrets without a login for it: admin-other, "+
+		"admin-opaque; tried: team-a/regcred, team-a/sacred, vexplain-system/admin-pull")
 	require.Len(t, runner.ran(), 1)
 	configs := string(bytes.Join(runner.ran()[0].DockerConfigs, nil))
 	for _, login := range []registryLogin{podLogin, saLogin, adminLogin} {
 		require.Contains(t, configs, login.password, "the scan Job's Secret holds the logins, which nothing else shows")
 	}
 
-	_, _, brokenErr := scanner.Invoke(ctx, request(`{"adminPullSecrets": ["admin-broken"]}`))
+	_, brokenErr := scanner.Invoke(ctx, request(`{"adminPullSecrets": ["admin-broken"]}`))
 
 	require.ErrorContains(t, brokenErr, "vexplain-system/admin-broken", "the Secret that doesn't parse is named")
-	shown := failure.Message + "\n" + brokenErr.Error() + "\n" + capture.String() + "\n" +
+	shown := err.Error() + "\n" + brokenErr.Error() + "\n" + capture.String() + "\n" +
 		fmt.Sprint(gathered(t, registry))
 	for _, canary := range append(canariesOf(podLogin, saLogin, adminLogin, otherLogin), opaqueCanary, brokenCanary,
 		"Y2FuYXJ5OmJyb2tlbg==") {
@@ -1851,11 +1974,10 @@ func TestScanWithoutALoginSaysThatNoPullSecretHoldsOne(t *testing.T) {
 		Credentials: newCredentials(), Runner: runner, SlotWait: 20 * time.Millisecond,
 	})
 
-	_, failure, err := scanner.Invoke(t.Context(), request(`{"adminPullSecrets": ["admin-pull"]}`))
+	_, err := scanner.Invoke(t.Context(), request(`{"adminPullSecrets": ["admin-pull"]}`))
 
-	require.NoError(t, err)
-	require.Equal(t, &collector.Failure{Reason: unauthorized, Message: "registry artifacts.example: no credentials " +
-		"worked, no pull secret holds a login for it; adminPullSecrets not found: admin-pull"}, failure)
+	requireFailure(t, err, codes.PermissionDenied, "registry artifacts.example: no credentials "+
+		"worked, no pull secret holds a login for it; adminPullSecrets not found: admin-pull")
 	require.Empty(t, runner.ran()[0].DockerConfigs)
 }
 
@@ -1905,16 +2027,15 @@ func TestTheMessageOfAPullWithManySecretsKeepsTheAdminsSecretsInWhatTheSpokeKeep
 				SlotWait: 20 * time.Millisecond,
 			})
 
-			_, failure, err := scanner.Invoke(t.Context(), request(tc.settings))
+			_, err := scanner.Invoke(t.Context(), request(tc.settings))
 
-			require.NoError(t, err)
-			require.NotNil(t, failure)
-			require.Equal(t, unauthorized, failure.Reason)
-			require.LessOrEqual(t, len(failure.Message), 256, "the spoke keeps the whole message: %s", failure.Message)
-			require.True(t, strings.HasPrefix(failure.Message, tc.begins), failure.Message)
-			require.Regexp(t, ` and [0-9]+ more$`, failure.Message, "the tried Secrets that don't fit are counted")
+			require.Equal(t, codes.PermissionDenied, status.Code(err))
+			message := status.Convert(err).Message()
+			require.LessOrEqual(t, len(message), 256, "the spoke keeps the whole message: %s", message)
+			require.True(t, strings.HasPrefix(message, tc.begins), message)
+			require.Regexp(t, ` and [0-9]+ more$`, message, "the tried Secrets that don't fit are counted")
 			for _, canary := range canariesOf(logins...) {
-				require.NotContains(t, failure.Message, canary)
+				require.NotContains(t, message, canary)
 			}
 		})
 	}

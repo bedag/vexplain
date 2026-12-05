@@ -20,8 +20,7 @@ keep their objects in SQLite on a volume claim, with certificates from vexplain'
 to 32 MiB on the spoke's server and 50 MiB on the hub's, as their memory allows (`--max-request-bytes`), and so may a
 stored object. The groups offer no protobuf, so clients that ask for it get JSON. Phase 4 added rules, playbooks and the
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
-readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`. The engine
-writes results; evidence is still written by hand until collectors move to the new contract.
+readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`.
 
 Phase 5 added the reports. The hub keeps a `Report` per resource in the resource's namespace, readable by the
 namespace's viewers with `kubectl get reports.cluster.vexplain.bedag.ch -n <namespace>`, and a `ClusterReport` per
@@ -37,18 +36,35 @@ for the spoke keeps the most cautious results, failures first, and its summary s
 writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from 1.34
 the garbage collector never deletes a result that the engine has just given to a re-created playbook.
 
+Phase 3 moved the collectors to the collector API `vexplain.collector.v1alpha2`, and they deliver the evidence now.
+vexplain checks each record that a collector delivers against what the collector declared, and writes it into the
+spoke API server of the collector's cluster. The hub copies its own cluster's records into the hub API server, and asks
+the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the
+engine and the Playbook controller read, comes from the collectors' heartbeats: a record for each collector, which
+goes stale once the collector is out of reach, and the collector's records with it. The install ships five
+collectors: workloads, network-reach and config-secrets in each cluster, the scanner and vulnerabilities on the hub.
+kubectl lists each record with its type, subject, source, coverage and age:
+
+```sh
+kubectl get evidences.cluster.vexplain.bedag.ch -l cluster.vexplain.bedag.ch/source=workloads
+```
+
+On the hub, `evidences.fleet.vexplain.bedag.ch` holds the fleet's evidence, with each record's cluster: write the group
+in full, since both groups serve `evidences` there. [How to write a collector](docs/collectors.md) describes the
+contract and the built-in collectors.
+
 - In every mode, the manager runs the controllers of `OperatorConfig` and `Collector`, which reads
-  `CollectorRuntimeConfig`, with the role `manager-role`. In the modes that run the hub, the default `HubAndSpoke` and
-  `Hub`, it also runs the controllers of `Spoke`, `Rule` and `Playbook`, the engine and the report builder, with the
-  role `manager-hub`. The default and hub installs bind the manager both roles, and the spoke install only
+  `CollectorRuntimeConfig`, and the collectors' streams, with the role `manager-role`. In the modes that run the hub,
+  the default `HubAndSpoke` and `Hub`, it also runs the controllers of `Spoke`, `Rule` and `Playbook`, the engine, the
+  report builder, the copier of its own cluster's evidence and the collectors' operations, with the role
+  `manager-hub`. The default and hub installs bind the manager both roles, and the spoke install only
   `manager-role`, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and
   patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
 - The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build, and the manager
   runs no `ModelConfig` and no `AgentProfile` controller until then.
-- [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md) describe the system
-  as it was before V1, and phases 3 and 6 rewrite them.
+- [`docs/remote-spokes.md`](docs/remote-spokes.md) describes the system as it was before V1, and phase 6 rewrites it.
 
 ## Development
 
@@ -69,12 +85,14 @@ The default and hub installs run both API servers, and the spoke install runs th
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which
 the collector fills by download and updates every six hours.
 
-`make test-e2e` uses its own kubeconfig, `bin/kind-e2e.kubeconfig`, and deletes the cluster after a passing run. Run
-`make help` for every target.
+`make test-e2e` runs on a kind cluster of its own, with its own kubeconfig, `bin/kind-e2e.kubeconfig`, and a local
+registry, `vexplain-e2e-registry` on `127.0.0.1:5001`. A passing run deletes the cluster, the kubeconfig and the
+registry, and `make cleanup-test-e2e` deletes them after a failing one. Run `make help` for every target.
 
 ## Documentation
 
 - [Architecture](docs/design/architecture.md) and the [data plane](docs/design/data-plane.md)
+- [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Decision records](docs/decisions/README.md)
 - [Implementation plans](docs/plans/), one per phase
 - [AGENTS.md](AGENTS.md), the conventions for contributors and coding agents

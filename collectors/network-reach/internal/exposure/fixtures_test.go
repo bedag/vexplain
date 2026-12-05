@@ -28,7 +28,6 @@ import (
 	"testing"
 	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/go-logr/logr"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
@@ -236,7 +235,7 @@ func assetsDirectory() string {
 func newWatcher(t *testing.T) *Watcher {
 	t.Helper()
 	_, informers := startAPI(t)
-	return NewWatcher(informers, api.discovery, Options{Name: collectorName, Version: version, Settle: settle})
+	return NewWatcher(informers, api.discovery, Options{Version: version, Settle: settle})
 }
 
 // newNamespace creates a namespace with a name of its own and the labels, and deletes it when the test ends. It
@@ -360,26 +359,26 @@ func podOf(namespace, name string, labels map[string]string) *corev1.Pod {
 }
 
 // bare creates a bare pod with the labels app: name, and returns the subject of its workload.
-func bare(t *testing.T, namespace, name string) string {
+func bare(t *testing.T, namespace, name string) collector.Ref {
 	t.Helper()
 	create(t, podOf(namespace, name, map[string]string{appLabel: name}))
 	return podSubject(namespace, name)
 }
 
 // podSubject is the subject of the workload of a bare pod.
-func podSubject(namespace, name string) string {
-	return "workload/" + cluster + "/" + namespace + "/Pod/" + name
+func podSubject(namespace, name string) collector.Ref {
+	return collector.Ref{Kind: "Pod", Namespace: namespace, Name: name}
 }
 
 // deployment creates the Deployment of the name in namespace, the ReplicaSet of it that runs its pods, and a pod of
 // that, all labelled app: name, as the Deployment's controllers would. It returns the subject of the Deployment.
-func deployment(t *testing.T, namespace, name string) string {
+func deployment(t *testing.T, namespace, name string) collector.Ref {
 	t.Helper()
 	return deploymentOf(t, namespace, name, func(*corev1.Pod) {})
 }
 
 // deploymentOf is deployment, with a pod for each of the changes, as the change makes it.
-func deploymentOf(t *testing.T, namespace, name string, changes ...func(*corev1.Pod)) string {
+func deploymentOf(t *testing.T, namespace, name string, changes ...func(*corev1.Pod)) collector.Ref {
 	t.Helper()
 	labels := map[string]string{appLabel: name}
 	template := corev1.PodTemplateSpec{
@@ -395,7 +394,7 @@ func deploymentOf(t *testing.T, namespace, name string, changes ...func(*corev1.
 	rs := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace, Name: name + "-5d8f9",
-			OwnerReferences: []metav1.OwnerReference{controlledBy(d, "apps/v1", "Deployment")},
+			OwnerReferences: []metav1.OwnerReference{controlledBy(d, "apps/v1", deploymentKind)},
 		},
 		Spec: appsv1.ReplicaSetSpec{Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: template},
 	}
@@ -406,7 +405,7 @@ func deploymentOf(t *testing.T, namespace, name string, changes ...func(*corev1.
 		change(pod)
 		create(t, pod)
 	}
-	return "workload/" + cluster + "/" + namespace + "/Deployment.apps/" + name
+	return collector.Ref{Group: appsGroup, Kind: deploymentKind, Namespace: namespace, Name: name}
 }
 
 // controlledBy is the owner reference of an object that obj controls.
@@ -441,6 +440,12 @@ func withHostPort(pod *corev1.Pod) {
 	pod.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 8080, HostPort: 8080}}
 }
 
+// The API group and the kind of a Deployment, as the tests name them.
+const (
+	appsGroup      = "apps"
+	deploymentKind = "Deployment"
+)
+
 // serviceRef is how an event names the Service of the name in namespace.
 func serviceRef(namespace, name string) evidence.ObjectRef {
 	return evidence.ObjectRef{APIGroup: "", Kind: "Service", Namespace: namespace, Name: name}
@@ -448,7 +453,7 @@ func serviceRef(namespace, name string) evidence.ObjectRef {
 
 // deploymentRef is how an event names the Deployment of the name in namespace, as a workload's own object.
 func deploymentRef(namespace, name string) evidence.ObjectRef {
-	return evidence.ObjectRef{APIGroup: "apps", Kind: "Deployment", Namespace: namespace, Name: name}
+	return evidence.ObjectRef{APIGroup: appsGroup, Kind: deploymentKind, Namespace: namespace, Name: name}
 }
 
 // ingressRef is how an event names the Ingress of the name in namespace.
@@ -456,11 +461,10 @@ func ingressRef(namespace, name string) evidence.ObjectRef {
 	return evidence.ObjectRef{APIGroup: networkingv1.GroupName, Kind: kindIngress, Namespace: namespace, Name: name}
 }
 
-// entryPoint is an entry point as an event names it: through the object, on the addresses, as given, with the
-// subjects that the SDK makes of them, and with the port and the protocol, unless the port is 0.
+// entryPoint is an entry point as a record names it: through the object, on the addresses, as given, and with the
+// port and the protocol, unless the port is 0.
 func entryPoint(ref evidence.ObjectRef, port int32, protocol string, addresses ...string) evidence.EntryPoint {
-	_, subjects, _ := evidence.EntryPointSubjects(addresses, port)
-	ep := evidence.EntryPoint{Addresses: addresses, ObjectRef: ref, Subjects: subjects}
+	ep := evidence.EntryPoint{Addresses: addresses, ObjectRef: ref}
 	if port != 0 {
 		ep.Port, ep.Protocol = ptr.To(port), protocol
 	}
@@ -634,72 +638,77 @@ var exposureSchema = func() *jsonschema.Schema {
 	return compiler.MustCompile(url)
 }()
 
-// recordingSink is the sink of a Watch of the tests. It records what the Watch sends, checks each event as the SDK's
-// sink does and its data against the schema of the exposure type, and closes ended at SnapshotEnd.
+// recordingSink is the sink of a Watch of the tests. It records what the Watch sends, checks each record as the SDK's
+// checker does, and its data against the schema of the exposure type, and closes ended at Synced.
 type recordingSink struct {
 	mu        sync.Mutex
-	snapshot  []cloudevents.Event
+	snapshot  []collector.Record
 	changes   []change
 	ended     chan struct{}
 	endedOnce sync.Once
 	problems  []string
+	checker   *collector.Checker
 }
 
-// change is an event or a tombstone after the snapshot.
+// change is a record or a deletion after the snapshot.
 type change struct {
-	event     *cloudevents.Event
-	tombstone string // the subject of a tombstone
+	record  *collector.Record
+	deleted *collector.Ref // the subject of a deletion
 }
 
-func newRecordingSink() *recordingSink { return &recordingSink{ended: make(chan struct{})} }
+func newRecordingSink() *recordingSink {
+	checker, err := collector.NewChecker(newWatcherCapabilities().Produces)
+	if err != nil {
+		panic(err)
+	}
+	return &recordingSink{ended: make(chan struct{}), checker: checker}
+}
 
-func (s *recordingSink) SnapshotStart() error { return nil }
+// newWatcherCapabilities are the capabilities of a collector that needs no cache.
+func newWatcherCapabilities() collector.Capabilities { return (&Watcher{}).Capabilities() }
 
-func (s *recordingSink) Event(e cloudevents.Event) error {
+func (s *recordingSink) Put(r collector.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := evidence.Validate(e); err != nil {
-		s.problems = append(s.problems, fmt.Sprintf("event %s is not valid evidence: %v", e.Subject(), err))
+	if err := s.checker.Check(r); err != nil {
+		s.problems = append(s.problems, fmt.Sprintf("record %v is not valid evidence: %v", r.Subject, err))
 	}
-	if e.Type() != evidence.TypeExposure {
-		s.problems = append(s.problems, fmt.Sprintf("event %s is of type %s", e.Subject(), e.Type()))
+	if r.Type != evidence.TypeExposure {
+		s.problems = append(s.problems, fmt.Sprintf("record %v is of type %s", r.Subject, r.Type))
 	}
-	if e.Source() != "/clusters/"+cluster+"/collectors/network-reach" {
-		s.problems = append(s.problems, fmt.Sprintf("event %s has the source %s", e.Subject(), e.Source()))
-	}
-	if instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(e.Data())); err != nil {
-		s.problems = append(s.problems, fmt.Sprintf("the data of event %s is no JSON: %v", e.Subject(), err))
+	if instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(r.Data)); err != nil {
+		s.problems = append(s.problems, fmt.Sprintf("the data of record %v is no JSON: %v", r.Subject, err))
 	} else if err := exposureSchema.Validate(instance); err != nil {
-		s.problems = append(s.problems, fmt.Sprintf("the data of event %s fails the schema: %v", e.Subject(), err))
+		s.problems = append(s.problems, fmt.Sprintf("the data of record %v fails the schema: %v", r.Subject, err))
 	}
 	select {
 	case <-s.ended:
-		s.changes = append(s.changes, change{event: &e})
+		s.changes = append(s.changes, change{record: &r})
 	default:
-		s.snapshot = append(s.snapshot, e)
+		s.snapshot = append(s.snapshot, r)
 	}
 	return nil
 }
 
-func (s *recordingSink) Tombstone(eventType, about string) error {
+func (s *recordingSink) Delete(evidenceType string, subject collector.Ref) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if eventType != evidence.TypeExposure {
-		s.problems = append(s.problems, fmt.Sprintf("a tombstone about %s is of type %s", about, eventType))
+	if evidenceType != evidence.TypeExposure {
+		s.problems = append(s.problems, fmt.Sprintf("a deletion about %v is of type %s", subject, evidenceType))
 	}
-	s.changes = append(s.changes, change{tombstone: about})
+	s.changes = append(s.changes, change{deleted: &subject})
 	return nil
 }
 
-func (s *recordingSink) SnapshotEnd() error {
+func (s *recordingSink) Synced() error {
 	s.endedOnce.Do(func() { close(s.ended) })
 	return nil
 }
 
-func (s *recordingSink) SourceChanged(...string) error {
+func (s *recordingSink) FeedChanged(collector.Feed, ...collector.Ref) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.problems = append(s.problems, "the collector sent SourceChanged, and it has no source of its own")
+	s.problems = append(s.problems, "the collector sent FeedChanged, and it has no feed of its own")
 	return nil
 }
 
@@ -761,17 +770,17 @@ func startWatch(t *testing.T, w *Watcher, req collector.WatchRequest) *recording
 	return sink
 }
 
-// exposureIn returns what the events say about the workload of the subject: the data of the last event about it, and
+// exposureIn returns what the records say about the workload of the subject: the data of the last record about it, and
 // false when there is none.
-func exposureIn(t *testing.T, events []cloudevents.Event, about string) (evidence.Exposure, bool) {
+func exposureIn(t *testing.T, records []collector.Record, about collector.Ref) (evidence.Exposure, bool) {
 	t.Helper()
 	var found *evidence.Exposure
-	for _, e := range events {
-		if e.Subject() != about {
+	for _, r := range records {
+		if r.Subject != about {
 			continue
 		}
 		var data evidence.Exposure
-		require.NoError(t, json.Unmarshal(e.Data(), &data))
+		require.NoError(t, json.Unmarshal(r.Data, &data))
 		found = &data
 	}
 	if found == nil {
@@ -782,17 +791,17 @@ func exposureIn(t *testing.T, events []cloudevents.Event, about string) (evidenc
 
 // inSnapshot returns what the snapshot says about the workload of the subject, and fails the test when it says
 // nothing.
-func (s *recordingSink) inSnapshot(t *testing.T, about string) evidence.Exposure {
+func (s *recordingSink) inSnapshot(t *testing.T, about collector.Ref) evidence.Exposure {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found, ok := exposureIn(t, s.snapshot, about)
-	require.True(t, ok, "the snapshot has an event about %s", about)
+	require.True(t, ok, "the snapshot has a record about %v", about)
 	return found
 }
 
-// mentions reports whether the snapshot has an event about the subject.
-func (s *recordingSink) mentions(t *testing.T, about string) bool {
+// mentions reports whether the snapshot has a record about the subject.
+func (s *recordingSink) mentions(t *testing.T, about collector.Ref) bool {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -801,12 +810,12 @@ func (s *recordingSink) mentions(t *testing.T, about string) bool {
 }
 
 // changesAbout returns the changes about the workload of the subject, in order.
-func (s *recordingSink) changesAbout(about string) []change {
+func (s *recordingSink) changesAbout(about collector.Ref) []change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found []change
 	for _, ch := range s.changes {
-		if ch.tombstone == about || (ch.event != nil && ch.event.Subject() == about) {
+		if (ch.deleted != nil && *ch.deleted == about) || (ch.record != nil && ch.record.Subject == about) {
 			found = append(found, ch)
 		}
 	}
@@ -815,18 +824,18 @@ func (s *recordingSink) changesAbout(about string) []change {
 
 // nextChange waits for the change about the workload of the subject that follows the n changes about it so far, and
 // returns it.
-func (s *recordingSink) nextChange(t *testing.T, about string, n int) change {
+func (s *recordingSink) nextChange(t *testing.T, about collector.Ref, n int) change {
 	t.Helper()
 	require.Eventually(t, func() bool { return len(s.changesAbout(about)) > n }, wait, tick,
-		"a change about %s", about)
+		"a change about %v", about)
 	return s.changesAbout(about)[n]
 }
 
-// dataOf returns the exposure that the event of a change says.
+// dataOf returns the exposure that the record of a change says.
 func dataOf(t *testing.T, ch change) evidence.Exposure {
 	t.Helper()
-	require.NotNil(t, ch.event, "the change is an event, not a tombstone")
+	require.NotNil(t, ch.record, "the change is a record, not a deletion")
 	var data evidence.Exposure
-	require.NoError(t, json.Unmarshal(ch.event.Data(), &data))
+	require.NoError(t, json.Unmarshal(ch.record.Data, &data))
 	return data
 }

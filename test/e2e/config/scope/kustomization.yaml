@@ -1,0 +1,7 @@
+# The suite's OperatorConfig, as a component, so that it keeps its name: an OperatorConfig is a singleton named default,
+# which the prefix vexplain- of the operator's objects would change.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- operator-config.yaml

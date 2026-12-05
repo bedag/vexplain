@@ -1,0 +1,922 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package streams_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/klog/v2"
+	clocktesting "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/server"
+	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
+	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/collector/certs"
+	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/collector/streams"
+	"github.com/bedag/vexplain/internal/collectorclient"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/evidence"
+)
+
+// These tests run the runtime against a spoke API server in the test's process, over a memory store, on a fake clock.
+// A fake Watcher hands the runtime streams that each test scripts, as a collector without the SDK could send them; one
+// test streams from a collector that the SDK serves, through the deployer's pool.
+
+const (
+	// scan is the collector of the tests, which streams the number of keys of ConfigMaps as keysType.
+	scan     = "config-scan"
+	keysType = "com.example.keys.v1alpha1"
+	// keysSchema is the schema of keysType.
+	keysSchema = `{"type": "object", "properties": {"keys": {"type": "integer"}}}`
+	// wait bounds how long a test waits for what must happen, and poll is how often it looks: a record of 40 MiB takes
+	// a while under the race detector.
+	wait = 2 * time.Minute
+	poll = 10 * time.Millisecond
+	// namespace is the operator's, and teamA the namespace of the ConfigMaps whose keys the collector counts.
+	namespace = "vexplain-system"
+	teamA     = "team-a"
+	configMap = "ConfigMap"
+)
+
+// t0 is when the clock of the tests starts, in whole seconds, which a stored time keeps.
+var t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+// TestMain discards the logs of the runtime, of the API servers in the process and of the SDK's server, so that the
+// tests' output is theirs alone.
+func TestMain(m *testing.M) {
+	logf.SetLogger(logr.Discard())
+	klog.SetLogger(logr.Discard())
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	os.Exit(m.Run())
+}
+
+// spokeAPI starts a spoke API server over a memory store, which runs until the test ends, and returns a client of it.
+func spokeAPI(t *testing.T) client.WithWatch {
+	t.Helper()
+	config := servertest.Start(t, server.ModeSpoke, store.NewMemory(store.Options{History: 100, Buffer: 100}))
+	scheme := runtime.NewScheme()
+	require.NoError(t, clusterv1alpha1.AddToScheme(scheme))
+	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
+	require.NoError(t, err)
+	return c
+}
+
+// env is a runtime that writes into a spoke API server, on a fake clock, which runs until the test ends.
+type env struct {
+	t       *testing.T
+	api     client.WithWatch
+	store   *countingStore
+	watcher *fakeWatcher
+	clock   *clocktesting.FakeClock
+	runtime *streams.Runtime
+	// cluster is what the runtime's Context answers.
+	cluster atomic.Pointer[collectorv1alpha2.Context]
+
+	mu  sync.Mutex
+	fed []feedCall // what Feeds was told, in order
+}
+
+// feedCall is a call of Feeds.
+type feedCall struct {
+	source   string
+	feed     collector.Feed
+	subjects []collector.Ref
+}
+
+// newEnv returns an env whose runtime streams through the fake Watcher.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith returns an env whose runtime streams through pool, or through the fake Watcher when pool is nil.
+func newEnvWith(t *testing.T, pool streams.Watcher) *env {
+	t.Helper()
+	api := spokeAPI(t)
+	e := &env{t: t, api: api, store: &countingStore{Store: streams.SpokeStore(api, api)}, watcher: &fakeWatcher{},
+		clock: clocktesting.NewFakeClock(t0)}
+	if pool == nil {
+		pool = e.watcher
+	}
+	e.cluster.Store(&collectorv1alpha2.Context{Cluster: "cluster-a", OperatorNamespace: namespace})
+	e.runtime = streams.New(streams.Options{
+		Pool:    pool,
+		Stores:  map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleSpoke: e.store},
+		Context: func(context.Context) (*collectorv1alpha2.Context, error) { return e.cluster.Load(), nil },
+		Feeds: func(source string, feed collector.Feed, subjects []collector.Ref) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.fed = append(e.fed, feedCall{source: source, feed: feed, subjects: subjects})
+		},
+		Clock: e.clock,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() { stopped <- e.runtime.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-stopped)
+	})
+	return e
+}
+
+// countingStore is a store that counts the heartbeats that the runtime puts, written or not, and fails each delete
+// while failDeletes holds, as an API server that doesn't answer.
+type countingStore struct {
+	streams.Store
+	beats       atomic.Int64
+	failDeletes atomic.Bool
+}
+
+func (s *countingStore) Delete(ctx context.Context, name string) error {
+	if s.failDeletes.Load() {
+		return status.Error(codes.Unavailable, "the API server doesn't answer")
+	}
+	return s.Store.Delete(ctx, name)
+}
+
+func (s *countingStore) Put(ctx context.Context, source string, r collector.Record, held string,
+	annotations map[string]string) (string, string, error) {
+	if r.Type == evidence.TypeCollector {
+		s.beats.Add(1)
+	}
+	return s.Store.Put(ctx, source, r, held, annotations)
+}
+
+// fakeWatcher opens a fakeStream for each Watch, and keeps them in order.
+type fakeWatcher struct {
+	mu      sync.Mutex
+	streams []*fakeStream
+}
+
+func (w *fakeWatcher) Watch(ctx context.Context, name string, req *collectorv1alpha2.WatchRequest) (
+	grpc.ServerStreamingClient[collectorv1alpha2.WatchResponse], error) {
+	s := &fakeStream{ctx: ctx, collector: name, req: req, events: make(chan *collectorv1alpha2.WatchResponse),
+		ended: make(chan error, 1)}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.streams = append(w.streams, s)
+	return s, nil
+}
+
+// opened returns how many streams the runtime opened.
+func (w *fakeWatcher) opened() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.streams)
+}
+
+// stream waits until the runtime has opened the stream i, counted from 0, and returns it.
+func (w *fakeWatcher) stream(t *testing.T, i int) *fakeStream {
+	t.Helper()
+	require.Eventually(t, func() bool { return w.opened() > i }, wait, poll, "the runtime opens no stream %d", i)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.streams[i]
+}
+
+// fakeStream is a stream whose events the test sends, one at a time, until it ends the stream or the runtime closes it.
+type fakeStream struct {
+	grpc.ClientStream // the runtime calls Recv alone
+	ctx               context.Context
+	collector         string
+	req               *collectorv1alpha2.WatchRequest
+	events            chan *collectorv1alpha2.WatchResponse
+	ended             chan error
+	// receives counts the calls of Recv, and sent the events that the test sent.
+	receives atomic.Int64
+	sent     int64
+}
+
+func (s *fakeStream) Recv() (*collectorv1alpha2.WatchResponse, error) {
+	s.receives.Add(1)
+	select {
+	case resp := <-s.events:
+		return resp, nil
+	case err := <-s.ended:
+		return nil, err
+	case <-s.ctx.Done():
+		return nil, status.FromContextError(s.ctx.Err()).Err()
+	}
+}
+
+// send hands the runtime each event in turn, and returns once it has handled the last: when it asks for the next.
+func (s *fakeStream) send(t *testing.T, events ...*collectorv1alpha2.WatchResponse) {
+	t.Helper()
+	for _, event := range events {
+		select {
+		case s.events <- event:
+			s.sent++
+		case <-time.After(wait):
+			t.Fatal("the runtime reads no more of the stream")
+		}
+	}
+	sent := s.sent
+	require.Eventually(t, func() bool { return s.receives.Load() > sent }, wait, poll,
+		"the runtime doesn't handle what the stream sent")
+}
+
+// end ends the stream with err, as a collector that goes away does.
+func (s *fakeStream) end(err error) { s.ended <- err }
+
+// waitDone waits until ctx ends.
+func waitDone(t *testing.T, ctx context.Context) {
+	t.Helper()
+	select {
+	case <-ctx.Done():
+	case <-time.After(wait):
+		t.Fatal("the runtime doesn't close the stream")
+	}
+}
+
+// collectorNamed returns the Collector of the name, without settings.
+func collectorNamed(name string) *configv1alpha1.Collector {
+	return &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: configv1alpha1.CollectorSpec{Package: "artifacts.example/collectors/" + name + ":1.0.0"}}
+}
+
+// declared returns what a collector of the spoke role declares: keysType about ConfigMaps, and whether it watches.
+func declared(watches bool) *records.Declared {
+	return &records.Declared{Version: "1.0.0", Capabilities: collector.Capabilities{
+		Roles: []collector.Role{collector.RoleSpoke},
+		Produces: []collector.EvidenceType{
+			{Type: keysType, Subjects: []schema.GroupKind{{Kind: configMap}}, Schema: []byte(keysSchema)},
+		},
+		Watches: watches,
+	}}
+}
+
+// keys returns the record of keysType about the ConfigMap team-a/name, which has n keys. Its data is compact JSON, as
+// the API server keeps it.
+func keys(name string, n int) collector.Record {
+	return collector.Record{
+		Type: keysType, Subject: collector.Ref{Kind: configMap, Namespace: teamA, Name: name}, Time: t0,
+		Data: json.RawMessage(fmt.Sprintf(`{"keys":%d}`, n)),
+	}
+}
+
+// event returns the event of the type about r, as the SDK sends it: its data gzipped above the threshold.
+func event(t *testing.T, kind collectorv1alpha2.EventType, r collector.Record) *collectorv1alpha2.WatchResponse {
+	t.Helper()
+	p, err := r.Proto()
+	require.NoError(t, err)
+	return eventOf(kind, p, false)
+}
+
+func eventOf(kind collectorv1alpha2.EventType, p *collectorv1alpha2.Record,
+	initialEnd bool) *collectorv1alpha2.WatchResponse {
+	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_Event{
+		Event: &collectorv1alpha2.WatchEvent{Type: kind, Record: p, InitialEventsEnd: initialEnd},
+	}}
+}
+
+func added(t *testing.T, r collector.Record) *collectorv1alpha2.WatchResponse {
+	t.Helper()
+	return event(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, r)
+}
+
+func modified(t *testing.T, r collector.Record) *collectorv1alpha2.WatchResponse {
+	t.Helper()
+	return event(t, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED, r)
+}
+
+// deleted is the DELETED event of r's type and subject.
+func deleted(t *testing.T, r collector.Record) *collectorv1alpha2.WatchResponse {
+	t.Helper()
+	return event(t, collectorv1alpha2.EventType_EVENT_TYPE_DELETED, collector.Record{Type: r.Type, Subject: r.Subject})
+}
+
+// plain is the event of the type about r with its data plain, however large, as a collector without the SDK may send
+// it.
+func plain(t *testing.T, kind collectorv1alpha2.EventType, r collector.Record) *collectorv1alpha2.WatchResponse {
+	t.Helper()
+	p, err := collector.Record{Type: r.Type, Subject: r.Subject, Time: r.Time}.Proto()
+	require.NoError(t, err)
+	p.Data = r.Data
+	return eventOf(kind, p, false)
+}
+
+// synced is the bookmark that ends the initial events, and bookmark a bookmark that says that the stream is alive.
+func synced() *collectorv1alpha2.WatchResponse {
+	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, true)
+}
+
+func bookmark() *collectorv1alpha2.WatchResponse {
+	return eventOf(collectorv1alpha2.EventType_EVENT_TYPE_BOOKMARK, nil, false)
+}
+
+// feedChanged says that the feed changed for the subjects.
+func feedChanged(feed collector.Feed, subjects ...collector.Ref) *collectorv1alpha2.WatchResponse {
+	change := &collectorv1alpha2.FeedChange{Feed: &collectorv1alpha2.Feed{Name: feed.Name, Version: feed.Version}}
+	if !feed.BuiltTime.IsZero() {
+		change.Feed.BuiltTime = timestamppb.New(feed.BuiltTime)
+	}
+	for _, subject := range subjects {
+		p, _ := collector.Record{Subject: subject}.Proto() // a record without data always converts
+		change.Subjects = append(change.Subjects, p.GetSubject())
+	}
+	return &collectorv1alpha2.WatchResponse{Item: &collectorv1alpha2.WatchResponse_FeedChange{FeedChange: change}}
+}
+
+// nameOf returns the name of r in the store, from scan.
+func (e *env) nameOf(r collector.Record) string { return e.store.Name(scan, r.Type, r.Subject) }
+
+// evidenceOf returns the records of source that the spoke API server holds, by name.
+func (e *env) evidenceOf(source string) map[string]clusterv1alpha1.Evidence {
+	e.t.Helper()
+	var list clusterv1alpha1.EvidenceList
+	require.NoError(e.t, e.api.List(e.t.Context(), &list, client.MatchingLabels{clusterv1alpha1.LabelSource: source}))
+	held := map[string]clusterv1alpha1.Evidence{}
+	for _, item := range list.Items {
+		held[item.Name] = item
+	}
+	return held
+}
+
+// data returns the data of each record of keysType from scan, by name.
+func (e *env) data() map[string]string {
+	e.t.Helper()
+	held := map[string]string{}
+	for name, item := range e.evidenceOf(scan) {
+		if item.Type == keysType {
+			data, err := records.Data(item.Data, item.BinaryData, string(ptr.Deref(item.DataContentEncoding, "")))
+			require.NoError(e.t, err)
+			held[name] = string(data)
+		}
+	}
+	return held
+}
+
+// versions returns the resource version of each record of keysType from scan, by name.
+func (e *env) versions() map[string]string {
+	e.t.Helper()
+	held := map[string]string{}
+	for name, item := range e.evidenceOf(scan) {
+		if item.Type == keysType {
+			held[name] = item.ResourceVersion
+		}
+	}
+	return held
+}
+
+// heartbeatName returns the name of the collector's heartbeat in the store.
+func (e *env) heartbeatName(name string) string {
+	return e.store.Name(name, evidence.TypeCollector,
+		collector.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: name})
+}
+
+// heartbeat returns the collector's heartbeat as the spoke API server holds it, and its declaration; NotFound while
+// there's none.
+func (e *env) heartbeat(ctx context.Context, name string) (clusterv1alpha1.Evidence, records.Declaration, error) {
+	var stored clusterv1alpha1.Evidence
+	if err := e.api.Get(ctx, client.ObjectKey{Name: e.heartbeatName(name)}, &stored); err != nil {
+		return stored, records.Declaration{}, err
+	}
+	data, err := records.Data(stored.Data, stored.BinaryData, string(ptr.Deref(stored.DataContentEncoding, "")))
+	if err != nil {
+		return stored, records.Declaration{}, err
+	}
+	d, err := records.DeclarationFrom(data)
+	return stored, d, err
+}
+
+// waitHeartbeat waits until the collector's heartbeat has its stream in the state, since the time since, and the time
+// at, of its last renewal.
+func (e *env) waitHeartbeat(name, state string, since, at time.Time) {
+	e.t.Helper()
+	require.EventuallyWithT(e.t, func(c *assert.CollectT) {
+		stored, d, err := e.heartbeat(e.t.Context(), name)
+		require.NoError(c, err)
+		assert.Equal(c, state, d.Stream.State)
+		assert.True(c, d.Stream.Since.Equal(since), "since %s, not %s", d.Stream.Since, since)
+		assert.True(c, stored.Time.Time.Equal(at), "the time %s, not %s", stored.Time.Time, at)
+		assert.True(c, d.Stream.RenewTime.Equal(at), "renewed %s, not %s", d.Stream.RenewTime, at)
+	}, wait, poll)
+}
+
+// waitRetry waits until a broken stream waits to open again: the clock has its ticker of renewals, and its timer.
+func (e *env) waitRetry() {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool { return e.clock.Waiters() == 2 }, wait, poll, "the stream doesn't wait to open")
+}
+
+// A stream writes the records of its initial events, and then deletes those of the collector that they left out, as an
+// informer's relist does: those of an earlier stream that are gone. The heartbeat stays, never deleted.
+func TestAStreamWritesItsRecordsAndDeletesWhatItsInitialEventsLeftOut(t *testing.T) {
+	e := newEnv(t)
+	earlier, err := records.Heartbeat(scan, records.DeclarationOf(collectorNamed(scan), declared(true),
+		records.Stream{State: "Live", Since: t0.Add(-time.Hour)}), t0.Add(-time.Minute))
+	require.NoError(t, err)
+	for _, r := range []collector.Record{keys("a", 1), keys("b", 2), earlier} {
+		_, _, err := e.store.Put(t.Context(), scan, r, "", nil)
+		require.NoError(t, err)
+	}
+	before, _, err := e.heartbeat(t.Context(), scan)
+	require.NoError(t, err)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	require.Equal(t, scan, s.collector)
+
+	s.send(t, added(t, keys("a", 3)), added(t, keys("c", 4)), synced())
+
+	e.waitHeartbeat(scan, "Live", t0, t0)
+	require.Equal(t, map[string]string{
+		e.nameOf(keys("a", 0)): string(keys("a", 3).Data),
+		e.nameOf(keys("c", 0)): string(keys("c", 4).Data),
+	}, e.data())
+	require.Len(t, e.evidenceOf(scan), 3, "the records and the heartbeat")
+	after, _, err := e.heartbeat(t.Context(), scan)
+	require.NoError(t, err)
+	require.Equal(t, before.UID, after.UID, "the heartbeat was deleted, and written anew")
+}
+
+// A new stream sends every record again, as after the collector restarted: what didn't change isn't written again, so
+// that no run and no report follows.
+func TestAReconnectWritesNothingThatDidntChange(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	first := e.watcher.stream(t, 0)
+	first.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+	before := e.versions()
+	require.Len(t, before, 2)
+
+	first.end(status.Error(codes.Unavailable, "the collector restarts"))
+	e.waitRetry()
+	e.clock.Step(time.Second)
+	second := e.watcher.stream(t, 1)
+	second.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+
+	require.Equal(t, before, e.versions())
+}
+
+// A DELETED event deletes the record.
+func TestADeletedEventDeletes(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+
+	s.send(t, deleted(t, keys("a", 0)))
+
+	require.Equal(t, map[string]string{e.nameOf(keys("b", 0)): string(keys("b", 2).Data)}, e.data())
+}
+
+// A record that breaks its type's schema is refused and counted, with the reason and the time, and the store's earlier
+// record of its type and subject goes, so that its subject reads as missing, never as what it was.
+func TestARefusedRecordIsCountedAndItsOldRecordGoes(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+	broken := keys("a", 0)
+	broken.Data = json.RawMessage(`{"keys": "many"}`)
+
+	s.send(t, modified(t, broken))
+
+	require.Equal(t, map[string]string{e.nameOf(keys("b", 0)): string(keys("b", 2).Data)}, e.data())
+	refused := e.runtime.Refused(scan)
+	require.Len(t, refused, 1)
+	require.Equal(t, keysType, refused[0].Type)
+	require.Equal(t, int64(1), refused[0].Count)
+	require.Equal(t, collector.ReasonSchemaViolation, refused[0].LastReason)
+	require.Contains(t, refused[0].LastMessage, "/keys")
+	require.True(t, refused[0].LastTime.Time.Equal(t0))
+}
+
+// A record that is larger than the spoke API server takes, once stored, is refused whole, never cut, and the subject's
+// earlier record goes.
+func TestARecordTooLargeForTheSpokeIsRefusedAndItsOldRecordGoes(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), synced())
+	// 48 MiB of random base64 gzip to about 36 MiB: above the spoke's 32 MiB as the SDK measures a record. The data
+	// comes plain, as a collector without the SDK may send it.
+	random := make([]byte, 36<<20)
+	_, err := rand.Read(random)
+	require.NoError(t, err)
+	large := keys("a", 0)
+	large.Data = json.RawMessage(`{"blob": "` + base64.StdEncoding.EncodeToString(random) + `"}`)
+
+	s.send(t, plain(t, collectorv1alpha2.EventType_EVENT_TYPE_MODIFIED, large))
+
+	require.Empty(t, e.data())
+	refused := e.runtime.Refused(scan)
+	require.Len(t, refused, 1)
+	require.Equal(t, collector.ReasonTooLarge, refused[0].LastReason)
+}
+
+// A collector without the SDK may send data above the threshold plain: the stored record holds it gzipped, in
+// binaryData.
+func TestPlainDataAboveTheThresholdIsStoredGzipped(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	r := keys("a", 0)
+	r.Data = json.RawMessage(`{"blob": "` + strings.Repeat("a", 100<<10) + `"}`)
+
+	s.send(t, plain(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, r), synced())
+
+	var stored clusterv1alpha1.Evidence
+	require.NoError(t, e.api.Get(t.Context(), client.ObjectKey{Name: e.nameOf(r)}, &stored))
+	require.Empty(t, stored.Data.Raw)
+	require.Equal(t, clusterv1alpha1.DataContentEncodingGzip, ptr.Deref(stored.DataContentEncoding, ""))
+	data, err := records.Data(stored.Data, stored.BinaryData, string(*stored.DataContentEncoding))
+	require.NoError(t, err)
+	require.Equal(t, []byte(r.Data), data)
+}
+
+// While the stream is Live and sends its bookmarks, each minute renews the heartbeat: its time moves.
+func TestTheHeartbeatIsRenewedWhileTheStreamIsLive(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, synced())
+	e.waitHeartbeat(scan, "Live", t0, t0)
+
+	for minute := range 3 {
+		s.send(t, bookmark())
+		e.clock.Step(time.Minute)
+		e.waitHeartbeat(scan, "Live", t0, t0.Add(time.Duration(minute+1)*time.Minute))
+	}
+}
+
+// A stream that sends no bookmark for longer than a minute has its heartbeat renewed no more, so that the hub counts
+// the collector's records stale after its grace, and they stop settling findings. Once the stream breaks, the heartbeat
+// says Down, at the time of its last renewal still.
+func TestAStreamThatStopsSendingBookmarksStopsTheHeartbeat(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, synced())
+	e.waitHeartbeat(scan, "Live", t0, t0)
+	stored, _, err := e.heartbeat(t.Context(), scan)
+	require.NoError(t, err)
+
+	beats := e.store.beats.Load()
+	e.clock.Step(61 * time.Second)
+	require.Eventually(t, func() bool { return e.store.beats.Load() > beats }, wait, poll, "no renewal came")
+	again, _, err := e.heartbeat(t.Context(), scan)
+	require.NoError(t, err)
+	require.Equal(t, stored.ResourceVersion, again.ResourceVersion, "the renewal wrote nothing")
+
+	s.end(status.Error(codes.Unavailable, "the collector went away"))
+	e.waitHeartbeat(scan, "Down", t0.Add(61*time.Second), t0)
+}
+
+// A collector that doesn't watch has a heartbeat alone, which says so, renewed each minute.
+func TestANonWatchingCollectorHasItsHeartbeatAlone(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(false))
+	e.waitHeartbeat(scan, "None", t0, t0)
+
+	e.clock.Step(time.Minute)
+
+	e.waitHeartbeat(scan, "None", t0, t0.Add(time.Minute))
+	require.Zero(t, e.watcher.opened())
+}
+
+// A collector that stops watching, as a new version that doesn't, keeps none of its streams' records: under its
+// heartbeat, which it still renews, they would stay current, and a stream that stopped would keep its records alive.
+// So does a manager that starts with a collector that doesn't watch, whose stream wrote records before.
+func TestACollectorThatStopsWatchingDropsItsStreamsRecords(t *testing.T) {
+	t.Run("a new version that doesn't watch", func(t *testing.T) {
+		e := newEnv(t)
+		e.runtime.Sync(collectorNamed(scan), declared(true))
+		s := e.watcher.stream(t, 0)
+		s.send(t, added(t, keys("a", 1)), synced())
+		e.waitHeartbeat(scan, "Live", t0, t0)
+		d := declared(false)
+		d.Version = "2.0.0"
+
+		e.runtime.Sync(collectorNamed(scan), d)
+
+		waitDone(t, s.ctx)
+		e.waitHeartbeat(scan, "None", t0, t0)
+		require.Empty(t, e.data())
+	})
+	t.Run("a manager that starts with a collector that doesn't watch", func(t *testing.T) {
+		e := newEnv(t)
+		_, _, err := e.store.Put(t.Context(), scan, keys("a", 1), "", nil) // a stream's, before the start
+		require.NoError(t, err)
+
+		e.runtime.Sync(collectorNamed(scan), declared(false))
+
+		e.waitHeartbeat(scan, "None", t0, t0)
+		require.Empty(t, e.data())
+	})
+}
+
+// A drop of the records of a stream that stopped, which failed, doesn't run once the collector watches again: what the
+// new stream writes stays, also at the renewals after. Deletes fail until the new stream is Live, and then work, so
+// that a drop that still ran would run after the stream wrote, and succeed.
+func TestAFailedDropLeavesTheRecordsOfAStreamThatRunsAgain(t *testing.T) {
+	e := newEnv(t)
+	_, _, err := e.store.Put(t.Context(), scan, keys("a", 1), "", nil) // a stream's, from before
+	require.NoError(t, err)
+	e.store.failDeletes.Store(true)
+	e.runtime.Sync(collectorNamed(scan), declared(false))
+	e.waitHeartbeat(scan, "None", t0, t0)
+	require.Len(t, e.data(), 1, "the drop failed")
+
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
+	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.store.failDeletes.Store(false)
+	s.send(t, bookmark())
+	e.clock.Step(time.Minute)
+
+	e.waitHeartbeat(scan, "Live", t0, t0.Add(time.Minute))
+	require.Equal(t, map[string]string{
+		e.nameOf(keys("a", 0)): string(keys("a", 1).Data),
+		e.nameOf(keys("b", 0)): string(keys("b", 2).Data),
+	}, e.data())
+}
+
+// A Collector that isn't Ready has no stream, and its heartbeat isn't renewed: one that never was Ready has none, and
+// one that stops being Ready keeps its last, which goes stale on the hub.
+func TestACollectorThatIsntReadyHasNoStreamAndNoRenewal(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed("never-ready"), nil)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, synced())
+	e.waitHeartbeat(scan, "Live", t0, t0)
+
+	e.runtime.Sync(collectorNamed(scan), nil)
+	waitDone(t, s.ctx)
+	// A collector that doesn't watch is renewed at each renewal, as any other would be: once it was, twice, the others
+	// had theirs.
+	e.runtime.Sync(collectorNamed("steady"), declared(false))
+	e.waitHeartbeat("steady", "None", t0, t0)
+	for minute := range 2 {
+		e.clock.Step(time.Minute)
+		e.waitHeartbeat("steady", "None", t0, t0.Add(time.Duration(minute+1)*time.Minute))
+	}
+
+	stored, d, err := e.heartbeat(t.Context(), scan)
+	require.NoError(t, err)
+	require.True(t, stored.Time.Time.Equal(t0), "renewed at %s", stored.Time.Time)
+	require.Equal(t, "Live", d.Stream.State)
+	_, _, err = e.heartbeat(t.Context(), "never-ready")
+	require.True(t, apierrors.IsNotFound(err), "a heartbeat of a collector that never was Ready: %v", err)
+	require.Equal(t, 1, e.watcher.opened())
+}
+
+// A change of the collector's settings, of what it declares, or of the context of the cluster, which the runtime reads
+// again at each renewal, closes the stream and opens a new one with it.
+func TestAChangedDeclarationSettingsOrContextStartsANewStream(t *testing.T) {
+	e := newEnv(t)
+	c, d := collectorNamed(scan), declared(true)
+	e.runtime.Sync(c, d)
+	first := e.watcher.stream(t, 0)
+	require.Equal(t, collectorv1alpha2.Role_ROLE_SPOKE, first.req.GetRole())
+	require.JSONEq(t, `{}`, string(first.req.GetSettings()), "no settings")
+	require.Equal(t, "cluster-a", first.req.GetContext().GetCluster())
+
+	c = c.DeepCopy()
+	c.Spec.Settings = &runtime.RawExtension{Raw: []byte(`{"namespaces": ["team-a"]}`)}
+	e.runtime.Sync(c, d)
+	second := e.watcher.stream(t, 1)
+	waitDone(t, first.ctx)
+	require.JSONEq(t, `{"namespaces": ["team-a"]}`, string(second.req.GetSettings()))
+
+	values := collector.Record{Type: "com.example.values.v1alpha1",
+		Subject: collector.Ref{Kind: configMap, Namespace: teamA, Name: "a"}, Time: t0, Data: json.RawMessage(`{}`)}
+	d = declared(true)
+	d.Capabilities.Produces = append(d.Capabilities.Produces,
+		collector.EvidenceType{Type: values.Type, Subjects: []schema.GroupKind{{Kind: configMap}}})
+	e.runtime.Sync(c, d)
+	third := e.watcher.stream(t, 2)
+	waitDone(t, second.ctx)
+	third.send(t, added(t, values), synced())
+	require.Contains(t, e.evidenceOf(scan), e.nameOf(values), "the new stream takes the new type")
+
+	e.cluster.Store(&collectorv1alpha2.Context{Cluster: "cluster-b", OperatorNamespace: namespace})
+	e.clock.Step(time.Minute)
+	fourth := e.watcher.stream(t, 3)
+	waitDone(t, third.ctx)
+	require.Equal(t, "cluster-b", fourth.req.GetContext().GetCluster())
+	require.Equal(t, 4, e.watcher.opened())
+}
+
+// A stream that breaks opens again after a second, twice as long after each break that follows, and a minute at most;
+// after a stream that got Live, a second again.
+func TestABrokenStreamOpensAgainWithBackoff(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	broken := status.Error(codes.Unavailable, "the collector is down")
+
+	for i, seconds := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+		e.watcher.stream(t, i).end(broken)
+		e.waitRetry()
+		e.clock.Step(seconds*time.Second - time.Millisecond)
+		require.Equal(t, 2, e.clock.Waiters(), "the stream opens before %s", seconds*time.Second)
+		require.Equal(t, i+1, e.watcher.opened())
+		e.clock.Step(time.Millisecond)
+		e.watcher.stream(t, i+1)
+	}
+
+	live := e.watcher.stream(t, 8)
+	live.send(t, synced())
+	live.end(broken)
+	e.waitRetry()
+	e.clock.Step(time.Second - time.Millisecond)
+	require.Equal(t, 2, e.clock.Waiters(), "the stream opens before a second")
+	e.clock.Step(time.Millisecond)
+	e.watcher.stream(t, 9)
+}
+
+// Forget stops the collector's stream, deletes each of its records, its heartbeat included, and forgets what it
+// refused. Another collector's records stay.
+func TestForgetDeletesEveryRecordOfTheCollector(t *testing.T) {
+	e := newEnv(t)
+	_, _, err := e.store.Put(t.Context(), "other", keys("a", 1), "", nil)
+	require.NoError(t, err)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	broken := keys("x", 0)
+	broken.Data = json.RawMessage(`{"keys": "many"}`)
+	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), added(t, broken), synced())
+	e.waitHeartbeat(scan, "Live", t0, t0)
+	require.Len(t, e.evidenceOf(scan), 3)
+	require.Len(t, e.runtime.Refused(scan), 1)
+
+	require.NoError(t, e.runtime.Forget(t.Context(), scan))
+
+	require.Error(t, s.ctx.Err(), "the stream goes on")
+	require.Empty(t, e.evidenceOf(scan))
+	require.Len(t, e.evidenceOf("other"), 1)
+	require.Empty(t, e.runtime.Refused(scan))
+}
+
+// unlisted is a store whose list fails with its error.
+type unlisted struct {
+	streams.Store
+	err error
+}
+
+func (s unlisted) Held(context.Context, string) (map[string]string, error) { return nil, s.err }
+
+// A store of an API that the cluster doesn't serve, as where no API server of vexplain is registered, holds nothing,
+// and Forget lets the collector go. One whose discovery failed, as of an API server that restarts, may hold records:
+// Forget fails, and is tried again.
+func TestForgetPassesAStoreWhoseAPIIsntServed(t *testing.T) {
+	evidenceKind := schema.GroupKind{Group: clusterv1alpha1.SchemeGroupVersion.Group, Kind: "Evidence"}
+	notServed := &meta.NoKindMatchError{GroupKind: evidenceKind, SearchedVersions: []string{"v1alpha1"}}
+	failed := &apiutil.ErrResourceDiscoveryFailed{
+		clusterv1alpha1.SchemeGroupVersion: &meta.NoResourceMatchError{
+			PartialResource: clusterv1alpha1.SchemeGroupVersion.WithResource("evidences")},
+	}
+	for err, forgets := range map[error]bool{notServed: true, failed: false} {
+		rt := streams.New(streams.Options{
+			Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleSpoke: unlisted{err: err}},
+		})
+		require.Equal(t, forgets, rt.Forget(t.Context(), scan) == nil, "%v", err)
+	}
+}
+
+// A feed change on the stream reaches Feeds, with the subjects that it names, and the declaration in the heartbeat.
+func TestAFeedChangeReachesTheCallbackAndTheHeartbeat(t *testing.T) {
+	e := newEnv(t)
+	d := declared(true)
+	d.Feeds = []collector.Feed{{Name: "word-list", Version: "1", BuiltTime: t0.Add(-time.Hour)}}
+	e.runtime.Sync(collectorNamed(scan), d)
+	s := e.watcher.stream(t, 0)
+	s.send(t, synced())
+	e.waitHeartbeat(scan, "Live", t0, t0)
+	subject := collector.Ref{Kind: configMap, Namespace: teamA, Name: "a"}
+
+	s.send(t, feedChanged(collector.Feed{Name: "word-list", Version: "2", BuiltTime: t0}, subject))
+
+	e.mu.Lock()
+	fed := e.fed
+	e.mu.Unlock()
+	require.Len(t, fed, 1)
+	require.Equal(t, scan, fed[0].source)
+	require.Equal(t, "2", fed[0].feed.Version)
+	require.True(t, fed[0].feed.BuiltTime.Equal(t0))
+	require.Equal(t, []collector.Ref{subject}, fed[0].subjects)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		_, d, err := e.heartbeat(t.Context(), scan)
+		require.NoError(c, err)
+		require.Len(c, d.Feeds, 1)
+		assert.Equal(c, "2", d.Feeds[0].Version)
+		assert.True(c, d.Feeds[0].BuiltTime != nil && d.Feeds[0].BuiltTime.Equal(t0))
+	}, wait, poll)
+}
+
+// keysCollector is a collector that the SDK serves: it streams two records of keysType, and then its bookmarks.
+type keysCollector struct{}
+
+func (keysCollector) Info() collector.Info { return collector.Info{Name: scan, Version: "1.0.0"} }
+
+func (keysCollector) Capabilities() collector.Capabilities { return declared(true).Capabilities }
+
+func (keysCollector) Watch(ctx context.Context, _ collector.WatchRequest, sink collector.Sink) error {
+	for _, r := range []collector.Record{keys("a", 1), keys("b", 2)} {
+		if err := sink.Put(r); err != nil {
+			return err
+		}
+	}
+	if err := sink.Synced(); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// A collector that the SDK serves over mutual TLS, with a certificate of the operator's authority, streams through the
+// deployer's pool: its records land in the spoke API server.
+func TestASDKCollectorStreamsThroughThePool(t *testing.T) {
+	api := fake.NewClientBuilder().Build()
+	authority := certs.NewAuthority(api, api, namespace, time.Now)
+	_, err := authority.EnsureServer(t.Context(), scan)
+	require.NoError(t, err)
+	var secret corev1.Secret
+	require.NoError(t, api.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: certs.SecretName(scan)}, &secret))
+	dir := t.TempDir()
+	for _, file := range []string{"tls.crt", "tls.key", "ca.crt"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, file), secret.Data[file], 0o600))
+	}
+	var config net.ListenConfig
+	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	health, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() {
+		served <- collector.Serve(ctx, keysCollector{},
+			collector.Options{TLSDir: dir, GRPCListener: listener, HealthListener: health})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-served)
+	})
+	pool := collectorclient.NewPool(authority.ClientTLS, namespace)
+	pool.Dialer = func(ctx context.Context, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", listener.Addr().String())
+	}
+	t.Cleanup(func() { pool.Forget(scan) })
+	e := newEnvWith(t, pool)
+
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+
+	e.waitHeartbeat(scan, "Live", t0, t0)
+	require.Equal(t, map[string]string{
+		e.nameOf(keys("a", 0)): string(keys("a", 1).Data),
+		e.nameOf(keys("b", 0)): string(keys("b", 2).Data),
+	}, e.data())
+}

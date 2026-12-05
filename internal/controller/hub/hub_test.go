@@ -18,8 +18,12 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,20 +32,26 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/clock"
+	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllertest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -50,9 +60,14 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
+	sdkcollector "github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // The grants of the role review's Roles, every field present, since a field that untyped data lacks fails a rule.
@@ -92,7 +107,7 @@ var errUnavailable = errors.New("the hub API server doesn't serve yet")
 // The manager issues the hub API server's certificate on a fresh install, so the server can come after the manager:
 // the engine waits for it, and the manager never exits for it.
 func TestTheEngineWaitsForTheHubAPIServer(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	t.Run("a context that ends while it waits ends it without an error", func(t *testing.T) {
 		h := New(newManager(t, config), Options{APIPoll: 10 * time.Millisecond,
 			Probe: func(context.Context) error { return errUnavailable }})
@@ -119,14 +134,14 @@ func TestTheEngineWaitsForTheHubAPIServer(t *testing.T) {
 // A run over part of the hub's evidence would miss a record that settles a finding, here the guard's, without which the
 // guard holds the viewer open. No run starts before the index holds every record that the hub lists.
 func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	// The guard's record sorts after the grants, so that a single record worker would index the grants before it waits.
-	attestation := recordOf("guard-viewer", playbooktest.Attest, role(viewer), `{"verdict": "pending"}`)
+	attestation := recordOf(playbooktest.Attest, role(viewer), `{"verdict": "pending"}`)
 	grants := grantsOf(viewer, viewerGrants)
 	for _, e := range []*fleetv1alpha1.Evidence{grants, attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
-	bodies := &tapped{Bodies: newBodies(c)}
+	bodies := &tapped{Bodies: NewBodies(c)}
 	release := bodies.holdBack(attestation.Name)
 	h, _ := startHub(t, config, Options{Bodies: bodies})
 	h.SetPlan(compile(t, guarded(), playbooktest.NewCatalog()))
@@ -142,7 +157,7 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 }
 
 func TestRecordsInTheHubBecomeResults(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	broadRecord := grantsOf(broad, broadGrants)
 	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), broadRecord} {
 		require.NoError(t, c.Create(t.Context(), e))
@@ -164,13 +179,16 @@ func TestRecordsInTheHubBecomeResults(t *testing.T) {
 // with nothing changed in the hub.
 func TestAPassExpiresWithItsRecord(t *testing.T) {
 	config, c := serveHub(t)
+	// The record keeps whole seconds, so it can be a second older.
+	expiring := declared(playbooktest.Grants, playbooktest.Role)
+	expiring.MaxAgeSeconds = ptr.To[int64](5)
+	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "rbac", records.Declaration{
+		GraceSeconds: 3600, Types: []records.DeclaredType{expiring}})))
 	grants := grantsOf(viewer, viewerGrants)
 	grants.Time = metav1.Now()
 	require.NoError(t, c.Create(t.Context(), grants))
-	catalog := playbooktest.NewCatalog()
-	catalog.SetMaxAge(playbooktest.Grants, 5*time.Second) // the record keeps whole seconds, so it can be a second older
-	h, _ := startHub(t, config, Options{Catalog: catalog})
-	h.SetPlan(compile(t, playbooktest.RoleReview(), catalog))
+	h, _ := startHub(t, config, Options{})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
 	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
 }
@@ -178,13 +196,13 @@ func TestAPassExpiresWithItsRecord(t *testing.T) {
 // The index drops a record's data, which decoded is several times its JSON: a record reaches it through an envelope,
 // and only a run whose plan reads the record's type reads it whole.
 func TestTheIndexTakesEnvelopesOnly(t *testing.T) {
-	config, c := serveHub(t)
-	attestation := recordOf("guard-viewer", playbooktest.Attest, role(viewer),
+	config, c := serveBeating(t)
+	attestation := recordOf(playbooktest.Attest, role(viewer),
 		`{"verdict": "pending", "statement": "`+strings.Repeat("a", 5<<20)+`"}`)
 	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
-	bodies := &tapped{Bodies: newBodies(c)}
+	bodies := &tapped{Bodies: NewBodies(c)}
 	h, _ := startHub(t, config, Options{Bodies: bodies})
 	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
@@ -211,7 +229,7 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 		{"the first list of the results fails", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config, c := serveHub(t)
+			config, c := serveBeating(t)
 			retiredRecord := grantsOf(retired, readOnlyGrants)
 			for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), retiredRecord} {
 				require.NoError(t, c.Create(t.Context(), e))
@@ -275,7 +293,7 @@ func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 // one before, which its runs list and update to their new owner. A result that the collector removes after the list
 // answers its update with NotFound, and is created again, so every subject's results come back.
 func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
@@ -312,20 +330,318 @@ func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
-// The stand-in catalog follows the records in the hub: a type's first record can feed a rule or make a playbook Ready,
-// and a kind's first record makes the kind exist. The playbooks that read the type, or name the kind, compile again.
-func TestTheCatalogsChangesReachThePlaybooks(t *testing.T) {
+// The catalog follows the heartbeats in the hub: a type that a collector comes to declare can make a playbook Ready,
+// and one whose collector's heartbeat goes past its grace leaves it. The playbooks that read the type compile again.
+func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 	config, c := serveHub(t)
-	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
-	h, _ := startHub(t, config, Options{})
+	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "workloads", records.Declaration{GraceSeconds: 3600,
+		Kinds: []records.DeclaredKind{imageKind}, Types: []records.DeclaredType{declared(playbooktest.Presence, playbooktest.Image)}})))
+	h, _ := startHub(t, config, Options{Tick: 50 * time.Millisecond})
 	require.Eventually(t, h.Catalog().Synced, 10*time.Second, 10*time.Millisecond)
-	h.SetPlan(compile(t, guarded(), playbooktest.NewCatalog()))
-	h.SetPlan(compile(t, playbooktest.CVEs(), playbooktest.NewCatalog()))
+	readiness := func() playbook.Readiness {
+		plan, err := playbook.Compile(playbooktest.CVEs(), playbooktest.Rules(), h.Catalog(), h.CatalogGeneration(),
+			playbooktest.NewKinds())
+		require.NoError(t, err)
+		h.SetPlan(plan)
+		return plan.Readiness()
+	}
+	require.Equal(t, configv1alpha1.ReasonFindingsNotProduced, readiness().Reason)
 
-	require.NoError(t, c.Create(t.Context(), recordOf("guard-viewer", playbooktest.Attest, role(viewer), `{"verdict": "pending"}`)))
-	requireChange(t, h, roleReview, "the first attestation, which the guard reads")
-	require.NoError(t, c.Create(t.Context(), recordOf("presence", playbooktest.Presence, image, `{}`)))
-	requireChange(t, h, cves, "the first record about an image, its subject kind; it reads no presence")
+	// The record keeps whole seconds, so the heartbeat is four seconds fresh at least.
+	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "scanner", records.Declaration{GraceSeconds: 5,
+		Types: []records.DeclaredType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}})))
+	requireChange(t, h, cves, "a heartbeat that declares the findings type")
+	require.True(t, readiness().Ready)
+
+	requireChange(t, h, cves, "the heartbeat past its grace")
+	require.Equal(t, configv1alpha1.ReasonFindingsNotProduced, readiness().Reason)
+}
+
+// A collector that goes out of reach makes its records stale: every subject of its records runs again, and none of
+// them settles.
+func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
+	config, c := serveBeating(t)
+	for _, e := range []*fleetv1alpha1.Evidence{
+		grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), grantsOf(broad, broadGrants),
+	} {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	h, _ := startHub(t, config, Options{Tick: 50 * time.Millisecond})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, platformView: platformDefault, broad: unsettled})
+	runs := settledRuns(t, h)
+
+	// The stream went down, and the heartbeat keeps the time of its last renewal, two hours ago.
+	var beat fleetv1alpha1.Evidence
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat(t).Name}, &beat))
+	beat.Time = metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	require.NoError(t, c.Update(t.Context(), &beat))
+	require.Eventually(t, func() bool { return h.RunsStarted() >= runs+3 }, 10*time.Second, 10*time.Millisecond)
+	require.Equal(t, runs+3, settledRuns(t, h), "the runs of the three Roles, and no other")
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled, platformView: unsettled, broad: unsettled})
+}
+
+// A record whose collector has no fresh heartbeat from its cluster settles nothing: the collector, or its cluster's
+// vexplain, could have stopped long ago while the record stayed. Once the heartbeat comes, the record settles.
+func TestRecordsOfACollectorWithoutAFreshHeartbeatDontSettle(t *testing.T) {
+	config, c := serveHub(t)
+	grants := grantsOf(viewer, viewerGrants)
+	grants.Source = "e2e"
+	grants.Identify()
+	require.NoError(t, c.Create(t.Context(), grants))
+	h, _ := startHub(t, config, Options{Tick: 50 * time.Millisecond})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+	settledRuns(t, h)
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled}) // never a pass, tick after tick
+
+	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "e2e", records.Declaration{GraceSeconds: 3600,
+		Types: []records.DeclaredType{declared(playbooktest.Grants, playbooktest.Role)}})))
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+}
+
+// A heartbeat whose declaration doesn't read declares nothing: its collector's records stay stale, and the hub loads
+// the rest.
+func TestAHeartbeatThatDoesntReadLeavesItsCollectorOut(t *testing.T) {
+	config, c := serveHub(t)
+	collectorRef := playbook.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: "rbac"}
+	for _, e := range []*fleetv1alpha1.Evidence{
+		recordOf(evidence.TypeCollector, collectorRef, `{"graceSeconds": "a while"}`), grantsOf(viewer, viewerGrants),
+	} {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	from := len(logs.String())
+	h, _ := startHub(t, config, Options{})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+	require.Contains(t, logs.String()[from:], "The heartbeat doesn't read")
+}
+
+// A run whose keyed lookup finds no record asks the operation that answers the key, and the answer runs it again: the
+// guard keyed by the finding's vulnerability reads {exploited: false} and doesn't hold the finding open, since "no" is
+// an answer, so the mitigation after it passes. Until the answer lands, the guard holds the pass open, and says why.
+// The operation is asked once.
+func TestTheEngineAsksTheOperationThatAnswersAKey(t *testing.T) {
+	invoker := &notExploited{}
+	h, c := startGuarded(t, invoker, nil)
+
+	h.SetPlan(compile(t, exploitationGuarded(), playbooktest.NewCatalog()))
+
+	requireFinding(t, c, verdict{warn, exploitationGuard, "held open: " + exploitationGuard + " couldn't run: no fresh " +
+		"record of " + playbooktest.KnownExploited + ": look-up of " + knownExploited + " hasn't answered yet"})
+	invoker.answer()
+	requireFinding(t, c, verdict{pass, playbooktest.MitigatedByConfig, mitigatedMessage})
+	require.Equal(t, []sdkcollector.Ref{cve1Ref}, invoker.subjects())
+}
+
+// The renewal of an answer whose data didn't change moves its time and runs no rule: the guard's answer, asked by key
+// and read by the run of the image, is asked again at two thirds of its maximum age while that run reads it, and the
+// hub writes it with its new time alone. The index puts it without queuing a run, and the result stays as it was: the
+// run that the first answer's expiry queued is an hour away, and no run starts before.
+func TestARenewalOfAnUnchangedAnswerRunsNoRule(t *testing.T) {
+	clk := clocktesting.NewFakeClock(time.Now().Truncate(time.Second))
+	invoker := &notExploited{clock: clk}
+	invoker.answer()
+	h, c := startGuarded(t, invoker, clk)
+	h.SetPlan(compile(t, exploitationGuarded(), playbooktest.NewCatalog()))
+	requireFinding(t, c, verdict{pass, playbooktest.MitigatedByConfig, mitigatedMessage})
+	answer := NewStore(c, c).Name(knownExploited, playbooktest.KnownExploited, cve1Ref)
+	result := findingOf(t, c)
+	runs := settledRuns(t, h)
+	require.Eventually(t, func() bool { return clk.Waiters() == 1 }, 10*time.Second, 10*time.Millisecond,
+		"the operations wait for no renewal")
+
+	clk.Step(40 * time.Minute)
+
+	renewed := clk.Now()
+	require.Eventually(t, func() bool {
+		var e fleetv1alpha1.Evidence
+		return c.Get(t.Context(), client.ObjectKey{Name: answer}, &e) == nil && renewed.Equal(e.Time.Time)
+	}, 10*time.Second, 10*time.Millisecond, "the renewal doesn't move the answer's time")
+	require.Never(t, func() bool { return h.RunsStarted() > runs }, 300*time.Millisecond, 10*time.Millisecond,
+		"a run starts at the renewal")
+	require.Equal(t, result.ResourceVersion, findingOf(t, c).ResourceVersion, "the result changes at the renewal")
+	require.Len(t, invoker.subjects(), 2, "the operation is asked once more")
+}
+
+// The texts and names of the guarded playbook's test.
+const mitigatedMessage = "the vulnerable feature is turned off in this workload"
+
+var cve1Ref = sdkcollector.Ref{Group: playbooktest.Vulnerability.Group, Kind: playbooktest.Vulnerability.Kind, Name: cve1}
+
+// startGuarded starts a hub, and the collectors' operations on clk, nil for the real clock, whose known-exploited
+// collector looks up on request whether a vulnerability is exploited through invoker, an answer current for an hour.
+// The hub holds the image's presence in shop, its findings, cve1 in pkg-a, and shop's config, which turns the
+// vulnerable feature off. It returns the hub and a client of its API server.
+func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker) (*Hub, client.WithWatch) {
+	t.Helper()
+	config, c := serveBeating(t)
+	declared := &records.Declared{Version: "1.0.0", Capabilities: sdkcollector.Capabilities{
+		Roles: []sdkcollector.Role{sdkcollector.RoleHub},
+		Produces: []sdkcollector.EvidenceType{{Type: playbooktest.KnownExploited,
+			Subjects: []schema.GroupKind{playbooktest.Vulnerability}, MaxAge: time.Hour}},
+		Operations: []sdkcollector.Operation{{Name: "look-up", Subject: playbooktest.Vulnerability,
+			Produces: []string{playbooktest.KnownExploited}, When: sdkcollector.WhenOnRequest}},
+	}}
+	kev := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
+		Spec: configv1alpha1.CollectorSpec{GraceSeconds: ptr.To[int32](3600)}}
+	beat, err := records.Heartbeat(knownExploited, records.DeclarationOf(kev, declared, records.Stream{State: "None"}),
+		time.Now())
+	require.NoError(t, err)
+	hubsOwn, err := records.FleetEvidence(beat, knownExploited, "")
+	require.NoError(t, err)
+	presence := recordOf(playbooktest.Presence, image, `{}`)
+	presence.Resources = []fleetv1alpha1.ObjectRef{shop.ObjectRef()}
+	findings := recordOf(playbooktest.VulnerablePackages, image,
+		`{"vulnerabilities": [{"vulnerabilityID": "`+cve1+`", "packageID": "pkg-a"}]}`)
+	findings.CoveragePercent = ptr.To[int32](100)
+	mitigated := recordOf(playbooktest.WorkloadConfig, shop, `{"featureDisabled": true}`)
+	for _, e := range []*fleetv1alpha1.Evidence{hubsOwn, presence, findings, mitigated} {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	var ops *operations.Runtime
+	h, _ := startHub(t, config, Options{
+		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
+		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
+	}, func(h *Hub) {
+		scheme := runtime.NewScheme()
+		require.NoError(t, configv1alpha1.AddToScheme(scheme))
+		ops = operations.New(operations.Options{
+			Pool: invoker, Catalog: h.Catalog(), Bodies: NewBodies(c), Store: NewStore(c, c),
+			Collectors: fake.NewClientBuilder().WithScheme(scheme).WithObjects(kev).Build(),
+			Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return &collectorv1alpha2.Context{}, nil },
+			Readers:    h.Readers, Queue: h.Queue, Clock: clk,
+		})
+		ops.Sync(kev, declared)
+		ctx, cancel := context.WithCancel(context.Background())
+		stopped := make(chan error, 1)
+		go func() {
+			// The operations start once the hub has loaded its records, as on the real clock they find when they look,
+			// so that clk needn't move for them to look.
+			if wait.PollUntilContextCancel(ctx, 10*time.Millisecond, true, func(context.Context) (bool, error) {
+				return h.Catalog().Synced(), nil
+			}) != nil {
+				stopped <- nil
+				return
+			}
+			stopped <- ops.Start(ctx)
+		}()
+		t.Cleanup(func() {
+			cancel()
+			require.NoError(t, <-stopped)
+		})
+	})
+	return h, c
+}
+
+// findingOf returns the result of cves for cve1.
+func findingOf(t *testing.T, c client.Reader) fleetv1alpha1.Result {
+	t.Helper()
+	var list fleetv1alpha1.ResultList
+	require.NoError(t, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: cves}))
+	for _, r := range list.Items {
+		if r.Finding["vulnerabilityID"] == cve1 {
+			return r
+		}
+	}
+	require.FailNow(t, "no result of cves for "+cve1)
+	return fleetv1alpha1.Result{}
+}
+
+// requireFinding waits until the result of cves for cve1 says want.
+func requireFinding(t *testing.T, c client.Reader, want verdict) {
+	t.Helper()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var list fleetv1alpha1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: cves})) {
+			return
+		}
+		got := map[string]verdict{}
+		for _, r := range list.Items {
+			got[r.Finding["vulnerabilityID"]] = verdict{r.Outcome, ptr.Deref(r.Rule, ""), ptr.Deref(r.Message, "")}
+		}
+		assert.Equal(collect, want, got[cve1])
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
+// exploitationGuarded is cves with a guard before its rules that holds a finding open while the record about its
+// vulnerability, keyed by the finding's vulnerabilityID, says that it is exploited.
+func exploitationGuarded() *configv1alpha1.Playbook {
+	pb := playbooktest.CVEs()
+	pb.Spec.Rules = append([]configv1alpha1.PlaybookRule{{Rule: exploitationGuard}}, pb.Spec.Rules...)
+	return pb
+}
+
+// notExploited is an operations.Invoker whose collector answers each ask about a vulnerability, once answer was called,
+// with a record that says it isn't exploited, stamped when it was asked, and keeps the subjects that it was asked about.
+type notExploited struct {
+	clock clock.PassiveClock // stamps the answers; nil: the real clock
+
+	mu       sync.Mutex
+	asked    []sdkcollector.Ref
+	answered chan struct{}
+	once     sync.Once
+}
+
+// answer lets the collector answer.
+func (n *notExploited) answer() { n.once.Do(func() { close(n.answering()) }) }
+
+// answering returns what closes once the collector answers.
+func (n *notExploited) answering() chan struct{} {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.answered == nil {
+		n.answered = make(chan struct{})
+	}
+	return n.answered
+}
+
+func (n *notExploited) Invoke(ctx context.Context, _ string, req *collectorv1alpha2.InvokeRequest) (
+	grpc.ServerStreamingClient[collectorv1alpha2.InvokeResponse], error) {
+	p := req.GetSubject()
+	subject := sdkcollector.Ref{Cluster: p.GetCluster(), Group: p.GetGroup(), Kind: p.GetKind(), Namespace: p.GetNamespace(),
+		Name: p.GetName()}
+	asked := time.Now()
+	if n.clock != nil {
+		asked = n.clock.Now()
+	}
+	n.mu.Lock()
+	n.asked = append(n.asked, subject)
+	n.mu.Unlock()
+	select {
+	case <-n.answering():
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	record, err := sdkcollector.Record{Type: playbooktest.KnownExploited, Subject: subject, Time: asked,
+		Data: json.RawMessage(`{"exploited": false}`)}.Proto()
+	if err != nil {
+		return nil, err
+	}
+	return &answerStream{records: []*collectorv1alpha2.Record{record}}, nil
+}
+
+// subjects returns the subjects that n was asked about, in order.
+func (n *notExploited) subjects() []sdkcollector.Ref {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.asked)
+}
+
+// answerStream is the stream of an answer that holds records, and ends well after them.
+type answerStream struct {
+	grpc.ClientStream // the runtime calls Recv alone
+	records           []*collectorv1alpha2.Record
+}
+
+func (s *answerStream) Recv() (*collectorv1alpha2.InvokeResponse, error) {
+	if len(s.records) == 0 {
+		return nil, io.EOF
+	}
+	record := s.records[0]
+	s.records = s.records[1:]
+	return &collectorv1alpha2.InvokeResponse{Record: record}, nil
 }
 
 // Without places of its own, the hub reads the clusters' labels from the Spokes: a Spoke that appears, goes or changes
@@ -366,7 +682,7 @@ func TestAChangedSpokeQueuesThePlaybooksThatMatchClusters(t *testing.T) {
 // The production default reads the clusters' labels from the Spokes: no run starts before the Spokes' informer has
 // synced, and a Spoke whose spec changes queues the subjects of the playbooks that match clusters.
 func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
 	spokes := controllertest.NewFakeInformer()
 	h := startWithSpokes(t, config, Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: production}}},
@@ -433,10 +749,10 @@ func TestAChangedNamespaceQueuesThePlaybooksThatMatchNamespaces(t *testing.T) {
 // playbooks that match namespaces.
 func TestTheRunsWaitForTheNamespacesAndFollowTheirChanges(t *testing.T) {
 	const auditor = "auditor" // a Role in team-b
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	inTeamB := playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: teamB, Name: auditor}
 	for _, e := range []*fleetv1alpha1.Evidence{
-		grantsOf(viewer, viewerGrants), recordOf("grants-"+auditor, playbooktest.Grants, inTeamB, readOnlyGrants),
+		grantsOf(viewer, viewerGrants), recordOf(playbooktest.Grants, inTeamB, readOnlyGrants),
 	} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
@@ -465,7 +781,7 @@ func TestTheRunsWaitForTheNamespacesAndFollowTheirChanges(t *testing.T) {
 // The hub's own cluster has no Spoke, and no labels: a playbook whose match.clusters is {} covers its resources, and one
 // whose selector requires a label covers none of them.
 func TestAPlaybookThatMatchesClustersCoversTheHubsOwnCluster(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
 	h, _ := startHub(t, config, Options{Places: newSpokes(cacheOf(t, operatorConfigOf(clusterA)))})
 	everyCluster := playbooktest.RoleReview()
@@ -482,10 +798,10 @@ func TestAPlaybookThatMatchesClustersCoversTheHubsOwnCluster(t *testing.T) {
 // The load waits for each record at the version that the hub lists, also when the index holds an earlier one: on a
 // watch-list, a record that changed while the state was sent arrives after the bookmark.
 func TestTheLoadWaitsForTheListedVersion(t *testing.T) {
-	config, c := serveHub(t)
+	config, c := serveBeating(t)
 	grants := grantsOf(viewer, broadGrants)
 	require.NoError(t, c.Create(t.Context(), grants))
-	bodies := &tapped{Bodies: newBodies(c)}
+	bodies := &tapped{Bodies: NewBodies(c)}
 	spokes := controllertest.NewFakeInformer() // until it syncs, the hub doesn't list
 	h := startWithSpokes(t, config, Options{Bodies: bodies}, spokes, controllertest.NewFakeInformer(controllertest.Synced))
 	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
@@ -552,6 +868,100 @@ func TestTheIndexTakesTheVersionThatTheHubHolds(t *testing.T) {
 	}
 }
 
+// A change that only renews a fresh record, to a later time or the same, with the same digest, its version and an
+// answer's stamps aside, queues no run: a rule reads it as before, and the run that its earlier expiry queued runs
+// once. Any other change queues the runs, a renewal of a record that is stale too, which a run reads as missing until
+// then.
+func TestARenewalQueuesNoRun(t *testing.T) {
+	config, c := serveHub(t)
+	// The grants' collector declares them current for an hour.
+	hourly := declared(playbooktest.Grants, playbooktest.Role)
+	hourly.MaxAgeSeconds = ptr.To[int64](3600)
+	grants := grantsOf(viewer, viewerGrants)
+	beat := heartbeatOf(t, grants.Source, records.Declaration{GraceSeconds: 3600, Types: []records.DeclaredType{hourly}})
+	require.NoError(t, c.Create(t.Context(), beat))
+	now := time.Now()
+	held := playbook.Record{Name: grants.Name, Source: grants.Source, Type: grants.Type, Cluster: clusterA,
+		ResourceVersion: "7", Time: now.Add(-10 * time.Minute), Subject: role(viewer),
+		Annotations: map[string]string{records.AnnotationDigest: "aa11", records.AnnotationInputs: "bb22",
+			records.AnnotationFeeds: "feed=1"}}
+	later := func(r *playbook.Record) { r.Time = r.Time.Add(5 * time.Minute) }
+	for _, tc := range []struct {
+		name   string
+		held   func(*playbook.Record) // what changes the record that the index holds; nil: nothing
+		change func(*playbook.Record)
+		queued bool
+	}{
+		{"a later time", nil, later, false},
+		{"other stamps at the same time", nil, func(r *playbook.Record) {
+			r.Annotations[records.AnnotationInputs], r.Annotations[records.AnnotationFeeds] = "cc33", "feed=2"
+		}, false},
+		{"a later time with another digest", nil, func(r *playbook.Record) {
+			later(r)
+			r.Annotations[records.AnnotationDigest] = "dd44"
+		}, true},
+		{"an earlier time", nil, func(r *playbook.Record) { r.Time = r.Time.Add(-5 * time.Minute) }, true},
+		{"a later time with other resources", nil, func(r *playbook.Record) {
+			later(r)
+			r.Resources = []playbook.Ref{shop}
+		}, true},
+		{"a later time of a record without a digest", func(r *playbook.Record) {
+			delete(r.Annotations, records.AnnotationDigest)
+		}, later, true},
+		{"a later time of a record past its maximum age", func(r *playbook.Record) {
+			r.Time = now.Add(-2 * time.Hour)
+		}, later, true},
+		{"a later time of a record whose collector is out of reach", func(r *playbook.Record) {
+			r.Source = "retired"
+		}, later, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := held
+			before.Annotations = maps.Clone(held.Annotations)
+			if tc.held != nil {
+				tc.held(&before)
+			}
+			after := before
+			after.ResourceVersion, after.Annotations = "8", maps.Clone(before.Annotations)
+			tc.change(&after)
+			h := idleHub(t, config, Options{Bodies: envelopeOf{after}})
+			require.NoError(t, h.beat(t.Context(), beat.Name))
+			h.cache = cachedAt{version: after.ResourceVersion}
+			h.engine.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+			h.engine.Put(before)
+
+			_, err := h.index(t.Context(), before.Name)
+			require.NoError(t, err)
+			require.Equal(t, tc.queued, h.runs.Len() > 0, "whether the role review's run of the viewer is queued")
+			indexed, _ := h.engine.Envelope(before.Name)
+			require.Equal(t, after, indexed, "the index holds the change")
+		})
+	}
+}
+
+// The collectors' operations hold every record of the hub once the catalog is synced, so that, once the hub has
+// loaded its records, they ask nothing that the hub holds: the index tells them of a record before it holds it, and
+// the load waits for the index.
+func TestObserveHearsOfEveryRecordBeforeTheCatalogIsSynced(t *testing.T) {
+	config, c := serveBeating(t)
+	grants := grantsOf(viewer, viewerGrants)
+	require.NoError(t, c.Create(t.Context(), grants))
+	released := make(chan struct{})
+	h, _ := startHub(t, config, Options{Observe: func(name string, _ *playbook.Record) {
+		if name == grants.Name {
+			<-released
+		}
+	}})
+	var once sync.Once
+	release := func() { once.Do(func() { close(released) }) }
+	t.Cleanup(release) // before the manager stops, which waits for the record worker that waits here
+
+	require.Never(t, h.Catalog().Synced, 300*time.Millisecond, 10*time.Millisecond,
+		"the catalog is synced while the operations haven't heard of the grants")
+	release()
+	require.Eventually(t, h.Catalog().Synced, 10*time.Second, 10*time.Millisecond)
+}
+
 // production is the label of the clusters that inProduction's playbooks cover, and of the namespaces that
 // inProductionNamespaces' cover.
 var production = labels.Set{"tier": "production"}
@@ -580,11 +990,12 @@ func namespaceOf(name string, set labels.Set) *metav1.PartialObjectMetadata {
 // as one that changed while a watch-list sent its state, so only the hub says that a record is gone.
 func TestARecordIsGoneOnlyWhenTheHubLacksIt(t *testing.T) {
 	config, c := serveHub(t)
-	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	held, absent := grantsOf(viewer, viewerGrants), grantsOf(broad, viewerGrants)
+	require.NoError(t, c.Create(t.Context(), held))
 	h := idleHub(t, config, Options{})
 	h.cache = lacking{}
-	require.False(t, h.gone(t.Context(), "grants-"+viewer), "the hub holds it")
-	require.True(t, h.gone(t.Context(), "grants-"+broad), "the hub holds none of that name")
+	require.False(t, h.gone(t.Context(), held.Name), "the hub holds it")
+	require.True(t, h.gone(t.Context(), absent.Name), "the hub holds none of that name")
 }
 
 // lacking is a cache that holds no record.
@@ -757,6 +1168,17 @@ func (v envelopeAt) Record(ctx context.Context, name string) (playbook.Record, b
 	return v.Envelope(ctx, name)
 }
 
+// envelopeOf is a Bodies whose every record is r.
+type envelopeOf struct{ r playbook.Record }
+
+func (b envelopeOf) Envelope(context.Context, string) (playbook.Record, bool, error) {
+	return b.r, true, nil
+}
+
+func (b envelopeOf) Record(ctx context.Context, name string) (playbook.Record, bool, error) {
+	return b.Envelope(ctx, name)
+}
+
 // newManager returns a manager on config that it doesn't start, with client-go's kinds, the config group's and the
 // fleet group's, and neither leader election, metrics nor probes. Its client, through which the hub writes its results,
 // meets writes, when given.
@@ -781,8 +1203,11 @@ func newManager(t *testing.T, config *rest.Config, writes ...interceptor.Funcs) 
 	return mgr
 }
 
-// compile compiles pb with playbooktest's Rules and underReview, catalog, and playbooktest's kinds, and requires that it
-// is Ready. With playbooktest's catalog, what the hub has loaded can't change a plan.
+// exploitationGuard is the guard of exploitationGuarded.
+const exploitationGuard = "exploitation-guard"
+
+// compile compiles pb with playbooktest's Rules, underReview and exploitationGuard, catalog, and playbooktest's kinds,
+// and requires that it is Ready. With playbooktest's catalog, what the hub has loaded can't change a plan.
 func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog) *playbook.Plan {
 	t.Helper()
 	rules := playbooktest.Rules()
@@ -792,6 +1217,15 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog
 		Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
 		MessageExpression: ptr.To("'under review'"),
 	}}
+	rules[exploitationGuard] = &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploitationGuard},
+		Spec: configv1alpha1.RuleSpec{
+			Inputs: []configv1alpha1.RuleInput{
+				{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
+			},
+			Condition:         "kev.exploited",
+			Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
+			MessageExpression: ptr.To("'known to be exploited'"),
+		}}
 	plan, err := playbook.Compile(pb, rules, catalog, 0, playbooktest.NewKinds())
 	require.NoError(t, err)
 	require.True(t, plan.Readiness().Ready, plan.Readiness().Message)
@@ -805,6 +1239,44 @@ func guarded() *configv1alpha1.Playbook {
 	return pb
 }
 
+// imageKind is how the collector workloads introduces the images: by their digest, fleet-wide.
+var imageKind = records.DeclaredKind{Group: playbooktest.Image.Group, Kind: playbooktest.Image.Kind, Key: "digest",
+	Scope: configv1alpha1.KindScopeFleet}
+
+// rbacTypes are the types that the collector rbac declares, which the fixtures' records are of.
+var rbacTypes = []records.DeclaredType{
+	declared(playbooktest.Grants, playbooktest.Role), declared(playbooktest.Attest, playbooktest.Role),
+}
+
+// declared declares evidenceType about kind, untyped, current until replaced.
+func declared(evidenceType string, kind schema.GroupKind) records.DeclaredType {
+	return records.DeclaredType{Type: evidenceType, Subjects: []configv1alpha1.GroupKind{playbooktest.APIKind(kind)}}
+}
+
+// heartbeatOf returns the heartbeat of the collector source from cluster-a, renewed now, which declares d.
+func heartbeatOf(t *testing.T, source string, d records.Declaration) *fleetv1alpha1.Evidence {
+	t.Helper()
+	r, err := records.Heartbeat(source, d, time.Now())
+	require.NoError(t, err)
+	e, err := records.FleetEvidence(r, source, clusterA)
+	require.NoError(t, err)
+	return e
+}
+
+// rbacHeartbeat returns the heartbeat of rbac, the source of the fixtures' records, renewed now and fresh for an hour.
+func rbacHeartbeat(t *testing.T) *fleetv1alpha1.Evidence {
+	t.Helper()
+	return heartbeatOf(t, "rbac", records.Declaration{GraceSeconds: 3600, Types: rbacTypes})
+}
+
+// serveBeating serves a hub as serveHub does, which holds rbacHeartbeat.
+func serveBeating(t *testing.T) (*rest.Config, client.WithWatch) {
+	t.Helper()
+	config, c := serveHub(t)
+	require.NoError(t, c.Create(t.Context(), rbacHeartbeat(t)))
+	return config, c
+}
+
 // role names the Role name in team-a of cluster-a.
 func role(name string) playbook.Ref {
 	return playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: teamA, Name: name}
@@ -812,20 +1284,22 @@ func role(name string) playbook.Ref {
 
 // grantsOf returns the Evidence of the grants of the Role name, with data in JSON.
 func grantsOf(name, data string) *fleetv1alpha1.Evidence {
-	return recordOf("grants-"+name, playbooktest.Grants, role(name), data)
+	return recordOf(playbooktest.Grants, role(name), data)
 }
 
-// recordOf returns the Evidence name of evidenceType about subject from cluster-a, with data in JSON.
-func recordOf(name, evidenceType string, subject playbook.Ref, data string) *fleetv1alpha1.Evidence {
-	return &fleetv1alpha1.Evidence{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Cluster:    ptr.To(clusterA),
-		Type:       evidenceType,
-		Source:     "rbac",
-		Time:       metav1.NewTime(made),
-		Subject:    subject.ObjectRef(),
-		Data:       runtime.RawExtension{Raw: []byte(data)},
+// recordOf returns the Evidence of evidenceType about subject from cluster-a, with data in JSON, named and labelled by
+// its fields.
+func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1alpha1.Evidence {
+	e := &fleetv1alpha1.Evidence{
+		Cluster: ptr.To(clusterA),
+		Type:    evidenceType,
+		Source:  "rbac",
+		Time:    metav1.NewTime(made),
+		Subject: subject.ObjectRef(),
+		Data:    runtime.RawExtension{Raw: []byte(data)},
 	}
+	e.Identify()
+	return e
 }
 
 // requireVerdicts waits until the role review's results in the hub of c say want, by the names of their subjects.

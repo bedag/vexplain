@@ -23,7 +23,6 @@ import (
 	"slices"
 
 	"github.com/bedag/vexplain/collectors/scanner/internal/result"
-	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/jobs"
 )
 
@@ -132,7 +131,7 @@ func checkManifest(m result.Scanned, call scanCall) string {
 }
 
 // packagesNamed reports whether each package has a name, and an ID that no other package has.
-func packagesNamed(pkgs []evidence.SBOMPackage) bool {
+func packagesNamed(pkgs []result.PlatformPackage) bool {
 	ids := make(map[string]bool, len(pkgs))
 	for _, p := range pkgs {
 		if p.ID == "" || p.Name == "" || ids[p.ID] {

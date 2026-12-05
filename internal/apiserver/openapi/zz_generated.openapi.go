@@ -262,9 +262,10 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 					},
 					"source": {
 						SchemaProps: spec.SchemaProps{
-							Description: "source is the name of the Collector that delivered the record. Required, 1-63 characters.",
+							Description: "source is the name of the Collector that delivered the record: a DNS label. Required, 1-63 characters.",
 							MinLength:   ptr.To[int64](1),
 							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -317,12 +318,27 @@ func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback)
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "data is the type's own data. Required. It is atomic for server-side apply, which replaces it whole rather than merging the keys inside it.",
+							Description: "data is the type's own data, as JSON. A record holds data or binaryData, never both. It is atomic for server-side apply, which replaces it whole rather than merging the keys inside it.",
 							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
 						},
 					},
+					"dataContentEncoding": {
+						SchemaProps: spec.SchemaProps{
+							Description: "dataContentEncoding says how binaryData holds the data, as HTTP's Content-Encoding says it. It is set exactly with binaryData.\n\nPossible enum values:\n - `\"gzip\"` is data compressed with gzip.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"gzip"},
+						},
+					},
+					"binaryData": {
+						SchemaProps: spec.SchemaProps{
+							Description: "binaryData is the type's data, gzipped, in place of data. The API server never decodes it; its size is bounded by the request limit.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
 				},
-				Required: []string{"type", "source", "time", "subject", "data"},
+				Required: []string{"type", "source", "time", "subject"},
 			},
 		},
 		Dependencies: []string{
@@ -795,9 +811,10 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 					},
 					"source": {
 						SchemaProps: spec.SchemaProps{
-							Description: "source is the name of the Collector that delivered the record. Required, 1-63 characters.",
+							Description: "source is the name of the Collector that delivered the record: a DNS label. Required, 1-63 characters.",
 							MinLength:   ptr.To[int64](1),
 							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -850,12 +867,27 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "data is the type's own data. Required. It is atomic for server-side apply, which replaces it whole rather than merging the keys inside it.",
+							Description: "data is the type's own data, as JSON. A record holds data or binaryData, never both. It is atomic for server-side apply, which replaces it whole rather than merging the keys inside it.",
 							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
 						},
 					},
+					"dataContentEncoding": {
+						SchemaProps: spec.SchemaProps{
+							Description: "dataContentEncoding says how binaryData holds the data, as HTTP's Content-Encoding says it. It is set exactly with binaryData.\n\nPossible enum values:\n - `\"gzip\"` is data compressed with gzip.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"gzip"},
+						},
+					},
+					"binaryData": {
+						SchemaProps: spec.SchemaProps{
+							Description: "binaryData is the type's data, gzipped, in place of data. The API server never decodes it; its size is bounded by the request limit.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
 				},
-				Required: []string{"type", "source", "time", "subject", "data"},
+				Required: []string{"type", "source", "time", "subject"},
 			},
 		},
 		Dependencies: []string{

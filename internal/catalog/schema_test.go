@@ -1,0 +1,72 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package catalog_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"k8s.io/apiserver/pkg/cel/common"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/catalog"
+	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/rules"
+	"github.com/bedag/vexplain/sdk/evidence"
+)
+
+// The heartbeat's own schema keeps its types and operations under $defs, which a rule reads through the refs.
+func TestASchemaWithDefsTypesARule(t *testing.T) {
+	s := catalog.Schema(records.Schema())
+	require.NotNil(t, s)
+	compile := func(condition string) error {
+		_, err := rules.Compile(configv1alpha1.RuleSpec{
+			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: evidence.TypeCollector}},
+			Condition: condition,
+		}, rules.Declarations{Schemas: map[string]common.Schema{"d": s}})
+		return err
+	}
+	require.NoError(t, compile("d.types.exists(t, t.type == 'x')"))
+	require.NoError(t, compile("d.operations.exists(o, o.subject.kind == 'Image' && o.timeoutSeconds > 60)"))
+	require.ErrorContains(t, compile("d.typez.size() > 0"), "undefined field 'typez'")
+}
+
+func TestASchemaThatDoesntReadIsUntyped(t *testing.T) {
+	// multiplying refers to each definition twice from the one before it, so that inlining it would take 2^40 copies.
+	var multiplying strings.Builder
+	multiplying.WriteString(`{"$ref": "#/$defs/d0", "$defs": {`)
+	for i := range 40 {
+		fmt.Fprintf(&multiplying, `"d%d": {"type": "object", "properties": {"a": {"$ref": "#/$defs/d%d"}, `+
+			`"b": {"$ref": "#/$defs/d%d"}}}, `, i, i+1, i+1)
+	}
+	multiplying.WriteString(`"d40": {"type": "string"}}}`)
+	for name, raw := range map[string]string{
+		"a remote $ref": `{"type": "object", "properties": {"a": {"$ref": "https://schemas.example/a.json"}}}`,
+		"a cycle of refs": `{"$ref": "#/$defs/node", "$defs": {"node": {"type": "object", "properties": {` +
+			`"children": {"type": "array", "items": {"$ref": "#/$defs/node"}}}}}}`,
+		"a ref to no definition":      `{"type": "object", "properties": {"a": {"$ref": "#/$defs/missing"}}}`,
+		"not JSON":                    `{"type": `,
+		"a keyword that doesn't read": `{"type": "object", "properties": {"n": {"type": "integer", "exclusiveMinimum": 0}}}`,
+		"refs past the most copies":   multiplying.String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Nil(t, catalog.Schema([]byte(raw)))
+		})
+	}
+}

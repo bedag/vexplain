@@ -69,17 +69,21 @@ type rig struct {
 	results *Results
 }
 
-// newRig returns a rig over the stand-in catalog and places that know no cluster, which holds the plans of pbs.
+// newRig returns a rig over playbooktest's catalog and places that know no cluster, which holds the plans of pbs.
 func newRig(t *testing.T, pbs ...*configv1alpha1.Playbook) *rig {
 	t.Helper()
 	return newRigWith(t, engine.Options{Places: playbooktest.Places{}}, pbs...)
 }
 
-// newRigWith returns a rig over opts, with the rig's Bodies and Results, which holds the plans of pbs.
+// newRigWith returns a rig over opts, with the rig's Bodies and Results, and playbooktest's catalog unless opts names
+// one, which holds the plans of pbs.
 func newRigWith(t *testing.T, opts engine.Options, pbs ...*configv1alpha1.Playbook) *rig {
 	t.Helper()
 	r := &rig{bodies: &Bodies{}, results: &Results{}}
 	opts.Bodies, opts.Results = r.bodies, r.results
+	if opts.Catalog == nil {
+		opts.Catalog = playbooktest.NewCatalog()
+	}
 	r.Engine = engine.New(opts)
 	for _, pb := range pbs {
 		r.SetPlan(compile(t, pb))
@@ -363,6 +367,39 @@ func TestARunRequeuesAtTheEarliestExpiry(t *testing.T) {
 	require.Equal(t, 40*time.Minute, requeueAfter)
 }
 
+// freshUntil is a catalog in which every collector's heartbeat is fresh until a time.
+type freshUntil struct {
+	*playbooktest.Catalog
+	until time.Time
+}
+
+func (c freshUntil) Fresh(_, _ string, now time.Time) bool { return !now.After(c.until) }
+
+// A run reads whether the collectors are in reach at its own time.
+func TestARunReadsWhetherTheCollectorsAreInReachAtItsTime(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		until time.Time
+		want  []fleetv1alpha1.Outcome
+	}{
+		{"a heartbeat fresh at the run", now, []fleetv1alpha1.Outcome{fleetv1alpha1.OutcomePass}},
+		{"a heartbeat stale at the run", now.Add(-time.Second), []fleetv1alpha1.Outcome{fleetv1alpha1.OutcomeWarn}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRigWith(t, engine.Options{Places: playbooktest.Places{},
+				Catalog: freshUntil{Catalog: playbooktest.NewCatalog(), until: tc.until}}, playbooktest.RoleReview())
+			r.put(grantsOf(t, "admin", readOnlyGrants))
+			r.MarkSynced()
+			results := r.run(t, adminReview)
+			outcomes := make([]fleetv1alpha1.Outcome, len(results))
+			for i, result := range results {
+				outcomes[i] = result.Outcome
+			}
+			require.Equal(t, tc.want, outcomes)
+		})
+	}
+}
+
 func TestABodyThatIsGoneCountsAsMissing(t *testing.T) {
 	t.Run("a record that the hub no longer holds", func(t *testing.T) {
 		r := newRig(t, playbooktest.CVEs())
@@ -511,6 +548,12 @@ const exploited = "exploited"
 // the record about its vulnerability, keyed by the finding's vulnerabilityID, says that it is exploited.
 func guardedRig(t *testing.T) *rig {
 	t.Helper()
+	return guardedRigWith(t, engine.Options{Places: playbooktest.Places{}})
+}
+
+// guardedRigWith returns a rig over opts, as newRigWith does, that holds what guardedRig's holds.
+func guardedRigWith(t *testing.T, opts engine.Options) *rig {
+	t.Helper()
 	guard := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploited}, Spec: configv1alpha1.RuleSpec{
 		Inputs: []configv1alpha1.RuleInput{
 			{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
@@ -525,7 +568,7 @@ func guardedRig(t *testing.T) *rig {
 	rules[exploited] = guard
 	plan, err := playbook.Compile(guarded, rules, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
 	require.NoError(t, err)
-	r := newRig(t)
+	r := newRigWith(t, opts)
 	r.SetPlan(plan)
 	return r
 }
@@ -549,6 +592,71 @@ func TestAKeyedInputReadsTheRecordsOfItsKey(t *testing.T) {
 	require.Equal(t, exploited, *results[1].Rule)
 	require.Equal(t, "known to be exploited", *results[1].Message)
 	require.Equal(t, []engine.Key{imageCVEs}, r.Put(kev).Keys, "a change of the record that the key named")
+}
+
+// A keyed lookup that finds no fresh record asks for the key's record, with the key's group, kind and name, since an
+// operation may answer it; a fresh record asks for nothing. The ask comes outside the engine's lock: a call back into
+// the engine from it would wait forever otherwise.
+func TestARunAsksForAKeyWithoutAFreshRecord(t *testing.T) {
+	const unreachable = "unreachable"
+	key := ref("", playbooktest.Vulnerability, "", cve1)
+	kev := func(source string, age time.Duration) playbook.Record {
+		r := kevOf(t, cve1)
+		r.Source, r.Time = source, now.Add(-age)
+		return r
+	}
+	for _, tc := range []struct {
+		name  string
+		kev   []playbook.Record
+		asked []playbook.Ref
+	}{
+		{"no record", nil, []playbook.Ref{key}},
+		{"a stale record", []playbook.Record{kev("test", 2*time.Hour)}, []playbook.Ref{key}},
+		{"a record whose collector is out of reach", []playbook.Record{kev(unreachable, 0)}, []playbook.Ref{key}},
+		{"a fresh record", []playbook.Record{kev("test", 0)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := playbooktest.NewCatalog()
+			catalog.SetMaxAge(playbooktest.KnownExploited, time.Hour)
+			catalog.SetFresh(unreachable, "", false)
+			var r *rig
+			var asked []playbook.Ref
+			r = guardedRigWith(t, engine.Options{Places: playbooktest.Places{}, Catalog: catalog,
+				Ask: func(evidenceType string, subject playbook.Ref) {
+					require.Equal(t, playbooktest.KnownExploited, evidenceType)
+					r.Readers(evidenceType, subject)
+					asked = append(asked, subject)
+				}})
+			r.put(append([]playbook.Record{presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA))}, tc.kev...)...)
+			r.MarkSynced()
+
+			r.run(t, imageCVEs)
+
+			require.Equal(t, tc.asked, asked)
+		})
+	}
+}
+
+// The readers of a type about a subject are the runs whose last reads include it, by the subject's kind and name in any
+// cluster or namespace, as a lookup registers them: those that a change of why its record is missing concerns.
+func TestReadersAreTheRunsThatReadARecord(t *testing.T) {
+	r := guardedRig(t)
+	r.put(presenceOf(shop), findingsOf(t, vulnerable(cve1, pkgA)))
+	r.MarkSynced()
+	exploitation := ref("", playbooktest.Vulnerability, "", cve1)
+	require.Empty(t, r.Readers(playbooktest.KnownExploited, exploitation), "before a run")
+
+	r.run(t, imageCVEs)
+
+	require.Equal(t, []engine.Key{imageCVEs}, r.Readers(playbooktest.KnownExploited, exploitation), "by its key")
+	require.Equal(t, []engine.Key{imageCVEs}, r.Readers(playbooktest.WorkloadConfig, deployment(clusterA, shop)),
+		"about its resource")
+	require.Equal(t, []engine.Key{imageCVEs}, r.Readers(playbooktest.WorkloadConfig, deployment(clusterB, shop)),
+		"in any cluster")
+	require.Empty(t, r.Readers(playbooktest.KnownExploited, ref("", playbooktest.Vulnerability, "", cve2)),
+		"a key that no run looked up")
+	require.Empty(t, r.Readers(playbooktest.WorkloadConfig, deployment(clusterA, shopCanary)),
+		"a resource that no run read")
 }
 
 func TestARunReadsEachRecordOnce(t *testing.T) {

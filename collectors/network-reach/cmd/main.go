@@ -40,14 +40,6 @@ import (
 // version is the version of the collector, which GetInfo reports. The build sets it.
 var version = "0.1.0"
 
-const (
-	// nameVariable holds the name of the collector's Collector, which vexplain's deployer sets, and which the
-	// source of the collector's events names.
-	nameVariable = "VEXPLAIN_COLLECTOR_NAME"
-	// defaultName is the name of the built-in Collector, when the variable says none.
-	defaultName = "network-reach"
-)
-
 func main() { os.Exit(run()) }
 
 func run() int {
@@ -64,23 +56,19 @@ func run() int {
 		slog.Error("The collector reads the cluster that it runs in, and runs in none", "error", err)
 		return 1
 	}
-	name := os.Getenv(nameVariable)
-	if name == "" {
-		name = defaultName
-	}
 	// vexplain's deployer tells the collector where to listen, and where its TLS files are, in environment
 	// variables, which OptionsFromEnv reads.
-	if err := serve(ctx, cfg, collector.OptionsFromEnv(), name); err != nil {
+	if err := serve(ctx, cfg, collector.OptionsFromEnv()); err != nil {
 		slog.Error("The collector failed", "error", err)
 		return 1
 	}
 	return 0
 }
 
-// serve serves the collector, under the name of its Collector, until ctx ends. It reads the cluster of cfg through a
+// serve serves the collector until ctx ends. It reads the cluster of cfg through a
 // cache of informers of its own, which its Watches share, and asks the cluster's API discovery which optional APIs
 // it serves. A cache that fails stops the collector: nothing that it reported would stay current.
-func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, name string) error {
+func serve(ctx context.Context, cfg *rest.Config, opts collector.Options) error {
 	informers, err := cache.New(cfg, exposure.CacheOptions())
 	if err != nil {
 		return fmt.Errorf("build the cache of the cluster: %w", err)
@@ -102,7 +90,7 @@ func serve(ctx context.Context, cfg *rest.Config, opts collector.Options, name s
 			cancel()
 		}
 	})
-	watcher := exposure.NewWatcher(informers, apis, exposure.Options{Name: name, Version: version})
+	watcher := exposure.NewWatcher(informers, apis, exposure.Options{Version: version})
 	serveErr := collector.Serve(ctx, watcher, opts)
 	cancel()
 	wg.Wait()

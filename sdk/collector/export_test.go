@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-    http://www.apache.org/licenses/LICENSE-2.0
+	http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -18,6 +18,7 @@ package collector
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -29,3 +30,6 @@ const ReloadInterval = reloadInterval
 func ServeWithReload(ctx context.Context, c Collector, opts Options, reload time.Duration) error {
 	return serve(ctx, c, opts, reload)
 }
+
+// ReadCapped is the read that RecordOf makes of a record's decoded data.
+func ReadCapped(r io.Reader) ([]byte, error) { return readCapped(r) }

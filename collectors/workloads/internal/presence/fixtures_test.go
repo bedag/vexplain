@@ -27,7 +27,6 @@ import (
 	"testing"
 	"time"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -43,7 +42,6 @@ import (
 
 	"github.com/bedag/vexplain/sdk/collector"
 	"github.com/bedag/vexplain/sdk/evidence"
-	"github.com/bedag/vexplain/sdk/subject"
 )
 
 // The tests run the collector against an API server of envtest, through a cache of informers of its own, as the
@@ -375,68 +373,71 @@ func contextFor(operatorNamespace string, scope json.RawMessage, attribution str
 	return c
 }
 
-// recordingSink is the sink of a Watch of the tests. It records what the Watch sends, checks each event as the SDK's
-// sink does, and closes ended at SnapshotEnd.
+// recordingSink is the sink of a Watch of the tests. It records what the Watch sends, checks each record as the SDK's
+// checker does, and closes ended at Synced.
 type recordingSink struct {
 	mu        sync.Mutex
-	snapshot  []cloudevents.Event
+	snapshot  []collector.Record
 	changes   []change
 	ended     chan struct{}
 	endedOnce sync.Once
 	problems  []string
+	checker   *collector.Checker
 }
 
-// change is an event or a tombstone after the snapshot.
+// change is a record or a deletion after the initial records.
 type change struct {
-	event     *cloudevents.Event
-	tombstone string // the subject of a tombstone
+	record    *collector.Record
+	tombstone string // the digest of the image whose record was deleted
 }
 
-func newRecordingSink() *recordingSink { return &recordingSink{ended: make(chan struct{})} }
+func newRecordingSink() *recordingSink {
+	caps := (&Watcher{}).Capabilities()
+	checker, err := collector.NewChecker(caps.Produces)
+	if err != nil {
+		panic(err)
+	}
+	return &recordingSink{ended: make(chan struct{}), checker: checker}
+}
 
-func (s *recordingSink) SnapshotStart() error { return nil }
-
-func (s *recordingSink) Event(e cloudevents.Event) error {
+func (s *recordingSink) Put(r collector.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := evidence.Validate(e); err != nil {
-		s.problems = append(s.problems, fmt.Sprintf("event %s is not valid evidence: %v", e.Subject(), err))
-	}
-	if e.Type() != evidence.TypePresence {
-		s.problems = append(s.problems, fmt.Sprintf("event %s is of type %s", e.Subject(), e.Type()))
+	if err := s.checker.Check(r); err != nil {
+		s.problems = append(s.problems, fmt.Sprintf("record %s is refused: %v", r.Subject.Name, err))
 	}
 	select {
 	case <-s.ended:
-		s.changes = append(s.changes, change{event: &e})
+		s.changes = append(s.changes, change{record: &r})
 	default:
-		s.snapshot = append(s.snapshot, e)
+		s.snapshot = append(s.snapshot, r)
 	}
 	return nil
 }
 
-func (s *recordingSink) Tombstone(eventType, about string) error {
+func (s *recordingSink) Delete(evidenceType string, about collector.Ref) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if eventType != evidence.TypePresence {
-		s.problems = append(s.problems, fmt.Sprintf("a tombstone about %s is of type %s", about, eventType))
+	if evidenceType != evidence.TypePresence || about.GroupKind() != evidence.KindImage {
+		s.problems = append(s.problems, fmt.Sprintf("a deletion of %s about %s", evidenceType, about.Name))
 	}
-	s.changes = append(s.changes, change{tombstone: about})
+	s.changes = append(s.changes, change{tombstone: about.Name})
 	return nil
 }
 
-func (s *recordingSink) SnapshotEnd() error {
+func (s *recordingSink) Synced() error {
 	s.endedOnce.Do(func() { close(s.ended) })
 	return nil
 }
 
-func (s *recordingSink) SourceChanged(...string) error {
+func (s *recordingSink) FeedChanged(collector.Feed, ...collector.Ref) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.problems = append(s.problems, "the collector sent SourceChanged, and it has no source of its own")
+	s.problems = append(s.problems, "the collector sent FeedChanged, and it has no feed of its own")
 	return nil
 }
 
-// watch runs a Watch of w with the context until the test ends, and returns its sink once the snapshot has ended. The
+// watch runs a Watch of w with the context until the test ends, and returns its sink once its initial records have ended. The
 // test fails when the Watch returns before, or with anything but the end of its context, or when the sink recorded a
 // problem.
 func watch(t *testing.T, w *Watcher, c collector.Context) *recordingSink {
@@ -477,26 +478,26 @@ func startWatch(t *testing.T, w *Watcher, c collector.Context) (*recordingSink, 
 	case <-sink.ended:
 	case <-done:
 		cancel()
-		require.FailNow(t, "the Watch ended before its snapshot", "%v", err)
+		require.FailNow(t, "the Watch ended before its initial records", "%v", err)
 	case <-time.After(wait):
 		cancel()
-		require.FailNow(t, "the Watch sent no SnapshotEnd")
+		require.FailNow(t, "the Watch sent no Synced")
 	}
 	t.Cleanup(stop)
 	return sink, stop
 }
 
-// presenceIn returns what the events say about the image of digest: the data of the last event about it, and false
+// presenceIn returns what the records say about the image of digest: the data of the last record about it, and false
 // when there is none.
-func presenceIn(t *testing.T, events []cloudevents.Event, digest string) (evidence.Presence, bool) {
+func presenceIn(t *testing.T, records []collector.Record, digest string) (evidence.Presence, bool) {
 	t.Helper()
 	var found *evidence.Presence
-	for _, e := range events {
-		if e.Subject() != subject.Image(digest) {
+	for _, r := range records {
+		if r.Subject != imageRef(digest) {
 			continue
 		}
 		var data evidence.Presence
-		require.NoError(t, json.Unmarshal(e.Data(), &data))
+		require.NoError(t, json.Unmarshal(r.Data, &data))
 		found = &data
 	}
 	if found == nil {
@@ -513,13 +514,25 @@ func (s *recordingSink) inSnapshot(t *testing.T, digest string) (evidence.Presen
 	return presenceIn(t, s.snapshot, digest)
 }
 
+// recordIn returns the record of the initial records that is about the image of digest, and false when there is none.
+func (s *recordingSink) recordIn(digest string) (collector.Record, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.snapshot {
+		if r.Subject == imageRef(digest) {
+			return r, true
+		}
+	}
+	return collector.Record{}, false
+}
+
 // changesAbout returns the changes about the image of digest, in order.
 func (s *recordingSink) changesAbout(digest string) []change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var about []change
 	for _, ch := range s.changes {
-		if ch.tombstone == subject.Image(digest) || (ch.event != nil && ch.event.Subject() == subject.Image(digest)) {
+		if ch.tombstone == digest || (ch.record != nil && ch.record.Subject == imageRef(digest)) {
 			about = append(about, ch)
 		}
 	}
@@ -535,12 +548,12 @@ func (s *recordingSink) nextChange(t *testing.T, digest string, n int) change {
 	return s.changesAbout(digest)[n]
 }
 
-// dataOf returns the presence that the event of a change says.
+// dataOf returns the presence that the record of a change says.
 func dataOf(t *testing.T, ch change) evidence.Presence {
 	t.Helper()
-	require.NotNil(t, ch.event, "the change is an event, not a tombstone")
+	require.NotNil(t, ch.record, "the change is a record, not a deletion")
 	var data evidence.Presence
-	require.NoError(t, json.Unmarshal(ch.event.Data(), &data))
+	require.NoError(t, json.Unmarshal(ch.record.Data, &data))
 	return data
 }
 
@@ -549,5 +562,5 @@ func dataOf(t *testing.T, ch change) evidence.Presence {
 func newWatcher(t *testing.T, withoutDigest *WithoutDigest) *Watcher {
 	t.Helper()
 	_, informers := startAPI(t)
-	return NewWatcher(informers, Options{Name: "workloads", Version: "0.1.0", Settle: settle, WithoutDigest: withoutDigest})
+	return NewWatcher(informers, Options{Version: "0.1.0", Settle: settle, WithoutDigest: withoutDigest})
 }

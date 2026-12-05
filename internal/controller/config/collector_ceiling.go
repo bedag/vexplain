@@ -29,7 +29,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/settings"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // The ceilings bound what the operator grants a collector of the permissions that it declares. Each is
@@ -60,7 +60,7 @@ type ceilings struct {
 // of returns the rules that may cover rule: those of the ceiling of the whole cluster for a rule across the cluster,
 // and those of both ceilings for a rule of the collector's own namespace, where the manager holds both, and where the
 // API server's escalation check sums them for a Role that the manager creates.
-func (c ceilings) of(rule *collectorv1alpha1.PolicyRule) []rbacv1.PolicyRule {
+func (c ceilings) of(rule *collectorv1alpha2.PolicyRule) []rbacv1.PolicyRule {
 	if !rule.GetNamespaced() {
 		return c.cluster
 	}
@@ -83,7 +83,7 @@ func (p permissionPolicy) grants() bool {
 
 // notAllowed returns each of the rules that a collector declares that the policy doesn't let the operator grant, as
 // a description that names the rule and the guard that refuses it.
-func (p permissionPolicy) notAllowed(rules []*collectorv1alpha1.PolicyRule, namespace string) []string {
+func (p permissionPolicy) notAllowed(rules []*collectorv1alpha2.PolicyRule, namespace string) []string {
 	var refused []string
 	for _, rule := range rules {
 		if ok, guard := covered(p.ceilings.of(rule), p.denied, rule); !ok {
@@ -133,7 +133,7 @@ func (r *CollectorReconciler) ceilingRules(ctx context.Context, name string) ([]
 // resource names included. When the operator may not grant the rule, guard names what refuses it: the deny list,
 // which wins over the ceilings, or else the ceiling, which for a rule of the collector's own namespace is the
 // namespaced ceiling, the one meant for it.
-func covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1alpha1.PolicyRule) (
+func covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule, rule *collectorv1alpha2.PolicyRule) (
 	ok bool, guard string) {
 	for i := range denied {
 		if overlaps(&denied[i], rule) {
@@ -151,7 +151,7 @@ func covered(ceiling []rbacv1.PolicyRule, denied []configv1alpha1.PermissionRule
 
 // overlaps says whether a rule of the deny list and a declared rule share an API group, a resource and a verb, a star
 // in either standing for any.
-func overlaps(denied *configv1alpha1.PermissionRule, rule *collectorv1alpha1.PolicyRule) bool {
+func overlaps(denied *configv1alpha1.PermissionRule, rule *collectorv1alpha2.PolicyRule) bool {
 	return shareOne(denied.APIGroups, rule.GetApiGroups(), namesMatch) &&
 		shareOne(denied.Resources, rule.GetResources(), resourcesMatch) &&
 		shareOne(denied.Verbs, rule.GetVerbs(), namesMatch)
@@ -182,7 +182,7 @@ func resourcesMatch(x, y string) bool {
 }
 
 // rbacRuleOf returns the RBAC rule that grants what a declared rule names.
-func rbacRuleOf(rule *collectorv1alpha1.PolicyRule) rbacv1.PolicyRule {
+func rbacRuleOf(rule *collectorv1alpha2.PolicyRule) rbacv1.PolicyRule {
 	return rbacv1.PolicyRule{
 		APIGroups: slices.Clone(rule.GetApiGroups()),
 		Resources: slices.Clone(rule.GetResources()),
@@ -192,7 +192,7 @@ func rbacRuleOf(rule *collectorv1alpha1.PolicyRule) rbacv1.PolicyRule {
 
 // describeRefusal says which guard refuses a declared rule: "the deny list refuses list secrets across the cluster",
 // or "the namespaced ceiling doesn't allow create configmaps in vexplain-system".
-func describeRefusal(rule *collectorv1alpha1.PolicyRule, guard, namespace string) string {
+func describeRefusal(rule *collectorv1alpha2.PolicyRule, guard, namespace string) string {
 	if guard == guardDenyList {
 		return fmt.Sprintf("the %s refuses %s", guard, describeRule(rule, namespace))
 	}
@@ -202,7 +202,7 @@ func describeRefusal(rule *collectorv1alpha1.PolicyRule, guard, namespace string
 // describeRule says what a declared rule names, as describePermission says one permission: its verbs, its resources,
 // each named by its API group as kubectl does, and where: "list, watch deployments.apps across the cluster", or "get
 // pods/log in vexplain-system".
-func describeRule(rule *collectorv1alpha1.PolicyRule, namespace string) string {
+func describeRule(rule *collectorv1alpha2.PolicyRule, namespace string) string {
 	resources := make([]string, 0, len(rule.GetApiGroups())*len(rule.GetResources()))
 	for _, group := range rule.GetApiGroups() {
 		for _, named := range rule.GetResources() {

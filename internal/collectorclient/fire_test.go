@@ -26,7 +26,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/bedag/vexplain/internal/collectorclient"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 )
 
 // scheduleRefresh is the name of the schedule that the tests of Fire run.
@@ -35,9 +35,9 @@ const scheduleRefresh = "refresh"
 func TestFireRunsAScheduleWithADeadlineOfTenSeconds(t *testing.T) {
 	e := newEnv(t)
 	r := newRaw()
-	var got *collectorv1alpha1.FireRequest
+	var got *collectorv1alpha2.FireRequest
 	var remaining time.Duration
-	r.fireWith(func(ctx context.Context, req *collectorv1alpha1.FireRequest) error {
+	r.fireWith(func(ctx context.Context, req *collectorv1alpha2.FireRequest) error {
 		got = req
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok, "the call has a deadline")
@@ -46,10 +46,10 @@ func TestFireRunsAScheduleWithADeadlineOfTenSeconds(t *testing.T) {
 	})
 	e.serveRaw("hello-fire", r)
 
-	req := &collectorv1alpha1.FireRequest{
+	req := &collectorv1alpha2.FireRequest{
 		Schedule: scheduleRefresh,
 		Settings: []byte(`{"greeting": "hello"}`),
-		Context:  &collectorv1alpha1.Context{Cluster: "cluster-a"},
+		Context:  &collectorv1alpha2.Context{Cluster: clusterA},
 	}
 	require.NoError(t, e.pool.Fire(t.Context(), "hello-fire", req))
 
@@ -64,7 +64,7 @@ func TestFireRunsAScheduleWithADeadlineOfTenSeconds(t *testing.T) {
 func TestFireEndsWhenTheCallersContextEnds(t *testing.T) {
 	e := newEnv(t)
 	r := newRaw()
-	r.fireWith(func(ctx context.Context, _ *collectorv1alpha1.FireRequest) error {
+	r.fireWith(func(ctx context.Context, _ *collectorv1alpha2.FireRequest) error {
 		<-ctx.Done()
 		return ctx.Err()
 	})
@@ -72,7 +72,7 @@ func TestFireEndsWhenTheCallersContextEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
-	err := e.pool.Fire(ctx, "hello-fire-slow", &collectorv1alpha1.FireRequest{Schedule: scheduleRefresh})
+	err := e.pool.Fire(ctx, "hello-fire-slow", &collectorv1alpha2.FireRequest{Schedule: scheduleRefresh})
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "hello-fire-slow")
@@ -81,12 +81,12 @@ func TestFireEndsWhenTheCallersContextEnds(t *testing.T) {
 func TestFireKeepsTheCodeOfTheCollectorsError(t *testing.T) {
 	e := newEnv(t)
 	r := newRaw()
-	r.fireWith(func(context.Context, *collectorv1alpha1.FireRequest) error {
+	r.fireWith(func(context.Context, *collectorv1alpha2.FireRequest) error {
 		return status.Error(codes.InvalidArgument, "no such schedule")
 	})
 	e.serveRaw("hello-fire-refuses", r)
 
-	err := e.pool.Fire(t.Context(), "hello-fire-refuses", &collectorv1alpha1.FireRequest{Schedule: scheduleRefresh})
+	err := e.pool.Fire(t.Context(), "hello-fire-refuses", &collectorv1alpha2.FireRequest{Schedule: scheduleRefresh})
 
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }
@@ -94,5 +94,5 @@ func TestFireKeepsTheCodeOfTheCollectorsError(t *testing.T) {
 func TestFireOfACollectorThatIsNotInThePoolFails(t *testing.T) {
 	e := newEnv(t)
 
-	require.Error(t, e.pool.Fire(t.Context(), "nobody", &collectorv1alpha1.FireRequest{Schedule: scheduleRefresh}))
+	require.Error(t, e.pool.Fire(t.Context(), "nobody", &collectorv1alpha2.FireRequest{Schedule: scheduleRefresh}))
 }

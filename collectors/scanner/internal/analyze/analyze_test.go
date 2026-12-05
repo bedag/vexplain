@@ -833,9 +833,9 @@ func TestTheSBOMKeepsEachPackageAsSyftWroteIt(t *testing.T) {
 			var syft syftFixture
 			require.NoError(t, json.Unmarshal(raw, &syft))
 			require.NotEmpty(t, syft.Artifacts)
-			want := make([]evidence.SBOMPackage, 0, len(syft.Artifacts))
+			want := make([]result.PlatformPackage, 0, len(syft.Artifacts))
 			for _, a := range syft.Artifacts {
-				pkg := evidence.SBOMPackage{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, PURL: a.PURL}
+				pkg := result.PlatformPackage{ID: a.ID, Name: a.Name, Version: a.Version, Type: a.Type, PURL: a.PURL}
 				for _, c := range a.CPEs {
 					pkg.CPEs = append(pkg.CPEs, c.CPE)
 				}
@@ -919,7 +919,7 @@ func TestTheSBOMOfARootWithoutPackages(t *testing.T) {
 	require.Equal(t, evidence.SBOMFormatSyftJSON, document.Format)
 	require.JSONEq(t, syftJSON, string(document.Content))
 	scanned.SBOM.Document = nil
-	require.Equal(t, evidence.SBOM{Packages: []evidence.SBOMPackage{}, Producer: evidence.Producer{Name: "syft"}},
+	require.Equal(t, result.PlatformSBOM{Packages: []result.PlatformPackage{}, Producer: evidence.Producer{Name: "syft"}},
 		scanned.SBOM)
 }
 

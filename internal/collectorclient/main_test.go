@@ -45,7 +45,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collectorclient"
-	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -303,10 +303,10 @@ func (e *testEnv) serveRaw(name string, r *raw) {
 			ClientCAs:    clients,
 		})),
 		grpc.StatsHandler(r),
-		grpc.MaxRecvMsgSize(16<<20),
-		grpc.MaxSendMsgSize(16<<20),
+		grpc.MaxRecvMsgSize(collector.MaxMessageSize),
+		grpc.MaxSendMsgSize(collector.MaxMessageSize),
 	)
-	collectorv1alpha1.RegisterEvidenceServer(server, r)
+	collectorv1alpha2.RegisterEvidenceServer(server, r)
 	healthpb.RegisterHealthServer(server, r.health)
 	listener := listen(e.t)
 	e.route(name, listener.Addr().String())

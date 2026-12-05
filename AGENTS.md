@@ -17,6 +17,7 @@ The design is the source of truth. Read the part you touch before changing anyth
 
 - **Before any change:** the [architecture](docs/design/architecture.md) and the [index of decision records](docs/decisions/README.md).
 - **Evidence, rules, playbooks, outcomes and the engine:** the [data plane](docs/design/data-plane.md), sections [2, evidence](docs/design/data-plane.md#2-evidence), [3, rules](docs/design/data-plane.md#3-rules), [4, playbooks](docs/design/data-plane.md#4-playbooks), [5, outcomes](docs/design/data-plane.md#5-outcomes) and [6, the engine](docs/design/data-plane.md#6-the-engine).
+- **Collectors, their records and the catalog:** the [collector API](docs/design/collector-api.md); to write or change a collector, [`docs/collectors.md`](docs/collectors.md).
 - **Results and reports:** [data plane, section 7](docs/design/data-plane.md#7-results-and-reports).
 - **The API servers and their storage:** [data plane, section 8](docs/design/data-plane.md#8-the-api-servers), and the architecture's [where the data lives](docs/design/architecture.md#6-where-the-data-lives).
 - **Hub and spokes:** the architecture's [section 5](docs/design/architecture.md#5-where-it-runs-hub-and-spokes), and decision [0012](docs/decisions/0012-hub-and-spoke.md).
@@ -24,7 +25,7 @@ The design is the source of truth. Read the part you touch before changing anyth
 - **Tests:** [data plane, section 9](docs/design/data-plane.md#9-testing).
 - **A phase's tasks:** its plan in [`docs/plans/`](docs/plans/); V1's plans carry `v1` in their file name.
 
-Older material describes vexplain before V1. It is history, not the contract: the plans without `v1` in their name, [`docs/measurements/`](docs/measurements/), and [`docs/collectors.md`](docs/collectors.md) and [`docs/remote-spokes.md`](docs/remote-spokes.md), which phases 3 and 6 rewrite.
+Older material describes vexplain before V1. It is history, not the contract: the plans without `v1` in their name, [`docs/measurements/`](docs/measurements/), and [`docs/remote-spokes.md`](docs/remote-spokes.md), which phase 6 rewrites.
 
 ## How work happens
 
@@ -45,8 +46,9 @@ Older material describes vexplain before V1. It is history, not the contract: th
 | `make lint` | golangci-lint, including kube-api-linter, and the comment check (`hack/check-comments.sh`) |
 | `make test` | Unit and envtest tests |
 | `make test-postgres` | The SQL store's suite and the API server's tests against a throwaway PostgreSQL in docker |
-| `make test-e2e` | End-to-end tests on their own kind cluster, with its own kubeconfig `bin/kind-e2e.kubeconfig` |
-| `make cleanup-test-e2e` | Delete that kind cluster and its kubeconfig |
+| `make test-e2e` | End-to-end tests on their own kind cluster, with its own kubeconfig `bin/kind-e2e.kubeconfig`, and a local registry, `vexplain-e2e-registry` on `127.0.0.1:5001` |
+| `make cleanup-test-e2e` | Delete that kind cluster, its kubeconfig and the registry |
+| `go run ./sdk/cmd/vexplain-conformance` | The conformance kit against a collector at an address, such as one in another language ([`docs/collectors.md`](docs/collectors.md#the-conformance-kit)) |
 
 Run `make manifests generate && make proto-check && make lint && make test && make test-postgres` before every commit.
 
@@ -55,17 +57,17 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
 ## Code conventions
 
 - **Layout:** Go with the kubebuilder multi-group layout, `api/<group>/v1alpha1` and `internal/controller/<group>`, with two exceptions:
-  - what only the hub runs lives under `internal/controller/hub`: the hub controller's package itself, which belongs to no API group, `internal/controller/hub/config` with the Rule, Playbook and Spoke controllers, `internal/controller/hub/reports` with the report builder, and `internal/controller/hub/clusters` with the provider of the hub's clusters. `internal/controller/config` keeps what every mode runs: the OperatorConfig controller and the Collector deployer, with its scheduler;
-  - `internal/rules`, `internal/playbook` and `internal/engine` are no controllers.
-- **The engine:** `internal/rules` (one Rule's CEL), `internal/playbook` (a playbook's plan and the judgement of a subject) and `internal/engine` (the index of the hub's evidence and the runs) hold no Kubernetes client, and the depguard rule `the-engine-holds-no-kubernetes-client` checks it. `internal/controller/hub` runs the engine in the hub controller; the Rule and Playbook controllers are in `internal/controller/hub/config`. The engine watches Evidence metadata-only and reads records and results through the API reader, never the cache.
+  - what only the hub runs lives under `internal/controller/hub`: the hub controller's package itself, which belongs to no API group, `internal/controller/hub/config` with the Rule, Playbook and Spoke controllers, `internal/controller/hub/reports` with the report builder, `internal/controller/hub/clusters` with the provider of the hub's clusters, `internal/controller/hub/copier`, which copies the hub's own cluster's evidence into the hub API server, and `internal/controller/hub/operations`, which asks the collectors' operations. What every mode runs is `internal/controller/config`, the OperatorConfig controller and the Collector deployer with its scheduler, and `internal/collector/records` and `internal/collector/streams`, the records as vexplain stores them and the collectors' streams with their heartbeats;
+  - `internal/rules`, `internal/playbook`, `internal/engine` and `internal/catalog` are no controllers.
+- **The engine:** `internal/rules` (one Rule's CEL), `internal/playbook` (a playbook's plan and the judgement of a subject), `internal/engine` (the index of the hub's evidence and the runs) and `internal/catalog` (what the collectors declare, gathered from their heartbeats) hold no Kubernetes client, and the depguard rule `the-engine-holds-no-kubernetes-client` checks it. `internal/controller/hub` runs the engine and owns the catalog in the hub controller; the Rule and Playbook controllers are in `internal/controller/hub/config`. The engine watches Evidence metadata-only and reads records and results through the API reader, never the cache.
 - **The reports:** `internal/controller/hub/reports` keeps each cluster's `Report`s and `ClusterReport`s equal to the hub's results. It reads the results through the hub API server, by their cluster label, and each cluster's reports through that cluster's spoke API server. It reaches the clusters through `clusters.Clusters`, in `internal/controller/hub/clusters`, whose `Local` gives the hub's own cluster until phase 6 implements it for remote spokes; the Playbook controller asks the same provider through `clusters.Kinds`, which answers the engine's port `playbook.Kinds`. It compares, rewrites and deletes only reports labelled `app.kubernetes.io/managed-by: vexplain`, and adopts an unlabelled report only when it needs that report's name. It falls under the depguard rule `hub-imports-no-spoke-code` by its path, and the depguard rule `the-report-builder-shares-only-the-results` keeps it from importing the engine's packages, `internal/settings` and `internal/controller/hub/config`: the report builder imports no engine package itself, and reaches the clusters only through `internal/controller/hub/clusters`.
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
   - the API servers, `cmd/apiserver`, are one binary in two modes (`--mode=spoke`, `--mode=hub`): the root `Dockerfile`'s target `apiserver`, built as `APISERVER_IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
 - **Roles:**
-  - the markers of every package make `manager-role`, the role of what every mode runs, except the four below;
-  - those of `internal/controller/hub/...` make `manager-hub`, in `config/rbac/hub` with its bindings, which the default install, and so the hub's, and the e2e install bind besides `manager-role`; the spoke install binds `manager-role` alone, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name;
+  - the markers of every package make `manager-role`, the role of what every mode runs, except the four below; the collectors' streams write the spoke's Evidence with it;
+  - those of `internal/controller/hub/...` make `manager-hub`, in `config/rbac/hub` with its bindings, which the default install, and so the hub's, and the e2e install bind besides `manager-role`; the spoke install binds `manager-role` alone, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name. The copier, the collectors' operations and the hub's streams write the hub's Evidence with `manager-hub`, and the copier reads the spoke's;
   - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
   - those of `internal/apiserver/...` make the API servers' role `apiserver`, in `config/apiserver/base`, and no other role takes them; the roles that carry an aggregation label are YAML;
   - those of `internal/agent/models` and `internal/agent/profile` make no role, since no binary runs the ModelConfig and AgentProfile controllers until the triage plane returns.
@@ -79,8 +81,8 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
   - open enums instead of booleans; no floats in `spec`; units in field names
   - `metav1.Condition` with `observedGeneration`; every reconciled kind also has `status.observedGeneration` and the conditions `Ready`, `Reconciling` and `Stalled`, for kstatus
   - strict validation with CEL from the start
-- **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`.
-- **Hub and spoke stay separate** ([decision 0012](docs/decisions/0012-hub-and-spoke.md)). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them. `internal/controller/hub` and the packages below it join the depguard rule `hub-imports-no-spoke-code`, and the depguard rule `every-mode-imports-no-hub-code` keeps `internal/controller/config` from importing them.
+- **RBAC only through `+kubebuilder:rbac` markers.** Markers can't generate bindings, so those live as YAML in `config/rbac`, and so do the collectors' ceilings, `vexplain-collector` and `vexplain-collector-namespaced` in `config/rbac/collector.yaml`, whose defaults hold exactly what the built-in collectors declare; the scanner's are in `config/rbac/scanner`, which the spoke install leaves out. The manager holds the ceilings, since Kubernetes lets it grant only what it holds, so what a built-in collector declares is the manager's right too, such as config-secrets' get, list and watch on ConfigMaps in the whole cluster.
+- **Hub and spoke stay separate** ([decision 0012](docs/decisions/0012-hub-and-spoke.md)). Hub code never imports spoke code, and the spoke's versioned API is the only contract between them. `internal/controller/hub` and the packages below it join the depguard rule `hub-imports-no-spoke-code`, and the depguard rule `every-mode-imports-no-hub-code` keeps `internal/controller/config` and `internal/collector/...` from importing them.
 - `internal/apiserver/cluster` and `internal/apiserver/fleet` never import each other; the depguard rules `spoke-imports-no-hub-code` and `hub-imports-no-spoke-code` check it.
 - **Evidence, results and reports** are read and written only through the aggregated API servers ([decision 0011](docs/decisions/0011-aggregated-api-servers.md)).
 - **Storage:** the API servers keep their objects behind `internal/apiserver/store.Store`, and every store passes `storetest.Run`. Stores take `store.Options`.

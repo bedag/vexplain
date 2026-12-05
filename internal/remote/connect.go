@@ -225,8 +225,8 @@ func Tokens(ctx context.Context, c client.Reader, namespace string, spoke *confi
 const minWithheld = 8
 
 // Withhold returns text with each of tokens, and each part of one between its dots, of minWithheld bytes or more,
-// replaced, as the MCP pool withholds the values of its headers: a spoke's text can carry what the hub sent, or a token
-// that the spoke issued. The longest go first, so that no part of a token shows after a shorter one was replaced.
+// replaced: a spoke's text can carry what the hub sent, or a token that the spoke issued. The longest go first, so
+// that no part of a token shows after a shorter one was replaced.
 func Withhold(text string, tokens []string) string {
 	var secrets []string
 	for _, token := range tokens {

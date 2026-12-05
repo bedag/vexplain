@@ -40,8 +40,8 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1alpha1 "github.com/bedag/vexplain/sdk/api/collector/v1alpha1"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/sdk/hosts"
+	sdkevidence "github.com/bedag/vexplain/sdk/v1alpha1/evidence"
 )
 
 // CollectorPool reaches the collectors: *collectorclient.Pool.
