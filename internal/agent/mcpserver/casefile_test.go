@@ -17,7 +17,6 @@ limitations under the License.
 package mcpserver_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -26,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -314,33 +312,9 @@ func TestAnEntryIsCutToTheToolResultsLimit(t *testing.T) {
 	require.LessOrEqual(t, again[0].Bytes, 1024)
 }
 
-// forwarder offers the tools named, and is never called in these tests.
-type forwarder []string
-
-func (f forwarder) Tools(context.Context, *configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
-	tools := make([]*mcp.Tool, len(f))
-	for i, name := range f {
-		tools[i] = &mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)}
-	}
-	return tools, nil
-}
-
-func (forwarder) Call(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
-	panic("this package forwards no call yet")
-}
-
 func TestGetCaseNamesTheToolsOfTheProfilesMCPServers(t *testing.T) {
-	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
-		c.Options = func(o *mcpserver.Options) { o.Forwarder = forwarder{fetchTool} }
-	})
-	session := s.Session(t, mcpservertest.BuiltinRunner)
-	require.Equal(t, []string{fetchTool}, readCase(t, s, session).Tools)
-
-	// The tool is named and not yet served: a call of it is a call of an unknown tool.
-	_, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: fetchTool,
-		Arguments: map[string]any{argCase: s.Handle, "url": "https://security.example/CVE-2026-0001"}})
-	require.Error(t, err)
-	require.Len(t, entries(t, s), 3)
+	s := mcpservertest.Serve(t, forwarding(fetching()))
+	require.Equal(t, []string{fetchTool}, readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner)).Tools)
 }
 
 // The counts of a case that has no result in the hub are unknown, and a validation over them, such as "no result

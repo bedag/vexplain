@@ -137,6 +137,14 @@ const (
 	// timeout, a server error, or an answer outside the API. Ready is False, and the message says
 	// which.
 	ReasonEndpointUnreachable = "EndpointUnreachable"
+	// ReasonToolNotOffered means an MCP server answers, and lacks a tool that its MCPServer allows. Ready is False,
+	// and the message names the tools.
+	ReasonToolNotOffered = "ToolNotOffered"
+	// ReasonHeaderSecretNotLabelled means the Secret of a header that an MCPServer sends can't be used: it doesn't
+	// exist in the operator's namespace, it doesn't carry the label vexplain.bedag.ch/mcp-headers: "true", or it
+	// holds no value under the key. Ready is False, and the server is asked nothing. The message names the Secret,
+	// and never a value.
+	ReasonHeaderSecretNotLabelled = "HeaderSecretNotLabelled"
 )
 
 // Reasons that the Ready condition of a Collector takes while the operator deploys its package and

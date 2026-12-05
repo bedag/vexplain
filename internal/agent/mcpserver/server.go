@@ -219,23 +219,7 @@ func New(o Options) *Server {
 // properties. A schema that isn't one is a mistake of this package, which every test of it finds.
 func newTool(name, description, schema string, run func(context.Context, *run, json.RawMessage) (any, error),
 	more ...string) tool {
-	object, properties := map[string]any{}, map[string]any{}
-	if err := json.Unmarshal([]byte(schema), &object); err != nil {
-		panic(fmt.Errorf("the schema of %s: %w", name, err))
-	}
-	if own, isObject := object["properties"].(map[string]any); isObject {
-		properties = own
-	}
-	for _, added := range append([]string{caseArg}, more...) {
-		if err := json.Unmarshal([]byte(added), &properties); err != nil {
-			panic(fmt.Errorf("the schema of %s: %w", name, err))
-		}
-	}
-	object["properties"] = properties
-	required, _ := object["required"].([]any)
-	object["required"] = append([]any{"case"}, required...)
-	// A map's keys are written in their order, in which case comes before every other argument of these tools.
-	raw, err := json.Marshal(object)
+	raw, err := withCase([]byte(schema), more...)
 	if err != nil {
 		panic(fmt.Errorf("the schema of %s: %w", name, err))
 	}
@@ -248,10 +232,32 @@ func newTool(name, description, schema string, run func(context.Context, *run, j
 		panic(fmt.Errorf("the schema of %s: %w", name, err))
 	}
 	return tool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: json.RawMessage(raw)},
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
 		schema:     compiler.MustCompile("urn:vexplain:" + name),
 		run:        run,
 	}
+}
+
+// withCase returns the schema of a tool's arguments, a JSON object, with the case, and more, each a JSON object of
+// properties, added to its properties, and the case required before what the schema requires itself.
+func withCase(schema []byte, more ...string) (json.RawMessage, error) {
+	object, properties := map[string]any{}, map[string]any{}
+	if err := json.Unmarshal(schema, &object); err != nil {
+		return nil, err
+	}
+	if own, isObject := object["properties"].(map[string]any); isObject {
+		properties = own
+	}
+	for _, added := range append([]string{caseArg}, more...) {
+		if err := json.Unmarshal([]byte(added), &properties); err != nil {
+			return nil, err
+		}
+	}
+	object["properties"] = properties
+	required, _ := object["required"].([]any)
+	object["required"] = append([]any{"case"}, required...)
+	// A map's keys are written in their order, in which case comes before every other argument of the case tools.
+	return json.Marshal(object)
 }
 
 // Handler serves /mcp, stateless: every request carries a token for identity.AudienceMCP, which verify reviews. A
@@ -263,8 +269,8 @@ func (s *Server) Handler(verify auth.TokenVerifier) http.Handler {
 	return mux
 }
 
-// serverFor returns the MCP server of one request: the case tools for a caller that is a runner, and no tool at all
-// for any other.
+// serverFor returns the MCP server of one request: the case tools and the tools of MCP servers for a caller that is a
+// runner, and no tool at all for any other.
 func (s *Server) serverFor(request *http.Request) *mcp.Server {
 	// The capability is stated, so that a caller without tools gets an empty list and no error. A stateless server
 	// can't tell anybody that its list changed.
@@ -279,6 +285,9 @@ func (s *Server) serverFor(request *http.Request) *mcp.Server {
 		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return s.call(ctx, caller, t, call.Params.Arguments), nil
 		})
+	}
+	if s.o.Forwarder != nil {
+		server.AddReceivingMiddleware(s.forwarding(caller))
 	}
 	return server
 }
@@ -312,9 +321,14 @@ var errArguments = errors.New("the arguments hold a number that is too large, or
 // maxErrorLength is the most of an error's text that a tool answers, in characters.
 const maxErrorLength = 4096
 
-// call answers one call of a tool: its result as JSON text, or a tool error that says why the call was refused.
+// call answers one call of a case tool.
 func (s *Server) call(ctx context.Context, caller string, t tool, arguments json.RawMessage) *mcp.CallToolResult {
 	answer, err := s.answer(ctx, caller, t, arguments)
+	return s.result(ctx, answer, err)
+}
+
+// result returns what a call answers: the answer as JSON text, or a tool error that says why the call was refused.
+func (s *Server) result(ctx context.Context, answer any, err error) *mcp.CallToolResult {
 	var text []byte
 	if err == nil {
 		if text, err = json.Marshal(answer); err != nil {
@@ -348,15 +362,11 @@ func (s *Server) answer(ctx context.Context, caller string, t tool, arguments js
 	if err := json.Unmarshal(arguments, &named); err != nil {
 		return nil, errArguments
 	}
-	unlock, err := s.runs.lock(ctx, runKey{caller: caller, handle: named.Case})
+	r, unlock, err := s.gated(ctx, caller, named.Case)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	r, err := s.gate(ctx, caller, named.Case)
-	if err != nil {
-		return nil, err
-	}
 	return t.run(ctx, r, arguments)
 }
 

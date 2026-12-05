@@ -1,0 +1,390 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package gateway is how vexplain-mcp reaches the MCP servers that an admin registered: it offers a profile the tools
+// that the MCPServer and the profile both allow, calls one for a case, and keeps each MCPServer's status.
+//
+// It is a boundary in both directions. A tool's answer may support a pass, so a tool is sent only to an address of
+// the case, an answer past the cap is an error and never a cut answer, and no redirect is followed. And the headers
+// that a server takes are credentials that the agent must not see: their values are read from labelled Secrets for
+// each call, sent over HTTPS alone, and replaced by "[redacted]" in every answer and every error before either leaves
+// this package.
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/prompt"
+)
+
+// MaxAnswerBytes is the largest answer of a tool that is taken: what a ledger entry holds. A larger one is an error.
+const MaxAnswerBytes = ledger.MaxOutputBytes
+
+const (
+	// maxBodyBytes is the most that is read of one HTTP response of a server. JSON writes a byte of a text in six at
+	// most, so no answer within the cap needs more, and a server can't fill the memory with one that is past it.
+	maxBodyBytes = 6*MaxAnswerBytes + 64<<10
+	// defaultTimeoutSeconds bounds a request to an MCPServer that names no timeout, as the kind's default does.
+	defaultTimeoutSeconds = 30
+	// separator joins an MCPServer's name, which holds no underscore, and a tool's.
+	separator = "__"
+	// redacted is what replaces a header's value.
+	redacted = "[redacted]"
+)
+
+var (
+	// errPastCap refuses an answer that is larger than a ledger entry holds.
+	errPastCap = fmt.Errorf("the answer is past the cap of %d bytes, and an answer is never cut", MaxAnswerBytes)
+	// errRedirect refuses every redirect: the headers go to the address that the admin registered, and nowhere else.
+	errRedirect = errors.New("the server answered with a redirect, and none is followed")
+)
+
+// Gateway reaches the MCP servers that the cluster's MCPServers register. It keeps no session and no header.
+type Gateway struct {
+	client    client.Client
+	namespace string
+}
+
+// New returns a gateway that reads the MCPServers through c, and their headers' Secrets in operatorNamespace.
+func New(c client.Client, operatorNamespace string) *Gateway {
+	return &Gateway{client: c, namespace: operatorNamespace}
+}
+
+// Tools returns the tools that the profile allows, each named <server>__<tool>, with the description and the schema
+// that its server gives now. A tool is offered when its server has it, and its MCPServer's toolNames and the profile's
+// entry both allow it; an entry without toolNames allows all of the MCPServer's. An MCPServer that isn't registered
+// offers nothing. One that can't be asked is an error, which holds no header's value and no word of the Kubernetes
+// API's.
+func (g *Gateway) Tools(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
+	var tools []*mcp.Tool
+	for _, allowed := range profile.Spec.MCPServers {
+		var server configv1alpha1.MCPServer
+		switch err := g.client.Get(ctx, client.ObjectKey{Name: allowed.Name}, &server); {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			return nil, unread(ctx, "the MCPServer "+allowed.Name, err)
+		}
+		offered, err := g.offered(ctx, &server)
+		if err != nil {
+			return nil, err
+		}
+		for _, tool := range offered {
+			if slices.Contains(server.Spec.ToolNames, tool.Name) &&
+				(len(allowed.ToolNames) == 0 || slices.Contains(allowed.ToolNames, tool.Name)) {
+				tools = append(tools, &mcp.Tool{Name: server.Name + separator + tool.Name, Description: tool.Description,
+					InputSchema: tool.InputSchema})
+			}
+		}
+	}
+	return tools, nil
+}
+
+// Call calls <server>__<tool> with the arguments, a JSON object, and returns the answer: its text, or its JSON when
+// it holds more than text. It asks the server only for a tool that the MCPServer allows, and only when each argument
+// that the MCPServer names as an address holds one for which fromCase holds. An error of the tool, an answer past
+// MaxAnswerBytes and a server that doesn't answer in its time are errors. Neither the answer nor an error holds a
+// header's value, and an error holds no word of the Kubernetes API's: both are written into the ledger.
+func (g *Gateway) Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
+	serverName, tool, found := strings.Cut(name, separator)
+	if !found {
+		return nil, fmt.Errorf("%s is no tool of an MCP server", name)
+	}
+	var server configv1alpha1.MCPServer
+	switch err := g.client.Get(ctx, client.ObjectKey{Name: serverName}, &server); {
+	case apierrors.IsNotFound(err):
+		return nil, fmt.Errorf("no MCPServer %s is registered", serverName)
+	case err != nil:
+		return nil, unread(ctx, "the MCPServer "+serverName, err)
+	}
+	if !slices.Contains(server.Spec.ToolNames, tool) {
+		return nil, fmt.Errorf("the MCPServer %s allows no tool %s", serverName, tool)
+	}
+	// The server gets the arguments as they were checked: of a name that the call holds twice, only the last.
+	var args map[string]json.RawMessage
+	if len(arguments) > 0 && json.Unmarshal(arguments, &args) != nil {
+		return nil, fmt.Errorf("the arguments of %s are no JSON object", name)
+	}
+	if args == nil {
+		args = map[string]json.RawMessage{}
+	}
+	if err := checkAddresses(&server, tool, args, fromCase); err != nil {
+		return nil, err
+	}
+
+	var answer []byte
+	err := g.ask(ctx, &server, func(ctx context.Context, session *mcp.ClientSession, redact *strings.Replacer) error {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			return err
+		}
+		raw, err := answerOf(result)
+		if err != nil {
+			return err
+		}
+		// The cap is on what leaves the package, which is what the ledger is asked to hold.
+		text := redact.Replace(string(raw))
+		switch {
+		case result.IsError:
+			return fmt.Errorf("the tool %s reported an error: %s", tool, text)
+		case result.NeedsInput():
+			return fmt.Errorf("the tool %s asks for more input, which nobody gives it", tool)
+		case len(text) > MaxAnswerBytes:
+			return errPastCap
+		}
+		answer = []byte(text)
+		return nil
+	})
+	return answer, err
+}
+
+// answerOf returns what is kept of a tool's result: its text, when text is all that it holds, and otherwise its JSON,
+// so that an answer is kept whole whatever it is made of.
+func answerOf(result *mcp.CallToolResult) ([]byte, error) {
+	texts := make([]string, 0, len(result.Content))
+	for _, content := range result.Content {
+		if text, isText := content.(*mcp.TextContent); isText {
+			texts = append(texts, text.Text)
+		}
+	}
+	if len(texts) > 0 && len(texts) == len(result.Content) {
+		return []byte(strings.Join(texts, "\n")), nil
+	}
+	return json.Marshal(result)
+}
+
+// offered returns the tools that the server lists now, each name once, with no header's value in them.
+//
+// shortcut: only the first page of the list is read, which holds every tool of the servers known so far; follow the
+// list's cursor, up to a bound, when a server pages its tools.
+func (g *Gateway) offered(ctx context.Context, server *configv1alpha1.MCPServer) ([]*mcp.Tool, error) {
+	var tools []*mcp.Tool
+	err := g.ask(ctx, server, func(ctx context.Context, session *mcp.ClientSession, redact *strings.Replacer) error {
+		listed, err := session.ListTools(ctx, nil)
+		if err != nil {
+			return err
+		}
+		// A description and a schema are text of the server's too, so they pass the same redaction as an answer.
+		raw, err := json.Marshal(listed.Tools)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(redact.Replace(string(raw))), &tools)
+	})
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	return slices.DeleteFunc(tools, func(tool *mcp.Tool) bool {
+		again := tool == nil || seen[tool.Name]
+		if !again {
+			seen[tool.Name] = true
+		}
+		return again
+	}), nil
+}
+
+// unread logs why an object of the Kubernetes API couldn't be read, and returns an error that names the object alone:
+// what Call returns reaches the ledger and the agent, and the API's own words are for neither.
+func unread(ctx context.Context, what string, err error) error {
+	logf.FromContext(ctx).Error(err, "Could not read an object that an MCP server's call needs", "object", what)
+	return fmt.Errorf("%s could not be read", what)
+}
+
+// headerError says why the Secret of a header can't be used. It names the Secret, and never a value.
+type headerError struct{ reason string }
+
+func (e *headerError) Error() string { return e.reason }
+
+// headers returns the headers that every request to the server carries, each value read now from its Secret in the
+// operator's namespace. A Secret without the label is not read for a header, whatever it holds: the label is the
+// admin's word that vexplain-mcp may send the value. A cache that holds the labelled Secrets alone can't tell a
+// missing Secret from one without the label, so the error names both.
+func (g *Gateway) headers(ctx context.Context, server *configv1alpha1.MCPServer) (http.Header, error) {
+	headers := http.Header{}
+	for _, header := range server.Spec.HeadersFrom {
+		ref := header.ValueFrom.SecretKeyRef
+		if ref == nil {
+			return nil, &headerError{fmt.Sprintf("the header %s of the MCPServer %s names no Secret", header.Name, server.Name)}
+		}
+		key := client.ObjectKey{Namespace: g.namespace, Name: ref.Name}
+		var secret corev1.Secret
+		err := g.client.Get(ctx, key, &secret)
+		switch {
+		case apierrors.IsNotFound(err), err == nil && secret.Labels[configv1alpha1.LabelMCPHeaders] != "true":
+			return nil, &headerError{fmt.Sprintf("the Secret %s of the header %s does not exist, or does not carry the label %s=true",
+				key, header.Name, configv1alpha1.LabelMCPHeaders)}
+		case err != nil:
+			return nil, unread(ctx, "the Secret "+key.String(), err)
+		}
+		// A value with a newline at its end, as `echo value | base64` makes it, is no header.
+		value := strings.TrimSpace(string(secret.Data[ref.Key]))
+		if value == "" {
+			return nil, &headerError{fmt.Sprintf("the Secret %s of the header %s holds no value under the key %q", key, header.Name, ref.Key)}
+		}
+		headers.Set(header.Name, value)
+	}
+	return headers, nil
+}
+
+// redactor returns what replaces each header's value in a text by "[redacted]": the value as it is and as JSON writes
+// it, and, of a value such as "Bearer abc", the credentials after the scheme too, since a server that refuses a token
+// repeats it without its scheme. The longest goes first, so that no value is replaced only in part.
+func redactor(headers http.Header) *strings.Replacer {
+	var secrets []string
+	add := func(secret string) {
+		if secret == "" {
+			return
+		}
+		secrets = append(secrets, secret)
+		if written, err := json.Marshal(secret); err == nil && string(written[1:len(written)-1]) != secret {
+			secrets = append(secrets, string(written[1:len(written)-1]))
+		}
+	}
+	for _, values := range headers {
+		for _, value := range values {
+			add(value)
+			if _, credentials, found := strings.Cut(value, " "); found {
+				add(strings.TrimSpace(credentials))
+			}
+		}
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(secrets))
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, redacted)
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+// ask opens a session with the server, runs f in it and closes it, within the MCPServer's timeout. The server's
+// certificate is checked against the MCPServer's caBundle, or the system's roots without one. f gets what replaces
+// the headers' values in a text, for what it returns besides its error. Every error of ask but a *headerError, which
+// names a Secret and is returned before anything is read of it, has passed that replacement.
+//
+// shortcut: no session is kept, so every call pays a TLS handshake and MCP's initialisation; keep one per MCPServer
+// when the handshake shows in a run's time.
+func (g *Gateway) ask(ctx context.Context, server *configv1alpha1.MCPServer,
+	f func(context.Context, *mcp.ClientSession, *strings.Replacer) error) error {
+	headers, err := g.headers(ctx, server)
+	if err != nil {
+		return err
+	}
+	redact := redactor(headers)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	if len(server.Spec.CABundle) > 0 {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(server.Spec.CABundle) {
+			return fmt.Errorf("the MCPServer %s: spec.caBundle holds no certificate", server.Name)
+		}
+		transport.TLSClientConfig.RootCAs = roots
+	}
+	defer transport.CloseIdleConnections()
+
+	seconds := ptr.Deref(server.Spec.TimeoutSeconds, defaultTimeoutSeconds)
+	timed, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	defer cancel()
+	err = func() error {
+		session, err := mcp.NewClient(&mcp.Implementation{Name: identity.AudienceMCP, Version: prompt.ContractVersion}, nil).
+			Connect(timed, &mcp.StreamableClientTransport{
+				Endpoint: server.Spec.URL,
+				HTTPClient: &http.Client{
+					Transport:     sending{headers: headers, until: timed, next: transport},
+					CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect },
+				},
+				// The session lives for one request, so it needs no stream for what the server sends on its own, and
+				// a request that fails has failed.
+				DisableStandaloneSSE: true,
+				MaxRetries:           -1,
+				MaxEventSize:         maxBodyBytes,
+			}, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = session.Close() }()
+		return f(timed, session, redact)
+	}()
+	switch {
+	case err == nil:
+		return nil
+	case timed.Err() != nil && ctx.Err() == nil:
+		return fmt.Errorf("the MCPServer %s did not answer in its time (timeoutSeconds: %d)", server.Name, seconds)
+	}
+	return fmt.Errorf("the MCPServer %s: %s", server.Name, redact.Replace(err.Error()))
+}
+
+// sending adds the headers to every request, which must go over HTTPS, ends it when until does, and bounds what is
+// read of the answer.
+type sending struct {
+	headers http.Header
+	until   context.Context
+	next    http.RoundTripper
+}
+
+func (s sending) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Scheme != "https" {
+		return nil, errors.New("an MCP server is reached over HTTPS alone")
+	}
+	// The SDK closes a session with a request in a time of its own, and the MCPServer's timeout bounds that one too.
+	// What cancels here is let go when until ends, which is when the call does.
+	ctx, cancel := context.WithCancel(request.Context())
+	context.AfterFunc(s.until, cancel)
+	request = request.Clone(ctx)
+	maps.Copy(request.Header, s.headers)
+	response, err := s.next.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = &capped{ReadCloser: response.Body, left: maxBodyBytes}
+	return response, nil
+}
+
+// capped is a response's body that fails once more than left bytes were read of it.
+type capped struct {
+	io.ReadCloser
+	left int64
+}
+
+func (c *capped) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	if c.left -= int64(n); c.left < 0 {
+		return 0, errPastCap
+	}
+	return n, err
+}

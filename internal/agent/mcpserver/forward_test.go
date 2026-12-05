@@ -1,0 +1,344 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package mcpserver_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
+	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
+)
+
+const (
+	// searchTool is a tool of another MCP server than fetchTool's.
+	searchTool = "wiki__search"
+	argURL     = "url"
+	// source is the address that the default case's finding names, and page what is behind it.
+	source = "https://security.example/CVE-2026-0001"
+	page   = "CVE-2026-0001 is fixed in libbrotli1 1.0.9-2+deb12u2.\nSee also https://elsewhere.example/more"
+)
+
+// forwards is the MCP servers' tools as a test wants them: it offers each profile the tools named for it, and answers
+// a call with what answer returns, the page when there is none.
+type forwards struct {
+	offers map[string][]string
+	answer func(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error)
+
+	mu    sync.Mutex
+	calls []string // each call's tool and arguments
+}
+
+func (f *forwards) Tools(_ context.Context, profile *configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
+	tools := make([]*mcp.Tool, 0, len(f.offers[profile.Name]))
+	for _, name := range f.offers[profile.Name] {
+		tools = append(tools, &mcp.Tool{Name: name, Description: "A tool of an MCP server.", InputSchema: map[string]any{
+			"type": "object", "additionalProperties": false, "required": []any{argURL},
+			"properties": map[string]any{argURL: map[string]any{"type": "string"}}}})
+	}
+	return tools, nil
+}
+
+func (f *forwards) Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, name+" "+string(arguments))
+	f.mu.Unlock()
+	if f.answer == nil {
+		return []byte(page), nil
+	}
+	return f.answer(ctx, name, arguments, fromCase)
+}
+
+// called returns the calls that reached the MCP servers.
+func (f *forwards) called() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+// forwarding serves the case with the MCP servers' tools that f is.
+func forwarding(f *forwards) func(*mcpservertest.Setup) {
+	return func(c *mcpservertest.Setup) { c.Options = func(o *mcpserver.Options) { o.Forwarder = f } }
+}
+
+// fetching returns the MCP servers' tools when the default case's profile may use fetchTool.
+func fetching() *forwards {
+	return &forwards{offers: map[string][]string{mcpservertest.Profile: {fetchTool}}}
+}
+
+// fetch returns the arguments of a call of fetchTool for the case.
+func fetch(handle, address string) map[string]any {
+	return map[string]any{argCase: handle, argURL: address}
+}
+
+// fetched calls fetchTool, which must succeed, and returns the entry that it shows.
+func fetched(t *testing.T, session *mcp.ClientSession, args map[string]any) shown {
+	t.Helper()
+	text, isError := call(t, session, fetchTool, args)
+	require.False(t, isError, text)
+	var entry shown
+	require.NoError(t, json.Unmarshal([]byte(text), &entry))
+	return entry
+}
+
+func TestARunnerIsListedTheToolsOfItsProfilesMCPServers(t *testing.T) {
+	second := &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: "second"},
+		Spec: configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+			Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: "second"}}}}}
+	f := &forwards{offers: map[string][]string{mcpservertest.Profile: {fetchTool}, second.Name: {fetchTool, searchTool}}}
+	s := mcpservertest.Serve(t, forwarding(f), func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, external("foreign"), second)
+	})
+
+	listed, err := s.Session(t, mcpservertest.BuiltinRunner).ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var names []string
+	for _, tool := range listed.Tools {
+		names = append(names, tool.Name)
+		if tool.Name != fetchTool {
+			continue
+		}
+		require.Equal(t, "A tool of an MCP server.", tool.Description)
+		schema, isObject := tool.InputSchema.(map[string]any)
+		require.True(t, isObject)
+		require.Equal(t, []any{argCase, argURL}, schema["required"], "the tool names its case first, then what the server requires")
+		require.Contains(t, schema["properties"], argCase)
+		require.Contains(t, schema["properties"], argURL)
+	}
+	require.ElementsMatch(t, append([]string{fetchTool, searchTool}, caseTools...), names,
+		"the tools of every profile that the runner serves, each once")
+
+	// The foreign agent's profile names no MCP server, and nobody else is a runner.
+	listed, err = s.Session(t, foreignRunner).ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, listed.Tools, len(caseTools))
+	listed, err = s.Session(t, "system:serviceaccount:team-a:someone").ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Empty(t, listed.Tools)
+}
+
+func TestAForwardedCallIsOneToolResult(t *testing.T) {
+	f := fetching()
+	s := mcpservertest.Serve(t, forwarding(f))
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	entry := fetched(t, session, fetch(s.Handle, source))
+	require.Equal(t, shown{ID: ev1, Kind: "ToolResult", Excerpt: page, Bytes: len(page), Total: len(page)}, entry)
+	require.Equal(t, []string{fetchTool + ` {"url":"` + source + `"}`}, f.called(), "the server gets the tool's own arguments, without the case")
+
+	stored := entries(t, s)
+	require.Len(t, stored, 1)
+	require.Equal(t, fleetv1alpha1.LedgerEntryToolResult, stored[0].Kind)
+	require.Equal(t, fetchTool, stored[0].Tool)
+	require.True(t, stored[0].OK)
+	require.JSONEq(t, `{"url":"`+source+`"}`, string(stored[0].Arguments))
+	require.Equal(t, page, string(stored[0].Output))
+}
+
+// A tool is the case's only when the profile that the case was handed out to allows it, whatever the runner's other
+// profiles allow, and only for the case's runner.
+func TestAToolThatTheCasesProfileDoesNotAllowIsRefused(t *testing.T) {
+	other := external("foreign")
+	f := &forwards{offers: map[string][]string{mcpservertest.Profile: {searchTool}, other.Name: {fetchTool}}}
+	s := mcpservertest.Serve(t, forwarding(f), func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, other) })
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	require.Contains(t, refused(t, session, fetchTool, fetch(s.Handle, source)), "allows no tool "+fetchTool)
+	require.Contains(t, refused(t, session, "advisories__nothing", fetch(s.Handle, source)), "allows no tool")
+	require.Contains(t, refused(t, session, fetchTool, map[string]any{argURL: source}), "name no case")
+	require.Equal(t, fmt.Sprintf("no case with the handle %q is handed to the caller", s.Handle),
+		refused(t, s.Session(t, foreignRunner), fetchTool, fetch(s.Handle, source)))
+
+	// A call passes the gate like every case tool.
+	s.Clock.SetTime(mcpservertest.Start.Add(901 * time.Second))
+	require.Contains(t, refused(t, session, searchTool, fetch(s.Handle, source)), "deadline")
+
+	require.Empty(t, f.called(), "no server was asked")
+	require.Empty(t, entries(t, s), "a refused call leaves nothing")
+}
+
+// A call that failed is in the ledger as failed, with its error, so that no claim can rest on it.
+func TestAForwardedCallThatFailsIsAFailedEntry(t *testing.T) {
+	f := fetching()
+	f.answer = func(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
+		return []byte("half an answer"), errors.New("the server answered " + strings.Repeat("no ", 600))
+	}
+	s := mcpservertest.Serve(t, forwarding(f))
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	text := refused(t, session, fetchTool, fetch(s.Handle, source))
+	require.Contains(t, text, ev1, "the agent learns which entry records the failure")
+	require.Contains(t, text, "the server answered no")
+
+	stored := entries(t, s)
+	require.Len(t, stored, 1)
+	require.Equal(t, fleetv1alpha1.LedgerEntryToolResult, stored[0].Kind)
+	require.False(t, stored[0].OK)
+	require.Contains(t, stored[0].Error, "the server answered no")
+	require.LessOrEqual(t, utf8.RuneCountInString(stored[0].Error), 1024, "the error fits a ledger entry")
+	require.Empty(t, stored[0].Output, "what came with an error is no answer")
+
+	// A pass that cites the failed call is refused.
+	readCase(t, s, session)
+	require.Contains(t, refused(t, session, submitProposal, proposal(s.Handle, pass, ev1, "ev-3")), ev1)
+}
+
+func TestAForwardedAnswerIsCutToTheToolResultsLimit(t *testing.T) {
+	long := strings.Repeat("A line of an advisory.\n", 400)
+	f := fetching()
+	f.answer = func(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
+		return []byte(long), nil
+	}
+	s := mcpservertest.Serve(t, forwarding(f), withLimits(configv1alpha1.AgentLimits{ToolResultMaxTokens: ptr.To(int32(256))}))
+
+	entry := fetched(t, s.Session(t, mcpservertest.BuiltinRunner), fetch(s.Handle, source))
+	require.LessOrEqual(t, entry.Bytes, 1024)
+	require.Equal(t, len(long), entry.Total)
+	require.Equal(t, long, string(entries(t, s)[0].Output), "the ledger holds what the answer cut")
+}
+
+// An address is the case's when an Evidence entry of the run holds it: the finding or a record. One that only a
+// tool's answer holds is whoever wrote that answer's.
+func TestOnlyEvidenceMakesAnAddressTheCases(t *testing.T) {
+	const onThePage = "https://elsewhere.example/more"
+	f := fetching()
+	fromTheCase := map[string]bool{}
+	f.answer = func(_ context.Context, _ string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
+		var args map[string]string
+		if err := json.Unmarshal(arguments, &args); err != nil {
+			return nil, err
+		}
+		f.mu.Lock()
+		fromTheCase[args[argURL]] = fromCase(args[argURL])
+		f.mu.Unlock()
+		return []byte(page), nil
+	}
+	s := mcpservertest.Serve(t, forwarding(f))
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	fetched(t, session, fetch(s.Handle, "https://unread.example/"))
+	readCase(t, s, session)
+	require.Contains(t, fetched(t, session, fetch(s.Handle, source)).Excerpt, onThePage)
+	fetched(t, session, fetch(s.Handle, onThePage))
+	require.Equal(t, map[string]bool{"https://unread.example/": false, source: true, onThePage: false}, fromTheCase)
+}
+
+// The same call twice returns the first entry, and the server is asked once. A call that failed is asked again.
+func TestTheSameForwardedCallTwiceAsksTheServerOnce(t *testing.T) {
+	f := fetching()
+	var down atomic.Bool
+	down.Store(true)
+	f.answer = func(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
+		if down.Load() {
+			return nil, errors.New("the server is down")
+		}
+		return []byte(page), nil
+	}
+	s := mcpservertest.Serve(t, forwarding(f))
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	refused(t, session, fetchTool, fetch(s.Handle, source))
+	down.Store(false)
+	first := fetched(t, session, fetch(s.Handle, source))
+	require.Equal(t, ev2, first.ID)
+	require.Equal(t, first, fetched(t, session, map[string]any{argURL: source, argCase: s.Handle}))
+	require.Len(t, f.called(), 2, "the failed call and the first that succeeded")
+	require.Len(t, entries(t, s), 2)
+
+	require.Equal(t, "ev-3", fetched(t, session, fetch(s.Handle, "https://security.example/other")).ID,
+		"other arguments are another call")
+}
+
+func TestTheSameForwardedCallAtOnceWritesOneEntry(t *testing.T) {
+	f := fetching()
+	f.answer = func(context.Context, string, json.RawMessage, func(string) bool) ([]byte, error) {
+		time.Sleep(20 * time.Millisecond)
+		return []byte(page), nil
+	}
+	s := mcpservertest.Serve(t, forwarding(f))
+
+	outcomes := atOnce(t, s, 8, fetchTool, fetch(s.Handle, source))
+	require.Zero(t, toolErrors(outcomes))
+	require.Len(t, entries(t, s), 1)
+	for _, o := range outcomes {
+		require.Contains(t, o.text, `"id":"ev-1"`)
+	}
+}
+
+// A server is asked outside the run's lock, so a slow one holds up no other call of the run. The run can then end
+// meanwhile, and an answer that outlives its run changes nothing: the ledger's last entry stays the submission.
+func TestAnAnswerThatOutlivesItsRunIsNotWritten(t *testing.T) {
+	f := fetching()
+	asked, answerNow := make(chan struct{}), make(chan struct{})
+	f.answer = func(ctx context.Context, _ string, _ json.RawMessage, _ func(string) bool) ([]byte, error) {
+		close(asked)
+		select {
+		case <-answerNow:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return []byte(page), nil
+	}
+	s := mcpservertest.Serve(t, forwarding(f))
+	// Whatever fails below, the held call is let go before the server closes, which waits for it.
+	release := sync.OnceFunc(func() { close(answerNow) })
+	t.Cleanup(release)
+
+	late := make(chan outcome, 1)
+	fetcher := s.Session(t, mcpservertest.BuiltinRunner)
+	go func() {
+		result, err := fetcher.CallTool(t.Context(), &mcp.CallToolParams{Name: fetchTool, Arguments: fetch(s.Handle, source)})
+		if err != nil {
+			late <- outcome{text: err.Error(), isError: true}
+			return
+		}
+		late <- outcome{text: result.Content[0].(*mcp.TextContent).Text, isError: result.IsError}
+	}()
+	select {
+	case <-asked:
+	case got := <-late:
+		t.Fatalf("the call was answered before any server was asked: %s", got.text)
+	}
+
+	// The run's other calls are served while the server is still asked, and one of them ends the run.
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session)
+	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
+
+	release()
+	got := <-late
+	require.True(t, got.isError, got.text)
+	require.Equal(t, fmt.Sprintf("the run %q has ended: it has its submission", s.Handle), got.text)
+	stored := entries(t, s)
+	require.Len(t, stored, 4, "the case and the submission")
+	require.Equal(t, fleetv1alpha1.LedgerEntrySubmission, stored[3].Kind)
+}
