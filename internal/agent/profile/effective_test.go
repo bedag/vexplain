@@ -21,14 +21,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -40,9 +42,9 @@ import (
 const (
 	namespace = "vexplain-system"
 	modelName = "model-a"
-	// configMapName is the ConfigMap of the guidance of the specs that read one.
-	configMapName = "guidance"
-	// configMapKey is the key of that ConfigMap that holds the guidance.
+	// configMapName is the ConfigMap of the instructions of the specs that read one.
+	configMapName = "instructions"
+	// configMapKey is the key of that ConfigMap that holds the instructions.
 	configMapKey = "text"
 )
 
@@ -54,10 +56,18 @@ func model(tokens *int32) *configv1alpha1.ModelConfig {
 	}
 }
 
-// ready is a profile named name that uses modelName, whose status says it is Ready for its generation. A fake client
-// applies no defaults of the CRD, so the spec stays as spec says.
+// builtinRunner is vexplain's runner with the ModelConfig modelName.
+func builtinRunner() configv1alpha1.AgentRunner {
+	return configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+		Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: modelName}}}
+}
+
+// ready is a profile named name whose status says it is Ready for its generation. It runs on builtinRunner unless spec
+// names a runner. A fake client applies no defaults of the CRD, so the spec stays as spec says.
 func ready(name string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.AgentProfile {
-	spec.ModelRef = configv1alpha1.ModelConfigReference{Name: modelName}
+	if spec.Runner.Type == "" {
+		spec.Runner = builtinRunner()
+	}
 	return &configv1alpha1.AgentProfile{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 2},
 		Spec:       spec,
@@ -68,28 +78,22 @@ func ready(name string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.Ag
 	}
 }
 
-// reader is a client that holds objs.
-func reader(t *testing.T, objs ...client.Object) client.Reader {
+// newScheme knows the core API and the config API.
+func newScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, configv1alpha1.AddToScheme(scheme))
 	require.NoError(t, corev1.AddToScheme(scheme))
-	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+	return scheme
 }
 
-// defaultWorstCase is the worst case of the default limits with the embedded guidance.
-func defaultWorstCase() int64 { return worstCaseOf(prompt.Guidance()) }
-
-// worstCaseOf is the worst case of the default limits with the profile's guidance: the system prompt with an
-// investigation's guidance at its cap, maxSteps results at their cap, and as many answers of the model at the most that
-// a step may write.
-func worstCaseOf(guidance string) int64 {
-	system := prompt.System(guidance, strings.Repeat("x", prompt.InvestigationGuidanceMaxBytes))
-	return int64(prompt.EstimateTokens(system)) + 16000 + prompt.CoreToolSchemaTokens + profile.SearchedToolsTokens +
-		15*(4000+4096) + 4000
+// reader is a client that holds objs.
+func reader(t *testing.T, objs ...client.Object) client.Reader {
+	t.Helper()
+	return fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(objs...).Build()
 }
 
-func TestResolveAppliesTheDefaultsAndTheEmbeddedGuidance(t *testing.T) {
+func TestResolveAppliesTheDefaultsAndTheEmbeddedInstructions(t *testing.T) {
 	c := reader(t, ready(profile.DefaultName, configv1alpha1.AgentProfileSpec{}), model(ptr.To[int32](200000)))
 
 	got, err := profile.Resolve(context.Background(), c, namespace, profile.DefaultName)
@@ -98,25 +102,23 @@ func TestResolveAppliesTheDefaultsAndTheEmbeddedGuidance(t *testing.T) {
 	require.Equal(t, profile.Limits{
 		MaxSteps: 15, MaxTokens: 300000, TimeoutSeconds: 900, ToolTimeoutSeconds: 120,
 		ReservedTokens: 4000, ToolResultMaxTokens: 4000, CaseFileMaxTokens: 16000,
+		MaxConcurrentCases: 2, CompactionTriggerPercent: 60, KeepRecentToolResults: 3,
 	}, got.Limits)
-	require.Equal(t, prompt.Guidance(), got.Guidance)
+	require.Equal(t, prompt.Guidance(), got.Instructions)
 	sum := sha256.Sum256([]byte(prompt.Guidance()))
-	require.Equal(t, hex.EncodeToString(sum[:]), got.GuidanceSHA256)
-	require.Empty(t, got.GuidanceResourceVersion)
+	require.Equal(t, hex.EncodeToString(sum[:]), got.InstructionsSHA256)
+	require.Empty(t, got.InstructionsResourceVersion)
+	require.Equal(t, builtinRunner(), got.Runner)
 	require.Equal(t, modelName, got.Model.Name)
-	require.Equal(t, defaultWorstCase(), got.WorstCaseContextTokens)
-	withoutInvestigation := int64(prompt.EstimateTokens(prompt.System(prompt.Guidance(), ""))) + 16000 +
-		prompt.CoreToolSchemaTokens + profile.SearchedToolsTokens + 15*(4000+4096) + 4000
-	require.GreaterOrEqual(t, got.WorstCaseContextTokens-withoutInvestigation, int64(1024),
-		"an investigation's guidance counts at its cap, 4096 bytes")
 }
 
-func TestResolveKeepsTheLimitsAndToolsThatTheProfileSets(t *testing.T) {
-	tools := []configv1alpha1.AgentToolGrant{{Collector: "vulnerabilities", Operations: []string{"describe"}}}
+func TestResolveKeepsTheLimitsAndMCPServersThatTheProfileSets(t *testing.T) {
+	servers := []configv1alpha1.AgentMCPServer{{Name: "advisories", ToolNames: []string{"fetch"}}, {Name: "docs"}}
 	p := ready("small", configv1alpha1.AgentProfileSpec{
-		Limits: &configv1alpha1.AgentLimits{MaxSteps: ptr.To[int32](2), ToolResultMaxTokens: ptr.To[int32](1000),
-			ReservedTokens: ptr.To[int32](0)},
-		Tools: tools,
+		Limits: &configv1alpha1.AgentLimits{MaxSteps: ptr.To[int32](2), ReservedTokens: ptr.To[int32](0),
+			MaxConcurrentCases: ptr.To[int32](8),
+			Compaction:         &configv1alpha1.AgentCompaction{TriggerPercent: ptr.To[int32](0)}},
+		MCPServers: servers,
 	})
 	c := reader(t, p, model(ptr.To[int32](200000)))
 
@@ -124,17 +126,18 @@ func TestResolveKeepsTheLimitsAndToolsThatTheProfileSets(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, 2, got.Limits.MaxSteps)
-	require.Equal(t, 1000, got.Limits.ToolResultMaxTokens)
 	require.Equal(t, 0, got.Limits.ReservedTokens, "a reserve of 0 is the admin's, not a missing value")
 	require.Equal(t, 120, got.Limits.ToolTimeoutSeconds)
-	require.Equal(t, tools, got.Tools)
-	require.Equal(t, defaultWorstCase()-15*(4000+4096)-4000+2*(1000+4096), got.WorstCaseContextTokens)
+	require.Equal(t, 8, got.Limits.MaxConcurrentCases)
+	require.Equal(t, 0, got.Limits.CompactionTriggerPercent, "a trigger of 0 is the admin's, not a missing value")
+	require.Equal(t, 3, got.Limits.KeepRecentToolResults)
+	require.Equal(t, servers, got.MCPServers)
 }
 
-func TestResolveReadsTheGuidanceFromItsConfigMapInTheOperatorsNamespace(t *testing.T) {
+func TestResolveReadsTheInstructionsFromTheirConfigMapInTheOperatorsNamespace(t *testing.T) {
 	const text = "Look at the SBOM first."
-	p := ready("custom", configv1alpha1.AgentProfileSpec{Guidance: &configv1alpha1.AgentGuidance{
-		Type: configv1alpha1.AgentGuidanceConfigMap, ConfigMapRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey},
+	p := ready("custom", configv1alpha1.AgentProfileSpec{Instructions: &configv1alpha1.Instructions{
+		ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey},
 	}})
 	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: configMapName},
 		Data: map[string]string{configMapKey: text}}
@@ -143,9 +146,19 @@ func TestResolveReadsTheGuidanceFromItsConfigMapInTheOperatorsNamespace(t *testi
 	got, err := profile.Resolve(context.Background(), c, namespace, "custom")
 
 	require.NoError(t, err)
-	require.Equal(t, text, got.Guidance)
-	require.NotEmpty(t, got.GuidanceResourceVersion)
-	require.Equal(t, worstCaseOf(text), got.WorstCaseContextTokens)
+	require.Equal(t, text, got.Instructions)
+	require.NotEmpty(t, got.InstructionsResourceVersion)
+}
+
+func TestResolveTakesInlineInstructions(t *testing.T) {
+	const text = "Name the advisory that you rely on."
+	p := ready("inline", configv1alpha1.AgentProfileSpec{Instructions: &configv1alpha1.Instructions{Inline: ptr.To(text)}})
+
+	got, err := profile.Resolve(context.Background(), reader(t, p, model(ptr.To[int32](200000))), namespace, "inline")
+
+	require.NoError(t, err)
+	require.Equal(t, text, got.Instructions)
+	require.Empty(t, got.InstructionsResourceVersion)
 }
 
 func TestResolveRefusesAProfileThatIsNotReadyForItsGeneration(t *testing.T) {
@@ -163,53 +176,83 @@ func TestResolveRefusesAProfileThatIsNotReadyForItsGeneration(t *testing.T) {
 	}
 }
 
+// A foreign runner brings its own model, so its profile is Ready without a ModelConfig.
+func TestAnExternalRunnerNeedsNoModelConfig(t *testing.T) {
+	const foreign = "foreign"
+	runner := configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal, External: &configv1alpha1.ExternalRunner{
+		URL: "https://agent.example/a2a", Audience: "agent-a",
+		ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: "triage"}}}
+	p := &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: foreign, Generation: 1},
+		Spec: configv1alpha1.AgentProfileSpec{Runner: runner}}
+	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(p).
+		WithStatusSubresource(&configv1alpha1.AgentProfile{}).Build()
+	r := &profile.AgentProfileReconciler{Client: c, Scheme: c.Scheme(), OperatorNamespace: namespace,
+		Recorder: events.NewFakeRecorder(1)}
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: foreign}})
+
+	require.NoError(t, err)
+	var got configv1alpha1.AgentProfile
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: foreign}, &got))
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady), "%v",
+		got.Status.Conditions)
+	effective, err := profile.Resolve(context.Background(), c, namespace, foreign)
+	require.NoError(t, err)
+	require.Equal(t, runner, effective.Runner)
+	require.Equal(t, prompt.Guidance(), effective.Instructions)
+	require.Empty(t, effective.Model.Name)
+}
+
 // Load is what the controller sets the Ready condition from. Each problem carries the reason of the condition.
 func TestLoadNamesWhyAProfileCantBeUsed(t *testing.T) {
-	inConfigMap := &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceConfigMap,
-		ConfigMapRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey}}
+	inConfigMap := &configv1alpha1.Instructions{
+		ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey}}
 	tests := map[string]struct {
 		spec      configv1alpha1.AgentProfileSpec
 		objs      []client.Object
 		reason    string
-		worstCase bool
 		inMessage string
 	}{
 		"no window": {
-			objs: []client.Object{model(nil)}, reason: configv1alpha1.ReasonContextWindowUnknown, worstCase: true,
-			inMessage: modelName,
+			objs: []client.Object{model(nil)}, reason: configv1alpha1.ReasonContextWindowUnknown, inMessage: modelName,
 		},
-		"a window below the worst case": {
-			objs: []client.Object{model(ptr.To[int32](50000))}, reason: configv1alpha1.ReasonExceedsContextWindow,
-			worstCase: true, inMessage: "50000",
-		},
-		"no ModelConfig": {reason: configv1alpha1.ReasonModelConfigMissing, worstCase: true, inMessage: modelName},
+		"no ModelConfig": {reason: configv1alpha1.ReasonModelConfigMissing, inMessage: modelName},
 		"no ConfigMap": {
-			spec: configv1alpha1.AgentProfileSpec{Guidance: inConfigMap},
-			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonGuidanceMissing,
+			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
+			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonInstructionsMissing,
 			inMessage: namespace + "/" + configMapName,
 		},
 		"a ConfigMap without the key": {
-			spec: configv1alpha1.AgentProfileSpec{Guidance: inConfigMap},
+			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
 			objs: []client.Object{model(ptr.To[int32](200000)), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: configMapName}, Data: map[string]string{"other": "x"}}},
-			reason: configv1alpha1.ReasonGuidanceMissing, inMessage: `"` + configMapKey + `"`,
+			reason: configv1alpha1.ReasonInstructionsMissing, inMessage: `"` + configMapKey + `"`,
 		},
 		"a ConfigMap with only blanks under the key": {
-			spec: configv1alpha1.AgentProfileSpec{Guidance: inConfigMap},
+			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
 			objs: []client.Object{model(ptr.To[int32](200000)), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: configMapName}, Data: map[string]string{configMapKey: " \n"}}},
-			reason: configv1alpha1.ReasonGuidanceMissing, inMessage: `"` + configMapKey + `"`,
+			reason: configv1alpha1.ReasonInstructionsMissing, inMessage: `"` + configMapKey + `"`,
 		},
 		"a ConfigMap of the same name in another namespace": {
-			spec: configv1alpha1.AgentProfileSpec{Guidance: inConfigMap},
+			spec: configv1alpha1.AgentProfileSpec{Instructions: inConfigMap},
 			objs: []client.Object{model(ptr.To[int32](200000)), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: configMapName}, Data: map[string]string{configMapKey: "x"}}},
-			reason: configv1alpha1.ReasonGuidanceMissing, inMessage: namespace + "/" + configMapName,
+			reason: configv1alpha1.ReasonInstructionsMissing, inMessage: namespace + "/" + configMapName,
 		},
-		"a type of guidance that this version doesn't know": {
-			spec: configv1alpha1.AgentProfileSpec{Guidance: &configv1alpha1.AgentGuidance{Type: "Inline"}},
+		"a type of runner that this version doesn't know": {
+			spec: configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: "Hosted"}},
 			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonUnknownValue,
-			inMessage: "Inline",
+			inMessage: "Hosted",
+		},
+		"a Builtin runner without its member": {
+			spec: configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin}},
+			objs: []client.Object{model(ptr.To[int32](200000))}, reason: configv1alpha1.ReasonInvalid,
+			inMessage: "spec.runner.builtin",
+		},
+		"an External runner without its member": {
+			spec:   configv1alpha1.AgentProfileSpec{Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal}},
+			reason: configv1alpha1.ReasonInvalid, inMessage: "spec.runner.external",
 		},
 	}
 	for name, tt := range tests {
@@ -222,12 +265,8 @@ func TestLoadNamesWhyAProfileCantBeUsed(t *testing.T) {
 			require.True(t, errors.As(err, &problem), "%v", err)
 			require.Equal(t, tt.reason, problem.Reason)
 			require.Contains(t, problem.Message, tt.inMessage)
-			require.Empty(t, got.Guidance, "a profile that can't be used is never given the embedded text instead")
-			if tt.worstCase {
-				require.Equal(t, defaultWorstCase(), got.WorstCaseContextTokens)
-			} else {
-				require.Zero(t, got.WorstCaseContextTokens)
-			}
+			require.Equal(t, profile.Effective{}, got,
+				"a profile that can't be used is never given the embedded text instead, nor anything else to run with")
 		})
 	}
 }

@@ -145,6 +145,26 @@ type CollectorPolicy struct {
 	DeniedPermissions []PermissionRule `json:"deniedPermissions,omitempty"`
 }
 
+// AgentState says whether the agent works. Open enum; more values may follow.
+// +kubebuilder:validation:Enum=Enabled;Disabled
+type AgentState string
+
+const (
+	// AgentStateEnabled lets the hub hand cases out. It is the default.
+	AgentStateEnabled AgentState = "Enabled"
+	// AgentStateDisabled stops every hand-out, cancels the running cases and makes vexplain-mcp refuse case calls.
+	AgentStateDisabled AgentState = "Disabled"
+)
+
+// AgentSettings hold what an admin decides about the agent on the whole.
+type AgentSettings struct {
+	// state is Enabled, the default, or Disabled, which stops the agent's work on every case. More values may follow;
+	// one that the operator doesn't know stops the agent too.
+	// +optional
+	// +kubebuilder:default=Enabled
+	State *AgentState `json:"state,omitempty"`
+}
+
 // OperatorConfigSpec defines the desired state of OperatorConfig.
 // Every field is optional, so an empty spec gives a working base setup.
 type OperatorConfigSpec struct {
@@ -166,6 +186,9 @@ type OperatorConfigSpec struct {
 	// operator grants declared permissions and applies the default deny list.
 	// +optional
 	Collectors *CollectorPolicy `json:"collectors,omitempty"`
+	// agent holds the switch of the agent. When it is absent, the agent is enabled.
+	// +optional
+	Agent *AgentSettings `json:"agent,omitempty"`
 }
 
 // OperatorConfigStatus defines the observed state of OperatorConfig.

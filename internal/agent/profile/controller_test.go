@@ -19,7 +19,6 @@ package profile_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -45,11 +44,10 @@ var _ = Describe("AgentProfile", func() {
 		interval = 100 * time.Millisecond
 		// agentProfileInvalid is the reason of the event that reports a profile that can't be used.
 		agentProfileInvalid = "AgentProfileInvalid"
-		// guidanceKey is the key of the specs' ConfigMaps that holds the guidance.
-		guidanceKey = "guidance.md"
-		// fits and tooSmall are context windows that the default limits fit in, and don't.
-		fits     = int32(200000)
-		tooSmall = int32(50000)
+		// instructionsKey is the key of the specs' ConfigMaps that holds the instructions.
+		instructionsKey = "instructions.md"
+		// window is a context window that a ModelConfig states.
+		window = int32(200000)
 	)
 
 	// createModel creates a ModelConfig with the context window tokens, or none for nil, and returns its name.
@@ -105,28 +103,28 @@ var _ = Describe("AgentProfile", func() {
 		}
 	}
 
-	// fromConfigMap is the guidance of the ConfigMap named name.
-	fromConfigMap := func(name string) *configv1alpha1.AgentGuidance {
-		return &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceConfigMap,
-			ConfigMapRef: &configv1alpha1.ConfigMapKeyRef{Name: name, Key: guidanceKey}}
+	// fromConfigMap is the instructions of the ConfigMap named name.
+	fromConfigMap := func(name string) *configv1alpha1.Instructions {
+		return &configv1alpha1.Instructions{
+			ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: name, Key: instructionsKey}}
 	}
 
-	// guidanceConfigMap is a ConfigMap in namespace, named name, that holds text under guidanceKey.
-	guidanceConfigMap := func(namespace, name, text string) *corev1.ConfigMap {
+	// instructionsConfigMap is a ConfigMap in namespace, named name, that holds text under instructionsKey.
+	instructionsConfigMap := func(namespace, name, text string) *corev1.ConfigMap {
 		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
-			Data: map[string]string{guidanceKey: text}}
+			Data: map[string]string{instructionsKey: text}}
 	}
 
-	It("is created at start as default, with the embedded guidance, and an admin's edits stay", func() {
+	It("is created at start as default, with the embedded instructions, and an admin's edits stay", func() {
 		key := client.ObjectKey{Name: profile.DefaultName}
 		var created configv1alpha1.AgentProfile
 		Eventually(func() error { return k8sClient.Get(ctx, key, &created) }, timeout, interval).Should(Succeed())
-		Expect(created.Spec.ModelRef.Name).To(Equal(profile.DefaultName))
-		Expect(created.Spec.Guidance).To(Equal(&configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceEmbedded}))
-		Expect(created.Spec.Tools).To(Equal([]configv1alpha1.AgentToolGrant{
-			{Collector: "vulnerabilities", Operations: []string{"describe"}},
-			{Collector: advisoriesName, Operations: []string{"fetch"}}}),
-			"describe, without which the agent can never show a fix, and fetch, which reads the advisories it links to")
+		Expect(created.Spec.Runner).To(Equal(configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+			Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: profile.DefaultName}}}))
+		Expect(created.Spec.Instructions).To(BeNil(), "absent instructions are the embedded ones")
+		Expect(created.Spec.MCPServers).To(Equal([]configv1alpha1.AgentMCPServer{
+			{Name: advisoriesName, ToolNames: []string{"fetch"}}}),
+			"fetch, which reads the advisories that a finding links to")
 
 		By("leaving a default that an admin changed as it is")
 		// The controller writes the status of the profile meanwhile, so a write of the spec is tried again on a
@@ -157,10 +155,10 @@ var _ = Describe("AgentProfile", func() {
 		var again configv1alpha1.AgentProfile
 		Expect(k8sClient.Get(ctx, key, &again)).To(Succeed())
 		Expect(again.Spec.Limits.MaxSteps).To(Equal(ptr.To[int32](15)))
-		Expect(again.Spec.Guidance.Type).To(Equal(configv1alpha1.AgentGuidanceEmbedded))
+		Expect(again.Spec.Runner.Type).To(Equal(configv1alpha1.RunnerBuiltin))
 	})
 
-	It("is not Ready, with ContextWindowUnknown, while its model states no context window", func() {
+	It("is not Ready, with ContextWindowUnknown, while its model states no context window, and Ready once it does", func() {
 		model := createModel(nil)
 		obj := agentProfile(apiName("no-window"), model, configv1alpha1.AgentProfileSpec{})
 		createObject(obj)
@@ -168,55 +166,36 @@ var _ = Describe("AgentProfile", func() {
 		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonContextWindowUnknown)
 		Expect(ready.Message).To(ContainSubstring(model))
 		expectStalled(got, configv1alpha1.ReasonContextWindowUnknown)
-		Expect(got.Status.WorstCaseContextTokens).To(HaveValue(BeNumerically(">", 0)),
-			"the worst case is known without a window, and tells an admin which window it needs")
-	})
-
-	It("is not Ready, with ExceedsContextWindow, over the window, and Ready once the window holds the worst case", func() {
-		model := createModel(ptr.To(tooSmall))
-		obj := agentProfile(apiName("window"), model, configv1alpha1.AgentProfileSpec{})
-		createObject(obj)
-
-		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonExceedsContextWindow)
-		expectStalled(got, configv1alpha1.ReasonExceedsContextWindow)
-		worst := ptr.Deref(got.Status.WorstCaseContextTokens, 0)
-		// The defaults: 16000 for the case file, 15 results of 4000, 4000 reserved and 4000 for the tools that a
-		// search loads, besides the prompt and the core tools.
-		Expect(worst).To(BeNumerically(">", 16000+15*(4000+4096)+4000+4000))
-		Expect(ready.Message).To(ContainSubstring(strconv.FormatInt(worst, 10)))
-		Expect(ready.Message).To(ContainSubstring(strconv.Itoa(int(tooSmall))))
 		Eventually(invalidEvents(obj.Name), timeout, interval).Should(HaveLen(1))
 
-		By("stating a window that the worst case fits in")
+		By("stating a window")
 		var m configv1alpha1.ModelConfig
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: model}, &m)).To(Succeed())
-		m.Spec.ContextWindowTokens = ptr.To(fits)
+		m.Spec.ContextWindowTokens = ptr.To(window)
 		Expect(k8sClient.Update(ctx, &m)).To(Succeed())
 
 		got, _ = expectProfile(obj.Name, metav1.ConditionTrue, configv1alpha1.ReasonValid)
-		Expect(got.Status.WorstCaseContextTokens).To(Equal(ptr.To(worst)))
 		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeNil())
 
-		By("resolving the profile with its defaults and the embedded guidance")
+		By("resolving the profile with its defaults and the embedded instructions")
 		effective, err := profile.Resolve(ctx, k8sClient, operatorNamespace, obj.Name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(effective.Limits.MaxSteps).To(Equal(15))
-		Expect(effective.Guidance).To(Equal(prompt.Guidance()))
-		Expect(effective.GuidanceResourceVersion).To(BeEmpty())
+		Expect(effective.Limits.MaxConcurrentCases).To(Equal(2))
+		Expect(effective.Instructions).To(Equal(prompt.Guidance()))
+		Expect(effective.InstructionsResourceVersion).To(BeEmpty())
 		Expect(effective.Model.Name).To(Equal(model))
-		Expect(effective.WorstCaseContextTokens).To(Equal(worst))
 	})
 
-	It("is not Ready while its guidance ConfigMap is missing, with no fallback to the embedded text", func() {
-		model := createModel(ptr.To(fits))
-		name := apiName("guidance")
-		obj := agentProfile(apiName("guidance"), model, configv1alpha1.AgentProfileSpec{Guidance: fromConfigMap(name)})
+	It("is not Ready while its instructions' ConfigMap is missing, with no fallback to the embedded text", func() {
+		model := createModel(ptr.To(window))
+		name := apiName("instructions")
+		obj := agentProfile(apiName("instructions"), model, configv1alpha1.AgentProfileSpec{Instructions: fromConfigMap(name)})
 		createObject(obj)
 
-		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonGuidanceMissing)
+		got, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonInstructionsMissing)
 		Expect(ready.Message).To(ContainSubstring(operatorNamespace + "/" + name))
-		expectStalled(got, configv1alpha1.ReasonGuidanceMissing)
-		Expect(got.Status.WorstCaseContextTokens).To(BeNil(), "without its guidance the worst case isn't known")
+		expectStalled(got, configv1alpha1.ReasonInstructionsMissing)
 
 		By("recording an AgentProfileInvalid event")
 		Eventually(invalidEvents(obj.Name), timeout, interval).Should(HaveLen(1))
@@ -230,26 +209,26 @@ var _ = Describe("AgentProfile", func() {
 
 		By("taking the ConfigMap's text once it exists")
 		const text = "Look at the image's SBOM first."
-		configMap := guidanceConfigMap(operatorNamespace, name, text)
+		configMap := instructionsConfigMap(operatorNamespace, name, text)
 		createObject(configMap)
 		expectProfile(obj.Name, metav1.ConditionTrue, configv1alpha1.ReasonValid)
 
 		effective, err := profile.Resolve(ctx, k8sClient, operatorNamespace, obj.Name)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(effective.Guidance).To(Equal(text))
+		Expect(effective.Instructions).To(Equal(text))
 		sum := sha256.Sum256([]byte(text))
-		Expect(effective.GuidanceSHA256).To(Equal(hex.EncodeToString(sum[:])))
-		Expect(effective.GuidanceResourceVersion).To(Equal(configMap.ResourceVersion))
+		Expect(effective.InstructionsSHA256).To(Equal(hex.EncodeToString(sum[:])))
+		Expect(effective.InstructionsResourceVersion).To(Equal(configMap.ResourceVersion))
 	})
 
 	It("refuses a ConfigMap outside the operator's namespace", func() {
-		model := createModel(ptr.To(fits))
+		model := createModel(ptr.To(window))
 		name := apiName("elsewhere")
-		createObject(guidanceConfigMap(metav1.NamespaceDefault, name, "Text from another namespace."))
-		obj := agentProfile(apiName("elsewhere"), model, configv1alpha1.AgentProfileSpec{Guidance: fromConfigMap(name)})
+		createObject(instructionsConfigMap(metav1.NamespaceDefault, name, "Text from another namespace."))
+		obj := agentProfile(apiName("elsewhere"), model, configv1alpha1.AgentProfileSpec{Instructions: fromConfigMap(name)})
 		createObject(obj)
 
-		_, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonGuidanceMissing)
+		_, ready := expectProfile(obj.Name, metav1.ConditionFalse, configv1alpha1.ReasonInstructionsMissing)
 		Expect(ready.Message).To(ContainSubstring(operatorNamespace + "/" + name))
 	})
 

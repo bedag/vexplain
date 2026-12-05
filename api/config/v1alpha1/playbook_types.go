@@ -124,6 +124,115 @@ type PlaybookSpec struct {
 	// match narrows the clusters and namespaces whose resources the playbook covers.
 	// +optional
 	Match *PlaybookMatch `json:"match,omitempty"`
+	// triage lets an agent investigate the findings that the rules leave open. Without it, the playbook has no cases.
+	// +optional
+	Triage *PlaybookTriage `json:"triage,omitempty"`
+}
+
+// AgentProfileReference names an AgentProfile.
+type AgentProfileReference struct {
+	// name is the name of the AgentProfile.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name,omitempty"`
+}
+
+// PlaybookTriage is what the agent gets for a case of the playbook, and what a pass or a skip that it proposes needs.
+type PlaybookTriage struct {
+	// agentProfileRef names the AgentProfile that investigates the cases: the runner, its MCP servers and its limits.
+	// +required
+	AgentProfileRef AgentProfileReference `json:"agentProfileRef,omitzero"`
+	// instructions are the use case's procedure.
+	// +optional
+	Instructions *Instructions `json:"instructions,omitempty"`
+	// evidence is all the evidence that the agent gets. Without it, the agent gets the finding alone.
+	// +optional
+	Evidence *TriageEvidence `json:"evidence,omitempty"`
+	// matchConditions narrow the playbook's cases: a case is investigated only when every expression is true.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	MatchConditions []MatchCondition `json:"matchConditions,omitempty"`
+	// validations say what a pass or a skip that the agent proposes needs: each expression must be true. Without any,
+	// the agent proposes no pass and no skip, only fail and warn.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	Validations []TriageValidation `json:"validations,omitempty"`
+}
+
+// TriageEvidence lists the types of the records, which the hub already holds, that the agent may read. A type is named
+// once across both lists.
+// +kubebuilder:validation:XValidation:rule="!has(self.include) || !has(self.onDemand) || self.include.all(i, !self.onDemand.exists(o, o.type == i.type))",message="a type is named once across include and onDemand"
+type TriageEvidence struct {
+	// include lists the types whose records are in the case from the start.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.type == x.type))",message="a type is named once across include and onDemand"
+	Include []TriageEvidenceType `json:"include,omitempty"`
+	// onDemand lists the types whose records the agent may read when it wants them.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, y.type == x.type))",message="a type is named once across include and onDemand"
+	OnDemand []TriageEvidenceType `json:"onDemand,omitempty"`
+}
+
+// TriageEvidenceType names the records of one type that the agent may read, as a rule's input names them.
+type TriageEvidenceType struct {
+	// type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1alpha1.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$`
+	Type string `json:"type,omitempty"`
+	// key is CEL over case that gives the key of the records to read. Without it, the records are those about the
+	// case's subject.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	Key *string `json:"key,omitempty"`
+}
+
+// MatchCondition is a named CEL expression that a case must meet, as a ValidatingAdmissionPolicy's matchConditions.
+type MatchCondition struct {
+	// name identifies the condition in the list.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name,omitempty"`
+	// expression is the CEL, over case, that must be true.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	Expression string `json:"expression,omitempty"`
+}
+
+// TriageValidation is a named CEL expression that a proposed pass or skip must meet, with the message that a refused
+// proposal gets, as a ValidatingAdmissionPolicy's validations.
+type TriageValidation struct {
+	// name identifies the validation in the list.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name,omitempty"`
+	// expression is the CEL that must be true.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	Expression string `json:"expression,omitempty"`
+	// message says why a proposal that fails the expression is refused.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	Message string `json:"message,omitempty"`
 }
 
 // PlaybookStatus is what the operator found when it checked the playbook.

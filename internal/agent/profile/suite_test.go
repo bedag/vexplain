@@ -40,9 +40,9 @@ import (
 // The specs are in the external package profile_test, as those of the other controller packages are.
 
 const (
-	// operatorNamespace is the namespace the controller under test runs in, where its guidance must be.
+	// operatorNamespace is the namespace the controller under test runs in, where its instructions must be.
 	operatorNamespace = "vexplain-system"
-	// advisoriesName is the collector that the default profile grants a tool of.
+	// advisoriesName is the MCPServer that the default profile allows a tool of.
 	advisoriesName = "advisories"
 	// eventRegardingField and eventReasonField are the fields of an event that hold the name of its object and its
 	// reason, which the specs select events by.
@@ -102,9 +102,11 @@ func createObject(obj client.Object) {
 	})
 }
 
-// agentProfile returns an AgentProfile named name that uses the ModelConfig model, with spec as it is otherwise.
+// agentProfile returns an AgentProfile named name that runs on vexplain's runner with the ModelConfig model, with spec
+// as it is otherwise.
 func agentProfile(name, model string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.AgentProfile {
-	spec.ModelRef = configv1alpha1.ModelConfigReference{Name: model}
+	spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+		Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: model}}}
 	return &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
 }
 

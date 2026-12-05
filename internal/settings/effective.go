@@ -58,6 +58,9 @@ type Effective struct {
 	// when the OperatorConfig sets no list, and an empty, non-nil list when the admin sets one that
 	// is empty, which denies nothing.
 	DeniedPermissions []configv1alpha1.PermissionRule
+	// AgentDisabled says that the agent must do no work: spec.agent.state is Disabled, or a state that this version of
+	// the operator doesn't know, since an unknown value never means "go".
+	AgentDisabled bool
 }
 
 // DefaultDeniedPermissions is the deny list when the OperatorConfig sets none: no collector may list
@@ -117,6 +120,12 @@ func Load(ctx context.Context, r client.Reader) (Effective, error) {
 			}
 			effective.DeniedPermissions = denied
 		}
+	}
+	if agent := operatorConfig.Spec.Agent; agent != nil {
+		state := ptr.Deref(agent.State, configv1alpha1.AgentStateEnabled)
+		// The API server defaults an absent state. A client that skips the schema, such as a fake client, can return an
+		// empty one.
+		effective.AgentDisabled = state != configv1alpha1.AgentStateEnabled && state != ""
 	}
 	return effective, nil
 }

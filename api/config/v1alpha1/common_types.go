@@ -26,6 +26,24 @@ package v1alpha1
 // value. An empty value asks for nothing.
 const AnnotationRunNow = "vexplain.bedag.ch/run-now"
 
+// LabelMCPHeaders, with the value "true", marks a Secret of the operator's namespace whose value an MCPServer may send
+// as a header. A Secret without it is never read for a header.
+const LabelMCPHeaders = "vexplain.bedag.ch/mcp-headers"
+
+// Instructions hold text for the agent: inline, or from a ConfigMap in the operator's namespace. At most one is set.
+// +kubebuilder:validation:XValidation:rule="!(has(self.inline) && has(self.configMapKeyRef))",message="instructions are inline or from a ConfigMap, not both"
+type Instructions struct {
+	// inline is the text itself.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=16384
+	Inline *string `json:"inline,omitempty"`
+	// configMapKeyRef names the ConfigMap in the operator's namespace, and the key of its data, that hold the text. A
+	// ConfigMap that is missing, or holds no text under the key, is never replaced by other text.
+	// +optional
+	ConfigMapKeyRef *ConfigMapKeyRef `json:"configMapKeyRef,omitempty"`
+}
+
 // SecretKeyRef points to one key of a Secret in the operator's namespace. The config kinds are
 // cluster-scoped, so the namespace is not part of the reference: it is always the operator's.
 type SecretKeyRef struct {
@@ -176,17 +194,14 @@ const (
 )
 
 // Reasons that the Ready condition of an AgentProfile takes when a case can't run with it. Its message names the
-// ConfigMap, the ModelConfig or the numbers at fault. The set is open too.
+// ConfigMap or the ModelConfig at fault. The set is open too.
 const (
-	// ReasonGuidanceMissing means the ConfigMap of the guidance doesn't exist in the operator's namespace, or holds no
-	// text under the key. Ready is False, and the operator never falls back to the embedded text.
-	ReasonGuidanceMissing = "GuidanceMissing"
-	// ReasonModelConfigMissing means the ModelConfig that the profile names doesn't exist. Ready is False.
+	// ReasonInstructionsMissing means the ConfigMap of the instructions doesn't exist in the operator's namespace, or
+	// holds no text under the key. Ready is False, and the operator never falls back to the embedded text.
+	ReasonInstructionsMissing = "InstructionsMissing"
+	// ReasonModelConfigMissing means the ModelConfig that the profile's runner names doesn't exist. Ready is False.
 	ReasonModelConfigMissing = "ModelConfigMissing"
-	// ReasonContextWindowUnknown means the ModelConfig that the profile names states no contextWindowTokens, so the
-	// operator can't tell whether the limits fit the model. Ready is False.
+	// ReasonContextWindowUnknown means the ModelConfig that the profile's runner names states no contextWindowTokens,
+	// which vexplain's runner compacts at and stops at. Ready is False.
 	ReasonContextWindowUnknown = "ContextWindowUnknown"
-	// ReasonExceedsContextWindow means the worst case of the profile's limits is above the model's contextWindowTokens.
-	// Ready is False, and the message gives both.
-	ReasonExceedsContextWindow = "ExceedsContextWindow"
 )

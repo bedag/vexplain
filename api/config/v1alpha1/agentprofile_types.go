@@ -48,35 +48,128 @@ type ConfigMapKeyRef struct {
 	Key string `json:"key,omitempty"`
 }
 
-// AgentGuidanceType says where the editable guidance of an AgentProfile comes from. Open enum; more values may follow,
-// such as Inline.
-// +kubebuilder:validation:Enum=Embedded;ConfigMap
-type AgentGuidanceType string
-
-const (
-	// AgentGuidanceEmbedded is the guidance that the operator ships in its binary.
-	AgentGuidanceEmbedded AgentGuidanceType = "Embedded"
-	// AgentGuidanceConfigMap is the text under a key of a ConfigMap in the operator's namespace.
-	AgentGuidanceConfigMap AgentGuidanceType = "ConfigMap"
-)
-
-// AgentGuidance says where the editable part of the agent's prompt comes from. The guidance follows the core prompt,
-// which the operator owns, and can't replace it.
-// +kubebuilder:validation:XValidation:rule="has(self.configMapRef) == (self.type == 'ConfigMap')",message="configMapRef is set exactly when type is ConfigMap"
-type AgentGuidance struct {
-	// type is where the guidance comes from: Embedded, the text that the operator ships, or ConfigMap, the text that
-	// configMapRef names. More values may follow.
+// ServiceAccountReference names a ServiceAccount.
+type ServiceAccountReference struct {
+	// namespace is the namespace of the ServiceAccount.
 	// +required
-	Type AgentGuidanceType `json:"type,omitempty"`
-	// configMapRef names the ConfigMap in the operator's namespace, and the key of its data, that hold the guidance.
-	// It is set exactly when type is ConfigMap. A ConfigMap that is missing, or holds no text under the key, makes the
-	// profile Ready=False: the operator never falls back to the embedded text.
-	// +optional
-	ConfigMapRef *ConfigMapKeyRef `json:"configMapRef,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Namespace string `json:"namespace,omitempty"`
+	// name is the name of the ServiceAccount.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name,omitempty"`
 }
 
-// AgentLimits bound the agent's work on one case. Tokens are estimated as bytes / 4.
+// RunnerType says who runs the agent. Open enum; more values may follow.
+// +kubebuilder:validation:Enum=Builtin;External
+type RunnerType string
+
+const (
+	// RunnerBuiltin is vexplain's own runner, which drives a model that a ModelConfig names.
+	RunnerBuiltin RunnerType = "Builtin"
+	// RunnerExternal is an agent that another system hosts, and that vexplain reaches over A2A.
+	RunnerExternal RunnerType = "External"
+)
+
+// AgentRunner says who investigates a case. It sets the member that its type names, and no other.
+// +kubebuilder:validation:XValidation:rule="has(self.builtin) == (self.type == 'Builtin') && has(self.external) == (self.type == 'External')",message="the runner sets the member that its type names, and no other"
+type AgentRunner struct {
+	// type is who runs the agent: Builtin, vexplain's runner, or External, an agent that vexplain reaches over A2A.
+	// More values may follow.
+	// +required
+	Type RunnerType `json:"type,omitempty"`
+	// builtin configures vexplain's runner. It is set exactly when type is Builtin.
+	// +optional
+	Builtin *BuiltinRunner `json:"builtin,omitempty"`
+	// external names the agent that runs the cases. It is set exactly when type is External.
+	// +optional
+	External *ExternalRunner `json:"external,omitempty"`
+}
+
+// BuiltinRunner configures vexplain's runner.
+type BuiltinRunner struct {
+	// modelRef names the ModelConfig of the model that the runner drives.
+	// +required
+	ModelRef ModelConfigReference `json:"modelRef,omitzero"`
+}
+
+// ExternalRunner names an agent that vexplain hands cases to over A2A, and the identity that the agent calls
+// vexplain-mcp with.
+type ExternalRunner struct {
+	// url is the agent's A2A endpoint. HTTPS only.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https://`
+	URL string `json:"url,omitempty"`
+	// audience is the audience of the ServiceAccount token that vexplain sends the agent.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Audience string `json:"audience,omitempty"`
+	// serviceAccountRef names the ServiceAccount that the agent calls vexplain-mcp with, the only one that may work on
+	// the profile's cases.
+	// +required
+	ServiceAccountRef ServiceAccountReference `json:"serviceAccountRef,omitzero"`
+	// caBundle holds the PEM certificates that the agent's certificate is checked against. Without it, the system's
+	// roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
+	// +optional
+	// +kubebuilder:validation:MaxLength=87384
+	CABundle []byte `json:"caBundle,omitempty"`
+}
+
+// AgentMCPServer lets the agent use tools of one MCPServer.
+type AgentMCPServer struct {
+	// name is the name of the MCPServer.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name,omitempty"`
+	// toolNames narrow the MCPServer's toolNames, and never widen them. When it is absent, the agent may use every
+	// tool that the MCPServer allows.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=128
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9_.-]+$`
+	ToolNames []string `json:"toolNames,omitempty"`
+}
+
+// AgentCompaction says when vexplain's runner keeps a case's context small: above triggerPercent of the model's
+// context window, it replaces the tool results older than the last keepRecentToolResults, in the request alone, with
+// one line that names the entry.
+type AgentCompaction struct {
+	// triggerPercent is the share of the model's context window, in percent, above which the runner compacts. 0 turns
+	// compaction off. It defaults to 60.
+	// +optional
+	// +kubebuilder:default=60
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=90
+	// +kubebuilder:validation:XValidation:rule="self == 0 || self >= 10",message="triggerPercent is 0, or from 10 to 90"
+	TriggerPercent *int32 `json:"triggerPercent,omitempty"`
+	// keepRecentToolResults is how many of the latest tool results a compaction keeps. It defaults to 3.
+	// +optional
+	// +kubebuilder:default=3
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
+	KeepRecentToolResults *int32 `json:"keepRecentToolResults,omitempty"`
+}
+
+// AgentLimits bound the agent's work. maxConcurrentCases and timeoutSeconds are the hub's, and hold for every runner;
+// the others are vexplain's runner's. Tokens are estimated as bytes / 4.
 type AgentLimits struct {
+	// maxConcurrentCases is the most cases of the profile that run at a time; the others wait. It defaults to 2.
+	// +optional
+	// +kubebuilder:default=2
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	MaxConcurrentCases *int32 `json:"maxConcurrentCases,omitempty"`
 	// maxSteps is the most model calls with tools that a case takes. It defaults to 15.
 	// +optional
 	// +kubebuilder:default=15
@@ -90,7 +183,7 @@ type AgentLimits struct {
 	// +kubebuilder:validation:Minimum=1000
 	// +kubebuilder:validation:Maximum=10000000
 	MaxTokens *int32 `json:"maxTokens,omitempty"`
-	// timeoutSeconds bounds a whole case, in seconds. It defaults to 900.
+	// timeoutSeconds bounds a whole case, in seconds, from its hand-out. It defaults to 900.
 	// +optional
 	// +kubebuilder:default=900
 	// +kubebuilder:validation:Minimum=30
@@ -122,57 +215,45 @@ type AgentLimits struct {
 	// +kubebuilder:validation:Minimum=1000
 	// +kubebuilder:validation:Maximum=131072
 	CaseFileMaxTokens *int32 `json:"caseFileMaxTokens,omitempty"`
-}
-
-// AgentToolGrant lets the agent use tools of one collector.
-type AgentToolGrant struct {
-	// collector is the name of the Collector whose tools the agent may use.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
-	Collector string `json:"collector,omitempty"`
-	// operations are the operations of the collector that the agent may use. When it is absent or empty, the agent may
-	// use every operation that the collector runs.
+	// compaction says when vexplain's runner keeps a case's context small. Each field that is absent takes its default.
 	// +optional
-	// +listType=set
-	// +kubebuilder:validation:MaxItems=64
-	// +kubebuilder:validation:items:MinLength=1
-	// +kubebuilder:validation:items:MaxLength=63
-	Operations []string `json:"operations,omitempty"`
+	// +kubebuilder:default={}
+	Compaction *AgentCompaction `json:"compaction,omitempty"`
 }
 
-// AgentProfileSpec holds what the agent works with: the model, the guidance, the limits and the tools.
+// AgentProfileSpec holds who investigates and within which limits: the runner, the instructions, the MCP servers and
+// the limits.
 type AgentProfileSpec struct {
-	// modelRef names the ModelConfig of the model that the agent uses.
+	// runner says who investigates a case: vexplain's runner with a model, or an agent that vexplain reaches over A2A.
 	// +required
-	ModelRef ModelConfigReference `json:"modelRef,omitzero"`
-	// guidance says where the editable part of the prompt comes from. It defaults to the embedded text.
+	Runner AgentRunner `json:"runner,omitzero"`
+	// instructions follow vexplain's contract and a playbook's instructions in every case of the profile. When it is
+	// absent, the agent gets the instructions that vexplain ships.
 	// +optional
-	// +kubebuilder:default={type: Embedded}
-	Guidance *AgentGuidance `json:"guidance,omitempty"`
-	// limits bound the agent's work on one case. Each limit that is absent takes its default.
+	Instructions *Instructions `json:"instructions,omitempty"`
+	// mcpServers are the MCPServers whose tools the agent may use, each named once, besides vexplain's own tools, which
+	// it always has. When it is absent, the agent has vexplain's tools only.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	MCPServers []AgentMCPServer `json:"mcpServers,omitempty"`
+	// limits bound the agent's work. Each limit that is absent takes its default.
 	// +optional
 	// +kubebuilder:default={}
 	Limits *AgentLimits `json:"limits,omitempty"`
-	// tools are the collectors whose tools the agent may use, each named once, besides vexplain's core tools, which
-	// it always has. When it is absent, the agent has the core tools only.
-	// +optional
-	// +listType=map
-	// +listMapKey=collector
-	// +kubebuilder:validation:MaxItems=32
-	Tools []AgentToolGrant `json:"tools,omitempty"`
 }
 
 // AgentProfileStatus says whether the profile can be used.
 type AgentProfileStatus struct {
 	// conditions represent the current state of the AgentProfile.
 	// The Ready condition says whether a case can run with the profile. It is True with reason Valid. It is False
-	// with reason GuidanceMissing when the ConfigMap of the guidance doesn't exist in the operator's namespace or holds
-	// no text under the key, ModelConfigMissing when the ModelConfig that modelRef names doesn't exist,
-	// ContextWindowUnknown when that ModelConfig states no contextWindowTokens, ExceedsContextWindow when
-	// worstCaseContextTokens is above it, and UnknownValue when the type of the guidance is one that this version of
-	// the operator doesn't know. Whether the model's endpoint answers is the ModelConfig's own Ready condition.
+	// with reason InstructionsMissing when the ConfigMap of the instructions doesn't exist in the operator's namespace
+	// or holds no text under the key, ModelConfigMissing when the ModelConfig that a Builtin runner names doesn't
+	// exist, ContextWindowUnknown when that ModelConfig states no contextWindowTokens, Invalid when the runner lacks the
+	// member that its type names, and UnknownValue when the runner's type is one that this version of the operator
+	// doesn't know. Whether the model's endpoint answers is the ModelConfig's own Ready condition, and whether an
+	// External runner answers shows in its cases.
 	// Reconciling and Stalled are present only while True, and give the reason and message of Ready, so that kstatus
 	// can tell a profile in progress from one that is stuck. Every reason of Ready False comes with Stalled: each needs
 	// a change of the profile, of its ModelConfig or of its ConfigMap.
@@ -185,29 +266,21 @@ type AgentProfileStatus struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
-	// worstCaseContextTokens is the most tokens that one request of a case could hold under the limits: the core
-	// prompt, the guidance, the case file at its cap, the core tools, 4000 for tools that a search loads, maxSteps tool
-	// results at their cap, and the reserved tokens. The profile is Ready only when it is at most the model's
-	// contextWindowTokens. It is absent while the guidance can't be read.
-	// +optional
-	// +kubebuilder:validation:Minimum=0
-	WorstCaseContextTokens *int64 `json:"worstCaseContextTokens,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,categories=vexplain
-// +kubebuilder:printcolumn:name="Model",type=string,JSONPath=`.spec.modelRef.name`
+// +kubebuilder:printcolumn:name="Runner",type=string,JSONPath=`.spec.runner.type`
+// +kubebuilder:printcolumn:name="Model",type=string,JSONPath=`.spec.runner.builtin.modelRef.name`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
-// +kubebuilder:printcolumn:name="Worst case",type=integer,JSONPath=`.status.worstCaseContextTokens`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// AgentProfile holds what the agent works with: the model it uses, the editable guidance of its prompt, its limits on
-// one case and the tools it may use. It is cluster-scoped and lives on the hub. The operator creates the profile named
-// default at start when it is missing, and never changes one that exists.
-//
-// The operator reports in the status whether the limits fit the model's context window.
+// AgentProfile says who investigates a playbook's cases and within which limits: the runner, the instructions that
+// every case of the profile gets, the MCP servers whose tools the agent may use, and the limits. It is cluster-scoped
+// and lives on the hub. The operator creates the profile named default at start when it is missing, and never changes
+// one that exists.
 type AgentProfile struct {
 	metav1.TypeMeta `json:",inline"`
 
@@ -215,7 +288,7 @@ type AgentProfile struct {
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitzero"`
 
-	// spec defines what the agent works with
+	// spec defines who investigates and within which limits
 	// +required
 	Spec AgentProfileSpec `json:"spec"`
 

@@ -29,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -51,8 +50,8 @@ const defaultRetry = 10 * time.Second
 // Ready=False.
 const eventReasonAgentProfileInvalid = "AgentProfileInvalid"
 
-// AgentProfileReconciler reconciles an AgentProfile: it reads its guidance and its ModelConfig, and reports in the Ready
-// condition whether a case can run with it, and in worstCaseContextTokens what its limits could put into one request.
+// AgentProfileReconciler reconciles an AgentProfile: it reads its instructions and, for vexplain's runner, its
+// ModelConfig, and reports in the Ready condition whether a case can run with it.
 type AgentProfileReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -63,18 +62,18 @@ type AgentProfileReconciler struct {
 }
 
 // The controller reads the profiles and writes only their status. It creates the profile named default at its start,
-// when it is missing, and never writes one again. It reads the ModelConfigs that the profiles name, and watches them.
+// when it is missing, and never writes one again. It reads the ModelConfigs that the profiles' runners name, and
+// watches them.
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles,verbs=get;list;watch;create
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=modelconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles/status,verbs=update
 
-// The guidance is read from a cache that holds the ConfigMaps of the operator's namespace only, as CacheOptions has it,
+// The instructions are read from a cache that holds the ConfigMaps of the operator's namespace only, as CacheOptions has it,
 // so the rule is a Role in that namespace. No binary runs the controller yet, so no role is made of these markers; the
 // manager that runs it again must get the ConfigMap entry of CacheOptions back into setup.CacheOptions.
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch,namespace=vexplain-system
 
-// Reconcile checks the AgentProfile and records the result in its Ready condition and its worstCaseContextTokens. A
-// profile that isn't Ready is Stalled: each reason needs a change of the profile, of its ModelConfig or of its
+// Reconcile checks the AgentProfile and records the result in its Ready condition. A profile that isn't Ready is Stalled: each reason needs a change of the profile, of its ModelConfig or of its
 // ConfigMap, which the controller watches, so it asks for no requeue.
 //
 // On a transition to Ready=False it records an AgentProfileInvalid event, once the status is written, so that a
@@ -88,12 +87,12 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	effective, err := Load(ctx, r.Client, r.OperatorNamespace, &obj)
+	_, err := Load(ctx, r.Client, r.OperatorNamespace, &obj)
 	ready := metav1.Condition{
 		Type:               configv1alpha1.ConditionReady,
 		Status:             metav1.ConditionTrue,
 		Reason:             configv1alpha1.ReasonValid,
-		Message:            "The guidance can be read, and the limits fit the context window of the ModelConfig.",
+		Message:            "The instructions can be read, and the runner has what it needs to run a case.",
 		ObservedGeneration: obj.Generation,
 	}
 	progress := conditions.None
@@ -107,19 +106,12 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	case err != nil:
 		return ctrl.Result{}, err
 	}
-	var worst *int64
-	if effective.WorstCaseContextTokens > 0 {
-		worst = ptr.To(effective.WorstCaseContextTokens)
-	}
-
 	wasFailing := meta.IsStatusConditionFalse(obj.Status.Conditions, configv1alpha1.ConditionReady)
 	conditionChanged := conditions.SetReady(&obj.Status.Conditions, ready, progress)
 	observedChanged := conditions.Observe(&obj.Status.ObservedGeneration, obj.Generation)
-	worstChanged := !ptr.Equal(obj.Status.WorstCaseContextTokens, worst)
-	if !conditionChanged && !observedChanged && !worstChanged {
+	if !conditionChanged && !observedChanged {
 		return ctrl.Result{}, nil
 	}
-	obj.Status.WorstCaseContextTokens = worst
 	if err := r.Status().Update(ctx, &obj); err != nil {
 		// NotFound means the object was deleted since it was read. Any other error, a conflict included, is returned,
 		// and controller-runtime retries with a back-off.
@@ -136,21 +128,17 @@ func (r *AgentProfileReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return ctrl.Result{}, nil
 }
 
-// ensureDefaultAgentProfile creates the AgentProfile named default, with the embedded guidance, the ModelConfig named
-// default, the operation describe of the collector vulnerabilities and the operation fetch of the collector advisories,
-// when it is missing, and leaves one that exists as it is, whatever an admin made of it. Without describe, the agent
-// can never show that a package has the fix. fetch reads the advisories that describe links to, and offers no tool
-// where advisories isn't installed, as in a cluster without internet.
+// ensureDefaultAgentProfile creates the AgentProfile named default, on vexplain's runner with the ModelConfig named
+// default, with the embedded instructions and the tool fetch of the MCPServer advisories, when it is missing, and
+// leaves one that exists as it is, whatever an admin made of it. fetch reads the advisory pages that a finding links
+// to, and offers no tool where the MCPServer isn't registered, as in a cluster without internet.
 func ensureDefaultAgentProfile(ctx context.Context, c client.Client) error {
 	err := c.Create(ctx, &configv1alpha1.AgentProfile{
 		ObjectMeta: metav1.ObjectMeta{Name: DefaultName},
 		Spec: configv1alpha1.AgentProfileSpec{
-			ModelRef: configv1alpha1.ModelConfigReference{Name: DefaultName},
-			Guidance: &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceEmbedded},
-			Tools: []configv1alpha1.AgentToolGrant{
-				{Collector: "vulnerabilities", Operations: []string{"describe"}},
-				{Collector: "advisories", Operations: []string{"fetch"}},
-			},
+			Runner: configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+				Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: DefaultName}}},
+			MCPServers: []configv1alpha1.AgentMCPServer{{Name: "advisories", ToolNames: []string{"fetch"}}},
 		},
 	})
 	if apierrors.IsAlreadyExists(err) {
@@ -194,13 +182,16 @@ func (r *AgentProfileReconciler) profilesFor(refers func(*configv1alpha1.AgentPr
 	}
 }
 
-// usesModel says whether p names the ModelConfig name.
-func usesModel(p *configv1alpha1.AgentProfile, name string) bool { return p.Spec.ModelRef.Name == name }
+// usesModel says whether p's runner names the ModelConfig name.
+func usesModel(p *configv1alpha1.AgentProfile, name string) bool {
+	b := p.Spec.Runner.Builtin
+	return b != nil && b.ModelRef.Name == name
+}
 
-// usesConfigMap says whether p takes its guidance from the ConfigMap name.
+// usesConfigMap says whether p takes its instructions from the ConfigMap name.
 func usesConfigMap(p *configv1alpha1.AgentProfile, name string) bool {
-	g := p.Spec.Guidance
-	return g != nil && g.ConfigMapRef != nil && g.ConfigMapRef.Name == name
+	in := p.Spec.Instructions
+	return in != nil && in.ConfigMapKeyRef != nil && in.ConfigMapKeyRef.Name == name
 }
 
 // SetupWithManager sets up the controller with the Manager, and the creation of the default profile at its start.
@@ -224,7 +215,7 @@ func (r *AgentProfileReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // CacheOptions returns the options of a cache for the AgentProfile controller. Its cache of ConfigMaps holds those of
-// operatorNamespace only, where a profile's guidance must be.
+// operatorNamespace only, where a profile's instructions must be.
 //
 // operatorNamespace must not be empty: to a cache, "" means every namespace.
 func CacheOptions(operatorNamespace string) cache.Options {

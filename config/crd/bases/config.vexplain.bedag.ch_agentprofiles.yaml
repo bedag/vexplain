@@ -17,7 +17,10 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.modelRef.name
+    - jsonPath: .spec.runner.type
+      name: Runner
+      type: string
+    - jsonPath: .spec.runner.builtin.modelRef.name
       name: Model
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
@@ -26,9 +29,6 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       type: string
-    - jsonPath: .status.worstCaseContextTokens
-      name: Worst case
-      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -36,11 +36,10 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          AgentProfile holds what the agent works with: the model it uses, the editable guidance of its prompt, its limits on
-          one case and the tools it may use. It is cluster-scoped and lives on the hub. The operator creates the profile named
-          default at start when it is missing, and never changes one that exists.
-
-          The operator reports in the status whether the limits fit the model's context window.
+          AgentProfile says who investigates a playbook's cases and within which limits: the runner, the instructions that
+          every case of the profile gets, the MCP servers whose tools the agent may use, and the limits. It is cluster-scoped
+          and lives on the hub. The operator creates the profile named default at start when it is missing, and never changes
+          one that exists.
         properties:
           apiVersion:
             description: |-
@@ -60,19 +59,17 @@ spec:
           metadata:
             type: object
           spec:
-            description: spec defines what the agent works with
+            description: spec defines who investigates and within which limits
             properties:
-              guidance:
-                default:
-                  type: Embedded
-                description: guidance says where the editable part of the prompt comes
-                  from. It defaults to the embedded text.
+              instructions:
+                description: |-
+                  instructions follow vexplain's contract and a playbook's instructions in every case of the profile. When it is
+                  absent, the agent gets the instructions that vexplain ships.
                 properties:
-                  configMapRef:
+                  configMapKeyRef:
                     description: |-
-                      configMapRef names the ConfigMap in the operator's namespace, and the key of its data, that hold the guidance.
-                      It is set exactly when type is ConfigMap. A ConfigMap that is missing, or holds no text under the key, makes the
-                      profile Ready=False: the operator never falls back to the embedded text.
+                      configMapKeyRef names the ConfigMap in the operator's namespace, and the key of its data, that hold the text. A
+                      ConfigMap that is missing, or holds no text under the key, is never replaced by other text.
                     properties:
                       key:
                         description: key is the key of the ConfigMap's data that holds
@@ -91,24 +88,19 @@ spec:
                     - key
                     - name
                     type: object
-                  type:
-                    description: |-
-                      type is where the guidance comes from: Embedded, the text that the operator ships, or ConfigMap, the text that
-                      configMapRef names. More values may follow.
-                    enum:
-                    - Embedded
-                    - ConfigMap
+                  inline:
+                    description: inline is the text itself.
+                    maxLength: 16384
+                    minLength: 1
                     type: string
-                required:
-                - type
                 type: object
                 x-kubernetes-validations:
-                - message: configMapRef is set exactly when type is ConfigMap
-                  rule: has(self.configMapRef) == (self.type == 'ConfigMap')
+                - message: instructions are inline or from a ConfigMap, not both
+                  rule: '!(has(self.inline) && has(self.configMapKeyRef))'
               limits:
                 default: {}
-                description: limits bound the agent's work on one case. Each limit
-                  that is absent takes its default.
+                description: limits bound the agent's work. Each limit that is absent
+                  takes its default.
                 properties:
                   caseFileMaxTokens:
                     default: 16000
@@ -117,6 +109,40 @@ spec:
                     format: int32
                     maximum: 131072
                     minimum: 1000
+                    type: integer
+                  compaction:
+                    default: {}
+                    description: compaction says when vexplain's runner keeps a case's
+                      context small. Each field that is absent takes its default.
+                    properties:
+                      keepRecentToolResults:
+                        default: 3
+                        description: keepRecentToolResults is how many of the latest
+                          tool results a compaction keeps. It defaults to 3.
+                        format: int32
+                        maximum: 10
+                        minimum: 1
+                        type: integer
+                      triggerPercent:
+                        default: 60
+                        description: |-
+                          triggerPercent is the share of the model's context window, in percent, above which the runner compacts. 0 turns
+                          compaction off. It defaults to 60.
+                        format: int32
+                        maximum: 90
+                        minimum: 0
+                        type: integer
+                        x-kubernetes-validations:
+                        - message: triggerPercent is 0, or from 10 to 90
+                          rule: self == 0 || self >= 10
+                    type: object
+                  maxConcurrentCases:
+                    default: 2
+                    description: maxConcurrentCases is the most cases of the profile
+                      that run at a time; the others wait. It defaults to 2.
+                    format: int32
+                    maximum: 64
+                    minimum: 1
                     type: integer
                   maxSteps:
                     default: 15
@@ -146,8 +172,8 @@ spec:
                     type: integer
                   timeoutSeconds:
                     default: 900
-                    description: timeoutSeconds bounds a whole case, in seconds. It
-                      defaults to 900.
+                    description: timeoutSeconds bounds a whole case, in seconds, from
+                      its hand-out. It defaults to 900.
                     format: int32
                     maximum: 7200
                     minimum: 30
@@ -170,54 +196,130 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
-              modelRef:
-                description: modelRef names the ModelConfig of the model that the
-                  agent uses.
-                properties:
-                  name:
-                    description: name is the name of the ModelConfig.
-                    maxLength: 253
-                    minLength: 1
-                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                    type: string
-                required:
-                - name
-                type: object
-              tools:
+              mcpServers:
                 description: |-
-                  tools are the collectors whose tools the agent may use, each named once, besides vexplain's core tools, which
-                  it always has. When it is absent, the agent has the core tools only.
+                  mcpServers are the MCPServers whose tools the agent may use, each named once, besides vexplain's own tools, which
+                  it always has. When it is absent, the agent has vexplain's tools only.
                 items:
-                  description: AgentToolGrant lets the agent use tools of one collector.
+                  description: AgentMCPServer lets the agent use tools of one MCPServer.
                   properties:
-                    collector:
-                      description: collector is the name of the Collector whose tools
-                        the agent may use.
+                    name:
+                      description: name is the name of the MCPServer.
                       maxLength: 63
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
-                    operations:
+                    toolNames:
                       description: |-
-                        operations are the operations of the collector that the agent may use. When it is absent or empty, the agent may
-                        use every operation that the collector runs.
+                        toolNames narrow the MCPServer's toolNames, and never widen them. When it is absent, the agent may use every
+                        tool that the MCPServer allows.
                       items:
-                        maxLength: 63
+                        maxLength: 128
                         minLength: 1
+                        pattern: ^[A-Za-z0-9_.-]+$
                         type: string
                       maxItems: 64
                       type: array
                       x-kubernetes-list-type: set
                   required:
-                  - collector
+                  - name
                   type: object
-                maxItems: 32
+                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
-                - collector
+                - name
                 x-kubernetes-list-type: map
+              runner:
+                description: 'runner says who investigates a case: vexplain''s runner
+                  with a model, or an agent that vexplain reaches over A2A.'
+                properties:
+                  builtin:
+                    description: builtin configures vexplain's runner. It is set exactly
+                      when type is Builtin.
+                    properties:
+                      modelRef:
+                        description: modelRef names the ModelConfig of the model that
+                          the runner drives.
+                        properties:
+                          name:
+                            description: name is the name of the ModelConfig.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - modelRef
+                    type: object
+                  external:
+                    description: external names the agent that runs the cases. It
+                      is set exactly when type is External.
+                    properties:
+                      audience:
+                        description: audience is the audience of the ServiceAccount
+                          token that vexplain sends the agent.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      caBundle:
+                        description: |-
+                          caBundle holds the PEM certificates that the agent's certificate is checked against. Without it, the system's
+                          roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
+                        format: byte
+                        maxLength: 87384
+                        type: string
+                      serviceAccountRef:
+                        description: |-
+                          serviceAccountRef names the ServiceAccount that the agent calls vexplain-mcp with, the only one that may work on
+                          the profile's cases.
+                        properties:
+                          name:
+                            description: name is the name of the ServiceAccount.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          namespace:
+                            description: namespace is the namespace of the ServiceAccount.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - name
+                        - namespace
+                        type: object
+                      url:
+                        description: url is the agent's A2A endpoint. HTTPS only.
+                        maxLength: 2048
+                        minLength: 1
+                        pattern: ^https://
+                        type: string
+                    required:
+                    - audience
+                    - serviceAccountRef
+                    - url
+                    type: object
+                  type:
+                    description: |-
+                      type is who runs the agent: Builtin, vexplain's runner, or External, an agent that vexplain reaches over A2A.
+                      More values may follow.
+                    enum:
+                    - Builtin
+                    - External
+                    type: string
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: the runner sets the member that its type names, and no
+                    other
+                  rule: has(self.builtin) == (self.type == 'Builtin') && has(self.external)
+                    == (self.type == 'External')
             required:
-            - modelRef
+            - runner
             type: object
           status:
             description: status defines the observed state of AgentProfile
@@ -226,11 +328,12 @@ spec:
                 description: |-
                   conditions represent the current state of the AgentProfile.
                   The Ready condition says whether a case can run with the profile. It is True with reason Valid. It is False
-                  with reason GuidanceMissing when the ConfigMap of the guidance doesn't exist in the operator's namespace or holds
-                  no text under the key, ModelConfigMissing when the ModelConfig that modelRef names doesn't exist,
-                  ContextWindowUnknown when that ModelConfig states no contextWindowTokens, ExceedsContextWindow when
-                  worstCaseContextTokens is above it, and UnknownValue when the type of the guidance is one that this version of
-                  the operator doesn't know. Whether the model's endpoint answers is the ModelConfig's own Ready condition.
+                  with reason InstructionsMissing when the ConfigMap of the instructions doesn't exist in the operator's namespace
+                  or holds no text under the key, ModelConfigMissing when the ModelConfig that a Builtin runner names doesn't
+                  exist, ContextWindowUnknown when that ModelConfig states no contextWindowTokens, Invalid when the runner lacks the
+                  member that its type names, and UnknownValue when the runner's type is one that this version of the operator
+                  doesn't know. Whether the model's endpoint answers is the ModelConfig's own Ready condition, and whether an
+                  External runner answers shows in its cases.
                   Reconciling and Stalled are present only while True, and give the reason and message of Ready, so that kstatus
                   can tell a profile in progress from one that is stuck. Every reason of Ready False comes with Stalled: each needs
                   a change of the profile, of its ModelConfig or of its ConfigMap.
@@ -296,15 +399,6 @@ spec:
               observedGeneration:
                 description: observedGeneration is the generation of the AgentProfile
                   that the operator last acted on.
-                format: int64
-                minimum: 0
-                type: integer
-              worstCaseContextTokens:
-                description: |-
-                  worstCaseContextTokens is the most tokens that one request of a case could hold under the limits: the core
-                  prompt, the guidance, the case file at its cap, the core tools, 4000 for tools that a search loads, maxSteps tool
-                  results at their cap, and the reserved tokens. The profile is Ready only when it is at most the model's
-                  contextWindowTokens. It is absent while the guidance can't be read.
                 format: int64
                 minimum: 0
                 type: integer

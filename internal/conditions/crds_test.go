@@ -35,6 +35,7 @@ var crdDirectory = filepath.Join("..", "..", "config", "crd", "bases")
 var held = []string{
 	"agentprofiles.config.vexplain.bedag.ch",
 	"collectors.config.vexplain.bedag.ch",
+	"mcpservers.config.vexplain.bedag.ch",
 	"modelconfigs.config.vexplain.bedag.ch",
 	"operatorconfigs.config.vexplain.bedag.ch",
 	"playbooks.config.vexplain.bedag.ch",

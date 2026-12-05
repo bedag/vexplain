@@ -7,34 +7,42 @@ metadata:
   # The operator creates the profile named default at start, as this one, and never changes it again.
   name: default
 spec:
-  # modelRef names the ModelConfig of the model that the agent uses. Its contextWindowTokens must hold
-  # the worst case of the limits below, which the status shows as worstCaseContextTokens.
-  modelRef:
-    name: default
-  # guidance is the editable part of the prompt, which follows the operator's core prompt. Embedded is
-  # the text that the operator ships. A ConfigMap in the operator's namespace replaces it:
-  #   guidance:
-  #     type: ConfigMap
-  #     configMapRef:
-  #       name: agent-guidance
-  #       key: guidance.md
-  guidance:
-    type: Embedded
-  # The limits on one case, with their defaults. Tokens are estimated as bytes / 4.
+  # runner says who investigates a case. Builtin is vexplain's runner, with the ModelConfig of its model,
+  # which must state its contextWindowTokens. External is an agent that vexplain reaches over A2A:
+  #   runner:
+  #     type: External
+  #     external:
+  #       url: https://agent.example/a2a
+  #       audience: agent-a                     # of the token that vexplain sends
+  #       serviceAccountRef: {namespace: team-a, name: triage}   # who may call vexplain-mcp for its cases
+  runner:
+    type: Builtin
+    builtin:
+      modelRef:
+        name: default
+  # instructions follow vexplain's contract and a playbook's instructions in every case. Without them, the
+  # agent gets the instructions that vexplain ships. Inline text, or a ConfigMap in the operator's namespace:
+  #   instructions:
+  #     configMapKeyRef:
+  #       name: agent-instructions
+  #       key: instructions.md
+  # mcpServers are the MCPServers whose tools the agent may use, besides vexplain's own. toolNames narrow
+  # the MCPServer's own list; without them, every tool that the MCPServer allows may be used.
+  mcpServers:
+  - name: advisories
+    toolNames:
+    - fetch
+  # The limits, with their defaults. maxConcurrentCases and timeoutSeconds hold for every runner, the
+  # others for vexplain's runner. Tokens are estimated as bytes / 4.
   limits:
+    maxConcurrentCases: 2
+    timeoutSeconds: 900
     maxSteps: 15
     maxTokens: 300000
-    timeoutSeconds: 900
     toolTimeoutSeconds: 120
     reservedTokens: 4000
     toolResultMaxTokens: 4000
     caseFileMaxTokens: 16000
-  # tools are the collectors whose tools the agent may use, besides vexplain's core tools. Without
-  # operations, every operation of the collector in the hub's role may be used.
-  tools:
-  - collector: vulnerabilities
-    operations:
-    - describe
-  - collector: advisories
-    operations:
-    - fetch
+    compaction:
+      triggerPercent: 60
+      keepRecentToolResults: 3

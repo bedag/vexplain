@@ -26,3 +26,7 @@ spec:
   #     - apiGroups: [""]
   #       resources: [secrets]
   #       verbs: [list, watch]
+  # agent switches the agent on the hub. Disabled stops every hand-out of a case, cancels the running
+  # ones and makes vexplain-mcp refuse case calls. It defaults to Enabled.
+  # agent:
+  #   state: Enabled

@@ -166,7 +166,7 @@ linters:
       # field of the root kinds. When you add a root kind, add it to the list here.
       - linters:
           - kubeapilinter
-        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke)\\.(Spec|Status) "
+        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|MCPServer)\\.(Spec|Status) "
       # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
       - linters:
           - kubeapilinter

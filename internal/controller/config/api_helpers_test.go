@@ -44,13 +44,11 @@ const (
 	examplePackage = "artifacts.example/vexplain/hello:0.1.0"
 
 	// The names that the playbook of the design gives its collectors and evidence. The vulnerabilities collector
-	// produces the findings, and the network-reach collector delivers the exposure evidence, which is
-	// named after its type.
+	// produces the findings, and the exposure evidence is named after its type.
 	vulnerabilitiesName = "vulnerabilities"
 	contentsName        = "contents"
 	exposureName        = "exposure"
-	networkReachName    = "network-reach"
-	// advisoriesName is the collector that fetches advisory pages for the agent.
+	// advisoriesName is the collector, and the MCPServer, that fetches advisory pages for the agent.
 	advisoriesName = "advisories"
 
 	// The names of the fields that the specs write as raw content.
