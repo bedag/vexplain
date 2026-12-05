@@ -55,13 +55,19 @@ func Options(t *testing.T) *server.Options {
 // before it closes s, which was opened first.
 func Start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*server.Options)) *rest.Config {
 	t.Helper()
+	return StartWithKept(t, mode, s, nil, configure...)
+}
+
+// StartWithKept runs a server as Start does, over kept too for the kinds that are kept.
+func StartWithKept(t *testing.T, mode server.Mode, s, kept store.Store, configure ...func(*server.Options)) *rest.Config {
+	t.Helper()
 	o := Options(t)
 	for _, f := range configure {
 		f(o)
 	}
 	config, err := o.Config()
 	require.NoError(t, err)
-	srv, err := server.New(mode, config, s)
+	srv, err := server.New(mode, config, s, kept)
 	require.NoError(t, err)
 	stopped := make(chan error, 1)
 	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()

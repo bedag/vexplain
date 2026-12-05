@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Command apiserver is vexplain's aggregated API server, one binary in two modes: --mode=spoke serves
-// cluster.vexplain.bedag.ch, and --mode=hub fleet.vexplain.bedag.ch, each from the SQLite database at --sqlite-path.
+// cluster.vexplain.bedag.ch, and --mode=hub fleet.vexplain.bedag.ch, each from the SQLite database at --sqlite-path. The
+// hub keeps what can't be rebuilt in the SQLite database at --kept-sqlite-path.
 package main
 
 import (

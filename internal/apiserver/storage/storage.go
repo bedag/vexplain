@@ -725,11 +725,14 @@ func storeError(key string, err error) error {
 	return err
 }
 
-// RESTOptionsGetter gives each resource's generic registry a Storage over Store, encoded with Codec, with no watch
-// cache in between. Each Storage stores no object whose encoding takes more than MaxObjectBytes, the server's request
-// limit; 0 sets no bound.
+// RESTOptionsGetter gives each resource's generic registry a Storage over Store, or over Kept for the resources of
+// KeptResources, encoded with Codec, with no watch cache in between. Each Storage stores no object whose encoding takes
+// more than MaxObjectBytes, the server's request limit; 0 sets no bound. A resource lives in one store alone, and each
+// list and watch is of one resource, so a resource version is only ever read back by the store that issued it.
 type RESTOptionsGetter struct {
 	Store          store.Store
+	Kept           store.Store
+	KeptResources  map[schema.GroupResource]bool
 	Codec          runtime.Codec
 	MaxObjectBytes int64
 }
@@ -737,12 +740,19 @@ type RESTOptionsGetter struct {
 // GetRESTOptions implements generic.RESTOptionsGetter. CountMetricPollPeriod stays 0, so that the registry never asks
 // a Storage for its Stats.
 func (g RESTOptionsGetter) GetRESTOptions(resource schema.GroupResource, _ runtime.Object) (generic.RESTOptions, error) {
+	s := g.Store
+	if g.KeptResources[resource] {
+		if g.Kept == nil {
+			return generic.RESTOptions{}, fmt.Errorf("%s is kept, and there is no kept store", resource)
+		}
+		s = g.Kept
+	}
 	return generic.RESTOptions{
 		StorageConfig: &storagebackend.ConfigForResource{Config: storagebackend.Config{Codec: g.Codec}, GroupResource: resource},
 		Decorator: func(config *storagebackend.ConfigForResource, prefix string, _ func(runtime.Object) (string, error),
 			newFunc, newListFunc func() runtime.Object, _ apistorage.AttrFunc, _ apistorage.IndexerFuncs, _ *cache.Indexers,
 		) (apistorage.Interface, factory.DestroyFunc, error) {
-			return New(g.Store, config.GroupResource, prefix, config.Codec, g.MaxObjectBytes, newFunc, newListFunc), nil, nil
+			return New(s, config.GroupResource, prefix, config.Codec, g.MaxObjectBytes, newFunc, newListFunc), nil, nil
 		},
 		ResourcePrefix: resource.Group + "/" + resource.Resource,
 	}, nil

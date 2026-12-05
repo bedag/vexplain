@@ -79,6 +79,11 @@ type Kind struct {
 	Fields func(obj runtime.Object) fields.Set
 	// Columns are the columns of the kind's table that kubectl get shows after the name; nil keeps the default table.
 	Columns []Column
+	// CreateOnly says that an object of the kind is written once: the strategy refuses every update, whatever path it
+	// comes by, and the object may still be deleted.
+	CreateOnly bool
+	// Kept says that the kind's objects live in the server's kept store, which a wipe of its other store leaves alone.
+	Kept bool
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -237,10 +242,10 @@ func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
 	})
 }
 
-// strategy is the strategy of every kind: it validates by Validate and warns of nothing. It clears the managed fields
-// of a kind that keeps none, as Evidence does, on every create, update and patch: writers create or update such
-// objects, and the server refuses a server-side apply of one. It changes nothing else. An update needs no resource
-// version, and never creates.
+// strategy is the strategy of every kind: it validates by Validate, refuses every update of a kind that is written
+// once, and warns of nothing. It clears the managed fields of a kind that keeps none, as Evidence does, on every
+// create, update and patch: writers create or update such objects, and the server refuses a server-side apply of one.
+// It changes nothing else. An update needs no resource version, and never creates.
 type strategy struct {
 	runtime.ObjectTyper
 	names.NameGenerator
@@ -267,6 +272,9 @@ func (s strategy) Validate(_ context.Context, obj runtime.Object) field.ErrorLis
 }
 
 func (s strategy) ValidateUpdate(_ context.Context, obj, _ runtime.Object) field.ErrorList {
+	if s.kind.CreateOnly {
+		return field.ErrorList{field.Forbidden(nil, "is written once")}
+	}
 	return Validate(s.kind, obj)
 }
 

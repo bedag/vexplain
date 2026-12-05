@@ -52,6 +52,7 @@ const (
 	sbomType    = "example.sbom.v1alpha1"
 	workloads   = "workloads"
 	nameColumn  = "Name"
+	appLabel    = "app"
 )
 
 // groups are the two groups that the servers serve, each with its kinds and the scope of each of their resources.
@@ -299,7 +300,7 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 		rest.ValidateAllObjectFunc, rest.ValidateAllObjectUpdateFunc, false, &metav1.UpdateOptions{})
 	requireInvalidScope(err)
 	labelled := report()
-	labelled.Labels = map[string]string{"app": shop}
+	labelled.Labels = map[string]string{appLabel: shop}
 	_, _, err = reports.Update(ctx, labelled.Name, rest.DefaultUpdatedObjectInfo(labelled),
 		rest.ValidateAllObjectFunc, rest.ValidateAllObjectUpdateFunc, false, &metav1.UpdateOptions{})
 	require.NoError(t, err, "an update without a resource version")
@@ -312,7 +313,7 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 	require.NoError(t, err)
 	items := listed.(*clusterv1alpha1.ReportList).Items
 	require.Len(t, items, 1)
-	require.Equal(t, map[string]string{"app": shop}, items[0].Labels)
+	require.Equal(t, map[string]string{appLabel: shop}, items[0].Labels)
 }
 
 func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
@@ -393,4 +394,40 @@ func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
 	table, err := reports.TableConvertor.ConvertToTable(t.Context(), report(), &metav1.TableOptions{})
 	require.NoError(t, err)
 	require.Equal(t, []string{nameColumn, "Created At"}, []string{table.ColumnDefinitions[0].Name, table.ColumnDefinitions[1].Name})
+}
+
+// A kind that is written once refuses every update, whatever it changes, at the strategy that every path that writes
+// an object passes: an update, a patch and a server-side apply. A create and a delete still pass.
+func TestACreateOnlyKindRefusesAnUpdate(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, cluster.Install(scheme))
+	ctx := genericapirequest.WithNamespace(t.Context(), teamA)
+	for _, createOnly := range []bool{true, false} {
+		options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
+			Codec: serializer.NewCodecFactory(scheme).LegacyCodec(clusterv1alpha1.SchemeGroupVersion)}
+		k := kindOf(t, report())
+		k.CreateOnly = createOnly
+		reports, err := registry.NewStore(k, scheme, options)
+		require.NoError(t, err)
+		_, err = reports.Create(ctx, report(), rest.ValidateAllObjectFunc, &metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		labelled := report()
+		labelled.Labels = map[string]string{appLabel: shop}
+		_, _, err = reports.Update(ctx, labelled.Name, rest.DefaultUpdatedObjectInfo(labelled),
+			rest.ValidateAllObjectFunc, rest.ValidateAllObjectUpdateFunc, false, &metav1.UpdateOptions{})
+		if !createOnly {
+			require.NoError(t, err, "a kind that isn't written once updates")
+			continue
+		}
+		require.True(t, apierrors.IsInvalid(err), err)
+		require.ErrorContains(t, err, "is written once")
+		for _, changed := range []*clusterv1alpha1.Report{report(), labelled} {
+			require.Equal(t, field.ErrorList{field.Forbidden(nil, "is written once")},
+				reports.UpdateStrategy.ValidateUpdate(ctx, changed, report()))
+		}
+		_, deleted, err := reports.Delete(ctx, labelled.Name, rest.ValidateAllObjectFunc, &metav1.DeleteOptions{})
+		require.NoError(t, err)
+		require.True(t, deleted)
+	}
 }

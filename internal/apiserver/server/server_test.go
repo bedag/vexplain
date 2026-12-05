@@ -56,6 +56,7 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/registry"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
@@ -307,16 +308,103 @@ func TestEvidenceRefusesServerSideApply(t *testing.T) {
 		spoke, _ := start(t, server.ModeSpoke, newSQLite(t))
 		require.NoError(t, spoke.Apply(t.Context(), applyConfiguration(t, report(teamA, shop)), fieldOwner))
 		hub, _ := start(t, server.ModeHub, newSQLite(t))
-		subject := fleetv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop}
-		resource := subject
-		resource.Cluster = ptr.To(clusterA)
-		r := &fleetv1alpha1.Result{
-			Playbook: "cves", Subject: subject, Resource: resource, Outcome: fleetv1alpha1.Outcome("pass"),
-			Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		}
-		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
-		require.NoError(t, hub.Apply(t.Context(), applyConfiguration(t, r), fieldOwner))
+		require.NoError(t, hub.Apply(t.Context(), applyConfiguration(t, result()), fieldOwner))
 	})
+}
+
+// The kept store holds what can't be rebuilt, so a wipe of the server's store, the data plane's, leaves its objects. A
+// stand-in kind is kept until the ledger's is.
+func TestAWipeOfTheStoreLeavesTheKeptObjects(t *testing.T) {
+	server.ChangeResults(t, keep)
+	dir := t.TempDir()
+	storePath, keptPath := filepath.Join(dir, "store.db"), filepath.Join(dir, "kept.db")
+	serve := func(t *testing.T) client.WithWatch {
+		t.Helper()
+		config := servertest.StartWithKept(t, server.ModeHub, openSQLite(t, storePath), openSQLite(t, keptPath))
+		c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
+		require.NoError(t, err)
+		return c
+	}
+	r := result()
+	t.Run("before the wipe", func(t *testing.T) {
+		c := serve(t)
+		require.NoError(t, c.Create(t.Context(), fleetEvidence("shop-sbom", []byte(`{"packages":[]}`))))
+		require.NoError(t, c.Create(t.Context(), r.DeepCopy()))
+	})
+	files, err := filepath.Glob(storePath + "*") // the database, and its write-ahead log and shared memory
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	for _, f := range files {
+		require.NoError(t, os.Remove(f))
+	}
+	t.Run("after the wipe", func(t *testing.T) {
+		c := serve(t)
+		var results fleetv1alpha1.ResultList
+		require.NoError(t, c.List(t.Context(), &results))
+		require.Len(t, results.Items, 1)
+		require.Equal(t, r.Name, results.Items[0].Name)
+		var records fleetv1alpha1.EvidenceList
+		require.NoError(t, c.List(t.Context(), &records))
+		require.Empty(t, records.Items)
+	})
+}
+
+// A hub whose kinds include a kept one doesn't start without the kept store.
+func TestAHubWithAKeptKindNeedsAKeptStore(t *testing.T) {
+	server.ChangeResults(t, keep)
+	config, err := servertest.Options(t).Config()
+	require.NoError(t, err)
+	_, err = server.New(server.ModeHub, config, newSQLite(t), nil)
+	require.ErrorContains(t, err, "--kept-sqlite-path")
+}
+
+// The spoke keeps nothing that can't be rebuilt, so it takes no kept store.
+func TestASpokeTakesNoKeptStore(t *testing.T) {
+	require.ErrorContains(t, errors.Join(validate(t, argSpoke, argStore, "--kept-sqlite-path=x")...), "--kept-sqlite-path")
+	require.Empty(t, validate(t, "--mode=hub", argStore, "--kept-sqlite-path=kept.db"))
+	config, err := servertest.Options(t).Config()
+	require.NoError(t, err)
+	_, err = server.New(server.ModeSpoke, config, newSQLite(t), store.NewMemory(opts))
+	require.ErrorContains(t, err, "--kept-sqlite-path")
+}
+
+// A kind that is written once refuses an update by every path, and still takes a create and a delete. A stand-in kind
+// is written once until the ledger's is.
+func TestAWriteOnceKindRefusesEveryUpdate(t *testing.T) {
+	server.ChangeResults(t, func(k *registry.Kind) { k.CreateOnly = true })
+	c, _ := start(t, server.ModeHub, newSQLite(t))
+	r := result()
+	require.NoError(t, c.Create(t.Context(), r))
+	labelled := result()
+	labelled.Labels["patched"] = "yes"
+	updated := r.DeepCopy()
+	updated.Labels = labelled.Labels
+	for path, err := range map[string]error{
+		"update": c.Update(t.Context(), updated),
+		"patch": c.Patch(t.Context(), r.DeepCopy(),
+			client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"patched":"yes"}}}`))),
+		"apply": c.Apply(t.Context(), applyConfiguration(t, labelled), fieldOwner),
+	} {
+		require.True(t, apierrors.IsInvalid(err), "%s: %v", path, err)
+		require.ErrorContains(t, err, "is written once", path)
+	}
+	require.NoError(t, c.Delete(t.Context(), r))
+}
+
+// keep makes a kind kept.
+func keep(k *registry.Kind) { k.Kept = true }
+
+// result returns a valid Result about the Deployment shop in team-a of cluster-a.
+func result() *fleetv1alpha1.Result {
+	subject := fleetv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop}
+	resource := subject
+	resource.Cluster = ptr.To(clusterA)
+	r := &fleetv1alpha1.Result{
+		Playbook: "cves", Subject: subject, Resource: resource, Outcome: fleetv1alpha1.Outcome("pass"),
+		Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+	}
+	r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+	return r
 }
 
 // Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
@@ -422,6 +510,7 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 	}{
 		{[]string{"--mode=both", argStore}, "--mode"},
 		{[]string{argSpoke}, "--sqlite-path"},
+		{[]string{"--mode=hub", argStore, "--kept-sqlite-path=store.db"}, "--kept-sqlite-path"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
@@ -487,7 +576,13 @@ func validate(t *testing.T, args ...string) []error {
 
 // newSQLite returns a store in a new SQLite file.
 func newSQLite(t *testing.T) store.Store {
-	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), opts)
+	return openSQLite(t, filepath.Join(t.TempDir(), "store.db"))
+}
+
+// openSQLite returns the store in the SQLite file at path, which it creates when it is missing, and closes it when t
+// ends.
+func openSQLite(t *testing.T, path string) store.Store {
+	s, err := sqlstore.OpenSQLite(t.Context(), path, opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	return s

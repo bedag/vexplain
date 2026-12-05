@@ -990,3 +990,39 @@ func TestRESTOptionsGetterGivesEachResourceItsStorage(t *testing.T) {
 	require.NoError(t, si.Get(t.Context(), reportKey(teamA, shop), apistorage.GetOptions{}, got))
 	require.Equal(t, shop, got.Scope.Name)
 }
+
+func TestAKeptResourceGoesToTheKeptStore(t *testing.T) {
+	first, kept := store.NewMemory(opts), store.NewMemory(opts)
+	g := storage.RESTOptionsGetter{Store: first, Kept: kept, KeptResources: map[schema.GroupResource]bool{reports: true},
+		Codec: codec}
+	storageOf := func(resource schema.GroupResource, newFunc, newListFunc func() runtime.Object) apistorage.Interface {
+		o, err := g.GetRESTOptions(resource, newFunc())
+		require.NoError(t, err)
+		si, _, err := o.Decorator(o.StorageConfig, "/"+o.ResourcePrefix, nil, newFunc, newListFunc, nil, nil, nil)
+		require.NoError(t, err)
+		return si
+	}
+	require.NoError(t, storageOf(reports, func() runtime.Object { return &clusterv1alpha1.Report{} },
+		func() runtime.Object { return &clusterv1alpha1.ReportList{} }).
+		Create(t.Context(), reportKey(teamA, shop), report(teamA, shop, shop), nil, 0))
+	require.NoError(t, storageOf(evidences, func() runtime.Object { return &clusterv1alpha1.Evidence{} },
+		func() runtime.Object { return &clusterv1alpha1.EvidenceList{} }).
+		Create(t.Context(), evidencesPrefix+"/"+shop, evidence(shop, workloads), nil, 0))
+
+	for _, tc := range []struct {
+		key        store.Key
+		in, absent store.Store
+	}{
+		{store.Key{Resource: reports, Namespace: teamA, Name: shop}, kept, first},
+		{store.Key{Resource: evidences, Name: shop}, first, kept},
+	} {
+		_, err := tc.in.Get(t.Context(), tc.key)
+		require.NoError(t, err, tc.key)
+		_, err = tc.absent.Get(t.Context(), tc.key)
+		require.ErrorIs(t, err, store.ErrNotFound, tc.key)
+	}
+
+	g.Kept = nil
+	_, err := g.GetRESTOptions(reports, &clusterv1alpha1.Report{})
+	require.ErrorContains(t, err, "no kept store", "a kept resource never falls back to the first store")
+}
