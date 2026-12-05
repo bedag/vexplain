@@ -1,0 +1,126 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package cases_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/rules"
+)
+
+// designsCase returns the design's case, with its finding read.
+func designsCase(t *testing.T) cases.Case {
+	t.Helper()
+	cs := cases.Group(playbook, designs(key))
+	require.Len(t, cs, 1)
+	cs[0].Finding = designsFinding()
+	return cs[0]
+}
+
+func TestConditionsOfThePlaybookAndTheInvestigationMustAllHold(t *testing.T) {
+	playbooks := []configv1alpha1.MatchCondition{{Name: "only-open", Expression: "case.results.warn > 0"}}
+	this := []configv1alpha1.MatchCondition{
+		{Name: "this-cve", Expression: `case.finding.vulnerabilityID == "` + cve + `"`}}
+	that := []configv1alpha1.MatchCondition{
+		{Name: "that-cve", Expression: `case.finding.vulnerabilityID == "CVE-2026-0002"`}}
+
+	for _, tc := range []struct {
+		conds [][]configv1alpha1.MatchCondition
+		match bool
+	}{
+		{nil, true},
+		{[][]configv1alpha1.MatchCondition{playbooks}, true},
+		{[][]configv1alpha1.MatchCondition{playbooks, this}, true},
+		{[][]configv1alpha1.MatchCondition{playbooks, that}, false},
+		{[][]configv1alpha1.MatchCondition{that, playbooks}, false},
+	} {
+		conds, err := cases.CompileConditions(tc.conds...)
+		require.NoError(t, err)
+		match, err := conds.Match(designsCase(t))
+		require.NoError(t, err)
+		require.Equal(t, tc.match, match, tc.conds)
+	}
+
+	_, err := cases.CompileConditions(playbooks, []configv1alpha1.MatchCondition{{Name: "broken", Expression: "case.("}})
+	require.ErrorContains(t, err, "broken")
+	_, err = cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "not-bool", Expression: `"yes"`}})
+	require.ErrorContains(t, err, "not-bool")
+	_, err = cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "unknown", Expression: "ledger.size() > 0"}})
+	require.ErrorContains(t, err, "unknown", "a condition sees case alone")
+}
+
+func TestAConditionThatFailsNamesItself(t *testing.T) {
+	conds, err := cases.CompileConditions([]configv1alpha1.MatchCondition{
+		{Name: "only-open", Expression: "case.results.warn > 0"},
+		{Name: "no-such-field", Expression: "case.finding.nope > 1"},
+	})
+	require.NoError(t, err)
+	match, err := conds.Match(designsCase(t))
+	require.ErrorContains(t, err, "no-such-field")
+	require.False(t, match)
+
+	conds, err = cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "dyn", Expression: "case.finding.vulnerabilityID"}})
+	require.NoError(t, err, "dyn is checked when it runs")
+	match, err = conds.Match(designsCase(t))
+	require.ErrorContains(t, err, "dyn")
+	require.False(t, match)
+}
+
+func TestAConditionPastTheCostLimitIsAnError(t *testing.T) {
+	c := designsCase(t)
+	items := make([]any, 1000)
+	for i := range items {
+		items[i] = int64(i)
+	}
+	c.Finding["items"] = items
+	conds, err := cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "costly",
+		Expression: "case.finding.items.all(a, case.finding.items.all(b, case.finding.items.all(c, a + b + c >= 0)))"}})
+	require.NoError(t, err)
+	match, err := conds.Match(c)
+	require.ErrorIs(t, err, rules.ErrCostLimit)
+	require.ErrorContains(t, err, "costly")
+	require.False(t, match)
+
+	// Every program of the environment carries the limit, also one that its caller builds.
+	env, err := cases.Env("ledger")
+	require.NoError(t, err)
+	ast, issues := env.Compile("ledger.all(a, ledger.all(b, ledger.all(c, a + b + c >= 0)))")
+	require.NoError(t, issues.Err())
+	program, err := env.Program(ast)
+	require.NoError(t, err)
+	_, _, err = program.Eval(map[string]any{"case": c.Object(), "ledger": items})
+	require.ErrorContains(t, err, "cost limit")
+}
+
+func TestAKeyNamesASubject(t *testing.T) {
+	k, err := cases.CompileKey(`case.finding.vulnerabilityID + "/" + case.finding.packageID`)
+	require.NoError(t, err)
+	name, err := k.Name(designsCase(t))
+	require.NoError(t, err)
+	require.Equal(t, cve+"/"+libbrotli, name)
+
+	_, err = cases.CompileKey("case.results.warn > 0")
+	require.Error(t, err, "a key is a string")
+	k, err = cases.CompileKey("case.finding.knownExploited")
+	require.NoError(t, err, "dyn is checked when it runs")
+	_, err = k.Name(designsCase(t))
+	require.Error(t, err)
+}

@@ -85,8 +85,15 @@ func digest(b []byte) string {
 
 // CaseDigest returns the digest of the case of playbook on subject with findingKey: the first 40 hex digits of the
 // SHA-256 of the JSON of the three. The JSON is canonical, since a struct's fields keep their order and a map's keys
-// are sorted, so the same case always has the same digest. An empty findingKey is left out, as an absent one is.
+// are sorted, so the same case always has the same digest. An empty findingKey is left out, as an absent one is, and so
+// are an empty cluster and namespace, so that a subject from a reference that sets them to "" names the same case.
 func CaseDigest(playbook string, subject Subject, findingKey map[string]string) string {
+	if subject.Cluster != nil && *subject.Cluster == "" {
+		subject.Cluster = nil
+	}
+	if subject.Namespace != nil && *subject.Namespace == "" {
+		subject.Namespace = nil
+	}
 	b, _ := json.Marshal(struct { // strings, a subject of strings and a map of strings cannot fail to marshal
 		Playbook   string            `json:"playbook"`
 		Subject    Subject           `json:"subject"`

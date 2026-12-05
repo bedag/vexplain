@@ -23,6 +23,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 )
@@ -70,4 +71,21 @@ func TestALabelValueThatDoesntFitIsDigested(t *testing.T) {
 	require.Equal(t, digested, v1alpha1.LabelValue(libbrotli))
 	require.Empty(t, v1alpha1.LabelValue(""))
 	require.Regexp(t, hexDigest, v1alpha1.LabelValue(strings.Repeat("a", 64)), "too long")
+}
+
+func TestAnEmptyClusterOrNamespaceIsAbsent(t *testing.T) {
+	empty := image
+	empty.Cluster, empty.Namespace = ptr.To(""), ptr.To("")
+	require.Equal(t, v1alpha1.CaseDigest("container-cves", image, finding), v1alpha1.CaseDigest("container-cves", empty, finding))
+
+	inCluster := image
+	inCluster.Cluster = ptr.To("cluster-a")
+	require.NotEqual(t, v1alpha1.CaseDigest("container-cves", image, finding),
+		v1alpha1.CaseDigest("container-cves", inCluster, finding))
+}
+
+// The digest of the design's case is pinned, since it names every Assessment: a change of its JSON would rename them
+// all, and every case would be judged again.
+func TestTheDigestOfTheDesignsCaseIsPinned(t *testing.T) {
+	require.Equal(t, "6c2b6f733da58c763a0800b02ea38d25bc85e270", v1alpha1.CaseDigest("container-cves", image, finding))
 }

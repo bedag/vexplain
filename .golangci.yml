@@ -106,6 +106,7 @@ linters:
             - "**/internal/playbook/**"
             - "**/internal/engine/**"
             - "**/internal/catalog/**"
+            - "**/internal/agent/cases/**"
           deny:
             - pkg: sigs.k8s.io/controller-runtime
               desc: the engine reaches Kubernetes only through its interfaces
