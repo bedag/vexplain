@@ -503,3 +503,27 @@ func TestACaseThatWasWrittenInPartIsNamedAsSuch(t *testing.T) {
 	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
 	require.Empty(t, submission(t, s).InputHash)
 }
+
+// Two replicas that serve a run's first get_case at once each write the case. Its records then count twice, and a
+// hash over them equals nothing that the triage controller computes, so the case is named as written twice instead.
+func TestACaseThatWasWrittenTwiceIsNamedAsSuch(t *testing.T) {
+	s := mcpservertest.Serve(t)
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session)
+	for _, e := range entries(t, s) {
+		e.ID = ""
+		appendEntry(t, s, e)
+	}
+
+	for tool, args := range map[string]map[string]any{
+		getCase:        {argCase: s.Handle},
+		submitProposal: proposal(s.Handle, "Fail", ev1),
+	} {
+		text := refused(t, session, tool, args)
+		require.Contains(t, text, "6 of its 3 entries", tool)
+	}
+	require.Len(t, entries(t, s), 6)
+
+	require.Equal(t, ended, answer(t, session, submitNoVerdict, arguments(s.Handle)[submitNoVerdict]))
+	require.Empty(t, submission(t, s).InputHash)
+}

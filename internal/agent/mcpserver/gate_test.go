@@ -17,6 +17,8 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -31,6 +33,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
 
@@ -139,6 +142,35 @@ func TestACallForAnotherRunnersCaseIsRefused(t *testing.T) {
 		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Profile.Spec = external("default").Spec })
 		readCase(t, s, s.Session(t, foreignRunner))
 	})
+}
+
+// noGet is the Kubernetes API of a test in which nothing may be read from it.
+type noGet struct {
+	client.Client
+	t *testing.T
+}
+
+func (n noGet) Get(_ context.Context, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+	n.t.Errorf("%s was read from the Kubernetes API", key)
+	return errors.New("nothing is to be read")
+}
+
+// A name that no object can have is the caller's own text, which is never sent to the API server.
+func TestAMalformedNameIsRefusedBeforeAnyRead(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Options = func(o *mcpserver.Options) {
+			api := noGet{Client: o.Client, t: t}
+			o.Client, o.Reader = api, api
+		}
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	for _, name := range []string{"Not_A/Name", "a..b", "-a", "a b", strings.Repeat("a", 254)} {
+		handle := cases.Handle(name, 1)
+		for _, tool := range caseTools {
+			text := refused(t, session, tool, arguments(handle)[tool])
+			require.Equal(t, fmt.Sprintf("no case with the handle %q is handed to the caller", handle), text, tool)
+		}
+	}
 }
 
 // A run belongs to the profile that it was handed out to, which the Assessment's status names: a playbook that is

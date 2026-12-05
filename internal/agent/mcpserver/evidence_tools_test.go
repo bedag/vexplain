@@ -153,6 +153,25 @@ func TestAKeyThatFailsSaysNothingOfTheFinding(t *testing.T) {
 	}
 }
 
+// A key can read the counts of the case, which nobody knows once the hub holds no result of it.
+func TestAKeyedQueryForACaseWithoutAResultInTheHubIsRefused(t *testing.T) {
+	s := mcpservertest.Serve(t, withAdvisories)
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	readCase(t, s, session)
+	var results fleetv1alpha1.ResultList
+	require.NoError(t, s.Client.List(t.Context(), &results))
+	for i := range results.Items {
+		require.NoError(t, s.Client.Delete(t.Context(), &results.Items[i]))
+	}
+
+	text := refused(t, session, queryEvidence, map[string]any{argCase: s.Handle, argType: advisoryType})
+	require.Contains(t, text, noResult)
+	require.Len(t, entries(t, s), 3)
+
+	// A type without a key reads the case's subject alone, and is still served.
+	require.Len(t, records(t, session, arguments(s.Handle)[queryEvidence]), 1)
+}
+
 func TestAStaleRecordIsShownAsStale(t *testing.T) {
 	since := mcpservertest.Start.Add(-time.Hour)
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {

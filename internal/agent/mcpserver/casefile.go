@@ -48,8 +48,8 @@ const (
 // part is the arguments of an entry that get_case wrote: which part of the case the entry is, and what a later call
 // must know of it without asking the playbook, which can change during a run. Type is an included record's type as
 // the playbook named it. Each is the list of its record that a finding is an entry of, by which the fields that its
-// type withholds are found. Of is how many entries the whole case has, by which a case that was written in part is
-// told from a whole one.
+// type withholds are found. Of is how many entries the whole case has, by which a case that was written in part, or
+// twice, is told from a whole one.
 type part struct {
 	Part string `json:"part"`
 	Type string `json:"type,omitempty"`
@@ -69,10 +69,11 @@ func partOf(e ledger.Entry) part {
 var (
 	// errNoCase refuses what needs the case's finding or its included records before the run was given them.
 	errNoCase = errors.New("the run has not read its case: call " + toolGetCase + " first")
-	// errPartial refuses what needs the case when a call of get_case failed after it had written a part of it. An
-	// entry is never written again, so the run has no whole case, and can only end without a verdict.
-	errPartial = errors.New("an earlier " + toolGetCase + " failed before it had written the whole case into the " +
-		"ledger, so the run can't be judged: end it with " + toolSubmitNoVerdict)
+	// errPartial refuses what needs the case when the ledger doesn't hold the case exactly once: a call of get_case
+	// failed after it had written a part of it, or two replicas each wrote it. An entry is never written again nor
+	// taken back, so the run has no case to be judged on, and can only end without a verdict.
+	errPartial = errors.New("the ledger doesn't hold the case exactly once: an earlier " + toolGetCase + " failed " +
+		"while it wrote the case, or two wrote it at once. The run can't be judged: end it with " + toolSubmitNoVerdict)
 	// errNoResult refuses a case of which the hub holds no result: its counts are unknown, and an expression over
 	// them would hold or fail on zeros that nobody counted.
 	errNoResult = errors.New("the hub holds no result of the case now, so nobody knows its counts")
@@ -248,7 +249,7 @@ func included(p *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 // inputHash returns the hash of what the run was given: the finding's key and the included records, as get_case wrote
 // them into the ledger, whose outputs are the records' data as the hub gave it. The triage controller hashes the hub's
 // records the same way, so the two agree while the evidence is what the run read. It is errPartial for a case that was
-// written in part, and cases.ErrIncomplete for a run that wasn't given a record of every included type.
+// written in part or more than once, and cases.ErrIncomplete for a run that wasn't given a record of every included type.
 func inputHash(r *run) (string, error) {
 	include := map[string][]evidence.Record{}
 	for _, t := range included(r.playbook) {
@@ -267,7 +268,9 @@ func inputHash(r *run) (string, error) {
 			include[p.Type] = append(include[p.Type], record)
 		}
 	}
-	if written < whole {
+	// More entries than the case has are as bad as fewer: records that count twice hash to nothing that the triage
+	// controller computes.
+	if written != whole {
 		return "", fmt.Errorf("%w (the ledger holds %d of its %d entries)", errPartial, written, whole)
 	}
 	return cases.InputHash(r.assessment.Spec.FindingKey, include)

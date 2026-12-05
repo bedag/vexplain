@@ -19,7 +19,8 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
-	"strings"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ import (
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
@@ -153,18 +155,93 @@ func TestTwoRejectedProposalsAtOnceCountOneRepair(t *testing.T) {
 	require.Equal(t, int32(1), got.Repairs)
 }
 
-// The ledger takes the first submission alone, so the second of two at once is told that the run has ended, and not
-// that it ended it.
+// slowLedger is the run's ledger when every write takes a while, as a write to the hub does.
+type slowLedger struct{ ledger.Ledger }
+
+func (l slowLedger) Append(ctx context.Context, assessment string, attempt int32, e ledger.Entry) (ledger.Entry, error) {
+	time.Sleep(20 * time.Millisecond)
+	return l.Ledger.Append(ctx, assessment, attempt, e)
+}
+
+// The second of two submissions at once is told by the gate that the run has ended, as any later call is, and never
+// that it ended it. A ledger refuses a second submission too, in other words, but the hub's can take two written at
+// once, so the answer must not be left to it.
 func TestTwoSubmissionsAtOnceEndTheRunOnce(t *testing.T) {
-	s := mcpservertest.Serve(t)
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Options = func(o *mcpserver.Options) { o.Ledger = slowLedger{o.Ledger} }
+	})
 	outcomes := atOnce(t, s, 8, submitNoVerdict, arguments(s.Handle)[submitNoVerdict])
 	require.Equal(t, 7, toolErrors(outcomes))
 	for _, o := range outcomes {
 		if o.isError {
-			require.True(t, strings.Contains(o.text, "has ended"), o.text)
+			require.Equal(t, fmt.Sprintf("the run %q has ended: it has its submission", s.Handle), o.text)
 		} else {
 			require.JSONEq(t, `{"ended":true}`, o.text)
 		}
 	}
 	require.Len(t, entries(t, s), 1)
+}
+
+// stuckHub is the hub when a list of it doesn't return until the test lets it: it holds a call inside its tool, and
+// so inside its run's lock, for as long as the test needs.
+type stuckHub struct {
+	client.Reader
+	entered chan struct{} // gets a value when a list starts
+	release chan struct{} // closed to let every list go on
+}
+
+func (h stuckHub) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	h.entered <- struct{}{}
+	select {
+	case <-h.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return h.Reader.List(ctx, list, opts...)
+}
+
+// A caller that isn't a case's runner neither waits behind the runner's calls nor holds them up: a wait would tell
+// it, by its length, that the case exists and is being worked on, and a queue of its calls could keep the runner out
+// until the deadline.
+func TestACallForAnotherRunnersCaseNeverWaitsForTheRunner(t *testing.T) {
+	hub := stuckHub{entered: make(chan struct{}, 8), release: make(chan struct{})}
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, external("foreign"))
+		c.Options = func(o *mcpserver.Options) { hub.Reader = o.Hub; o.Hub = hub }
+	})
+	// Whatever fails below, the held call is let go before the server closes, which waits for it.
+	release := sync.OnceFunc(func() { close(hub.release) })
+	t.Cleanup(release)
+	runner, other := s.Session(t, mcpservertest.BuiltinRunner), s.Session(t, foreignRunner)
+
+	// The runner's call is in its tool, and holds the run.
+	held := make(chan error, 1)
+	go func() {
+		result, err := runner.CallTool(t.Context(), &mcp.CallToolParams{Name: getCase, Arguments: map[string]any{argCase: s.Handle}})
+		if err == nil && result.IsError {
+			err = errors.New(result.Content[0].(*mcp.TextContent).Text)
+		}
+		held <- err
+	}()
+	<-hub.entered
+
+	// The other runner's call on the same handle is answered while the runner's is still held.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, tool := range caseTools {
+		result, err := other.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: arguments(s.Handle)[tool]})
+		require.NoError(t, err, "%s waited for the runner's call", tool)
+		require.True(t, result.IsError)
+		require.Equal(t, fmt.Sprintf("no case with the handle %q is handed to the caller", s.Handle),
+			result.Content[0].(*mcp.TextContent).Text, tool)
+	}
+	select {
+	case err := <-held:
+		t.Fatalf("the runner's call was not held: %v", err)
+	default:
+	}
+
+	release()
+	require.NoError(t, <-held)
+	require.Len(t, entries(t, s), 3)
 }

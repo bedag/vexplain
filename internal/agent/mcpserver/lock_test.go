@@ -23,36 +23,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A run's lock goes with its last call: a server that has served many runs holds no lock of an ended one.
+// A run's lock goes with its last call: a server that has served many runs holds no lock of an ended one. That two
+// calls of one run are never served at once is the concurrency tests' to show, through the server.
 func TestARunsLockGoesWithItsLastCall(t *testing.T) {
 	var locks runLocks
-	first, err := locks.lock(t.Context(), "case-a.1")
+	a, b := runKey{caller: "runner", handle: "case-a.1"}, runKey{caller: "runner", handle: "case-b.1"}
+	first, err := locks.lock(t.Context(), a)
 	require.NoError(t, err)
-	other, err := locks.lock(t.Context(), "case-b.1")
+	other, err := locks.lock(t.Context(), b)
 	require.NoError(t, err, "another run is not kept waiting")
+	another, err := locks.lock(t.Context(), runKey{caller: "another", handle: a.handle})
+	require.NoError(t, err, "another caller is not kept waiting, whatever handle it names")
+	require.Len(t, locks.held, 3)
+	another()
 	require.Len(t, locks.held, 2)
 
-	// A call that waits for the run gives up when its own context ends, and leaves nothing behind.
+	// A call that waits for the run gives up when its own context ends, leaves nothing behind, and its error says
+	// nothing of whose call it waited for.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = locks.lock(ctx, "case-a.1")
-	require.Error(t, err)
-	require.Equal(t, 1, locks.held["case-a.1"].calls)
+	_, err = locks.lock(ctx, a)
+	require.EqualError(t, err, "the call ended while it waited for an earlier call of the caller's to be done")
+	require.Equal(t, 1, locks.held[a].calls)
 
 	// A call that waits gets the run once the call before it is done.
 	got := make(chan func())
 	go func() {
-		unlock, err := locks.lock(context.Background(), "case-a.1")
+		unlock, err := locks.lock(context.Background(), a)
 		if err != nil {
 			panic(err)
 		}
 		got <- unlock
 	}()
-	select {
-	case <-got:
-		t.Fatal("two calls of one run were served at once")
-	default:
-	}
 	first()
 	(<-got)()
 	other()

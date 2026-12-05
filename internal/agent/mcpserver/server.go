@@ -87,7 +87,7 @@ type Server struct {
 	runs  runLocks
 }
 
-// runLocks lets one call of a run at a time through the gate and its tool, so that what the gate saw of the ledger
+// runLocks lets one call of a run's runner at a time through the gate and its tool, so that what the gate saw of the ledger
 // still holds when the tool writes: a case is written once, a record is one entry, a second rejected proposal is the
 // second, and a second submission finds the run ended.
 //
@@ -97,8 +97,17 @@ type Server struct {
 // of which the ledger counts the earlier. Run one replica, or take a lease per run in the Kubernetes API.
 type runLocks struct {
 	mu   sync.Mutex
-	held map[string]*runLock
+	held map[runKey]*runLock
 }
+
+// runKey names what a lock serialises: the calls of one caller for one handle. The caller is part of the key because
+// the lock is taken before the gate has said whose the case is. Keyed by the handle alone, a caller that names
+// another runner's case would wait behind that runner's calls, and learn from the wait that the case exists and is
+// being worked on, and its own calls would keep the runner waiting, up to the run's deadline. Every call that passes
+// the gate for a run has the same caller, the runner of the run's profile, so the calls that must not cross still
+// share a lock. What is left: two callers are both a run's runner only if the profile's runner is edited in the
+// middle of the run, and their calls then aren't serialised.
+type runKey struct{ caller, handle string }
 
 // runLock is the lock of one run: a token that a call takes, and the calls that hold or wait for it, so that the lock
 // goes with its last call and the locks of ended runs don't pile up.
@@ -107,17 +116,17 @@ type runLock struct {
 	calls int
 }
 
-// lock waits until no other call of the run with the handle is served, and returns what releases the run. It gives
-// up when the call's context ends.
-func (l *runLocks) lock(ctx context.Context, handle string) (unlock func(), err error) {
+// lock waits until no other call of the key's caller for its handle is served, and returns what releases the run. It
+// gives up when the call's context ends, with an error that says nothing of any case.
+func (l *runLocks) lock(ctx context.Context, key runKey) (unlock func(), err error) {
 	l.mu.Lock()
 	if l.held == nil {
-		l.held = map[string]*runLock{}
+		l.held = map[runKey]*runLock{}
 	}
-	run := l.held[handle]
+	run := l.held[key]
 	if run == nil {
 		run = &runLock{token: make(chan struct{}, 1)}
-		l.held[handle] = run
+		l.held[key] = run
 	}
 	run.calls++
 	l.mu.Unlock()
@@ -126,7 +135,7 @@ func (l *runLocks) lock(ctx context.Context, handle string) (unlock func(), err 
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if run.calls--; run.calls == 0 {
-			delete(l.held, handle)
+			delete(l.held, key)
 		}
 	}
 	select {
@@ -134,7 +143,7 @@ func (l *runLocks) lock(ctx context.Context, handle string) (unlock func(), err 
 		return func() { <-run.token; leave() }, nil
 	case <-ctx.Done():
 		leave()
-		return nil, errors.New("the call ended while it waited for another call of the same case")
+		return nil, errors.New("the call ended while it waited for an earlier call of the caller's to be done")
 	}
 }
 
@@ -339,7 +348,7 @@ func (s *Server) answer(ctx context.Context, caller string, t tool, arguments js
 	if err := json.Unmarshal(arguments, &named); err != nil {
 		return nil, errArguments
 	}
-	unlock, err := s.runs.lock(ctx, named.Case)
+	unlock, err := s.runs.lock(ctx, runKey{caller: caller, handle: named.Case})
 	if err != nil {
 		return nil, err
 	}
