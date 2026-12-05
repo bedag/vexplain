@@ -17,19 +17,23 @@ limitations under the License.
 package gateway_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -37,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/gateway"
@@ -63,6 +68,11 @@ const (
 	toolTwice      = "twice"
 	toolPicture    = "picture"
 
+	// Tools as an agent calls them.
+	advisoriesFetch = "advisories__fetch"
+	wikiFetch       = "wiki__fetch"
+	wikiSearch      = "wiki__search"
+
 	// source is the address that the finding of mcpservertest's case names as its source, and elsewhere an address
 	// that only the page behind source holds.
 	source    = "https://security.example/CVE-2026-0001"
@@ -77,8 +87,13 @@ const (
 // that nothing did.
 type upstream struct {
 	server *httptest.Server
-	// requests counts the HTTP requests that reached the server, and moved those that followed its redirect.
-	requests, moved atomic.Int64
+	// requests counts the HTTP requests that reached the server, moved those that followed its redirect, and sessions
+	// the MCP sessions that were opened with it.
+	requests, moved, sessions atomic.Int64
+	// meet, when set, holds the server's first request until the other server of a test has got its first too.
+	meet *meeting
+	met  atomic.Bool
+	once sync.Once
 	// down makes the server answer 503, refuse makes it answer 401 with the Authorization header in the error, and
 	// redirect makes it send every request on to another path of its own.
 	down, refuse, redirect atomic.Bool
@@ -157,6 +172,16 @@ func startUpstream() (u *upstream, stop func()) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		u.requests.Add(1)
+		// A session starts with its initialisation, whatever a client asks before it.
+		if body, err := io.ReadAll(r.Body); err == nil {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"method":"initialize"`)) {
+				u.sessions.Add(1)
+			}
+		}
+		if u.meet != nil {
+			u.once.Do(func() { u.met.Store(u.meet.arrive()) })
+		}
 		switch {
 		case u.down.Load():
 			http.Error(w, "down", http.StatusServiceUnavailable)
@@ -179,6 +204,31 @@ func startUpstream() (u *upstream, stop func()) {
 	return u, func() {
 		close(u.stopped)
 		u.server.Close()
+	}
+}
+
+// meeting is where the first requests of two servers wait for each other: both get there only when the servers are
+// asked at the same time.
+type meeting struct {
+	mu      sync.Mutex
+	arrived int
+	both    chan struct{}
+}
+
+func newMeeting() *meeting { return &meeting{both: make(chan struct{})} }
+
+// arrive waits for the other, and says whether it came within the time in which no test waits in vain.
+func (m *meeting) arrive() bool {
+	m.mu.Lock()
+	if m.arrived++; m.arrived == 2 {
+		close(m.both)
+	}
+	m.mu.Unlock()
+	select {
+	case <-m.both:
+		return true
+	case <-time.After(3 * time.Second):
+		return false
 	}
 }
 
@@ -270,6 +320,25 @@ func names(tools []*mcp.Tool) []string {
 		out[i] = tool.Name
 	}
 	return out
+}
+
+// logged returns a context whose log is kept, and what reads the log so far.
+func logged(t *testing.T) (context.Context, func() string) {
+	t.Helper()
+	var (
+		mu    sync.Mutex
+		lines strings.Builder
+	)
+	log := funcr.New(func(_, line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines.WriteString(line + "\n")
+	}, funcr.Options{})
+	return logf.IntoContext(t.Context(), log), func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return lines.String()
+	}
 }
 
 // nowhere is the check of a case that holds no address.

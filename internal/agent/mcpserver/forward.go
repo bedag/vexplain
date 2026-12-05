@@ -50,8 +50,8 @@ const (
 	maxEntryErrorLength     = 1024
 )
 
-// listTheTools is the step that failed when the MCP servers of a profile can't be asked for their tools.
-const listTheTools = "list the tools of the profile's MCP servers"
+// readTheAllowedTools is the step that failed when the MCPServers that a profile names can't be read.
+const readTheAllowedTools = "read which tools of MCP servers the profile allows"
 
 // forwarding returns the middleware that serves the tools of MCP servers to the caller, a runner: tools/list names
 // them after the case tools, and a call of a tool that is no case tool is forwarded. They are no tools of the SDK's
@@ -81,40 +81,40 @@ func (s *Server) forwarding(caller string) mcp.Middleware {
 
 // forwardedTools returns the tools of the MCP servers of every AgentProfile whose runner the caller is, each once,
 // with the case added to its arguments. Which of them a case may use is its own profile's to say, and get_case says
-// it. A profile whose servers can't be asked, and a tool whose schema can't take the case, are left out and logged:
-// the case tools are served all the same.
+// it. A tool whose schema can't take the case, as one with an argument named case of its own, is left out and
+// logged, since it couldn't be called. The case tools are served whatever the MCP servers do.
 func (s *Server) forwardedTools(ctx context.Context, caller string) []*mcp.Tool {
 	log := logf.FromContext(ctx)
-	var profiles configv1alpha1.AgentProfileList
-	if err := s.o.Client.List(ctx, &profiles); err != nil {
+	var list configv1alpha1.AgentProfileList
+	if err := s.o.Client.List(ctx, &list); err != nil {
 		log.Error(err, "Could not list the AgentProfiles, so a runner is listed no tool of an MCP server")
 		return nil
 	}
-	var tools []*mcp.Tool
-	for i := range profiles.Items {
-		profile := &profiles.Items[i]
-		if runnerOf(profile, s.o.BuiltinRunner) != caller {
-			continue
+	var profiles []*configv1alpha1.AgentProfile
+	for i := range list.Items {
+		if runnerOf(&list.Items[i], s.o.BuiltinRunner) == caller {
+			profiles = append(profiles, &list.Items[i])
 		}
-		offered, err := s.o.Forwarder.Tools(ctx, profile)
+	}
+	if len(profiles) == 0 {
+		return nil
+	}
+	offered, err := s.o.Forwarder.Tools(ctx, profiles...)
+	if err != nil {
+		log.Error(err, "Could not list the tools of the MCP servers, so a runner is listed none of them")
+		return nil
+	}
+	tools := make([]*mcp.Tool, 0, len(offered))
+	for _, offer := range offered {
+		schema, err := json.Marshal(offer.InputSchema)
+		if err == nil {
+			schema, err = withCase(schema)
+		}
 		if err != nil {
-			log.Error(err, "Could not "+listTheTools, "profile", profile.Name)
+			log.Error(err, "A tool of an MCP server is not listed: its schema can't take the case", "tool", offer.Name)
 			continue
 		}
-		for _, offer := range offered {
-			if slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == offer.Name }) {
-				continue
-			}
-			schema, err := json.Marshal(offer.InputSchema)
-			if err == nil {
-				schema, err = withCase(schema)
-			}
-			if err != nil {
-				log.Error(err, "A tool of an MCP server has a schema that can't take the case", "tool", offer.Name)
-				continue
-			}
-			tools = append(tools, &mcp.Tool{Name: offer.Name, Description: offer.Description, InputSchema: json.RawMessage(schema)})
-		}
+		tools = append(tools, &mcp.Tool{Name: offer.Name, Description: offer.Description, InputSchema: json.RawMessage(schema)})
 	}
 	return tools
 }
@@ -161,11 +161,12 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 	if first, found := s.sameCall(r, name, own); found {
 		return first, nil
 	}
-	offered, err := s.o.Forwarder.Tools(ctx, r.profile)
+	// What the profile allows is in the Kubernetes API: no MCP server is asked before the one that is called.
+	allowed, err := s.o.Forwarder.Allowed(ctx, r.profile)
 	if err != nil {
-		return nil, s.unavailable(ctx, listTheTools, err)
+		return nil, s.unavailable(ctx, readTheAllowedTools, err)
 	}
-	if !slices.ContainsFunc(offered, func(t *mcp.Tool) bool { return t.Name == name }) {
+	if !slices.Contains(allowed, name) {
 		return nil, fmt.Errorf("the profile of the case %q allows no tool %s", handle, name)
 	}
 	start := s.o.Clock.Now()

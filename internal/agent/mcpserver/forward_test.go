@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,24 +51,47 @@ const (
 	page   = "CVE-2026-0001 is fixed in libbrotli1 1.0.9-2+deb12u2.\nSee also https://elsewhere.example/more"
 )
 
-// forwards is the MCP servers' tools as a test wants them: it offers each profile the tools named for it, and answers
-// a call with what answer returns, the page when there is none.
+// forwards is the MCP servers' tools as a test wants them: it allows each profile the tools named for it, lists them
+// with the schema named for a tool, or one that takes an address, and answers a call with what answer returns, the
+// page when there is none.
 type forwards struct {
-	offers map[string][]string
-	answer func(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error)
+	offers  map[string][]string
+	schemas map[string]map[string]any
+	answer  func(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error)
 
 	mu    sync.Mutex
 	calls []string // each call's tool and arguments
+	lists int      // how often the MCP servers were asked for their tools
 }
 
-func (f *forwards) Tools(_ context.Context, profile *configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
-	tools := make([]*mcp.Tool, 0, len(f.offers[profile.Name]))
-	for _, name := range f.offers[profile.Name] {
-		tools = append(tools, &mcp.Tool{Name: name, Description: "A tool of an MCP server.", InputSchema: map[string]any{
-			"type": "object", "additionalProperties": false, "required": []any{argURL},
-			"properties": map[string]any{argURL: map[string]any{"type": "string"}}}})
+func (f *forwards) Allowed(_ context.Context, profile *configv1alpha1.AgentProfile) ([]string, error) {
+	return slices.Sorted(slices.Values(f.offers[profile.Name])), nil
+}
+
+func (f *forwards) Tools(_ context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
+	f.mu.Lock()
+	f.lists++
+	f.mu.Unlock()
+	var tools []*mcp.Tool
+	for _, profile := range profiles {
+		for _, name := range f.offers[profile.Name] {
+			if slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == name }) {
+				continue
+			}
+			schema := f.schemas[name]
+			if schema == nil {
+				schema = taking(argURL)
+			}
+			tools = append(tools, &mcp.Tool{Name: name, Description: "A tool of an MCP server.", InputSchema: schema})
+		}
 	}
 	return tools, nil
+}
+
+// taking returns the schema of a tool that takes the one argument, a text.
+func taking(argument string) map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []any{argument},
+		"properties": map[string]any{argument: map[string]any{"type": "string"}}}
 }
 
 func (f *forwards) Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
@@ -78,6 +102,13 @@ func (f *forwards) Call(ctx context.Context, name string, arguments json.RawMess
 		return []byte(page), nil
 	}
 	return f.answer(ctx, name, arguments, fromCase)
+}
+
+// listed returns how often the MCP servers were asked for their tools.
+func (f *forwards) listed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lists
 }
 
 // called returns the calls that reached the MCP servers.
@@ -138,6 +169,7 @@ func TestARunnerIsListedTheToolsOfItsProfilesMCPServers(t *testing.T) {
 	}
 	require.ElementsMatch(t, append([]string{fetchTool, searchTool}, caseTools...), names,
 		"the tools of every profile that the runner serves, each once")
+	require.Equal(t, 1, f.listed(), "the MCP servers are asked once for a list, however many profiles name them")
 
 	// The foreign agent's profile names no MCP server, and nobody else is a runner.
 	listed, err = s.Session(t, foreignRunner).ListTools(t.Context(), nil)
@@ -383,4 +415,32 @@ func TestAForwardedCallNamesEachArgumentOnce(t *testing.T) {
 	}
 	require.Len(t, f.called(), 1, "no server was asked for a call that was refused")
 	require.Len(t, entries(t, s), 1)
+}
+
+// Which tools a profile may use is in the Kubernetes API. Only a list of the tools, which needs their schemas, asks
+// the MCP servers: the case and a call are served whatever state the servers are in.
+func TestOnlyAListAsksTheMCPServersForTheirTools(t *testing.T) {
+	f := fetching()
+	s := mcpservertest.Serve(t, forwarding(f))
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	require.Equal(t, []string{fetchTool}, readCase(t, s, session).Tools)
+	fetched(t, session, fetch(s.Handle, source))
+	require.Zero(t, f.listed())
+}
+
+// A tool that takes an argument named case of its own can't be given it: the name is the handle's, which the server
+// never sees. So such a tool is not listed, under whatever spelling of the name.
+func TestAToolWithACaseOfItsOwnIsNotListed(t *testing.T) {
+	f := &forwards{offers: map[string][]string{mcpservertest.Profile: {fetchTool, searchTool, "wiki__convert"}},
+		schemas: map[string]map[string]any{searchTool: taking(argCase), "wiki__convert": taking("Case")}}
+	s := mcpservertest.Serve(t, forwarding(f))
+
+	listed, err := s.Session(t, mcpservertest.BuiltinRunner).ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	names := make([]string, 0, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		names = append(names, tool.Name)
+	}
+	require.ElementsMatch(t, append([]string{fetchTool}, caseTools...), names)
 }

@@ -37,7 +37,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
@@ -63,6 +65,8 @@ const (
 	defaultTimeoutSeconds = 30
 	// separator joins an MCPServer's name, which holds no underscore, and a tool's.
 	separator = "__"
+	// maxNameLength is the most characters that a ledger entry takes of a tool's name.
+	maxNameLength = 127
 	// redacted is what replaces a header's value.
 	redacted = "[redacted]"
 )
@@ -85,34 +89,102 @@ func New(c client.Client, operatorNamespace string) *Gateway {
 	return &Gateway{client: c, namespace: operatorNamespace}
 }
 
-// Tools returns the tools that the profile allows, each named <server>__<tool>, with the description and the schema
-// that its server gives now. A tool is offered when its server has it, and its MCPServer's toolNames and the profile's
-// entry both allow it; an entry without toolNames allows all of the MCPServer's. An MCPServer that isn't registered
-// offers nothing. One that can't be asked is an error, which holds no header's value and no word of the Kubernetes
-// API's.
-func (g *Gateway) Tools(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
-	var tools []*mcp.Tool
-	for _, allowed := range profile.Spec.MCPServers {
-		var server configv1alpha1.MCPServer
-		switch err := g.client.Get(ctx, client.ObjectKey{Name: allowed.Name}, &server); {
-		case apierrors.IsNotFound(err):
-			continue
-		case err != nil:
-			return nil, unread(ctx, "the MCPServer "+allowed.Name, err)
-		}
-		offered, err := g.offered(ctx, &server)
-		if err != nil {
-			return nil, err
-		}
-		for _, tool := range offered {
-			if slices.Contains(server.Spec.ToolNames, tool.Name) &&
-				(len(allowed.ToolNames) == 0 || slices.Contains(allowed.ToolNames, tool.Name)) {
-				tools = append(tools, &mcp.Tool{Name: server.Name + separator + tool.Name, Description: tool.Description,
-					InputSchema: tool.InputSchema})
+// allowance is what profiles may use of one MCPServer: the tools that its toolNames and a profile's entry both allow.
+type allowance struct {
+	server configv1alpha1.MCPServer
+	tools  []string
+}
+
+// allowances returns what the profiles may use of each MCPServer that one of them names and the cluster registers,
+// in the order in which the servers are first named. An MCPServer's toolNames is the ceiling: an entry narrows it, or,
+// without toolNames of its own, allows all of it. Nothing is asked of any server.
+func (g *Gateway) allowances(ctx context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*allowance, error) {
+	var found []*allowance
+	for _, profile := range profiles {
+		for _, entry := range profile.Spec.MCPServers {
+			i := slices.IndexFunc(found, func(a *allowance) bool { return a.server.Name == entry.Name })
+			if i < 0 {
+				registered := &allowance{}
+				switch err := g.client.Get(ctx, client.ObjectKey{Name: entry.Name}, &registered.server); {
+				case apierrors.IsNotFound(err):
+					continue
+				case err != nil:
+					return nil, unread(ctx, "the MCPServer "+entry.Name, err)
+				}
+				found, i = append(found, registered), len(found)
+			}
+			for _, tool := range found[i].server.Spec.ToolNames {
+				if (len(entry.ToolNames) == 0 || slices.Contains(entry.ToolNames, tool)) && !slices.Contains(found[i].tools, tool) {
+					found[i].tools = append(found[i].tools, tool)
+				}
 			}
 		}
 	}
-	return tools, nil
+	return found, nil
+}
+
+// named returns the name under which an agent calls the tool of the server, and whether a ledger entry takes it: a
+// tool whose call couldn't be written is not offered.
+func named(server, tool string) (string, bool) {
+	name := server + separator + tool
+	return name, utf8.RuneCountInString(name) <= maxNameLength
+}
+
+// Allowed returns the names <server>__<tool> that the profile may call, sorted: the tools that an MCPServer's
+// toolNames and the profile's entry both allow. It reads the Kubernetes API alone and asks no server, so it says
+// nothing of whether a server has the tool, or answers at all: a call finds that out.
+func (g *Gateway) Allowed(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]string, error) {
+	found, err := g.allowances(ctx, profile)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, allowed := range found {
+		for _, tool := range allowed.tools {
+			if name, fits := named(allowed.server.Name, tool); fits {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// Tools returns the tools that the profiles allow together, each once and named <server>__<tool>, with the
+// description and the schema that its server gives now: the allowed tools that the servers have. It is for a list of
+// the tools alone, since it asks every server, each once however many profiles name it, and all at the same time. A
+// server that can't be asked is logged and offers nothing, and the others' tools are returned all the same.
+func (g *Gateway) Tools(ctx context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
+	found, err := g.allowances(ctx, profiles...)
+	if err != nil {
+		return nil, err
+	}
+	log := logf.FromContext(ctx)
+	listed := make([][]*mcp.Tool, len(found))
+	var asked sync.WaitGroup
+	for i, allowed := range found {
+		asked.Go(func() {
+			offered, err := g.offered(ctx, &allowed.server)
+			if err != nil {
+				// The error has passed the gateway's replacements: it holds no header's value.
+				log.Error(err, "Could not ask an MCP server for its tools, so none of them is listed", "mcpServer", allowed.server.Name)
+				return
+			}
+			for _, tool := range offered {
+				if !slices.Contains(allowed.tools, tool.Name) {
+					continue
+				}
+				name, fits := named(allowed.server.Name, tool.Name)
+				if !fits {
+					log.Info("A tool of an MCP server is not offered: its name is longer than a ledger entry takes", "tool", name)
+					continue
+				}
+				listed[i] = append(listed[i], &mcp.Tool{Name: name, Description: tool.Description, InputSchema: tool.InputSchema})
+			}
+		})
+	}
+	asked.Wait()
+	return slices.Concat(listed...), nil
 }
 
 // Call calls <server>__<tool> with the arguments, a JSON object, and returns the answer: its text, or its JSON when

@@ -19,6 +19,7 @@ package gateway_test
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestAToolOffTheServersListIsNeverOffered(t *testing.T) {
 
 	tools, err := g.Tools(t.Context(), allowing(configv1alpha1.AgentMCPServer{Name: wiki}))
 	require.NoError(t, err)
-	require.Equal(t, []string{"wiki__fetch", "wiki__search"}, names(tools), "delete_page, which the server has, is off the list")
+	require.Equal(t, []string{wikiFetch, wikiSearch}, names(tools), "delete_page, which the server has, is off the list")
 	require.Equal(t, "Fetches a page.", tools[0].Description)
 	schema, err := json.Marshal(tools[0].InputSchema)
 	require.NoError(t, err)
@@ -61,7 +62,7 @@ func TestAProfileNarrowsAndNeverWidens(t *testing.T) {
 
 	tools, err := g.Tools(t.Context(), allowing(configv1alpha1.AgentMCPServer{Name: wiki, ToolNames: []string{toolFetch, toolDeletePage}}))
 	require.NoError(t, err)
-	require.Equal(t, []string{"wiki__fetch"}, names(tools))
+	require.Equal(t, []string{wikiFetch}, names(tools))
 
 	before := up.requests.Load()
 	_, err = g.Call(t.Context(), "wiki__delete_page", json.RawMessage(`{}`), nowhere)
@@ -78,7 +79,7 @@ func TestAnAddressTheModelWroteIsRefused(t *testing.T) {
 		"a list, which nobody can check": []string{source},
 		"nothing at all":                 nil,
 	} {
-		_, err := g.Call(t.Context(), "advisories__fetch", arguments(t, map[string]any{argURL: address}), nowhere)
+		_, err := g.Call(t.Context(), advisoriesFetch, arguments(t, map[string]any{argURL: address}), nowhere)
 		require.ErrorContains(t, err, argURL, name)
 	}
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
@@ -90,12 +91,12 @@ func TestAnAddressFromTheCaseIsFetched(t *testing.T) {
 	finding := gateway.Addresses(json.RawMessage(`{"vulnerabilityID":"CVE-2026-0001","fixed":true,"sources":["` + source + `"]}`))
 	fromCase := func(address string) bool { return finding[address] }
 
-	page, err := g.Call(t.Context(), "advisories__fetch", arguments(t, map[string]any{argURL: source}), fromCase)
+	page, err := g.Call(t.Context(), advisoriesFetch, arguments(t, map[string]any{argURL: source}), fromCase)
 	require.NoError(t, err)
 	require.Contains(t, string(page), "is fixed in libbrotli1")
 
 	// Character for character: the address with a slash at its end is another.
-	_, err = g.Call(t.Context(), "advisories__fetch", arguments(t, map[string]any{argURL: source + "/"}), fromCase)
+	_, err = g.Call(t.Context(), advisoriesFetch, arguments(t, map[string]any{argURL: source + "/"}), fromCase)
 	require.Error(t, err)
 	require.Equal(t, []string{source}, up.sawFetched())
 }
@@ -122,7 +123,7 @@ func TestAnAddressUnderAnotherSpellingIsRefused(t *testing.T) {
 		"an object that doesn't end":       `{"url":"` + source + `"`,
 		"a name that is written otherwise": `{"url":"` + source + `","\u0075rl":"` + attacker + `"}`,
 	} {
-		_, err := g.Call(t.Context(), "advisories__fetch", json.RawMessage(raw), fromCase)
+		_, err := g.Call(t.Context(), advisoriesFetch, json.RawMessage(raw), fromCase)
 		require.Error(t, err, name)
 	}
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
@@ -134,6 +135,90 @@ func TestAddressesAreTheStringValuesAndNeverTheKeys(t *testing.T) {
 		gateway.Addresses(json.RawMessage(`{"key":"a","list":["b",{"deep":"c"}],"number":1,"none":null}`)))
 	require.Empty(t, gateway.Addresses(json.RawMessage(`not JSON`)))
 	require.Empty(t, gateway.Addresses(nil))
+}
+
+// Which tools a profile may use is what the MCPServer and the profile say, and both are in the Kubernetes API: no
+// server is asked, so one that is down keeps no case from being served.
+func TestAllowedAsksNoServer(t *testing.T) {
+	up := serveUpstream(t)
+	up.down.Store(true)
+	long := up.registered(strings.Repeat("s", 63), strings.Repeat("t", 63), toolFetch)
+	g := over(t, up.registered(wiki, toolSearch, toolFetch), up.registered(advisories, toolFetch, toolEcho), long)
+
+	allowed, err := g.Allowed(t.Context(), allowing(
+		configv1alpha1.AgentMCPServer{Name: wiki},
+		configv1alpha1.AgentMCPServer{Name: advisories, ToolNames: []string{toolFetch, toolDeletePage}},
+		configv1alpha1.AgentMCPServer{Name: "absent"},
+		configv1alpha1.AgentMCPServer{Name: long.Name},
+	))
+	require.NoError(t, err)
+	require.Equal(t, []string{advisoriesFetch, long.Name + "__fetch", wikiFetch, wikiSearch}, allowed,
+		"sorted, and without the tool whose name no ledger entry takes")
+	require.Zero(t, up.requests.Load(), "the server was asked nothing")
+
+	none, err := g.Allowed(t.Context(), allowing())
+	require.NoError(t, err)
+	require.NotNil(t, none)
+	require.Empty(t, none)
+}
+
+// A list asks each server once, however many profiles name it, and all servers at the same time. A server that
+// can't be asked hides its own tools and no other's.
+func TestAListAsksEachServerOnceAndAtTheSameTime(t *testing.T) {
+	first, second, down := serveUpstream(t), serveUpstream(t), serveUpstream(t)
+	down.down.Store(true)
+	first.meet = newMeeting()
+	second.meet = first.meet
+	g := over(t, first.registered(advisories, toolFetch, toolEcho), second.registered(wiki, toolSearch), down.registered("tickets", toolFetch))
+
+	tools, err := g.Tools(t.Context(),
+		allowing(configv1alpha1.AgentMCPServer{Name: advisories, ToolNames: []string{toolFetch}}, configv1alpha1.AgentMCPServer{Name: "tickets"}),
+		allowing(configv1alpha1.AgentMCPServer{Name: wiki}, configv1alpha1.AgentMCPServer{Name: advisories, ToolNames: []string{toolEcho, toolFetch}}),
+	)
+	require.NoError(t, err, "a server that is down is no failure of the list")
+	require.Equal(t, []string{"advisories__echo", advisoriesFetch, wikiSearch}, names(tools),
+		"what any of the profiles allows, each tool once, in the order of the servers")
+	require.Equal(t, int64(1), first.sessions.Load(), "two profiles name the server, and it is asked once")
+	require.Equal(t, int64(1), second.sessions.Load())
+	require.True(t, first.met.Load() && second.met.Load(), "each server was asked while the other was")
+	require.Positive(t, down.requests.Load())
+}
+
+// One MCP server that is down stops no run: the case names the tools of both servers, a tool of the healthy one is
+// called with one session, and a list shows the healthy server's tools.
+func TestAServerThatIsDownStopsNoRun(t *testing.T) {
+	up, down := serveUpstream(t), serveUpstream(t)
+	down.down.Store(true)
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Profile.Spec.MCPServers = []configv1alpha1.AgentMCPServer{{Name: advisories}, {Name: wiki}}
+		c.Objects = append(c.Objects, checkingAddresses(up.registered(advisories, toolFetch)), down.registered(wiki, toolSearch))
+		c.Options = func(o *mcpserver.Options) { o.Forwarder = gateway.New(o.Client, mcpservertest.Namespace) }
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	text, isError := call(t, session, "get_case", map[string]any{argCase: s.Handle})
+	require.False(t, isError, text)
+	var file struct {
+		Tools []string `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &file))
+	require.Equal(t, []string{advisoriesFetch, wikiSearch}, file.Tools)
+	require.Zero(t, up.requests.Load()+down.requests.Load(), "the case asks no server")
+
+	text, isError = call(t, session, advisoriesFetch, map[string]any{argCase: s.Handle, argURL: source})
+	require.False(t, isError, text)
+	require.Equal(t, int64(1), up.sessions.Load(), "a call is one session with its server")
+	require.Zero(t, down.requests.Load(), "and none with any other")
+
+	listed, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var forwarded []string
+	for _, tool := range listed.Tools {
+		if strings.Contains(tool.Name, "__") {
+			forwarded = append(forwarded, tool.Name)
+		}
+	}
+	require.Equal(t, []string{advisoriesFetch}, forwarded)
 }
 
 // served serves mcpservertest's case with the gateway over the upstream, registered as advisories with the tools,
@@ -167,11 +252,11 @@ func TestAnAddressFromAFetchedPageIsRefused(t *testing.T) {
 	text, isError := call(t, session, "get_case", map[string]any{argCase: s.Handle})
 	require.False(t, isError, text)
 
-	text, isError = call(t, session, "advisories__fetch", map[string]any{argCase: s.Handle, argURL: source})
+	text, isError = call(t, session, advisoriesFetch, map[string]any{argCase: s.Handle, argURL: source})
 	require.False(t, isError, text)
 	require.Contains(t, text, elsewhere, "the page names another address")
 
-	text, isError = call(t, session, "advisories__fetch", map[string]any{argCase: s.Handle, argURL: elsewhere})
+	text, isError = call(t, session, advisoriesFetch, map[string]any{argCase: s.Handle, argURL: elsewhere})
 	require.True(t, isError, text)
 	require.Contains(t, text, argURL)
 	require.Equal(t, []string{source}, up.sawFetched(), "the server was never sent to the page's address")
@@ -207,12 +292,15 @@ func TestAHeadersValueNeverReachesTheLedger(t *testing.T) {
 		require.NotContains(t, text, secret)
 	}
 
-	// What can't be listed is logged by vexplain-mcp, so the error of a list holds no value either.
+	// A server that can't be listed is logged, so what is logged of it holds no value either.
 	up.refuse.Store(true)
 	g := over(t, withAuthorization(up.registered(advisories, toolEcho)), secretOf(value, true))
-	_, err := g.Tools(t.Context(), allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
-	require.ErrorContains(t, err, redacted)
-	require.NotContains(t, err.Error(), secret)
+	ctx, log := logged(t)
+	tools, err := g.Tools(ctx, allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
+	require.NoError(t, err)
+	require.Empty(t, tools)
+	require.Contains(t, log(), redacted)
+	require.NotContains(t, log(), secret)
 	_, err = g.Call(t.Context(), "advisories__echo", json.RawMessage(`{}`), nowhere)
 	require.ErrorContains(t, err, redacted)
 	require.NotContains(t, err.Error(), secret)
@@ -237,8 +325,11 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 
 	_, err := g.Call(t.Context(), "advisories__search", json.RawMessage(`{}`), nowhere)
 	require.ErrorContains(t, err, "redirect")
-	_, err = g.Tools(t.Context(), allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
-	require.ErrorContains(t, err, "redirect")
+	ctx, log := logged(t)
+	tools, err := g.Tools(ctx, allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
+	require.NoError(t, err)
+	require.Empty(t, tools)
+	require.Contains(t, log(), "redirect")
 	require.Zero(t, up.moved.Load(), "nothing followed the redirect")
 }
 
@@ -263,8 +354,11 @@ func TestASecretWithoutTheLabelIsNotRead(t *testing.T) {
 	require.ErrorContains(t, err, namespace+"/"+headerSecret)
 	require.ErrorContains(t, err, configv1alpha1.LabelMCPHeaders)
 	require.NotContains(t, err.Error(), secret)
-	_, err = g.Tools(t.Context(), allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
-	require.ErrorContains(t, err, configv1alpha1.LabelMCPHeaders)
+	ctx, log := logged(t)
+	tools, err := g.Tools(ctx, allowing(configv1alpha1.AgentMCPServer{Name: advisories}))
+	require.NoError(t, err)
+	require.Empty(t, tools)
+	require.Contains(t, log(), configv1alpha1.LabelMCPHeaders)
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
 
 	// A Secret that holds nothing under the key sends no empty header.

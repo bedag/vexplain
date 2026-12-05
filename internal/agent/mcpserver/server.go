@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -50,8 +51,13 @@ import (
 
 // Forwarder serves the tools of the MCP servers that a profile allows.
 type Forwarder interface {
-	// Tools returns the tools that the profile allows, each named <server>__<tool>.
-	Tools(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]*mcp.Tool, error)
+	// Allowed returns the names <server>__<tool> that the profile may call, sorted, as the Kubernetes API alone says:
+	// no MCP server is asked, so a case and a call are served whatever state the servers are in.
+	Allowed(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]string, error)
+	// Tools returns the tools that the profiles allow together, each once and named <server>__<tool>, with their
+	// descriptions and schemas. It asks the MCP servers, and is for a list of the tools alone: a server that can't be
+	// asked offers nothing, and is no error.
+	Tools(ctx context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error)
 	// Call calls <server>__<tool>. fromCase says whether an address appears in an Evidence entry of the run.
 	Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(address string) bool) ([]byte, error)
 }
@@ -239,7 +245,8 @@ func newTool(name, description, schema string, run func(context.Context, *run, j
 }
 
 // withCase returns the schema of a tool's arguments, a JSON object, with the case, and more, each a JSON object of
-// properties, added to its properties, and the case required before what the schema requires itself.
+// properties, added to its properties, and the case required before what the schema requires itself. A schema with
+// an argument named case of its own, in whatever letters' case, is refused: the name is the handle's.
 func withCase(schema []byte, more ...string) (json.RawMessage, error) {
 	object, properties := map[string]any{}, map[string]any{}
 	if err := json.Unmarshal(schema, &object); err != nil {
@@ -247,6 +254,11 @@ func withCase(schema []byte, more ...string) (json.RawMessage, error) {
 	}
 	if own, isObject := object["properties"].(map[string]any); isObject {
 		properties = own
+	}
+	for name := range properties {
+		if strings.EqualFold(name, "case") {
+			return nil, fmt.Errorf("the schema has an argument %q of its own", name)
+		}
 	}
 	for _, added := range append([]string{caseArg}, more...) {
 		if err := json.Unmarshal([]byte(added), &properties); err != nil {

@@ -113,13 +113,12 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 		return nil, err
 	}
 	if s.o.Forwarder != nil {
-		tools, err := s.o.Forwarder.Tools(ctx, r.profile)
+		// What the profile allows, which the Kubernetes API says: the case asks no MCP server.
+		allowed, err := s.o.Forwarder.Allowed(ctx, r.profile)
 		if err != nil {
-			return nil, s.unavailable(ctx, "list the tools of the profile's MCP servers", err)
+			return nil, s.unavailable(ctx, readTheAllowedTools, err)
 		}
-		for _, tool := range tools {
-			file.Tools = append(file.Tools, tool.Name)
-		}
+		file.Tools = append(file.Tools, allowed...)
 	}
 	if builtin := r.profile.Spec.Runner.Builtin; builtin != nil {
 		file.ModelRef = builtin.ModelRef.Name
