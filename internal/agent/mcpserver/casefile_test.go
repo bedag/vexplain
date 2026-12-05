@@ -35,6 +35,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 	"github.com/bedag/vexplain/internal/agent/prompt"
 )
@@ -326,7 +327,9 @@ func (forwarder) Call(context.Context, string, json.RawMessage, func(string) boo
 }
 
 func TestGetCaseNamesTheToolsOfTheProfilesMCPServers(t *testing.T) {
-	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Forwarder = forwarder{fetchTool} })
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Options = func(o *mcpserver.Options) { o.Forwarder = forwarder{fetchTool} }
+	})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	require.Equal(t, []string{fetchTool}, readCase(t, s, session).Tools)
 

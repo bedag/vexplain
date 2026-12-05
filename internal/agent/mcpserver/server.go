@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -83,6 +84,58 @@ type Options struct {
 type Server struct {
 	o     Options
 	tools []tool
+	runs  runLocks
+}
+
+// runLocks lets one call of a run at a time through the gate and its tool, so that what the gate saw of the ledger
+// still holds when the tool writes: a case is written once, a record is one entry, a second rejected proposal is the
+// second, and a second submission finds the run ended.
+//
+// shortcut: the lock is this process's, so calls of one run that reach two replicas at once aren't serialised. A case
+// or a record can then be written twice, which makes the run's hash differ from the triage controller's, two
+// proposals can each come back as the first, and two submissions can each be answered as the one that ended the run,
+// of which the ledger counts the earlier. Run one replica, or take a lease per run in the Kubernetes API.
+type runLocks struct {
+	mu   sync.Mutex
+	held map[string]*runLock
+}
+
+// runLock is the lock of one run: a token that a call takes, and the calls that hold or wait for it, so that the lock
+// goes with its last call and the locks of ended runs don't pile up.
+type runLock struct {
+	token chan struct{}
+	calls int
+}
+
+// lock waits until no other call of the run with the handle is served, and returns what releases the run. It gives
+// up when the call's context ends.
+func (l *runLocks) lock(ctx context.Context, handle string) (unlock func(), err error) {
+	l.mu.Lock()
+	if l.held == nil {
+		l.held = map[string]*runLock{}
+	}
+	run := l.held[handle]
+	if run == nil {
+		run = &runLock{token: make(chan struct{}, 1)}
+		l.held[handle] = run
+	}
+	run.calls++
+	l.mu.Unlock()
+
+	leave := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if run.calls--; run.calls == 0 {
+			delete(l.held, handle)
+		}
+	}
+	select {
+	case run.token <- struct{}{}:
+		return func() { <-run.token; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, errors.New("the call ended while it waited for another call of the same case")
+	}
 }
 
 // tool is one case tool: what tools/list says of it, the schema that its arguments must match, and what it does for a
@@ -266,7 +319,8 @@ func (s *Server) call(ctx context.Context, caller string, t tool, arguments json
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}
 }
 
-// answer checks the arguments against the tool's schema, then the call at the gate, and only then runs the tool.
+// answer checks the arguments against the tool's schema, then the call at the gate, and only then runs the tool. One
+// call of a run is at the gate or in its tool at a time.
 func (s *Server) answer(ctx context.Context, caller string, t tool, arguments json.RawMessage) (any, error) {
 	if len(bytes.TrimSpace(arguments)) == 0 {
 		arguments = json.RawMessage(`{}`)
@@ -285,6 +339,11 @@ func (s *Server) answer(ctx context.Context, caller string, t tool, arguments js
 	if err := json.Unmarshal(arguments, &named); err != nil {
 		return nil, errArguments
 	}
+	unlock, err := s.runs.lock(ctx, named.Case)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	r, err := s.gate(ctx, caller, named.Case)
 	if err != nil {
 		return nil, err

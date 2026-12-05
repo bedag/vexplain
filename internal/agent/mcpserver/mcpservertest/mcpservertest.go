@@ -93,8 +93,9 @@ type Setup struct {
 	// Records are the hub's evidence, and Types what its catalog says of their types.
 	Records []evidence.Record
 	Types   map[string]evidence.Type
-	// Forwarder serves the tools of MCP servers; nil for none.
-	Forwarder mcpserver.Forwarder
+	// Options changes what the server is built over, after the fixture filled it in: a Forwarder, or a Reader or a
+	// Ledger around the fixture's own.
+	Options func(*mcpserver.Options)
 }
 
 // Default returns a case that runs: attempt 1 of one finding of the playbook on an image, handed to vexplain's own
@@ -236,11 +237,15 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 	for evidenceType, served := range setup.Types {
 		s.Evidence.Serve(evidenceType, served)
 	}
-	server := httptest.NewTLSServer(mcpserver.New(mcpserver.Options{
+	options := mcpserver.Options{
 		Client: s.Client, Reader: s.Client, Hub: s.Client, Ledger: s.Ledger, Evidence: s.Evidence,
-		Forwarder: setup.Forwarder, BuiltinRunner: BuiltinRunner, OperatorNamespace: Namespace, Clock: s.Clock,
+		BuiltinRunner: BuiltinRunner, OperatorNamespace: Namespace, Clock: s.Clock,
 		Disabled: func(context.Context) (bool, error) { return s.Disabled.Load(), nil },
-	}).Handler(s.verify))
+	}
+	if setup.Options != nil {
+		setup.Options(&options)
+	}
+	server := httptest.NewTLSServer(mcpserver.New(options).Handler(s.verify))
 	t.Cleanup(server.Close)
 	s.URL, s.HTTP = server.URL+"/mcp", server.Client()
 	return s
