@@ -124,3 +124,12 @@ func TestTheFakeServesItsRecordsAndTypes(t *testing.T) {
 	_, served = f.Type("ch.bedag.vexplain.sbom.v1alpha1")
 	require.False(t, served)
 }
+
+// A reader that serves nothing says so: no records is what a hub without a record answers, and it reads no hub.
+func TestUnservedServesNoTypeAndReadsNoRecords(t *testing.T) {
+	_, served := evidence.Unserved{}.Type(vulnerablePackages)
+	require.False(t, served)
+	records, err := evidence.Unserved{}.Records(t.Context(), vulnerablePackages, image)
+	require.Error(t, err)
+	require.Empty(t, records)
+}

@@ -1,0 +1,4 @@
+# The triage plane's own workloads, which run beside the hub: vexplain-mcp. The installs that run the hub include it,
+# and a spoke's install doesn't. The manager of such an install issues their serving certificates.
+resources:
+- ../mcp

@@ -1,0 +1,182 @@
+//go:build e2e
+
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package e2e
+
+import (
+	"bufio"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"net/http"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/setup"
+	"github.com/bedag/vexplain/test/utils"
+)
+
+const (
+	// mcpName is vexplain-mcp's Deployment and its Service, in the namespace of the install.
+	mcpName = "vexplain-mcp"
+	// builtinRunner is the ServiceAccount that vexplain-mcp takes for vexplain's own runner.
+	builtinRunner = "vexplain-agent"
+)
+
+// mcpPods are the labels of vexplain-mcp's pods.
+var mcpPods = client.MatchingLabels{componentLabel: "mcp"}
+
+// forwardedPort finds the local port in the first line of kubectl port-forward: "Forwarding from 127.0.0.1:<port> ->".
+var forwardedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
+
+// forwardToMCP forwards a local port to vexplain-mcp's Service until the spec ends, and returns its address.
+func forwardToMCP() string {
+	forward := exec.Command("kubectl", "port-forward", "-n", namespace, "service/"+mcpName, ":443")
+	stdout, err := forward.StdoutPipe()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(forward.Start()).To(Succeed())
+	DeferCleanup(func() {
+		_ = forward.Process.Kill()
+		_ = forward.Wait()
+	})
+	lines := bufio.NewReader(stdout)
+	line, err := lines.ReadString('\n')
+	Expect(err).NotTo(HaveOccurred(), "kubectl port-forward ended before it forwarded a port")
+	found := forwardedPort.FindStringSubmatch(line)
+	Expect(found).NotTo(BeNil(), "kubectl port-forward names no local port: %s", line)
+	// kubectl writes a line for every connection, which nobody reads.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
+	return "127.0.0.1:" + found[1]
+}
+
+// bearer adds a token to every request, unless it is empty.
+type bearer struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	if b.token != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	return b.next.RoundTrip(r)
+}
+
+// Phase 7 runs vexplain-mcp from its install: with the certificate that the manager issues, the review of every
+// caller's token by the cluster, and its own role.
+var _ = Describe("Phase 7: vexplain-mcp", func() {
+	AfterEach(func() {
+		if CurrentSpecReport().Failed() {
+			logs, _ := kubectl("", "logs", "-n", namespace, "deployment/"+mcpName, "--tail=200")
+			AddReportEntry("vexplain-mcp logs", logs)
+		}
+	})
+
+	It("serves no tool without a token, and the case tools to the runner's ServiceAccount", func(ctx SpecContext) {
+		By("waiting for vexplain-mcp, whose pod starts once the manager has issued its certificate")
+		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", namespace, "--timeout=300s")
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		// The runner's install comes with the runner. Until then the spec makes the ServiceAccount that vexplain-mcp
+		// takes for it, and removes it.
+		DeferCleanup(kubectl, "", "delete", "serviceaccount", builtinRunner, "-n", namespace, "--ignore-not-found")
+		out, err = kubectl("", "create", "serviceaccount", builtinRunner, "-n", namespace)
+		Expect(err).NotTo(HaveOccurred(), out)
+		// tokenOf asks the cluster for a token of the ServiceAccount, for the audience. RunStdout logs the command and
+		// never its output.
+		tokenOf := func(account, audience string) string {
+			token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", account, "-n", namespace,
+				"--audience", audience))
+			Expect(err).NotTo(HaveOccurred())
+			return strings.TrimSpace(token)
+		}
+
+		By("trusting the bundle that the manager publishes, for the name of vexplain-mcp's Service")
+		var published corev1.ConfigMap
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: setup.CAConfigMap}, &published)).To(Succeed())
+		roots := x509.NewCertPool()
+		Expect(roots.AppendCertsFromPEM([]byte(published.Data[setup.CAKey]))).To(BeTrue())
+		transport := &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs: roots, ServerName: mcpName + "." + namespace + ".svc", MinVersion: tls.VersionTLS12}}
+		DeferCleanup(transport.CloseIdleConnections)
+		endpoint := "https://" + forwardToMCP() + "/mcp"
+		// status is the answer to a request that lists the tools, with the token.
+		status := func(token string) int {
+			request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint,
+				strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			Expect(err).NotTo(HaveOccurred())
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			response, err := (&http.Client{Transport: bearer{token: token, next: transport}}).Do(request)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = response.Body.Close() }()
+			return response.StatusCode
+		}
+		// toolsOf connects as the caller of the token, and returns the session with the names of the tools it lists.
+		toolsOf := func(token string) (*mcp.ClientSession, []string) {
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(ctx,
+				&mcp.StreamableClientTransport{Endpoint: endpoint, DisableStandaloneSSE: true,
+					HTTPClient: &http.Client{Transport: bearer{token: token, next: transport}}}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { _ = session.Close() })
+			listed, err := session.ListTools(ctx, nil)
+			Expect(err).NotTo(HaveOccurred())
+			names := make([]string, 0, len(listed.Tools))
+			for _, tool := range listed.Tools {
+				names = append(names, tool.Name)
+			}
+			return session, names
+		}
+
+		By("calling without a token, and with the runner's token for another audience")
+		Expect(status("")).To(Equal(http.StatusUnauthorized))
+		Expect(status(tokenOf(builtinRunner, identity.AudienceAgent))).To(Equal(http.StatusUnauthorized))
+
+		By("calling as a ServiceAccount that is no runner")
+		_, tools := toolsOf(tokenOf("default", identity.AudienceMCP))
+		Expect(tools).To(BeEmpty())
+
+		By("calling as the runner's ServiceAccount")
+		session, tools := toolsOf(tokenOf(builtinRunner, identity.AudienceMCP))
+		Expect(tools).To(ConsistOf("get_case", "query_evidence", "search_evidence", "read_evidence", "submit_proposal",
+			"submit_no_verdict"))
+
+		// vexplain-mcp looks the case up with its own role: a read that the cluster refused would be answered as one
+		// to try again.
+		By("asking for a case that nobody was handed")
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_case",
+			Arguments: map[string]any{"case": "e2e-no-such-case.1"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.IsError).To(BeTrue())
+		Expect(result.Content).To(HaveLen(1))
+		text, isText := result.Content[0].(*mcp.TextContent)
+		Expect(isText).To(BeTrue())
+		Expect(text.Text).To(ContainSubstring(`no case with the handle "e2e-no-such-case.1" is handed to the caller`))
+		// A call that vexplain-mcp can't serve waits for its cache, so the spec is bounded.
+	}, SpecTimeout(10*time.Minute))
+})

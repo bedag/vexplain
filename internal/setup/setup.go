@@ -344,8 +344,10 @@ func registerReports(mgr ctrl.Manager, results client.WithWatch, provider cluste
 const apiServerResync = time.Minute
 
 // registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
-// caBundle, at once and every minute. It runs on the leader. Every cluster runs a spoke server, and the hub
-// install includes the default one; the hub server only where the mode runs the hub role.
+// caBundle, at once and every minute, and with them the certificates of the triage plane's servers, whose callers
+// trust the bundle that it publishes. It runs on the leader. Every cluster runs a spoke server, and the hub
+// install includes the default one; the hub server, and the triage plane's servers, only where the mode runs the hub
+// role.
 func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
 	servers := []APIServer{SpokeAPIServer}
 	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
@@ -355,6 +357,10 @@ func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authori
 		wait.UntilWithContext(ctx, func(ctx context.Context) {
 			if err := EnsureAPIServers(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, servers); err != nil {
 				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
+			}
+			if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
+				ServingOf(opts.Mode)); err != nil {
+				logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
 			}
 		}, apiServerResync)
 		return nil

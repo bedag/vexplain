@@ -275,6 +275,9 @@ func inputHash(r *run) (string, error) {
 	return cases.InputHash(r.assessment.Spec.FindingKey, include)
 }
 
+// A case's results are listed in the hub API server, without a cache.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=list
+
 // counted returns the case of the run with the counts of its results, which the hub's Results give, and without its
 // finding. It is errNoResult for a case without a result, such as one whose finding is gone: its counts would be zeros
 // that nobody counted, over which a validation such as "no result fails" would hold.
@@ -320,6 +323,11 @@ func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
 	}
 	return c, nil
 }
+
+// The instructions' ConfigMaps are the operator namespace's, and the Investigation that handed a case out is in any
+// namespace: both are read from the cache, which lists and watches them.
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch,namespace=vexplain-system
+// +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=investigations,verbs=get;list;watch
 
 // instructions returns the four texts of the case. Text that a ConfigMap should hold and doesn't is an error, and
 // never replaced by other text.

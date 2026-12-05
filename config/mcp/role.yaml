@@ -1,0 +1,87 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mcp
+rules:
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - agentprofiles
+  - mcpservers
+  - operatorconfigs
+  - playbooks
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - mcpservers/status
+  verbs:
+  - update
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - ledgerentries
+  verbs:
+  - create
+  - list
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - results
+  verbs:
+  - list
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - assessments
+  verbs:
+  - get
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - investigations
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp
+  namespace: vexplain-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - get
+  - update

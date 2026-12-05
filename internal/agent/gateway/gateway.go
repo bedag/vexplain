@@ -79,6 +79,12 @@ var (
 	errRedirect = errors.New("the server answered with a redirect, and none is followed")
 )
 
+// The gateway reads the MCPServers, and the Secrets of their headers in the operator's namespace, from a cache, which
+// lists and watches them. RBAC can't select by label, so the role reaches every Secret of that namespace; the cache
+// asks for those that carry the label of the headers alone.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=mcpservers,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch,namespace=vexplain-system
+
 // Gateway reaches the MCP servers that the cluster's MCPServers register. It keeps no session and no header.
 type Gateway struct {
 	client    client.Client

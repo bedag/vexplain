@@ -308,7 +308,8 @@ func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed
 // EnsureAPIServer writes the Secret <service>-tls of the API server behind the Service service, or renews what it holds,
 // as EnsureServer does for a collector: a certificate for a server only, for service.<namespace>.svc and
 // .svc.cluster.local. The API servers' Services never start with vexplain-collector-, so no collector's certificate
-// names one, and theirs can't call a collector.
+// names one, and theirs can't call a collector. The servers of the triage plane get their certificates the same way,
+// and the same holds for their Services.
 func (a *Authority) EnsureAPIServer(ctx context.Context, service string) (renewed bool, err error) {
 	name := service + "." + a.namespace + ".svc"
 	return a.ensureLeaf(ctx, service+"-tls", service, x509.ExtKeyUsageServerAuth, []string{name, name + ".cluster.local"})

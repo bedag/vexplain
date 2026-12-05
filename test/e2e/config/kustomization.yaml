@@ -1,7 +1,7 @@
 # The install of the end-to-end suite, in the namespace of the default install: the CRDs, the RBAC, with the role of the
 # controllers that only the hub runs and the scanner's defaults of the collectors' ceilings, the manager, both API
-# servers, the spoke's and the hub's, and the built-in collectors, as the default install runs them, with the settings
-# of a cluster that has no internet and a registry of its own.
+# servers, the spoke's and the hub's, the triage plane's vexplain-mcp, and the built-in collectors, as the default
+# install runs them, with the settings of a cluster that has no internet and a registry of its own.
 namespace: vexplain-system
 resources:
 - ../../../config/crd
@@ -11,6 +11,7 @@ resources:
 - ../../../config/manager
 - ../../../config/apiserver/spoke
 - ../../../config/apiserver/hub
+- ../../../config/triage
 # Components run in their order: name-prefix gives the resources above the prefix vexplain-, as in config/default;
 # defaults then adds the built-in collectors under their own names, and scope the OperatorConfig, which puts only the
 # namespaces that phase 3's specs label in the collectors' scope; offline gives the vulnerabilities collector and the
@@ -30,6 +31,9 @@ images:
   newTag: e2e
 - name: apiserver
   newName: example.com/vexplain-apiserver
+  newTag: e2e
+- name: mcp
+  newName: example.com/vexplain-mcp
   newTag: e2e
 - name: workloads
   newName: example.com/vexplain-workloads

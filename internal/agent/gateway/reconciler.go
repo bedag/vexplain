@@ -61,6 +61,9 @@ type MCPServerReconciler struct {
 	Gateway *Gateway
 }
 
+// The reconciler writes the status of the MCPServer that it read, whole.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=mcpservers/status,verbs=update
+
 // Reconcile lists the tools of the MCPServer's server and records what it found: Ready with the tools that the server
 // offers, ToolNotOffered with the allowed tools that it lacks, Unreachable when it can't be asked, and
 // HeaderSecretNotLabelled when the Secret of a header can't be used, in which case the server is asked nothing.

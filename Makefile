@@ -3,6 +3,8 @@ IMG ?= controller:latest
 # The API servers are one image in two modes: --mode=spoke serves cluster.vexplain.bedag.ch, and --mode=hub
 # fleet.vexplain.bedag.ch. It is the root Dockerfile's target apiserver.
 APISERVER_IMG ?= apiserver:latest
+# vexplain-mcp, the MCP server of the triage plane, is the root Dockerfile's target mcp.
+MCP_IMG ?= mcp:latest
 # Each built-in collector is an image of its own, which its Collector installs as its package, as it installs any
 # other collector: the built-ins take the path that other collectors depend on. The scanner's image also runs its scan
 # Jobs.
@@ -84,7 +86,10 @@ APISERVER_PACKAGES = ./internal/apiserver/...
 # The controllers that only the hub runs make a role of their own, manager-hub in config/rbac/hub, which the installs
 # that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's controllers.
 HUB_PACKAGES = ./internal/controller/hub/...
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES))" | paste -sd ';' -)
+# vexplain-mcp runs with a ServiceAccount of its own too, so the markers of its binary and of the packages that only it
+# runs make its own role, mcp in config/mcp, which the manager doesn't hold.
+MCP_PACKAGES = ./cmd/mcp ./internal/agent/mcpserver ./internal/agent/gateway
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
@@ -93,6 +98,7 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(HUB_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
 	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
+	"$(CONTROLLER_GEN)" rbac:roleName=mcp paths="$(shell go list $(MCP_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/mcp
 
 .PHONY: generate
 generate: controller-gen openapi-gen ## Generate the DeepCopy methods and the OpenAPI definitions of the API groups.
@@ -149,10 +155,11 @@ test-postgres: ## Run the SQL store's suite and the API server's tests against a
 
 # The e2e suite runs on one kind cluster, KIND_CLUSTER, beside a local registry, E2E_REGISTRY, which setup-test-e2e
 # starts and cleanup-test-e2e removes, with the cluster's kubeconfig. It builds the images of the manager, the API
-# servers and the built-in collectors, the vulnerabilities collector's with its database, since nothing in the cluster
-# reaches the internet, and loads them into kind, but the scanner's, which it pushes to the registry with the images
-# that its specs run. It installs the CRDs, the RBAC, the manager, both API servers and the built-in collectors from
-# test/e2e/config, and its own aggregated API server from test/aggregation, and runs the scenarios of the current phase.
+# servers, vexplain-mcp and the built-in collectors, the vulnerabilities collector's with its database, since nothing in
+# the cluster reaches the internet, and loads them into kind, but the scanner's, which it pushes to the registry with the
+# images that its specs run. It installs the CRDs, the RBAC, the manager, both API servers, vexplain-mcp and the built-in
+# collectors from test/e2e/config, and its own aggregated API server from test/aggregation, and runs the scenarios of the
+# current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e
@@ -259,9 +266,10 @@ proto-check: buf protoc-gen-go protoc-gen-go-grpc ## Fail when sdk/api is not wh
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the manager and the API server.
+build: manifests generate fmt vet ## Build the manager, the API server and vexplain-mcp.
 	go build -o bin/manager cmd/main.go
 	go build -o bin/apiserver ./cmd/apiserver
+	go build -o bin/mcp ./cmd/mcp
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -271,12 +279,13 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # A collector's image builds from the root of the repository, since the collector's module replaces the SDK with
-# the directory sdk. Each collector reports VERSION as its version. The images of the manager and
-# the API server are targets of the root Dockerfile.
+# the directory sdk. Each collector reports VERSION as its version. The images of the manager, the API server and
+# vexplain-mcp are targets of the root Dockerfile.
 .PHONY: docker-build
-docker-build: check-version ## Build docker images with the manager, the API server and every built-in collector.
+docker-build: check-version ## Build docker images with the manager, the API server, vexplain-mcp and every built-in collector.
 	$(CONTAINER_TOOL) build --target manager -t ${IMG} .
 	$(CONTAINER_TOOL) build --target apiserver -t ${APISERVER_IMG} .
+	$(CONTAINER_TOOL) build --target mcp -t ${MCP_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/vulnerabilities/Dockerfile --build-arg VERSION=${VERSION} \
 		--build-arg WITH_DB=${VULNERABILITIES_DB} -t ${VULNERABILITIES_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/scanner/Dockerfile --build-arg VERSION=${VERSION} -t ${SCANNER_IMG} .
@@ -297,9 +306,10 @@ check-version:
 	fi
 
 .PHONY: docker-push
-docker-push: ## Push docker images with the manager, the API server and every built-in collector.
+docker-push: ## Push docker images with the manager, the API server, vexplain-mcp and every built-in collector.
 	$(CONTAINER_TOOL) push ${IMG}
 	$(CONTAINER_TOOL) push ${APISERVER_IMG}
+	$(CONTAINER_TOOL) push ${MCP_IMG}
 	$(CONTAINER_TOOL) push ${VULNERABILITIES_IMG}
 	$(CONTAINER_TOOL) push ${SCANNER_IMG}
 	$(CONTAINER_TOOL) push ${WORKLOADS_IMG}
@@ -323,12 +333,14 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	- $(CONTAINER_TOOL) buildx rm vexplain-builder
 	rm Dockerfile.cross
 
-# set-images points the manifests at the images: the manager's, the API server's, and the package of each built-in
-# collector, which its Collector names. It edits the kustomization.yaml of config/manager, config/apiserver/base and
-# config/collectors in place, as kubebuilder's deploy always has. Don't commit the edit.
+# set-images points the manifests at the images: the manager's, the API server's, vexplain-mcp's, and the package of
+# each built-in collector, which its Collector names. It edits the kustomization.yaml of config/manager,
+# config/apiserver/base, config/mcp and config/collectors in place, as kubebuilder's deploy always has. Don't commit the
+# edit.
 define set-images
 cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
 cd config/apiserver/base && "$(KUSTOMIZE)" edit set image apiserver=${APISERVER_IMG}
+cd config/mcp && "$(KUSTOMIZE)" edit set image mcp=${MCP_IMG}
 cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG} scanner=${SCANNER_IMG} \
 	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} config-secrets=${CONFIG_SECRETS_IMG}
 endef

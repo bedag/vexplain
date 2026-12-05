@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # vexplain-mcp keeps no state, and still runs as one process at a time: it lets one call of a run at a time through
+  # its gate and its tool with a lock of its process, so calls of one run that reach two processes at once aren't
+  # serialised, and a case or a record can then be written twice. So one replica, and a new pod starts only once the
+  # old one is gone, which leaves the agent's calls unanswered for the seconds between them.
+  # shortcut: one replica that is recreated, until the calls of a run are serialised across replicas, with a lease per
+  # run in the Kubernetes API; then run more replicas and roll the updates.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexplain
+      app.kubernetes.io/component: mcp
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: mcp
+      labels:
+        app.kubernetes.io/name: vexplain
+        app.kubernetes.io/component: mcp
+    spec:
+      serviceAccountName: mcp
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: mcp
+        image: mcp:latest
+        args:
+        - --bind-address=:8443
+        - --tls-cert-file=/etc/vexplain/tls/tls.crt
+        - --tls-private-key-file=/etc/vexplain/tls/tls.key
+        - --operator-namespace=$(POD_NAMESPACE)
+        # The leader keeps the MCPServers' status, so that it has one writer once there are more replicas.
+        - --leader-elect
+        env:
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        # The soft limit of the Go runtime's memory, below the container's limit.
+        - name: GOMEMLIMIT
+          value: 400MiB
+        ports:
+        - containerPort: 8443
+          name: https
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          # Set at the pod as well: a strict Pod Security policy, Kyverno's for one, asks for the profile at both.
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+            - "ALL"
+        # The port answers once the caches have started. /healthz is the one path that asks for no token.
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        # A call holds a record or a tool's answer of up to 4 MiB, which a ledger entry takes, a few times over while
+        # it is decoded, shown and written, and the cache holds only what admins write.
+        # shortcut: the limit is an estimate and not measured; measure it with the end-to-end scenario of a whole
+        # case, and set it from that.
+        # There is no CPU limit: the runtime sets GOMAXPROCS from it, and the leader's lease shares that budget with
+        # the calls being served.
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 512Mi
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/vexplain/tls
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          # The Secret that the manager writes for the Service vexplain-mcp, which kustomize doesn't rename: the pod
+          # starts once the manager has issued the certificate.
+          secretName: vexplain-mcp-tls
+      terminationGracePeriodSeconds: 30
