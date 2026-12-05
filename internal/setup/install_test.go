@@ -392,15 +392,15 @@ func TestTheInstallsRolesDontTakeTheNamesOfCollectorGrants(t *testing.T) {
 	}
 }
 
-// The installs ship the config group's CRDs alone, and no Rule or Playbook: rules and playbooks belong to use cases,
-// which no install ships yet.
-func TestTheInstallShipsOnlyTheConfigGroup(t *testing.T) {
+// The installs ship the CRDs of the config and triage groups alone, and no Rule or Playbook: rules and playbooks belong
+// to use cases, which no install ships yet.
+func TestTheInstallShipsOnlyTheConfigAndTriageGroups(t *testing.T) {
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		for key, object := range render(t, dir) {
 			kind, _, _ := strings.Cut(key, "/")
 			require.NotContains(t, []string{"Rule", "Playbook"}, kind, "%s: %s", dir, key)
 			if kind == "CustomResourceDefinition" {
-				require.Equal(t, "config.vexplain.bedag.ch",
+				require.Contains(t, []string{"config.vexplain.bedag.ch", "triage.vexplain.bedag.ch"},
 					as[apiextensionsv1.CustomResourceDefinition](t, object).Spec.Group, "%s: %s", dir, key)
 			}
 		}

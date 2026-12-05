@@ -46,6 +46,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
@@ -74,6 +75,7 @@ var (
 		configv1alpha1.AddToScheme,
 		clusterv1alpha1.AddToScheme,
 		fleetv1alpha1.AddToScheme,
+		triagev1alpha1.AddToScheme,
 	)
 	// AddToScheme adds every API that the operator uses to a scheme: the built-in kinds and the
 	// operator's own groups. cmd/main.go and the envtest suites build their schemes with it, so a

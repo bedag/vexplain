@@ -166,7 +166,7 @@ linters:
       # field of the root kinds. When you add a root kind, add it to the list here.
       - linters:
           - kubeapilinter
-        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|MCPServer)\\.(Spec|Status) "
+        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|MCPServer|Investigation|Assessment|Verdict)\\.(Spec|Status) "
       # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
       - linters:
           - kubeapilinter
@@ -201,6 +201,18 @@ linters:
           - kubeapilinter
         path: ^api/config/
         text: '(optionalfields: field IntroducedKind\.Group |requiredfields: field RefusedType\.(Count|LastTime) )'
+      # A case's subject is the core group's when its group is empty, the same as absent, and its digest has one form for
+      # both, which omitempty gives.
+      - linters:
+          - kubeapilinter
+        path: ^api/triage/
+        text: 'optionalfields: field Subject\.Group '
+      # A Verdict's selector is refused when it names no label, by a CEL rule that kube-api-linter can't read: the zero
+      # selector is no valid value, so the field needs no pointer.
+      - linters:
+          - kubeapilinter
+        path: ^api/triage/
+        text: 'requiredfields: field VerdictSpec\.AssessmentSelector '
       - linters:
           - lll
         path: api/*

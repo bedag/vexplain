@@ -41,6 +41,9 @@ var held = []string{
 	"playbooks.config.vexplain.bedag.ch",
 	"rules.config.vexplain.bedag.ch",
 	"spokes.config.vexplain.bedag.ch",
+	"assessments.triage.vexplain.bedag.ch",
+	"investigations.triage.vexplain.bedag.ch",
+	"verdicts.triage.vexplain.bedag.ch",
 }
 
 // leftOut lists the CRDs whose kind no controller reconciles, each with the reason. kstatus reads them as

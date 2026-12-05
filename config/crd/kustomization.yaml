@@ -11,6 +11,9 @@ resources:
 - bases/config.vexplain.bedag.ch_rules.yaml
 - bases/config.vexplain.bedag.ch_agentprofiles.yaml
 - bases/config.vexplain.bedag.ch_mcpservers.yaml
+- bases/triage.vexplain.bedag.ch_investigations.yaml
+- bases/triage.vexplain.bedag.ch_assessments.yaml
+- bases/triage.vexplain.bedag.ch_verdicts.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:
