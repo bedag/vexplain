@@ -170,6 +170,9 @@ func Kinds() []registry.Kind {
 			if len(e.Output) > maxOutputBytes {
 				errs = append(errs, field.TooLong(field.NewPath("output"), field.OmitValueType{}, maxOutputBytes))
 			}
+			if e.OutputContentEncoding != nil && len(e.Output) == 0 {
+				errs = append(errs, field.Forbidden(field.NewPath("outputContentEncoding"), "only an output is encoded"))
+			}
 			// A reader lists a run by its labels, and the triage controller learns from the submission label that a
 			// run ended, so an entry whose name or labels disagreed with its fields would hide, twin another, or end a
 			// run that hasn't ended.

@@ -107,6 +107,10 @@ linters:
             - "**/internal/engine/**"
             - "**/internal/catalog/**"
             - "**/internal/agent/cases/**"
+            - "**/internal/agent/proposal/**"
+            - "**/internal/agent/ledger/**"
+            # The ledger in the hub API server holds the client, so that the rest of the ledger needs none.
+            - "!**/internal/agent/ledger/api/**"
           deny:
             - pkg: sigs.k8s.io/controller-runtime
               desc: the engine reaches Kubernetes only through its interfaces

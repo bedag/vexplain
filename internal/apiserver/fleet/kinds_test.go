@@ -487,6 +487,19 @@ func TestAnOutputPastFourMebibytesIsRefused(t *testing.T) {
 	require.Equal(t, "output", errs[0].Field)
 }
 
+// An encoding says how the output is stored, so an entry without output can't carry one.
+func TestAnOutputContentEncodingNeedsAnOutput(t *testing.T) {
+	e := entry(fleetv1alpha1.LedgerEntryToolResult)
+	e.OutputContentEncoding = ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+	require.Empty(t, validate(t, e))
+
+	e.Output = nil
+	errs := validate(t, e)
+	require.Len(t, errs, 1, errs)
+	require.Equal(t, field.ErrorTypeForbidden, errs[0].Type, errs[0].Error())
+	require.Equal(t, "outputContentEncoding", errs[0].Field)
+}
+
 func TestTheLedgersTableShowsItsColumns(t *testing.T) {
 	var columns []registry.Column
 	for _, k := range fleet.Kinds() {
