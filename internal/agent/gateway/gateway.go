@@ -120,6 +120,9 @@ func (g *Gateway) Tools(ctx context.Context, profile *configv1alpha1.AgentProfil
 // that the MCPServer names as an address holds one for which fromCase holds. An error of the tool, an answer past
 // MaxAnswerBytes and a server that doesn't answer in its time are errors. Neither the answer nor an error holds a
 // header's value, and an error holds no word of the Kubernetes API's: both are written into the ledger.
+//
+// The arguments must be one JSON object that names each argument once, and none under a name that a server could
+// read as an address argument's: see Object and the address check.
 func (g *Gateway) Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
 	serverName, tool, found := strings.Cut(name, separator)
 	if !found {
@@ -135,20 +138,17 @@ func (g *Gateway) Call(ctx context.Context, name string, arguments json.RawMessa
 	if !slices.Contains(server.Spec.ToolNames, tool) {
 		return nil, fmt.Errorf("the MCPServer %s allows no tool %s", serverName, tool)
 	}
-	// The server gets the arguments as they were checked: of a name that the call holds twice, only the last.
-	var args map[string]json.RawMessage
-	if len(arguments) > 0 && json.Unmarshal(arguments, &args) != nil {
-		return nil, fmt.Errorf("the arguments of %s are no JSON object", name)
-	}
-	if args == nil {
-		args = map[string]json.RawMessage{}
+	// The server gets the arguments as they were checked: one object, each name once.
+	args, err := Object(arguments)
+	if err != nil {
+		return nil, err
 	}
 	if err := checkAddresses(&server, tool, args, fromCase); err != nil {
 		return nil, err
 	}
 
 	var answer []byte
-	err := g.ask(ctx, &server, func(ctx context.Context, session *mcp.ClientSession, redact *strings.Replacer) error {
+	err = g.ask(ctx, &server, func(ctx context.Context, session *mcp.ClientSession, redact *strings.Replacer) error {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 		if err != nil {
 			return err

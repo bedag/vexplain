@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -127,13 +128,19 @@ func (s *Server) forwardedTools(ctx context.Context, caller string) []*mcp.Tool 
 // passes the gate twice: before the server is asked, and again, under the lock, before the entry is written. A run
 // that ended, was handed out again or timed out meanwhile gets the gate's answer and no entry.
 func (s *Server) forward(ctx context.Context, caller, name string, arguments json.RawMessage) (any, error) {
-	args := map[string]json.RawMessage{}
-	if len(arguments) > 0 && json.Unmarshal(arguments, &args) != nil {
-		return nil, errors.New("the arguments are not a JSON object")
+	// One object that names each argument once: the case is read from what the server will be sent the rest of.
+	args, err := gateway.Object(arguments)
+	if err != nil {
+		return nil, err
 	}
 	var handle string
 	if json.Unmarshal(args["case"], &handle) != nil || handle == "" {
 		return nil, fmt.Errorf("the arguments of %s name no case", name)
+	}
+	for argument := range args {
+		if argument != "case" && strings.EqualFold(argument, "case") {
+			return nil, fmt.Errorf("the arguments of %s name their case as %q too: write it as case alone", name, argument)
+		}
 	}
 	// The server gets the tool's own arguments: the case is none of its business.
 	delete(args, "case")

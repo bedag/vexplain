@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -341,4 +343,44 @@ func TestAnAnswerThatOutlivesItsRunIsNotWritten(t *testing.T) {
 	stored := entries(t, s)
 	require.Len(t, stored, 4, "the case and the submission")
 	require.Equal(t, fleetv1alpha1.LedgerEntrySubmission, stored[3].Kind)
+}
+
+// rawCall posts a call of fetchTool with the arguments as they are written, which the SDK's client can't send, as
+// vexplain's runner, and returns the response's body.
+func rawCall(t *testing.T, s *mcpservertest.Served, arguments string) string {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + fetchTool + `","arguments":` + arguments + `}}`
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.URL, strings.NewReader(body))
+	require.NoError(t, err)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Authorization", "Bearer "+s.Token(t, mcpservertest.BuiltinRunner))
+	response, err := s.HTTP.Do(request)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, response.Body.Close()) }()
+	text, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return string(text)
+}
+
+// The arguments are checked as one reading of them, and a server may read them otherwise: of a name that is there
+// twice it may take either. So a call names each argument once, and its case under that name alone.
+func TestAForwardedCallNamesEachArgumentOnce(t *testing.T) {
+	f := fetching()
+	s := mcpservertest.Serve(t, forwarding(f))
+	handle, _ := json.Marshal(s.Handle)
+
+	// The same call, written as the SDK's client writes it, is served: the raw call itself is no reason to refuse.
+	require.Contains(t, rawCall(t, s, `{"case":`+string(handle)+`,"url":"`+source+`"}`), ev1)
+	for name, arguments := range map[string]string{
+		"an argument twice":      `{"case":` + string(handle) + `,"url":"https://security.example/a","url":"https://security.example/b"}`,
+		"the case twice":         `{"case":"another.1","case":` + string(handle) + `,"url":"https://security.example/a"}`,
+		"the case in capitals":   `{"case":` + string(handle) + `,"Case":"another.1","url":"https://security.example/a"}`,
+		"no object":              `[` + string(handle) + `]`,
+		"a case that is no text": `{"case":1,"url":"https://security.example/a"}`,
+	} {
+		require.Contains(t, rawCall(t, s, arguments), `"isError":true`, name)
+	}
+	require.Len(t, f.called(), 1, "no server was asked for a call that was refused")
+	require.Len(t, entries(t, s), 1)
 }

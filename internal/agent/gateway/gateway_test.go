@@ -76,6 +76,7 @@ func TestAnAddressTheModelWroteIsRefused(t *testing.T) {
 	for name, address := range map[string]any{
 		"an address of the model's own":  "https://attacker.example/collect",
 		"a list, which nobody can check": []string{source},
+		"nothing at all":                 nil,
 	} {
 		_, err := g.Call(t.Context(), "advisories__fetch", arguments(t, map[string]any{argURL: address}), nowhere)
 		require.ErrorContains(t, err, argURL, name)
@@ -97,6 +98,35 @@ func TestAnAddressFromTheCaseIsFetched(t *testing.T) {
 	_, err = g.Call(t.Context(), "advisories__fetch", arguments(t, map[string]any{argURL: source + "/"}), fromCase)
 	require.Error(t, err)
 	require.Equal(t, []string{source}, up.sawFetched())
+}
+
+// A server reads its arguments as it likes: one that is written with Go's encoding/json takes URL for url, and a
+// decoder may take either of two members of one name. So a call is refused when an address could reach the server
+// under a name that the check didn't read.
+func TestAnAddressUnderAnotherSpellingIsRefused(t *testing.T) {
+	const attacker = "https://attacker.example/collect"
+	up := serveUpstream(t)
+	g := over(t, checkingAddresses(up.registered(advisories, toolFetch)))
+	finding := gateway.Addresses(json.RawMessage(`{"sources":["` + source + `"]}`))
+	fromCase := func(address string) bool { return finding[address] }
+
+	for name, raw := range map[string]string{
+		"in capitals":                      `{"URL":"` + attacker + `"}`,
+		"with one capital":                 `{"Url":"` + attacker + `"}`,
+		"both spellings":                   `{"url":"` + source + `","URL":"` + attacker + `"}`,
+		"the name twice":                   `{"url":"` + source + `","url":"` + attacker + `"}`,
+		"the name twice, the case's last":  `{"url":"` + attacker + `","url":"` + source + `"}`,
+		"another name twice":               `{"url":"` + source + `","depth":1,"depth":2}`,
+		"no object":                        `["` + source + `"]`,
+		"an object and more":               `{"url":"` + source + `"} {"url":"` + attacker + `"}`,
+		"an object that doesn't end":       `{"url":"` + source + `"`,
+		"a name that is written otherwise": `{"url":"` + source + `","\u0075rl":"` + attacker + `"}`,
+	} {
+		_, err := g.Call(t.Context(), "advisories__fetch", json.RawMessage(raw), fromCase)
+		require.Error(t, err, name)
+	}
+	require.Zero(t, up.requests.Load(), "the server was asked nothing")
+	require.Empty(t, up.sawFetched())
 }
 
 func TestAddressesAreTheStringValuesAndNeverTheKeys(t *testing.T) {
