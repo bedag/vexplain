@@ -45,7 +45,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bedag/vexplain/mcpservers/advisories/internal/fetch"
-	"github.com/bedag/vexplain/mcpservers/advisories/internal/hosts"
+	"github.com/bedag/vexplain/sdk/hosts"
 )
 
 // allowed is the host that the tests' fetcher may reach, which the certificate of an httptest server covers.

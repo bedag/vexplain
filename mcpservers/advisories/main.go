@@ -42,7 +42,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bedag/vexplain/mcpservers/advisories/internal/fetch"
-	"github.com/bedag/vexplain/mcpservers/advisories/internal/hosts"
+	"github.com/bedag/vexplain/sdk/hosts"
 )
 
 // version is the version of the server, which it names to its callers and to the hosts that it fetches from. The

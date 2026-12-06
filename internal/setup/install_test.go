@@ -690,8 +690,12 @@ func TestTheInstallsThatRunTheHubRunTheAdvisoriesServer(t *testing.T) {
 			require.NotNil(t, to.IPBlock, dir)
 			closed = append(closed, to.IPBlock.Except...)
 		}
+		// The ranges that the server refuses to connect to, and those of IPv4 again behind the NAT64 prefix.
 		require.Subset(t, closed, []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
-			"169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10"}, dir)
+			"169.254.0.0/16", "127.0.0.0/8", "0.0.0.0/8", "198.18.0.0/15", "240.0.0.0/4", "fc00::/7", "fe80::/10",
+			"fec0::/10", "64:ff9b::a00:0/104", "64:ff9b::ac10:0/108", "64:ff9b::c0a8:0/112", "64:ff9b::6440:0/106",
+			"64:ff9b::a9fe:0/112", "64:ff9b::7f00:0/104", "64:ff9b::/104", "64:ff9b::c612:0/111",
+			"64:ff9b::f000:0/100"}, dir)
 
 		// The MCPServer keeps its own name, which the agent's tool carries, and names the server's Service.
 		require.Equal(t, []string{"advisories"}, kinds(objects, "MCPServer"), dir)

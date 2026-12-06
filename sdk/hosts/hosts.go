@@ -14,9 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package hosts holds the allowlist of the hosts that a collector's fetch may reach, and the check of the URLs that it
-// takes, as a collector that fetches and vexplain's safety core both use them: the collector to refuse a URL, the core
-// to tell the agent which references it can't fetch.
+// Package hosts holds the allowlist of the hosts that a fetch of advisory pages may reach, and the check of the URLs
+// that it takes, the first of a call and every redirect's. The advisories server refuses a URL with it.
 package hosts
 
 import (
@@ -28,10 +27,9 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// Default are the hosts of the advisories that Grype's providers cite, which the vulnerabilities
-// collector's database names as each record's own reference: each provider's first reference, counted over a Grype
-// database v6 of 2026-11-06, and in the describe fixtures of collectors/vulnerabilities/internal/describe/testdata.
-// Bitnami's records cite many hosts and none of their own, so it adds none.
+// Default are the hosts of the advisories that Grype's providers cite, which a vulnerability record names as its own
+// reference: each provider's first reference, counted over a Grype database v6 of 2026-11-06. Bitnami's records cite
+// many hosts and none of their own, so it adds none.
 var Default = []string{
 	"nvd.nist.gov",                // nvd, mariner
 	"www.cisa.gov",                // kev: the catalog of known exploited vulnerabilities, which NVD's records cite

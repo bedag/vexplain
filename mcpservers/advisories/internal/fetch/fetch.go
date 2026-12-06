@@ -36,13 +36,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/net/html/charset"
 
-	"github.com/bedag/vexplain/mcpservers/advisories/internal/hosts"
+	"github.com/bedag/vexplain/sdk/hosts"
 )
 
 const (
@@ -96,14 +97,28 @@ func (f failure) Error() string { return string(f) }
 // errInside is the error of a connection to an address that is not public.
 const errInside failure = "the host's name resolves to an address that is not public"
 
-// carrierNAT is the address space that carriers share, which some clusters give their pods.
-var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
+// inside are the ranges that the internet doesn't route and that the standard library doesn't name: the space that
+// carriers share, which some clusters give their pods, "this network", the benchmarking networks, the reserved class E
+// and IPv6's deprecated site-local addresses.
+var inside = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("fec0::/10"),
+}
+
+// nat64 is the well-known prefix through which a cluster of IPv6 alone reaches IPv4 hosts: its last 32 bits are one.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
 
 // Public reports whether the internet routes the address: it is no loopback, private, link-local, carrier-shared,
-// multicast or unspecified address, nor one of those written as an IPv4 address inside an IPv6 one.
+// multicast, unspecified or reserved address, nor one of those written as an IPv4 address inside an IPv6 one or
+// behind the NAT64 prefix.
 func Public(addr netip.Addr) bool {
 	addr = addr.Unmap()
-	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !carrierNAT.Contains(addr)
+	if nat64.Contains(addr) {
+		wrapped := addr.As16()
+		addr = netip.AddrFrom4([4]byte(wrapped[12:]))
+	}
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+		!slices.ContainsFunc(inside, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // publicOnly lets a socket connect to a public address alone. The dialer calls it with the address that the

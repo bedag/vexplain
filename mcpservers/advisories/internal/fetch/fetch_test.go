@@ -30,7 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bedag/vexplain/mcpservers/advisories/internal/fetch"
-	"github.com/bedag/vexplain/mcpservers/advisories/internal/hosts"
+	"github.com/bedag/vexplain/sdk/hosts"
 )
 
 // These tests serve pages from an httptest TLS server, never from the internet. Its certificate covers example.com and
@@ -405,6 +405,19 @@ func TestOnlyAPublicAddressIsConnectedTo(t *testing.T) {
 		"::ffff:10.96.0.1":       false,
 		"::ffff:127.0.0.1":       false,
 		"::ffff:169.254.169.254": false,
+		"0.1.2.3":                false,
+		"198.18.0.1":             false,
+		"198.19.255.254":         false,
+		"198.20.0.1":             true,
+		"240.0.0.1":              false,
+		"fec0::1":                false,
+		// NAT64 is how a cluster of IPv6 alone reaches IPv4 hosts: the address that it wraps is checked.
+		"64:ff9b::203.0.113.7":     true,
+		"64:ff9b::10.96.0.1":       false,
+		"64:ff9b::127.0.0.1":       false,
+		"64:ff9b::169.254.169.254": false,
+		"64:ff9b::100.64.0.1":      false,
+		"64:ff9b::198.18.0.1":      false,
 	} {
 		require.Equal(t, want, fetch.Public(netip.MustParseAddr(address)), address)
 	}
