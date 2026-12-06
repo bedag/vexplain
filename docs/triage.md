@@ -377,18 +377,20 @@ a person is the gate.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: MCPServer
 metadata:
-  name: advisories                              # the agent sees its tools as advisories__fetch
+  name: tickets                                 # the agent sees its tools as tickets__lookup
 spec:
-  description: Fetches advisory pages from an allowlist of domains
-  url: https://vexplain-advisories.vexplain-system.svc/mcp
+  description: Looks up tickets in the issue tracker
+  url: https://tools.example/mcp
   timeoutSeconds: 30
   headersFrom:
   - name: Authorization
     valueFrom:
-      secretKeyRef: {name: advisories-token, key: token}
-  toolNames: [fetch]
-  addressArguments: [{tool: fetch, argument: url}]
+      secretKeyRef: {name: tickets-token, key: token}
+  toolNames: [lookup]
 ```
+
+The advisories server that vexplain ships is registered like this too, as the MCPServer `advisories`, without a header,
+since that server asks its callers for nothing.
 
 - **`toolNames` is the ceiling,** and a profile's `mcpServers` may narrow it, never widen it. An MCPServer is named with
   a DNS label without dots, since the agent sees `<server>__<tool>`.
@@ -400,14 +402,14 @@ spec:
   names none.
 
   ```sh
-  kubectl create secret generic advisories-token -n vexplain-system --from-file=token=./token
-  kubectl label secret advisories-token -n vexplain-system vexplain.bedag.ch/mcp-headers=true
+  kubectl create secret generic tickets-token -n vexplain-system --from-file=token=./token
+  kubectl label secret tickets-token -n vexplain-system vexplain.bedag.ch/mcp-headers=true
   ```
 
 - **Its status** lists the tools that the server offers. `Ready` is False with `HeaderSecretNotLabelled` when a header's
   Secret doesn't exist, lacks the label or holds no value, `Unreachable` when the server doesn't answer, and
   `ToolNotOffered` when it lacks a tool that the MCPServer allows. `kubectl get mcpservers` shows the state.
-- **A profile lets the agent use it:** `mcpServers: [{name: advisories, toolNames: [fetch]}]`. A person's assistant never
+- **A profile lets the agent use it:** `mcpServers: [{name: tickets, toolNames: [lookup]}]`. A person's assistant never
   gets an MCP server's tools, whose credentials aren't the caller's.
 - **A fetched address must come from the case.** `addressArguments` names the arguments that hold an address, and
   `vexplain-mcp` passes such a call on only when the same address, character for character, appears in an `Evidence`

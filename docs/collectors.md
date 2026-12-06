@@ -454,8 +454,8 @@ and pods, and sees no `labels` in them.
   another place. A `$ref` beside other keywords applies both. A pointer such as `/workloads/*/labels` has `*` for
   every element of an array and every member of an object.
 - **A type whose marks the walk can't place is withheld whole:** a model sees none of its data. That is the safe side,
-  since a mark that nobody can place could be on anything. It happens when the schema marks a field and:
-  - doesn't read as JSON, or names a key twice in one object;
+  since a mark that nobody can place could be on anything. It happens when the schema doesn't read as JSON, or names a
+  key twice in one object, with a mark or without, and when the schema marks a field and:
   - holds a mark that the walk doesn't reach, such as one in a `$defs` entry that nothing refers to, in `default` or
     another annotation, or in a keyword that the walk doesn't follow, such as `dependencies`;
   - holds a `$ref` that isn't `#/$defs/<name>`, such as one to another file or to a deeper pointer, or one to a name that
@@ -465,7 +465,7 @@ and pods, and sees no `labels` in them.
   - marks the root itself, which would be the whole data;
   - marks more than 1024 fields, which references that fan out can reach.
 
-  A schema without any mark withholds nothing, whatever else it holds.
+  A schema without any mark withholds nothing, unless it isn't valid JSON or repeats a key in an object.
 - **The marks of every declaration count,** fresh or stale, so a field stays withheld while any producer of the type
   marks it, and for a type that the SDK defines, such as presence, the SDK's own schema marks it too: a collector that
   declares the type without a schema doesn't lift the mark.
