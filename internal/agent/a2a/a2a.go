@@ -32,7 +32,7 @@ type Target struct {
 	URL string
 	// Audience is that of the token that the client presents.
 	Audience string
-	// CABundle holds the PEM certificates that alone check the runner's certificate; nil: vexplain's authority.
+	// CABundle holds the PEM certificates that alone check the runner's certificate; nil: the roots of the client.
 	CABundle []byte
 }
 

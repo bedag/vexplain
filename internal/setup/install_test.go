@@ -95,6 +95,8 @@ const (
 	verbPatch  = "patch"
 	verbUpdate = "update"
 	verbWatch  = "watch"
+	// managerDeployment names the manager's Deployment and its ServiceAccount, with the install's prefix.
+	managerDeployment = "vexplain-controller-manager"
 	// installDefault is the directory of the single-cluster install.
 	installDefault = "default"
 	installHub     = "hub"
@@ -153,9 +155,15 @@ func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
 		ResourceNames: []string{hubName}, Verbs: []string{verbCreate},
 	}}, namespaced.Rules)
 
-	// The markers of the hub-access package are in neither of the manager's roles.
+	// The markers of the hub-access package are in neither of the manager's roles: the manager issues tokens of its own
+	// ServiceAccount alone, by name, to hand cases to the triage plane's runners.
 	for name, role := range managerRoles(t) {
-		require.Empty(t, verbsOn(role.Rules, "", "serviceaccounts/token"), name)
+		for _, rule := range role.Rules {
+			if slices.Contains(rule.Resources, "serviceaccounts/token") {
+				require.Equal(t, []string{managerDeployment}, rule.ResourceNames, name)
+				require.Equal(t, []string{verbCreate}, rule.Verbs, name)
+			}
+		}
 	}
 }
 
@@ -540,7 +548,8 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 	// The markers of vexplain-mcp's packages are in neither of the manager's roles.
 	for name, role := range managerRoles(t) {
 		require.Empty(t, verbsOn(role.Rules, "authentication.k8s.io", "tokenreviews"), name)
-		require.Empty(t, verbsOn(role.Rules, groupHub, ledgerEntries), name)
+		// The manager reads the submissions and deletes a deleted Assessment's entries; vexplain-mcp alone writes the ledger.
+		require.NotContains(t, verbsOn(role.Rules, groupHub, ledgerEntries), verbCreate, name)
 		require.Empty(t, verbsOn(role.Rules, groupConfig, "mcpservers"), name)
 	}
 }
@@ -1211,12 +1220,14 @@ var recordWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbUpdat
 
 // managerGrants are what the manager holds on the two servers' groups, through manager-hub: the engine reads the hub's
 // evidence and keeps its results there, the streams of the hub's collectors keep their records there, and the report
-// builder reads the results and keeps the reports of the hub's own cluster through its spoke API server, and the copier
-// reads the hub's own cluster's evidence there.
+// builder reads the results and keeps the reports of the hub's own cluster through its spoke API server, the copier
+// reads the hub's own cluster's evidence there, and the triage controller watches the runs' submissions in the ledger
+// and deletes the entries of a deleted Assessment.
 var managerGrants = map[string][]string{
 	groupSpoke + "/evidences":         readVerbs,
 	groupHub + "/evidences":           recordWrites,
 	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
+	groupHub + "/" + ledgerEntries:    {verbDelete, verbList, verbWatch},
 	groupSpoke + "/" + reports:        reportWrites,
 	groupSpoke + "/" + clusterReports: reportWrites,
 }
@@ -1313,7 +1324,8 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 
 // Evidence, results, the cluster-scoped reports and the ledger reach admins, who hold every right, the SOC, which an
 // admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose report
-// builder writes the reports, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
+// builder writes the reports, whose triage controller reads the ledger's submissions and deletes a deleted Assessment's
+// entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
 // installs that run the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results
 // of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a
 // verb on them. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.

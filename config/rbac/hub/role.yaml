@@ -83,13 +83,23 @@ rules:
   - update
   - watch
 - apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - ledgerentries
+  verbs:
+  - delete
+  - list
+  - watch
+- apiGroups:
   - triage.vexplain.bedag.ch
   resources:
   - assessments
   verbs:
   - create
   - delete
+  - get
   - list
+  - update
   - watch
 - apiGroups:
   - triage.vexplain.bedag.ch
@@ -140,3 +150,11 @@ rules:
   - create
   - get
   - update
+- apiGroups:
+  - ""
+  resourceNames:
+  - vexplain-controller-manager
+  resources:
+  - serviceaccounts/token
+  verbs:
+  - create

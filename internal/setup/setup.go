@@ -23,6 +23,7 @@ package setup
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -36,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -47,7 +49,10 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/identity"
+	ledgerapi "github.com/bedag/vexplain/internal/agent/ledger/api"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/streams"
@@ -68,6 +73,10 @@ import (
 
 // defaultCollectorResync is how often the Collector controller checks each collector when Options does not say.
 const defaultCollectorResync = 30 * time.Second
+
+// managerServiceAccount is the manager's own ServiceAccount, whose tokens the triage controller hands cases out with:
+// the name that the install gives it, and that the hub's role lets the manager issue tokens of.
+const managerServiceAccount = "vexplain-controller-manager"
 
 // eventSource is the name that the operator's events carry as their reporting controller.
 const eventSource = "vexplain"
@@ -265,7 +274,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		})); err != nil {
 			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
 		}
-		if err := registerTriage(mgr, c, opts); err != nil {
+		if err := registerTriage(mgr, c, opts, authority); err != nil {
 			return err
 		}
 	}
@@ -356,10 +365,12 @@ func registerReports(mgr ctrl.Manager, results client.WithWatch, provider cluste
 	return nil
 }
 
-// registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results through
-// results. No evidence type is served to the triage controller yet, so a playbook that names evidence has no case handed
-// out.
-func registerTriage(mgr ctrl.Manager, results client.WithWatch, opts Options) error {
+// registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results and the
+// ledger through hubAPI. No evidence type is served to the triage controller yet, so a playbook that names evidence has no
+// case handed out. The triage controller hands a case out with a token of the manager's own ServiceAccount, and checks
+// vexplain-agent's certificate against authority's current bundle, and a foreign agent's against its profile's caBundle
+// or else the system's roots.
+func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, authority *certs.Authority) error {
 	if err := (&profile.AgentProfileReconciler{
 		Client:            mgr.GetClient(),
 		Scheme:            mgr.GetScheme(),
@@ -368,9 +379,19 @@ func registerTriage(mgr ctrl.Manager, results client.WithWatch, opts Options) er
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the AgentProfile controller: %w", err)
 	}
+	core, err := corev1client.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("build the client of the manager's tokens: %w", err)
+	}
+	tokens := identity.NewTokenSource(core.ServiceAccounts(opts.OperatorNamespace), managerServiceAccount)
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return fmt.Errorf("read the system's roots: %w", err)
+	}
 	if err := triage.Register(mgr, triage.Options{
-		Hub: results, Evidence: evidence.Unserved{}, OperatorNamespace: opts.OperatorNamespace,
-		MCPURL: opts.MCPURL, AgentURL: opts.AgentURL, Clock: clock.RealClock{},
+		Hub: hubAPI, Evidence: evidence.Unserved{}, Ledger: ledgerapi.New(hubAPI), A2A: a2a.NewClient(tokens.Token, roots),
+		OperatorNamespace: opts.OperatorNamespace, MCPURL: opts.MCPURL, AgentURL: opts.AgentURL,
+		AgentCABundle: authority.CABundle, Clock: clock.RealClock{},
 	}); err != nil {
 		return fmt.Errorf("set up the triage controller: %w", err)
 	}

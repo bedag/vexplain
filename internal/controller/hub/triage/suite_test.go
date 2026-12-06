@@ -41,6 +41,8 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/ledger/api"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
@@ -69,6 +71,10 @@ var (
 	reader = &swappable{}
 	// suiteT is the test that runs the suite, whose cleanup stops the hub API server.
 	suiteT *testing.T
+	// runner is the A2A client of the controller: a spec sets its answers, and reads what it was asked.
+	runner = &fakeRunner{}
+	// hubLedger is the ledger in the suite's hub API server, which the controller reads the runs' submissions from.
+	hubLedger ledger.Ledger
 )
 
 // swappable is an evidence.Reader that reads through the Fake that a spec has set, so that a spec changes the records
@@ -110,6 +116,8 @@ var _ = BeforeSuite(func() {
 		store.NewMemory(store.Options{History: 100, Buffer: 100})), hubMapper())
 	Expect(err).NotTo(HaveOccurred())
 
+	hubLedger = api.New(hub)
+	runner.reset()
 	fakeClock = testingclock.NewFakeClock(time.Now())
 	reader.set(&evidence.Fake{})
 
@@ -119,7 +127,8 @@ var _ = BeforeSuite(func() {
 	k8sClient = env.Client
 	env.StartManager(setup.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
 		return triage.Register(mgr, triage.Options{
-			Hub: hub, Evidence: reader, OperatorNamespace: operatorNamespace, Clock: fakeClock,
+			Hub: hub, Evidence: reader, Ledger: hubLedger, A2A: runner, MCPURL: mcpURL, AgentURL: agentURL,
+			OperatorNamespace: operatorNamespace, Clock: fakeClock,
 		})
 	})
 
@@ -129,10 +138,11 @@ var _ = BeforeSuite(func() {
 	}
 })
 
-// hubMapper knows the fleet Results, the only kind that the controller reads from the hub API server.
+// hubMapper knows the fleet Results and LedgerEntries, the kinds that the controller reads from the hub API server.
 func hubMapper() meta.RESTMapper {
 	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1alpha1.SchemeGroupVersion, clusterv1alpha1.SchemeGroupVersion})
 	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("Result"), meta.RESTScopeRoot)
+	m.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntry"), meta.RESTScopeRoot)
 	return m
 }
 

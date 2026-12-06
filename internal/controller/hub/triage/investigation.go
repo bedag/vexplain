@@ -191,7 +191,7 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	if err != nil {
 		return err
 	}
-	record(status, selected, tally)
+	count(status, selected, tally)
 	if allowed && due && status.StartTime == nil {
 		status.StartTime = &metav1.Time{Time: now}
 	}
@@ -219,13 +219,15 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	return nil
 }
 
-// record writes what a pass counted into the Investigation's status: the counts that the controller's first part owns,
-// and the impact. The counts of the cases that run and are judged are the next part's.
-func record(status *triagev1alpha1.InvestigationStatus, selected selection, t tally) {
+// count writes what a pass counted into the Investigation's status: the counts, the usage of its runs and the impact.
+func count(status *triagev1alpha1.InvestigationStatus, selected selection, t tally) {
 	status.Cases.Matched = ptr.To(int32(len(selected.matched)))
 	status.Cases.Queued = ptr.To(t.queued)
 	status.Cases.Reused = ptr.To(t.reused)
 	status.Cases.Charged = ptr.To(t.charged)
+	status.Cases.Running = ptr.To(t.running)
+	status.Cases.Judged = ptr.To(t.judged)
+	status.Usage = &triagev1alpha1.Usage{InputTokens: ptr.To(t.inputTokens), OutputTokens: ptr.To(t.outputTokens)}
 	status.Impact = &selected.impact
 }
 
@@ -335,6 +337,9 @@ type tally struct {
 	left int
 	// inProgress says that an Assessment of a matched case waits or runs.
 	inProgress bool
+	// running, judged and the tokens are sums over the Assessments that name the Investigation, matched or not.
+	running, judged           int32
+	inputTokens, outputTokens int64
 }
 
 // handOut plans the pass's hand-outs, pays for them in the Investigation's status, and then makes them. run says that
@@ -393,7 +398,21 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 	}
 	held := make(map[string]*triagev1alpha1.Assessment, len(list.Items))
 	for i := range list.Items {
-		held[list.Items[i].Name] = &list.Items[i]
+		a := &list.Items[i]
+		held[a.Name] = a
+		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) {
+			continue
+		}
+		switch phaseOf(a) {
+		case runningPhase:
+			t.running++
+		case judgedPhase:
+			t.judged++
+		}
+		if u := a.Status.Usage; u != nil {
+			t.inputTokens += ptr.Deref(u.InputTokens, 0)
+			t.outputTokens += ptr.Deref(u.OutputTokens, 0)
+		}
 	}
 	// canQueue says whether the cap leaves room for one more hand-out.
 	canQueue := func() bool { return allowed && t.charged < inv.Spec.MaxCases }
@@ -545,7 +564,7 @@ func phaseOf(a *triagev1alpha1.Assessment) phase {
 // already, which a racing writer made since the pass listed them, is left as it is; its hand-out was paid for all the same.
 func (r *reconciler) create(ctx context.Context, inv *triagev1alpha1.Investigation, c cases.Case) error {
 	a := &triagev1alpha1.Assessment{
-		ObjectMeta: metav1.ObjectMeta{Name: c.Name(), Labels: r.labelsOf(ctx, c)},
+		ObjectMeta: metav1.ObjectMeta{Name: c.Name(), Labels: r.labelsOf(ctx, c), Finalizers: []string{ledgerFinalizer}},
 		Spec: triagev1alpha1.AssessmentSpec{
 			PlaybookRef: triagev1alpha1.PlaybookReference{Name: c.Playbook}, Subject: c.Subject, FindingKey: c.FindingKey,
 		},
@@ -582,7 +601,8 @@ func referenceTo(inv *triagev1alpha1.Investigation) *triagev1alpha1.Investigatio
 // case's evidence changed, goes back to the judged state it had, its earlier run as it was, since that run is the
 // agent's work and a person's disable is no reason to lose it. One without an earlier run is deleted. Another
 // Investigation that selects the case queues it on its own next pass, by its own trigger, holds and cap, and charges it
-// there. An Assessment that the agent works on is left, which the agent's own part cancels.
+// there. An Assessment that the agent works on is left: the Assessment controller cancels its run and queues it again,
+// and then withdraws it as this does.
 func (r *reconciler) withdraw(ctx context.Context, inv *triagev1alpha1.Investigation) error {
 	var list triagev1alpha1.AssessmentList
 	if err := r.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: inv.Spec.PlaybookRef.Name}); err != nil {
@@ -593,20 +613,29 @@ func (r *reconciler) withdraw(ctx context.Context, inv *triagev1alpha1.Investiga
 		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) || phaseOf(a) != queuedPhase {
 			continue
 		}
-		var err error
-		if hasRun(a) {
-			conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
-				Message: "The earlier run of the agent judged the case.", ObservedGeneration: a.Generation}, conditions.None)
-			a.Status.InvestigationRef = nil
-			err = r.Status().Update(ctx, a)
-		} else {
-			// The version guards against a case that the agent has taken since the list: its delete then conflicts, and the
-			// retry finds it running.
-			err = r.Delete(ctx, a, client.Preconditions{UID: &a.UID, ResourceVersion: &a.ResourceVersion})
+		if err := withdrawOne(ctx, r.Client, a); err != nil {
+			return err
 		}
-		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("withdraw the Assessment %s: %w", a.Name, err)
-		}
+	}
+	return nil
+}
+
+// withdrawOne takes back the queued Assessment a from the Investigation that queued it: back to its earlier run, or
+// deleted when it has none.
+func withdrawOne(ctx context.Context, c client.Client, a *triagev1alpha1.Assessment) error {
+	var err error
+	if hasRun(a) {
+		conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
+			Message: "The earlier run of the agent judged the case.", ObservedGeneration: a.Generation}, conditions.None)
+		a.Status.InvestigationRef = nil
+		err = c.Status().Update(ctx, a)
+	} else {
+		// The version guards against a case that the agent has taken since the list: its delete then conflicts, and the
+		// retry finds it running.
+		err = c.Delete(ctx, a, client.Preconditions{UID: &a.UID, ResourceVersion: &a.ResourceVersion})
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("withdraw the Assessment %s: %w", a.Name, err)
 	}
 	return nil
 }

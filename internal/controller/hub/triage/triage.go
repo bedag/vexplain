@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Package triage is the triage plane's controller, which runs in the hub's manager. It selects the open cases that an
-// Investigation asks the agent to judge, and queues an Assessment for each, up to the Investigation's maxCases.
+// Investigation asks the agent to judge, and queues an Assessment for each, up to the Investigation's maxCases. It hands
+// each queued case to its runner over A2A, and records how each run ends from its submission in the ledger.
 package triage
 
 import (
@@ -58,19 +59,22 @@ type Options struct {
 	Hub client.WithWatch
 	// Evidence reads the hub's records and what its catalog says of their types.
 	Evidence evidence.Reader
-	// Ledger keeps the entries of the runs, which the hand-out of a case reads. It is for the controller's next part.
+	// Ledger keeps the entries of the runs, whose submissions say how each ended. It reads the hub API server directly.
 	Ledger ledger.Ledger
-	// A2A hands a case to a runner. It is for the controller's next part.
+	// A2A hands a case to a runner, and asks after and cancels its task.
 	A2A a2a.Client
-	// MCPURL is the address of vexplain-mcp, which a runner reads its case from. It is for the controller's next part.
+	// MCPURL is the address of vexplain-mcp, which a runner reads its case from. While it is empty, no case is handed out.
 	MCPURL string
-	// AgentURL is the address of vexplain-agent, the runner of a profile that names the builtin one. It is for the
-	// controller's next part.
+	// AgentURL is the address of vexplain-agent, the runner of a profile that names the builtin one. While it is empty,
+	// no case of such a profile is handed out.
 	AgentURL string
+	// AgentCABundle returns the PEM certificates that check vexplain-agent's certificate now: those of vexplain's own
+	// authority, read at each hand-out, so that a renewed authority needs no restart. Nil: the A2A client's roots.
+	AgentCABundle func(ctx context.Context) ([]byte, error)
 	// OperatorNamespace is the namespace the manager runs in. It must not be empty.
 	OperatorNamespace string
-	// Clock tells the time of the Investigations' schedules and status, and ticks the controller's look at every
-	// Investigation. A test passes a fake one.
+	// Clock tells the time of the Investigations' schedules, of the runs and of the status, and ticks the controller's
+	// looks at the Investigations and the running cases. A test passes a fake one.
 	Clock clock.WithTicker
 }
 
@@ -90,7 +94,7 @@ const (
 const finalizer = "triage.vexplain.bedag.ch/investigation"
 
 // Register sets up the Investigation controller with the manager, and the tick that makes it look at every
-// Investigation again. It reads the Playbooks, the OperatorConfig and the Assessments through the manager's cache, and
+// Investigation again, and the Assessment controller, which hands the cases out. It reads the Playbooks, the OperatorConfig and the Assessments through the manager's cache, and
 // the Assessments of a playbook, which a pass must read as they are, through its API reader.
 func Register(mgr ctrl.Manager, o Options) error {
 	switch {
@@ -100,9 +104,16 @@ func Register(mgr ctrl.Manager, o Options) error {
 		return errors.New("the triage controller needs an evidence reader")
 	case o.Clock == nil:
 		return errors.New("the triage controller needs a clock")
+	case o.Ledger == nil:
+		return errors.New("the triage controller needs the ledger")
+	case o.A2A == nil:
+		return errors.New("the triage controller needs an A2A client")
 	case o.OperatorNamespace == "":
 		// To a cache, "" means every namespace.
 		return errors.New("the operator namespace is empty")
+	}
+	if err := registerAssessments(mgr, o); err != nil {
+		return fmt.Errorf("set up the Assessment controller: %w", err)
 	}
 	r := &reconciler{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o}
 	events := make(chan event.GenericEvent)

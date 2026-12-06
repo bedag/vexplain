@@ -128,15 +128,15 @@ func (s *scene) caseName(image string, finding map[string]string) string {
 		finding)
 }
 
-// hash is the input hash that get_case gives the case of the image a on the evidence that the controller reads now: the
+// hash is the input hash that get_case gives the case of the image on the evidence that the controller reads now: the
 // records that vexplain-mcp reads for it, by cases.Included, which it calls, hashed with cases.InputHash.
-func (s *scene) hash() string {
+func (s *scene) hash(image string) string {
 	GinkgoHelper()
 	include := make([]configv1alpha1.TriageEvidenceType, 0, len(s.types))
 	for _, t := range s.types {
 		include = append(include, configv1alpha1.TriageEvidenceType{Type: t})
 	}
-	c := cases.Case{Playbook: s.playbook, Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}}
+	c := cases.Case{Playbook: s.playbook, Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: image}}
 	records, err := cases.Included(ctx, s.fake, include, c)
 	Expect(err).NotTo(HaveOccurred())
 	hash, err := cases.InputHash(nil, records)
@@ -279,7 +279,7 @@ var _ = Describe("The Investigation controller", func() {
 		inv := s.investigate(5, continuous)
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
 
-		judged(s.caseName("a", nil), s.hash())
+		judged(s.caseName("a", nil), s.hash("a"))
 
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 0, 1, 1) })
 		Expect(s.assessments()).To(HaveLen(1))
@@ -291,7 +291,7 @@ var _ = Describe("The Investigation controller", func() {
 		inv := s.investigate(5, continuous)
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
 		name := s.caseName("a", nil)
-		judged(name, s.hash())
+		judged(name, s.hash("a"))
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 0, 1, 1) })
 
 		// The SBOM changes, so the Assessment no longer counts for the case.
@@ -474,7 +474,7 @@ var _ = Describe("The Investigation controller", func() {
 		Expect(first).To(HaveLen(1))
 
 		// The agent judges the case. The next time of the schedule has not come, so nothing else is handed out.
-		judged(s.caseName("a", nil), s.hash())
+		judged(s.caseName("a", nil), s.hash("a"))
 		tick(time.Minute)
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 3, 0, 1, 1) })
 		Consistently(func() int { return len(s.assessments()) }, 2*time.Second, polling).Should(Equal(1))
@@ -511,7 +511,7 @@ var _ = Describe("The Investigation controller", func() {
 			g.Expect(got.Status.CompletionTime).To(BeNil())
 		})
 
-		judged(s.caseName("a", nil), s.hash())
+		judged(s.caseName("a", nil), s.hash("a"))
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
 			counted(g, got, 1, 0, 1, 1)
 			g.Expect(got.Status.CompletionTime).NotTo(BeNil())
@@ -565,7 +565,7 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 2) })
 		// The agent judged a, and a's evidence then changed, so the Investigation queued it again; b has had no run.
 		aName := s.caseName("a", nil)
-		judged(aName, s.hash())
+		judged(aName, s.hash("a"))
 		s.reset()
 		s.record(sbomType, "a", `{"packages":["a","another"]}`)
 		s.record(sbomType, "b", `{"packages":["b"]}`)

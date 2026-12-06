@@ -1,0 +1,314 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package triage
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+)
+
+// ledgerFinalizer keeps an Assessment until the controller has deleted its ledger entries, of every attempt: the ledger
+// is kept while its Assessment exists, and nothing else deletes it.
+const ledgerFinalizer = "triage.vexplain.bedag.ch/ledger"
+
+// lookEvery is how often the controller looks at every running case again, and at the queue of each playbook.
+const lookEvery = 15 * time.Second
+
+// The controller hands out and finalizes the Assessments, and reads each one from the API server; it reads the
+// AgentProfile that a case is handed to.
+// +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments,verbs=get;update
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=agentprofiles,verbs=get;list;watch
+
+// It reads a run's submission and watches the submissions in the hub API server, and deletes a deleted Assessment's
+// ledger entries.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=ledgerentries,verbs=list;watch;delete
+
+// It hands a case out with a token of the manager's own ServiceAccount.
+// +kubebuilder:rbac:groups="",resources=serviceaccounts/token,resourceNames=vexplain-controller-manager,verbs=create,namespace=vexplain-system
+
+// assessments reconciles the Assessments: it hands queued cases to their runners, and records how each run ends.
+type assessments struct {
+	// Client reads from the manager's cache, and writes.
+	client.Client
+	// reader reads from the API server.
+	reader   client.Reader
+	opts     Options
+	handouts *handouts
+	// sent holds what each Send returned, by handle, and finished when the controller first saw a task completed.
+	sent, finished sync.Map
+	// wake asks for the Assessment of the name to be reconciled.
+	wake func(name string)
+}
+
+// registerAssessments sets up the Assessment controller with the manager, its look at the running and queued cases
+// every lookEvery, and its watch of the submissions in the hub API server.
+func registerAssessments(mgr ctrl.Manager, o Options) error {
+	events := make(chan event.GenericEvent)
+	r := &assessments{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o, handouts: newHandouts()}
+	r.wake = func(name string) {
+		events <- event.GenericEvent{Object: &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: name}}}
+	}
+	if err := mgr.Add(r.ticker(events)); err != nil {
+		return fmt.Errorf("add the look at the running cases: %w", err)
+	}
+	if err := mgr.Add(&submissions{hub: o.Hub, wake: r.wake}); err != nil {
+		return fmt.Errorf("add the watch of the submissions: %w", err)
+	}
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&triagev1alpha1.Assessment{}).
+		// The agent's switch, and a profile that becomes ready, concern the running and queued cases.
+		Watches(&configv1alpha1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.looks),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&configv1alpha1.AgentProfile{}, handler.EnqueueRequestsFromMapFunc(r.looks)).
+		// An Investigation that is disabled or deleted no longer wants its cases.
+		Watches(&triagev1alpha1.Investigation{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOf),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
+		// One Assessment at a time, so that two hand-outs never count the running cases at once.
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
+		Named("triage-assessment").
+		Complete(r)
+}
+
+// ticker returns the runnable that, every lookEvery of the clock, asks for the looks.
+func (r *assessments) ticker(events chan<- event.GenericEvent) manager.Runnable {
+	return manager.RunnableFunc(func(ctx context.Context) error {
+		ticker := r.opts.Clock.NewTicker(lookEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C():
+			}
+			for _, req := range r.looks(ctx, nil) {
+				select {
+				case <-ctx.Done():
+					return nil
+				case events <- event.GenericEvent{Object: &triagev1alpha1.Assessment{
+					ObjectMeta: metav1.ObjectMeta{Name: req.Name}}}:
+				}
+			}
+		}
+	})
+}
+
+// looks returns the requests of every running Assessment, and of one queued Assessment of each playbook, whose
+// reconcile hands out the playbook's queue in its order.
+func (r *assessments) looks(ctx context.Context, _ client.Object) []reconcile.Request {
+	var list triagev1alpha1.AssessmentList
+	if err := r.List(ctx, &list); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list the Assessments to look at them again")
+		return nil
+	}
+	var requests []reconcile.Request
+	queues := map[string]bool{}
+	for i := range list.Items {
+		a := &list.Items[i]
+		switch {
+		case running(a):
+		case phaseOf(a) == queuedPhase && !queues[a.Spec.PlaybookRef.Name]:
+			queues[a.Spec.PlaybookRef.Name] = true
+		default:
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(a)})
+	}
+	return requests
+}
+
+// assessmentsOf returns the requests of the Assessments that the Investigation obj handed out.
+func (r *assessments) assessmentsOf(ctx context.Context, obj client.Object) []reconcile.Request {
+	var list triagev1alpha1.AssessmentList
+	if err := r.List(ctx, &list); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list the Assessments of an Investigation")
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range list.Items {
+		if ref := list.Items[i].Status.InvestigationRef; ref != nil && ref.UID == string(obj.GetUID()) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+		}
+	}
+	return requests
+}
+
+// Reconcile hands a queued case out when its profile has room, records how a running case ends, and lets a deleted
+// Assessment go once its ledger entries are gone. The Assessment is read from the API server: a cached copy that lags
+// behind the last write would hand a case out twice.
+func (r *assessments) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	now := r.opts.Clock.Now()
+	var a triagev1alpha1.Assessment
+	if err := r.reader.Get(ctx, req.NamespacedName, &a); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !a.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, r.release(ctx, &a, now)
+	}
+	if controllerutil.AddFinalizer(&a, ledgerFinalizer) {
+		if err := r.Update(ctx, &a); err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
+	}
+	switch {
+	case running(&a):
+		return ctrl.Result{}, client.IgnoreNotFound(r.check(ctx, &a, now))
+	case phaseOf(&a) == queuedPhase:
+		return ctrl.Result{}, client.IgnoreNotFound(r.queued(ctx, &a, now))
+	}
+	return ctrl.Result{}, nil
+}
+
+// running says whether the agent works on the Assessment's case: its Ready has the reason Running.
+func running(a *triagev1alpha1.Assessment) bool {
+	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+	return a.DeletionTimestamp.IsZero() && ready != nil && ready.Reason == triagev1alpha1.ReasonRunning
+}
+
+// queued hands out the queue of the case's profile, which this case is in, unless the Investigation that queued the case
+// no longer wants it: then the case is withdrawn, as the Investigation's own withdrawal does. A case without an
+// Investigation yet is one that the Investigation is still queueing.
+func (r *assessments) queued(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) error {
+	if a.Status.InvestigationRef == nil {
+		return nil
+	}
+	inv, err := r.investigationOf(ctx, a)
+	if err != nil {
+		return err
+	}
+	if inv == nil || !enabled(inv) {
+		return withdrawOne(ctx, r.Client, a)
+	}
+	profileName, err := r.profileNameOf(ctx, a)
+	if err != nil {
+		return err
+	}
+	return r.dispatch(ctx, profileName, now)
+}
+
+// release lets a deleted Assessment go once its run is cancelled and its ledger entries, of every attempt, are deleted.
+// A running case's place goes to the next in its profile's queue.
+func (r *assessments) release(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) error {
+	if !controllerutil.ContainsFinalizer(a, ledgerFinalizer) {
+		return nil
+	}
+	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+	wasRunning := ready != nil && ready.Reason == triagev1alpha1.ReasonRunning
+	if wasRunning {
+		r.stop(ctx, a)
+	}
+	entries := &metav1.PartialObjectMetadataList{}
+	entries.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntryList"))
+	run := fleetv1alpha1.LedgerEntry{Assessment: a.Name}.DerivedLabels()
+	if err := r.opts.Hub.List(ctx, entries,
+		client.MatchingLabels{fleetv1alpha1.LabelAssessment: run[fleetv1alpha1.LabelAssessment]}); err != nil {
+		return fmt.Errorf("list the ledger entries of the Assessment %s: %w", a.Name, err)
+	}
+	for _, e := range entries.Items {
+		entry := &fleetv1alpha1.LedgerEntry{ObjectMeta: metav1.ObjectMeta{Name: e.Name}}
+		if err := r.opts.Hub.Delete(ctx, entry); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("delete the ledger entry %s: %w", e.Name, err)
+		}
+	}
+	controllerutil.RemoveFinalizer(a, ledgerFinalizer)
+	if err := r.Update(ctx, a); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	r.forget(handleOf(a))
+	if wasRunning {
+		return r.dispatch(ctx, ptr.Deref(a.Status.AgentProfile, ""), now)
+	}
+	return nil
+}
+
+// investigationOf returns the Investigation that handed the case out, nil when it is gone, being deleted, or another of
+// the same name.
+func (r *assessments) investigationOf(ctx context.Context, a *triagev1alpha1.Assessment) (
+	*triagev1alpha1.Investigation, error) {
+	ref := a.Status.InvestigationRef
+	if ref == nil {
+		return nil, nil
+	}
+	var inv triagev1alpha1.Investigation
+	switch err := r.Get(ctx, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, &inv); {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if string(inv.UID) != ref.UID || !inv.DeletionTimestamp.IsZero() {
+		return nil, nil
+	}
+	return &inv, nil
+}
+
+// profile returns the AgentProfile of the name, nil when it doesn't exist.
+func (r *assessments) profile(ctx context.Context, name string) (*configv1alpha1.AgentProfile, error) {
+	var p configv1alpha1.AgentProfile
+	switch err := r.Get(ctx, client.ObjectKey{Name: name}, &p); {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return &p, nil
+}
+
+// profileNameOf returns the name of the AgentProfile that the case's playbook hands its cases to; "" when the playbook
+// is gone or has no triage section.
+func (r *assessments) profileNameOf(ctx context.Context, a *triagev1alpha1.Assessment) (string, error) {
+	var pb configv1alpha1.Playbook
+	switch err := r.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, &pb); {
+	case apierrors.IsNotFound(err):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	if pb.Spec.Triage == nil {
+		return "", nil
+	}
+	return pb.Spec.Triage.AgentProfileRef.Name, nil
+}
+
+// handleOf returns the handle of the Assessment's current attempt.
+func handleOf(a *triagev1alpha1.Assessment) string {
+	return cases.Handle(a.Name, ptr.Deref(a.Status.Attempt, 0))
+}
