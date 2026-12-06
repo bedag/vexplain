@@ -138,3 +138,15 @@ func TestAPointerThatNamesNothingSureWithholdsAll(t *testing.T) {
 	require.JSONEq(t, `{"workloads": [{"name": "shop", "labels": {}}], "a~b": 1}`,
 		string(evidence.Withhold(data, []string{"/workloads/0/labels/0"})), "a member named 0 is no element")
 }
+
+// A decoder keeps one of two values of a key, so data that holds a key twice in an object is withheld whole, whether the
+// key is at a withheld pointer or elsewhere.
+func TestDataThatHoldsAKeyTwiceIsWithheldWhole(t *testing.T) {
+	for name, data := range map[string]string{
+		"at a withheld pointer": `{"workloads": [{"name": "shop", "labels": {"team": "team-a"}, "labels": {}}]}`,
+		"elsewhere":             `{"workloads": [{"name": "shop", "name": "admin"}], "size": 1}`,
+		"in a removed member":   `{"workloads": [{"labels": {"team": "team-a", "team": "team-b"}}]}`,
+	} {
+		require.Nil(t, evidence.Withhold(json.RawMessage(data), []string{everyLabels}), name)
+	}
+}

@@ -456,6 +456,9 @@ and pods, and sees no `labels` in them.
 - **A type whose marks the walk can't place is withheld whole:** a model sees none of its data. That is the safe side,
   since a mark that nobody can place could be on anything. It happens when the schema doesn't read as JSON, or names a
   key twice in one object, with a mark or without, and when the schema marks a field and:
+  - its root doesn't declare `"$schema": "https://json-schema.org/draft/2020-12/schema"`, exactly, the dialect whose
+    references the walk resolves, or it holds `$schema`, or an `id` whose value is text, below the root, which an older
+    dialect takes for a new base of the references under it;
   - holds a mark that the walk doesn't reach, such as one in a `$defs` entry that nothing refers to, in `default` or
     another annotation, or in a keyword that the walk doesn't follow, such as `dependencies`;
   - holds a `$ref` that isn't `#/$defs/<name>`, such as one to another file or to a deeper pointer, or one to a name that
@@ -466,6 +469,8 @@ and pods, and sees no `labels` in them.
   - marks more than 1024 fields, which references that fan out can reach.
 
   A schema without any mark withholds nothing, unless it isn't valid JSON or repeats a key in an object.
+- **A record whose data repeats a key in an object is withheld whole,** whatever its type marks: a reader keeps one of
+  the two values, so the other could pass unwithheld.
 - **The marks of every declaration count,** fresh or stale, so a field stays withheld while any producer of the type
   marks it, and for a type that the SDK defines, such as presence, the SDK's own schema marks it too: a collector that
   declares the type without a schema doesn't lift the mark.

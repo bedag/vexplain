@@ -544,7 +544,7 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 			"properties": {"a": {"$ref": "#/$defs/a~1b~0c"}}}`,
 	} {
 		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
-			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
+			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(in2020(s))})
 	}
 	h := started(t, c)
 
@@ -606,6 +606,60 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	require.Len(t, got.Withheld, 1024, "2^10 pointers are within the bound")
 }
 
+// in2020 declares the schema s, an object, in the dialect of 2020-12, the one that the walk reads.
+func in2020(s string) string {
+	return `{"$schema": "https://json-schema.org/draft/2020-12/schema", ` + strings.TrimPrefix(s, "{")
+}
+
+// The walk resolves references as 2020-12 does, so a schema that marks a field is withheld whole unless its root
+// declares exactly that dialect, and when $schema, or an id that an older dialect takes for a base, is below the root.
+// Under draft-04, the id of a makes #/$defs/plain name a's own definition, which applies the root's cell at /a/c too.
+func TestASchemaOfAnotherDialectIsWithheldWhole(t *testing.T) {
+	c := hubAPI(t)
+	const marked = `{"x-vexplain-withheld": true}`
+	rebased := func(root string) string {
+		return `{` + root + `"$defs": {"cell": {"properties": {"secret": ` + marked + `}}, "plain": {"type": "object"}},
+			"properties": {"x": {"$ref": "#/$defs/cell"},
+			"a": {"id": "urn:example:a", "$defs": {"plain": {"$ref": "urn:example:root#/$defs/cell"}},
+			      "properties": {"c": {"$ref": "#/$defs/plain"}}}}}`
+	}
+	for evidenceType, s := range map[string]string{
+		"example.draft4.v1alpha1":     rebased(`"$schema": "http://json-schema.org/draft-04/schema#", "id": "urn:example:root", `),
+		"example.idbelow.v1alpha1":    rebased(`"$schema": "https://json-schema.org/draft/2020-12/schema", `),
+		"example.undeclared.v1alpha1": `{"properties": {"owner": ` + marked + `}}`,
+		"example.another.v1alpha1": `{"$schema": "https://json-schema.org/draft/2019-09/schema",
+			"properties": {"owner": ` + marked + `}}`,
+		"example.trailing.v1alpha1": `{"$schema": "https://json-schema.org/draft/2020-12/schema#",
+			"properties": {"owner": ` + marked + `}}`,
+		"example.schemabelow.v1alpha1": `{"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {"owner": ` + marked + `, "a": {"$schema": "http://json-schema.org/draft-04/schema#"}}}`,
+		// A property named id is a schema, not a base: it changes nothing.
+		"example.idproperty.v1alpha1": `{"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {"owner": ` + marked + `, "id": {"type": "string"}}}`,
+		"example.oldunmarked.v1alpha1": `{"$schema": "http://json-schema.org/draft-04/schema#",
+			"properties": {"a": {"id": "urn:example:a"}}}`,
+	} {
+		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
+			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
+	}
+	h := started(t, c)
+
+	for evidenceType, want := range map[string][]string{
+		"example.draft4.v1alpha1":      {""},
+		"example.idbelow.v1alpha1":     {""},
+		"example.undeclared.v1alpha1":  {""},
+		"example.another.v1alpha1":     {""},
+		"example.trailing.v1alpha1":    {""},
+		"example.schemabelow.v1alpha1": {""},
+		"example.idproperty.v1alpha1":  {"/owner"},
+		"example.oldunmarked.v1alpha1": nil, // no mark: nothing to withhold, whatever its dialect
+	} {
+		got, ok, _ := h.Type(evidenceType)
+		require.True(t, ok, evidenceType)
+		require.Equal(t, want, got.Withheld, evidenceType)
+	}
+}
+
 // idNamed is a schema that marks a property named $id, beside a definition reached through two lone references.
 const idNamed = `{"$defs": {"cell": {"properties": {"k": {"x-vexplain-withheld": true}}}},
 	"properties": {"p": {"$ref": "#/$defs/cell"}, "q": {"$ref": "#/$defs/cell"},
@@ -617,7 +671,7 @@ func TestAMarkedPropertyNamedAsAKeywordIsWithheld(t *testing.T) {
 	c := hubAPI(t)
 	const idType = "example.idnamed.v1alpha1"
 	heartbeat(t, c, scanner, clusterA, now,
-		collector.EvidenceType{Type: idType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(idNamed)})
+		collector.EvidenceType{Type: idType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(in2020(idNamed))})
 	write(t, c, about(idType, firstImage, now,
 		`{"p": {"k": "p-secret", "v": 1}, "q": {"k": "q-secret"}, "o": {"$id": "owner-secret", "name": "web"}}`),
 		scanner, clusterA)

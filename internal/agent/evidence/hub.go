@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -374,6 +375,8 @@ var errUnfollowed = errors.New("the walk can't follow this part of the schema")
 // WithheldKeyword, with * for every element of an array and every member of an object. It returns "", the whole data,
 // when raw doesn't read or holds a key twice in an object, when the walk meets what it can't follow for sure, and when
 // a mark is one the walk didn't reach: a mark that can't be placed withholds all. A schema without any mark gives none.
+// The walk resolves references as 2020-12 does, so a schema that marks a field and that its root doesn't declare in
+// exactly that dialect, or that holds $schema or an id below its root, is withheld whole too.
 func markedIn(raw []byte) []string {
 	var doc any
 	if keyTwice(raw) || json.Unmarshal(raw, &doc) != nil {
@@ -384,6 +387,9 @@ func markedIn(raw []byte) []string {
 		return nil
 	}
 	root, _ := doc.(map[string]any)
+	if root["$schema"] != dialect || slices.ContainsFunc(slices.Collect(maps.Values(root)), rebases) {
+		return []string{""}
+	}
 	defs, _ := root["$defs"].(map[string]any)
 	w := &walker{defs: defs, done: map[string][]string{}, open: map[string]bool{}, reached: map[string]bool{}}
 	out, err := w.schema(doc, "")
@@ -590,6 +596,25 @@ func keyTwice(raw []byte) bool {
 			open = open[:len(open)-1]
 		}
 	}
+}
+
+// dialect is the one dialect whose resolution of references the walk follows.
+const dialect = "https://json-schema.org/draft/2020-12/schema"
+
+// rebases says whether v holds, as a key of an object at any depth, $schema, or an id of text, which an older dialect
+// takes for a new base of the references below it.
+func rebases(v any) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if _, isText := value.(string); key == "$schema" || key == "id" && isText || rebases(value) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(v, rebases)
+	}
+	return false
 }
 
 // countMarks returns how many keys of objects in v are WithheldKeyword.

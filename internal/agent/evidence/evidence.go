@@ -96,11 +96,12 @@ func Finding(findings configv1alpha1.PlaybookFindings, records []Record, key map
 
 // Withhold returns data without the fields that the pointers name. A pointer is a JSON pointer, in which a segment *
 // also stands for every element of an array and every member of an object, so a literal key * can't be addressed.
-// Data that isn't JSON is withheld whole, and so is data that a pointer names in a way that can't be told for sure: a
-// pointer that doesn't parse, and one that ends in an element of an array, whose removal would shift those after it.
+// Data that isn't JSON is withheld whole, and so is data that holds a key twice in an object, of which a decoder keeps
+// one value, and data that a pointer names in a way that can't be told for sure: a pointer that doesn't parse, and one
+// that ends in an element of an array, whose removal would shift those after it.
 func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 	var doc any
-	if k8sjson.Unmarshal(data, &doc) != nil {
+	if keyTwice(data) || k8sjson.Unmarshal(data, &doc) != nil {
 		return nil
 	}
 	changed := false
