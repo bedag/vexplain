@@ -139,6 +139,10 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 	// The finding is shown once, as its entry: within the case's budget, and without what its type withholds.
 	file.Case = c.Object()
 	delete(file.Case, "finding")
+	// A rule's property may copy an owner's value, so the model sees the results' counts alone.
+	if results, isObject := file.Case["results"].(map[string]any); isObject {
+		delete(results, "propertyValues")
+	}
 	budget := r.limits.CaseFileMaxTokens * 4
 	for _, e := range r.entries {
 		switch partOf(e).Part {

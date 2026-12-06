@@ -294,7 +294,8 @@ case:
 - **`finding`** is the finding's entry in the playbook's findings record, read from that record, since a Result holds
   the key's fields alone **[call]**. It is empty for a playbook without a findings line.
 - **`results`** counts the case's results over all its resources, and lists the distinct values of each property
-  **[call]**.
+  **[call]**. The model sees the counts alone: `get_case` leaves out `propertyValues`, since a rule's property may
+  copy an owner's value, such as a presence label. The conditions, keys and validations still read them.
 
 ## 8. Assessments
 

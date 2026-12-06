@@ -254,6 +254,8 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
 - **The ledger shows what the model doesn't.** The model never sees the fields that a type withholds, such as the
   labels and annotations that name a workload's owner, but the ledger keeps the record whole, for people. Grant read
   access to ledger entries only to whoever may read the evidence.
+- **The model sees the counts of a case's results, not their properties' values,** since a rule's property may copy an
+  owner's value. The playbook's conditions, keys and validations still read `case.results.propertyValues`.
 - **Entries are written once** by `vexplain-mcp` alone, and nobody changes them. They are kept while their Assessment
   exists, earlier attempts included, and go with it; nothing expires them. Copy a run's entries out before you delete
   an Assessment that you want to keep a record of.

@@ -18,6 +18,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -242,6 +243,32 @@ func TestOwnerValuesNeverReachWhatIsShown(t *testing.T) {
 	got := entries(t, s)
 	require.Len(t, got, 4)
 	require.Contains(t, string(got[2].Output), owner, "the ledger keeps the record whole, for people")
+}
+
+// A rule's property may copy an owner's value, so the case that get_case shows holds the counts of its results and not
+// their property values, while the playbook's validations still read them.
+func TestTheModelSeesNoPropertyValueOfTheResults(t *testing.T) {
+	owner := rand.Text()
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		for _, obj := range c.Objects {
+			if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
+				result.Properties = map[string]string{"owner": owner}
+			}
+		}
+		c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{{Name: "owner-seen",
+			Expression: `case.results.propertyValues.owner == ["` + owner + `"]`, Message: "The owner isn't the one."}}
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	text, isError := call(t, session, getCase, map[string]any{argCase: s.Handle})
+	require.False(t, isError, text)
+	require.NotContains(t, text, owner)
+	require.NotContains(t, text, "propertyValues")
+	file := readCase(t, s, session)
+	require.InDelta(t, 2, file.Case["results"].(map[string]any)["warn"], 0, "the counts stay")
+
+	require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, pass, ev2)),
+		"the validation reads the property values")
 }
 
 func TestAFindingLosesWhatItsTypeWithholds(t *testing.T) {
