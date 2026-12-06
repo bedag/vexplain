@@ -549,9 +549,14 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 			ResourceNames: []string{"mcp.vexplain.bedag.ch"}, Verbs: []string{verbGet, verbUpdate}},
 	}, leases)
 
-	// The markers of vexplain-mcp's packages are in neither of the manager's roles.
+	// The markers of vexplain-mcp's packages are in neither of the manager's roles. The hub's manager reviews its own
+	// tokens, before one goes to an External runner's audience.
 	for name, role := range managerRoles(t) {
-		require.Empty(t, verbsOn(role.Rules, "authentication.k8s.io", "tokenreviews"), name)
+		if name == clusterRoleHub {
+			require.Equal(t, []string{verbCreate}, verbsOn(role.Rules, "authentication.k8s.io", "tokenreviews"), name)
+		} else {
+			require.Empty(t, verbsOn(role.Rules, "authentication.k8s.io", "tokenreviews"), name)
+		}
 		// The manager reads the submissions and deletes a deleted Assessment's entries; vexplain-mcp alone writes the ledger.
 		require.NotContains(t, verbsOn(role.Rules, groupHub, ledgerEntries), verbCreate, name)
 		require.Empty(t, verbsOn(role.Rules, groupConfig, "mcpservers"), name)

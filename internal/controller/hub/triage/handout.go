@@ -18,6 +18,7 @@ package triage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -321,10 +322,14 @@ func (r *assessments) wait(ctx context.Context, a *triagev1alpha1.Assessment, wh
 	return nil
 }
 
+// The check of an External runner's audience reviews the manager's token for it, before the token is first sent.
+// +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
+
 // target is the one place that decides where the profile's cases go: vexplain-agent, with vexplain's own authority's
 // current bundle, for a Builtin runner, and the profile's agent, with its caBundle or else the client's roots, for an
 // External one. When they can't go anywhere as configured, it says why instead, as the Ready message of a case that
-// waits for it.
+// waits for it: so does an External audience whose token would reach vexplain's own servers or the Kubernetes API as
+// the manager.
 func (r *assessments) target(ctx context.Context, p *configv1alpha1.AgentProfile) (a2a.Target, string, error) {
 	cannot := func(format string, args ...any) (a2a.Target, string, error) {
 		return a2a.Target{}, "Waiting for the agent: " + fmt.Sprintf(format, args...), nil
@@ -345,8 +350,20 @@ func (r *assessments) target(ctx context.Context, p *configv1alpha1.AgentProfile
 		}
 		return t, "", nil
 	case runner.Type == configv1alpha1.RunnerExternal && runner.External != nil:
-		return a2a.Target{URL: runner.External.URL, Audience: runner.External.Audience,
-			CABundle: runner.External.CABundle}, "", nil
+		audience := runner.External.Audience
+		if audience == identity.AudienceMCP || audience == identity.AudienceAgent {
+			return cannot("the AgentProfile %s names the audience %s, whose token reaches vexplain's own servers as the "+
+				"manager, so no case of it is handed out.", p.Name, audience)
+		}
+		if r.opts.Audience != nil {
+			switch err := r.opts.Audience(ctx, audience); {
+			case errors.Is(err, identity.ErrAPIAudience):
+				return cannot("the AgentProfile %s can't be handed cases: %v.", p.Name, err)
+			case err != nil:
+				return a2a.Target{}, "", fmt.Errorf("check the audience of the AgentProfile %s: %w", p.Name, err)
+			}
+		}
+		return a2a.Target{URL: runner.External.URL, Audience: audience, CABundle: runner.External.CABundle}, "", nil
 	case runner.Type == configv1alpha1.RunnerExternal:
 		return cannot("the AgentProfile %s names an External runner without its settings.", p.Name)
 	}

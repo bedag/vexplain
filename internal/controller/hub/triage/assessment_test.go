@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,8 @@ import (
 const (
 	// runnerAudience is the audience, and the ServiceAccount, of the foreign runners of the tests.
 	runnerAudience = "runner"
+	// runnerURL is the address of a foreign runner that no test serves.
+	runnerURL = "https://runner.example/a2a"
 	// nothingToGoOn is the message of an agent's giving up.
 	nothingToGoOn = "Nothing to go on."
 	// mcpURL and agentURL are the addresses of vexplain-mcp and vexplain-agent that the controller under test hands out.
@@ -202,7 +205,7 @@ func newExternalProfile(url string, timeoutSeconds int32) string {
 	GinkgoHelper()
 	p := agentProfile(apiName("profile"), 2, timeoutSeconds)
 	p.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal, External: &configv1alpha1.ExternalRunner{
-		URL: url, Audience: runnerAudience, ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience}}}
+		URL: url, Audience: runnerAudience, ServiceAccountRef: runnerAccount}}
 	ready := p.Status
 	createObject(p)
 	p.Status = ready
@@ -1034,13 +1037,13 @@ func TestAnExternalTargetCarriesItsProfilesBundle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRuns(t, queuedBy, func(s *runsSetup) {
 				s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal,
-					External: &configv1alpha1.ExternalRunner{URL: "https://runner.example/a2a", Audience: runnerAudience,
-						ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience},
+					External: &configv1alpha1.ExternalRunner{URL: runnerURL, Audience: runnerAudience,
+						ServiceAccountRef: runnerAccount,
 						CABundle:          caBundle}}
 			})
 			r.reconcile(t)
 			require.Eventually(t, func() bool { return len(r.runner.sentTo()) == 1 }, waiting, 10*time.Millisecond)
-			require.Equal(t, a2a.Target{URL: "https://runner.example/a2a", Audience: runnerAudience, CABundle: caBundle},
+			require.Equal(t, a2a.Target{URL: runnerURL, Audience: runnerAudience, CABundle: caBundle},
 				r.runner.sentTo()[0])
 		})
 	}
@@ -1175,6 +1178,25 @@ func TestTheLooksSkipACaseThatNoInvestigationNames(t *testing.T) {
 	require.Equal(t, []reconcile.Request{{NamespacedName: client.ObjectKey{Name: r.name}}}, triage.Looks(r.reconciler))
 }
 
+// runnerAccount is the ServiceAccount of the foreign runners of the tests.
+var runnerAccount = configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience}
+
+// external makes the profile's runner an External one of the audience, whose tokens the check of audiences answers
+// with refused, or lets go when it is nil.
+func external(audience string, refused error) func(*runsSetup) {
+	return func(s *runsSetup) {
+		s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal,
+			External: &configv1alpha1.ExternalRunner{URL: runnerURL, Audience: audience,
+				ServiceAccountRef: runnerAccount}}
+		s.o.Audience = func(_ context.Context, asked string) error {
+			if asked != audience {
+				return fmt.Errorf("asked for the audience %s", asked)
+			}
+			return refused
+		}
+	}
+}
+
 // Every reason that a queued case waits for is in its Ready condition's message, and the case is not sent.
 func TestEveryReasonACaseWaitsForIsInItsReadyMessage(t *testing.T) {
 	disabled := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
@@ -1198,6 +1220,13 @@ func TestEveryReasonACaseWaitsForIsInItsReadyMessage(t *testing.T) {
 		{"a runner that this version doesn't know", func(s *runsSetup) {
 			s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: "Later"}
 		}, `a runner of the type "Later", which this version doesn't know`},
+		{"an External runner of vexplain-mcp's audience", external(identity.AudienceMCP, nil),
+			"names the audience vexplain-mcp, whose token reaches vexplain's own servers as the manager"},
+		{"an External runner of vexplain-agent's audience", external(identity.AudienceAgent, nil),
+			"names the audience vexplain-agent, whose token reaches vexplain's own servers as the manager"},
+		{"an External runner of an audience that the API server takes", external("https://kubernetes.default.svc",
+			fmt.Errorf("%w https://kubernetes.default.svc, so it is never sent", identity.ErrAPIAudience)),
+			"the API server itself takes a token for the audience https://kubernetes.default.svc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRuns(t, queuedBy, tc.configure)

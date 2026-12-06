@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -383,7 +384,12 @@ func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, aut
 	if err != nil {
 		return fmt.Errorf("build the client of the manager's tokens: %w", err)
 	}
-	tokens := identity.NewTokenSource(core.ServiceAccounts(opts.OperatorNamespace), managerServiceAccount)
+	reviews, err := authenticationv1client.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("build the client of the manager's token reviews: %w", err)
+	}
+	tokens := identity.NewTokenSource(core.ServiceAccounts(opts.OperatorNamespace), reviews.TokenReviews(),
+		managerServiceAccount)
 	roots, err := x509.SystemCertPool()
 	if err != nil {
 		return fmt.Errorf("read the system's roots: %w", err)
@@ -396,6 +402,11 @@ func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, aut
 	}
 	if err := triage.Register(mgr, triage.Options{
 		Hub: hubAPI, Evidence: hubEvidence, Ledger: ledgerapi.New(hubAPI), A2A: a2a.NewClient(tokens.Token, roots),
+		// The token that a hand-out would send is issued, and checked, before the case goes anywhere.
+		Audience: func(ctx context.Context, audience string) error {
+			_, err := tokens.Token(ctx, audience)
+			return err
+		},
 		OperatorNamespace: opts.OperatorNamespace, MCPURL: opts.MCPURL, AgentURL: opts.AgentURL,
 		AgentCABundle: authority.CABundle, Clock: clock.RealClock{}, RecordChanges: recordChanges,
 	}); err != nil {

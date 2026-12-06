@@ -686,7 +686,10 @@ spec:
 - **The model's API key** is in a Secret labelled `vexplain.bedag.ch/llm-api-key: "true"`, which the runner alone
   reads.
 - **Tokens are ServiceAccount tokens** bound to an audience, checked with a TokenReview: for the runner's A2A endpoint
-  and for `vexplain-mcp`. No part stores a token.
+  and for `vexplain-mcp`. No part stores a token. The manager sends its own token to an External runner's audience
+  only when that token can't act as the manager elsewhere: the audiences `vexplain-mcp` and `vexplain-agent` are
+  refused, and so is one that the API server itself takes, which a TokenReview without audiences tells before the
+  token is first sent. A refused audience keeps the profile's cases waiting, with the reason in their `Ready` message.
 - **Every connection is HTTPS** with the server's certificate checked; redirects are refused, and plain HTTP is
   allowed towards the loopback address alone, for tests.
 - **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of the

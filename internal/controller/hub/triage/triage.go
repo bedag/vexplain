@@ -65,6 +65,10 @@ type Options struct {
 	Ledger ledger.Ledger
 	// A2A hands a case to a runner, and asks after and cancels its task.
 	A2A a2a.Client
+	// Audience says whether a token of the manager may be sent to an External runner's audience: an error that wraps
+	// identity.ErrAPIAudience when the API server itself takes such a token, and so the case waits. Nil: every audience
+	// but vexplain's own servers' may.
+	Audience func(ctx context.Context, audience string) error
 	// MCPURL is the address of vexplain-mcp, which a runner reads its case from. While it is empty, no case is handed out.
 	MCPURL string
 	// AgentURL is the address of vexplain-agent, the runner of a profile that names the builtin one. While it is empty,

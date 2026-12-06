@@ -98,7 +98,8 @@ var _ = BeforeSuite(func() {
 // tokenOf asks the API server for a token of the ServiceAccount account, issued for audience.
 func tokenOf(account, audience string) string {
 	GinkgoHelper()
-	token, err := identity.NewTokenSource(tokens.CoreV1().ServiceAccounts(namespace), account).Token(ctx, audience)
+	token, err := identity.NewTokenSource(tokens.CoreV1().ServiceAccounts(namespace), tokens.AuthenticationV1().TokenReviews(),
+		account).Token(ctx, audience)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(token).NotTo(BeEmpty())
 	return token
@@ -151,6 +152,30 @@ var _ = Describe("Review", func() {
 		Expect(caller.Name).To(Equal("system:serviceaccount:vexplain-system:vexplain-agent"))
 		Expect(caller.Name).To(Equal(identity.ServiceAccountName(namespace, agentAccount)))
 		Expect(caller.Groups).To(ContainElement("system:serviceaccounts:vexplain-system"))
+	})
+})
+
+var _ = Describe("TokenSource", func() {
+	// The API server's own audience is the one that a token request without audiences gets: a token of the manager for
+	// it would act on the Kubernetes API as the manager, wherever it is sent.
+	It("refuses a token that the API server itself takes, and names its audience", func() {
+		answer, err := tokens.CoreV1().ServiceAccounts(namespace).CreateToken(ctx, agentAccount,
+			&authenticationv1.TokenRequest{}, metav1.CreateOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(answer.Spec.Audiences).NotTo(BeEmpty())
+		own := answer.Spec.Audiences[0]
+
+		source := identity.NewTokenSource(tokens.CoreV1().ServiceAccounts(namespace), tokens.AuthenticationV1().TokenReviews(),
+			agentAccount)
+		token, err := source.Token(ctx, own)
+		Expect(err).To(MatchError(identity.ErrAPIAudience))
+		Expect(err.Error()).To(ContainSubstring(own))
+		Expect(token).To(BeEmpty())
+
+		By("issuing a token for an audience of its own")
+		token, err = source.Token(ctx, "agent-a")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(token).NotTo(BeEmpty())
 	})
 })
 
@@ -230,6 +255,29 @@ type tokenAPI struct {
 	clock  *clocktesting.FakeClock
 	status func(now time.Time) authenticationv1.TokenRequestStatus
 	issued atomic.Int32
+	// apiServerTakes makes the API server authenticate every token that it reviews, and reviewed counts the reviews.
+	apiServerTakes atomic.Bool
+	reviewed       atomic.Int32
+}
+
+// A token for an audience is checked once it is issued, before it is first sent: one that the API server takes for
+// its own audiences is refused, with an error that names the audience, and nothing of it is kept.
+func TestTheTokenSourceRefusesATokenThatTheAPIServerTakes(t *testing.T) {
+	api, source := newTokenSource(t)
+	api.apiServerTakes.Store(true)
+	token, err := source.Token(ctx, "https://kubernetes.default.svc")
+	require.ErrorIs(t, err, identity.ErrAPIAudience)
+	require.ErrorContains(t, err, "https://kubernetes.default.svc")
+	require.Empty(t, token)
+
+	api.apiServerTakes.Store(false)
+	token, err = source.Token(ctx, "agent-a")
+	require.NoError(t, err)
+	require.NotEmpty(t, token)
+	kept, err := source.Token(ctx, "agent-a")
+	require.NoError(t, err)
+	require.Equal(t, token, kept)
+	require.EqualValues(t, 2, api.reviewed.Load(), "a kept token isn't reviewed again")
 }
 
 // newTokenSource returns a fake of the TokenRequest API, and a TokenSource that asks it for tokens of agentAccount on
@@ -254,7 +302,16 @@ func newTokenSource(t *testing.T) (*tokenAPI, *identity.TokenSource) {
 			}
 			return true, &authenticationv1.TokenRequest{Status: status}, nil
 		})
-	source := identity.NewTokenSource(clientset.CoreV1().ServiceAccounts(namespace), agentAccount)
+	clientset.PrependReactor("create", "tokenreviews",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview)
+			assert.Empty(t, review.Spec.Audiences, "the review names no audience, so the API server's own apply")
+			api.reviewed.Add(1)
+			return true, &authenticationv1.TokenReview{Status: authenticationv1.TokenReviewStatus{
+				Authenticated: api.apiServerTakes.Load()}}, nil
+		})
+	source := identity.NewTokenSource(clientset.CoreV1().ServiceAccounts(namespace), clientset.AuthenticationV1().TokenReviews(),
+		agentAccount)
 	identity.SetClock(source, api.clock)
 	return api, source
 }

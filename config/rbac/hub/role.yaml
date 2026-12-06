@@ -13,6 +13,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
   - clusterreports

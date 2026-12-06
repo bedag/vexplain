@@ -466,7 +466,10 @@ spec:
   an Assessment that was deleted and created again can't work on the new one.
   The case itself, its instructions and its limits come from the tool `get_case` of `vexplain-mcp`. No credential
   travels in a message.
-- **vexplain authenticates to the agent** with its own ServiceAccount token, issued for the `audience` that you name. The
+- **vexplain authenticates to the agent** with its own ServiceAccount token, issued for the `audience` that you name.
+  An audience whose token would act as the manager elsewhere is refused, and the profile's cases wait with the reason
+  in their `Ready` message: `vexplain-mcp` and `vexplain-agent`, and any audience that the API server itself takes,
+  which the manager checks with a TokenReview before the token is first sent. The
   agent authenticates to `vexplain-mcp` at `/mcp` with a token of the ServiceAccount in `serviceAccountRef`, issued for
   the audience `vexplain-mcp`, which is the only identity that may work on the profile's cases.
 - **`vexplain-mcp` takes a call only when** the case is running, the call belongs to its current hand-out, the deadline

@@ -18,6 +18,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -26,6 +27,7 @@ import (
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/utils/clock"
 )
@@ -33,10 +35,16 @@ import (
 // tokenLifetime is how long a token that a TokenSource asks for lives.
 const tokenLifetime = time.Hour
 
+// ErrAPIAudience is the error of a token for an audience that the API server itself takes: wherever it went, it would
+// act on the Kubernetes API as the manager, so it is never sent.
+var ErrAPIAudience = errors.New("the API server itself takes a token for the audience")
+
 // TokenSource issues the manager's own token for an audience, through the TokenRequest API, and keeps it for four
-// fifths of its life. It is safe for use from several goroutines.
+// fifths of its life. A token that the API server takes for its own audiences is never given out. It is safe for use
+// from several goroutines.
 type TokenSource struct {
 	tokens         corev1client.ServiceAccountInterface
+	reviews        authenticationv1client.TokenReviewInterface
 	serviceAccount string
 	clock          clock.PassiveClock
 
@@ -52,9 +60,10 @@ type keptToken struct {
 }
 
 // NewTokenSource returns a TokenSource of the ServiceAccount serviceAccount, whose tokens it asks of tokens: the
-// ServiceAccounts of its namespace.
-func NewTokenSource(tokens corev1client.ServiceAccountInterface, serviceAccount string) *TokenSource {
-	return &TokenSource{tokens: tokens, serviceAccount: serviceAccount, clock: clock.RealClock{},
+// ServiceAccounts of its namespace, and checks with reviews.
+func NewTokenSource(tokens corev1client.ServiceAccountInterface, reviews authenticationv1client.TokenReviewInterface,
+	serviceAccount string) *TokenSource {
+	return &TokenSource{tokens: tokens, reviews: reviews, serviceAccount: serviceAccount, clock: clock.RealClock{},
 		kept: map[string]keptToken{}}
 }
 
@@ -83,6 +92,16 @@ func (s *TokenSource) Token(ctx context.Context, audience string) (string, error
 	if !answer.Status.ExpirationTimestamp.After(now) {
 		return "", fmt.Errorf("the API server gave a token of the ServiceAccount %s for the audience %s that "+
 			"expires at %s, not after now", s.serviceAccount, audience, answer.Status.ExpirationTimestamp.UTC())
+	}
+	// A review that names no audience checks the token against the API server's own: an audience such as the API
+	// server's would make the token a credential of the cluster wherever it goes.
+	review, err := s.reviews.Create(ctx, &authenticationv1.TokenReview{
+		Spec: authenticationv1.TokenReviewSpec{Token: answer.Status.Token}}, metav1.CreateOptions{})
+	if err != nil {
+		return "", fmt.Errorf("check that the API server doesn't take the token for the audience %s: %w", audience, err)
+	}
+	if review.Status.Authenticated {
+		return "", fmt.Errorf("%w %s, so it is never sent", ErrAPIAudience, audience)
 	}
 	life := answer.Status.ExpirationTimestamp.Sub(now)
 	s.kept[audience] = keptToken{token: answer.Status.Token, renewal: now.Add(life * 4 / 5)}
