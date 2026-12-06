@@ -9,7 +9,7 @@ vexplain is a Kubernetes framework that turns security data about a fleet's reso
 - the data plane: collectors deliver evidence, rules judge it deterministically, playbooks turn the results into a report per resource
 - the triage plane: an LLM agent investigates what the rules leave open, and people review what it proposes
 
-The triage plane is built. The [README's status](README.md#status) says what each phase brought, and the [build phases](docs/design/data-plane.md#10-build-phases) what each brings.
+The [README's status](README.md#status) says what is built, and the [build phases](docs/design/data-plane.md#10-build-phases) say what each phase brings. The triage plane is built.
 
 ## Design documents
 
