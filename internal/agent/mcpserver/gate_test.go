@@ -250,6 +250,18 @@ func TestACallForACaseThatIsNotRunningIsRefused(t *testing.T) {
 	})
 }
 
+// A case whose Assessment is being deleted runs no more: the triage controller deletes its ledger, and no entry may
+// follow, so the gate refuses every call as for a case that isn't running, an answer that ends the run.
+func TestACallForACaseThatIsBeingDeletedIsRefused(t *testing.T) {
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Assessment.Finalizers = []string{"triage.vexplain.bedag.ch/ledger"}
+		c.Assessment.DeletionTimestamp = &metav1.Time{Time: mcpservertest.Start}
+	})
+	everyToolRefuses(t, s, mcpservertest.BuiltinRunner, s.Handle, "running")
+	_, over := mcpserver.RunOver(fmt.Sprintf("the case %q is not running", s.Handle))
+	require.True(t, over)
+}
+
 func TestACallForACaseWhosePlaybookLostItsTriageIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t)
 	playbook := &configv1alpha1.Playbook{}

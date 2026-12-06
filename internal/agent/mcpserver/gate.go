@@ -165,8 +165,9 @@ func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) 
 	if r.playbook.Spec.Triage == nil {
 		return nil, refusal(answerNoTriage, handle)
 	}
+	// A case whose Assessment is being deleted runs no more: its ledger is being deleted, and no entry may follow.
 	if ready := meta.FindStatusCondition(r.assessment.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
-		ready.Reason != triagev1alpha1.ReasonRunning {
+		ready.Reason != triagev1alpha1.ReasonRunning || !r.assessment.DeletionTimestamp.IsZero() {
 		return nil, refusal(answerNotRunning, handle)
 	}
 	if current := ptr.Deref(r.assessment.Status.Attempt, 0); current != attempt {
