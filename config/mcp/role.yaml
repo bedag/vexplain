@@ -37,7 +37,6 @@ rules:
   resources:
   - evidences
   verbs:
-  - get
   - list
   - watch
 - apiGroups:

@@ -75,8 +75,9 @@ var (
 	runner = &fakeRunner{}
 	// hubLedger is the ledger in the suite's hub API server, which the controller reads the runs' submissions from.
 	hubLedger ledger.Ledger
-	// recordChanges tells the controller of the subjects whose records changed, as a spec changes them.
-	recordChanges = make(chan fleetv1alpha1.ObjectRef)
+	// recordChanges tells the controller of the subjects, by their label values, whose records changed, as a spec changes
+	// them.
+	recordChanges = make(chan string)
 )
 
 // swappable is an evidence.Reader that reads through the Fake that a spec has set, so that a spec changes the records

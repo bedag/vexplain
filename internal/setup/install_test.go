@@ -511,7 +511,7 @@ var (
 		groupConfig + "/mcpservers/status":          {verbUpdate},
 		groupConfig + "/operatorconfigs":            cacheVerbs,
 		groupConfig + "/playbooks":                  cacheVerbs,
-		groupHub + "/" + evidences:                  readVerbs,
+		groupHub + "/" + evidences:                  cacheVerbs,
 		groupHub + "/" + ledgerEntries:              {verbCreate, verbList},
 		groupHub + "/results":                       {verbList},
 		groupTriage + "/assessments":                {verbGet, verbList},
@@ -1348,7 +1348,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-hub"]).Rules), dir)
 			require.Contains(t, objects, "ClusterRole/"+mcpName, dir)
 			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList},
-				groupHub + "/" + evidences: readVerbs},
+				groupHub + "/" + evidences: cacheVerbs},
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules), dir)
 		}
 		for key, object := range objects {

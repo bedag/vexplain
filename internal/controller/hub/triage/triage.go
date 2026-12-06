@@ -42,7 +42,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -79,9 +78,9 @@ type Options struct {
 	// Clock tells the time of the Investigations' schedules, of the runs and of the status, and ticks the controller's
 	// looks at the Investigations and the running cases. A test passes a fake one.
 	Clock clock.WithTicker
-	// RecordChanges tells of the subjects whose records changed, so that their judged cases look again at whether their
-	// evidence is current: the Changed of the evidence.Hub that Evidence is. Nil: none is told.
-	RecordChanges <-chan fleetv1alpha1.ObjectRef
+	// RecordChanges tells of the subjects, by their label values, whose records changed, so that their judged cases look
+	// again at whether their evidence is current: the Changed of the evidence.Hub that Evidence is. Nil: none is told.
+	RecordChanges <-chan string
 }
 
 // The conditions of an Investigation besides the reasons that the API names.
@@ -100,8 +99,8 @@ const (
 const finalizer = "triage.vexplain.bedag.ch/investigation"
 
 // The controller's Evidence, an evidence.Hub, lists and watches the hub's records, the heartbeats whole and the others'
-// metadata, and gets each record that it reads or that changed.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
+// metadata, and lists the records of a case.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=list;watch
 
 // Register sets up the Investigation controller with the manager, and the tick that makes it look at every
 // Investigation again, the Assessment controller, which hands the cases out and says what counts of each, and the

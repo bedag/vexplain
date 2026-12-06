@@ -22,15 +22,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 )
 
 // superseder wakes the Assessments of each subject that a record about it changed, by their subject label, so that
-// each looks again at whether its evidence is still what it was judged on. It hears of the changed records on
-// Options.RecordChanges, which the manager feeds from its evidence.Hub's Changed.
+// each looks again at whether its evidence is still what it was judged on. It hears of the changed records' subjects, by
+// their label values, on Options.RecordChanges, which the manager feeds from its evidence.Hub's Changed.
 type superseder struct {
-	changes <-chan fleetv1alpha1.ObjectRef
+	changes <-chan string
 	// reader reads the Assessments from the manager's cache.
 	reader client.Reader
 	wake   func(name string)
@@ -39,7 +38,7 @@ type superseder struct {
 // Start wakes the Assessments of each subject that arrives, until ctx ends.
 func (s *superseder) Start(ctx context.Context) error {
 	for {
-		var subject fleetv1alpha1.ObjectRef
+		var subject string
 		var open bool
 		select {
 		case <-ctx.Done():
@@ -52,7 +51,7 @@ func (s *superseder) Start(ctx context.Context) error {
 			continue
 		}
 		var list triagev1alpha1.AssessmentList
-		if err := s.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelSubject: subject.LabelValue()}); err != nil {
+		if err := s.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelSubject: subject}); err != nil {
 			logf.FromContext(ctx).Error(err, "Could not list the Assessments of a subject whose records changed")
 			continue
 		}

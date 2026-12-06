@@ -124,8 +124,8 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=list;watch
 
 // The hub's evidence, which the case tools and query_evidence read: its Hub lists and watches the heartbeats, and lists
-// the records of a case.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
+// the records of a case. It reads no record by name.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=list;watch
 
 // The lease of the leader, and the events that the election records on it, in the operator's namespace. The manager's
 // own lease is there too, so vexplain-mcp reads and renews its lease by name; no rule can limit a create to a name.

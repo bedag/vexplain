@@ -171,7 +171,7 @@ func verdictCounts(v *triagev1alpha1.Verdict, selected, inForce, overruled, conf
 // changed tells the controller that the image's records changed.
 func changed(image string) {
 	GinkgoHelper()
-	Eventually(recordChanges, waiting).Should(BeSent(imageRef(image)))
+	Eventually(recordChanges, waiting).Should(BeSent(imageRef(image).LabelValue()))
 }
 
 var _ = Describe("Verdicts", func() {

@@ -28,7 +28,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
@@ -65,15 +64,7 @@ type Hub struct {
 	// builtIn holds, by type, the pointers that the SDK's schema of the type marks, once read.
 	builtIn map[string][]string
 	// changes is Changed's channel; nil while nobody asked for it, and the records aren't watched.
-	changes chan fleetv1alpha1.ObjectRef
-	// held holds, by name, what tells the records' changes apart: their digest and their subject.
-	held map[string]held
-}
-
-// held is what the Hub keeps of a record to tell a change of it, and whom it concerns.
-type held struct {
-	digest  string
-	subject fleetv1alpha1.ObjectRef
+	changes chan string
 }
 
 var _ Reader = (*Hub)(nil)
@@ -81,7 +72,7 @@ var _ Reader = (*Hub)(nil)
 // NewHub returns a Hub that reads the hub API server through hub, and tells a record's freshness by clk.
 func NewHub(hub client.WithWatch, clk clock.PassiveClock) *Hub {
 	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), withheld: map[string]map[string][]string{},
-		builtIn: map[string][]string{}, held: map[string]held{}}
+		builtIn: map[string][]string{}}
 }
 
 // NeedLeaderElection says that a Hub runs on every replica, since every replica of vexplain-mcp serves, unless it tells
@@ -93,15 +84,16 @@ func (h *Hub) NeedLeaderElection() bool {
 	return h.changes != nil
 }
 
-// Changed sends the subject of every record that was written or deleted, for the triage controller's superseding: a
-// record created, whose data, subject, resources or coverage changed, or that went, and never a heartbeat or a renewal.
+// Changed sends the label value of the subject, fleetv1alpha1.LabelSubject's, of every record that was written or deleted,
+// for the triage controller's superseding: a record created, whose data, subject, resources or coverage changed, or that
+// went, and never a heartbeat or a renewal.
 // It must be asked for before the Hub is added to a manager, which asks where it runs, and so before Start, which
 // watches the records only for it; once it is, it must be read without pause.
-func (h *Hub) Changed() <-chan fleetv1alpha1.ObjectRef {
+func (h *Hub) Changed() <-chan string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.changes == nil {
-		h.changes = make(chan fleetv1alpha1.ObjectRef)
+		h.changes = make(chan string)
 	}
 	return h.changes
 }
@@ -210,18 +202,27 @@ func (h *Hub) forget(name string) {
 	h.catalog.Delete(name, h.clock.Now())
 }
 
-// watchRecords watches every record's metadata, and sends the subject of each that changes on Changed.
-//
-// shortcut: it reads each record whole once, as it first sees it, at the start too, to learn its subject, which its
-// metadata holds only as a digest, and which a deletion must name; read the subjects from an index of the hub's, should
-// the hub API server ever list them.
+// watchRecords watches every record's metadata, and sends on Changed the subject's label value of each that changes.
 func (h *Hub) watchRecords(ctx context.Context, running *sync.WaitGroup) error {
 	informer := toolscache.NewSharedIndexInformer(h.listWatch(metadataList), &metav1.PartialObjectMetadata{}, 0,
 		toolscache.Indexers{})
 	if _, err := informer.AddEventHandler(toolscache.ResourceEventHandlerDetailedFuncs{
-		AddFunc:    func(obj any, initial bool) { h.written(ctx, obj, !initial) },
-		UpdateFunc: func(_, obj any) { h.written(ctx, obj, true) },
-		DeleteFunc: func(obj any) { h.deleted(ctx, nameOf(obj)) },
+		AddFunc: func(obj any, initial bool) {
+			if !initial {
+				h.tell(ctx, obj)
+			}
+		},
+		UpdateFunc: func(old, obj any) {
+			if !renewed(old, obj) {
+				h.tell(ctx, obj)
+			}
+		},
+		DeleteFunc: func(obj any) {
+			if tombstone, ok := obj.(toolscache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			h.tell(ctx, obj)
+		},
 	}); err != nil {
 		return err
 	}
@@ -229,50 +230,29 @@ func (h *Hub) watchRecords(ctx context.Context, running *sync.WaitGroup) error {
 	return nil
 }
 
-// written takes note of a record written, and, with tell, sends its subject, unless only its time changed, as at a
-// renewal, which its digest tells. A heartbeat is about a Collector, and no case's subject.
-func (h *Hub) written(ctx context.Context, obj any, tell bool) {
+// renewed says whether the record obj, which was old, changed only its time, as at a renewal, which its digest tells. A
+// record without a digest, as one written by hand, tells no renewal from a change.
+func renewed(old, obj any) bool {
+	was, ok := old.(*metav1.PartialObjectMetadata)
+	is, isMeta := obj.(*metav1.PartialObjectMetadata)
+	if !ok || !isMeta {
+		return false
+	}
+	digest := is.Annotations[records.AnnotationDigest]
+	return digest != "" && digest == was.Annotations[records.AnnotationDigest]
+}
+
+// tell sends the subject's label value of the record obj on Changed, or gives up when ctx ends. A heartbeat is about a
+// Collector, and no case's subject.
+func (h *Hub) tell(ctx context.Context, obj any) {
 	m, ok := obj.(*metav1.PartialObjectMetadata)
 	if !ok || m.Labels[fleetv1alpha1.LabelType] == fleetv1alpha1.TypeLabelValue(sdkevidence.TypeCollector) {
 		return
 	}
-	digest := m.Annotations[records.AnnotationDigest]
-	h.mu.Lock()
-	was, known := h.held[m.Name]
-	h.mu.Unlock()
-	// A record without a digest, as one written by hand, tells no renewal from a change.
-	if known && digest != "" && digest == was.digest {
+	subject, ok := m.Labels[fleetv1alpha1.LabelSubject]
+	if !ok {
 		return
 	}
-	var e fleetv1alpha1.Evidence
-	if err := h.hub.Get(ctx, client.ObjectKey{Name: m.Name}, &e); err != nil {
-		// One that went since is told by its deletion; one that can't be read now is read at its next change.
-		if !apierrors.IsNotFound(err) {
-			logf.FromContext(ctx).Error(err, "Could not read a changed record's subject", "record", m.Name)
-		}
-		return
-	}
-	h.mu.Lock()
-	h.held[m.Name] = held{digest: digest, subject: e.Subject}
-	h.mu.Unlock()
-	if tell {
-		h.tell(ctx, e.Subject)
-	}
-}
-
-// deleted sends the subject of the record of name, which went.
-func (h *Hub) deleted(ctx context.Context, name string) {
-	h.mu.Lock()
-	was, known := h.held[name]
-	delete(h.held, name)
-	h.mu.Unlock()
-	if known {
-		h.tell(ctx, was.subject)
-	}
-}
-
-// tell sends subject on Changed, or gives up when ctx ends.
-func (h *Hub) tell(ctx context.Context, subject fleetv1alpha1.ObjectRef) {
 	select {
 	case h.changes <- subject:
 	case <-ctx.Done():

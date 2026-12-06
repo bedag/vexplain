@@ -19,6 +19,7 @@ package evidence_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -411,37 +412,46 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	}
 }
 
+// A change is told by the label value of its record's subject, read from the record's labels: the Hub reads no record for
+// it, and its reader may get none.
 func TestAChangedRecordNamesItsSubject(t *testing.T) {
 	c := hubAPI(t)
-	h := evidence.NewHub(c, testingclock.NewFakePassiveClock(now))
+	h := evidence.NewHub(getsNothing{c}, testingclock.NewFakePassiveClock(now))
 	changed := h.Changed()
 	heartbeat(t, c, scanner, "", now, typeOf(attest, time.Hour))
 	write(t, c, about(attest, otherImage, now, `{"verdict": "good"}`), scanner, "")
 	run(t, h)
-	next := func() fleetv1alpha1.ObjectRef {
+	next := func() string {
 		select {
 		case subject := <-changed:
 			return subject
 		case <-time.After(10 * time.Second):
 			require.Fail(t, "no change is told")
-			return fleetv1alpha1.ObjectRef{}
+			return ""
 		}
 	}
 
 	name := write(t, c, about(attest, firstImage, now, `{"verdict": "good"}`), scanner, "")
-	require.Equal(t, image, next(), "a record written")
+	require.Equal(t, image.LabelValue(), next(), "a record written")
 	// A renewal changes nothing that a case reads, and a heartbeat is about no case's subject: neither is told.
 	write(t, c, about(attest, firstImage, now.Add(time.Minute), `{"verdict": "good"}`), scanner, "")
 	heartbeat(t, c, scanner, "", now.Add(time.Minute), typeOf(attest, time.Hour))
 	write(t, c, about(attest, otherImage, now, `{"verdict": "bad"}`), scanner, "")
-	require.Equal(t, fleetOf(otherImage), next(), "a record whose data changed")
+	require.Equal(t, fleetOf(otherImage).LabelValue(), next(), "a record whose data changed")
 	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
-	require.Equal(t, image, next(), "a record deleted")
+	require.Equal(t, image.LabelValue(), next(), "a record deleted")
 	// Of a record held before the start too.
 	other, err := records.FleetEvidence(about(attest, otherImage, now, `{}`), scanner, "")
 	require.NoError(t, err)
 	require.NoError(t, c.Delete(t.Context(), other))
-	require.Equal(t, fleetOf(otherImage), next(), "a record held from the start deleted")
+	require.Equal(t, fleetOf(otherImage).LabelValue(), next(), "a record held from the start deleted")
+}
+
+// getsNothing is a reader of the hub API server whose every get fails.
+type getsNothing struct{ client.WithWatch }
+
+func (getsNothing) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
+	return errors.New("no record is read by name")
 }
 
 // Two readers, such as vexplain-mcp and the triage controller, read one stored record as the same bytes, which the
