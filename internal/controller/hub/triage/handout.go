@@ -216,6 +216,10 @@ func (r *assessments) ordered(ctx context.Context, queued []*triagev1alpha1.Asse
 // says whether it handed the case out: a profile whose runner can't be reached as configured holds its cases.
 func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment, p *configv1alpha1.AgentProfile,
 	now time.Time) (bool, error) {
+	if flag := r.missingAddress(p); flag != "" {
+		return false, r.wait(ctx, a, fmt.Sprintf("Waiting for the agent: the manager runs without %s, so no case of "+
+			"the AgentProfile %s can be handed out.", flag, p.Name))
+	}
 	target, ok, err := r.target(ctx, p)
 	if err != nil || !ok {
 		return false, err
@@ -240,6 +244,31 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 			r.wake(name)
 		})
 	return true, nil
+}
+
+// missingAddress names the flag of the address that a hand-out to the profile needs and the manager runs without: the
+// address of vexplain-mcp, which every runner reads its case from, and for vexplain's own runner the address of
+// vexplain-agent. It is "" when nothing is missing.
+func (r *assessments) missingAddress(p *configv1alpha1.AgentProfile) string {
+	switch {
+	case r.opts.MCPURL == "":
+		return "--mcp-url"
+	case p.Spec.Runner.Type == configv1alpha1.RunnerBuiltin && r.opts.AgentURL == "":
+		return "--agent-url"
+	}
+	return ""
+}
+
+// wait says in the queued Assessment's Ready condition why its case waits, unless it says so already.
+func (r *assessments) wait(ctx context.Context, a *triagev1alpha1.Assessment, why string) error {
+	if !conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse,
+		Reason: triagev1alpha1.ReasonQueued, Message: why, ObservedGeneration: a.Generation}, conditions.Reconciling) {
+		return nil
+	}
+	if err := r.Status().Update(ctx, a); err != nil {
+		return fmt.Errorf("say why the Assessment %s waits: %w", a.Name, err)
+	}
+	return nil
 }
 
 // target returns the runner of the profile: vexplain-agent, with vexplain's own authority's current bundle, for a

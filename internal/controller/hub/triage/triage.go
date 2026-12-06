@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -112,6 +113,7 @@ func Register(mgr ctrl.Manager, o Options) error {
 		// To a cache, "" means every namespace.
 		return errors.New("the operator namespace is empty")
 	}
+	warnOfMissingAddresses(mgr.GetLogger().WithName("triage"), o)
 	if err := registerAssessments(mgr, o); err != nil {
 		return fmt.Errorf("set up the Assessment controller: %w", err)
 	}
@@ -134,6 +136,18 @@ func Register(mgr ctrl.Manager, o Options) error {
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
 		Named("triage-investigation").
 		Complete(r)
+}
+
+// warnOfMissingAddresses says once, at start, which address that the hand-outs need the manager runs without: its cases
+// wait, and each says so in its Ready condition.
+func warnOfMissingAddresses(log logr.Logger, o Options) {
+	if o.MCPURL == "" {
+		log.Info("The manager runs without --mcp-url, the address of vexplain-mcp, so no case is handed out")
+	}
+	if o.AgentURL == "" {
+		log.Info("The manager runs without --agent-url, the address of vexplain-agent, so no case of a profile of " +
+			"vexplain's runner is handed out")
+	}
 }
 
 // deleting says whether the object is being deleted.

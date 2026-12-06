@@ -18,10 +18,12 @@ package triage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -35,6 +37,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
+	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	agentprofile "github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/proposal"
@@ -69,6 +72,9 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 	if s != nil {
 		r.handouts.Cancel(handle)
 		record(a, *s, now)
+		if err := r.judgedOn(ctx, a); err != nil {
+			return err
+		}
 		if err := r.write(ctx, a); err != nil {
 			return err
 		}
@@ -129,6 +135,11 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 	default:
 		return nil
 	}
+	if a.Status.NoVerdict != nil {
+		if err := r.judgedOn(ctx, a); err != nil {
+			return err
+		}
+	}
 	if err := r.write(ctx, a); err != nil {
 		return err
 	}
@@ -178,6 +189,33 @@ func (r *assessments) standing(ctx context.Context, a *triagev1alpha1.Assessment
 			"waits for its deadline", "handle", handle, "deadline", deadline)
 	}
 	return "", false, since, nil
+}
+
+// judgedOn records, for a run that ended without the hash of what it was given, the hash of the case's evidence now,
+// as the Investigation's pass computes it, so that the case isn't handed out again until its evidence changes. While
+// the playbook is gone, or the case's records are incomplete, the hash stays empty: the case then waits for its
+// evidence anyway.
+func (r *assessments) judgedOn(ctx context.Context, a *triagev1alpha1.Assessment) error {
+	if a.Status.InputHash != nil {
+		return nil
+	}
+	var pb configv1alpha1.Playbook
+	switch err := r.Get(ctx, client.ObjectKey{Name: a.Spec.PlaybookRef.Name}, &pb); {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return err
+	}
+	c := cases.Case{Playbook: pb.Name, Subject: a.Spec.Subject, FindingKey: a.Spec.FindingKey}
+	hash, err := current(ctx, r.opts.Evidence, &pb, &c)
+	switch {
+	case errors.Is(err, cases.ErrIncomplete):
+		return nil
+	case err != nil:
+		return fmt.Errorf("hash the evidence of the case %s: %w", a.Name, err)
+	}
+	a.Status.InputHash = &hash
+	return nil
 }
 
 // sentOf returns what the Send of the handle returned, and whether it has.

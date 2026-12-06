@@ -55,6 +55,9 @@ func NewReconciler(c client.WithWatch, o Options) reconcile.Reconciler {
 	return &reconciler{Client: c, reader: c, opts: o}
 }
 
+// WarnOfMissingAddresses is warnOfMissingAddresses.
+var WarnOfMissingAddresses = warnOfMissingAddresses
+
 // NewAssessmentReconciler returns the Assessment reconciler over c, which stands for the cluster's API server, its cache
 // and the hub API server alike. wake hears of each Send that returned, by the name of its Assessment.
 func NewAssessmentReconciler(c client.WithWatch, o Options, wake func(name string)) reconcile.Reconciler {

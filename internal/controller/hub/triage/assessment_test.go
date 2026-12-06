@@ -22,10 +22,12 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
@@ -374,8 +376,7 @@ var _ = Describe("The Assessment controller", func() {
 		})
 		s := newScene(handedTo(newProfile(900)), sbomType)
 		s.open("a", 1)
-		// At its cap, the Investigation doesn't queue the case again: a run that ended without a hash rests on no evidence.
-		s.investigate(1)
+		s.investigate(5, continuous)
 		name := s.caseName("a", nil)
 
 		Eventually(func(g Gomega) {
@@ -385,9 +386,31 @@ var _ = Describe("The Assessment controller", func() {
 			g.Expect(got.Status.NoVerdict).NotTo(BeNil())
 			g.Expect(got.Status.NoVerdict.Reason).To(Equal(triagev1alpha1.NoVerdictRunnerError))
 			g.Expect(got.Status.NoVerdict.Message).To(ContainSubstring("the runner is away"))
+			// The run left no hash, so the case's evidence at its end is what it was judged on.
+			g.Expect(got.Status.InputHash).To(HaveValue(Equal(s.hash("a"))))
 		}, waiting, polling).Should(Succeed())
-		Consistently(runner.handles, 2*time.Second, polling).Should(Equal([]string{
-			cases.Handle(name, 1), cases.Handle(name, 2), cases.Handle(name, 3), cases.Handle(name, 4), cases.Handle(name, 5)}))
+		fiveAttempts := []string{
+			cases.Handle(name, 1), cases.Handle(name, 2), cases.Handle(name, 3), cases.Handle(name, 4), cases.Handle(name, 5)}
+		Consistently(runner.handles, 2*time.Second, polling).Should(Equal(fiveAttempts))
+		handedOutAgainOnlyOnNewEvidence(s, name, fiveAttempts)
+	})
+
+	It("doesn't hand out again a case whose no-verdict came before get_case, until its evidence changes", func() {
+		s := newScene(handedTo(newProfile(900)), sbomType)
+		s.open("a", 1)
+		s.investigate(5, continuous)
+		name := s.caseName("a", nil)
+		runningAt(name, 1)
+
+		Expect(submit(hubLedger, name, 1, ledger.Submission{NoVerdict: &proposal.NoVerdict{
+			Reason: string(triagev1alpha1.NoVerdictGaveUp), Message: "Nothing to go on."}})).To(Succeed())
+		Eventually(func(g Gomega) {
+			got := assessment(g, name)
+			g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonJudged))
+			g.Expect(got.Status.NoVerdict).NotTo(BeNil())
+			g.Expect(got.Status.InputHash).To(HaveValue(Equal(s.hash("a"))))
+		}, waiting, polling).Should(Succeed())
+		handedOutAgainOnlyOnNewEvidence(s, name, []string{cases.Handle(name, 1)})
 	})
 
 	It("ends a finished task without a submission as RunnerNoSubmission, after its grace", func() {
@@ -417,8 +440,7 @@ var _ = Describe("The Assessment controller", func() {
 			}
 			s := newScene(handedTo(newProfile(900)), sbomType)
 			s.open("a", 1)
-			// At its cap, the Investigation doesn't queue the case again: a run that ended without a hash rests on no evidence.
-			s.investigate(1)
+			s.investigate(5)
 			name := s.caseName("a", nil)
 			runningAt(name, 1)
 			finished.done(name)
@@ -574,6 +596,19 @@ var _ = Describe("The Assessment controller", func() {
 	})
 })
 
+// handedOutAgainOnlyOnNewEvidence checks that the Investigation's next pass leaves the judged case of the image a alone
+// while its evidence is the same, the runner having been sent before, and hands it out again once its evidence changed.
+func handedOutAgainOnlyOnNewEvidence(s *scene, name string, before []string) {
+	GinkgoHelper()
+	tick(tickEach)
+	Consistently(runner.handles, 2*time.Second, polling).Should(Equal(before))
+
+	s.reset()
+	s.record(sbomType, "a", `{"packages":["a","another"]}`)
+	tick(tickEach)
+	Eventually(runner.handles, waiting, polling).Should(ContainElement(cases.Handle(name, int32(len(before)+1))))
+}
+
 // runStatus is the status of a case that a manager handed to the profile at start, as its write before the Send left it.
 func runStatus(profile string, inv *triagev1alpha1.Investigation, start time.Time) triagev1alpha1.AssessmentStatus {
 	return triagev1alpha1.AssessmentStatus{
@@ -598,8 +633,10 @@ type runs struct {
 }
 
 // newRuns returns a fake API server with a ready profile whose runs time out after a minute, its playbook, an enabled
-// Investigation, and the Assessment of one of its cases with the status that status gives it.
-func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus) *runs {
+// Investigation, and the Assessment of one of its cases with the status that status gives it, under the controller's
+// options as configure changes them.
+func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus,
+	configure ...func(*triage.Options)) *runs {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
@@ -623,10 +660,14 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 	r.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(agentProfile("default", 2, 60), pb, r.inv, a).
 		WithStatusSubresource(&configv1alpha1.AgentProfile{}, &triagev1alpha1.Investigation{}, &triagev1alpha1.Assessment{}).
 		Build()
-	r.reconciler = triage.NewAssessmentReconciler(r.c, triage.Options{
+	o := triage.Options{
 		Hub: r.c, Evidence: &evidence.Fake{}, Ledger: r.ledger, A2A: r.runner, MCPURL: mcpURL, AgentURL: agentURL,
 		OperatorNamespace: "vexplain-system", Clock: r.clock,
-	}, func(name string) { r.returned <- name })
+	}
+	for _, f := range configure {
+		f(&o)
+	}
+	r.reconciler = triage.NewAssessmentReconciler(r.c, o, func(name string) { r.returned <- name })
 	return r
 }
 
@@ -735,4 +776,43 @@ func TestARestartFindsTheSubmissionOfACallItLost(t *testing.T) {
 	r.reconcile(t)
 	require.Equal(t, got.Status, r.get(t).Status)
 	require.Empty(t, r.runner.handles())
+}
+
+// A case that can't be handed out for want of an address says which flag the manager lacks, and is not sent: the
+// address of vexplain-mcp for every runner, and the address of vexplain-agent for vexplain's own.
+func TestACaseThatWaitsForAnAddressSaysWhichFlagIsMissing(t *testing.T) {
+	for flag, configure := range map[string]func(*triage.Options){
+		"--mcp-url":   func(o *triage.Options) { o.MCPURL = "" },
+		"--agent-url": func(o *triage.Options) { o.AgentURL = "" },
+	} {
+		t.Run(flag, func(t *testing.T) {
+			r := newRuns(t, queuedBy, configure)
+
+			r.reconcile(t)
+			ready := readyOf(r.get(t))
+			require.Equal(t, triagev1alpha1.ReasonQueued, ready.Reason)
+			require.Contains(t, ready.Message, "the manager runs without "+flag)
+			require.Empty(t, r.runner.handles())
+
+			// A later look says it again, and writes nothing new.
+			before := r.get(t).ResourceVersion
+			r.reconcile(t)
+			require.Equal(t, before, r.get(t).ResourceVersion)
+		})
+	}
+}
+
+// The manager says once, at start, which address that the hand-outs need it runs without, and nothing when it has both.
+func TestTheManagerSaysAtStartWhichAddressItLacks(t *testing.T) {
+	var out strings.Builder
+	log := funcr.New(func(prefix, args string) { out.WriteString(prefix + args + "\n") }, funcr.Options{})
+
+	triage.WarnOfMissingAddresses(log, triage.Options{})
+	require.Equal(t, 2, strings.Count(out.String(), "\n"), out.String())
+	require.Contains(t, out.String(), "--mcp-url")
+	require.Contains(t, out.String(), "--agent-url")
+
+	out.Reset()
+	triage.WarnOfMissingAddresses(log, triage.Options{MCPURL: mcpURL, AgentURL: agentURL})
+	require.Empty(t, out.String())
 }
