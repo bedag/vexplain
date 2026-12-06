@@ -1,0 +1,25 @@
+# What the triage specs add to the suite's install, and take away again: the stand-ins, the triage plane's
+# configuration, and the use case of secrets in configuration with a triage section. The suite applies it once it has
+# written the Secrets that it draws at run time, and then sets the caBundles to its certificate's authority.
+resources:
+- standins.yaml
+- triage.yaml
+- ../../../../collectors/config-secrets/use-case
+
+patches:
+- target:
+    kind: Playbook
+    name: config-secrets
+  patch: |-
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Playbook
+    metadata:
+      name: config-secrets
+    spec:
+      triage:
+        agentProfileRef: {name: e2e-scripted}
+        instructions:
+          inline: Judge whether the ConfigMap holds a credential.
+        evidence:
+          include:
+          - {type: ch.bedag.vexplain.config-secrets.v1alpha1}

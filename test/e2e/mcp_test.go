@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,14 +168,21 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		Expect(status("")).To(Equal(http.StatusUnauthorized))
 		Expect(status(tokenOf(builtinRunner, identity.AudienceAgent))).To(Equal(http.StatusUnauthorized))
 
+		// A caller that is no runner is a person, who gets the read-only view, and no case tool.
 		By("calling as a ServiceAccount that is no runner")
 		_, tools := toolsOf(tokenOf("default", identity.AudienceMCP))
-		Expect(tools).To(BeEmpty())
+		Expect(tools).To(ConsistOf("list_open_findings", "get_assessment", "list_assessments", "list_verdicts",
+			"get_ledger", "query_evidence"))
 
 		By("calling as the runner's ServiceAccount")
 		session, tools := toolsOf(tokenOf(builtinRunner, identity.AudienceMCP))
-		Expect(tools).To(ConsistOf("get_case", "query_evidence", "search_evidence", "read_evidence", "submit_proposal",
-			"submit_no_verdict"))
+		caseTools := []string{"get_case", "query_evidence", "search_evidence", "read_evidence", "submit_proposal",
+			"submit_no_verdict"}
+		Expect(tools).To(ContainElements(caseTools))
+		// Besides, the tools of the MCP servers that the runner's profiles allow, once vexplain-mcp has listed them: the
+		// default profile's advisories__fetch, and those of the profiles that other specs make.
+		Expect(slices.DeleteFunc(tools, func(t string) bool { return slices.Contains(caseTools, t) })).
+			To(HaveEach(ContainSubstring("__")))
 
 		// vexplain-mcp looks the case up with its own role: a read that the cluster refused would be answered as one
 		// to try again.

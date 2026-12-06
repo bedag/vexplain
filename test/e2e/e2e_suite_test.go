@@ -23,9 +23,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/test/internal/localcluster"
 	"github.com/bedag/vexplain/test/utils"
@@ -97,6 +100,7 @@ var _ = BeforeSuite(func() {
 	Expect(configv1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(clusterv1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(fleetv1alpha1.AddToScheme(scheme)).To(Succeed())
+	Expect(triagev1alpha1.AddToScheme(scheme)).To(Succeed())
 	var err error
 	k8s, err = localcluster.Connect(scheme)
 	Expect(err).NotTo(HaveOccurred(), "the suite runs only on a local kind cluster with its own kubeconfig")
@@ -110,7 +114,10 @@ var _ = BeforeSuite(func() {
 	}
 	_, err = utils.Run(exec.Command("make", build...))
 	Expect(err).NotTo(HaveOccurred())
-	for _, image := range loadedImages {
+	By("building the image of the triage specs' stand-ins")
+	_, err = utils.Run(exec.Command("docker", "build", "-f", "test/e2e/triage/Dockerfile", "-t", triageImage, "."))
+	Expect(err).NotTo(HaveOccurred())
+	for _, image := range append(slices.Collect(maps.Values(loadedImages)), triageImage) {
 		By("loading " + image)
 		Expect(utils.LoadImageToKindClusterWithName(image)).To(Succeed())
 	}

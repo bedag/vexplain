@@ -1,0 +1,175 @@
+# The triage plane of the triage specs. The scripted model is a ModelConfig, the advisories stand-in an MCPServer, and
+# the foreign agent the runner of an External AgentProfile; the suite sets their caBundle to its certificate's
+# authority at run time. The playbooks of container CVEs hold each vulnerable package of an image open with a guard,
+# so that each is an open case, and differ in their profile alone: e2e-triage-cves is worked by vexplain's runner
+# against the scripted model, e2e-triage-steps by the same within 3 steps, and e2e-triage-foreign by the foreign agent.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: ModelConfig
+metadata:
+  name: e2e-scripted
+spec:
+  provider: OpenAICompatible
+  endpoint: https://e2e-model.vexplain-system.svc/v1
+  model: e2e-scripted
+  apiKeySecretRef:
+    name: e2e-model-key
+    key: apiKey
+  # A step that waits for the suite's gate holds its request while the manager restarts.
+  requestTimeoutSeconds: 600
+  contextWindowTokens: 200000
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: MCPServer
+metadata:
+  name: e2e-advisories
+spec:
+  description: Returns a canned advisory page for the address of a case.
+  url: https://e2e-advisories.vexplain-system.svc/mcp
+  headersFrom:
+  - name: Authorization
+    valueFrom:
+      secretKeyRef:
+        name: e2e-advisories-header
+        key: value
+  toolNames: [fetch]
+  addressArguments:
+  - tool: fetch
+    argument: url
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: AgentProfile
+metadata:
+  name: e2e-scripted
+spec:
+  runner:
+    type: Builtin
+    builtin:
+      modelRef:
+        name: e2e-scripted
+  mcpServers:
+  - name: e2e-advisories
+    toolNames: [fetch]
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: AgentProfile
+metadata:
+  name: e2e-steps
+spec:
+  runner:
+    type: Builtin
+    builtin:
+      modelRef:
+        name: e2e-scripted
+  limits:
+    maxSteps: 3
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: AgentProfile
+metadata:
+  name: e2e-foreign
+spec:
+  runner:
+    type: External
+    external:
+      url: https://e2e-foreign-agent.vexplain-system.svc
+      audience: e2e-foreign-agent
+      serviceAccountRef:
+        namespace: vexplain-system
+        name: e2e-foreign-agent
+  mcpServers:
+  - name: e2e-advisories
+    toolNames: [fetch]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-triage-instructions
+  namespace: vexplain-system
+data:
+  instructions.md: |
+    Judge whether the image is affected by the finding's vulnerability. Read the SBOM, and fetch the advisory of the
+    finding with the tool e2e-advisories__fetch.
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: e2e-triage-guard
+spec:
+  description: Holds every vulnerable package of an image open for the triage plane.
+  condition: "true"
+  outcome: Warn
+  messageExpression: "'held open for the triage plane: ' + finding.vulnerabilityID"
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: e2e-triage-cves
+spec:
+  subject: {group: vexplain.bedag.ch, kind: Image}
+  report:
+  - {group: apps, kind: Deployment}
+  findings:
+    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    each: vulnerabilities
+    key: [vulnerabilityID, packageID]
+  rules:
+  - rule: e2e-triage-guard
+  triage:
+    agentProfileRef: {name: e2e-scripted}
+    instructions:
+      configMapKeyRef: {name: e2e-triage-instructions, key: instructions.md}
+    evidence:
+      include:
+      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      onDemand:
+      - {type: ch.bedag.vexplain.presence.v1alpha1}
+    validations:
+    - name: a-fresh-sbom
+      expression: >-
+        ledger.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1alpha1")
+      message: The case holds no fresh SBOM, so a pass or a skip can't be proposed.
+    - name: pass-cites-the-sbom-and-an-advisory
+      expression: >-
+        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
+        proposal.cited.exists(e, e.kind == "ToolResult" && e.ok && e.tool == "e2e-advisories__fetch")
+      message: A pass must cite the SBOM and an advisory page.
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: e2e-triage-steps
+spec:
+  subject: {group: vexplain.bedag.ch, kind: Image}
+  report:
+  - {group: apps, kind: Deployment}
+  findings:
+    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    each: vulnerabilities
+    key: [vulnerabilityID, packageID]
+  rules:
+  - rule: e2e-triage-guard
+  triage:
+    agentProfileRef: {name: e2e-steps}
+    evidence:
+      include:
+      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: e2e-triage-foreign
+spec:
+  subject: {group: vexplain.bedag.ch, kind: Image}
+  report:
+  - {group: apps, kind: Deployment}
+  findings:
+    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    each: vulnerabilities
+    key: [vulnerabilityID, packageID]
+  rules:
+  - rule: e2e-triage-guard
+  triage:
+    agentProfileRef: {name: e2e-foreign}
+    evidence:
+      include:
+      - {type: ch.bedag.vexplain.sbom.v1alpha1}

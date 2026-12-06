@@ -1,4 +1,5 @@
-# The cluster keeps the default name, local. The collectors read only the namespaces that phase 3's specs label.
+# The cluster keeps the default name, local. The collectors read only the namespaces that the specs label, and copy a
+# namespace's owner label into the presence of its workloads, which the triage specs keep from the model.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: OperatorConfig
 metadata:
@@ -8,3 +9,6 @@ spec:
     includeNamespaces:
       matchLabels:
         e2e.vexplain.bedag.ch/collect: "true"
+  ownerAttribution:
+    namespaceLabels:
+    - e2e.vexplain.bedag.ch/owner
