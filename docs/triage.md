@@ -462,6 +462,8 @@ spec:
 ```
 
 - **The message names the case and nothing more:** a text that any agent can read, and a data part with the same facts.
+  The case's handle is `<the Assessment's name>.<the first eight hex digits of its UID>.<the attempt>`, so a runner of
+  an Assessment that was deleted and created again can't work on the new one.
   The case itself, its instructions and its limits come from the tool `get_case` of `vexplain-mcp`. No credential
   travels in a message.
 - **vexplain authenticates to the agent** with its own ServiceAccount token, issued for the `audience` that you name. The

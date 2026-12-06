@@ -77,7 +77,7 @@ func TestOnlyARunnerGetsTheCaseTools(t *testing.T) {
 
 func TestACallOfAnEarlierAttemptIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) { c.Assessment.Status.Attempt = ptr.To(int32(2)) })
-	earlier := cases.Handle(s.Assessment.Name, 1)
+	earlier := cases.Handle(s.Assessment.Name, s.Assessment.UID, 1)
 	everyToolRefuses(t, s, mcpservertest.BuiltinRunner, earlier, "attempt 1", "attempt 2")
 
 	for _, attempt := range []int32{1, 2} {
@@ -103,17 +103,24 @@ func TestACallForAnotherRunnersCaseIsRefused(t *testing.T) {
 		disable bool
 	}{
 		"no such case": {caller: foreignRunner, prepare: also(func(*mcpservertest.Setup) {}),
-			handle: func(*mcpservertest.Served) string { return cases.Handle("container-cves-0000", 1) }},
+			handle: func(s *mcpservertest.Served) string { return cases.Handle("container-cves-0000", s.Assessment.UID, 1) }},
 		"no such case, for vexplain's runner": {caller: mcpservertest.BuiltinRunner,
-			handle: func(*mcpservertest.Served) string { return cases.Handle("container-cves-0000", 1) }},
+			handle: func(s *mcpservertest.Served) string { return cases.Handle("container-cves-0000", s.Assessment.UID, 1) }},
 		"a name that no object has": {caller: mcpservertest.BuiltinRunner,
-			handle: func(*mcpservertest.Served) string { return cases.Handle("Not_A/Name", 1) }},
+			handle: func(s *mcpservertest.Served) string { return cases.Handle("Not_A/Name", s.Assessment.UID, 1) }},
 		"a running case of vexplain's runner": {caller: foreignRunner, prepare: also(func(*mcpservertest.Setup) {}), handle: own},
+		// A runner that a deleted Assessment was handed to holds a handle of the same name and attempt, and another UID.
+		"an Assessment of the same name created again": {caller: mcpservertest.BuiltinRunner,
+			handle: func(s *mcpservertest.Served) string {
+				return cases.Handle(s.Assessment.Name, "0f0f0f0f-0000-4000-8000-000000000009", 1)
+			}},
+		"a handle without the Assessment's UID": {caller: mcpservertest.BuiltinRunner,
+			handle: func(s *mcpservertest.Served) string { return s.Assessment.Name + ".1" }},
 		"a case of vexplain's runner that isn't running": {caller: foreignRunner, handle: own,
 			prepare: also(func(c *mcpservertest.Setup) { c.Assessment.Status.Conditions[0].Reason = triagev1alpha1.ReasonQueued })},
 		"an earlier attempt of a case of vexplain's runner": {caller: foreignRunner,
 			prepare: also(func(c *mcpservertest.Setup) { c.Assessment.Status.Attempt = ptr.To(int32(2)) }),
-			handle:  func(s *mcpservertest.Served) string { return cases.Handle(s.Assessment.Name, 1) }},
+			handle:  func(s *mcpservertest.Served) string { return cases.Handle(s.Assessment.Name, s.Assessment.UID, 1) }},
 		"a case of vexplain's runner without a start": {caller: foreignRunner, handle: own,
 			prepare: also(func(c *mcpservertest.Setup) { c.Assessment.Status.StartTime = nil })},
 		"a case of vexplain's runner while the agent is disabled": {caller: foreignRunner, handle: own, disable: true,
@@ -167,7 +174,7 @@ func TestAMalformedNameIsRefusedBeforeAnyRead(t *testing.T) {
 	})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 	for _, name := range []string{"Not_A/Name", "a..b", "-a", "a b", strings.Repeat("a", 254)} {
-		handle := cases.Handle(name, 1)
+		handle := cases.Handle(name, s.Assessment.UID, 1)
 		for _, tool := range caseTools {
 			text := refused(t, session, tool, arguments(handle)[tool])
 			require.Equal(t, fmt.Sprintf("no case with the handle %q is handed to the caller", handle), text, tool)
@@ -327,14 +334,14 @@ func TestRunOverRecognisesEveryRefusalOfTheGate(t *testing.T) {
 	withForeign := func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, external("foreign")) }
 	for name, tc := range map[string]state{
 		"a case that isn't the caller's": {caller: foreignRunner, prepare: withForeign},
-		"no such case":                   {handle: func(*mcpservertest.Served) string { return cases.Handle("container-cves-0000", 1) }},
+		"no such case":                   {handle: func(s *mcpservertest.Served) string { return cases.Handle("container-cves-0000", s.Assessment.UID, 1) }},
 		"a text that is no handle":       {handle: func(s *mcpservertest.Served) string { return s.Assessment.Name }},
 		"the agent disabled":             {change: func(s *mcpservertest.Served) { s.Disabled.Store(true) }},
 		"a case that isn't running": {prepare: func(c *mcpservertest.Setup) {
 			c.Assessment.Status.Conditions[0].Reason = triagev1alpha1.ReasonQueued
 		}},
 		"an earlier attempt": {prepare: func(c *mcpservertest.Setup) { c.Assessment.Status.Attempt = ptr.To(int32(2)) },
-			handle: func(s *mcpservertest.Served) string { return cases.Handle(s.Assessment.Name, 1) }},
+			handle: func(s *mcpservertest.Served) string { return cases.Handle(s.Assessment.Name, s.Assessment.UID, 1) }},
 		"a case without a start": {prepare: func(c *mcpservertest.Setup) { c.Assessment.Status.StartTime = nil }},
 		"the deadline passed": {change: func(s *mcpservertest.Served) {
 			s.Clock.SetTime(mcpservertest.Start.Add(901 * time.Second))

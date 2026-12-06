@@ -194,8 +194,9 @@ const (
 
 // The arguments that every tool, or a submission, takes beside its own, as the properties of a schema.
 const (
-	// caseArg names the case of a call. Its length is at most that of an Assessment's name, a dot and an attempt.
-	caseArg = `{"case": {"type": "string", "minLength": 1, "maxLength": 264, "description": "The case's handle, as the message that handed the case out gave it."}}`
+	// caseArg names the case of a call. Its length is at most that of an Assessment's name, a dot, eight hex digits of
+	// its UID, a dot and an attempt.
+	caseArg = `{"case": {"type": "string", "minLength": 1, "maxLength": 273, "description": "The case's handle, as the message that handed the case out gave it."}}`
 	// runnerArgs are what a runner adds to a submission: what the run took of its model.
 	runnerArgs = `{
   "usage": {"type": "object", "additionalProperties": false, "description": "What the run took of its model. The runner sets it.", "properties": {

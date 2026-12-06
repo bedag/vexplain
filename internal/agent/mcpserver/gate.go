@@ -115,7 +115,7 @@ func RunOver(text string) (ended, over bool) {
 // AgentProfile that the case was handed out to, which the Assessment's status names: only the case's runner learns
 // how the case stands, and a playbook that is edited during a run hands the run to nobody else.
 func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) {
-	name, attempt, err := cases.ParseHandle(handle)
+	name, _, attempt, err := cases.ParseHandle(handle)
 	if err != nil {
 		// A text that is no handle names no case that the caller runs.
 		return nil, notHandedOut(handle)
@@ -130,6 +130,10 @@ func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) 
 		return nil, notHandedOut(handle)
 	case err != nil:
 		return nil, s.unavailable(ctx, readTheCase, err)
+	}
+	// A handle of a deleted Assessment names none that was created again under its name: its UID differs.
+	if cases.Handle(name, r.assessment.UID, attempt) != handle {
+		return nil, notHandedOut(handle)
 	}
 	// A case that was handed to no profile has no runner, so it is nobody's.
 	handedTo := ptr.Deref(r.assessment.Status.AgentProfile, "")

@@ -242,7 +242,7 @@ func served(t *testing.T, up *upstream, secret string, tools ...string) *mcpserv
 // entries returns the entries of the served attempt.
 func entries(t *testing.T, s *mcpservertest.Served) []ledger.Entry {
 	t.Helper()
-	name, attempt, err := cases.ParseHandle(s.Handle)
+	name, _, attempt, err := cases.ParseHandle(s.Handle)
 	require.NoError(t, err)
 	got, err := s.Ledger.Entries(t.Context(), name, attempt)
 	require.NoError(t, err)

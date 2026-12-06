@@ -19,6 +19,7 @@ package triage
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -268,7 +269,19 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 		// A new run: what this manager saw of an earlier run's failed hand-outs is no longer the case's.
 		r.failures.Delete(a.Name)
 	}
-	attempt := ptr.Deref(a.Status.Attempt, 0) + 1
+	// The attempt is above every attempt of the case's ledger too: an entry that a deleted Assessment of the same name
+	// appended after its finalizer's last list is never read as this run's.
+	entries, err := r.ledgerOf(ctx, a)
+	if err != nil {
+		return err
+	}
+	last := ptr.Deref(a.Status.Attempt, 0)
+	for _, e := range entries {
+		if n, err := strconv.ParseInt(e.Labels[fleetv1alpha1.LabelAttempt], 10, 32); err == nil {
+			last = max(last, int32(n))
+		}
+	}
+	attempt := last + 1
 	st := &a.Status
 	st.Attempt, st.StartTime, st.AgentProfile = &attempt, &metav1.Time{Time: now}, &p.Name
 	st.Task, st.CompletionTime, st.InputHash, st.Proposal, st.NoVerdict = nil, nil, nil, nil, nil
@@ -281,7 +294,7 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 	if err := r.Status().Update(ctx, a); err != nil {
 		return fmt.Errorf("hand out the Assessment %s: %w", a.Name, err)
 	}
-	name, handle, mcpURL, send := a.Name, cases.Handle(a.Name, attempt), r.opts.MCPURL, r.opts.A2A.Send
+	name, handle, mcpURL, send := a.Name, cases.Handle(a.Name, a.UID, attempt), r.opts.MCPURL, r.opts.A2A.Send
 	r.handouts.Start(handle,
 		func(ctx context.Context) (string, string, error) { return send(ctx, target, handle, mcpURL) },
 		func(taskID, contextID string, err error) {

@@ -402,7 +402,7 @@ func (f *fixture) start(t *testing.T) {
 // entries returns the run's ledger.
 func (f *fixture) entries(t *testing.T) []ledger.Entry {
 	t.Helper()
-	name, attempt, err := cases.ParseHandle(f.served.Handle)
+	name, _, attempt, err := cases.ParseHandle(f.served.Handle)
 	require.NoError(t, err)
 	got, err := f.served.Ledger.Entries(t.Context(), name, attempt)
 	require.NoError(t, err)
@@ -412,7 +412,7 @@ func (f *fixture) entries(t *testing.T) []ledger.Entry {
 // submission returns the run's submission, which it must have.
 func (f *fixture) submission(t *testing.T) *ledger.Submission {
 	t.Helper()
-	name, attempt, err := cases.ParseHandle(f.served.Handle)
+	name, _, attempt, err := cases.ParseHandle(f.served.Handle)
 	require.NoError(t, err)
 	got, err := f.served.Ledger.Submission(t.Context(), name, attempt)
 	require.NoError(t, err)

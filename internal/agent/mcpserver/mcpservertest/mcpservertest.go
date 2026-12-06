@@ -142,7 +142,8 @@ func Default() *Setup {
 		},
 		Investigation: investigation,
 		Assessment: &triagev1alpha1.Assessment{
-			ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(Playbook, subject, key)},
+			ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(Playbook, subject, key),
+				UID: "a1b2c3d4-0000-4000-8000-000000000002"},
 			Spec: triagev1alpha1.AssessmentSpec{
 				PlaybookRef: triagev1alpha1.PlaybookReference{Name: Playbook}, Subject: subject, FindingKey: key},
 			Status: triagev1alpha1.AssessmentStatus{
@@ -234,7 +235,7 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 		Clock:      clocktesting.NewFakePassiveClock(Start),
 		Disabled:   &atomic.Bool{},
 		Assessment: setup.Assessment,
-		Handle:     cases.Handle(setup.Assessment.Name, ptr.Deref(setup.Assessment.Status.Attempt, 0)),
+		Handle:     cases.Handle(setup.Assessment.Name, setup.Assessment.UID, ptr.Deref(setup.Assessment.Status.Attempt, 0)),
 		tokens:     map[string]caller{},
 	}
 	for _, r := range setup.Records {

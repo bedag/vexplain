@@ -459,8 +459,10 @@ It has one endpoint, `/mcp`, as MCP servers usually do. Every call carries a tok
 | A runner | The case tools below, and the tools of its profile's MCP servers, for the cases that were handed to it |
 | A person, or a person's assistant | A read-only view: open findings, evidence, Assessments, Verdicts and a case's ledger. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. Never the MCP servers' tools, whose credentials aren't the caller's |
 
-**Every case tool names its case,** by the handle that the A2A message gave: the Assessment's name and the attempt, in
-one string. vexplain's runner sets that argument itself, so its model never chooses a case. `vexplain-mcp` takes a call only when the case is running, the call belongs to its current
+**Every case tool names its case,** by the handle that the A2A message gave: the Assessment's name, the first eight hex
+digits of its UID and the attempt, in one string, `<name>.<uid>.<attempt>`, so that an Assessment that is deleted and
+created again never shares a handle with the old one. A hand-out takes an attempt above every attempt that the case's
+ledger holds. vexplain's runner sets that argument itself, so its model never chooses a case. `vexplain-mcp` takes a call only when the case is running, the call belongs to its current
 hand-out, the deadline hasn't passed and the caller is that case's runner **[call]**.
 
 | Tool | Does |

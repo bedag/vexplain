@@ -347,7 +347,7 @@ func TestARunStopsAtTheGatesFirstWordThatItCantGoOn(t *testing.T) {
 			return nil
 		}},
 		"the run ended by another submission": {ended: true, change: func(s *mcpservertest.Served) error {
-			name, attempt, err := cases.ParseHandle(s.Handle)
+			name, _, attempt, err := cases.ParseHandle(s.Handle)
 			if err != nil {
 				return err
 			}
@@ -380,7 +380,7 @@ func TestARunStopsAtTheGatesFirstWordThatItCantGoOn(t *testing.T) {
 			require.ErrorContains(t, f.err, "can't go on")
 			require.NotContains(t, f.err.Error(), f.key)
 			require.NotContains(t, f.err.Error(), f.token)
-			name, attempt, err := cases.ParseHandle(f.served.Handle)
+			name, _, attempt, err := cases.ParseHandle(f.served.Handle)
 			require.NoError(t, err)
 			none, err := f.served.Ledger.Submission(t.Context(), name, attempt)
 			require.NoError(t, err)

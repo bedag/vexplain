@@ -210,11 +210,20 @@ func newExternalProfile(url string, timeoutSeconds int32) string {
 	return p.Name
 }
 
+// handleOf returns the handle of the attempt of the Assessment of the name, once the Assessment exists.
+func handleOf(name string, attempt int32) string {
+	GinkgoHelper()
+	var a triagev1alpha1.Assessment
+	Eventually(func() error { return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &a) }, waiting, polling).
+		Should(Succeed())
+	return cases.Handle(name, a.UID, attempt)
+}
+
 // handles returns the handles of the case's first n hand-outs.
 func handles(name string, n int32) []string {
 	out := make([]string, 0, n)
 	for attempt := int32(1); attempt <= n; attempt++ {
-		out = append(out, cases.Handle(name, attempt))
+		out = append(out, handleOf(name, attempt))
 	}
 	return out
 }
@@ -267,7 +276,7 @@ func runningAt(name string, attempt int32) *triagev1alpha1.Assessment {
 		g.Expect(readyOf(got)).NotTo(BeNil())
 		g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonRunning))
 		g.Expect(got.Status.Attempt).To(HaveValue(Equal(attempt)))
-		g.Expect(runner.handles()).To(ContainElement(cases.Handle(name, attempt)))
+		g.Expect(runner.handles()).To(ContainElement(handleOf(name, attempt)))
 	}, waiting, polling).Should(Succeed())
 	return got
 }
@@ -332,7 +341,7 @@ var _ = Describe("The Assessment controller", func() {
 		s.investigate(5, continuous)
 		a, b, c := s.caseName("a", nil), s.caseName("b", nil), s.caseName("c", nil)
 
-		Eventually(runner.handles, waiting, polling).Should(ConsistOf(cases.Handle(b, 1), cases.Handle(c, 1)))
+		Eventually(runner.handles, waiting, polling).Should(ConsistOf(handleOf(b, 1), handleOf(c, 1)))
 		Consistently(runner.handles, 2*time.Second, polling).Should(HaveLen(2))
 		queuedAt(a, 0)
 
@@ -355,7 +364,7 @@ var _ = Describe("The Assessment controller", func() {
 		}
 		found := make(chan seen, 1)
 		runner.answer(func(_ context.Context, handle string) (string, string, error) {
-			name, _, err := cases.ParseHandle(handle)
+			name, _, _, err := cases.ParseHandle(handle)
 			if err != nil {
 				return "", "", err
 			}
@@ -495,7 +504,7 @@ var _ = Describe("The Assessment controller", func() {
 		}, waiting, polling).Should(Succeed())
 
 		setAgent(configv1alpha1.AgentStateDisabled)
-		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + cases.Handle(name, 5)}))
+		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + handleOf(name, 5)}))
 		failedQueued(name, 4)
 
 		// Enabled again, the agent gets the case at once, as its fifth try; its task fails, which is the fifth failure.
@@ -561,7 +570,7 @@ var _ = Describe("The Assessment controller", func() {
 			g.Expect(got.Status.NoVerdict).NotTo(BeNil())
 			g.Expect(got.Status.InputHash).To(HaveValue(Equal(s.hash("a"))))
 		}, waiting, polling).Should(Succeed())
-		handedOutAgainOnlyOnNewEvidence(s, name, []string{cases.Handle(name, 1)})
+		handedOutAgainOnlyOnNewEvidence(s, name, []string{handleOf(name, 1)})
 	})
 
 	It("ends a finished task without a submission as RunnerNoSubmission, after its grace", func() {
@@ -643,7 +652,7 @@ var _ = Describe("The Assessment controller", func() {
 		fakeClock.Step(2 * time.Second)
 		poke(name)
 		runningAt(name, 2)
-		Expect(runner.handles()).To(Equal([]string{cases.Handle(name, 2)}))
+		Expect(runner.handles()).To(Equal([]string{handleOf(name, 2)}))
 	})
 
 	It("cancels the running cases when the agent is disabled, and queues them again", func() {
@@ -654,7 +663,7 @@ var _ = Describe("The Assessment controller", func() {
 		Eventually(func(g Gomega) { g.Expect(runningAt(name, 1).Status.Task).NotTo(BeNil()) }, waiting, polling).Should(Succeed())
 
 		setAgent(configv1alpha1.AgentStateDisabled)
-		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + cases.Handle(name, 1)}))
+		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + handleOf(name, 1)}))
 		queuedAt(name, 1)
 		Consistently(runner.handles, 2*time.Second, polling).Should(HaveLen(1))
 
@@ -677,7 +686,7 @@ var _ = Describe("The Assessment controller", func() {
 			g.Expect(k8sClient.Update(ctx, &got)).To(Succeed())
 		}, waiting, polling).Should(Succeed())
 
-		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + cases.Handle(name, 1)}))
+		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + handleOf(name, 1)}))
 		// It had no earlier run, so the withdrawal deletes it.
 		Eventually(s.assessments, waiting, polling).Should(BeEmpty())
 		Expect(runner.handles()).To(HaveLen(1))
@@ -740,6 +749,7 @@ var _ = Describe("The Assessment controller", func() {
 			}
 		})
 
+		first := handleOf(name, 1)
 		Expect(k8sClient.Delete(ctx, &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
 		Eventually(func() bool {
 			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &triagev1alpha1.Assessment{}))
@@ -747,7 +757,7 @@ var _ = Describe("The Assessment controller", func() {
 		// The entries were gone before the Assessment was.
 		Expect(entriesOf(name)).To(BeEmpty())
 		Expect(entriesOf(other)).To(HaveLen(1))
-		Expect(runner.cancelled()).To(Equal([]string{"task-" + cases.Handle(name, 1)}))
+		Expect(runner.cancelled()).To(Equal([]string{"task-" + first}))
 	})
 })
 
@@ -761,7 +771,7 @@ func handedOutAgainOnlyOnNewEvidence(s *scene, name string, before []string) {
 	s.reset()
 	s.record(sbomType, "a", `{"packages":["a","another"]}`)
 	tick(tickEach)
-	Eventually(runner.handles, waiting, polling).Should(ContainElement(cases.Handle(name, int32(len(before)+1))))
+	Eventually(runner.handles, waiting, polling).Should(ContainElement(handleOf(name, int32(len(before)+1))))
 }
 
 // runStatus is the status of a case that a manager handed to the profile at start, as its write before the Send left it.
@@ -784,6 +794,12 @@ type runs struct {
 	name       string
 	inv        *triagev1alpha1.Investigation
 }
+
+// runUID is the UID of the Assessment of newRuns.
+const runUID = "c0ffee00-0000-4000-8000-000000000003"
+
+// handle returns the handle of the attempt of the Assessment of newRuns.
+func (r *runs) handle(attempt int32) string { return cases.Handle(r.name, runUID, attempt) }
 
 // runsSetup is what a test changes of the world of newRuns before it starts: the controller's options, the objects
 // besides the Assessment, the profile and its playbook and Investigation, what fails, and the ledger that the
@@ -815,7 +831,7 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
 	r.name = triagev1alpha1.CaseName(playbookName, subject, nil)
 	a := &triagev1alpha1.Assessment{
-		ObjectMeta: metav1.ObjectMeta{Name: r.name, Labels: map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
+		ObjectMeta: metav1.ObjectMeta{Name: r.name, UID: runUID, Labels: map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
 			Finalizers: []string{"triage.vexplain.bedag.ch/ledger"}},
 		Spec:   triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName}, Subject: subject},
 		Status: status(r.inv, r.clock.Now()),
@@ -904,14 +920,14 @@ func TestALateSubmissionOfAnEarlierAttemptIsIgnored(t *testing.T) {
 
 	r.reconcile(t) // hands out attempt 1
 	r.until(t, func(a *triagev1alpha1.Assessment) bool { return a.Status.Task != nil })
-	require.Equal(t, "task-"+cases.Handle(r.name, 1), r.get(t).Status.Task.ID)
+	require.Equal(t, "task-"+r.handle(1), r.get(t).Status.Task.ID)
 
 	r.clock.Step(61 * time.Second)
 	r.reconcile(t) // the deadline passed: cancelled, queued again, and handed out as attempt 2, its pause being over
-	require.Eventually(t, func() bool { return slices.Equal(r.runner.cancelled(), []string{"task-" + cases.Handle(r.name, 1)}) },
+	require.Eventually(t, func() bool { return slices.Equal(r.runner.cancelled(), []string{"task-" + r.handle(1)}) },
 		waiting, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return len(r.runner.handles()) == 2 }, waiting, 10*time.Millisecond)
-	require.Equal(t, []string{cases.Handle(r.name, 1), cases.Handle(r.name, 2)}, r.runner.handles())
+	require.Equal(t, []string{r.handle(1), r.handle(2)}, r.runner.handles())
 	before := r.get(t)
 	require.Equal(t, ptr.To[int32](2), before.Status.Attempt)
 	require.Equal(t, ptr.To[int32](1), before.Status.FailedAttempts)
@@ -1257,6 +1273,21 @@ func TestTheFinalizerDeletesAnEntryWrittenWhileItDeleted(t *testing.T) {
 	var left fleetv1alpha1.LedgerEntryList
 	require.NoError(t, r.c.List(t.Context(), &left))
 	require.Empty(t, left.Items)
+}
+
+// A hand-out takes an attempt above every attempt that the ledger holds for the case's digest, so that an entry that a
+// deleted Assessment of the same name left behind is never read as the new run's.
+func TestAHandOutTakesAnAttemptAboveTheLedgers(t *testing.T) {
+	r := newRuns(t, queuedBy)
+	left := &fleetv1alpha1.LedgerEntry{Assessment: r.name, Attempt: 3, ID: "ev-5",
+		EntryKind: fleetv1alpha1.LedgerEntryContext, CallResult: fleetv1alpha1.CallSucceeded, Time: metav1.Now()}
+	left.Identify()
+	require.NoError(t, r.c.Create(t.Context(), left))
+
+	r.reconcile(t)
+	require.Equal(t, ptr.To[int32](4), r.get(t).Status.Attempt)
+	require.Eventually(t, func() bool { return slices.Equal(r.runner.handles(), []string{r.handle(4)}) },
+		waiting, 10*time.Millisecond)
 }
 
 // The manager says once, at start, which address that the hand-outs need it runs without, and nothing when it has both.

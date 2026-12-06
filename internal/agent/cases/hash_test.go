@@ -107,21 +107,30 @@ func TestAStaleOrMissingIncludedRecordIsIncomplete(t *testing.T) {
 	require.NoError(t, err, "a playbook that includes nothing")
 }
 
+// A handle holds the Assessment's name, the first eight hex digits of its UID and the attempt, so that a recreated
+// Assessment of the same name never takes an earlier one's handle. It parses from the right, since a name may hold dots.
 func TestAHandleRoundTrips(t *testing.T) {
-	assessment := "container-cves-3f9c8a12"
-	handle := cases.Handle(assessment, 2)
-	require.Equal(t, "container-cves-3f9c8a12.2", handle)
-	gotAssessment, attempt, err := cases.ParseHandle(handle)
-	require.NoError(t, err)
-	require.Equal(t, assessment, gotAssessment)
-	require.Equal(t, int32(2), attempt)
+	const uid = "5B0C-1f8e-0000-4000-8000-000000000001"
+	for _, assessment := range []string{"container-cves-3f9c8a12", "a.b.c"} {
+		handle := cases.Handle(assessment, uid, 2)
+		require.Equal(t, assessment+".5b0c1f8e.2", handle)
+		gotAssessment, gotUID, attempt, err := cases.ParseHandle(handle)
+		require.NoError(t, err)
+		require.Equal(t, assessment, gotAssessment)
+		require.Equal(t, "5b0c1f8e", gotUID)
+		require.Equal(t, int32(2), attempt)
+	}
 
 	for _, bad := range []string{
-		"container-cves-3f9c8a12", "container-cves-3f9c8a12.", "container-cves-3f9c8a12.0", "container-cves-3f9c8a12.2x",
-		"container-cves-3f9c8a12.2.", "container-cves-3f9c8a12.-2", "container-cves-3f9c8a12.+2",
-		"container-cves-3f9c8a12.02", ".2", "container-cves-3f9c8a12.99999999999",
+		"container-cves-3f9c8a12.2", "container-cves-3f9c8a12", "container-cves-3f9c8a12.5b0c1f8e.",
+		"container-cves-3f9c8a12.5b0c1f8e.0", "container-cves-3f9c8a12.5b0c1f8e.2x", "container-cves-3f9c8a12.5b0c1f8e.2.",
+		"container-cves-3f9c8a12.5b0c1f8e.-2", "container-cves-3f9c8a12.5b0c1f8e.+2", "container-cves-3f9c8a12.5b0c1f8e.02",
+		".5b0c1f8e.2", "5b0c1f8e.2", "container-cves-3f9c8a12.5b0c1f8e.99999999999",
+		"container-cves-3f9c8a12..2", "container-cves-3f9c8a12.5b0c1f8.2", "container-cves-3f9c8a12.5b0c1f8e0.2",
+		"container-cves-3f9c8a12.5B0C1F8E.2", "container-cves-3f9c8a12.5b0c1f8g.2",
 	} {
-		_, _, err := cases.ParseHandle(bad)
+		_, _, _, err := cases.ParseHandle(bad)
 		require.Error(t, err, bad)
 	}
+	require.Equal(t, "a..1", cases.Handle("a", "", 1), "an object without a UID has a handle that never parses")
 }

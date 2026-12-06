@@ -328,20 +328,30 @@ func (r *assessments) release(ctx context.Context, a *triagev1alpha1.Assessment,
 
 // deleteEntries deletes the ledger entries of the Assessment, of every attempt, that a list finds, and returns how many.
 func (r *assessments) deleteEntries(ctx context.Context, a *triagev1alpha1.Assessment) (int, error) {
-	entries := &metav1.PartialObjectMetadataList{}
-	entries.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntryList"))
-	run := fleetv1alpha1.LedgerEntry{Assessment: a.Name}.DerivedLabels()
-	if err := r.opts.Hub.List(ctx, entries,
-		client.MatchingLabels{fleetv1alpha1.LabelAssessment: run[fleetv1alpha1.LabelAssessment]}); err != nil {
-		return 0, fmt.Errorf("list the ledger entries of the Assessment %s: %w", a.Name, err)
+	entries, err := r.ledgerOf(ctx, a)
+	if err != nil {
+		return 0, err
 	}
-	for _, e := range entries.Items {
+	for _, e := range entries {
 		entry := &fleetv1alpha1.LedgerEntry{ObjectMeta: metav1.ObjectMeta{Name: e.Name}}
 		if err := r.opts.Hub.Delete(ctx, entry); client.IgnoreNotFound(err) != nil {
 			return 0, fmt.Errorf("delete the ledger entry %s: %w", e.Name, err)
 		}
 	}
-	return len(entries.Items), nil
+	return len(entries), nil
+}
+
+// ledgerOf lists the metadata of the ledger entries of the Assessment's case, of every attempt, from the hub API server.
+// The ledger names a case by its digest, so the entries of a deleted Assessment of the same name are among them.
+func (r *assessments) ledgerOf(ctx context.Context, a *triagev1alpha1.Assessment) ([]metav1.PartialObjectMetadata, error) {
+	entries := &metav1.PartialObjectMetadataList{}
+	entries.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntryList"))
+	run := fleetv1alpha1.LedgerEntry{Assessment: a.Name}.DerivedLabels()
+	if err := r.opts.Hub.List(ctx, entries,
+		client.MatchingLabels{fleetv1alpha1.LabelAssessment: run[fleetv1alpha1.LabelAssessment]}); err != nil {
+		return nil, fmt.Errorf("list the ledger entries of the Assessment %s: %w", a.Name, err)
+	}
+	return entries.Items, nil
 }
 
 // investigationOf returns the Investigation that handed the case out, nil when it is gone, being deleted, or another of
@@ -395,5 +405,5 @@ func (r *assessments) profileNameOf(ctx context.Context, a *triagev1alpha1.Asses
 
 // handleOf returns the handle of the Assessment's current attempt.
 func handleOf(a *triagev1alpha1.Assessment) string {
-	return cases.Handle(a.Name, ptr.Deref(a.Status.Attempt, 0))
+	return cases.Handle(a.Name, a.UID, ptr.Deref(a.Status.Attempt, 0))
 }

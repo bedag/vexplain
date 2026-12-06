@@ -152,7 +152,7 @@ func refused(t *testing.T, session *mcp.ClientSession, tool string, args map[str
 // entries returns the entries of the served attempt.
 func entries(t *testing.T, s *mcpservertest.Served) []ledger.Entry {
 	t.Helper()
-	name, attempt, err := cases.ParseHandle(s.Handle)
+	name, _, attempt, err := cases.ParseHandle(s.Handle)
 	require.NoError(t, err)
 	got, err := s.Ledger.Entries(t.Context(), name, attempt)
 	require.NoError(t, err)
@@ -162,7 +162,7 @@ func entries(t *testing.T, s *mcpservertest.Served) []ledger.Entry {
 // submission returns the submission of the served attempt, nil while it has none.
 func submission(t *testing.T, s *mcpservertest.Served) *ledger.Submission {
 	t.Helper()
-	name, attempt, err := cases.ParseHandle(s.Handle)
+	name, _, attempt, err := cases.ParseHandle(s.Handle)
 	require.NoError(t, err)
 	got, err := s.Ledger.Submission(t.Context(), name, attempt)
 	require.NoError(t, err)
