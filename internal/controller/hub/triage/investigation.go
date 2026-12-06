@@ -83,6 +83,10 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	status := inv.Status.DeepCopy()
+	// Every pass writes the sums of the Investigation's Assessments, complete or held as it is.
+	if err := r.sum(ctx, &inv, status); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.pass(ctx, &inv, status); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -219,16 +223,46 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	return nil
 }
 
-// count writes what a pass counted into the Investigation's status: the counts, the usage of its runs and the impact.
+// count writes what a pass counted of the matched cases into the Investigation's status, and the impact.
 func count(status *triagev1alpha1.InvestigationStatus, selected selection, t tally) {
 	status.Cases.Matched = ptr.To(int32(len(selected.matched)))
 	status.Cases.Queued = ptr.To(t.queued)
 	status.Cases.Reused = ptr.To(t.reused)
 	status.Cases.Charged = ptr.To(t.charged)
-	status.Cases.Running = ptr.To(t.running)
-	status.Cases.Judged = ptr.To(t.judged)
-	status.Usage = &triagev1alpha1.Usage{InputTokens: ptr.To(t.inputTokens), OutputTokens: ptr.To(t.outputTokens)}
 	status.Impact = &selected.impact
+}
+
+// sum writes into the Investigation's status the cases that run and that are judged, and the usage of their runs: sums
+// over the Assessments that name the Investigation, matched or not.
+func (r *reconciler) sum(ctx context.Context, inv *triagev1alpha1.Investigation, status *triagev1alpha1.InvestigationStatus) error {
+	var list triagev1alpha1.AssessmentList
+	if err := r.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: inv.Spec.PlaybookRef.Name}); err != nil {
+		return fmt.Errorf("list the Assessments of the playbook %s: %w", inv.Spec.PlaybookRef.Name, err)
+	}
+	var running, judged int32
+	var input, output int64
+	for i := range list.Items {
+		a := &list.Items[i]
+		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) {
+			continue
+		}
+		switch phaseOf(a) {
+		case runningPhase:
+			running++
+		case judgedPhase:
+			judged++
+		}
+		if u := a.Status.Usage; u != nil {
+			input += ptr.Deref(u.InputTokens, 0)
+			output += ptr.Deref(u.OutputTokens, 0)
+		}
+	}
+	if status.Cases == nil {
+		status.Cases = &triagev1alpha1.InvestigationCases{}
+	}
+	status.Cases.Running, status.Cases.Judged = ptr.To(running), ptr.To(judged)
+	status.Usage = &triagev1alpha1.Usage{InputTokens: ptr.To(input), OutputTokens: ptr.To(output)}
+	return nil
 }
 
 // summaryOf says in a line what a pass found and did, and what it skipped for want of evidence.
@@ -337,9 +371,6 @@ type tally struct {
 	left int
 	// inProgress says that an Assessment of a matched case waits or runs.
 	inProgress bool
-	// running, judged and the tokens are sums over the Assessments that name the Investigation, matched or not.
-	running, judged           int32
-	inputTokens, outputTokens int64
 }
 
 // handOut plans the pass's hand-outs, pays for them in the Investigation's status, and then makes them. run says that
@@ -400,19 +431,6 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 	for i := range list.Items {
 		a := &list.Items[i]
 		held[a.Name] = a
-		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) {
-			continue
-		}
-		switch phaseOf(a) {
-		case runningPhase:
-			t.running++
-		case judgedPhase:
-			t.judged++
-		}
-		if u := a.Status.Usage; u != nil {
-			t.inputTokens += ptr.Deref(u.InputTokens, 0)
-			t.outputTokens += ptr.Deref(u.OutputTokens, 0)
-		}
 	}
 	// canQueue says whether the cap leaves room for one more hand-out.
 	canQueue := func() bool { return allowed && t.charged < inv.Spec.MaxCases }
@@ -579,16 +597,35 @@ func (r *reconciler) create(ctx context.Context, inv *triagev1alpha1.Investigati
 }
 
 // queue writes the status of a queued Assessment of the investigation: not Ready, with the reason Queued, and the
-// Investigation that handed the case out. What else its status holds, such as the attempts that it counted, stays.
+// Investigation that handed the case out. What else its status holds, such as the attempts that it counted, stays. A
+// conflict, which the Assessment controller's own writes of the case cause, such as its outcome label, reads the
+// Assessment again and queues it as it is then, unless it no longer waits for this: a hand-out that was paid for is
+// made whatever else wrote the case.
 func (r *reconciler) queue(ctx context.Context, inv *triagev1alpha1.Investigation, a *triagev1alpha1.Assessment) error {
-	conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued,
-		Message: "Waiting for the agent.", ObservedGeneration: a.Generation}, conditions.Reconciling)
-	conditions.Observe(&a.Status.ObservedGeneration, a.Generation)
-	a.Status.InvestigationRef = referenceTo(inv)
-	if err := r.Status().Update(ctx, a); err != nil {
-		return fmt.Errorf("queue the Assessment %s: %w", a.Name, err)
+	for try := 0; ; try++ {
+		conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonQueued,
+			Message: "Waiting for the agent.", ObservedGeneration: a.Generation}, conditions.Reconciling)
+		conditions.Observe(&a.Status.ObservedGeneration, a.Generation)
+		a.Status.InvestigationRef = referenceTo(inv)
+		// A case queued again for new evidence starts a new run, with all its hand-outs.
+		a.Status.FailedAttempts = nil
+		err := r.Status().Update(ctx, a)
+		if !apierrors.IsConflict(err) || try == maxReservationTries {
+			if err != nil {
+				return fmt.Errorf("queue the Assessment %s: %w", a.Name, err)
+			}
+			return nil
+		}
+		switch err := r.reader.Get(ctx, client.ObjectKeyFromObject(a), a); {
+		case apierrors.IsNotFound(err):
+			return nil
+		case err != nil:
+			return fmt.Errorf("read the Assessment %s again: %w", a.Name, err)
+		}
+		if p := phaseOf(a); p != judgedPhase && (p != queuedPhase || a.Status.InvestigationRef != nil) {
+			return nil
+		}
 	}
-	return nil
 }
 
 // referenceTo names the Investigation, as an Assessment that it handed out does.

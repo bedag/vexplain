@@ -27,6 +27,7 @@ import (
 	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -230,4 +231,65 @@ func TestARefusalIsCountedByItsReasonAndLoggedOncePerPass(t *testing.T) {
 	require.NotContains(t, ready.Message, "missing or stale")
 	require.Equal(t, 1, strings.Count(out.String(), "\n"), out.String())
 	require.Contains(t, out.String(), sbomType)
+}
+
+// Every path of an Investigation's pass that writes its status writes the sums of its cases too: a completed Once
+// Investigation's as well, which selects no more.
+func TestACompletedInvestigationKeepsItsSums(t *testing.T) {
+	inv := investigationWith(3, nil)
+	inv.Status.CompletionTime = &metav1.Time{Time: time.Now()}
+	w := newWorld(t, inv, interceptor.Funcs{})
+	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
+	a := &triagev1alpha1.Assessment{
+		ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(reservedPlaybook, subject, nil),
+			Labels: map[string]string{triagev1alpha1.LabelPlaybook: reservedPlaybook}},
+		Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: reservedPlaybook},
+			Subject: subject},
+	}
+	require.NoError(t, w.c.Create(t.Context(), a))
+	a.Status = triagev1alpha1.AssessmentStatus{
+		Attempt: ptr.To[int32](1),
+		InvestigationRef: &triagev1alpha1.InvestigationReference{Namespace: inv.Namespace, Name: inv.Name,
+			UID: string(inv.UID)},
+		Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue,
+			Reason: triagev1alpha1.ReasonJudged, Message: "Judged.", LastTransitionTime: metav1.Now()}},
+		Usage: &triagev1alpha1.AssessmentUsage{InputTokens: ptr.To[int64](100), OutputTokens: ptr.To[int64](10)},
+	}
+	require.NoError(t, w.c.Status().Update(t.Context(), a))
+
+	require.NoError(t, w.reconcile(t))
+	got := w.investigation(t)
+	require.NotNil(t, got.Status.Cases)
+	require.Equal(t, ptr.To[int32](1), got.Status.Cases.Judged)
+	require.Equal(t, ptr.To[int32](0), got.Status.Cases.Running)
+	require.Equal(t, &triagev1alpha1.Usage{InputTokens: ptr.To[int64](100), OutputTokens: ptr.To[int64](10)}, got.Status.Usage)
+}
+
+// A conflict on the queueing of a case, which the Assessment controller's own writes of the case can cause, reads the
+// case again and queues it: a hand-out that was paid for is made.
+func TestAConflictOnTheQueueOfACaseIsRetried(t *testing.T) {
+	conflicts := 0
+	w := newWorld(t, investigationWith(3, nil), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			if _, isAssessment := obj.(*triagev1alpha1.Assessment); isAssessment && conflicts == 0 {
+				conflicts++
+				return apierrors.NewConflict(schema.GroupResource{Group: "triage.vexplain.bedag.ch", Resource: "assessments"},
+					obj.GetName(), errors.New("the object has been modified"))
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		},
+	})
+
+	require.NoError(t, w.reconcile(t))
+	require.Equal(t, 1, conflicts)
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, w.c.List(t.Context(), &list))
+	require.Len(t, list.Items, 3)
+	for _, a := range list.Items {
+		ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+		require.NotNil(t, ready, a.Name)
+		require.Equal(t, triagev1alpha1.ReasonQueued, ready.Reason, a.Name)
+	}
+	require.Equal(t, ptr.To[int32](3), w.investigation(t).Status.Cases.Charged)
 }

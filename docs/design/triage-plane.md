@@ -320,6 +320,7 @@ status:
   conditions: []                                # kstatus's three, and InForce
   observedGeneration: 1
   attempt: 1                                    # counts the hand-outs
+  failedAttempts: 0                             # the current run's hand-outs that ended without a submission; the fifth ends it
   task: {id: "…", contextID: "…"}               # the A2A task, once the runner named it
   startTime: "2026-12-04T09:10:00Z"
   completionTime: "2026-12-04T09:12:00Z"

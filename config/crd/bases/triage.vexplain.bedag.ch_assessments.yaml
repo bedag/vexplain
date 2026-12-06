@@ -206,6 +206,15 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              failedAttempts:
+                description: |-
+                  failedAttempts counts the hand-outs of the case's current run that ended without a submission: a Send that failed,
+                  a task that failed or that the runner doesn't know, the deadline, or no submission once the runner was done. The
+                  fifth ends the case without a verdict. A hand-out that the agent's switch or a withdrawal cancelled doesn't count.
+                  It is cleared when a run ends with a submission, and when the case is queued again for new evidence.
+                format: int32
+                minimum: 0
+                type: integer
               inputHash:
                 description: 'inputHash is what the proposal rests on: the SHA-256
                   of the finding''s key and of the case''s included records.'

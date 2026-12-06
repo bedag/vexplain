@@ -260,6 +260,13 @@ type AssessmentStatus struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	Attempt *int32 `json:"attempt,omitempty"`
+	// failedAttempts counts the hand-outs of the case's current run that ended without a submission: a Send that failed,
+	// a task that failed or that the runner doesn't know, the deadline, or no submission once the runner was done. The
+	// fifth ends the case without a verdict. A hand-out that the agent's switch or a withdrawal cancelled doesn't count.
+	// It is cleared when a run ends with a submission, and when the case is queued again for new evidence.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	FailedAttempts *int32 `json:"failedAttempts,omitempty"`
 	// task is the A2A task of the run, once the runner named it.
 	// +optional
 	Task *AssessmentTask `json:"task,omitempty"`

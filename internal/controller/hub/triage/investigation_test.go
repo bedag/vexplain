@@ -170,6 +170,16 @@ func judged(name, hash string) {
 			Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged, Message: "Judged.", ObservedGeneration: a.Generation})
 		g.Expect(k8sClient.Status().Update(ctx, &a)).To(Succeed())
 	}, waiting, polling).Should(Succeed())
+	// The controller labels a judged Assessment with its outcome after the status, as this does.
+	Eventually(func(g Gomega) {
+		var a triagev1alpha1.Assessment
+		g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &a)).To(Succeed())
+		if a.Labels[triagev1alpha1.LabelOutcome] == string(triagev1alpha1.OutcomeFail) {
+			return
+		}
+		a.Labels[triagev1alpha1.LabelOutcome] = string(triagev1alpha1.OutcomeFail)
+		g.Expect(k8sClient.Update(ctx, &a)).To(Succeed())
+	}, waiting, polling).Should(Succeed())
 }
 
 // investigate creates an Investigation of the scene's playbook that hands out at most maxCases, changed by configure.

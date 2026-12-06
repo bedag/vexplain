@@ -129,6 +129,11 @@ func (in *AssessmentStatus) DeepCopyInto(out *AssessmentStatus) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.FailedAttempts != nil {
+		in, out := &in.FailedAttempts, &out.FailedAttempts
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Task != nil {
 		in, out := &in.Task, &out.Task
 		*out = new(AssessmentTask)
