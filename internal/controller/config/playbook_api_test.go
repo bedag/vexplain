@@ -19,6 +19,7 @@ package config_test
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -57,6 +58,26 @@ var _ = Describe("Playbook API", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&sample), &got)).To(Succeed())
 			Expect(got.Spec).To(Equal(*want))
 		}
+	})
+
+	// The sample playbook sends its open findings to the agent, with the procedure of its use case in a ConfigMap of the
+	// operator's namespace, which the sample of the instructions is.
+	It("names, in its triage section, the ConfigMap of the instructions that the samples hold", func() {
+		triage := samplesOf[configv1alpha1.Playbook]("config_v1alpha1_playbook.yaml")[0].Spec.Triage
+		Expect(triage).NotTo(BeNil())
+		Expect(triage.Instructions).NotTo(BeNil())
+		ref := triage.Instructions.ConfigMapKeyRef
+		Expect(ref).NotTo(BeNil())
+
+		configMaps := samplesOf[corev1.ConfigMap]("config_v1alpha1_playbook_instructions.yaml")
+		Expect(configMaps).To(HaveLen(1))
+		Expect(configMaps[0].Name).To(Equal(ref.Name))
+		Expect(configMaps[0].Namespace).To(Equal("vexplain-system"), "the operator's namespace, where the agent reads it")
+		Expect(configMaps[0].Data).To(HaveKey(ref.Key))
+		Expect(configMaps[0].Data[ref.Key]).NotTo(BeEmpty())
+
+		configMaps[0].Namespace = metav1.NamespaceDefault
+		createObject(&configMaps[0])
 	})
 
 	It("refuses a playbook that names a rule twice", func() {

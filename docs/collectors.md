@@ -416,6 +416,62 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
   keyword for the rules and drops the definition's: a rule that reads a field that only the definition names doesn't
   compile, while records are still checked against both. Put an object's properties in one place.
 
+### Fields that an agent must not see
+
+The triage plane shows an agent the records of a case, and some of what a record holds is no business of a model: the
+labels and annotations that name a workload's owner, for one. A type marks such fields in its schema with
+`x-vexplain-withheld: true`, a keyword of its own that JSON Schema ignores. `vexplain-mcp` leaves a marked field out of
+everything that it shows the model, whatever the playbook asks for. The ledger keeps the record whole, for people.
+
+The built-in presence schema is the example. Its workloads list the labels that the owner attribution allows, and
+marks the three fields that hold them:
+
+```json
+"$defs": {
+  "workload": {
+    "type": "object",
+    "properties": {
+      "labels": {
+        "description": "The workload's labels that the owner attribution allows, and no others.",
+        "x-vexplain-withheld": true,
+        "type": "array",
+        "items": { "$ref": "#/$defs/keyValue" }
+      }
+    }
+  }
+}
+```
+
+Its `workloads` property refers to `#/$defs/workload`, so the walk below finds `/workloads/*/labels`, and the same for
+`namespaceLabels` and `namespaceAnnotations`. A model reads the rest of the record, such as the workloads' kinds, names
+and pods, and sees no `labels` in them.
+
+- **The mark is a field's own keyword, with the value `true`.** Any other value withholds the whole type, below.
+- **The marks are found by a walk over the schema that the collector declares,** from its root. It follows `properties`,
+  `patternProperties`, `additionalProperties`, `unevaluatedProperties`, `items`, `prefixItems`, `additionalItems`,
+  `unevaluatedItems`, `contains`, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else` and `dependentSchemas`, and a
+  `$ref` of the form `#/$defs/<name>` to a definition of the root's `$defs`, the one way that a schema refers to
+  another place. A `$ref` beside other keywords applies both. A pointer such as `/workloads/*/labels` has `*` for
+  every element of an array and every member of an object.
+- **A type whose marks the walk can't place is withheld whole:** a model sees none of its data. That is the safe side,
+  since a mark that nobody can place could be on anything. It happens when the schema marks a field and:
+  - doesn't read as JSON, or names a key twice in one object;
+  - holds a mark that the walk doesn't reach, such as one in a `$defs` entry that nothing refers to, in `default` or
+    another annotation, or in a keyword that the walk doesn't follow, such as `dependencies`;
+  - holds a `$ref` that isn't `#/$defs/<name>`, such as one to another file or to a deeper pointer, or one to a name that
+    `$defs` lacks, or a `$ref` that goes round in a cycle;
+  - holds `$dynamicRef`, `$recursiveRef`, or an `$id` below the root;
+  - gives the keyword a value other than `true`;
+  - marks the root itself, which would be the whole data;
+  - marks more than 1024 fields, which references that fan out can reach.
+
+  A schema without any mark withholds nothing, whatever else it holds.
+- **The marks of every declaration count,** fresh or stale, so a field stays withheld while any producer of the type
+  marks it, and for a type that the SDK defines, such as presence, the SDK's own schema marks it too: a collector that
+  declares the type without a schema doesn't lift the mark.
+- **Mark every field that holds an owner's value, in your own types too.** A field that you forget to mark is shown to
+  the model.
+
 ### The catalog
 
 - **On the hub, vexplain gathers the declarations of every Collector** from the fresh heartbeats in the hub API
@@ -729,6 +785,7 @@ leaves out. None of their stream types has a maximum age.
   what each field and the coverage mean.
 - [ ] Each record has the time that it was observed, "no" is a record, and no record holds a secret value or a hash
   of one.
+- [ ] A field that holds an owner's value is marked `x-vexplain-withheld`, so that an agent doesn't see it.
 - [ ] A failure is a gRPC status with a message that says why.
 - [ ] The settings have a schema that stands alone, and no setting is a secret.
 - [ ] The permissions are what the collector needs, and no more.
@@ -740,6 +797,7 @@ leaves out. None of their stream types has a maximum age.
 - The [template collector](../templates/collector) and its README.
 - The [collector API's design](design/collector-api.md), and the [data plane](design/data-plane.md), for what rules
   read: sections [2, evidence](design/data-plane.md#2-evidence) and [3, rules](design/data-plane.md#3-rules).
+- [Running the triage plane](triage.md), for what an agent reads of your records.
 - The decision records [0019](decisions/0019-vexplain-writes-every-record.md),
   [0020](decisions/0020-records-keep-cloudevents-names.md) and [0021](decisions/0021-no-is-an-answer.md).
 - The [glossary](../GLOSSARY.md).

@@ -15,6 +15,7 @@ spec:
   #       url: https://agent.example/a2a
   #       audience: agent-a                     # of the token that vexplain sends
   #       serviceAccountRef: {namespace: team-a, name: triage}   # who may call vexplain-mcp for its cases
+  #       caBundle: LS0t...                     # PEM certificates in base64 that check the agent's certificate; else the system's roots
   runner:
     type: Builtin
     builtin:

@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  # The procedure of the playbook container-cves, which its triage section names. A playbook's instructions come from
+  # a ConfigMap in the operator's namespace, or inline up to 16 KiB. The agent reads them after vexplain's contract
+  # and before the AgentProfile's, and they can't change the contract. Edit the text to fit your platform.
+  name: container-cves-instructions
+  namespace: vexplain-system
+data:
+  instructions.md: |
+    # Container CVEs
+
+    A case is one vulnerability in one package of one container image. The rules left it open: they could not show
+    that it is fixed, removed or mitigated.
+
+    ## What to read
+
+    1. The finding: the package, the installed version, the fixed versions that the vulnerability database knows, and
+       whether the vulnerability is known to be exploited.
+    2. The image's SBOM, which you hold from the start: whether the package is installed, at which version, and on which
+       platforms. Search it for the package's name.
+    3. The advisory page of the vulnerability, with the tool `advisories__fetch`, for what the distribution says is
+       fixed, and in which version.
+
+    ## Which address to fetch
+
+    Pass the tool an address that the finding or a record of the case holds, copied exactly. vexplain refuses any other,
+    and so it refuses an address that you built or that a fetched page named. If the case holds no advisory address, you
+    have no advisory page: say so, and don't propose a pass.
+
+    ## What each outcome needs
+
+    - **Pass** only when the SBOM shows that the image installs a version that the advisory names as fixed for this
+      distribution, or that the package is not installed. Cite the SBOM and the advisory page. Set `vex.status` to
+      `fixed`, or to `not_affected` with a `vex.justification`.
+    - **Fail** when the SBOM shows the vulnerable version on a platform that runs the image, or when you can't show
+      otherwise and the vulnerability is known to be exploited.
+    - **Warn** when you couldn't settle it: the evidence is partial, the SBOM covers too little of the image, or the
+      advisory and the SBOM disagree. Say what would settle it.
+    - **Skip** is not for this use case.
+
+    Compare versions in the package's own scheme, in which a distribution's revision counts. When you are not sure of
+    an order, propose Warn.

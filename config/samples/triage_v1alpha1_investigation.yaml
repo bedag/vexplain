@@ -1,0 +1,33 @@
+apiVersion: triage.vexplain.bedag.ch/v1alpha1
+kind: Investigation
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: cve-2026-0001
+  # An Investigation is namespaced, so that RBAC on Investigations decides who may spend tokens: put yours in a
+  # namespace of your own, and grant who may create them there.
+  namespace: vexplain-system
+spec:
+  # playbookRef names the playbook whose open cases the Investigation selects. The playbook needs a triage section,
+  # as the sample playbook container-cves has. It is immutable.
+  playbookRef:
+    name: container-cves
+  # matchConditions narrow the cases further, besides the playbook's own. Select as narrowly as the question.
+  matchConditions:
+  - name: this-cve
+    expression: case.finding.vulnerabilityID == "CVE-2026-0001"
+  # trigger says when the Investigation selects cases: Once, Schedule with a cron expression in UTC, or Continuous.
+  trigger:
+    type: Once
+  # state is Disabled here, so that applying the samples hands no case to the agent and spends no tokens. A disabled
+  # Investigation still counts what it matches: status.cases.matched and status.impact, the resources, namespaces and
+  # clusters behind the matched cases, preview what enabling it costs. To enable it, once you have read them:
+  #   kubectl patch investigation cve-2026-0001 -n vexplain-system --type merge -p '{"spec":{"state":"Enabled"}}'
+  state: Disabled
+  # maxCases caps the cases that it hands out: in all for Once and Continuous, per run for Schedule.
+  maxCases: 50
+  # context is a note for the agent that directs the investigation, and is never proof. It is immutable, and at most
+  # 4096 bytes.
+  context: |
+    Only images that serve HTTP/2 are affected.

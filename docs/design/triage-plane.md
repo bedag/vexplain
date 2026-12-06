@@ -416,7 +416,8 @@ status:
 - **When two Verdicts disagree about an Assessment,** the more cautious outcome counts: fail, then warn, then skip,
   then pass. Both Verdicts report the conflict in their status.
 - **The triage controller writes what counts into the Assessment:** the condition `InForce`, with the reason
-  `ProposedFail`, `Verdict`, `AwaitingVerdict` or `Superseded`, and `status.verdict`, the Verdict that decides and its
+  `ProposedFail`, `Verdict`, `AwaitingVerdict`, `Superseded` or, for a run that ended without a proposal that no Verdict
+  decides, `NoProposal`, and `status.verdict`, the Verdict that decides and its
   outcome. That status is what comes back into the data plane.
 - **An overruled proposal isn't made again:** its Assessment stays, so the case is judged again only when its evidence
   changes.
@@ -436,6 +437,8 @@ shows on the Assessment and in no report. What it will stand on is fixed here:
   The collector delivers that and decides nothing.
 - **A proposed fail counts at once, a pass or a skip only once a Verdict says so,** and nothing counts on changed
   evidence.
+- **A consumer honours an Assessment's `InForce` only while its `Ready` is `Judged` and the Assessment isn't being
+  deleted.** One that is queued or running again, or going, counts for nothing, whatever `InForce` still says.
 - **A missing record is never a "no"** (0021): a rule that reads decisions must find its input for every subject,
   also for one that has none.
 
@@ -684,6 +687,9 @@ spec:
   and for `vexplain-mcp`. No part stores a token.
 - **Every connection is HTTPS** with the server's certificate checked; redirects are refused, and plain HTTP is
   allowed towards the loopback address alone, for tests.
+- **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of the
+  operator's namespace, while the processes load only the labelled ones: the MCPServers' header Secrets and the
+  models' keys. Narrowing that reach is left for later: a namespace of their own, or named Secrets.
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log. Collectors
   already keep them out of evidence.
 

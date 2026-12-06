@@ -577,11 +577,11 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before. The
    hub's controllers run as their own Deployment beside the spoke's, and the hub's own cluster becomes a cluster entry
    like any other, with labels of its own.
-7. **The triage plane,** after its design.
+7. **The triage plane,** after [its design](triage-plane.md): built.
 8. **Metrics.**
 
 The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier
-goes in phase 1. The triage plane stays broken until phase 7; its code is parked in `_parked/triage`, outside every build.
+goes in phase 1.
 
 ## 11. Left to the builder
 
