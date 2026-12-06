@@ -27,11 +27,8 @@ import (
 )
 
 // superseder wakes the Assessments of each subject that a record about it changed, by their subject label, so that
-// each looks again at whether its evidence is still what it was judged on.
-//
-// shortcut: it hears of the changed records on Options.RecordChanges, which nothing in the manager feeds yet, so that a
-// judged case's changed evidence is seen only when its Investigation queues it again; feed it from a watch of the hub's
-// Evidence.
+// each looks again at whether its evidence is still what it was judged on. It hears of the changed records on
+// Options.RecordChanges, which the manager feeds from its evidence.Hub's Changed.
 type superseder struct {
 	changes <-chan fleetv1alpha1.ObjectRef
 	// reader reads the Assessments from the manager's cache.

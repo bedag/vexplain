@@ -69,6 +69,10 @@ func TestTheCapabilities(t *testing.T) {
 	presenceSchema, ok := evidence.Schema(evidence.TypePresence)
 	require.True(t, ok)
 	require.JSONEq(t, string(presenceSchema), string(caps.Produces[0].Schema))
+	require.Equal(t, []string{
+		"/$defs/workload/properties/labels", "/$defs/workload/properties/namespaceAnnotations",
+		"/$defs/workload/properties/namespaceLabels",
+	}, withheldIn(t, caps.Produces[0].Schema), "the triage plane shows a model no owner's labels or annotations")
 	listAndWatch := []string{"list", "watch"}
 	require.Equal(t, []collector.Permission{
 		{APIGroups: []string{""}, Resources: []string{"pods", "namespaces", "nodes"}, Verbs: listAndWatch},
@@ -76,6 +80,36 @@ func TestTheCapabilities(t *testing.T) {
 			Verbs: listAndWatch},
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: listAndWatch},
 	}, caps.Permissions)
+}
+
+// withheldIn returns the paths in the schema raw, sorted, of every object that holds the keyword x-vexplain-withheld,
+// and fails unless each says true.
+func withheldIn(t *testing.T, raw []byte) []string {
+	t.Helper()
+	var doc any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	var paths []string
+	var walk func(v any, at string)
+	walk = func(v any, at string) {
+		switch v := v.(type) {
+		case map[string]any:
+			for key, value := range v {
+				if key == "x-vexplain-withheld" {
+					require.Equal(t, true, value, at)
+					paths = append(paths, at)
+					continue
+				}
+				walk(value, at+"/"+key)
+			}
+		case []any:
+			for i, value := range v {
+				walk(value, fmt.Sprintf("%s/%d", at, i))
+			}
+		}
+	}
+	walk(doc, "")
+	slices.Sort(paths)
+	return paths
 }
 
 // A Watch starts with a snapshot of every image that runs in scope. After it, an image whose presence changed comes

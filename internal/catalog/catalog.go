@@ -224,6 +224,15 @@ func (c *Catalog) Fresh(source, cluster string, now time.Time) bool {
 	return ok && !now.After(expiry)
 }
 
+// Expiry returns when the freshest heartbeat of the collector source from cluster, "" for the hub's own, goes stale, or
+// went; false without any.
+func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	expiry, ok := c.expiries[Collector{Source: source, Cluster: cluster}]
+	return expiry, ok
+}
+
 // Conflict says what of source's fresh declarations conflicts with another's, each conflict apart; "": nothing.
 func (c *Catalog) Conflict(source string) string {
 	c.mu.Lock()

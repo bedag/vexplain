@@ -123,6 +123,10 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=ledgerentries,verbs=create;list
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=list;watch
 
+// The hub's evidence, which the case tools and query_evidence read: its Hub lists and watches the heartbeats, and lists
+// the records of a case.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
+
 // The lease of the leader, and the events that the election records on it, in the operator's namespace. The manager's
 // own lease is there too, so vexplain-mcp reads and renews its lease by name; no rule can limit a create to a name.
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=create,namespace=vexplain-system
@@ -170,6 +174,11 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	if err != nil {
 		return fmt.Errorf("build the client of the hub API server: %w", err)
 	}
+	// Every replica reads the hub's evidence with a catalog of its own, which it keeps from the heartbeats.
+	hubEvidence := evidence.NewHub(hub, clock.RealClock{})
+	if err := mgr.Add(hubEvidence); err != nil {
+		return fmt.Errorf("add the reader of the hub's evidence: %w", err)
+	}
 	// The servers that vexplain ships show a certificate of vexplain's own authority, and their MCPServers name no
 	// bundle: the manager publishes it only once it runs.
 	forwarder := gateway.New(mgr.GetClient(), o.operatorNamespace).TrustAuthority(o.authorityFile)
@@ -185,9 +194,8 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		// A SubjectAccessReview is created, never read, so the cache the client reads from is no part of it.
 		Authorizer: mgr.GetClient(),
 		Ledger:     ledgerapi.New(hub),
-		// Nothing reads the hub's evidence yet, so a case is served only for a playbook that names none.
-		Evidence:  evidence.Unserved{},
-		Forwarder: forwarder,
+		Evidence:   hubEvidence,
+		Forwarder:  forwarder,
 		Disabled: func(ctx context.Context) (bool, error) {
 			effective, err := settings.Load(ctx, mgr.GetClient())
 			return effective.AgentDisabled, err

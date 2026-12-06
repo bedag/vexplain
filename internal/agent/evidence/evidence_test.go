@@ -99,7 +99,7 @@ func TestWithholdRemovesMarkedFields(t *testing.T) {
 	require.JSONEq(t, `{"workloads": [{"name": "shop", "replicas": 3}, {"name": "admin"}]}`,
 		string(evidence.Withhold(data, []string{"/size", everyLabels})))
 
-	for _, nothing := range []string{"/nope", "/workloads/7/labels", "/workloads/x", "/workloads/-", "/size/x", "nope"} {
+	for _, nothing := range []string{"/nope", "/workloads/7/labels", "/workloads/x", "/size/x"} {
 		require.Equal(t, string(data), string(evidence.Withhold(data, []string{nothing})), nothing)
 	}
 	require.JSONEq(t, `{"a/b": 1}`, string(evidence.Withhold(json.RawMessage(`{"a/b": 1, "c~d": 2}`), []string{"/c~0d"})))
@@ -125,11 +125,16 @@ func TestTheFakeServesItsRecordsAndTypes(t *testing.T) {
 	require.False(t, served)
 }
 
-// A reader that serves nothing says so: no records is what a hub without a record answers, and it reads no hub.
-func TestUnservedServesNoTypeAndReadsNoRecords(t *testing.T) {
-	_, served := evidence.Unserved{}.Type(vulnerablePackages)
-	require.False(t, served)
-	records, err := evidence.Unserved{}.Records(t.Context(), vulnerablePackages, image)
-	require.Error(t, err)
-	require.Empty(t, records)
+// What a pointer names can't be told when it doesn't parse, nor when it names an element of an array, whose removal
+// would shift the elements after it: either withholds the whole data.
+func TestAPointerThatNamesNothingSureWithholdsAll(t *testing.T) {
+	data := json.RawMessage(`{"workloads": [{"name": "shop", "labels": {"0": "team-a"}}], "a~b": 1}`)
+	for _, unparsed := range []string{"nope", "/a~2b", "/a~", "/workloads/0/labels/~"} {
+		require.Nil(t, evidence.Withhold(data, []string{unparsed}), "a pointer that doesn't parse: %s", unparsed)
+	}
+	for _, element := range []string{"/workloads/0", "/workloads/7", "/workloads/-"} {
+		require.Nil(t, evidence.Withhold(data, []string{everyLabels, element}), "a pointer to an element: %s", element)
+	}
+	require.JSONEq(t, `{"workloads": [{"name": "shop", "labels": {}}], "a~b": 1}`,
+		string(evidence.Withhold(data, []string{"/workloads/0/labels/0"})), "a member named 0 is no element")
 }

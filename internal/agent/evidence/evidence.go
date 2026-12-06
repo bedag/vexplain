@@ -21,7 +21,9 @@ package evidence
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,7 +91,8 @@ func Finding(findings configv1alpha1.PlaybookFindings, records []Record, key map
 
 // Withhold returns data without the fields that the pointers name. A pointer is a JSON pointer, in which a segment *
 // also stands for every element of an array and every member of an object, so a literal key * can't be addressed.
-// Data that isn't JSON is withheld whole.
+// Data that isn't JSON is withheld whole, and so is data that a pointer names in a way that can't be told for sure: a
+// pointer that doesn't parse, and one that ends in an element of an array, whose removal would shift those after it.
 func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 	var doc any
 	if k8sjson.Unmarshal(data, &doc) != nil {
@@ -97,14 +100,15 @@ func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 	}
 	changed := false
 	for _, p := range pointers {
-		switch {
-		case p == "":
-			return nil // the whole document
-		case strings.HasPrefix(p, "/"):
-			var removed bool
-			doc, removed = without(doc, strings.Split(p[1:], "/"))
-			changed = changed || removed
+		if p == "" || !strings.HasPrefix(p, "/") || badEscape.MatchString(p) {
+			return nil // the whole document, or one that doesn't parse
 		}
+		var removed bool
+		var err error
+		if doc, removed, err = without(doc, strings.Split(p[1:], "/")); err != nil {
+			return nil
+		}
+		changed = changed || removed
 	}
 	if !changed {
 		return data
@@ -119,8 +123,14 @@ func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 // unescape turns a JSON pointer's segment into the key it names.
 var unescape = strings.NewReplacer("~1", "/", "~0", "~")
 
+// badEscape finds a ~ that escapes neither ~ nor /, which no JSON pointer holds.
+var badEscape = regexp.MustCompile(`~([^01]|$)`)
+
+// errElement is without's error for a pointer that ends in an element of an array.
+var errElement = errors.New("the pointer ends in an element of an array")
+
 // without removes from node what the pointer's segments name, and says whether it removed anything.
-func without(node any, segments []string) (any, bool) {
+func without(node any, segments []string) (any, bool, error) {
 	segment, rest := unescape.Replace(segments[0]), segments[1:]
 	changed := false
 	switch n := node.(type) {
@@ -138,32 +148,39 @@ func without(node any, segments []string) (any, bool) {
 				changed = true
 			default:
 				var removed bool
-				n[k], removed = without(v, rest)
+				var err error
+				if n[k], removed, err = without(v, rest); err != nil {
+					return nil, false, err
+				}
 				changed = changed || removed
 			}
 		}
-		return n, changed
+		return n, changed, nil
 	case []any:
 		if segment == "*" {
 			if len(rest) == 0 {
-				return []any{}, len(n) > 0
+				return []any{}, len(n) > 0, nil
 			}
 			for i := range n {
 				var removed bool
-				n[i], removed = without(n[i], rest)
+				var err error
+				if n[i], removed, err = without(n[i], rest); err != nil {
+					return nil, false, err
+				}
 				changed = changed || removed
 			}
-			return n, changed
+			return n, changed, nil
 		}
 		i, err := strconv.Atoi(segment)
-		if err != nil || i < 0 || i >= len(n) || strconv.Itoa(i) != segment {
-			return n, false
+		isIndex := err == nil && i >= 0 && strconv.Itoa(i) == segment
+		switch {
+		case len(rest) == 0 && (isIndex || segment == "-"):
+			return nil, false, errElement
+		case !isIndex || i >= len(n):
+			return n, false, nil
 		}
-		if len(rest) == 0 {
-			return slices.Delete(n, i, i+1), true
-		}
-		n[i], changed = without(n[i], rest)
-		return n, changed
+		n[i], changed, err = without(n[i], rest)
+		return n, changed, err
 	}
-	return node, false
+	return node, false, nil
 }

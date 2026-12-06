@@ -80,7 +80,7 @@ type Options struct {
 	// looks at the Investigations and the running cases. A test passes a fake one.
 	Clock clock.WithTicker
 	// RecordChanges tells of the subjects whose records changed, so that their judged cases look again at whether their
-	// evidence is current. Nil: none is told.
+	// evidence is current: the Changed of the evidence.Hub that Evidence is. Nil: none is told.
 	RecordChanges <-chan fleetv1alpha1.ObjectRef
 }
 
@@ -98,6 +98,10 @@ const (
 // finalizer keeps an Investigation until the controller has withdrawn its queued cases: an Assessment is cluster-scoped,
 // so nothing owns it, and the Investigation's deletion would otherwise leave them queued for nobody.
 const finalizer = "triage.vexplain.bedag.ch/investigation"
+
+// The controller's Evidence, an evidence.Hub, lists and watches the hub's records, the heartbeats whole and the others'
+// metadata, and gets each record that it reads or that changed.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
 
 // Register sets up the Investigation controller with the manager, and the tick that makes it look at every
 // Investigation again, the Assessment controller, which hands the cases out and says what counts of each, and the

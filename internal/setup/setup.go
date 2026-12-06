@@ -366,10 +366,10 @@ func registerReports(mgr ctrl.Manager, results client.WithWatch, provider cluste
 }
 
 // registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results and the
-// ledger through hubAPI. No evidence type is served to the triage controller yet, so a playbook that names evidence has no
-// case handed out. The triage controller hands a case out with a token of the manager's own ServiceAccount, and checks
-// vexplain-agent's certificate against authority's current bundle, and a foreign agent's against its profile's caBundle
-// or else the system's roots.
+// ledger through hubAPI, and the hub's evidence through an evidence.Hub of their own, which also tells the controller of
+// the records that changed. The triage controller hands a case out with a token of the manager's own ServiceAccount, and
+// checks vexplain-agent's certificate against authority's current bundle, and a foreign agent's against its profile's
+// caBundle or else the system's roots.
 func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, authority *certs.Authority) error {
 	if err := (&profile.AgentProfileReconciler{
 		Client:            mgr.GetClient(),
@@ -388,10 +388,16 @@ func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, aut
 	if err != nil {
 		return fmt.Errorf("read the system's roots: %w", err)
 	}
+	hubEvidence := evidence.NewHub(hubAPI, clock.RealClock{})
+	// Changed is asked for before the Hub starts, which watches the records only for it.
+	recordChanges := hubEvidence.Changed()
+	if err := mgr.Add(hubEvidence); err != nil {
+		return fmt.Errorf("add the reader of the hub's evidence: %w", err)
+	}
 	if err := triage.Register(mgr, triage.Options{
-		Hub: hubAPI, Evidence: evidence.Unserved{}, Ledger: ledgerapi.New(hubAPI), A2A: a2a.NewClient(tokens.Token, roots),
+		Hub: hubAPI, Evidence: hubEvidence, Ledger: ledgerapi.New(hubAPI), A2A: a2a.NewClient(tokens.Token, roots),
 		OperatorNamespace: opts.OperatorNamespace, MCPURL: opts.MCPURL, AgentURL: opts.AgentURL,
-		AgentCABundle: authority.CABundle, Clock: clock.RealClock{},
+		AgentCABundle: authority.CABundle, Clock: clock.RealClock{}, RecordChanges: recordChanges,
 	}); err != nil {
 		return fmt.Errorf("set up the triage controller: %w", err)
 	}

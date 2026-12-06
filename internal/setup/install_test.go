@@ -498,9 +498,10 @@ var cacheVerbs = []string{verbList, verbWatch}
 // What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens and asks what a
 // person may read, gets the Assessment of a call, and lists Assessments and Verdicts for a person, from the API server
 // itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
-// OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, and writes
-// and lists the ledger there. In the operator's namespace: the ConfigMaps of the instructions and the Secrets of the
-// MCP servers' headers, from its cache, and the lease of its leader with that lease's events.
+// OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, reads
+// the hub's evidence there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
+// instructions and the Secrets of the MCP servers' headers, from its cache, and the lease of its leader with that
+// lease's events.
 var (
 	mcpGrants = map[string][]string{
 		"authentication.k8s.io/tokenreviews":        {verbCreate},
@@ -510,6 +511,7 @@ var (
 		groupConfig + "/mcpservers/status":          {verbUpdate},
 		groupConfig + "/operatorconfigs":            cacheVerbs,
 		groupConfig + "/playbooks":                  cacheVerbs,
+		groupHub + "/" + evidences:                  readVerbs,
 		groupHub + "/" + ledgerEntries:              {verbCreate, verbList},
 		groupHub + "/results":                       {verbList},
 		groupTriage + "/assessments":                {verbGet, verbList},
@@ -525,8 +527,7 @@ var (
 )
 
 // vexplain-mcp holds what its code reads and writes, and nothing else: no write of a kind that an admin or the triage
-// controller owns, no evidence, which nothing reads until the hub's catalog serves it, and no rule that names a
-// resource by a wildcard.
+// controller owns, and no rule that names a resource by a wildcard.
 func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("..", "mcp", "role.yaml"))
 	require.Len(t, roles, 2)
@@ -1346,7 +1347,8 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 			require.Equal(t, managerGrants,
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-hub"]).Rules), dir)
 			require.Contains(t, objects, "ClusterRole/"+mcpName, dir)
-			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList}},
+			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList},
+				groupHub + "/" + evidences: readVerbs},
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules), dir)
 		}
 		for key, object := range objects {

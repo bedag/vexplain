@@ -408,25 +408,31 @@ func (j *judgement) grow(cs combinations, b binding, about Ref, records []Record
 	return out, nil
 }
 
-// fresh says whether record r of evidenceType is current: while its collector has a fresh heartbeat from its cluster,
-// for its maximum age, when that isn't 0. The earliest time that a fresh record stops being current by its age is when
-// the judgement has to run again; a heartbeat that goes stale runs it again by itself.
+// fresh says whether record r of evidenceType is current. The earliest time that a fresh record stops being current by
+// its age is when the judgement has to run again; a heartbeat that goes stale runs it again by itself.
 func (j *judgement) fresh(evidenceType string, r Record) bool {
-	if !j.in.Fresh(r.Source, r.Cluster) {
-		return false
-	}
-	maxAge := j.in.MaxAge(evidenceType, r.Source)
-	if maxAge == 0 {
-		return true
-	}
-	expiry := r.Time.Add(maxAge)
-	if !expiry.After(j.in.Now) {
-		return false
-	}
-	if j.nextExpiry.IsZero() || expiry.Before(j.nextExpiry) {
+	current, expiry := Current(evidenceType, r, j.in.Now, j.in.MaxAge, j.in.Fresh)
+	if current && !expiry.IsZero() && (j.nextExpiry.IsZero() || expiry.Before(j.nextExpiry)) {
 		j.nextExpiry = expiry
 	}
-	return true
+	return current
+}
+
+// Current says whether record r of evidenceType is current at now: while fresh says that its collector has a fresh
+// heartbeat from its cluster, for the maximum age that maxAge gives, when that isn't 0. It also returns when the record
+// stops being current by its age, or stopped; zero when it has no maximum age, or its collector is out of reach. Every
+// reader of the hub's records that tells a stale one decides it here, so that a record is stale to each alike.
+func Current(evidenceType string, r Record, now time.Time, maxAge func(evidenceType, source string) time.Duration,
+	fresh func(source, cluster string) bool) (bool, time.Time) {
+	if !fresh(r.Source, r.Cluster) {
+		return false, time.Time{}
+	}
+	age := maxAge(evidenceType, r.Source)
+	if age == 0 {
+		return true, time.Time{}
+	}
+	expiry := r.Time.Add(age)
+	return expiry.After(now), expiry
 }
 
 // records returns the records of input b, whose type is about the subject, the resource or its namespace, in their
