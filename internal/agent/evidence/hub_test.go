@@ -435,12 +435,15 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 	]}`, string(evidence.Withhold(got[0].Data, served.Withheld)))
 }
 
-// A field is marked inside arrays and objects at any depth, and in each schema of allOf, anyOf and oneOf. A schema that
-// doesn't read, that marks the whole data, that marks a field where the walk doesn't look, as under prefixItems or
-// then, that marks one with another value than true, or whose mark inlining drops, as a $ref's target's properties
-// beside the site's own at any one site, that holds a reference that can't be followed, as one outside it (unread), one
-// that names nothing or a cycle, or that marks a definition that nothing references, withholds the whole data. A site that
-// shares only a keyword without a mark below it keeps the precise pointer.
+// A field is marked inside arrays and objects at any depth, through a chain of lone references, and in each schema of
+// allOf, anyOf and oneOf. A schema that doesn't read, as one with a reference outside it (unread), one that names
+// nothing or a cycle, that marks the whole data, that marks a field where the walk doesn't look, as under prefixItems or
+// then, that marks one with another value than true, or a definition that nothing references, withholds the whole
+// data. So does one that marks a field and holds a $ref with another keyword beside it anywhere, whether or not that
+// keyword's target value holds the mark: inlining keeps the site's own keyword and drops the target's, and the check
+// tells it by the schema's shape alone, since any second reading of where a reference leads can disagree with the
+// inliner's (slashed). So does one whose JSON holds a key twice in an object, which a decoder keeps only once. A schema
+// that marks nothing gives no pointers, whatever its references.
 func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	c := hubAPI(t)
 	marked := `{"x-vexplain-withheld": true}`
@@ -472,6 +475,20 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.dangling.v1alpha1": `{"properties": {"a": {"$ref": "#/$defs/nowhere"}}}`,
 		"example.cycle.v1alpha1": `{"$defs": {"one": {"$ref": "#/$defs/two"}, "two": {"$ref": "#/$defs/one"}},
 			"properties": {"a": {"$ref": "#/$defs/one"}}}`,
+		// The inliner reads "a/b" as one definition's name; a decoy at $defs.a.b holds no mark.
+		"example.slashed.v1alpha1": `{"$defs": {"a/b": {"properties": {"secret": ` + marked + `}}, "a": {"b": {"type": "object"}}},
+			"properties": {"c": {"$ref": "#/$defs/a/b"},
+			"b": {"$ref": "#/$defs/a/b", "properties": {"value": {"type": "string"}}}}}`,
+		"example.described.v1alpha1": `{"$defs": {"note": {"type": "string"}},
+			"properties": {"owner": ` + marked + `, "note": {"$ref": "#/$defs/note", "description": "a note"}}}`,
+		"example.chained.v1alpha1": `{"$defs": {"outer": {"properties": {"inner": {"$ref": "#/$defs/inner"}}},
+			"inner": {"items": {"$ref": "#/$defs/cell"}}, "cell": {"properties": {"secret": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#/$defs/outer"}}}`,
+		"example.referenced.v1alpha1": `{"$defs": {"note": {"type": "string"}},
+			"properties": {"note": {"$ref": "#/$defs/note", "description": "a note"}}}`,
+		"example.twiceproperty.v1alpha1": `{"properties": {"secret": ` + marked + `, "secret": {"type": "string"}}}`,
+		"example.twicemark.v1alpha1":     `{"properties": {"secret": {"x-vexplain-withheld": false, "x-vexplain-withheld": true}}}`,
+		"example.fanout.v1alpha1":        fanout(64),
 	} {
 		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
 			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
@@ -479,26 +496,46 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	h := started(t, c)
 
 	for evidenceType, want := range map[string][]string{
-		"example.nested.v1alpha1":      {"/byName/*/owner", "/either/a~1b", "/either/c~0d", "/matrix/*/*/secret"},
-		"example.whole.v1alpha1":       {""},
-		"example.unread.v1alpha1":      {""},
-		"example.unmarked.v1alpha1":    nil,
-		"example.prefixed.v1alpha1":    {""},
-		"example.conditional.v1alpha1": {""},
-		"example.quoted.v1alpha1":      {""},
-		"example.shadowed.v1alpha1":    {""},
-		"example.typed.v1alpha1":       {"/a/secret"},
-		"example.unused.v1alpha1":      {""},
-		"example.twosites.v1alpha1":    {""},
-		"example.twodefs.v1alpha1":     {""},
-		"example.shared.v1alpha1":      {"/a/secret"},
-		"example.dangling.v1alpha1":    {""},
-		"example.cycle.v1alpha1":       {""},
+		"example.nested.v1alpha1":        {"/byName/*/owner", "/either/a~1b", "/either/c~0d", "/matrix/*/*/secret"},
+		"example.whole.v1alpha1":         {""},
+		"example.unread.v1alpha1":        {""},
+		"example.unmarked.v1alpha1":      nil,
+		"example.prefixed.v1alpha1":      {""},
+		"example.conditional.v1alpha1":   {""},
+		"example.quoted.v1alpha1":        {""},
+		"example.shadowed.v1alpha1":      {""},
+		"example.typed.v1alpha1":         {""},
+		"example.unused.v1alpha1":        {""},
+		"example.twosites.v1alpha1":      {""},
+		"example.twodefs.v1alpha1":       {""},
+		"example.shared.v1alpha1":        {""},
+		"example.dangling.v1alpha1":      {""},
+		"example.cycle.v1alpha1":         {""},
+		"example.slashed.v1alpha1":       {""},
+		"example.described.v1alpha1":     {""},
+		"example.chained.v1alpha1":       {"/a/inner/*/secret"},
+		"example.referenced.v1alpha1":    nil,
+		"example.twiceproperty.v1alpha1": {""},
+		"example.twicemark.v1alpha1":     {""},
+		"example.fanout.v1alpha1":        {"/owner"},
 	} {
 		got, ok, _ := h.Type(evidenceType)
 		require.True(t, ok, evidenceType)
 		require.Equal(t, want, got.Withheld, evidenceType)
 	}
+}
+
+// fanout returns a schema that marks /owner, with n definitions that nothing references, each referring to the next
+// twice by lone references: a check that followed each reference where it stands would walk 2^n paths, while one that
+// follows none does work in proportion to the schema's size.
+func fanout(n int) string {
+	var defs strings.Builder
+	for i := range n {
+		fmt.Fprintf(&defs, `"d%d": {"properties": {"x": {"$ref": "#/$defs/d%d"}, "y": {"$ref": "#/$defs/d%d"}}}, `,
+			i, i+1, i+1)
+	}
+	return `{"$defs": {` + defs.String() + fmt.Sprintf(`"d%d": {"type": "string"}}, `, n) +
+		`"properties": {"owner": {"x-vexplain-withheld": true}}}`
 }
 
 // A change is told by the label value of its record's subject, read from the record's labels: the Hub reads no record for

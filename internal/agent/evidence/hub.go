@@ -17,13 +17,15 @@ limitations under the License.
 package evidence
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -364,11 +366,12 @@ func (h *Hub) builtInMarks(evidenceType string) []string {
 
 // markedIn returns the pointers of the fields that the JSON Schema raw marks with WithheldKeyword, with * for every
 // element of an array and every member of an object. It returns "", the whole data, when the schema doesn't read, when
-// the walk found fewer marks than the schema holds, as declared or inlined, as under a keyword that it doesn't follow,
-// when inlining dropped a mark, and when a mark isn't the boolean true: a mark that can't be placed withholds all.
+// its JSON holds a key twice in an object, when the walk found fewer marks than the schema holds, as declared or
+// inlined, as under a keyword that it doesn't follow, when inlining dropped a mark, when a mark isn't the boolean true,
+// and when the schema holds a mark and a $ref with another keyword beside it: a mark that can't be placed withholds all.
 func markedIn(raw []byte) []string {
 	s, ok := catalog.Schema(raw).(*openapi.Schema)
-	if !ok || s == nil || s.Schema == nil {
+	if !ok || s == nil || s.Schema == nil || keyTwice(raw) {
 		return []string{""}
 	}
 	var out []string
@@ -382,141 +385,74 @@ func markedIn(raw []byte) []string {
 		err = json.Unmarshal(raw, &declared)
 	}
 	// Inlining can drop a mark, as a $ref's target's properties beside the site's own, so the marks are also counted in
-	// the schema as declared; one in a definition that nothing references counts too, which withholds all.
+	// the schema as declared; one in a definition that nothing references counts too, which withholds all. Totals can't
+	// tell one site from another, and the check reads no reference, since a second reading of where one leads can
+	// disagree with the inliner's: a schema that marks fields writes each reference alone, and so drops no mark.
 	marks, allTrue := countMarks(doc)
 	declaredMarks, declaredTrue := countMarks(declared)
 	if err != nil || !allTrue || !declaredTrue || marks > len(out) || declaredMarks > len(out) || marks < declaredMarks ||
-		shadowsMark(declared) {
+		declaredMarks > 0 && refBeside(declared) {
 		return []string{""}
 	}
 	return out
 }
 
-// shadowsMark says whether a $ref of the declared schema doc can't be followed, being outside it, naming nothing, or
-// in a cycle, or sits beside a keyword that its target also sets with a mark below it: inlining keeps the site's own
-// keyword then, and drops the target's mark. Each site is looked at, since totals can't tell one site from another.
-func shadowsMark(doc any) bool {
-	shadowed := false
-	var visit func(v any)
-	visit = func(v any) {
-		switch v := v.(type) {
-		case map[string]any:
-			if _, isRef := v["$ref"]; isRef {
-				chain, ok := targetsOf(doc, v)
-				if !ok {
-					shadowed = true
-					return
-				}
-				for key := range v {
-					for _, target := range chain {
-						if value, set := target[key]; set && key != "$ref" && holdsMark(doc, value, map[string]bool{}) {
-							shadowed = true
-						}
-					}
-				}
-			}
-			for _, value := range v {
-				visit(value)
-			}
-		case []any:
-			for _, value := range v {
-				visit(value)
-			}
-		}
-	}
-	visit(doc)
-	return shadowed
-}
-
-// targetsOf returns the targets of site's $ref in doc, the first one and each that one refers to in turn; false when a
-// reference isn't a local one that resolves, or the chain comes round.
-func targetsOf(doc any, site map[string]any) ([]map[string]any, bool) {
-	var chain []map[string]any
-	seen := map[string]bool{}
-	for at := site; ; {
-		ref, isRef := at["$ref"]
-		if !isRef {
-			return chain, true
-		}
-		name, isText := ref.(string)
-		if !isText || seen[name] {
-			return nil, false
-		}
-		seen[name] = true
-		target, ok := resolve(doc, name)
-		next, isObject := target.(map[string]any)
-		if !ok || !isObject {
-			return nil, false
-		}
-		chain = append(chain, next)
-		at = next
-	}
-}
-
-// resolve returns what the local reference ref names in doc; false for one that isn't local, or names nothing.
-func resolve(doc any, ref string) (any, bool) {
-	if ref == "#" {
-		return doc, true
-	}
-	pointer, local := strings.CutPrefix(ref, "#/")
-	if !local || badEscape.MatchString(pointer) {
-		return nil, false
-	}
-	at := doc
-	for segment := range strings.SplitSeq(pointer, "/") {
-		switch node := at.(type) {
-		case map[string]any:
-			var ok bool
-			if at, ok = node[unescape.Replace(segment)]; !ok {
-				return nil, false
-			}
-		case []any:
-			i, err := strconv.Atoi(segment)
-			if err != nil || i < 0 || i >= len(node) {
-				return nil, false
-			}
-			at = node[i]
-		default:
-			return nil, false
-		}
-	}
-	return at, true
-}
-
-// holdsMark says whether v holds WithheldKeyword, also through its references, each followed once; a reference that
-// can't be followed holds one, since nobody knows.
-func holdsMark(doc, v any, followed map[string]bool) bool {
+// refBeside says whether an object in v holds $ref together with any other keyword, which inlining merges with the
+// reference's target, keeping the object's own keyword where both set one.
+func refBeside(v any) bool {
 	switch v := v.(type) {
 	case map[string]any:
-		if _, marked := v[WithheldKeyword]; marked {
+		if _, isRef := v["$ref"]; isRef && len(v) > 1 {
 			return true
 		}
-		if ref, isRef := v["$ref"]; isRef {
-			name, isText := ref.(string)
-			if !isText {
-				return true
-			}
-			if !followed[name] {
-				followed[name] = true
-				target, ok := resolve(doc, name)
-				if !ok || holdsMark(doc, target, followed) {
-					return true
-				}
-			}
-		}
 		for _, value := range v {
-			if holdsMark(doc, value, followed) {
+			if refBeside(value) {
 				return true
 			}
 		}
 	case []any:
-		for _, value := range v {
-			if holdsMark(doc, value, followed) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(v, refBeside)
 	}
 	return false
+}
+
+// keyTwice says whether an object in the JSON raw holds a key twice, or whether raw doesn't read: a decoder keeps one
+// of the two values, and a mark in the other would be lost without a trace. It reads tokens, since a map holds a key
+// once.
+func keyTwice(raw []byte) bool {
+	type object struct {
+		keys    map[string]bool // nil for an array
+		wantKey bool
+	}
+	var open []*object
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return len(open) > 0 || !errors.Is(err, io.EOF)
+		}
+		if n := len(open); n > 0 && open[n-1].keys != nil {
+			if top := open[n-1]; top.wantKey {
+				if key, isKey := token.(string); isKey {
+					if top.keys[key] {
+						return true
+					}
+					top.keys[key], top.wantKey = true, false
+					continue
+				}
+			} else {
+				top.wantKey = true // this token starts the key's value
+			}
+		}
+		switch token {
+		case json.Delim('{'):
+			open = append(open, &object{keys: map[string]bool{}, wantKey: true})
+		case json.Delim('['):
+			open = append(open, &object{})
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+		}
+	}
 }
 
 // countMarks returns how many objects in v hold WithheldKeyword, and whether each holds the boolean true.
