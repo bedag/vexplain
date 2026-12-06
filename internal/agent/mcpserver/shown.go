@@ -110,7 +110,7 @@ func stale(e ledger.Entry) bool {
 //
 // What is withheld is decided by the entry and by the catalog's word on the entry's type, and never by the playbook,
 // which can change during a run. Where that can't be decided, nothing of the entry is shown, and the error says why:
-// an entry without its record, a type that nothing serves now, a finding that doesn't name the list it is of, and
+// an entry without its record, a type that nothing serves now or whose word can't be read yet, a finding that doesn't name the list it is of, and
 // data that is no JSON.
 func (s *Server) text(e ledger.Entry) ([]byte, error) {
 	if e.Kind != fleetv1alpha1.LedgerEntryEvidence {
@@ -120,8 +120,11 @@ func (s *Server) text(e ledger.Entry) ([]byte, error) {
 	if e.Record == nil {
 		return unshown("it is a record without its type, so nobody knows what it withholds")
 	}
-	served, ok := s.o.Evidence.Type(e.Record.Type)
-	if !ok {
+	served, ok, err := s.o.Evidence.Type(e.Record.Type)
+	switch {
+	case err != nil:
+		return unshown("vexplain-mcp can't read the catalog's word on its type yet: try again")
+	case !ok:
 		return unshown("nothing serves its type now, so nobody knows what it withholds")
 	}
 	data := json.RawMessage(e.Output)
@@ -149,11 +152,11 @@ var unescape = strings.NewReplacer("~1", "/", "~0", "~")
 func withholdFinding(finding json.RawMessage, each string, pointers []string) json.RawMessage {
 	var inside []string
 	for _, p := range pointers {
-		if p == "" {
-			return nil
+		if !strings.HasPrefix(p, "/") {
+			return nil // the whole data, or a pointer that doesn't parse
 		}
 		segments := strings.Split(p, "/") // the first is empty: a pointer starts with a slash
-		if len(segments) < 2 || segments[0] != "" || (segments[1] != "*" && unescape.Replace(segments[1]) != each) {
+		if segments[1] != "*" && unescape.Replace(segments[1]) != each {
 			continue
 		}
 		if len(segments) <= 3 {

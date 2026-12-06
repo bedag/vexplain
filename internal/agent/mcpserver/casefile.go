@@ -167,7 +167,10 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 			Time: s.o.Clock.Now()})
 	}
 	if findings := r.playbook.Spec.Findings; findings != nil {
-		if _, served := s.o.Evidence.Type(findings.Type); !served {
+		switch _, served, err := s.o.Evidence.Type(findings.Type); {
+		case err != nil:
+			return s.unavailable(ctx, "read the catalog's word on the type of the case's finding", err)
+		case !served:
 			return fmt.Errorf("nothing serves the type %s of the case's finding", findings.Type)
 		}
 		records, err := s.o.Evidence.Records(ctx, findings.Type, cases.Ref(c.Subject))

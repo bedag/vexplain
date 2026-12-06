@@ -20,8 +20,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -84,11 +84,11 @@ func (h *Hub) NeedLeaderElection() bool {
 	return h.changes != nil
 }
 
-// Changed sends the label value of the subject, fleetv1alpha1.LabelSubject's, of every record that was written or deleted,
-// for the triage controller's superseding: a record created, whose data, subject, resources or coverage changed, or that
-// went, and never a heartbeat or a renewal.
-// It must be asked for before the Hub is added to a manager, which asks where it runs, and so before Start, which
-// watches the records only for it; once it is, it must be read without pause.
+// Changed sends the label value of the subject, as the record's fleetv1alpha1.LabelSubject holds it, of every record that
+// was written or deleted, for the triage controller's superseding: a record created, whose data, subject, resources or
+// coverage changed, or that went, and never a heartbeat or a renewal. It reads no record for it. It must be asked for
+// before the Hub is added to a manager, which asks where it runs, and so before Start, which watches the records only
+// for it; once it is, it must be read without pause.
 func (h *Hub) Changed() <-chan string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -266,14 +266,12 @@ func nameOf(obj any) string {
 	return name
 }
 
-// errNotSynced is Records' error until the Hub holds every heartbeat.
-var errNotSynced = errors.New("the hub's evidence isn't read yet")
-
 // Records returns the hub's records of the type about the subject, sorted by cluster, each with its data decoded and,
-// when it is stale, when it went stale: exactly when the engine counts it as missing.
+// when it is stale, when it went stale: exactly when the engine counts it as missing. Its error is ErrNotSynced until
+// the Hub holds every heartbeat.
 func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error) {
 	if !h.synced.Load() {
-		return nil, errNotSynced
+		return nil, ErrNotSynced
 	}
 	var list fleetv1alpha1.EvidenceList
 	if err := h.hub.List(ctx, &list, client.MatchingLabels{
@@ -285,7 +283,8 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 	h.catalog.Tick(now)
 	out := make([]Record, 0, len(list.Items))
 	for _, e := range list.Items {
-		if e.Type != evidenceType {
+		// The labels hold digests, which two types or subjects could share.
+		if e.Type != evidenceType || !reflect.DeepEqual(e.Subject, subject) {
 			continue
 		}
 		data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
@@ -305,10 +304,11 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 }
 
 // staleSince returns when a record of evidenceType from source and cluster, made at made, went stale, decided as the
-// engine decides it; nil while it is current. It went stale when its collector's heartbeat ran out or its maximum age
-// did, whichever was first, and now when neither tells, as for a source without any heartbeat.
+// engine decides it; nil while it is current. It went stale at the earlier of the two ends that the catalog knows of, of
+// its collector's heartbeat and of its maximum age, which only a fresh declaration of its source gives; now when
+// neither has passed, as for a source without any heartbeat.
 func (h *Hub) staleSince(evidenceType, source, cluster string, made time.Time, now time.Time) *time.Time {
-	current, expiry := playbook.Current(evidenceType, playbook.Record{Source: source, Cluster: cluster, Time: made}, now,
+	current, _ := playbook.Current(evidenceType, playbook.Record{Source: source, Cluster: cluster, Time: made}, now,
 		h.catalog.MaxAge, func(source, cluster string) bool { return h.catalog.Fresh(source, cluster, now) })
 	if current {
 		return nil
@@ -317,8 +317,8 @@ func (h *Hub) staleSince(evidenceType, source, cluster string, made time.Time, n
 	if beat, ok := h.catalog.Expiry(source, cluster); ok && beat.Before(since) {
 		since = beat
 	}
-	if !expiry.IsZero() && expiry.Before(since) {
-		since = expiry
+	if maxAge := h.catalog.MaxAge(evidenceType, source); maxAge > 0 && made.Add(maxAge).Before(since) {
+		since = made.Add(maxAge)
 	}
 	return &since
 }
@@ -326,9 +326,10 @@ func (h *Hub) staleSince(evidenceType, source, cluster string, made time.Time, n
 // Type returns the catalog's subject kinds of the type, and the pointers of the fields that are marked by the schema of
 // any declaration of it that the Hub holds, fresh or stale, and, for a type that the SDK defines, by the SDK's schema:
 // a field stays withheld while one of them marks it, even from a producer that declares the type without a schema.
-func (h *Hub) Type(evidenceType string) (Type, bool) {
+// Its error is ErrNotSynced until the Hub holds every heartbeat.
+func (h *Hub) Type(evidenceType string) (Type, bool, error) {
 	if !h.synced.Load() {
-		return Type{}, false
+		return Type{}, false, ErrNotSynced
 	}
 	// One lock over the catalog and the marks, which beat and forget change together.
 	h.mu.Lock()
@@ -336,14 +337,14 @@ func (h *Hub) Type(evidenceType string) (Type, bool) {
 	h.catalog.Tick(h.clock.Now())
 	t, ok := h.catalog.Type(evidenceType)
 	if !ok {
-		return Type{}, false
+		return Type{}, false, nil
 	}
 	withheld := slices.Clone(h.builtInMarks(evidenceType))
 	for _, byType := range h.withheld {
 		withheld = append(withheld, byType[evidenceType]...)
 	}
 	slices.Sort(withheld)
-	return Type{Subjects: t.Subjects, Withheld: slices.Compact(withheld)}, true
+	return Type{Subjects: t.Subjects, Withheld: slices.Compact(withheld)}, true, nil
 }
 
 // builtInMarks returns the pointers that the SDK's schema of evidenceType marks; none for a type it doesn't define.

@@ -39,6 +39,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/schedule"
 	"github.com/bedag/vexplain/internal/settings"
@@ -62,6 +63,9 @@ const maxMessageChars = 1024
 // and deletes the queued ones of an Investigation that is deleted or disabled.
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments,verbs=list;watch;create;delete
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments/status,verbs=update
+
+// notSyncedRetry is how soon an Investigation is looked at again while the hub's evidence isn't read yet.
+const notSyncedRetry = 5 * time.Second
 
 // Reconcile selects the open cases of the Investigation's playbook, queues an Assessment for each, up to maxCases, and
 // writes what it found into the Investigation's status. It returns the errors of reading, and of writing the Assessments
@@ -87,7 +91,11 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.sum(ctx, &inv, status); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.pass(ctx, &inv, status); err != nil {
+	switch err := r.pass(ctx, &inv, status); {
+	case errors.Is(err, evidence.ErrNotSynced):
+		// The catalog's word isn't read yet, as just after a start: no condition says so, since it passes by itself.
+		return ctrl.Result{RequeueAfter: notSyncedRetry}, nil
+	case err != nil:
 		return ctrl.Result{}, err
 	}
 	conditions.Observe(&status.ObservedGeneration, inv.Generation)
@@ -147,15 +155,10 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 			return err
 		}
 	}
-	pb, h, err := r.playbookOf(ctx, inv)
+	pb, h, next, err := r.selectable(ctx, inv)
 	if err != nil {
 		return err
 	}
-	if h != nil {
-		ready(metav1.ConditionFalse, *h)
-		return nil
-	}
-	h, next := r.holdOf(inv, pb)
 	if h != nil {
 		ready(metav1.ConditionFalse, *h)
 		return nil
@@ -322,35 +325,51 @@ type hold struct {
 	progress        conditions.Progress
 }
 
+// selectable returns the Investigation's playbook, what keeps the Investigation from selecting, as playbookOf and holdOf
+// find it, and the time of a Schedule's next run.
+func (r *reconciler) selectable(ctx context.Context, inv *triagev1alpha1.Investigation) (
+	*configv1alpha1.Playbook, *hold, time.Time, error) {
+	pb, h, err := r.playbookOf(ctx, inv)
+	if err != nil || h != nil {
+		return pb, h, time.Time{}, err
+	}
+	h, next, err := r.holdOf(inv, pb)
+	return pb, h, next, err
+}
+
 // holdOf returns what keeps the Investigation from selecting, which an edit of it, of its playbook or of the catalog
 // mends, or nil. It also returns the time of a Schedule's next run, which follows its last run, or else the
-// Investigation's creation.
-func (r *reconciler) holdOf(inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook) (*hold, time.Time) {
+// Investigation's creation. Its error is evidence.ErrNotSynced while the catalog's word can't be read yet.
+func (r *reconciler) holdOf(inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook) (*hold, time.Time, error) {
 	if pb.Spec.Triage == nil {
 		return &hold{reason: triagev1alpha1.ReasonTriageNotEnabled, progress: conditions.Stalled,
-			message: fmt.Sprintf("The Playbook %s has no triage section, so it has no cases.", pb.Name)}, time.Time{}
+			message: fmt.Sprintf("The Playbook %s has no triage section, so it has no cases.", pb.Name)}, time.Time{}, nil
 	}
 	for _, t := range append(included(pb), onDemand(pb)...) {
-		if _, served := r.opts.Evidence.Type(t.Type); !served {
+		_, served, err := r.opts.Evidence.Type(t.Type)
+		switch {
+		case err != nil:
+			return nil, time.Time{}, err
+		case !served:
 			return &hold{reason: triagev1alpha1.ReasonEvidenceTypeNotServed, progress: conditions.Reconciling,
 					message: fmt.Sprintf("Nothing serves the type %s that the Playbook %s reads, so nothing is handed out.", t.Type, pb.Name)},
-				time.Time{}
+				time.Time{}, nil
 		}
 	}
 	if triggerOf(inv) != triagev1alpha1.TriggerSchedule {
-		return nil, time.Time{}
+		return nil, time.Time{}, nil
 	}
 	expression := ptr.Deref(inv.Spec.Trigger.Schedule, "")
 	times, err := schedule.Parse(expression)
 	if err != nil {
 		return &hold{reason: reasonInvalidSchedule, progress: conditions.Stalled,
-			message: fmt.Sprintf("The schedule %q is no cron expression: %v", expression, err)}, time.Time{}
+			message: fmt.Sprintf("The schedule %q is no cron expression: %v", expression, err)}, time.Time{}, nil
 	}
 	after := inv.CreationTimestamp.Time
 	if last := inv.Status.LastScheduleTime; last != nil {
 		after = last.Time
 	}
-	return nil, times.Next(after)
+	return nil, times.Next(after), nil
 }
 
 // onDemand returns the types whose records the agent may ask for.

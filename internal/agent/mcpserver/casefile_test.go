@@ -17,6 +17,7 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -259,7 +260,7 @@ func TestAFindingLosesWhatItsTypeWithholds(t *testing.T) {
 			require.Contains(t, string(entries(t, s)[0].Output), "security.example")
 		})
 	}
-	for _, pointer := range []string{"", "/vulnerabilities", "/vulnerabilities/0"} {
+	for _, pointer := range []string{"", "/vulnerabilities", "/vulnerabilities/0", "vulnerabilities/*/sources"} {
 		t.Run("all of it: "+pointer, func(t *testing.T) {
 			s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
 				c.Types[mcpservertest.FindingsType] = evidence.Type{
@@ -453,11 +454,56 @@ type unserved struct {
 	gone *atomic.Bool
 }
 
-func (u unserved) Type(evidenceType string) (evidence.Type, bool) {
+func (u unserved) Type(evidenceType string) (evidence.Type, bool, error) {
 	if u.gone.Load() && evidenceType == mcpservertest.SBOMType {
-		return evidence.Type{}, false
+		return evidence.Type{}, false, nil
 	}
 	return u.Reader.Type(evidenceType)
+}
+
+// unsynced is the hub's evidence before its reader has read the hub, once behind is set.
+type unsynced struct {
+	evidence.Reader
+	behind *atomic.Bool
+}
+
+func (u unsynced) Type(evidenceType string) (evidence.Type, bool, error) {
+	if u.behind.Load() {
+		return evidence.Type{}, false, evidence.ErrNotSynced
+	}
+	return u.Reader.Type(evidenceType)
+}
+
+func (u unsynced) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) (
+	[]evidence.Record, error) {
+	if u.behind.Load() {
+		return nil, evidence.ErrNotSynced
+	}
+	return u.Reader.Records(ctx, evidenceType, subject)
+}
+
+// Before vexplain-mcp has read the hub's evidence, the evidence tools say that the call may be tried again, and refuse
+// nothing for good.
+func TestTheEvidenceToolsAskForAnotherTryUntilTheHubIsRead(t *testing.T) {
+	var behind atomic.Bool
+	behind.Store(true)
+	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		c.Options = func(o *mcpserver.Options) { o.Evidence = unsynced{Reader: o.Evidence, behind: &behind} }
+	})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+	require.Contains(t, refused(t, session, getCase, map[string]any{argCase: s.Handle}), "try again")
+	require.Empty(t, entries(t, s))
+
+	behind.Store(false)
+	readCase(t, s, session)
+	behind.Store(true)
+	for tool, args := range map[string]map[string]any{
+		queryEvidence:  {argCase: s.Handle, argType: mcpservertest.SBOMType},
+		readEvidence:   {argCase: s.Handle, fieldID: ev2},
+		searchEvidence: {argCase: s.Handle, argType: mcpservertest.SBOMType, argQuery: brotli},
+	} {
+		require.Contains(t, refused(t, session, tool, args), "try again", tool)
+	}
 }
 
 // A record that the ledger can't take is found before the first entry is written: a case of which only a part is in

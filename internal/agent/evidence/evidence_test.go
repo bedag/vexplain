@@ -119,9 +119,9 @@ func TestTheFakeServesItsRecordsAndTypes(t *testing.T) {
 	got, err := f.Records(t.Context(), vulnerablePackages, image)
 	require.NoError(t, err)
 	require.Equal(t, []evidence.Record{a, b}, got, "sorted by cluster")
-	_, served := f.Type(vulnerablePackages)
+	_, served, _ := f.Type(vulnerablePackages)
 	require.True(t, served)
-	_, served = f.Type("ch.bedag.vexplain.sbom.v1alpha1")
+	_, served, _ = f.Type("ch.bedag.vexplain.sbom.v1alpha1")
 	require.False(t, served)
 }
 

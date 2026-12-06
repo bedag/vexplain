@@ -55,13 +55,18 @@ type Type struct {
 	Withheld []string // JSON pointers of the fields that the schema marks
 }
 
+// ErrNotSynced is a Reader's error until it has read the hub: it can say nothing of a type or its records yet, and a
+// call may be tried again.
+var ErrNotSynced = errors.New("the hub's evidence isn't read yet: try again")
+
 // Reader reads the hub's records and what its catalog says of their types.
 type Reader interface {
 	// Records returns the hub's records of the type about the subject, one per cluster of its collector, sorted by
 	// cluster.
 	Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error)
-	// Type returns what the catalog says of the type; false while nothing produces it.
-	Type(evidenceType string) (Type, bool)
+	// Type returns what the catalog says of the type; false while nothing produces it. Its error is ErrNotSynced while
+	// the reader can't tell yet.
+	Type(evidenceType string) (Type, bool, error)
 }
 
 // Finding returns the entry of a playbook's findings record that has the key, and the record it is in; nil when no

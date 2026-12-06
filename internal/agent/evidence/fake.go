@@ -71,9 +71,9 @@ func (f *Fake) Records(_ context.Context, evidenceType string, subject fleetv1al
 }
 
 // Type returns what Serve said of the type.
-func (f *Fake) Type(evidenceType string) (Type, bool) {
+func (f *Fake) Type(evidenceType string) (Type, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.types[evidenceType]
-	return t, ok
+	return t, ok, nil
 }

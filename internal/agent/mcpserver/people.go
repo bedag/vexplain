@@ -369,7 +369,10 @@ type peopleRecord struct {
 // peopleQueryEvidence returns the hub's records of the type about the subject, through the reader that the case tools
 // read through.
 func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (any, error) {
-	if _, served := s.o.Evidence.Type(args.Type); !served {
+	switch _, served, err := s.o.Evidence.Type(args.Type); {
+	case err != nil:
+		return nil, s.unavailable(ctx, "read the catalog's word on the type "+args.Type, err)
+	case !served:
 		return nil, fmt.Errorf("nothing serves the type %q", args.Type)
 	}
 	records, err := s.o.Evidence.Records(ctx, args.Type, args.Subject)

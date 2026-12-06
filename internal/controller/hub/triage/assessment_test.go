@@ -224,6 +224,7 @@ func failedQueued(name string, failed int32) {
 	GinkgoHelper()
 	Eventually(func(g Gomega) {
 		got := assessment(g, name)
+		g.Expect(readyOf(got)).NotTo(BeNil())
 		g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonQueued))
 		g.Expect(ptr.Deref(got.Status.FailedAttempts, 0)).To(Equal(failed))
 	}, waiting, polling).Should(Succeed())

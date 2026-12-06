@@ -78,8 +78,11 @@ func (e *ReadError) Unwrap() error { return e.Err }
 // withholds. The error is a *Refusal when the case can't be given the records, and a *ReadError when the read failed.
 func Records(ctx context.Context, r evidence.Reader, c Case, t configv1alpha1.TriageEvidenceType, key string) (
 	[]evidence.Record, error) {
-	served, ok := r.Type(t.Type)
-	if !ok {
+	served, ok, err := r.Type(t.Type)
+	switch {
+	case err != nil:
+		return nil, &ReadError{Type: t.Type, Err: err}
+	case !ok:
 		return nil, &Refusal{Reason: RefusedNotServed, Type: t.Type, Message: fmt.Sprintf("nothing serves the type %s", t.Type)}
 	}
 	subject := Ref(c.Subject)

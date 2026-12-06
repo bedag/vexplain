@@ -108,7 +108,10 @@ func withFinding(ctx context.Context, reader evidence.Reader, findings *configv1
 	if c.Finding != nil {
 		return true, nil
 	}
-	if _, served := reader.Type(findings.Type); !served {
+	switch _, served, err := reader.Type(findings.Type); {
+	case err != nil:
+		return false, fmt.Errorf("read the catalog's word on the type %s: %w", findings.Type, err)
+	case !served:
 		return false, nil
 	}
 	records, err := reader.Records(ctx, findings.Type, cases.Ref(c.Subject))

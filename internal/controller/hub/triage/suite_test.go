@@ -81,8 +81,11 @@ var (
 )
 
 // swappable is an evidence.Reader that reads through the Fake that a spec has set, so that a spec changes the records
-// that the running controller reads.
-type swappable struct{ current atomic.Pointer[evidence.Fake] }
+// that the running controller reads; while unsynced is set, it hasn't read the hub yet.
+type swappable struct {
+	current  atomic.Pointer[evidence.Fake]
+	unsynced atomic.Bool
+}
 
 var _ evidence.Reader = (*swappable)(nil)
 
@@ -90,10 +93,16 @@ func (s *swappable) set(f *evidence.Fake) { s.current.Store(f) }
 
 func (s *swappable) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) (
 	[]evidence.Record, error) {
+	if s.unsynced.Load() {
+		return nil, evidence.ErrNotSynced
+	}
 	return s.current.Load().Records(ctx, evidenceType, subject)
 }
 
-func (s *swappable) Type(evidenceType string) (evidence.Type, bool) {
+func (s *swappable) Type(evidenceType string) (evidence.Type, bool, error) {
+	if s.unsynced.Load() {
+		return evidence.Type{}, false, evidence.ErrNotSynced
+	}
 	return s.current.Load().Type(evidenceType)
 }
 

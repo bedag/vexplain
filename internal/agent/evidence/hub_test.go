@@ -167,6 +167,35 @@ func TestRecordsAreReadByTheirSubjectAndType(t *testing.T) {
 	}, withUTC(got[0]))
 }
 
+// A record whose labels name the subject while its subject is another, as two subjects whose label values collide, is
+// none of the subject's.
+func TestARecordOfAnotherSubjectUnderItsLabelIsLeftOut(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, "", now, typeOf(attest, 0))
+	write(t, c, about(attest, firstImage, now, `{"verdict": "good"}`), scanner, "")
+	h := run(t, evidence.NewHub(listsAnother{c}, testingclock.NewFakePassiveClock(now)))
+
+	got, err := h.Records(t.Context(), attest, image)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, image, got[0].Subject)
+}
+
+// listsAnother is a reader of the hub API server whose every list of records also holds a record about otherImage.
+type listsAnother struct{ client.WithWatch }
+
+func (l listsAnother) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := l.WithWatch.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if held, ok := list.(*fleetv1alpha1.EvidenceList); ok && len(held.Items) > 0 {
+		another := held.Items[0].DeepCopy()
+		another.Name, another.Subject = "another", fleetOf(otherImage)
+		held.Items = append(held.Items, *another)
+	}
+	return nil
+}
+
 // withUTC returns r with its time in UTC, as the tests write it.
 func withUTC(r evidence.Record) evidence.Record {
 	r.Time = r.Time.UTC()
@@ -221,6 +250,28 @@ func TestARecordWhoseCollectorIsOutOfReachIsStale(t *testing.T) {
 	require.Len(t, got, 1)
 	require.NotNil(t, got[0].StaleSince)
 	require.True(t, renewed.Add(grace).Equal(*got[0].StaleSince), "it went stale when its collector's heartbeat ran out")
+}
+
+// A record whose collector is out of reach and whose maximum age ran out went stale at the earlier of the two ends: its
+// age here, which the source's fresh heartbeat of another cluster still declares.
+func TestAStaleRecordWentStaleAtTheEarlierEnd(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, clusterA, now.Add(-10*time.Minute), typeOf(attest, time.Hour))
+	heartbeat(t, c, scanner, clusterB, now, typeOf(attest, time.Hour))
+	write(t, c, about(attest, firstImage, now.Add(-2*time.Hour), `{}`), scanner, clusterA)
+	write(t, c, about(attest, otherImage, now.Add(-30*time.Minute), `{}`), scanner, clusterA)
+	h := started(t, c)
+
+	for subject, since := range map[fleetv1alpha1.ObjectRef]time.Time{
+		image:               now.Add(-time.Hour),              // its age, before its heartbeat
+		fleetOf(otherImage): now.Add(-10*time.Minute + grace), // its heartbeat, before its age
+	} {
+		got, err := h.Records(t.Context(), attest, subject)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.NotNil(t, got[0].StaleSince)
+		require.True(t, since.Equal(*got[0].StaleSince), "%s: %s, not %s", subject.Name, got[0].StaleSince, since)
+	}
 }
 
 // The hub's catalog and the engine's, gathered from the same heartbeats as the engine's hub gathers them, and judged at
@@ -311,18 +362,30 @@ func attestedPlan(t *testing.T, cat *catalog.Catalog) *playbook.Plan {
 	return plan
 }
 
+// Until it holds every heartbeat, a Hub can say neither what is served nor what is held, and says so.
+func TestAHubThatHasntSyncedSaysSo(t *testing.T) {
+	h := evidence.NewHub(hubAPI(t), testingclock.NewFakePassiveClock(now))
+
+	_, served, err := h.Type(attest)
+	require.ErrorIs(t, err, evidence.ErrNotSynced)
+	require.False(t, served)
+	_, err = h.Records(t.Context(), attest, image)
+	require.ErrorIs(t, err, evidence.ErrNotSynced)
+}
+
 func TestATypeNothingProducesIsNotServed(t *testing.T) {
 	c := hubAPI(t)
 	h := started(t, c)
-	_, served := h.Type(attest)
+	_, served, err := h.Type(attest)
+	require.NoError(t, err)
 	require.False(t, served)
 
 	heartbeat(t, c, scanner, clusterA, now, typeOf(attest, time.Hour))
 	require.Eventually(t, func() bool {
-		_, served := h.Type(attest)
+		_, served, _ := h.Type(attest)
 		return served
 	}, 10*time.Second, 10*time.Millisecond, "a heartbeat declares it")
-	got, _ := h.Type(attest)
+	got, _, _ := h.Type(attest)
 	require.Equal(t, evidence.Type{Subjects: []schema.GroupKind{imageKind}}, got, "its schema marks nothing")
 }
 
@@ -332,7 +395,7 @@ func TestABuiltInTypeKeepsTheMarksOfItsSchema(t *testing.T) {
 	heartbeat(t, c, "workloads", clusterA, now, typeOf(sdkevidence.TypePresence, 0))
 	h := started(t, c)
 
-	served, ok := h.Type(sdkevidence.TypePresence)
+	served, ok, _ := h.Type(sdkevidence.TypePresence)
 	require.True(t, ok)
 	require.Equal(t, []string{"/workloads/*/labels", "/workloads/*/namespaceAnnotations", "/workloads/*/namespaceLabels"},
 		served.Withheld)
@@ -359,7 +422,7 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 	write(t, c, about(sdkevidence.TypePresence, firstImage, now, string(data)), "workloads", clusterA)
 	h := started(t, c)
 
-	served, ok := h.Type(sdkevidence.TypePresence)
+	served, ok, _ := h.Type(sdkevidence.TypePresence)
 	require.True(t, ok)
 	require.Equal(t, []string{"/workloads/*/labels", "/workloads/*/namespaceAnnotations", "/workloads/*/namespaceLabels"},
 		served.Withheld)
@@ -406,7 +469,7 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.conditional.v1alpha1": {""},
 		"example.quoted.v1alpha1":      {""},
 	} {
-		got, ok := h.Type(evidenceType)
+		got, ok, _ := h.Type(evidenceType)
 		require.True(t, ok, evidenceType)
 		require.Equal(t, want, got.Withheld, evidenceType)
 	}

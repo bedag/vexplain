@@ -381,6 +381,25 @@ var _ = Describe("The Investigation controller", func() {
 		Expect(s.assessments()).To(BeEmpty())
 	})
 
+	It("waits, saying nothing, until the hub's evidence is read", func() {
+		s := newScene(nil, sbomType)
+		s.open("a", 1)
+		reader.unsynced.Store(true)
+		DeferCleanup(func() { reader.unsynced.Store(false) })
+		inv := s.investigate(5, continuous)
+
+		Consistently(func(g Gomega) {
+			var got triagev1alpha1.Investigation
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inv), &got)).To(Succeed())
+			g.Expect(got.Status.Conditions).To(BeEmpty())
+		}, "1s", polling).Should(Succeed())
+		Expect(s.assessments()).To(BeEmpty())
+
+		reader.unsynced.Store(false)
+		tick(tickEach)
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
+	})
+
 	It("names a type that nothing serves", func() {
 		s := newScene(nil, sbomType)
 		s.open("a", 1)
