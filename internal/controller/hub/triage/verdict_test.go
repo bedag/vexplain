@@ -37,6 +37,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -359,6 +360,7 @@ type verdictWorld struct {
 	assessments reconcile.Reconciler
 	verdicts    reconcile.Reconciler
 	evidence    *unreadable
+	hubDown     atomic.Bool       // the hub API server, which holds the ledger, doesn't answer
 	names       map[string]string // the Assessments' names, by image
 }
 
@@ -401,8 +403,16 @@ func newVerdictWorld(t *testing.T, proposed map[string]triagev1alpha1.Outcome) *
 	w.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
 		WithStatusSubresource(&triagev1alpha1.Assessment{}, &triagev1alpha1.Verdict{}).
 		WithIndex(&triagev1alpha1.Assessment{}, triage.VerdictIndex, triage.DecidingVerdictOf).Build()
+	hub := interceptor.NewClient(w.c, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if w.hubDown.Load() {
+				return errors.New("the hub API server doesn't answer")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
 	w.assessments = triage.NewAssessmentReconciler(w.c, triage.Options{
-		Hub: w.c, Evidence: w.evidence, Ledger: ledger.NewMemory(), A2A: &fakeRunner{},
+		Hub: hub, Evidence: w.evidence, Ledger: ledger.NewMemory(), A2A: &fakeRunner{},
 		OperatorNamespace: operatorNamespace, Clock: testingclock.NewFakeClock(time.Now()),
 	}, func(string) {})
 	w.verdicts = triage.NewVerdictReconciler(w.c)
@@ -437,11 +447,17 @@ func (w *verdictWorld) verdict(t *testing.T, name string) *triagev1alpha1.Verdic
 	return &v
 }
 
-// decides creates a Verdict of the outcome over every Assessment of cve1, and makes one pass over it.
-func (w *verdictWorld) decides(t *testing.T, outcome triagev1alpha1.Outcome) *triagev1alpha1.Verdict {
+// decides creates a Verdict of Pass over every Assessment of cve1, and makes one pass over it.
+func (w *verdictWorld) decides(t *testing.T) *triagev1alpha1.Verdict {
+	t.Helper()
+	return w.decidesAs(t, "fixed-in-bookworm", outcomePass)
+}
+
+// decidesAs creates a Verdict of the name and outcome over every Assessment of cve1, and makes one pass over it.
+func (w *verdictWorld) decidesAs(t *testing.T, name string, outcome triagev1alpha1.Outcome) *triagev1alpha1.Verdict {
 	t.Helper()
 	v := &triagev1alpha1.Verdict{
-		ObjectMeta: metav1.ObjectMeta{Name: "fixed-in-bookworm"},
+		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{
 			triagev1alpha1.LabelPlaybook: playbookName, vulnerabilityLabel: cve1}},
 			Outcome: outcome, Message: "Checked against the advisory."},
@@ -466,7 +482,7 @@ func (w *verdictWorld) requireCounts(t *testing.T, name string, selected, inForc
 
 func TestNarrowingASelectorTakesTheDecisionBack(t *testing.T) {
 	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass, "b": outcomePass, "c": outcomeFail})
-	v := w.decides(t, outcomePass)
+	v := w.decides(t)
 	for _, image := range []string{"a", "b", "c"} {
 		w.requireInForce(t, image, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 	}
@@ -500,7 +516,7 @@ func TestDeletingAVerdictLeavesNoPass(t *testing.T) {
 	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{
 		"a": outcomePass, "b": outcomePass, "c": outcomeFail, "d": outcomeSkip,
 	})
-	v := w.decides(t, outcomePass)
+	v := w.decides(t)
 	for _, image := range []string{"a", "b", "c", "d"} {
 		w.requireInForce(t, image, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 	}
@@ -520,11 +536,68 @@ func TestDeletingAVerdictLeavesNoPass(t *testing.T) {
 	}
 }
 
+// A deleted Assessment counts nothing while it waits for its ledger to be released: the Pass of the Verdict that decided
+// it goes at once, whether or not the hub answers, and whether or not that Verdict still exists.
+func TestADeletedAssessmentCountsNothingWhileItsLedgerCantBeReleased(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass})
+	v := w.decides(t)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	require.Contains(t, w.get(t, "a").Finalizers, "triage.vexplain.bedag.ch/ledger")
+
+	w.hubDown.Store(true)
+	require.NoError(t, w.c.Delete(t.Context(), w.get(t, "a")))
+	require.NoError(t, w.c.Delete(t.Context(), v))
+	_, err := w.assessments.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: w.names["a"]}})
+	require.ErrorContains(t, err, "doesn't answer")
+
+	a := w.get(t, "a")
+	require.False(t, a.DeletionTimestamp.IsZero())
+	require.Nil(t, inForce(a))
+	require.Nil(t, a.Status.Verdict)
+}
+
+// Only an update of a Verdict that can change a decision wakes its Assessments: a new generation, the generation that
+// the controller has seen, or a deletion. Its counts and its Ready message change none.
+func TestOnlyAVerdictChangeThatCanDecideWakesItsAssessments(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass})
+	before := w.decides(t)
+
+	counts := before.DeepCopy()
+	counts.Status.Assessments.Selected = ptr.To[int32](7)
+	counts.Status.Conditions[0].Message = "The Verdict selects 7 Assessments, and decides 7."
+	require.False(t, triage.VerdictUpdateDecides(before, counts))
+
+	edited := before.DeepCopy()
+	edited.Generation++
+	require.True(t, triage.VerdictUpdateDecides(before, edited))
+
+	seen := before.DeepCopy()
+	seen.Status.ObservedGeneration = ptr.To(before.Generation + 1)
+	require.True(t, triage.VerdictUpdateDecides(before, seen))
+
+	deleting := before.DeepCopy()
+	deleting.DeletionTimestamp = ptr.To(metav1.Now())
+	require.True(t, triage.VerdictUpdateDecides(before, deleting))
+}
+
+// A Verdict counts as overruled every judged Assessment that it selects whose proposal differs from its outcome, also
+// one that a more cautious Verdict decides.
+func TestAVerdictThatLosesStillCountsWhatItOverrules(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail, "b": outcomeFail})
+	passing := w.decidesAs(t, "a-pass", outcomePass)
+	failing := w.decidesAs(t, "z-fail", outcomeFail)
+	w.pass(t, passing.Name, passing)
+
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(failing, outcomeFail))
+	w.requireCounts(t, passing.Name, 2, 0, 2, 2)
+	w.requireCounts(t, failing.Name, 2, 2, 0, 2)
+}
+
 // While the evidence can't be read, a decision stays only where current evidence would give the same one: a deleted
 // Verdict's pass doesn't wait for the hub, and the reconcile fails, to come back once it answers.
 func TestAVerdictDeletedWhileTheEvidenceCantBeReadLeavesNoPass(t *testing.T) {
 	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass, "b": outcomeFail})
-	v := w.decides(t, outcomePass)
+	v := w.decides(t)
 	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 	w.requireInForce(t, "b", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 

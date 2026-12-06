@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -46,6 +47,16 @@ const verdictIndex = "status.verdict.name"
 // The controller reads the Verdicts, and writes their status; the Assessment controller reads them to decide.
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=verdicts,verbs=get;list;watch
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=verdicts/status,verbs=update
+
+// decisive passes the changes of a Verdict that can change a decision: its creation and deletion, and an update of its
+// generation, of the generation that the controller has seen, or of its deletion. Its counts and its Ready message
+// change none, and passing them would make each Assessment that it selects read its evidence again.
+var decisive = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	before, after := e.ObjectOld.(*triagev1alpha1.Verdict), e.ObjectNew.(*triagev1alpha1.Verdict)
+	return before.Generation != after.Generation ||
+		ptr.Deref(before.Status.ObservedGeneration, -1) != ptr.Deref(after.Status.ObservedGeneration, -1) ||
+		before.DeletionTimestamp.IsZero() != after.DeletionTimestamp.IsZero()
+}}
 
 // decidingVerdictOf returns the name of the Verdict that decides the Assessment, its value in verdictIndex.
 func decidingVerdictOf(obj client.Object) []string {
@@ -79,8 +90,8 @@ func registerVerdicts(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// Reconcile counts the Assessments that the Verdict selects, which it decides, overrules, and which another Verdict
-// decides otherwise, as the Assessments are decided once the Verdict's generation is seen; and it writes that
+// Reconcile counts the Assessments that the Verdict selects: those it decides, the judged ones whose proposal differs
+// from its outcome, which it overrules whether or not it decides them, and those where another Verdict states otherwise, as the Assessments are decided once the Verdict's generation is seen; and it writes that
 // generation, from which on the Verdict counts.
 func (r *verdicts) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var v triagev1alpha1.Verdict
@@ -116,13 +127,14 @@ func (r *verdicts) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 	var inForce, overruled, conflicting int32
 	for i := range selected.Items {
 		a := &selected.Items[i]
+		// The Verdict overrules every judged proposal that differs from its outcome, also where another decides.
+		if phaseOf(a) == judgedPhase && (a.Status.Proposal == nil || a.Status.Proposal.Outcome != counted(v.Spec.Outcome)) {
+			overruled++
+		}
 		d := decide(a, selectingOf(others, a.Labels), !superseded(a))
 		switch {
 		case d.verdict != nil && d.verdict.Name == v.Name:
 			inForce++
-			if d.overruled {
-				overruled++
-			}
 			if len(d.conflicting) > 0 {
 				conflicting++
 			}
@@ -155,6 +167,9 @@ func superseded(a *triagev1alpha1.Assessment) bool {
 }
 
 // verdictsOfAssessments returns the requests of the Verdicts whose selector matches one of the Assessments' labels.
+// A list that fails is logged and its requests dropped, as a map function can do nothing else: a list from the
+// manager's cache fails only while the cache isn't synced, and the Verdict's counts follow at the next event of one of
+// its Assessments, or at the latest at the manager's resync of its cache.
 func (r *verdicts) verdictsOfAssessments(ctx context.Context, objs ...client.Object) []reconcile.Request {
 	var list triagev1alpha1.VerdictList
 	if err := r.List(ctx, &list); err != nil {
@@ -171,7 +186,10 @@ func (r *verdicts) verdictsOfAssessments(ctx context.Context, objs ...client.Obj
 }
 
 // assessmentsOfVerdicts returns the requests of the Assessments that a change of the Verdicts concerns: those that
-// their selectors match, and those that they decide, which a narrowed selector or a deletion lets go.
+// their selectors match, and those that they decide, which a narrowed selector or a deletion lets go. A list that fails
+// is logged and its requests dropped, as a map function can do nothing else: a list from the manager's cache fails only
+// while the cache isn't synced, and an Assessment that it misses is decided again at its own next event, or at the
+// latest at the manager's resync of its cache.
 func (r *assessments) assessmentsOfVerdicts(ctx context.Context, objs ...client.Object) []reconcile.Request {
 	log := logf.FromContext(ctx)
 	names := sets.New[string]()

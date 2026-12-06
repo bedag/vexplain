@@ -107,7 +107,7 @@ func registerAssessments(mgr ctrl.Manager, o Options) error {
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// A Verdict that comes, goes or changes, its status too, which says from when on it counts, changes what counts
 		// of the Assessments that it selects or decided, before the change and after it.
-		Watches(&triagev1alpha1.Verdict{}, both(r.assessmentsOfVerdicts)).
+		Watches(&triagev1alpha1.Verdict{}, both(r.assessmentsOfVerdicts), builder.WithPredicates(decisive)).
 		// A playbook's triage section says what a case's current evidence is, so its change decides each of the
 		// playbook's Assessments again.
 		Watches(&configv1alpha1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOfPlaybook),
@@ -184,7 +184,10 @@ func (r *assessments) assessmentsOf(ctx context.Context, obj client.Object) []re
 	return requests
 }
 
-// assessmentsOfPlaybook returns the requests of the Assessments of the playbook obj.
+// assessmentsOfPlaybook returns the requests of the Assessments of the playbook obj. A list that fails is logged and its
+// requests dropped, as a map function can do nothing else: a list from the manager's cache fails only while the cache
+// isn't synced, and an Assessment that it misses is decided again at its own next event, or at the latest at the
+// manager's resync of its cache.
 func (r *assessments) assessmentsOfPlaybook(ctx context.Context, obj client.Object) []reconcile.Request {
 	var list triagev1alpha1.AssessmentList
 	if err := r.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: obj.GetName()}); err != nil {
@@ -209,6 +212,10 @@ func (r *assessments) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Res
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !a.DeletionTimestamp.IsZero() {
+		// A deleted Assessment counts nothing from the start, however long its ledger takes to release.
+		if err := r.inForce(ctx, &a); err != nil {
+			return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, err)
+		}
 		return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, r.release(ctx, &a, now))
 	}
 	if controllerutil.AddFinalizer(&a, ledgerFinalizer) {

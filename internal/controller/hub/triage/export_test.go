@@ -20,6 +20,7 @@ import (
 	"context"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -93,6 +94,11 @@ const VerdictIndex = verdictIndex
 
 // DecidingVerdictOf is decidingVerdictOf.
 var DecidingVerdictOf = decidingVerdictOf
+
+// VerdictUpdateDecides says whether the Assessment controller's watch passes the update of a Verdict from old to new.
+func VerdictUpdateDecides(old, new *triagev1alpha1.Verdict) bool {
+	return decisive.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: new})
+}
 
 // NewVerdictReconciler returns the Verdict reconciler over c, which stands for the cluster's API server and its cache.
 func NewVerdictReconciler(c client.Client) reconcile.Reconciler {

@@ -609,6 +609,9 @@ func (r *reconciler) queue(ctx context.Context, inv *triagev1alpha1.Investigatio
 		a.Status.InvestigationRef = referenceTo(inv)
 		// A case queued again for new evidence starts a new run, with all its hand-outs.
 		a.Status.FailedAttempts = nil
+		// A queued case counts nothing, as the Assessment controller decides for any case that isn't judged.
+		meta.RemoveStatusCondition(&a.Status.Conditions, triagev1alpha1.ConditionInForce)
+		a.Status.Verdict = nil
 		err := r.Status().Update(ctx, a)
 		if !apierrors.IsConflict(err) || try == maxReservationTries {
 			if err != nil {

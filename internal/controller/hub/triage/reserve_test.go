@@ -265,6 +265,43 @@ func TestACompletedInvestigationKeepsItsSums(t *testing.T) {
 	require.Equal(t, &triagev1alpha1.Usage{InputTokens: ptr.To[int64](100), OutputTokens: ptr.To[int64](10)}, got.Status.Usage)
 }
 
+// A judged case that is queued again for new evidence says in the same write that nothing of it counts: a queued
+// Assessment never says that it counts, nor which Verdict decided it.
+func TestACaseQueuedAgainCountsNothing(t *testing.T) {
+	inv := investigationWith(3, nil)
+	w := newWorld(t, inv, interceptor.Funcs{})
+	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
+	a := &triagev1alpha1.Assessment{
+		ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(reservedPlaybook, subject, nil),
+			Labels: map[string]string{triagev1alpha1.LabelPlaybook: reservedPlaybook}},
+		Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: reservedPlaybook},
+			Subject: subject},
+	}
+	require.NoError(t, w.c.Create(t.Context(), a))
+	// Judged on evidence that is no longer the case's, and decided by a Verdict's pass.
+	a.Status = triagev1alpha1.AssessmentStatus{
+		Attempt: ptr.To[int32](1), InputHash: ptr.To(hash),
+		Proposal: &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomePass, Message: "Fixed.", Summary: "Fixed."},
+		Verdict:  &triagev1alpha1.DecidingVerdict{Name: "fixed", Outcome: triagev1alpha1.OutcomePass},
+		Conditions: []metav1.Condition{
+			{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
+				Message: judgedMessage, LastTransitionTime: metav1.Now()},
+			{Type: triagev1alpha1.ConditionInForce, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonVerdict,
+				Message: "The Verdict fixed decides Pass.", LastTransitionTime: metav1.Now()},
+		},
+	}
+	require.NoError(t, w.c.Status().Update(t.Context(), a))
+
+	require.NoError(t, w.reconcile(t))
+
+	var got triagev1alpha1.Assessment
+	require.NoError(t, w.c.Get(t.Context(), client.ObjectKeyFromObject(a), &got))
+	require.Equal(t, triagev1alpha1.ReasonQueued,
+		meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady).Reason)
+	require.Nil(t, meta.FindStatusCondition(got.Status.Conditions, triagev1alpha1.ConditionInForce))
+	require.Nil(t, got.Status.Verdict)
+}
+
 // A conflict on the queueing of a case, which the Assessment controller's own writes of the case can cause, reads the
 // case again and queues it: a hand-out that was paid for is made.
 func TestAConflictOnTheQueueOfACaseIsRetried(t *testing.T) {
