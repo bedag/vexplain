@@ -17,10 +17,12 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -290,4 +292,101 @@ func TestAHandleThatIsGarbageIsRefused(t *testing.T) {
 	for _, handle := range []string{"../x", "", strings.Repeat("a", 2000), s.Assessment.Name, s.Handle + ".1", s.Assessment.Name + ".01"} {
 		everyToolRefuses(t, s, mcpservertest.BuiltinRunner, handle)
 	}
+}
+
+// failingReader is a Kubernetes API whose reads of an Assessment fail.
+type failingReader struct{ client.Reader }
+
+func (failingReader) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
+	return errors.New("the API server is unavailable")
+}
+
+// A runner stops at the gate's first word that the run can't go on, and RunOver is how it tells that word from any
+// other tool error: every refusal of the gate, through every tool, except that a read failed, after which the call
+// may be made again.
+func TestRunOverRecognisesEveryRefusalOfTheGate(t *testing.T) {
+	type state struct {
+		prepare func(*mcpservertest.Setup)
+		change  func(*mcpservertest.Served)
+		caller  string
+		handle  func(*mcpservertest.Served) string
+		ended   bool
+	}
+	withForeign := func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, external("foreign")) }
+	for name, tc := range map[string]state{
+		"a case that isn't the caller's": {caller: foreignRunner, prepare: withForeign},
+		"no such case":                   {handle: func(*mcpservertest.Served) string { return cases.Handle("container-cves-0000", 1) }},
+		"a text that is no handle":       {handle: func(s *mcpservertest.Served) string { return s.Assessment.Name }},
+		"the agent disabled":             {change: func(s *mcpservertest.Served) { s.Disabled.Store(true) }},
+		"a case that isn't running": {prepare: func(c *mcpservertest.Setup) {
+			c.Assessment.Status.Conditions[0].Reason = triagev1alpha1.ReasonQueued
+		}},
+		"an earlier attempt": {prepare: func(c *mcpservertest.Setup) { c.Assessment.Status.Attempt = ptr.To(int32(2)) },
+			handle: func(s *mcpservertest.Served) string { return cases.Handle(s.Assessment.Name, 1) }},
+		"a case without a start": {prepare: func(c *mcpservertest.Setup) { c.Assessment.Status.StartTime = nil }},
+		"the deadline passed": {change: func(s *mcpservertest.Served) {
+			s.Clock.SetTime(mcpservertest.Start.Add(901 * time.Second))
+		}},
+		"a playbook without triage": {change: func(s *mcpservertest.Served) {
+			playbook := &configv1alpha1.Playbook{}
+			require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: mcpservertest.Playbook}, playbook))
+			playbook.Spec.Triage = nil
+			require.NoError(t, s.Client.Update(t.Context(), playbook))
+		}},
+		"a playbook that is gone": {change: func(s *mcpservertest.Served) {
+			require.NoError(t, s.Client.Delete(t.Context(),
+				&configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: mcpservertest.Playbook}}))
+		}},
+		"the run ended": {ended: true, change: func(s *mcpservertest.Served) {
+			_, isError := call(t, s.Session(t, mcpservertest.BuiltinRunner), submitNoVerdict, arguments(s.Handle)[submitNoVerdict])
+			require.False(t, isError)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prepare := []func(*mcpservertest.Setup){forwarding(fetching())}
+			if tc.prepare != nil {
+				prepare = append(prepare, tc.prepare)
+			}
+			s := mcpservertest.Serve(t, prepare...)
+			if tc.change != nil {
+				tc.change(s)
+			}
+			handle := s.Handle
+			if tc.handle != nil {
+				handle = tc.handle(s)
+			}
+			session := s.Session(t, cmp.Or(tc.caller, mcpservertest.BuiltinRunner))
+			args := arguments(handle)
+			args[fetchTool] = fetch(handle, "https://security.example/CVE-2026-0001")
+			for _, tool := range append(slices.Clone(caseTools), fetchTool) {
+				text := refused(t, session, tool, args[tool])
+				ended, over := mcpserver.RunOver(text)
+				require.True(t, over, "%s: %s", tool, text)
+				require.Equal(t, tc.ended, ended, "%s: %s", tool, text)
+			}
+		})
+	}
+
+	t.Run("a read that failed", func(t *testing.T) {
+		s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+			c.Options = func(o *mcpserver.Options) { o.Forwarder, o.Reader = fetching(), failingReader{o.Reader} }
+		})
+		session := s.Session(t, mcpservertest.BuiltinRunner)
+		args := arguments(s.Handle)
+		args[fetchTool] = fetch(s.Handle, "https://security.example/CVE-2026-0001")
+		for _, tool := range append(slices.Clone(caseTools), fetchTool) {
+			text := refused(t, session, tool, args[tool])
+			require.Contains(t, text, "try again", tool)
+			ended, over := mcpserver.RunOver(text)
+			require.False(t, over || ended, "%s: %s", tool, text)
+		}
+	})
+
+	t.Run("a tool's own refusal", func(t *testing.T) {
+		s := mcpservertest.Serve(t)
+		text := refused(t, s.Session(t, mcpservertest.BuiltinRunner), queryEvidence,
+			map[string]any{argCase: s.Handle, argType: "ch.bedag.vexplain.unnamed.v1alpha1"})
+		ended, over := mcpserver.RunOver(text)
+		require.False(t, over || ended, text)
+	})
 }

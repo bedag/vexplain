@@ -146,6 +146,32 @@ func withoutRunnerArgs(schema any) (json.RawMessage, error) {
 	return json.Marshal(object)
 }
 
+// mcpTries is how often a call that can't reach vexplain-mcp is made.
+const mcpTries = 3
+
+// vexplainMCP is the run's session on vexplain-mcp, and how to open another.
+type vexplainMCP struct {
+	session *mcp.ClientSession
+	dial    func(ctx context.Context) (*mcp.ClientSession, error)
+}
+
+// call calls a tool, and makes the call again, mcpTries times in all, while it can't reach vexplain-mcp. A session
+// whose request failed may be broken for good, so each try after the first opens another, where it can.
+func (m *vexplainMCP) call(ctx context.Context, name string, arguments any) (string, bool, error) {
+	for try := 1; ; try++ {
+		text, isError, err := callTool(ctx, m.session, name, arguments)
+		if err == nil || ctx.Err() != nil || try == mcpTries {
+			return text, isError, err
+		}
+		if session, err := m.dial(ctx); err == nil {
+			_ = m.session.Close()
+			m.session = session
+		}
+	}
+}
+
+func (m *vexplainMCP) close() { _ = m.session.Close() }
+
 // callTool calls a tool of vexplain-mcp, and returns the text of its result and whether that is a tool error.
 func callTool(ctx context.Context, session *mcp.ClientSession, name string, arguments any) (string, bool, error) {
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})

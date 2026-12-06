@@ -22,14 +22,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/utils/clock"
 
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/prompt"
 	"github.com/bedag/vexplain/internal/llm"
@@ -58,14 +57,25 @@ const (
 	lastCall = "The run reached its limit %s. You can call no tool but submit_no_verdict: say in it what you " +
 		"established, citing the entries' IDs, and what evidence would settle the case."
 	ownNoVerdict = "The run ended at %s before the agent could say what it had established."
-	// runEnded is how vexplain-mcp's gate refuses a call of a run that has its submission.
-	runEnded = "has ended: it has its submission"
+)
+
+// outcome is what a call of vexplain-mcp means for the run.
+type outcome int
+
+const (
+	// goOn: the run goes on.
+	goOn outcome = iota
+	// submitted: the run has its submission.
+	submitted
+	// stopped: the run has no submission and can't go on, as vexplain-mcp's gate said or because vexplain-mcp can't
+	// be reached. Every further call, of the model or of a tool, would be spent for nothing.
+	stopped
 )
 
 // run is one investigation of a case.
 type run struct {
 	clock        clock.Clock
-	session      *mcp.ClientSession
+	mcp          *vexplainMCP
 	model        *llm.Client
 	modelName    string
 	handle       string
@@ -77,6 +87,8 @@ type run struct {
 	// steps counts the model's calls in the loop, and usage what the endpoint reported for every call.
 	steps int
 	usage llm.Usage
+	// stop says why the run stopped, once a call's outcome was stopped.
+	stop error
 }
 
 // investigate runs the loop, and at a limit the last call.
@@ -116,8 +128,11 @@ func (r *run) loop(ctx context.Context) (string, error) {
 		}
 		r.steps++
 		r.add(response.Usage)
-		if r.answer(ctx, response.Message) {
+		switch r.answer(ctx, response.Message) {
+		case submitted:
 			return "", nil
+		case stopped:
+			return "", r.stop
 		}
 	}
 }
@@ -162,12 +177,12 @@ func (r *run) add(u llm.Usage) {
 	r.usage.CompletionTokens += u.CompletionTokens
 }
 
-// answer adds the model's message to the conversation, makes each of its tool calls and adds each result, and says
-// whether a call ended the run with its submission. A message without a tool call gets a reminder. A call whose
-// arguments aren't a JSON object is made with {}, and goes into the conversation so, since some endpoints parse the
-// replayed arguments and refuse the whole request. Every call of the message gets its answer, also one that wasn't
-// made.
-func (r *run) answer(ctx context.Context, m llm.Message) bool {
+// answer adds the model's message to the conversation, makes each of its tool calls and adds each result, and returns
+// the outcome of the last call that it made: once a call ended or stopped the run, no further call is made. A message
+// without a tool call gets a reminder. A call whose arguments aren't a JSON object is made with {}, and goes into the
+// conversation so, since some endpoints parse the replayed arguments and refuse the whole request. Every call of the
+// message gets its answer, also one that wasn't made.
+func (r *run) answer(ctx context.Context, m llm.Message) outcome {
 	replayed := llm.Message{Role: roleAssistant, Content: m.Content}
 	args := make([]map[string]json.RawMessage, len(m.ToolCalls))
 	malformed := make([]bool, len(m.ToolCalls))
@@ -182,35 +197,36 @@ func (r *run) answer(ctx context.Context, m llm.Message) bool {
 	r.conversation.add(replayed, "")
 	if len(m.ToolCalls) == 0 {
 		r.conversation.add(llm.Message{Role: roleUser, Content: reminder}, "")
-		return false
+		return goOn
 	}
-	ended := false
+	out := goOn
 	for i, call := range m.ToolCalls {
 		var result, stub string
 		switch {
-		case ended || ctx.Err() != nil:
+		case out != goOn || ctx.Err() != nil:
 			result = notRun
 		case i >= maxCalls:
 			result = tooMany
 		case !slices.ContainsFunc(r.tools, func(t llm.Tool) bool { return t.Name == call.Name }):
 			result = fmt.Sprintf(noTool, call.Name)
 		default:
-			result, stub, ended = r.call(ctx, call.Name, args[i], "")
+			result, stub, out = r.call(ctx, call.Name, args[i], "")
 			if malformed[i] {
 				result = notJSON + result
 			}
 		}
 		r.conversation.add(llm.Message{Role: roleTool, ToolCallID: call.ID, Content: result}, stub)
 	}
-	return ended
+	return out
 }
 
 // call calls a tool of vexplain-mcp with the model's arguments, of which it sets the case, and of a submission what
 // the run took of its model and the limit that ended it, if any. It returns the result as the model reads it, the line
-// that stands for it once compacted, and whether the run has its submission. A call that doesn't answer within
-// toolTimeoutSeconds is a tool error.
+// that stands for it once compacted, and what the call means for the run: a refusal of the gate that says the run
+// can't go on, or a call that can't reach vexplain-mcp, stops it, and r.stop says why. A call that doesn't answer
+// within toolTimeoutSeconds is a tool error.
 func (r *run) call(ctx context.Context, name string, args map[string]json.RawMessage, reason string) (
-	string, string, bool) {
+	string, string, outcome) {
 	withoutRunnerArgsOf(args)
 	sent := make(map[string]any, len(args)+4)
 	for argument, value := range args {
@@ -229,29 +245,40 @@ func (r *run) call(ctx context.Context, name string, args map[string]json.RawMes
 	}
 	timed, cancel := context.WithTimeout(ctx, time.Duration(r.limits.ToolTimeoutSeconds)*time.Second)
 	defer cancel()
-	text, isError, err := callTool(timed, r.session, name, sent)
+	text, isError, err := r.mcp.call(timed, name, sent)
 	switch {
 	case err != nil && ctx.Err() != nil:
-		return notRun, "", false
+		return notRun, "", goOn
 	case err != nil && timed.Err() != nil:
 		return fmt.Sprintf("%sThe call of %s did not answer within %d seconds (toolTimeoutSeconds).", failed, name,
-			r.limits.ToolTimeoutSeconds), stubOf(name, "", true), false
+			r.limits.ToolTimeoutSeconds), stubOf(name, "", true), goOn
 	case err != nil:
-		return fmt.Sprintf("%sThe call of %s failed: %v", failed, name, err), stubOf(name, "", true), false
+		r.stop = fmt.Errorf("vexplain-mcp could not be reached for %s: %w", name, err)
+		return notRun, "", stopped
 	case isError:
-		return failed + text, stubOf(name, text, true), strings.Contains(text, runEnded)
+		switch ended, over := mcpserver.RunOver(text); {
+		case ended:
+			return failed + text, "", submitted
+		case over:
+			r.stop = fmt.Errorf("vexplain-mcp refused %s, and the run can't go on: %s", name, text)
+			return failed + text, "", stopped
+		}
+		return failed + text, stubOf(name, text, true), goOn
 	}
 	var answered struct {
 		Ended bool `json:"ended"`
 	}
-	ended := isSubmission(name) && json.Unmarshal([]byte(text), &answered) == nil && answered.Ended
-	return text, stubOf(name, text, false), ended
+	out := goOn
+	if isSubmission(name) && json.Unmarshal([]byte(text), &answered) == nil && answered.Ended {
+		out = submitted
+	}
+	return text, stubOf(name, text, false), out
 }
 
 // last makes the one last call at a limit, which offers submit_no_verdict alone, and sends on what the model submits
 // with the limit as its reason. When that call fails, answers without the tool, or vexplain-mcp refuses what it
-// submits, the runner submits no verdict itself. The model's prose is never submitted: nothing reads structure out of
-// it. The last call and the submissions end when the gate closes.
+// submits, the runner submits no verdict itself; a refusal that stops the run ends it there. The model's prose is never
+// submitted: nothing reads structure out of it. The last call and the submissions end when the gate closes.
 func (r *run) last(ctx context.Context, limit string) error {
 	ctx, cancel := until(ctx, r.clock, r.deadline.Add(margin))
 	defer cancel()
@@ -261,24 +288,30 @@ func (r *run) last(ctx context.Context, limit string) error {
 			ToolChoice: "required", MaxTokens: r.limits.ReservedTokens})
 		if err == nil {
 			r.add(response.Usage)
-			if args, isObject := submitted(response.Message); isObject {
-				if _, _, ended := r.call(ctx, toolSubmitNoVerdict, args, limit); ended {
+			if args, isObject := noVerdictOf(response.Message); isObject {
+				switch _, _, out := r.call(ctx, toolSubmitNoVerdict, args, limit); out {
+				case submitted:
 					return nil
+				case stopped:
+					return r.stop
 				}
 			}
 		}
 	}
 	message, _ := json.Marshal(fmt.Sprintf(ownNoVerdict, limit)) // a string always marshals
-	text, _, ended := r.call(ctx, toolSubmitNoVerdict, map[string]json.RawMessage{"message": message}, limit)
-	if ended {
+	switch text, _, out := r.call(ctx, toolSubmitNoVerdict, map[string]json.RawMessage{"message": message}, limit); out {
+	case submitted:
 		return nil
+	case stopped:
+		return r.stop
+	default:
+		return fmt.Errorf("the run ended at %s, and vexplain-mcp took no submission: %s", limit, text)
 	}
-	return fmt.Errorf("the run ended at %s, and vexplain-mcp took no submission: %s", limit, text)
 }
 
-// submitted returns the arguments of the message's call of submit_no_verdict, and false when it has none, or its
+// noVerdictOf returns the arguments of the message's call of submit_no_verdict, and false when it has none, or its
 // arguments are no JSON object.
-func submitted(m llm.Message) (map[string]json.RawMessage, bool) {
+func noVerdictOf(m llm.Message) (map[string]json.RawMessage, bool) {
 	for _, call := range m.ToolCalls {
 		if call.Name == toolSubmitNoVerdict {
 			return argumentsOf(call.Arguments)

@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/utils/clock"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -72,18 +73,21 @@ type caseFile struct {
 }
 
 // Run investigates one case and returns once the run has a submission. An error means it has none: get_case failed,
-// the model's config couldn't be read, ctx ended, or vexplain-mcp took no submission, not even the runner's own.
+// the model's config couldn't be read, ctx ended, vexplain-mcp said that the run can't go on or couldn't be reached,
+// or it took no submission, not even the runner's own.
 func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
 	start := d.Clock.Now()
-	session, err := connect(ctx, d, mcpURL)
+	dial := func(ctx context.Context) (*mcp.ClientSession, error) { return connect(ctx, d, mcpURL) }
+	session, err := dial(ctx)
 	if err != nil {
 		return fmt.Errorf("connect to vexplain-mcp: %w", err)
 	}
-	defer func() { _ = session.Close() }()
+	conn := &vexplainMCP{session: session, dial: dial}
+	defer conn.close()
 
 	// The case is read before anything is submitted: a run that can't read it has nothing to end, and the case is
 	// handed out again.
-	text, failed, err := callTool(ctx, session, toolGetCase, map[string]any{argCase: handle})
+	text, failed, err := conn.call(ctx, toolGetCase, map[string]any{argCase: handle})
 	switch {
 	case err != nil:
 		return fmt.Errorf("call %s: %w", toolGetCase, err)
@@ -102,7 +106,7 @@ func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
 	if err != nil {
 		return fmt.Errorf("read the model %q of the case: %w", c.ModelRef, err)
 	}
-	tools, err := offered(ctx, session, c.Tools)
+	tools, err := offered(ctx, conn.session, c.Tools)
 	if err != nil {
 		return fmt.Errorf("list the tools of vexplain-mcp: %w", err)
 	}
@@ -117,7 +121,7 @@ func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
 		options = append(options, llm.WithObserver(d.Observe))
 	}
 	r := &run{
-		clock: d.Clock, session: session, model: llm.New(config, options...), modelName: config.Model,
+		clock: d.Clock, mcp: conn, model: llm.New(config, options...), modelName: config.Model,
 		handle: handle, limits: limits, window: window, tools: tools, deadline: deadline.Add(-margin),
 		conversation: conversation{messages: []llm.Message{
 			{Role: roleSystem, Content: prompt.System(c.Instructions.Contract, c.Instructions.Playbook,

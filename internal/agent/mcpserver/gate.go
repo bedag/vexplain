@@ -18,9 +18,10 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -59,7 +60,48 @@ type run struct {
 // of its playbook, its subject and its finding, so an answer that told these apart would tell any runner which subject
 // has which open finding.
 func notHandedOut(handle string) error {
-	return fmt.Errorf("no case with the handle %q is handed to the caller", handle)
+	return refusal(answerNotHandedOut, handle)
+}
+
+// The gate's answers when a run can't go on, as formats of fmt: each names the handle, and an earlier attempt names
+// the attempts too. The gate builds every such answer from them, and RunOver recognises it by them. A read that failed
+// is no such answer: the call may be made again.
+const (
+	answerNotHandedOut = "no case with the handle %q is handed to the caller"
+	answerDisabled     = "the agent is disabled, so no case is served"
+	answerNoPlaybook   = "the playbook of the case %q no longer exists"
+	answerNoTriage     = "the playbook of the case %q has no triage section"
+	answerNotRunning   = "the case %q is not running"
+	answerAttempt      = "the handle %q is of attempt %d, and the case is at attempt %d"
+	answerNoStart      = "the case %q has no start, so nobody knows its deadline"
+	answerDeadline     = "the deadline of the case %q has passed"
+	answerEnded        = "the run %q has ended: it has its submission"
+)
+
+// refusal returns the gate's answer of the format.
+func refusal(format string, args ...any) error { return fmt.Errorf(format, args...) }
+
+// overAnswers recognise the answers by which the gate refuses a call because the run can't go on, each a whole text.
+var overAnswers = func() map[string]*regexp.Regexp {
+	pattern := strings.NewReplacer("%q", `"(?:[^"\\]|\\.)*"`, "%d", `-?[0-9]+`)
+	answers := map[string]*regexp.Regexp{}
+	for _, format := range []string{answerNotHandedOut, answerDisabled, answerNoPlaybook, answerNoTriage,
+		answerNotRunning, answerAttempt, answerNoStart, answerDeadline, answerEnded} {
+		answers[format] = regexp.MustCompile("^" + pattern.Replace(regexp.QuoteMeta(format)) + "$")
+	}
+	return answers
+}()
+
+// RunOver tells from the text of a tool error whether the gate refused the call because the run can't go on, so that
+// no later call of the run is taken either, and whether that is because the run has its submission. Every refusal of
+// the gate is such a one, except that a read failed, after which the call may be made again.
+func RunOver(text string) (ended, over bool) {
+	for format, answer := range overAnswers {
+		if answer.MatchString(text) {
+			return format == answerEnded, true
+		}
+	}
+	return false, false
 }
 
 // The gate gets the Assessment of a call from the API server itself, and the AgentProfile and the Playbook of its case
@@ -75,7 +117,8 @@ func notHandedOut(handle string) error {
 func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) {
 	name, attempt, err := cases.ParseHandle(handle)
 	if err != nil {
-		return nil, err
+		// A text that is no handle names no case that the caller runs.
+		return nil, notHandedOut(handle)
 	}
 	// A name that no object can have is never sent to the API server.
 	if len(validation.IsDNS1123Subdomain(name)) > 0 {
@@ -110,37 +153,37 @@ func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) 
 	case err != nil:
 		return nil, s.unavailable(ctx, "read whether the agent is disabled", err)
 	case disabled:
-		return nil, errors.New("the agent is disabled, so no case is served")
+		return nil, refusal(answerDisabled)
 	}
 	r.playbook = &configv1alpha1.Playbook{}
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: r.assessment.Spec.PlaybookRef.Name}, r.playbook); {
 	case apierrors.IsNotFound(err):
-		return nil, fmt.Errorf("the playbook of the case %q no longer exists", handle)
+		return nil, refusal(answerNoPlaybook, handle)
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the playbook of the case", err)
 	}
 	if r.playbook.Spec.Triage == nil {
-		return nil, fmt.Errorf("the playbook of the case %q has no triage section", handle)
+		return nil, refusal(answerNoTriage, handle)
 	}
 	if ready := meta.FindStatusCondition(r.assessment.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
 		ready.Reason != triagev1alpha1.ReasonRunning {
-		return nil, fmt.Errorf("the case %q is not running", handle)
+		return nil, refusal(answerNotRunning, handle)
 	}
 	if current := ptr.Deref(r.assessment.Status.Attempt, 0); current != attempt {
-		return nil, fmt.Errorf("the handle %q is of attempt %d, and the case is at attempt %d", handle, attempt, current)
+		return nil, refusal(answerAttempt, handle, attempt, current)
 	}
 	if r.assessment.Status.StartTime == nil {
-		return nil, fmt.Errorf("the case %q has no start, so nobody knows its deadline", handle)
+		return nil, refusal(answerNoStart, handle)
 	}
 	deadline := r.assessment.Status.StartTime.Add(time.Duration(r.limits.TimeoutSeconds) * time.Second)
 	if s.o.Clock.Now().After(deadline) {
-		return nil, fmt.Errorf("the deadline of the case %q has passed", handle)
+		return nil, refusal(answerDeadline, handle)
 	}
 	if r.entries, err = s.o.Ledger.Entries(ctx, name, attempt); err != nil {
 		return nil, s.unavailable(ctx, "read the ledger", err)
 	}
 	if slices.ContainsFunc(r.entries, func(e ledger.Entry) bool { return e.Kind == fleetv1alpha1.LedgerEntrySubmission }) {
-		return nil, fmt.Errorf("the run %q has ended: it has its submission", handle)
+		return nil, refusal(answerEnded, handle)
 	}
 	return r, nil
 }

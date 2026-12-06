@@ -24,16 +24,17 @@ import (
 	"maps"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
@@ -299,49 +300,92 @@ func TestWhenGetCaseFailsNothingIsSubmitted(t *testing.T) {
 	require.Empty(t, f.entries(t))
 }
 
-// A run whose submission is in the ledger has ended, also when the runner didn't see the answer of the call that wrote
-// it.
-func TestARunThatHasItsSubmissionEnds(t *testing.T) {
-	var kept ledger.Ledger
-	keep := func(s *mcpservertest.Setup) { s.Options = func(o *mcpserver.Options) { kept = o.Ledger } }
-	f := run(t, options{prepare: []func(*mcpservertest.Setup){keep}}, func(int, request) answer {
-		_, err := kept.Append(context.Background(), mcpservertest.Default().Assessment.Name, 1, ledger.Entry{
-			Kind: fleetv1alpha1.LedgerEntrySubmission, Tool: submitNoVerdict, OK: true,
-			Output: []byte(`{"noVerdict":{"reason":"GaveUp","message":"Nothing settles it."}}`), Time: mcpservertest.Start})
-		if err != nil {
-			panic(err)
-		}
-		return call(queryEvidence, presence)
-	})
-	require.NoError(t, f.err)
-	require.Len(t, f.model.requests(), 1, "the refused call ends the run")
-	require.Equal(t, "GaveUp", f.submission(t).NoVerdict.Reason)
+// A run stops at the gate's first word that it can't go on: no further call of the model, nor of a tool, would be
+// worth its cost. It returns nil when the run has its submission, and an error otherwise.
+func TestARunStopsAtTheGatesFirstWordThatItCantGoOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*mcpservertest.Served) error
+		ended  bool
+	}{
+		"the case handed out again": {change: func(s *mcpservertest.Served) error {
+			a := &triagev1alpha1.Assessment{}
+			if err := s.Client.Get(context.Background(), client.ObjectKey{Name: s.Assessment.Name}, a); err != nil {
+				return err
+			}
+			a.Status.Attempt = ptr.To(int32(2))
+			return s.Client.Update(context.Background(), a)
+		}},
+		"the agent disabled": {change: func(s *mcpservertest.Served) error {
+			s.Disabled.Store(true)
+			return nil
+		}},
+		"the deadline passed": {change: func(s *mcpservertest.Served) error {
+			s.Clock.SetTime(mcpservertest.Start.Add(901 * time.Second))
+			return nil
+		}},
+		"the run ended by another submission": {ended: true, change: func(s *mcpservertest.Served) error {
+			name, attempt, err := cases.ParseHandle(s.Handle)
+			if err != nil {
+				return err
+			}
+			_, err = s.Ledger.Append(context.Background(), name, attempt, ledger.Entry{
+				Kind: fleetv1alpha1.LedgerEntrySubmission, Tool: submitNoVerdict, OK: true,
+				Output: []byte(`{"noVerdict":{"reason":"GaveUp","message":"Nothing settles it."}}`), Time: mcpservertest.Start})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var f *fixture
+			var changed error
+			f = newFixture(t, options{}, func(int, request) answer {
+				changed = tc.change(f.served)
+				// Two calls in one message: the second is never made.
+				return answer{calls: [][2]string{call(queryEvidence, presence).calls[0],
+					call(searchEvidence, searching("lib")).calls[0]}}
+			})
+			f.start(t)
+			require.NoError(t, changed)
+
+			require.Len(t, f.model.requests(), 1, "the model is called no more after the refusal")
+			calls := f.mcp.calls()
+			require.Equal(t, queryEvidence, calls[len(calls)-1].tool, "no tool is called after the refusal")
+			if tc.ended {
+				require.NoError(t, f.err)
+				require.Equal(t, "GaveUp", f.submission(t).NoVerdict.Reason)
+				return
+			}
+			require.ErrorContains(t, f.err, "can't go on")
+			require.NotContains(t, f.err.Error(), f.key)
+			require.NotContains(t, f.err.Error(), f.token)
+			name, attempt, err := cases.ParseHandle(f.served.Handle)
+			require.NoError(t, err)
+			none, err := f.served.Ledger.Submission(t.Context(), name, attempt)
+			require.NoError(t, err)
+			require.Nil(t, none, "the run has no submission")
+		})
+	}
 }
 
-// A run that can't get a submission in, not even the runner's own, says so: it has none.
-func TestWhenNoSubmissionGetsInRunReturnsAnError(t *testing.T) {
-	var disabled atomic.Bool
-	switchable := func(s *mcpservertest.Setup) {
-		s.Options = func(o *mcpserver.Options) {
-			o.Disabled = func(context.Context) (bool, error) { return disabled.Load(), nil }
-		}
-	}
-	f := run(t, options{limits: &configv1alpha1.AgentLimits{MaxSteps: ptr.To(int32(1))},
-		prepare: []func(*mcpservertest.Setup){switchable}}, func(_ int, r request) answer {
-		if isLast(r) {
-			return call(submitNoVerdict, gaveUp)
-		}
-		disabled.Store(true)
+// A call that can't reach vexplain-mcp is made again twice, and then the run stops as at the gate's word.
+func TestARunStopsWhenVexplainMCPCantBeReached(t *testing.T) {
+	var f *fixture
+	f = newFixture(t, options{}, func(int, request) answer {
+		f.mcp.down.Store(true)
 		return call(queryEvidence, presence)
 	})
-	require.ErrorContains(t, f.err, "took no submission")
+	f.start(t)
+
+	require.ErrorContains(t, f.err, "could not be reached")
 	require.NotContains(t, f.err.Error(), f.key)
 	require.NotContains(t, f.err.Error(), f.token)
-	name, attempt, err := cases.ParseHandle(f.served.Handle)
-	require.NoError(t, err)
-	none, err := f.served.Ledger.Submission(t.Context(), name, attempt)
-	require.NoError(t, err)
-	require.Nil(t, none)
+	require.Len(t, f.model.requests(), 1, "the model is called no more")
+	tries := 0
+	for _, c := range f.mcp.calls() {
+		if c.tool == queryEvidence {
+			tries++
+		}
+	}
+	require.Equal(t, 3, tries, "the call and two tries again")
 }
 
 func TestACallThatTakesTooLongComesBackAsAToolError(t *testing.T) {

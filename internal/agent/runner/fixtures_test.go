@@ -22,12 +22,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -244,6 +246,8 @@ type sent struct {
 // recorder records every request to vexplain-mcp before it passes it on.
 type recorder struct {
 	next http.RoundTripper
+	// down makes every request fail before it reaches vexplain-mcp, as when it can't be reached.
+	down atomic.Bool
 	mu   sync.Mutex
 	sent []sent
 }
@@ -271,6 +275,9 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	r.mu.Lock()
 	r.sent = append(r.sent, s)
 	r.mu.Unlock()
+	if r.down.Load() {
+		return nil, errors.New("connection refused")
+	}
 	return r.next.RoundTrip(req)
 }
 
@@ -307,8 +314,9 @@ type fixture struct {
 	clock  *clocktesting.FakeClock
 	// token is the runner's token for vexplain-mcp, and key the model's API key.
 	token, key string
-	// err is what Run returned.
-	err error
+	// deps are what Run is given, and err what it returned.
+	deps runner.Deps
+	err  error
 }
 
 // random returns a value from crypto/rand, as a test's token or key.
@@ -322,6 +330,15 @@ func random(t *testing.T) string {
 
 // run investigates the default case with the runner against the scripted model.
 func run(t *testing.T, o options, script func(n int, r request) answer) *fixture {
+	t.Helper()
+	f := newFixture(t, o, script)
+	f.start(t)
+	return f
+}
+
+// newFixture serves the default case and the scripted model, for start to investigate: a script that reads the fixture
+// is given one that exists before the script is called.
+func newFixture(t *testing.T, o options, script func(n int, r request) answer) *fixture {
 	t.Helper()
 	prepare := o.prepare
 	if o.limits != nil {
@@ -337,7 +354,7 @@ func run(t *testing.T, o options, script func(n int, r request) answer) *fixture
 	if window == 0 {
 		window = 200000
 	}
-	deps := runner.Deps{
+	f.deps = runner.Deps{
 		Model: func(_ context.Context, modelRef string) (llm.Config, int, error) {
 			if modelRef != mcpservertest.Profile {
 				return llm.Config{}, 0, fmt.Errorf("no ModelConfig %q", modelRef)
@@ -348,8 +365,13 @@ func run(t *testing.T, o options, script func(n int, r request) answer) *fixture
 		HTTPClient: &http.Client{Transport: f.mcp},
 		Clock:      f.clock,
 	}
-	f.err = runner.Run(t.Context(), deps, f.served.Handle, f.served.URL)
 	return f
+}
+
+// start investigates the case.
+func (f *fixture) start(t *testing.T) {
+	t.Helper()
+	f.err = runner.Run(t.Context(), f.deps, f.served.Handle, f.served.URL)
 }
 
 // entries returns the run's ledger.
