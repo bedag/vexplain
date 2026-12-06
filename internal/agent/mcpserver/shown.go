@@ -110,8 +110,8 @@ func stale(e ledger.Entry) bool {
 //
 // What is withheld is decided by the entry and by the catalog's word on the entry's type, and never by the playbook,
 // which can change during a run. Where that can't be decided, nothing of the entry is shown, and the error says why:
-// an entry without its record, a type that nothing serves now or whose word can't be read yet, a finding that doesn't name the list it is of, and
-// data that is no JSON.
+// an entry without its record, a type that nothing serves now or whose word can't be read yet, a finding that doesn't
+// name the list it is of, and data that is no JSON.
 func (s *Server) text(e ledger.Entry) ([]byte, error) {
 	if e.Kind != fleetv1alpha1.LedgerEntryEvidence {
 		return e.Output, nil

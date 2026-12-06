@@ -437,7 +437,8 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 
 // A field is marked inside arrays and objects at any depth, and in each schema of allOf, anyOf and oneOf. A schema that
 // doesn't read, that marks the whole data, that marks a field where the walk doesn't look, as under prefixItems or
-// then, or that marks one with another value than true, withholds the whole data.
+// then, that marks one with another value than true, or whose mark inlining drops, as a $ref's target's properties
+// beside the site's own, or that marks a definition that nothing references, withholds the whole data.
 func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	c := hubAPI(t)
 	marked := `{"x-vexplain-withheld": true}`
@@ -454,6 +455,11 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.prefixed.v1alpha1":    `{"type": "array", "prefixItems": [{"properties": {"owner": ` + marked + `}}]}`,
 		"example.conditional.v1alpha1": `{"if": {"required": ["a"]}, "then": {"properties": {"owner": ` + marked + `}}}`,
 		"example.quoted.v1alpha1":      `{"properties": {"owner": {"x-vexplain-withheld": "true"}}}`,
+		"example.shadowed.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#/$defs/cell", "properties": {"value": {"type": "string"}}}}}`,
+		"example.typed.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#/$defs/cell", "type": "object"}}}`,
+		"example.unused.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}}, "properties": {"a": {"type": "string"}}}`,
 	} {
 		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
 			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
@@ -468,6 +474,9 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.prefixed.v1alpha1":    {""},
 		"example.conditional.v1alpha1": {""},
 		"example.quoted.v1alpha1":      {""},
+		"example.shadowed.v1alpha1":    {""},
+		"example.typed.v1alpha1":       {"/a/secret"},
+		"example.unused.v1alpha1":      {""},
 	} {
 		got, ok, _ := h.Type(evidenceType)
 		require.True(t, ok, evidenceType)

@@ -362,9 +362,9 @@ func (h *Hub) builtInMarks(evidenceType string) []string {
 }
 
 // markedIn returns the pointers of the fields that the JSON Schema raw marks with WithheldKeyword, with * for every
-// element of an array and every member of an object. It returns "", the whole data, when the schema doesn't read, and
-// when the walk found fewer marks than the schema holds, as under a keyword that it doesn't follow, or a mark isn't
-// the boolean true: a mark that can't be placed withholds all.
+// element of an array and every member of an object. It returns "", the whole data, when the schema doesn't read, when
+// the walk found fewer marks than the schema holds, as declared or inlined, as under a keyword that it doesn't follow,
+// when inlining dropped a mark, and when a mark isn't the boolean true: a mark that can't be placed withholds all.
 func markedIn(raw []byte) []string {
 	s, ok := catalog.Schema(raw).(*openapi.Schema)
 	if !ok || s == nil || s.Schema == nil {
@@ -372,12 +372,19 @@ func markedIn(raw []byte) []string {
 	}
 	var out []string
 	marked(s.Schema, "", &out)
+	var declared, doc any
 	inlined, err := json.Marshal(s.Schema)
-	var doc any
 	if err == nil {
 		err = json.Unmarshal(inlined, &doc)
 	}
-	if marks, allTrue := countMarks(doc); err != nil || !allTrue || marks > len(out) {
+	if err == nil {
+		err = json.Unmarshal(raw, &declared)
+	}
+	// Inlining can drop a mark, as a $ref's target's properties beside the site's own, so the marks are also counted in
+	// the schema as declared; one in a definition that nothing references counts too, which withholds all.
+	marks, allTrue := countMarks(doc)
+	declaredMarks, declaredTrue := countMarks(declared)
+	if err != nil || !allTrue || !declaredTrue || marks > len(out) || declaredMarks > len(out) || marks < declaredMarks {
 		return []string{""}
 	}
 	return out
