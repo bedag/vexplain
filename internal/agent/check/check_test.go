@@ -211,6 +211,33 @@ func TestAPassNeedsMoreThanContext(t *testing.T) {
 	}
 }
 
+// Only a fresh record and a tool's result support a pass: an entry of any other kind, a submission or one that this
+// version doesn't know, supports nothing.
+func TestAPassRestsOnlyOnTheKindsThatSupportIt(t *testing.T) {
+	submitted := call(ev1, true)
+	submitted.Kind = fleetv1alpha1.LedgerEntrySubmission
+	invented := call(ev2, true)
+	invented.Kind = "Proof"
+	entries := []ledger.Entry{submitted, invented}
+	for _, id := range []string{ev1, ev2} {
+		for _, outcome := range []string{pass, skip} {
+			require.Equal(t, []string{supportCheck}, checks(check.Check(citing(outcome, id), theCase, entries, held(t))),
+				"%s citing %s", outcome, id)
+		}
+	}
+}
+
+// A validation that holds over an empty ledger, as an all() does, gives no pass: the pass has nothing to cite.
+func TestAValidationThatHoldsVacuouslyGivesNoPass(t *testing.T) {
+	v := compiled(t, configv1alpha1.TriageValidation{Name: "all-covered",
+		Expression: `ledger.all(e, e.kind == "Evidence" && e.coveragePercent >= 90)`, Message: "Every record must cover."})
+	for _, outcome := range []string{pass, skip} {
+		problems := check.Check(citing(outcome), theCase, nil, v)
+		require.NotEmpty(t, problems, outcome)
+		require.Contains(t, checks(problems), supportCheck, outcome)
+	}
+}
+
 func TestAPlaybookWithoutValidationsGetsNoPassAndNoSkip(t *testing.T) {
 	entries := []ledger.Entry{sbom(ev1, 95)}
 	for _, none := range []*check.Validations{nil, compiled(t)} {

@@ -71,6 +71,8 @@ const (
 	fetchTool     = "e2e-advisories__fetch"
 	// triageSuspicious is the ConfigMap of the case of secrets in configuration.
 	triageSuspicious = "e2e-triage-suspicious"
+	// triageHeld is the ConfigMap whose random value config-secrets reads, and no request to the model may hold.
+	triageHeld = "e2e-triage-held"
 	// The scripts' ConfigMap, which the scripted model and the foreign agent read through the API, and the scripted
 	// model's Service, whose kept requests and gate the suite reaches through the API server's service proxy.
 	scriptsConfigMap = "e2e-triage-scripts"
@@ -401,6 +403,13 @@ spec:
 			scriptStep{Tool: queryEvidence, Arguments: map[string]any{argType: evidence.TypePresence}},
 			scriptStep{Tool: "submit_no_verdict", Arguments: map[string]any{
 				argMessage: "The records don't say whether the package is used.", "missingEvidence": []string{"its use"}}})
+		By("writing a ConfigMap whose credential-like key holds a random value, which config-secrets reads")
+		held := rand.Text()
+		Expect(k8s.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: teamT, Name: triageHeld},
+			Data: map[string]string{"api_token": held}})).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElement(HaveField("Subject.Name", triageHeld)))
+		}).WithTimeout(collectTimeout).Should(Succeed())
 		By("checking that linked's presence in the hub holds the owner's label, which the model may not see")
 		Eventually(func(g Gomega) {
 			presence := hubRecordOf(g, evidence.TypePresence, imageOf(images[0]), workloads, ptr.To(hubCluster))
@@ -419,6 +428,7 @@ spec:
 		Expect(kept).To(ContainSubstring(evidence.TypePresence), "the model was never sent a presence record")
 		Expect(holdsAPartOf(kept, owner)).To(BeFalse(), "a request to the model holds a part of the owner's label")
 		Expect(holdsAPartOf(kept, secret)).To(BeFalse(), "a request to the model holds a part of the Secret's value")
+		Expect(holdsAPartOf(kept, held)).To(BeFalse(), "a request to the model holds a part of the ConfigMap's value")
 	})
 
 	It("hands a case to a foreign agent that holds the call", func() {

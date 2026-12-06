@@ -116,14 +116,21 @@ func checkAddresses(server *configv1alpha1.MCPServer, tool string, arguments map
 		if !given {
 			continue
 		}
+		// null decodes into a string without an error, as "", and is no address.
 		var address string
-		if err := json.Unmarshal(raw, &address); err != nil {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &address) != nil {
 			return fmt.Errorf("the argument %s of %s holds an address, and is no string", named.Argument, tool)
 		}
 		if !fromCase(address) {
 			return fmt.Errorf("the argument %s of %s holds an address that no evidence of the case holds: "+
 				"a tool is sent only to an address that the case's finding or one of its records names", named.Argument, tool)
 		}
+		// The server gets the value that was checked, written anew, so that the two can't differ.
+		checked, err := json.Marshal(address)
+		if err != nil {
+			return err
+		}
+		arguments[named.Argument] = checked
 	}
 	return nil
 }

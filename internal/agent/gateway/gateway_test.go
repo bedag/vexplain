@@ -92,6 +92,27 @@ func TestAnAddressTheModelWroteIsRefused(t *testing.T) {
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
 }
 
+// null is no address, whatever the case holds: it would pass the check as "" and reach the server as null.
+func TestANullAddressIsRefused(t *testing.T) {
+	up := serveUpstream(t)
+	g := over(t, checkingAddresses(up.registered(advisories, toolFetch)))
+	anything := func(string) bool { return true }
+	_, err := g.Call(t.Context(), advisoriesFetch, json.RawMessage(`{"url":null}`), anything)
+	require.ErrorContains(t, err, argURL)
+	require.Zero(t, up.requests.Load(), "the server was asked nothing")
+}
+
+// The server gets the address as it was checked: written anew from the value that the check read.
+func TestTheCheckedAddressIsTheOneSent(t *testing.T) {
+	up := serveUpstream(t)
+	g := over(t, checkingAddresses(up.registered(advisories, toolFetch)))
+	fromCase := func(address string) bool { return address == source }
+	escaped := strings.ReplaceAll(source, "/", `\/`)
+	_, err := g.Call(t.Context(), advisoriesFetch, json.RawMessage(`{"url":"`+escaped+`"}`), fromCase)
+	require.NoError(t, err)
+	require.Equal(t, []string{source}, up.sawFetched())
+}
+
 func TestAnAddressFromTheCaseIsFetched(t *testing.T) {
 	up := serveUpstream(t)
 	g := over(t, checkingAddresses(up.registered(advisories, toolFetch)))

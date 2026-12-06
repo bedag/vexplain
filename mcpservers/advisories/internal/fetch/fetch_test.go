@@ -418,6 +418,10 @@ func TestOnlyAPublicAddressIsConnectedTo(t *testing.T) {
 		"64:ff9b::169.254.169.254": false,
 		"64:ff9b::100.64.0.1":      false,
 		"64:ff9b::198.18.0.1":      false,
+		// An IPv4-compatible address, deprecated, is refused outright, whatever it wraps.
+		"::10.96.0.1":   false,
+		"::127.0.0.1":   false,
+		"::203.0.113.7": false,
 	} {
 		require.Equal(t, want, fetch.Public(netip.MustParseAddr(address)), address)
 	}

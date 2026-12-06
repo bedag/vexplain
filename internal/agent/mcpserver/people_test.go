@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -293,6 +294,58 @@ func TestEachToolChecksTheCallersOwnRight(t *testing.T) {
 	// Another user holds nothing, and a right of the Assessment's name is no right to every name.
 	require.Contains(t, refused(t, s.Session(t, "nobody-"+flat(t)), getAssessment,
 		map[string]any{argName: s.Assessment.Name}), "get assessments")
+}
+
+// The name that a tool reads is the one that its SubjectAccessReview names: a right to one Assessment by its name is no
+// right to another.
+func TestARightByNameIsARightToThatNameAlone(t *testing.T) {
+	other := &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: "container-cves-other"}}
+	s := persons(t, func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, other) })
+	api := apiServer(t)
+	name := "grant-" + flat(t)
+	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{triageGroup}, Resources: []string{resAssessments},
+			ResourceNames: []string{s.Assessment.Name}, Verbs: []string{verbGet}}}}))
+	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		Subjects: []rbacv1.Subject{user(t)}}))
+	require.Eventually(t, func() bool {
+		ok, err := identity.Allowed(t.Context(), api, identity.Caller{Name: userOf(t)}, verbGet, triageGroup,
+			resAssessments, "", s.Assessment.Name)
+		return err == nil && ok
+	}, wait, tick)
+	person := s.Session(t, userOf(t))
+
+	got := answer(t, person, getAssessment, map[string]any{argName: s.Assessment.Name})
+	require.Equal(t, s.Assessment.Name, got["metadata"].(map[string]any)["name"])
+	require.Contains(t, refused(t, person, getAssessment, map[string]any{argName: other.Name}), "get assessments")
+}
+
+// A caller is a runner or a person, which only the AgentProfiles tell: while they can't be listed, a caller gets no
+// tool at all, since a runner could otherwise be given a person's.
+func TestACallerGetsNoToolWhileTheProfilesCantBeListed(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		previous := c.Options
+		c.Options = func(o *mcpserver.Options) {
+			if previous != nil {
+				previous(o)
+			}
+			o.Client = unlistedProfiles{o.Client}
+		}
+	})
+	grant(t, user(t), allRights()...)
+	require.Empty(t, toolNames(t, s.Session(t, userOf(t))))
+	require.Empty(t, toolNames(t, s.Session(t, foreignRunner)))
+}
+
+// unlistedProfiles is a Kubernetes API whose list of AgentProfiles fails.
+type unlistedProfiles struct{ client.Client }
+
+func (u unlistedProfiles) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, isProfiles := list.(*configv1alpha1.AgentProfileList); isProfiles {
+		return errors.New("the AgentProfiles can't be listed")
+	}
+	return u.Client.List(ctx, list, opts...)
 }
 
 func TestAGroupsRightIsTheCallersRight(t *testing.T) {

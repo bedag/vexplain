@@ -98,11 +98,12 @@ func (f failure) Error() string { return string(f) }
 const errInside failure = "the host's name resolves to an address that is not public"
 
 // inside are the ranges that the internet doesn't route and that the standard library doesn't name: the space that
-// carriers share, which some clusters give their pods, "this network", the benchmarking networks, the reserved class E
-// and IPv6's deprecated site-local addresses.
+// carriers share, which some clusters give their pods, "this network", the benchmarking networks, the reserved class E,
+// IPv6's deprecated site-local addresses, and its deprecated IPv4-compatible ones, which a stack may reach as the IPv4
+// address that they wrap.
 var inside = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("::/96"),
 }
 
 // nat64 is the well-known prefix through which a cluster of IPv6 alone reaches IPv4 hosts: its last 32 bits are one.
