@@ -42,8 +42,9 @@ import (
 	"github.com/bedag/vexplain/internal/agent/prompt"
 )
 
-// caseTools are the tools that every case offers the model.
-var caseTools = []string{getCase, queryEvidence, searchEvidence, readEvidence, submitProposal, submitNoVerdict}
+// caseTools are the case tools that vexplain's runner offers its model: all but get_case, since the runner has read
+// the case and gives it in the first message.
+var caseTools = []string{queryEvidence, searchEvidence, readEvidence, submitProposal, submitNoVerdict}
 
 func TestARunEndsWithItsSubmissionInTheLedger(t *testing.T) {
 	f := run(t, options{}, func(n int, _ request) answer {
@@ -58,10 +59,13 @@ func TestARunEndsWithItsSubmissionInTheLedger(t *testing.T) {
 	require.Len(t, requests, 2)
 	require.Equal(t, "system", requests[0].Messages[0].Role)
 	require.Equal(t, "user", requests[0].Messages[1].Role)
-	require.Contains(t, ptr.Deref(requests[0].Messages[1].Content, ""), "CVE-2026-0001", "the case comes first")
+	first := ptr.Deref(requests[0].Messages[1].Content, "")
+	require.Contains(t, first, "CVE-2026-0001", "the case comes first")
+	require.Contains(t, first, "passes the case to every tool", "the model learns that it holds the case")
 	for _, r := range requests {
 		require.Equal(t, "auto", r.ToolChoice)
-		require.Equal(t, prompt.StepMaxTokens, r.MaxTokens)
+		require.Equal(t, 4000, r.MaxTokens, "max_tokens is reservedTokens, the reserve that the window check counts")
+		require.NotContains(t, r.toolNames(), getCase, "the runner has read the case")
 	}
 	require.Contains(t, requests[1].toolResults()[0], evPresence, "the model reads what the tool answered")
 
@@ -95,7 +99,12 @@ func TestTheModelNeverSeesTheCaseArgument(t *testing.T) {
 				Required   []string       `json:"required"`
 			}
 			require.NoError(t, json.Unmarshal(tool.Function.Parameters, &schema))
-			for _, argument := range []string{argCase, argUsage, argModel, argReason} {
+			require.NotContains(t, schema.Properties, argCase, tool.Function.Name)
+			require.NotContains(t, schema.Required, argCase, tool.Function.Name)
+			if tool.Function.Name != submitProposal && tool.Function.Name != submitNoVerdict {
+				continue
+			}
+			for _, argument := range []string{argUsage, argModel, argReason} {
 				require.NotContains(t, schema.Properties, argument, tool.Function.Name)
 				require.NotContains(t, schema.Required, argument, tool.Function.Name)
 			}
@@ -131,8 +140,9 @@ func TestAModelCantNameALimit(t *testing.T) {
 const (
 	fetchTool     = "advisories__fetch"
 	unallowedTool = "internal__lookup"
-	// advisory is the address that the model fetches.
-	advisory = "https://security.example/CVE-2026-0001"
+	// advisory is the address that the model fetches, and pageModel the fetch tool's own argument named model.
+	advisory  = "https://security.example/CVE-2026-0001"
+	pageModel = "page-v2"
 )
 
 // forwarder serves two tools of MCP servers, of which the case's profile allows one, and records the calls.
@@ -148,7 +158,9 @@ func (*forwarder) Allowed(context.Context, *configv1alpha1.AgentProfile) ([]stri
 }
 
 func (*forwarder) Tools(context.Context, ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
-	schema := json.RawMessage(`{"type": "object", "properties": {"url": {"type": "string"}}}`)
+	// An argument named model is the tool's own: only a submission's model is the runner's to set.
+	schema := json.RawMessage(`{"type": "object", "properties": {"url": {"type": "string"}, "model": {"type": "string"}},
+		"required": ["model"]}`)
 	return []*mcp.Tool{
 		{Name: fetchTool, Description: "Fetch a page.", InputSchema: schema},
 		{Name: unallowedTool, Description: "Look something up.", InputSchema: schema},
@@ -176,9 +188,9 @@ func TestTheModelIsOfferedTheToolsThatItsCaseAllows(t *testing.T) {
 	f := run(t, options{prepare: []func(*mcpservertest.Setup){forwarding(fwd)}}, func(n int, _ request) answer {
 		switch n {
 		case 1:
-			return call(fetchTool, map[string]any{argURL: advisory})
+			return call(fetchTool, map[string]any{argURL: advisory, argModel: pageModel})
 		case 2:
-			return call(unallowedTool, map[string]any{argURL: advisory})
+			return call(unallowedTool, map[string]any{argURL: advisory, argModel: pageModel})
 		}
 		return call(submitProposal, fail)
 	})
@@ -186,11 +198,22 @@ func TestTheModelIsOfferedTheToolsThatItsCaseAllows(t *testing.T) {
 
 	requests := f.model.requests()
 	require.ElementsMatch(t, append([]string{fetchTool}, caseTools...), requests[0].toolNames())
+	var fetchSchema struct {
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	}
+	for _, tool := range requests[0].Tools {
+		if tool.Function.Name == fetchTool {
+			require.NoError(t, json.Unmarshal(tool.Function.Parameters, &fetchSchema))
+		}
+	}
+	require.Contains(t, fetchSchema.Properties, argModel, "a tool's own argument named model is offered")
+	require.Equal(t, []string{argModel}, fetchSchema.Required)
 	require.Contains(t, requests[1].toolResults()[0], "the page")
 	require.Contains(t, requests[2].toolResults()[1], unallowedTool, "a tool that isn't offered is not called")
 	require.Len(t, fwd.calls, 1)
-	require.JSONEq(t, `{"url":"https://security.example/CVE-2026-0001"}`, string(fwd.calls[0]),
-		"the MCP server gets the tool's own arguments")
+	require.JSONEq(t, `{"url":"https://security.example/CVE-2026-0001","model":"page-v2"}`, string(fwd.calls[0]),
+		"the MCP server gets the tool's own arguments, model included")
 }
 
 // The model's API key goes to the model alone, and the runner's token to vexplain-mcp alone.
@@ -394,7 +417,7 @@ func TestACallThatTakesTooLongComesBackAsAToolError(t *testing.T) {
 	f := run(t, options{limits: &configv1alpha1.AgentLimits{ToolTimeoutSeconds: ptr.To(int32(1))},
 		prepare: []func(*mcpservertest.Setup){forwarding(fwd)}}, func(n int, _ request) answer {
 		if n == 1 {
-			return call(fetchTool, map[string]any{argURL: advisory})
+			return call(fetchTool, map[string]any{argURL: advisory, argModel: pageModel})
 		}
 		return call(submitNoVerdict, gaveUp)
 	})

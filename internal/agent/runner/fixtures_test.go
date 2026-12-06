@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
@@ -87,7 +88,8 @@ type (
 		Tools      []tool    `json:"tools"`
 		ToolChoice string    `json:"tool_choice"`
 		MaxTokens  int       `json:"max_tokens"`
-		// size is the length of the request's body, and authorization its header.
+		// body is the request's body, size its length, and authorization its header.
+		body          string
 		size          int
 		authorization string
 	}
@@ -151,6 +153,8 @@ type answer struct {
 	// size / 4 as its prompt, as an endpoint counts what it reads.
 	prompt, completion int
 	measured           bool
+	// noUsage reports no usage at all, as some endpoints do.
+	noUsage bool
 }
 
 // call returns an answer that calls a tool with the arguments, marshalled.
@@ -186,7 +190,7 @@ func (m *model) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	req.size, req.authorization = len(body), r.Header.Get("Authorization")
+	req.body, req.size, req.authorization = string(body), len(body), r.Header.Get("Authorization")
 	m.mu.Lock()
 	m.seen = append(m.seen, req)
 	n := len(m.seen)
@@ -220,11 +224,15 @@ func (m *model) handle(w http.ResponseWriter, r *http.Request) {
 	case read == 0 && written == 0:
 		read, written = 10, 5
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	response := map[string]any{
 		"choices": []map[string]any{{"message": msg, "finish_reason": "stop"}},
 		"usage":   map[string]any{"prompt_tokens": read, "completion_tokens": written},
-	})
+	}
+	if a.noUsage {
+		delete(response, "usage")
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 // requests returns the requests that the endpoint got.
@@ -304,6 +312,8 @@ type options struct {
 	clock *clocktesting.FakeClock
 	// prepare changes the served case.
 	prepare []func(*mcpservertest.Setup)
+	// realClock runs the runner without a clock of its own, on the real one, with the case handed out now.
+	realClock bool
 }
 
 // fixture is a run of the runner on the default case.
@@ -341,12 +351,19 @@ func run(t *testing.T, o options, script func(n int, r request) answer) *fixture
 func newFixture(t *testing.T, o options, script func(n int, r request) answer) *fixture {
 	t.Helper()
 	prepare := o.prepare
+	now := time.Now()
+	if o.realClock {
+		prepare = append(prepare, func(s *mcpservertest.Setup) { s.Assessment.Status.StartTime = ptr.To(metav1.NewTime(now)) })
+	}
 	if o.limits != nil {
 		prepare = append(prepare, func(s *mcpservertest.Setup) { s.Profile.Spec.Limits = o.limits })
 	}
 	f := &fixture{model: newModel(t, script), served: mcpservertest.Serve(t, prepare...), clock: o.clock, key: random(t)}
 	if f.clock == nil {
 		f.clock = clocktesting.NewFakeClock(mcpservertest.Start)
+	}
+	if o.realClock {
+		f.served.Clock.SetTime(now)
 	}
 	f.token = f.served.Token(t, mcpservertest.BuiltinRunner)
 	f.mcp = &recorder{next: f.served.HTTP.Transport}
@@ -365,6 +382,9 @@ func newFixture(t *testing.T, o options, script func(n int, r request) answer) *
 		HTTPClient: &http.Client{Transport: f.mcp},
 		Clock:      f.clock,
 	}
+	if o.realClock {
+		f.deps.Clock = nil
+	}
 	return f
 }
 
@@ -372,6 +392,11 @@ func newFixture(t *testing.T, o options, script func(n int, r request) answer) *
 func (f *fixture) start(t *testing.T) {
 	t.Helper()
 	f.err = runner.Run(t.Context(), f.deps, f.served.Handle, f.served.URL)
+	// The model reads neither the case's handle, which the runner sets itself, nor the runner's token.
+	for i, r := range f.model.requests() {
+		require.NotContains(t, r.body, f.served.Handle, "request %d", i+1)
+		require.NotContains(t, r.body, f.token, "request %d", i+1)
+	}
 }
 
 // entries returns the run's ledger.

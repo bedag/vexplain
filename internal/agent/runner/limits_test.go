@@ -44,7 +44,7 @@ func steps(n int32) *configv1alpha1.AgentLimits {
 }
 
 func TestAtTheStepLimitOneLastCallOffersOnlyNoVerdict(t *testing.T) {
-	f := run(t, options{limits: steps(3)}, func(n int, r request) answer {
+	f := run(t, options{limits: steps(5)}, func(n int, r request) answer {
 		if isLast(r) {
 			// The model names a reason of its own, which the runner replaces with the limit.
 			args := map[string]any{argReason: "ValidatorRejected"}
@@ -56,19 +56,86 @@ func TestAtTheStepLimitOneLastCallOffersOnlyNoVerdict(t *testing.T) {
 	s := f.noVerdict(t, "MaxSteps")
 
 	requests := f.model.requests()
-	require.Len(t, requests, 4, "maxSteps calls, then the last one")
-	last := requests[3]
+	require.Len(t, requests, 6, "maxSteps calls, then the last one")
+	last := requests[5]
 	require.Equal(t, []string{submitNoVerdict}, last.toolNames(), "the last call offers no verdict alone")
 	require.Equal(t, "required", last.ToolChoice)
 	require.Equal(t, 4000, last.MaxTokens, "it answers from reservedTokens")
 	require.Contains(t, last.last(), "MaxSteps")
-	require.Len(t, last.toolResults(), 3)
-	for _, result := range last.toolResults() {
-		require.True(t, strings.HasPrefix(result, "[") && !strings.Contains(result, "\n"), "a one-line stub: %s", result)
+	// As compaction does: the last keepRecentToolResults stay whole, the older ones are stubs.
+	results := last.toolResults()
+	require.Len(t, results, 5)
+	for _, stub := range results[:2] {
+		require.True(t, strings.HasPrefix(stub, "[") && !strings.Contains(stub, "\n"), "a one-line stub: %s", stub)
+	}
+	for _, whole := range results[2:] {
+		require.JSONEq(t, `{"matches":[],"total":0}`, whole, "the last three stay whole")
 	}
 	require.Equal(t, gaveUp[argMessage], s.NoVerdict.Message, "the model's arguments are sent on")
-	require.Equal(t, int32(3), s.Usage.Steps)
-	require.Equal(t, int64(40), s.Usage.InputTokens, "the last call's tokens count too")
+	require.Equal(t, int32(5), s.Usage.Steps)
+	require.Equal(t, int64(60), s.Usage.InputTokens, "the last call's tokens count too")
+}
+
+// The model's last call ends 15 seconds before the gate closes, and those seconds are the submissions' alone: a last
+// call that hangs still leaves the runner time to submit no verdict itself.
+func TestTheLastCallLeavesTimeForTheSubmissions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limits *configv1alpha1.AgentLimits
+		// before moves the runner's clock in the first step, and during in the last call.
+		before, during time.Duration
+		reason         string
+	}{
+		// The runner's deadline is 870 seconds after the hand-out, the last call's end 885, the gate's 900.
+		"at Timeout":                        {before: 880 * time.Second, during: 10 * time.Second, reason: "Timeout"},
+		"at MaxSteps close to the deadline": {limits: steps(1), before: 865 * time.Second, during: 22 * time.Second, reason: "MaxSteps"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := clocktesting.NewFakeClock(mcpservertest.Start)
+			start := time.Now()
+			f := run(t, options{clock: clock, limits: tc.limits}, func(n int, r request) answer {
+				if isLast(r) {
+					// The model thinks on past the last call's end, and would long past the gate's.
+					clock.Step(tc.during)
+					return answer{delay: 20 * time.Second, text: "still thinking"}
+				}
+				if n == 1 {
+					clock.Step(tc.before)
+				}
+				return call(queryEvidence, presence)
+			})
+			require.Less(t, time.Since(start), 10*time.Second, "the last call ends at its own end")
+			s := f.noVerdict(t, tc.reason)
+			require.Equal(t, ownMessage(tc.reason), s.NoVerdict.Message)
+		})
+	}
+}
+
+// A runner without a clock of its own runs on the real one.
+func TestARunnerWithoutAClockRunsOnTheRealOne(t *testing.T) {
+	f := run(t, options{realClock: true}, func(int, request) answer { return call(submitNoVerdict, gaveUp) })
+	require.NoError(t, f.err)
+	require.Equal(t, "GaveUp", f.submission(t).NoVerdict.Reason)
+}
+
+// An endpoint that reports no usage is counted by the estimate of what it read and wrote, so that maxTokens holds for
+// every endpoint.
+func TestMaxTokensHoldsForAnEndpointThatReportsNoUsage(t *testing.T) {
+	limits := &configv1alpha1.AgentLimits{MaxTokens: ptr.To(int32(30000)), ReservedTokens: ptr.To(int32(500))}
+	f := run(t, options{limits: limits}, func(n int, r request) answer {
+		a := call(searchEvidence, searching(fmt.Sprint("library ", n)))
+		if isLast(r) {
+			a = call(submitNoVerdict, gaveUp)
+		}
+		a.noUsage = true
+		return a
+	})
+	s := f.noVerdict(t, "MaxTokens")
+	require.Less(t, int(s.Usage.Steps), 15)
+	read := 0
+	for _, r := range f.model.requests() {
+		read += (r.size + 3) / 4
+	}
+	require.LessOrEqual(t, read, 30000+30000/10, "what the endpoint read stays within maxTokens")
 }
 
 func TestWhenTheLastCallFailsTheRunnerSubmitsItself(t *testing.T) {
@@ -190,6 +257,12 @@ func TestTheContextWindowIsALimitToo(t *testing.T) {
 	for i, r := range f.model.requests() {
 		require.LessOrEqual(t, (r.size+3)/4+reserved, window+window/10, "request %d fits the window, with the reserve", i+1)
 	}
+	// The last call keeps fewer results whole than keepRecentToolResults, since they wouldn't fit.
+	requests := f.model.requests()
+	last := requests[len(requests)-1]
+	require.True(t, isLast(last))
+	require.LessOrEqual(t, len(last.toolResults()), 3)
+	require.True(t, strings.HasPrefix(last.toolResults()[0], "[A result of "+readEvidence), "the oldest result is a stub")
 }
 
 func TestAModelErrorThatStaysEndsWithModelError(t *testing.T) {

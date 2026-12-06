@@ -207,7 +207,8 @@ func TestAToolThatTheCasesProfileDoesNotAllowIsRefused(t *testing.T) {
 	s := mcpservertest.Serve(t, forwarding(f), func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, other) })
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 
-	require.Contains(t, refused(t, session, fetchTool, fetch(s.Handle, source)), "allows no tool "+fetchTool)
+	// The answer names the tool, and not the case, whose handle a runner keeps from its model.
+	require.Equal(t, "the case's profile allows no tool "+fetchTool, refused(t, session, fetchTool, fetch(s.Handle, source)))
 	require.Contains(t, refused(t, session, "advisories__nothing", fetch(s.Handle, source)), "allows no tool")
 	require.Contains(t, refused(t, session, fetchTool, map[string]any{argURL: source}), "name no case")
 	require.Equal(t, fmt.Sprintf("no case with the handle %q is handed to the caller", s.Handle),

@@ -41,12 +41,14 @@ const (
 	toolSubmitNoVerdict = "submit_no_verdict"
 )
 
-var caseTools = []string{toolGetCase, toolQueryEvidence, toolSearchEvidence, toolReadEvidence, toolSubmitProposal,
+// offeredCaseTools are the case tools that the model is offered: not get_case, since the runner has read the case and
+// gives it in the first message.
+var offeredCaseTools = []string{toolQueryEvidence, toolSearchEvidence, toolReadEvidence, toolSubmitProposal,
 	toolSubmitNoVerdict}
 
 // The arguments that the runner sets itself, whatever the model writes: the case of every call, and of a submission
 // what the run took of its model and, at a limit, which limit ended it. vexplain-mcp counts the reason of vexplain's
-// own runner as a limit, so a model must never name one.
+// own runner as a limit, so a model must never name one. Any other tool's arguments of those names are its own.
 const (
 	argCase   = "case"
 	argUsage  = "usage"
@@ -54,7 +56,13 @@ const (
 	argReason = "reason"
 )
 
-var runnerArgs = []string{argCase, argUsage, argModel, argReason}
+// runnerArgs returns the arguments of the tool that the runner sets.
+func runnerArgs(tool string) []string {
+	if isSubmission(tool) {
+		return []string{argCase, argUsage, argModel, argReason}
+	}
+	return []string{argCase}
+}
 
 // isSubmission says whether the tool ends a run.
 func isSubmission(tool string) bool { return tool == toolSubmitProposal || tool == toolSubmitNoVerdict }
@@ -100,20 +108,20 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-// offered returns the tools that the model is offered, as the endpoint takes them: the case tools, and the tools of MCP
-// servers that the case's profile allows, as vexplain-mcp lists them, without the arguments that the runner sets. A
-// tool that the profile allows and vexplain-mcp doesn't list can't be called, and one that it lists for another
-// profile of the runner's isn't this case's.
+// offered returns the tools that the model is offered, as the endpoint takes them: the case tools but get_case, and
+// the tools of MCP servers that the case's profile allows, as vexplain-mcp lists them, without the arguments that the
+// runner sets. A tool that the profile allows and vexplain-mcp doesn't list can't be called, and one that it lists for
+// another profile of the runner's isn't this case's.
 func offered(ctx context.Context, session *mcp.ClientSession, allowed []string) ([]llm.Tool, error) {
 	var tools []llm.Tool
 	for t, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(caseTools, t.Name) && !slices.Contains(allowed, t.Name) {
+		if !slices.Contains(offeredCaseTools, t.Name) && !slices.Contains(allowed, t.Name) {
 			continue
 		}
-		parameters, err := withoutRunnerArgs(t.InputSchema)
+		parameters, err := withoutRunnerArgs(t.Name, t.InputSchema)
 		if err != nil {
 			return nil, fmt.Errorf("the schema of the tool %s: %w", t.Name, err)
 		}
@@ -122,8 +130,9 @@ func offered(ctx context.Context, session *mcp.ClientSession, allowed []string) 
 	return tools, nil
 }
 
-// withoutRunnerArgs returns a tool's schema without the arguments that the runner sets.
-func withoutRunnerArgs(schema any) (json.RawMessage, error) {
+// withoutRunnerArgs returns a tool's schema without the arguments of the tool that the runner sets.
+func withoutRunnerArgs(tool string, schema any) (json.RawMessage, error) {
+	set := runnerArgs(tool)
 	raw, err := json.Marshal(schema)
 	if err != nil {
 		return nil, err
@@ -133,14 +142,14 @@ func withoutRunnerArgs(schema any) (json.RawMessage, error) {
 		return nil, err
 	}
 	if properties, isObject := object["properties"].(map[string]any); isObject {
-		for _, name := range runnerArgs {
+		for _, name := range set {
 			delete(properties, name)
 		}
 	}
 	if required, isList := object["required"].([]any); isList {
 		object["required"] = slices.DeleteFunc(required, func(name any) bool {
 			s, isString := name.(string)
-			return isString && slices.Contains(runnerArgs, s)
+			return isString && slices.Contains(set, s)
 		})
 	}
 	return json.Marshal(object)

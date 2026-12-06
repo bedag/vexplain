@@ -174,7 +174,7 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 		return nil, s.unavailable(ctx, readTheAllowedTools, err)
 	}
 	if !slices.Contains(allowed, name) {
-		return nil, fmt.Errorf("the profile of the case %q allows no tool %s", handle, name)
+		return nil, fmt.Errorf("the case's profile allows no tool %s", name)
 	}
 	start := s.o.Clock.Now()
 	output, callErr := s.o.Forwarder.Call(ctx, name, own, s.fromCase(r.entries))

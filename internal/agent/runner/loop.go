@@ -30,7 +30,6 @@ import (
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/profile"
-	"github.com/bedag/vexplain/internal/agent/prompt"
 	"github.com/bedag/vexplain/internal/llm"
 )
 
@@ -84,9 +83,12 @@ type run struct {
 	tools        []llm.Tool
 	deadline     time.Time
 	conversation conversation
-	// steps counts the model's calls in the loop, and usage what the endpoint reported for every call.
+	// steps counts the model's calls in the loop, and usage what the endpoint reported for every call. spent is what
+	// counts towards maxTokens: what the endpoint reported, or where it reported nothing, the estimate of what it read
+	// and wrote.
 	steps int
 	usage llm.Usage
+	spent int
 	// stop says why the run stopped, once a call's outcome was stopped.
 	stop error
 }
@@ -115,11 +117,13 @@ func (r *run) loop(ctx context.Context) (string, error) {
 			return ended(ctx)
 		case r.window > 0 && next+r.limits.ReservedTokens > r.window:
 			return limitContextLimit, nil
-		case r.usage.PromptTokens+r.usage.CompletionTokens+2*next+r.limits.ReservedTokens > r.limits.MaxTokens:
+		case r.spent+2*next+r.limits.ReservedTokens > r.limits.MaxTokens:
 			return limitMaxTokens, nil
 		}
+		// An answer gets the reserve that the window check counts, so that an endpoint that checks a request's prompt and
+		// max_tokens against the window agrees with the check.
 		response, err := r.complete(ctx, llm.Request{Messages: messages, Tools: r.tools, ToolChoice: "auto",
-			MaxTokens: prompt.StepMaxTokens})
+			MaxTokens: r.limits.ReservedTokens})
 		switch {
 		case ctx.Err() != nil:
 			return ended(ctx)
@@ -127,7 +131,7 @@ func (r *run) loop(ctx context.Context) (string, error) {
 			return limitModelError, nil
 		}
 		r.steps++
-		r.add(response.Usage)
+		r.add(response, next)
 		switch r.answer(ctx, response.Message) {
 		case submitted:
 			return "", nil
@@ -171,10 +175,17 @@ func (r *run) complete(ctx context.Context, req llm.Request) (*llm.Response, err
 	}
 }
 
-// add adds what the endpoint reported for a request.
-func (r *run) add(u llm.Usage) {
+// add adds what the endpoint reported for a request whose estimate is sent, and counts towards maxTokens, where it
+// reported nothing, the estimate of the request and of the answer in its place.
+func (r *run) add(response *llm.Response, sent int) {
+	u := response.Usage
 	r.usage.PromptTokens += u.PromptTokens
 	r.usage.CompletionTokens += u.CompletionTokens
+	if u.PromptTokens == 0 && u.CompletionTokens == 0 {
+		r.spent += sent + estimate([]llm.Message{response.Message}, nil)
+		return
+	}
+	r.spent += u.PromptTokens + u.CompletionTokens
 }
 
 // answer adds the model's message to the conversation, makes each of its tool calls and adds each result, and returns
@@ -227,7 +238,7 @@ func (r *run) answer(ctx context.Context, m llm.Message) outcome {
 // within toolTimeoutSeconds is a tool error.
 func (r *run) call(ctx context.Context, name string, args map[string]json.RawMessage, reason string) (
 	string, string, outcome) {
-	withoutRunnerArgsOf(args)
+	withoutRunnerArgsOf(name, args)
 	sent := make(map[string]any, len(args)+4)
 	for argument, value := range args {
 		sent[argument] = value
@@ -278,24 +289,17 @@ func (r *run) call(ctx context.Context, name string, args map[string]json.RawMes
 // last makes the one last call at a limit, which offers submit_no_verdict alone, and sends on what the model submits
 // with the limit as its reason. When that call fails, answers without the tool, or vexplain-mcp refuses what it
 // submits, the runner submits no verdict itself; a refusal that stops the run ends it there. The model's prose is never
-// submitted: nothing reads structure out of it. The last call and the submissions end when the gate closes.
+// submitted: nothing reads structure out of it. The submissions end when the gate closes.
 func (r *run) last(ctx context.Context, limit string) error {
+	args, isObject := r.lastCall(ctx, limit)
 	ctx, cancel := until(ctx, r.clock, r.deadline.Add(margin))
 	defer cancel()
-	if i := slices.IndexFunc(r.tools, func(t llm.Tool) bool { return t.Name == toolSubmitNoVerdict }); i >= 0 {
-		messages := append(compacted(r.conversation, 0), llm.Message{Role: roleUser, Content: fmt.Sprintf(lastCall, limit)})
-		response, err := r.model.Complete(ctx, llm.Request{Messages: messages, Tools: r.tools[i : i+1],
-			ToolChoice: "required", MaxTokens: r.limits.ReservedTokens})
-		if err == nil {
-			r.add(response.Usage)
-			if args, isObject := noVerdictOf(response.Message); isObject {
-				switch _, _, out := r.call(ctx, toolSubmitNoVerdict, args, limit); out {
-				case submitted:
-					return nil
-				case stopped:
-					return r.stop
-				}
-			}
+	if isObject {
+		switch _, _, out := r.call(ctx, toolSubmitNoVerdict, args, limit); out {
+		case submitted:
+			return nil
+		case stopped:
+			return r.stop
 		}
 	}
 	message, _ := json.Marshal(fmt.Sprintf(ownNoVerdict, limit)) // a string always marshals
@@ -307,6 +311,34 @@ func (r *run) last(ctx context.Context, limit string) error {
 	default:
 		return fmt.Errorf("the run ended at %s, and vexplain-mcp took no submission: %s", limit, text)
 	}
+}
+
+// lastCall makes the model's last call, and returns the arguments of its call of submit_no_verdict, and false when it
+// made none. The call ends half the margin before the gate closes, so that the time after it is the submissions'. Its
+// tool results are compacted as compaction does, and fewer of them stay whole where the request would otherwise not fit
+// the window with reservedTokens left.
+func (r *run) lastCall(ctx context.Context, limit string) (map[string]json.RawMessage, bool) {
+	i := slices.IndexFunc(r.tools, func(t llm.Tool) bool { return t.Name == toolSubmitNoVerdict })
+	if i < 0 {
+		return nil, false
+	}
+	ctx, cancel := until(ctx, r.clock, r.deadline.Add(margin/2))
+	defer cancel()
+	tools := r.tools[i : i+1]
+	var messages []llm.Message
+	for keep := r.limits.KeepRecentToolResults; keep >= 0; keep-- {
+		messages = append(compacted(r.conversation, keep), llm.Message{Role: roleUser, Content: fmt.Sprintf(lastCall, limit)})
+		if r.window <= 0 || estimate(messages, tools)+r.limits.ReservedTokens <= r.window {
+			break
+		}
+	}
+	response, err := r.model.Complete(ctx, llm.Request{Messages: messages, Tools: tools, ToolChoice: "required",
+		MaxTokens: r.limits.ReservedTokens})
+	if err != nil {
+		return nil, false
+	}
+	r.add(response, estimate(messages, tools))
+	return noVerdictOf(response.Message)
 }
 
 // noVerdictOf returns the arguments of the message's call of submit_no_verdict, and false when it has none, or its

@@ -35,7 +35,8 @@ const (
 
 // The texts that the runner adds to the conversation.
 const (
-	caseLead = "The case to investigate, as get_case returned it:\n"
+	caseLead = "You hold the case already: the runner read it with get_case, and it follows. The runner passes the " +
+		"case to every tool itself.\n"
 	reminder = "Call a tool. End the case with submit_proposal once the evidence settles it, or with " +
 		"submit_no_verdict when it can't be settled."
 	notJSON = "The arguments were not a JSON object, so the call was made with {}. The tool answered:\n"
@@ -79,11 +80,11 @@ func argumentsOf(raw string) (map[string]json.RawMessage, bool) {
 	return args, true
 }
 
-// withoutRunnerArgsOf drops what the model wrote of the arguments that the runner sets, in whatever letters' case:
-// vexplain-mcp would refuse a call with them, and a model must not set them.
-func withoutRunnerArgsOf(args map[string]json.RawMessage) {
+// withoutRunnerArgsOf drops what the model wrote of the arguments of the tool that the runner sets, in whatever
+// letters' case: vexplain-mcp would refuse a call with them, and a model must not set them.
+func withoutRunnerArgsOf(tool string, args map[string]json.RawMessage) {
 	for name := range args {
-		for _, own := range runnerArgs {
+		for _, own := range runnerArgs(tool) {
 			if strings.EqualFold(name, own) {
 				delete(args, name)
 			}

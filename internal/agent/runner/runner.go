@@ -51,7 +51,8 @@ type Deps struct {
 	HTTPClient *http.Client
 	// Observe is told of every request to the model; nil for nobody.
 	Observe func(llm.Observation)
-	Clock   clock.Clock
+	// Clock times the run; nil for the real clock.
+	Clock clock.Clock
 }
 
 // margin is how long before the gate closes the runner stops its work: the last call and a submission must land
@@ -76,6 +77,9 @@ type caseFile struct {
 // the model's config couldn't be read, ctx ended, vexplain-mcp said that the run can't go on or couldn't be reached,
 // or it took no submission, not even the runner's own.
 func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
+	if d.Clock == nil {
+		d.Clock = clock.RealClock{}
+	}
 	start := d.Clock.Now()
 	dial := func(ctx context.Context) (*mcp.ClientSession, error) { return connect(ctx, d, mcpURL) }
 	session, err := dial(ctx)
