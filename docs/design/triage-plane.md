@@ -259,10 +259,12 @@ spec:
   the most warn resources go first, then those in the most clusters, then the oldest. An Investigation that wants
   certain cases first selects them with its `matchConditions`.
 - **`maxCases`** caps the cases that the Investigation hands out: in all for `Once` and `Continuous`, per run for
-  `Schedule`. Every hand-out counts, also one that ends with no verdict or with a failed runner **[call]**.
+  `Schedule`. Each case counts once, also one that ends with no verdict or with a failed runner **[call]**. A case is
+  handed out again after a failed hand-out, up to five times in a run, so its tokens can reach five times what one
+  run costs.
 - **`trigger`:** `Once` selects once. `Schedule` selects again at each time of a five-field cron expression, in UTC.
   `Continuous` keeps selecting as cases open.
-- **`context`** is a person's note for the agent, at most 4096 bytes and immutable. It directs the investigation and
+- **`context`** is a person's note for the agent, at most 4096 characters and immutable. It directs the investigation and
   is never proof.
 - **Stopping:** setting `state: Disabled`, or deleting the Investigation, stops its hand-outs and cancels the running
   cases that no other enabled Investigation selects.
@@ -660,19 +662,20 @@ administrator's decision that its tools' results may support a proposal.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: MCPServer                                 # cluster-scoped
 metadata:
-  name: advisories
+  name: tickets                                 # the agent sees its tools as tickets__lookup
 spec:
-  description: Fetches advisory pages from an allowlist of domains
-  url: https://vexplain-advisories.vexplain-system.svc/mcp
+  description: Looks up tickets in the issue tracker
+  url: https://tools.example/mcp
   timeoutSeconds: 30
   headersFrom:
   - name: Authorization
     valueFrom:
-      secretKeyRef: {name: advisories-token, key: token}
-  caBundle: "…"
-  toolNames: [fetch]
-  addressArguments: [{tool: fetch, argument: url}]
+      secretKeyRef: {name: tickets-token, key: token}
+  toolNames: [lookup]
 ```
+
+The advisories server that vexplain ships is registered as the MCPServer `advisories`, without a header, since that
+server asks its callers for nothing, and with `addressArguments: [{tool: fetch, argument: url}]`.
 
 - **`toolNames` is the ceiling;** a profile may narrow it, never widen it.
 - **`addressArguments`** names the arguments that hold an address, for the check of section 11.
@@ -697,7 +700,10 @@ spec:
   allowed towards the loopback address alone, for tests.
 - **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of the
   operator's namespace, while the processes load only the labelled ones: the MCPServers' header Secrets and the
-  models' keys. Narrowing that reach is left for later: a namespace of their own, or named Secrets.
+  models' keys. Narrowing that reach is left for later: a namespace of their own, or named Secrets. The manager's
+  role, `manager-role`, gets, creates, updates and deletes the Secrets of that namespace too, for its authority's key
+  and the certificates that it issues, so it could read those Secrets as well; it holds no cache of Secrets and loads
+  neither a key nor a header.
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log. Collectors
   already keep them out of evidence.
 
@@ -797,7 +803,7 @@ The owner approved this design, which changes these approved documents:
 - **The presence type's schema** marks the fields that hold owner values (section 11). The collector API's contract
   doesn't change.
 - **`AGENTS.md`:** the list of designs gains this one; the layout and the roles gain `vexplain-mcp`, `vexplain-agent`
-  and the advisories server; the triage code leaves `_parked/triage`.
+  and the advisories server; the parked triage code has left, and `_parked/` with it.
 - **The existing AgentProfile** changes shape (section 14): its tools were collectors' operations, and its guidance
   becomes `instructions`.
 

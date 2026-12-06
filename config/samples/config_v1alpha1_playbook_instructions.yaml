@@ -33,9 +33,10 @@ data:
 
     ## What each outcome needs
 
-    - **Pass** only when the SBOM shows that the image installs a version that the advisory names as fixed for this
-      distribution, or that the package is not installed. Cite the SBOM and the advisory page. Set `vex.status` to
-      `fixed`, or to `not_affected` with a `vex.justification`.
+    - **Pass** only with the advisory page in hand, when the SBOM shows that the image installs a version that the
+      advisory names as fixed for this distribution, or that the package is not installed. Cite the SBOM and the
+      advisory page: the playbook takes no pass without both, so without an advisory page, propose no pass. Set
+      `vex.status` to `fixed`, or to `not_affected` with a `vex.justification`.
     - **Fail** when the SBOM shows the vulnerable version on a platform that runs the image, or when you can't show
       otherwise and the vulnerability is known to be exploited.
     - **Warn** when you couldn't settle it: the evidence is partial, the SBOM covers too little of the image, or the

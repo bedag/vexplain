@@ -162,9 +162,10 @@ spec:
 
 - **`trigger`:** `Once` selects once. `Schedule` selects again at each time of a five-field cron expression, in UTC.
   `Continuous` keeps selecting as cases open.
-- **`maxCases`** caps the cases that it hands out: in all for `Once` and `Continuous`, per run for `Schedule`. Every
-  hand-out counts, also one that ends with no verdict or with a failed runner.
-- **`context`** is a note for the agent, at most 4096 bytes, immutable. It directs the investigation and is never
+- **`maxCases`** caps the cases that it hands out: in all for `Once` and `Continuous`, per run for `Schedule`. Each
+  case counts once, also one that ends with no verdict or with a failed runner. A case is handed out again after a
+  failed hand-out, up to five times in a run, so its tokens can reach five times what one run costs.
+- **`context`** is a note for the agent, at most 4096 characters, immutable. It directs the investigation and is never
   proof. Everything else in the spec but `playbookRef`, which is immutable too, may change.
 - **A case is judged once for the fleet,** and again only when its evidence changed or its Assessment was deleted. An
   Investigation hands out a case that has no Assessment on its current evidence.
@@ -534,6 +535,9 @@ its claims cite entries that nobody can read.
   vexplain's namespace, while the processes load only the labelled ones. Narrowing the reach is left for later: a
   namespace of their own for the triage plane, or Secrets named in the Roles. Until then, treat vexplain's namespace as
   the place for what the triage plane may read, and nothing else.
+- **The manager's role reaches the Secrets of vexplain's namespace too:** it gets, creates, updates and deletes them,
+  for its authority's key and the certificates that it issues. So it could read the model's key and the MCP servers'
+  headers, though it holds no cache of Secrets and loads neither.
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log: collectors
   keep them out of evidence.
 - **Tokens are ServiceAccount tokens** bound to an audience and checked with a TokenReview, for the runner's A2A

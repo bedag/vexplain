@@ -86,8 +86,8 @@ type ModelConfigSpec struct {
 	// +kubebuilder:validation:Maximum=2000
 	TemperatureMilli *int32 `json:"temperatureMilli,omitempty"`
 	// contextWindowTokens is the model's context window, in tokens: the most that one request, prompt and completion,
-	// may hold. An AgentProfile that uses the model is Ready only when it is stated and the profile's worst case fits
-	// in it.
+	// may hold. An AgentProfile of the builtin runner that uses the model is Ready only when it is stated; nothing
+	// checks that the profile's limits fit in it.
 	// +optional
 	// +kubebuilder:validation:Minimum=1024
 	// +kubebuilder:validation:Maximum=10000000

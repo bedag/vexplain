@@ -95,7 +95,8 @@ type InvestigationSpec struct {
 	// +kubebuilder:default=Enabled
 	State *InvestigationState `json:"state,omitempty"`
 	// maxCases caps the cases that the Investigation hands out: in all for Once and Continuous, per run for Schedule.
-	// Every hand-out counts, also one that ends with no verdict.
+	// Each case counts once, also one that ends with no verdict. A case is handed out again after a failed hand-out,
+	// up to five times in a run, so its tokens can reach five times what one run costs.
 	// +required
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=1000

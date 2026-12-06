@@ -22,7 +22,7 @@ resources:
 - ../apiserver/hub
 # The scanner's defaults of the collectors' ceilings, which a spoke has no use for.
 - ../rbac/scanner
-# The triage plane's own workloads, which run beside the hub: vexplain-mcp and the advisories server.
+# The triage plane's own workloads, which run beside the hub: vexplain-mcp, vexplain-agent and the advisories server.
 - ../triage
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
 # crd/kustomization.yaml
