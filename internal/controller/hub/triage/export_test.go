@@ -19,6 +19,9 @@ package triage
 import (
 	"context"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
@@ -44,4 +47,10 @@ func SelectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 // Labeller returns the labelsOf of a reconciler of its own, which remembers the fields that it said went without a label.
 func Labeller() func(context.Context, cases.Case) map[string]string {
 	return (&reconciler{}).labelsOf
+}
+
+// NewReconciler returns the Investigation reconciler over c, which stands for the cluster's API server, its cache and
+// the hub API server alike.
+func NewReconciler(c client.WithWatch, o Options) reconcile.Reconciler {
+	return &reconciler{Client: c, reader: c, opts: o}
 }

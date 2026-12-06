@@ -187,9 +187,21 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 		status.LastScheduleTime = &metav1.Time{Time: now}
 		charged = 0
 	}
-	tally, err := r.handOut(ctx, inv, pb, selected, charged, allowed && due)
+	tally, steps, err := r.plan(ctx, inv, pb, selected, charged, allowed && due)
 	if err != nil {
 		return err
+	}
+	// The hand-outs are paid for before they are made, so that nothing that fails afterwards, a create, a conflict or a
+	// crash, lets a retry hand out more than maxCases: what a failure leaves unmade stays paid for.
+	if n := paid(steps); n > 0 {
+		if err := r.reserve(ctx, inv, now, allowed && due && trigger == triagev1alpha1.TriggerSchedule, n); err != nil {
+			return err
+		}
+	}
+	for _, st := range steps {
+		if err := r.spend(ctx, inv, st); err != nil {
+			return err
+		}
 	}
 	record(status, selected, tally)
 	if allowed && due && status.StartTime == nil {
@@ -318,20 +330,36 @@ type tally struct {
 	inProgress bool
 }
 
-// handOut goes through the matched cases in order, and, where allowed, queues an Assessment for each that has none on
-// its current evidence, until charged reaches maxCases. A queued case, or one that the agent works on, is left as it is,
-// and charges nothing again; a judged one on the current evidence is reused, and on other evidence queued again, with its
-// attempt kept.
-//
-// shortcut: charged is written to the Investigation's status once the pass is over, so a failure between an Assessment's
-// creation and that write leaves the Assessment uncounted, and the retry may queue as many more as it lost; count each
-// hand-out in the Assessment itself when a lost count shows.
-func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
-	selected selection, charged int32, allowed bool) (tally, error) {
+// step is one write that a pass makes for a matched case: the creation of its Assessment, when a is nil, or the queueing
+// of the Assessment a. A step that charges counts against maxCases.
+type step struct {
+	c      cases.Case
+	a      *triagev1alpha1.Assessment
+	charge bool
+}
+
+// paid counts the steps that charge.
+func paid(steps []step) int32 {
+	var n int32
+	for _, st := range steps {
+		if st.charge {
+			n++
+		}
+	}
+	return n
+}
+
+// plan goes through the matched cases in order and says what to do for each, without writing anything: where allowed, it
+// plans an Assessment for each that has none on its current evidence, until charged reaches maxCases. A queued case, or
+// one that the agent works on, is left as it is, and charges nothing again; a judged one on the current evidence is
+// reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done.
+func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+	selected selection, charged int32, allowed bool) (tally, []step, error) {
 	t := tally{charged: charged}
+	var steps []step
 	var list triagev1alpha1.AssessmentList
 	if err := r.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: pb.Name}); err != nil {
-		return t, fmt.Errorf("list the Assessments of the playbook %s: %w", pb.Name, err)
+		return t, nil, fmt.Errorf("list the Assessments of the playbook %s: %w", pb.Name, err)
 	}
 	held := make(map[string]*triagev1alpha1.Assessment, len(list.Items))
 	for i := range list.Items {
@@ -339,6 +367,12 @@ func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigat
 	}
 	// canQueue says whether the cap leaves room for one more hand-out.
 	canQueue := func() bool { return allowed && t.charged < inv.Spec.MaxCases }
+	queue := func(c cases.Case, a *triagev1alpha1.Assessment) {
+		steps = append(steps, step{c: c, a: a, charge: true})
+		t.queued++
+		t.charged++
+		t.inProgress = true
+	}
 
 	for _, c := range selected.matched {
 		a := held[c.Name()]
@@ -353,25 +387,16 @@ func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigat
 				t.left++
 				continue
 			} else if err != nil {
-				return t, err
+				return t, nil, err
 			}
-			created, err := r.create(ctx, inv, c)
-			if err != nil {
-				return t, err
-			}
-			t.queued++
-			t.inProgress = true
-			if created {
-				t.charged++
-			}
+			queue(c, nil)
 		case queuedPhase:
 			t.queued++
 			t.inProgress = true
 			if allowed && meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady) == nil {
-				// The Assessment was created, and its status not written: finish what a failure left.
-				if err := r.queue(ctx, inv, a); err != nil {
-					return t, err
-				}
+				// The Assessment was created, and its status not written: finish what a failure left, which charges
+				// nothing, since the creation did.
+				steps = append(steps, step{c: c, a: a})
 			}
 		case judgedPhase:
 			hash, err := current(ctx, r.opts.Evidence, pb, &c)
@@ -381,16 +406,11 @@ func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigat
 				t.skipped++
 				t.left++
 			case err != nil:
-				return t, err
+				return t, nil, err
 			case hash == ptr.Deref(a.Status.InputHash, ""):
 				t.reused++
 			case canQueue():
-				if err := r.queue(ctx, inv, a); err != nil {
-					return t, err
-				}
-				t.queued++
-				t.charged++
-				t.inProgress = true
+				queue(c, a)
 			default:
 				t.left++
 			}
@@ -402,7 +422,48 @@ func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigat
 			t.inProgress = true
 		}
 	}
-	return t, nil
+	return t, steps, nil
+}
+
+// reserve writes into the Investigation's status the charge of n hand-outs, and, for the start of a Schedule's run, the
+// time of the run, which resets the count. A conflict, which any other write to the Investigation causes, reads the
+// Investigation again and applies the charge to what it holds then. inv is the Investigation as the write left it.
+func (r *reconciler) reserve(ctx context.Context, inv *triagev1alpha1.Investigation, now time.Time, run bool, n int32) error {
+	for attempt := 0; ; attempt++ {
+		if inv.Status.Cases == nil {
+			inv.Status.Cases = &triagev1alpha1.InvestigationCases{}
+		}
+		base := ptr.Deref(inv.Status.Cases.Charged, 0)
+		if run {
+			base = 0
+			inv.Status.LastScheduleTime = &metav1.Time{Time: now}
+		}
+		inv.Status.Cases.Charged = ptr.To(base + n)
+		if inv.Status.StartTime == nil {
+			inv.Status.StartTime = &metav1.Time{Time: now}
+		}
+		err := r.Status().Update(ctx, inv)
+		if !apierrors.IsConflict(err) || attempt == maxReservationTries {
+			if err != nil {
+				return fmt.Errorf("write the charge of the hand-outs of the Investigation: %w", err)
+			}
+			return nil
+		}
+		if err := r.reader.Get(ctx, client.ObjectKeyFromObject(inv), inv); err != nil {
+			return fmt.Errorf("read the Investigation again: %w", err)
+		}
+	}
+}
+
+// maxReservationTries is how many times reserve reads the Investigation again after a conflict.
+const maxReservationTries = 5
+
+// spend makes the step's write: the Assessment is created, or queued.
+func (r *reconciler) spend(ctx context.Context, inv *triagev1alpha1.Investigation, st step) error {
+	if st.a != nil {
+		return r.queue(ctx, inv, st.a)
+	}
+	return r.create(ctx, inv, st.c)
 }
 
 // phase says where an Assessment is on its way.
@@ -436,9 +497,9 @@ func phaseOf(a *triagev1alpha1.Assessment) phase {
 	return runningPhase
 }
 
-// create makes the Assessment of the case, with its labels, and queues it for the Investigation. It says false when the
-// Assessment exists already, which the cache or a racing writer hid from the pass; that hand-out is not charged.
-func (r *reconciler) create(ctx context.Context, inv *triagev1alpha1.Investigation, c cases.Case) (bool, error) {
+// create makes the Assessment of the case, with its labels, and queues it for the Investigation. An Assessment that exists
+// already, which a racing writer made since the pass listed them, is left as it is; its hand-out was paid for all the same.
+func (r *reconciler) create(ctx context.Context, inv *triagev1alpha1.Investigation, c cases.Case) error {
 	a := &triagev1alpha1.Assessment{
 		ObjectMeta: metav1.ObjectMeta{Name: c.Name(), Labels: r.labelsOf(ctx, c)},
 		Spec: triagev1alpha1.AssessmentSpec{
@@ -447,11 +508,11 @@ func (r *reconciler) create(ctx context.Context, inv *triagev1alpha1.Investigati
 	}
 	switch err := r.Create(ctx, a); {
 	case apierrors.IsAlreadyExists(err):
-		return false, nil
+		return nil
 	case err != nil:
-		return false, fmt.Errorf("create the Assessment %s: %w", a.Name, err)
+		return fmt.Errorf("create the Assessment %s: %w", a.Name, err)
 	}
-	return true, r.queue(ctx, inv, a)
+	return r.queue(ctx, inv, a)
 }
 
 // queue writes the status of a queued Assessment of the investigation: not Ready, with the reason Queued, and the
