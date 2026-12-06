@@ -185,16 +185,14 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 		c.Finding = finding
 		want(part{Part: partFinding, Type: findings.Type, Each: findings.Each}, record, output)
 	}
-	include := map[string][]evidence.Record{}
+	// Every included type is hashed, also one without a record, which makes the case incomplete.
+	include, err := cases.Included(ctx, s.o.Evidence, included(r.playbook), c)
+	if err != nil {
+		return s.explained(ctx, err)
+	}
 	for _, t := range included(r.playbook) {
-		records, err := s.records(ctx, c, t, "")
-		if err != nil {
-			return err
-		}
-		// Every included type is hashed, also one without a record, which makes the case incomplete.
-		include[t.Type] = records
-		for i := range records {
-			want(part{Part: partInclude, Type: t.Type}, &records[i], records[i].Data)
+		for i := range include[t.Type] {
+			want(part{Part: partInclude, Type: t.Type}, &include[t.Type][i], include[t.Type][i].Data)
 		}
 	}
 	if _, err := cases.InputHash(c.FindingKey, include); err != nil {

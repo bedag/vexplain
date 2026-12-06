@@ -193,51 +193,11 @@ func current(ctx context.Context, reader evidence.Reader, pb *configv1alpha1.Pla
 			return "", fmt.Errorf("%w: no fresh record of %s holds the case's finding", cases.ErrIncomplete, findings.Type)
 		}
 	}
-	include := map[string][]evidence.Record{}
-	for _, t := range included(pb) {
-		records, err := recordsOf(ctx, reader, *c, t)
-		if err != nil {
-			return "", err
-		}
-		// Every included type is hashed, also one without a record, which makes the case incomplete.
-		include[t.Type] = records
+	// The records are read as vexplain-mcp reads them for get_case, by the same function, so that the hash is the one that
+	// a run is given. What the case can't be given at all, as a key that gives no name, is cases.ErrIncomplete.
+	include, err := cases.Included(ctx, reader, included(pb), *c)
+	if err != nil {
+		return "", err
 	}
 	return cases.InputHash(c.FindingKey, include)
-}
-
-// recordsOf returns the records of an included type that a case is given: those about its subject or, with a key, about
-// the subject that the key names, as vexplain-mcp reads them. What can't be read for the case at all, as a key that
-// gives no name, is cases.ErrIncomplete, and a failed read is the error as it is.
-func recordsOf(ctx context.Context, reader evidence.Reader, c cases.Case, t configv1alpha1.TriageEvidenceType) (
-	[]evidence.Record, error) {
-	served, ok := reader.Type(t.Type)
-	if !ok {
-		return nil, fmt.Errorf("%w: nothing serves the type %s", cases.ErrIncomplete, t.Type)
-	}
-	subject := cases.Ref(c.Subject)
-	if t.Key != nil {
-		// A key is a name, which two kinds could each hold.
-		if len(served.Subjects) != 1 {
-			return nil, fmt.Errorf("%w: the type %s is about %d kinds, so a key names no subject of it",
-				cases.ErrIncomplete, t.Type, len(served.Subjects))
-		}
-		key, err := cases.CompileKey(*t.Key)
-		if err != nil {
-			return nil, fmt.Errorf("%w: the key of the type %s doesn't compile", cases.ErrIncomplete, t.Type)
-		}
-		name, err := key.Name(c)
-		if err != nil || name == "" {
-			return nil, fmt.Errorf("%w: the key of the type %s gives no name for the case", cases.ErrIncomplete, t.Type)
-		}
-		kind := served.Subjects[0]
-		subject = fleetv1alpha1.ObjectRef{Kind: kind.Kind, Name: name}
-		if kind.Group != "" {
-			subject.Group = ptr.To(kind.Group)
-		}
-	}
-	records, err := reader.Records(ctx, t.Type, subject)
-	if err != nil {
-		return nil, fmt.Errorf("read the records of the type %s: %w", t.Type, err)
-	}
-	return records, nil
 }

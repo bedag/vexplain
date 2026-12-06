@@ -56,45 +56,27 @@ func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.Tria
 // none: it may only be the name that t's key gives.
 func (s *Server) records(ctx context.Context, c cases.Case, t configv1alpha1.TriageEvidenceType, key string) (
 	[]evidence.Record, error) {
-	served, ok := s.o.Evidence.Type(t.Type)
-	if !ok {
-		// Nobody knows what such a type withholds, so nothing of it is read.
-		return nil, fmt.Errorf("nothing serves the type %s", t.Type)
-	}
-	subject := cases.Ref(c.Subject)
+	records, err := cases.Records(ctx, s.o.Evidence, c, t, key)
+	return records, s.explained(ctx, err)
+}
+
+// explained returns err as a caller of the tools may see it: a refusal of cases.Records as its message, with what it
+// keeps to the log, and a failed read as the answer that vexplain-mcp could not serve the call.
+func (s *Server) explained(ctx context.Context, err error) error {
+	var refusal *cases.Refusal
+	var read *cases.ReadError
 	switch {
-	case t.Key == nil && key != "":
-		return nil, fmt.Errorf("the type %s has no key: its records are those about the case's subject alone", t.Type)
-	case t.Key != nil:
-		// A key is a name, which two kinds could each hold.
-		if len(served.Subjects) != 1 {
-			return nil, fmt.Errorf("the type %s is about %d kinds, so a key names no subject of it", t.Type, len(served.Subjects))
+	case errors.As(err, &refusal):
+		if refusal.Cause != nil {
+			logf.FromContext(ctx).Error(refusal.Cause, refusal.Log, "type", refusal.Type)
+		} else if refusal.Log != "" {
+			logf.FromContext(ctx).Info(refusal.Log, "type", refusal.Type)
 		}
-		// The key reads the whole finding, withheld fields included, so the text of its error stays in the log.
-		compiled, err := cases.CompileKey(*t.Key)
-		if err != nil {
-			logf.FromContext(ctx).Error(err, "A playbook's key doesn't compile", "type", t.Type)
-			return nil, fmt.Errorf("the playbook's key of the type %s gives no name for the case", t.Type)
-		}
-		name, err := compiled.Name(c)
-		if err != nil {
-			logf.FromContext(ctx).Info("A playbook's key gives no name for a case", "type", t.Type)
-			return nil, fmt.Errorf("the playbook's key of the type %s gives no name for the case", t.Type)
-		}
-		if name == "" || (key != "" && key != name) {
-			return nil, fmt.Errorf("the playbook's key of the type %s names another subject, and no other is read", t.Type)
-		}
-		kind := served.Subjects[0]
-		subject = fleetv1alpha1.ObjectRef{Kind: kind.Kind, Name: name}
-		if kind.Group != "" {
-			subject.Group = ptr.To(kind.Group)
-		}
+		return refusal
+	case errors.As(err, &read):
+		return s.unavailable(ctx, "read the records of the type "+read.Type, read.Err)
 	}
-	records, err := s.o.Evidence.Records(ctx, t.Type, subject)
-	if err != nil {
-		return nil, s.unavailable(ctx, "read the records of the type "+t.Type, err)
-	}
-	return records, nil
+	return err
 }
 
 // holds says whether e is the record r: the same envelope, the same data, and as fresh or as stale. An entry keeps no

@@ -127,16 +127,18 @@ func (s *scene) caseName(image string, finding map[string]string) string {
 		finding)
 }
 
-// hash is the input hash of the case of the image a on the evidence that the controller reads now.
+// hash is the input hash that get_case gives the case of the image a on the evidence that the controller reads now: the
+// records that vexplain-mcp reads for it, by cases.Included, which it calls, hashed with cases.InputHash.
 func (s *scene) hash() string {
 	GinkgoHelper()
-	include := map[string][]evidence.Record{}
+	include := make([]configv1alpha1.TriageEvidenceType, 0, len(s.types))
 	for _, t := range s.types {
-		records, err := s.fake.Records(ctx, t, imageRef("a"))
-		Expect(err).NotTo(HaveOccurred())
-		include[t] = records
+		include = append(include, configv1alpha1.TriageEvidenceType{Type: t})
 	}
-	hash, err := cases.InputHash(nil, include)
+	c := cases.Case{Playbook: s.playbook, Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}}
+	records, err := cases.Included(ctx, s.fake, include, c)
+	Expect(err).NotTo(HaveOccurred())
+	hash, err := cases.InputHash(nil, records)
 	Expect(err).NotTo(HaveOccurred())
 	return hash
 }
