@@ -1,0 +1,518 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package triage_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	testingclock "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/controller/hub/triage"
+)
+
+// vulnerabilityLabel is the label of an Assessment that holds its finding's vulnerability.
+const vulnerabilityLabel = triagev1alpha1.FindingLabelPrefix + idField
+
+// keyOf is the key of the finding of the vulnerability.
+func keyOf(vulnerability string) map[string]string { return map[string]string{idField: vulnerability} }
+
+// judgedStatus is the status of a case that the agent judged on the evidence of the hash: its proposal's outcome, or
+// a no-verdict for "".
+func judgedStatus(hash string, outcome triagev1alpha1.Outcome) triagev1alpha1.AssessmentStatus {
+	st := triagev1alpha1.AssessmentStatus{Attempt: ptr.To[int32](1), InputHash: &hash,
+		Conditions: []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue,
+			Reason: triagev1alpha1.ReasonJudged, Message: judgedMessage, LastTransitionTime: metav1.Now()}}}
+	if outcome == "" {
+		st.NoVerdict = &triagev1alpha1.NoVerdict{Reason: triagev1alpha1.NoVerdictGaveUp, Message: nothingToGoOn}
+	} else {
+		st.Proposal = &triagev1alpha1.Proposal{Outcome: outcome, Message: proposedMessage, Summary: "What it found."}
+	}
+	return st
+}
+
+// judgedCase creates the Assessment of the image's case of the vulnerability, labelled as the controller labels it,
+// which the agent judged with the outcome on the scene's evidence now, and returns its name.
+func (s *scene) judgedCase(image, vulnerability string, outcome triagev1alpha1.Outcome) string {
+	GinkgoHelper()
+	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: image}
+	c := cases.Case{Playbook: s.playbook, Subject: subject, FindingKey: keyOf(vulnerability)}
+	a := &triagev1alpha1.Assessment{
+		ObjectMeta: metav1.ObjectMeta{Name: c.Name(), Labels: triage.Labeller()(ctx, c)},
+		Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: s.playbook},
+			Subject: subject, FindingKey: c.FindingKey},
+	}
+	Expect(k8sClient.Create(ctx, a)).To(Succeed())
+	hash := s.hashOf(c)
+	Eventually(func(g Gomega) {
+		got := assessment(g, a.Name)
+		got.Status = judgedStatus(hash, outcome)
+		g.Expect(k8sClient.Status().Update(ctx, got)).To(Succeed())
+	}, waiting, polling).Should(Succeed())
+	return a.Name
+}
+
+// hashOf is the input hash that get_case gives the case on the scene's evidence now.
+func (s *scene) hashOf(c cases.Case) string {
+	GinkgoHelper()
+	include := make([]configv1alpha1.TriageEvidenceType, 0, len(s.types))
+	for _, t := range s.types {
+		include = append(include, configv1alpha1.TriageEvidenceType{Type: t})
+	}
+	records, err := cases.Included(ctx, s.fake, include, c)
+	Expect(err).NotTo(HaveOccurred())
+	hash, err := cases.InputHash(c.FindingKey, records)
+	Expect(err).NotTo(HaveOccurred())
+	return hash
+}
+
+// verdict creates a Verdict of the outcome that selects the scene's Assessments that carry the labels.
+func (s *scene) verdict(outcome triagev1alpha1.Outcome, labels map[string]string) *triagev1alpha1.Verdict {
+	GinkgoHelper()
+	matchLabels := map[string]string{triagev1alpha1.LabelPlaybook: s.playbook}
+	maps.Copy(matchLabels, labels)
+	v := &triagev1alpha1.Verdict{
+		ObjectMeta: metav1.ObjectMeta{Name: apiName("verdict")},
+		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: matchLabels},
+			Outcome: outcome, Message: "Checked against the advisory."},
+	}
+	createObject(v)
+	return v
+}
+
+// inForce returns the InForce condition of the Assessment.
+func inForce(a *triagev1alpha1.Assessment) *metav1.Condition {
+	return meta.FindStatusCondition(a.Status.Conditions, triagev1alpha1.ConditionInForce)
+}
+
+// countsAs waits until the Assessment's InForce has the reason, and status.verdict is verdict: InForce is True for a
+// reason that makes something count, and False for any other.
+func countsAs(name, reason string, verdict *triagev1alpha1.DecidingVerdict) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		a := assessment(g, name)
+		checkInForce(g, a, reason, verdict)
+	}, waiting, polling).Should(Succeed())
+}
+
+// checkInForce checks the Assessment's InForce reason, its status, and status.verdict.
+func checkInForce(g Gomega, a *triagev1alpha1.Assessment, reason string, verdict *triagev1alpha1.DecidingVerdict) {
+	GinkgoHelper()
+	c := inForce(a)
+	g.Expect(c).NotTo(BeNil(), a.Name)
+	g.Expect(c.Reason).To(Equal(reason), a.Name)
+	want := metav1.ConditionFalse
+	if reason == triagev1alpha1.ReasonVerdict || reason == triagev1alpha1.ReasonProposedFail {
+		want = metav1.ConditionTrue
+	}
+	g.Expect(c.Status).To(Equal(want), a.Name)
+	g.Expect(c.ObservedGeneration).To(Equal(a.Generation), a.Name)
+	g.Expect(a.Status.Verdict).To(Equal(verdict), a.Name)
+}
+
+// decidedBy is what an Assessment that the Verdict decides says of it.
+func decidedBy(v *triagev1alpha1.Verdict, outcome triagev1alpha1.Outcome) *triagev1alpha1.DecidingVerdict {
+	return &triagev1alpha1.DecidingVerdict{Name: v.Name, Outcome: outcome}
+}
+
+// verdictCounts waits until the Verdict's status has seen its generation, is Ready, and counts its Assessments so.
+func verdictCounts(v *triagev1alpha1.Verdict, selected, inForce, overruled, conflicting int32) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		var got triagev1alpha1.Verdict
+		g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(v), &got)).To(Succeed())
+		g.Expect(got.Status.ObservedGeneration).To(HaveValue(Equal(got.Generation)))
+		ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+		g.Expect(ready).NotTo(BeNil())
+		g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+		g.Expect(got.Status.Assessments).To(Equal(&triagev1alpha1.VerdictAssessments{Selected: &selected, InForce: &inForce,
+			Overruled: &overruled, Conflicting: &conflicting}))
+	}, waiting, polling).Should(Succeed())
+}
+
+// changed tells the controller that the image's records changed.
+func changed(image string) {
+	GinkgoHelper()
+	Eventually(recordChanges, waiting).Should(BeSent(imageRef(image)))
+}
+
+var _ = Describe("Verdicts", func() {
+	It("decides every Assessment that its selector matches", func() {
+		s := newScene(nil, sbomType)
+		var selected, others []string
+		for i, image := range []string{"i1", "i2", "i3", "i4", "i5"} {
+			s.record(sbomType, image, `{"packages":["`+image+`"]}`)
+			if i < 3 {
+				selected = append(selected, s.judgedCase(image, cve1, outcomePass))
+			} else {
+				others = append(others, s.judgedCase(image, cve2, outcomePass))
+			}
+		}
+		for _, name := range append(selected, others...) {
+			countsAs(name, triagev1alpha1.ReasonAwaitingVerdict, nil)
+		}
+
+		v := s.verdict(outcomePass, map[string]string{vulnerabilityLabel: cve1})
+
+		for _, name := range selected {
+			countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+		}
+		verdictCounts(v, 3, 3, 0, 0)
+		for _, name := range others {
+			countsAs(name, triagev1alpha1.ReasonAwaitingVerdict, nil)
+		}
+	})
+
+	It("counts what it overrules", func() {
+		s := newScene(nil, sbomType)
+		names := make([]string, 0, 3)
+		for image, outcome := range map[string]triagev1alpha1.Outcome{"a": outcomePass, "b": outcomePass, "c": outcomeFail} {
+			s.record(sbomType, image, `{"packages":["`+image+`"]}`)
+			names = append(names, s.judgedCase(image, cve1, outcome))
+		}
+
+		v := s.verdict(outcomePass, map[string]string{vulnerabilityLabel: cve1})
+
+		for _, name := range names {
+			countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+		}
+		verdictCounts(v, 3, 3, 1, 0)
+		Eventually(func(g Gomega) {
+			g.Expect(inForce(assessment(g, s.caseName("c", keyOf(cve1)))).Message).To(ContainSubstring("overrules"))
+		}, waiting, polling).Should(Succeed())
+	})
+
+	It("decides an Assessment that matches later", func() {
+		s := newScene(nil, sbomType)
+		v := s.verdict(outcomeSkip, map[string]string{vulnerabilityLabel: cve1})
+		verdictCounts(v, 0, 0, 0, 0)
+
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		name := s.judgedCase("a", cve1, outcomeFail)
+
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomeSkip))
+		verdictCounts(v, 1, 1, 1, 0)
+	})
+
+	It("reports a conflict on both Verdicts", func() {
+		s := newScene(nil, sbomType)
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		name := s.judgedCase("a", cve1, outcomePass)
+
+		passing := s.verdict(outcomePass, map[string]string{vulnerabilityLabel: cve1})
+		failing := s.verdict(outcomeFail, map[string]string{vulnerabilityLabel: cve1})
+
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(failing, outcomeFail))
+		verdictCounts(passing, 1, 0, 0, 1)
+		verdictCounts(failing, 1, 1, 1, 1)
+		Expect(inForce(assessment(Default, name)).Message).To(ContainSubstring(passing.Name))
+	})
+
+	It("supersedes an Assessment when its evidence changes, and counts it again when the evidence is back", func() {
+		s := newScene(nil, sbomType)
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		s.record(sbomType, "b", `{"packages":["b"]}`)
+		failing := s.judgedCase("a", cve1, outcomeFail)
+		passing := s.judgedCase("b", cve1, outcomePass)
+		v := s.verdict(outcomePass, map[string]string{triagev1alpha1.LabelOutcome: string(outcomePass)})
+		countsAs(failing, triagev1alpha1.ReasonProposedFail, nil)
+		countsAs(passing, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+		verdictCounts(v, 1, 1, 0, 0)
+
+		By("changing both images' records")
+		s.reset()
+		s.record(sbomType, "a", `{"packages":["a","another"]}`)
+		s.record(sbomType, "b", `{"packages":["b","another"]}`)
+		changed("a")
+		changed("b")
+		countsAs(failing, triagev1alpha1.ReasonSuperseded, nil)
+		countsAs(passing, triagev1alpha1.ReasonSuperseded, nil)
+		verdictCounts(v, 1, 0, 0, 0)
+
+		By("putting the records back")
+		s.reset()
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		s.record(sbomType, "b", `{"packages":["b"]}`)
+		changed("a")
+		changed("b")
+		countsAs(failing, triagev1alpha1.ReasonProposedFail, nil)
+		countsAs(passing, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+		verdictCounts(v, 1, 1, 0, 0)
+	})
+
+	It("refuses to count while an included record is stale", func() {
+		s := newScene(nil, sbomType)
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		name := s.judgedCase("a", cve1, outcomePass)
+		v := s.verdict(outcomePass, map[string]string{vulnerabilityLabel: cve1})
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+
+		// The same data, but stale: the hash would be the same, and still nothing counts.
+		s.reset()
+		since := time.Now().Add(-time.Hour)
+		s.fake.Put(evidence.Record{Name: "a", Type: sbomType, Source: scannerSource, Subject: imageRef("a"), Time: since,
+			StaleSince: &since, Data: json.RawMessage(`{"packages":["a"]}`)})
+		changed("a")
+		countsAs(name, triagev1alpha1.ReasonSuperseded, nil)
+		Expect(inForce(assessment(Default, name)).Message).To(ContainSubstring("stale"))
+
+		s.reset()
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		changed("a")
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	})
+})
+
+// unreadable is an evidence reader whose reads of records fail while it is told to.
+type unreadable struct {
+	*evidence.Fake
+	failing atomic.Bool
+}
+
+func (u *unreadable) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) (
+	[]evidence.Record, error) {
+	if u.failing.Load() {
+		return nil, errors.New("the hub API server doesn't answer")
+	}
+	return u.Fake.Records(ctx, evidenceType, subject)
+}
+
+// verdictWorld is the Assessment and Verdict reconcilers over a fake API server, which stands for the cluster's API
+// server and the manager's cache alike, with Assessments of the vulnerability cve1 that the agent judged on the evidence
+// that the controller reads now.
+type verdictWorld struct {
+	c           client.WithWatch
+	assessments reconcile.Reconciler
+	verdicts    reconcile.Reconciler
+	evidence    *unreadable
+	names       map[string]string // the Assessments' names, by image
+}
+
+// newVerdictWorld returns a world with an Assessment of each image, which proposes the outcome, and whose playbook
+// includes the image's SBOM.
+func newVerdictWorld(t *testing.T, proposed map[string]triagev1alpha1.Outcome) *verdictWorld {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		configv1alpha1.AddToScheme, triagev1alpha1.AddToScheme, fleetv1alpha1.AddToScheme,
+	} {
+		require.NoError(t, add(scheme))
+	}
+	w := &verdictWorld{names: map[string]string{}, evidence: &unreadable{Fake: &evidence.Fake{}}}
+	w.evidence.Serve(sbomType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
+	pb := triagePlaybook(playbookName)
+	include := []configv1alpha1.TriageEvidenceType{{Type: sbomType}}
+	pb.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{Include: include}
+	objects := make([]client.Object, 0, 1+len(proposed))
+	objects = append(objects, pb)
+	for image, outcome := range proposed {
+		subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: image}
+		c := cases.Case{Playbook: playbookName, Subject: subject, FindingKey: keyOf(cve1)}
+		w.evidence.Put(evidence.Record{Name: image, Type: sbomType, Source: scannerSource, Subject: imageRef(image),
+			Time: time.Now(), Data: json.RawMessage(`{"packages":["` + image + `"]}`)})
+		records, err := cases.Included(t.Context(), w.evidence, include, c)
+		require.NoError(t, err)
+		hash, err := cases.InputHash(c.FindingKey, records)
+		require.NoError(t, err)
+		labels := triage.Labeller()(t.Context(), c)
+		labels[triagev1alpha1.LabelOutcome] = string(outcome)
+		w.names[image] = c.Name()
+		objects = append(objects, &triagev1alpha1.Assessment{
+			ObjectMeta: metav1.ObjectMeta{Name: c.Name(), Labels: labels},
+			Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName},
+				Subject: subject, FindingKey: c.FindingKey},
+			Status: judgedStatus(hash, outcome),
+		})
+	}
+	w.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
+		WithStatusSubresource(&triagev1alpha1.Assessment{}, &triagev1alpha1.Verdict{}).
+		WithIndex(&triagev1alpha1.Assessment{}, triage.VerdictIndex, triage.DecidingVerdictOf).Build()
+	w.assessments = triage.NewAssessmentReconciler(w.c, triage.Options{
+		Hub: w.c, Evidence: w.evidence, Ledger: ledger.NewMemory(), A2A: &fakeRunner{},
+		OperatorNamespace: operatorNamespace, Clock: testingclock.NewFakeClock(time.Now()),
+	}, func(string) {})
+	w.verdicts = triage.NewVerdictReconciler(w.c)
+	return w
+}
+
+// pass is one pass of the controller over a change of a Verdict, whose objects are given: the Verdict's reconcile, and
+// then the reconcile of each Assessment that the change asks for, and of no other.
+func (w *verdictWorld) pass(t *testing.T, name string, verdicts ...client.Object) {
+	t.Helper()
+	_, err := w.verdicts.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+	require.NoError(t, err)
+	for _, req := range triage.AssessmentsOfVerdicts(w.assessments, verdicts...) {
+		_, err := w.assessments.Reconcile(t.Context(), req)
+		require.NoError(t, err)
+	}
+}
+
+// get reads the Assessment of the image.
+func (w *verdictWorld) get(t *testing.T, image string) *triagev1alpha1.Assessment {
+	t.Helper()
+	var a triagev1alpha1.Assessment
+	require.NoError(t, w.c.Get(t.Context(), client.ObjectKey{Name: w.names[image]}, &a))
+	return &a
+}
+
+// verdict reads the Verdict of the name.
+func (w *verdictWorld) verdict(t *testing.T, name string) *triagev1alpha1.Verdict {
+	t.Helper()
+	var v triagev1alpha1.Verdict
+	require.NoError(t, w.c.Get(t.Context(), client.ObjectKey{Name: name}, &v))
+	return &v
+}
+
+// decides creates a Verdict of the outcome over every Assessment of cve1, and makes one pass over it.
+func (w *verdictWorld) decides(t *testing.T, outcome triagev1alpha1.Outcome) *triagev1alpha1.Verdict {
+	t.Helper()
+	v := &triagev1alpha1.Verdict{
+		ObjectMeta: metav1.ObjectMeta{Name: "fixed-in-bookworm"},
+		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{
+			triagev1alpha1.LabelPlaybook: playbookName, vulnerabilityLabel: cve1}},
+			Outcome: outcome, Message: "Checked against the advisory."},
+	}
+	require.NoError(t, w.c.Create(t.Context(), v))
+	w.pass(t, v.Name, v)
+	return w.verdict(t, v.Name)
+}
+
+// requireInForce checks the Assessment of the image as checkInForce does.
+func (w *verdictWorld) requireInForce(t *testing.T, image, reason string, verdict *triagev1alpha1.DecidingVerdict) {
+	t.Helper()
+	checkInForce(NewWithT(t), w.get(t, image), reason, verdict)
+}
+
+// requireCounts checks the Verdict's counts.
+func (w *verdictWorld) requireCounts(t *testing.T, name string, selected, inForce, overruled, conflicting int32) {
+	t.Helper()
+	require.Equal(t, &triagev1alpha1.VerdictAssessments{Selected: &selected, InForce: &inForce, Overruled: &overruled,
+		Conflicting: &conflicting}, w.verdict(t, name).Status.Assessments)
+}
+
+func TestNarrowingASelectorTakesTheDecisionBack(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass, "b": outcomePass, "c": outcomeFail})
+	v := w.decides(t, outcomePass)
+	for _, image := range []string{"a", "b", "c"} {
+		w.requireInForce(t, image, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	}
+	w.requireCounts(t, v.Name, 3, 3, 1, 0)
+
+	// The selector gains the outcome label: the Verdict confirms the passes, and lets the proposed fail go. The change is
+	// given as its new object alone, so that the Assessments that it decided are found by the index, not by the old
+	// selector.
+	v.Spec.AssessmentSelector.MatchLabels[triagev1alpha1.LabelOutcome] = string(outcomePass)
+	require.NoError(t, w.c.Update(t.Context(), v))
+	w.pass(t, v.Name, v)
+
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	w.requireInForce(t, "b", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	w.requireInForce(t, "c", triagev1alpha1.ReasonProposedFail, nil)
+	w.requireCounts(t, v.Name, 2, 2, 0, 0)
+
+	// Narrowed to none: nothing is left decided.
+	v = w.verdict(t, v.Name)
+	v.Spec.AssessmentSelector.MatchLabels[vulnerabilityLabel] = cve2
+	require.NoError(t, w.c.Update(t.Context(), v))
+	w.pass(t, v.Name, v)
+
+	w.requireInForce(t, "a", triagev1alpha1.ReasonAwaitingVerdict, nil)
+	w.requireInForce(t, "b", triagev1alpha1.ReasonAwaitingVerdict, nil)
+	w.requireInForce(t, "c", triagev1alpha1.ReasonProposedFail, nil)
+	w.requireCounts(t, v.Name, 0, 0, 0, 0)
+}
+
+func TestDeletingAVerdictLeavesNoPass(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{
+		"a": outcomePass, "b": outcomePass, "c": outcomeFail, "d": outcomeSkip,
+	})
+	v := w.decides(t, outcomePass)
+	for _, image := range []string{"a", "b", "c", "d"} {
+		w.requireInForce(t, image, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	}
+
+	require.NoError(t, w.c.Delete(t.Context(), v))
+	w.pass(t, v.Name, v)
+
+	w.requireInForce(t, "a", triagev1alpha1.ReasonAwaitingVerdict, nil)
+	w.requireInForce(t, "b", triagev1alpha1.ReasonAwaitingVerdict, nil)
+	w.requireInForce(t, "c", triagev1alpha1.ReasonProposedFail, nil)
+	w.requireInForce(t, "d", triagev1alpha1.ReasonAwaitingVerdict, nil)
+	for image := range w.names {
+		a := w.get(t, image)
+		if c := inForce(a); c.Status == metav1.ConditionTrue {
+			require.Equal(t, outcomeFail, a.Status.Proposal.Outcome, "%s counts without a Verdict", image)
+		}
+	}
+}
+
+// While the evidence can't be read, a decision stays only where current evidence would give the same one: a deleted
+// Verdict's pass doesn't wait for the hub, and the reconcile fails, to come back once it answers.
+func TestAVerdictDeletedWhileTheEvidenceCantBeReadLeavesNoPass(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass, "b": outcomeFail})
+	v := w.decides(t, outcomePass)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	w.requireInForce(t, "b", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+
+	w.evidence.failing.Store(true)
+	look := func(image string) error {
+		_, err := w.assessments.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: w.names[image]}})
+		return err
+	}
+	before := w.get(t, "a").Status
+	require.Error(t, look("a"))
+	require.Equal(t, before, w.get(t, "a").Status, "a decision that the read couldn't change stays")
+
+	require.NoError(t, w.c.Delete(t.Context(), v))
+	for _, req := range triage.AssessmentsOfVerdicts(w.assessments, v) {
+		_, err := w.assessments.Reconcile(t.Context(), req)
+		require.Error(t, err)
+	}
+	for _, image := range []string{"a", "b"} {
+		w.requireInForce(t, image, triagev1alpha1.ReasonSuperseded, nil)
+		require.Contains(t, inForce(w.get(t, image)).Message, "can't be read")
+	}
+
+	w.evidence.failing.Store(false)
+	require.NoError(t, look("a"))
+	require.NoError(t, look("b"))
+	w.requireInForce(t, "a", triagev1alpha1.ReasonAwaitingVerdict, nil)
+	w.requireInForce(t, "b", triagev1alpha1.ReasonProposedFail, nil)
+}

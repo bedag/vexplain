@@ -75,6 +75,8 @@ var (
 	runner = &fakeRunner{}
 	// hubLedger is the ledger in the suite's hub API server, which the controller reads the runs' submissions from.
 	hubLedger ledger.Ledger
+	// recordChanges tells the controller of the subjects whose records changed, as a spec changes them.
+	recordChanges = make(chan fleetv1alpha1.ObjectRef)
 )
 
 // swappable is an evidence.Reader that reads through the Fake that a spec has set, so that a spec changes the records
@@ -128,7 +130,7 @@ var _ = BeforeSuite(func() {
 	env.StartManager(setup.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
 		return triage.Register(mgr, triage.Options{
 			Hub: hub, Evidence: reader, Ledger: hubLedger, A2A: runner, MCPURL: mcpURL, AgentURL: agentURL,
-			OperatorNamespace: operatorNamespace, Clock: fakeClock,
+			OperatorNamespace: operatorNamespace, Clock: fakeClock, RecordChanges: recordChanges,
 		})
 	})
 

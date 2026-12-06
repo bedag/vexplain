@@ -93,6 +93,9 @@ func registerAssessments(mgr ctrl.Manager, o Options) error {
 	if err := mgr.Add(&submissions{hub: o.Hub, wake: r.wake}); err != nil {
 		return fmt.Errorf("add the watch of the submissions: %w", err)
 	}
+	if err := mgr.Add(&superseder{changes: o.RecordChanges, reader: mgr.GetClient(), wake: r.wake}); err != nil {
+		return fmt.Errorf("add the look at the cases whose records changed: %w", err)
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&triagev1alpha1.Assessment{}).
 		// The agent's switch, and a profile that becomes ready, concern the running and queued cases.
@@ -102,6 +105,9 @@ func registerAssessments(mgr ctrl.Manager, o Options) error {
 		// An Investigation that is disabled or deleted no longer wants its cases.
 		Watches(&triagev1alpha1.Investigation{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOf),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		// A Verdict that comes, goes or changes, its status too, which says from when on it counts, changes what counts
+		// of the Assessments that it selects or decided, before the change and after it.
+		Watches(&triagev1alpha1.Verdict{}, both(r.assessmentsOfVerdicts)).
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
 		// One Assessment at a time, so that two hand-outs never count the running cases at once. The worker never waits
 		// on a runner: every call to one runs outside the reconcile.
@@ -174,9 +180,10 @@ func (r *assessments) assessmentsOf(ctx context.Context, obj client.Object) []re
 	return requests
 }
 
-// Reconcile hands a queued case out when its profile has room, records how a running case ends, and lets a deleted
-// Assessment go once its ledger entries are gone. The Assessment is read from the API server: a cached copy that lags
-// behind the last write would hand a case out twice. A NotFound is dropped only when it is the Assessment's own.
+// Reconcile says what counts of the Assessment, hands a queued case out when its profile has room, records how a running
+// case ends, and lets a deleted Assessment go once its ledger entries are gone. The Assessment is read from the API
+// server: a cached copy that lags behind the last write would hand a case out twice. A NotFound is dropped only when it
+// is the Assessment's own.
 func (r *assessments) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	now := r.opts.Clock.Now()
 	var a triagev1alpha1.Assessment
@@ -195,11 +202,19 @@ func (r *assessments) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Res
 	if err := r.syncLabel(ctx, &a); err != nil {
 		return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, err)
 	}
+	// What counts goes first, so that an Assessment that is no longer judged counts nothing before it is handed out.
+	if err := r.inForce(ctx, &a); err != nil {
+		return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, err)
+	}
 	var result ctrl.Result
 	var err error
 	switch {
 	case running(&a):
 		err = r.check(ctx, &a, now)
+		// A run that this look recorded counts as it ends.
+		if err == nil && phaseOf(&a) == judgedPhase {
+			err = r.inForce(ctx, &a)
+		}
 	case phaseOf(&a) == queuedPhase:
 		result, err = r.queued(ctx, &a, now)
 	}

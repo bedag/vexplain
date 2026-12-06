@@ -63,6 +63,48 @@ func Looks(r reconcile.Reconciler) []reconcile.Request {
 // WarnOfMissingAddresses is warnOfMissingAddresses.
 var WarnOfMissingAddresses = warnOfMissingAddresses
 
+// Decision is a decision with its fields open, and its Verdict by name.
+type Decision struct {
+	InForce     bool
+	Reason      string
+	Verdict     string
+	Outcome     triagev1alpha1.Outcome
+	Overruled   bool
+	Conflicting []string
+}
+
+// Decide is decide.
+func Decide(a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict, current bool) Decision {
+	d := decide(a, selecting, current)
+	out := Decision{InForce: d.inForce, Reason: d.reason, Outcome: d.outcome, Overruled: d.overruled,
+		Conflicting: d.conflicting}
+	if d.verdict != nil {
+		out.Verdict = d.verdict.Name
+	}
+	return out
+}
+
+// Cautious is cautious.
+var Cautious = cautious
+
+// VerdictIndex is the field index of the Assessments by the Verdict that decides them, which a fake API server must
+// keep with DecidingVerdictOf.
+const VerdictIndex = verdictIndex
+
+// DecidingVerdictOf is decidingVerdictOf.
+var DecidingVerdictOf = decidingVerdictOf
+
+// NewVerdictReconciler returns the Verdict reconciler over c, which stands for the cluster's API server and its cache.
+func NewVerdictReconciler(c client.Client) reconcile.Reconciler {
+	return &verdicts{Client: c}
+}
+
+// AssessmentsOfVerdicts returns the requests that a change of the Verdicts, before and after it, asks of the Assessment
+// reconciler r, which NewAssessmentReconciler made.
+func AssessmentsOfVerdicts(r reconcile.Reconciler, verdicts ...client.Object) []reconcile.Request {
+	return r.(*assessments).assessmentsOfVerdicts(context.Background(), verdicts...)
+}
+
 // NewAssessmentReconciler returns the Assessment reconciler over c, which stands for the cluster's API server, its cache
 // and the hub API server alike. wake hears of each Send that returned, by the name of its Assessment.
 func NewAssessmentReconciler(c client.WithWatch, o Options, wake func(name string)) reconcile.Reconciler {

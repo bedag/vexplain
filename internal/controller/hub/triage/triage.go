@@ -16,7 +16,8 @@ limitations under the License.
 
 // Package triage is the triage plane's controller, which runs in the hub's manager. It selects the open cases that an
 // Investigation asks the agent to judge, and queues an Assessment for each, up to the Investigation's maxCases. It hands
-// each queued case to its runner over A2A, and records how each run ends from its submission in the ledger.
+// each queued case to its runner over A2A, and records how each run ends from its submission in the ledger. It says
+// on each judged Assessment what of it counts, by the Verdicts that select it, and counts on each Verdict what it decides.
 package triage
 
 import (
@@ -41,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -77,6 +79,9 @@ type Options struct {
 	// Clock tells the time of the Investigations' schedules, of the runs and of the status, and ticks the controller's
 	// looks at the Investigations and the running cases. A test passes a fake one.
 	Clock clock.WithTicker
+	// RecordChanges tells of the subjects whose records changed, so that their judged cases look again at whether their
+	// evidence is current. Nil: none is told.
+	RecordChanges <-chan fleetv1alpha1.ObjectRef
 }
 
 // The conditions of an Investigation besides the reasons that the API names.
@@ -95,8 +100,10 @@ const (
 const finalizer = "triage.vexplain.bedag.ch/investigation"
 
 // Register sets up the Investigation controller with the manager, and the tick that makes it look at every
-// Investigation again, and the Assessment controller, which hands the cases out. It reads the Playbooks, the OperatorConfig and the Assessments through the manager's cache, and
-// the Assessments of a playbook, which a pass must read as they are, through its API reader.
+// Investigation again, the Assessment controller, which hands the cases out and says what counts of each, and the
+// Verdict controller, which counts what each Verdict decides. It reads the Playbooks, the OperatorConfig, the
+// Assessments and the Verdicts through the manager's cache, and the Assessments of a playbook, which a pass must read as
+// they are, through its API reader.
 func Register(mgr ctrl.Manager, o Options) error {
 	switch {
 	case o.Hub == nil:
@@ -114,6 +121,9 @@ func Register(mgr ctrl.Manager, o Options) error {
 		return errors.New("the operator namespace is empty")
 	}
 	warnOfMissingAddresses(mgr.GetLogger().WithName("triage"), o)
+	if err := registerVerdicts(mgr); err != nil {
+		return fmt.Errorf("set up the Verdict controller: %w", err)
+	}
 	if err := registerAssessments(mgr, o); err != nil {
 		return fmt.Errorf("set up the Assessment controller: %w", err)
 	}

@@ -272,7 +272,8 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 	st := &a.Status
 	st.Attempt, st.StartTime, st.AgentProfile = &attempt, &metav1.Time{Time: now}, &p.Name
 	st.Task, st.CompletionTime, st.InputHash, st.Proposal, st.NoVerdict = nil, nil, nil, nil, nil
-	st.Repairs, st.Model, st.Usage = nil, nil, nil
+	st.Repairs, st.Model, st.Usage, st.Verdict = nil, nil, nil, nil
+	meta.RemoveStatusCondition(&st.Conditions, triagev1alpha1.ConditionInForce)
 	conditions.SetReady(&st.Conditions, metav1.Condition{Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonRunning,
 		Message:            fmt.Sprintf("Attempt %d is handed to the runner of the AgentProfile %s.", attempt, p.Name),
 		ObservedGeneration: a.Generation}, conditions.Reconciling)
