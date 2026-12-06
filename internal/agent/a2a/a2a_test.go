@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +35,7 @@ import (
 
 	core "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -236,10 +238,15 @@ func TestSendBlocksOnARunnerThatHoldsTheCall(t *testing.T) {
 	require.Less(t, time.Since(start), within)
 }
 
+// Every state of A2A is read by its name. A state that the client can't read is a failed task, which the triage
+// controller cancels and hands out again rather than wait for the deadline.
 func TestTaskMapsTheStates(t *testing.T) {
-	states := map[string]core.TaskState{
-		"submitted": core.TaskStateSubmitted, "working": core.TaskStateWorking, "completed": core.TaskStateCompleted,
-		"failed": core.TaskStateFailed, "canceled": core.TaskStateCanceled, "rejected": core.TaskStateRejected,
+	// The states as the wire writes them, by task.
+	states := map[string]string{
+		"submitted": "TASK_STATE_SUBMITTED", "working": "TASK_STATE_WORKING",
+		"input-required": "TASK_STATE_INPUT_REQUIRED", "auth-required": "TASK_STATE_AUTH_REQUIRED",
+		"completed": "TASK_STATE_COMPLETED", "failed": "TASK_STATE_FAILED", "canceled": "TASK_STATE_CANCELED",
+		"rejected": "TASK_STATE_REJECTED", "unspecified": "TASK_STATE_UNSPECIFIED", "unknown": "TASK_STATE_OF_A_LATER_SPEC",
 	}
 	agent := startStandIn(t, func(_ *http.Request, method string, params map[string]any) (any, int) {
 		id, _ := params["id"].(string)
@@ -247,13 +254,15 @@ func TestTaskMapsTheStates(t *testing.T) {
 		if method != "GetTask" || !known {
 			return nil, -32001 // task not found
 		}
-		return &core.Task{ID: core.TaskID(id), ContextID: handle, Status: core.TaskStatus{State: state}}, 0
+		return map[string]any{"id": id, "contextId": handle, "status": map[string]any{"state": state}}, 0
 	})
 	client := a2a.NewClient(tokenFor(rand.Text()), rootsOf(agent.server))
 
 	for id, want := range map[string]a2a.State{
-		"submitted": a2a.StateWorking, "working": a2a.StateWorking, "completed": a2a.StateCompleted,
-		"failed": a2a.StateFailed, "canceled": a2a.StateFailed, "rejected": a2a.StateFailed, "gone": a2a.StateUnknown,
+		"submitted": a2a.StateWorking, "working": a2a.StateWorking, "input-required": a2a.StateWorking,
+		"auth-required": a2a.StateWorking, "completed": a2a.StateCompleted, "failed": a2a.StateFailed,
+		"canceled": a2a.StateFailed, "rejected": a2a.StateFailed, "unspecified": a2a.StateFailed,
+		"unknown": a2a.StateFailed, "gone": a2a.StateUnknown,
 	} {
 		got, err := client.Task(t.Context(), agent.target(), id)
 		require.NoError(t, err, id)
@@ -266,21 +275,24 @@ type server struct {
 	target a2a.Target
 	client a2a.Client
 	roots  *x509.CertPool
-	// token is the manager's, and intruder that of a ServiceAccount that the cluster knows too.
-	token, intruder string
+	// token is the manager's, and intruder that of a ServiceAccount that the cluster knows too. unreviewable is a
+	// token whose review can't run.
+	token, intruder, unreviewable string
 }
 
 func startServer(t *testing.T, run func(ctx context.Context, handle, mcpURL string) error) *server {
 	t.Helper()
-	s := &server{token: rand.Text(), intruder: rand.Text()}
+	s := &server{token: rand.Text(), intruder: rand.Text(), unreviewable: rand.Text()}
 	verify := func(_ context.Context, token string) (identity.Caller, error) {
 		switch token {
 		case s.token:
 			return identity.Caller{Name: manager}, nil
 		case s.intruder:
 			return identity.Caller{Name: "system:serviceaccount:team-a:intruder"}, nil
+		case s.unreviewable:
+			return identity.Caller{}, identity.ErrReviewFailed
 		}
-		return identity.Caller{}, errors.New("the token is not valid")
+		return identity.Caller{}, fmt.Errorf("%w: the token is not valid", auth.ErrInvalidToken)
 	}
 	httpServer := httptest.NewUnstartedServer(nil)
 	httpServer.Config.Handler = a2a.NewHandler(run, verify, manager, "https://vexplain-agent.vexplain-system.svc")
@@ -338,6 +350,73 @@ func TestTheServerRefusesAnotherCaller(t *testing.T) {
 		require.NotContains(t, err.Error(), token, name)
 	}
 	require.Zero(t, runs.Load())
+}
+
+// A caller learns why it was refused: its token isn't valid, it is valid and someone else's, or it couldn't be reviewed
+// now, which is worth a retry. Nothing runs.
+func TestTheServerAnswersEachRefusalWithItsStatus(t *testing.T) {
+	var runs atomic.Int32
+	s := startServer(t, func(context.Context, string, string) error {
+		runs.Add(1)
+		return nil
+	})
+	httpClient := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsTrusting(s.roots)}}
+	for token, want := range map[string]int{
+		"":             http.StatusUnauthorized,
+		rand.Text():    http.StatusUnauthorized,
+		s.intruder:     http.StatusForbidden,
+		s.unreviewable: http.StatusServiceUnavailable,
+		s.token:        http.StatusOK,
+	} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.target.URL,
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"no-such-task"}}`))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("A2A-Version", "1.0")
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		response, err := httpClient.Do(request)
+		require.NoError(t, err)
+		body, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		require.Equal(t, want, response.StatusCode, "%s", body)
+		if token != "" {
+			require.NotContains(t, string(body), token)
+		}
+	}
+	require.Zero(t, runs.Load())
+}
+
+// Two messages for one case at the same time start one run, and both get its task.
+func TestTwoMessagesForOneCaseAtOnceStartOneRun(t *testing.T) {
+	var runs atomic.Int32
+	release := make(chan struct{})
+	s := startServer(t, func(context.Context, string, string) error {
+		runs.Add(1)
+		<-release
+		return nil
+	})
+	defer close(release)
+
+	start := make(chan struct{})
+	tasks := make(chan string, 2)
+	var sent sync.WaitGroup
+	for range 2 {
+		sent.Go(func() {
+			<-start
+			taskID, _, err := s.client.Send(t.Context(), s.target, handle, mcpURL)
+			assert.NoError(t, err)
+			tasks <- taskID
+		})
+	}
+	close(start)
+	sent.Wait()
+	first, second := <-tasks, <-tasks
+	require.NotEmpty(t, first)
+	require.Equal(t, first, second)
+	s.awaitState(t, first, a2a.StateWorking)
+	require.EqualValues(t, 1, runs.Load())
 }
 
 func TestTheServerRejectsAMessageWithoutACase(t *testing.T) {

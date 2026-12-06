@@ -190,7 +190,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	handOut := cases(o.mcpURL, func(ctx context.Context, handle string) error {
 		return runner.Run(ctx, deps, handle, o.mcpURL)
-	})
+	}, ctrl.Log.WithName("runner"))
 	verify := func(ctx context.Context, token string) (identity.Caller, error) {
 		return identity.Review(ctx, mgr.GetClient(), token, identity.AudienceAgent)
 	}
@@ -221,18 +221,20 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 }
 
 // cases returns what a message starts: run of the case, when the message names vexplain-mcp's URL, mcpURL. The token
-// of vexplain-agent for vexplain-mcp goes there alone, whatever a message says. A run that ends with no submission is
-// logged with its case.
-func cases(mcpURL string,
-	run func(ctx context.Context, handle string) error) func(context.Context, string, string) error {
+// of vexplain-agent for vexplain-mcp goes there alone, whatever a message says. A refused message, and a run that ends
+// with no submission, are logged to log with their case.
+func cases(mcpURL string, run func(ctx context.Context, handle string) error,
+	log logr.Logger) func(context.Context, string, string) error {
 	return func(ctx context.Context, handle, url string) error {
 		if url != mcpURL {
-			return fmt.Errorf("the message names the MCP server %s, and vexplain-agent runs a case against %s alone",
+			err := fmt.Errorf("the message names the MCP server %s, and vexplain-agent runs a case against %s alone",
 				url, mcpURL)
+			log.Error(err, "Refused a case for another MCP server", "case", handle, "named", url, "served", mcpURL)
+			return err
 		}
 		err := run(ctx, handle)
 		if err != nil && ctx.Err() == nil {
-			ctrl.Log.WithName("runner").Error(err, "The run ended without a submission", "case", handle)
+			log.Error(err, "The run ended without a submission", "case", handle)
 		}
 		return err
 	}
@@ -264,17 +266,24 @@ type authority struct {
 	transport *http.Transport
 }
 
+// RoundTrip closes the request's body, as a RoundTripper must, when it can't send the request.
 func (a *authority) RoundTrip(r *http.Request) (*http.Response, error) {
+	unsent := func(err error) (*http.Response, error) {
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return nil, err
+	}
 	bundle, err := os.ReadFile(a.file)
 	if err != nil {
-		return nil, fmt.Errorf("read the bundle of vexplain's authority: %w", err)
+		return unsent(fmt.Errorf("read the bundle of vexplain's authority: %w", err))
 	}
 	a.mu.Lock()
 	if a.transport == nil || !bytes.Equal(bundle, a.bundle) {
 		roots := x509.NewCertPool()
 		if !roots.AppendCertsFromPEM(bundle) {
 			a.mu.Unlock()
-			return nil, errors.New("the bundle of vexplain's authority holds no certificate")
+			return unsent(errors.New("the bundle of vexplain's authority holds no certificate"))
 		}
 		if a.transport != nil {
 			a.transport.CloseIdleConnections()

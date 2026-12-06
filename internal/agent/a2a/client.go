@@ -123,14 +123,16 @@ func (c *client) Task(ctx context.Context, to Target, taskID string) (State, err
 		return "", fmt.Errorf("ask the runner %s for the task %s: %w", to.URL, taskID, err)
 	}
 	switch task.Status.State {
+	// A task that waits for input or authentication, which no one gives it, ends at the deadline of its case.
+	case core.TaskStateSubmitted, core.TaskStateWorking, core.TaskStateInputRequired, core.TaskStateAuthRequired:
+		return StateWorking, nil
 	case core.TaskStateCompleted:
 		return StateCompleted, nil
 	case core.TaskStateFailed, core.TaskStateCanceled, core.TaskStateRejected:
 		return StateFailed, nil
 	}
-	// Submitted and working, and a task that waits for input or authentication, which no one gives it: the deadline
-	// of the case ends those.
-	return StateWorking, nil
+	// An unspecified state, or one of a later version of A2A: the case is handed out again rather than waited for.
+	return StateFailed, nil
 }
 
 func (c *client) Cancel(ctx context.Context, to Target, taskID string) error {

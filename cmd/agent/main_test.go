@@ -27,15 +27,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -114,19 +117,52 @@ func requireNoListener(t *testing.T, address string) {
 }
 
 // The token of vexplain-agent for vexplain-mcp goes to the URL of its flag alone, whatever a message says.
+// A refusal is logged with both URLs, which an admin needs to find a wrong one and which hold no secret.
 func TestACaseForAnotherMCPServerIsRefusedBeforeItRuns(t *testing.T) {
-	var ran []string
+	var ran, logged []string
+	log := funcr.New(func(prefix, args string) { logged = append(logged, prefix+" "+args) }, funcr.Options{})
 	handOut := cases(mcpURL, func(_ context.Context, handle string) error {
 		ran = append(ran, handle)
 		return nil
-	})
+	}, log)
 
 	err := handOut(t.Context(), "case-a.1", "https://mcp.example/mcp")
 	require.ErrorContains(t, err, "https://mcp.example/mcp")
 	require.Empty(t, ran)
+	require.Len(t, logged, 1)
+	require.Contains(t, logged[0], "https://mcp.example/mcp")
+	require.Contains(t, logged[0], mcpURL)
+	require.Contains(t, logged[0], "case-a.1")
 
 	require.NoError(t, handOut(t.Context(), "case-a.1", mcpURL))
 	require.Equal(t, []string{"case-a.1"}, ran)
+	require.Len(t, logged, 1, "a run that ends with its submission is no news")
+}
+
+// closing is a request body that records whether it was closed.
+type closing struct {
+	io.ReadCloser
+	closed bool
+}
+
+func (c *closing) Close() error {
+	c.closed = true
+	return c.ReadCloser.Close()
+}
+
+// A RoundTripper closes the request's body, even when it sends nothing.
+func TestTheRunnersTransportClosesTheBodyOfARequestThatItCantSend(t *testing.T) {
+	dir := t.TempDir()
+	unusable := filepath.Join(dir, "unusable.crt")
+	require.NoError(t, os.WriteFile(unusable, []byte("no certificate"), 0o600))
+	for name, file := range map[string]string{"a missing file": filepath.Join(dir, "missing.crt"),
+		"a file without a certificate": unusable} {
+		body := &closing{ReadCloser: io.NopCloser(strings.NewReader("{}"))}
+		request := httptest.NewRequest(http.MethodPost, mcpURL, body)
+		_, err := (&authority{file: file}).RoundTrip(request)
+		require.Error(t, err, name)
+		require.True(t, body.closed, name)
+	}
 }
 
 // The run takes the client configuration of the ModelConfig that its case names, and the context window that it

@@ -18,6 +18,7 @@ package a2a
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"net/http"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 	core "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -33,7 +35,8 @@ import (
 
 // NewHandler serves A2A for vexplain's runner: it starts run for each message, and reports the task done when run
 // returns. It takes a request only from the caller allow, whose token verify reviews, and serves its agent card, which
-// names publicURL, to anyone.
+// names publicURL, to anyone. verify's error wraps auth.ErrInvalidToken for a token that isn't valid; any other error
+// says that the review couldn't run.
 //
 // Its tasks are in the SDK's store in memory: a restarted runner knows none of them, which the triage controller reads
 // as StateUnknown, and hands the case out again.
@@ -57,6 +60,9 @@ func NewHandler(run func(ctx context.Context, handle, mcpURL string) error,
 		panic(err) // the card above is fixed
 	}
 	s := &server{run: run, running: map[string]core.TaskID{}}
+	// shortcut: the SDK's store in memory keeps every task until the process restarts, one per case handed out; move
+	// to a store that forgets ended tasks, or one that the replicas share, once the runner runs for long or on more
+	// than one replica.
 	s.RequestHandler = a2asrv.NewHandler(s, a2asrv.WithCallInterceptors(enforcer))
 
 	mux := http.NewServeMux()
@@ -77,9 +83,15 @@ func authorized(verify func(ctx context.Context, token string) (identity.Caller,
 			return
 		}
 		caller, err := verify(r.Context(), token)
-		if err != nil {
-			logf.FromContext(r.Context()).Info("Refused a request whose token could not be verified", "reason", err.Error())
-			http.Error(w, "the token could not be verified", http.StatusUnauthorized)
+		switch {
+		case errors.Is(err, auth.ErrInvalidToken):
+			logf.FromContext(r.Context()).Info("Refused a request whose token is not valid", "reason", err.Error())
+			http.Error(w, "the token is not valid", http.StatusUnauthorized)
+			return
+		case err != nil:
+			// The review couldn't run, which says nothing of the token: the caller may try again.
+			logf.FromContext(r.Context()).Error(err, "Could not review the token of a request")
+			http.Error(w, "the token can't be reviewed now", http.StatusServiceUnavailable)
 			return
 		}
 		if caller.Name != allow {
