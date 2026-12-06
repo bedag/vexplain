@@ -180,9 +180,9 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 			"submit_no_verdict"}
 		Expect(tools).To(ContainElements(caseTools))
 		// Besides, the tools of the MCP servers that the runner's profiles allow, once vexplain-mcp has listed them: the
-		// default profile's advisories__fetch, and those of the profiles that other specs make.
+		// default profile's advisories__fetch, and those of the profiles that other specs make. None, before then.
 		Expect(slices.DeleteFunc(tools, func(t string) bool { return slices.Contains(caseTools, t) })).
-			To(HaveEach(ContainSubstring("__")))
+			NotTo(ContainElement(Not(ContainSubstring("__"))))
 
 		// vexplain-mcp looks the case up with its own role: a read that the cluster refused would be answered as one
 		// to try again.
