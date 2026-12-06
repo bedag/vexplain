@@ -1,8 +1,8 @@
 # The install of the end-to-end suite, in the namespace of the default install: the CRDs, the RBAC, with the role of the
 # controllers that only the hub runs and the scanner's defaults of the collectors' ceilings, the manager, both API
-# servers, the spoke's and the hub's, the triage plane's vexplain-mcp and advisories server, and the built-in
-# collectors, as the default install runs them, with the settings of a cluster that has no internet and a registry of
-# its own.
+# servers, the spoke's and the hub's, the triage plane's vexplain-mcp, vexplain-agent and advisories server, and the
+# built-in collectors, as the default install runs them, with the settings of a cluster that has no internet and a
+# registry of its own.
 namespace: vexplain-system
 resources:
 - ../../../config/crd
@@ -36,6 +36,9 @@ images:
   newTag: e2e
 - name: mcp
   newName: example.com/vexplain-mcp
+  newTag: e2e
+- name: agent
+  newName: example.com/vexplain-agent
   newTag: e2e
 - name: advisories
   newName: example.com/vexplain-advisories

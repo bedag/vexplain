@@ -1,0 +1,20 @@
+# The manager issues the serving certificate for this Service's names, vexplain-agent.<namespace>.svc and
+# .svc.cluster.local, so the manager hands a case out to vexplain-agent under one of them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: agent
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: agent
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+    protocol: TCP

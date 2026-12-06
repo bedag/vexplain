@@ -29,6 +29,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,6 +137,9 @@ type Config struct {
 	// TemperatureMilli is the sampling temperature in thousandths, so 200 is 0.2. It is always
 	// sent, so that 0 means 0.0 and not "the default of the server".
 	TemperatureMilli int32
+	// RootCAs, when set, alone check the endpoint's certificate; nil means the system's roots. A client of
+	// WithHTTPClient keeps the trust of its own transport.
+	RootCAs *x509.CertPool
 }
 
 // Message is one message of a conversation.
@@ -333,6 +337,12 @@ func New(cfg Config, opts ...Option) *Client {
 	}
 	if c.httpClient == nil {
 		c.httpClient = defaultHTTPClient()
+		if cfg.RootCAs != nil {
+			// A transport of the client's own, which the default's idle timeout empties once the client is gone.
+			transport := c.httpClient.Transport.(*http.Transport).Clone()
+			transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: cfg.RootCAs}
+			c.httpClient = &http.Client{Transport: transport}
+		}
 	}
 	// The copy shares the transport, and refuses redirects: the last response comes back as it is,
 	// with its body unread, and the HTTP client of the caller stays as it was.

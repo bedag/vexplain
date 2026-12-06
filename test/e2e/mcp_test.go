@@ -47,8 +47,9 @@ import (
 const (
 	// mcpName is vexplain-mcp's Deployment and its Service, in the namespace of the install.
 	mcpName = "vexplain-mcp"
-	// builtinRunner is the ServiceAccount that vexplain-mcp takes for vexplain's own runner.
-	builtinRunner = "vexplain-agent"
+	// builtinRunner is the ServiceAccount that vexplain-mcp takes for vexplain's own runner, which the install runs
+	// vexplain-agent with.
+	builtinRunner = agentName
 	// advisoriesName is the advisories server's Deployment and its Service, in the namespace of the install, and
 	// advisoriesServer the MCPServer that registers it.
 	advisoriesName   = "vexplain-advisories"
@@ -64,9 +65,9 @@ var (
 // forwardedPort finds the local port in the first line of kubectl port-forward: "Forwarding from 127.0.0.1:<port> ->".
 var forwardedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
-// forwardToMCP forwards a local port to vexplain-mcp's Service until the spec ends, and returns its address.
-func forwardToMCP() string {
-	forward := exec.Command("kubectl", "port-forward", "-n", namespace, "service/"+mcpName, ":443")
+// forwardTo forwards a local port to the Service until the spec ends, and returns its address.
+func forwardTo(service string) string {
+	forward := exec.Command("kubectl", "port-forward", "-n", namespace, "service/"+service, ":443")
 	stdout, err := forward.StdoutPipe()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(forward.Start()).To(Succeed())
@@ -115,11 +116,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", namespace, "--timeout=300s")
 		Expect(err).NotTo(HaveOccurred(), out)
 
-		// The runner's install comes with the runner. Until then the spec makes the ServiceAccount that vexplain-mcp
-		// takes for it, and removes it.
-		DeferCleanup(kubectl, "", "delete", "serviceaccount", builtinRunner, "-n", namespace, "--ignore-not-found")
-		out, err = kubectl("", "create", "serviceaccount", builtinRunner, "-n", namespace)
-		Expect(err).NotTo(HaveOccurred(), out)
+		// The install runs the runner under the ServiceAccount that vexplain-mcp takes for it.
 		// tokenOf asks the cluster for a token of the ServiceAccount, for the audience. RunStdout logs the command and
 		// never its output.
 		tokenOf := func(account, audience string) string {
@@ -137,7 +134,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		transport := &http.Transport{TLSClientConfig: &tls.Config{
 			RootCAs: roots, ServerName: mcpName + "." + namespace + ".svc", MinVersion: tls.VersionTLS12}}
 		DeferCleanup(transport.CloseIdleConnections)
-		endpoint := "https://" + forwardToMCP() + "/mcp"
+		endpoint := "https://" + forwardTo(mcpName) + "/mcp"
 		// status is the answer to a request that lists the tools, with the token.
 		status := func(token string) int {
 			request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint,

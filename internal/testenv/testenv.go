@@ -17,7 +17,7 @@ limitations under the License.
 // Package testenv starts what the envtest suites of the controller packages run against: an API
 // server with the operator's CRDs, a direct client, and a manager built as cmd/main.go builds it,
 // with the scheme of setup.AddToScheme, the cache of setup.CacheOptions and the controllers of
-// setup.Register, and, for the suites that need it, a manager of the ModelConfig controller, which no binary runs.
+// setup.Register, and, for the suites that need it, a manager of a controller that another binary runs.
 //
 // It is for Ginkgo suites: Start fails the suite through Gomega. Only test files import it, so it
 // never enters the binaries.
@@ -110,9 +110,9 @@ func StartAPIServer() *rest.Config {
 }
 
 // StartManager starts a manager on the environment's API server with the cache options, wired by register, and returns
-// it: the suites that need a controller that no binary runs, such as the ModelConfig controller, run it next to the
-// manager of Start. Call it from BeforeSuite, after Start. It registers the stop of the manager with DeferCleanup, so
-// that it stops before the API server.
+// it: the suites that need a controller that the manager doesn't run, such as the ModelConfig controller, run it next
+// to the manager of Start. Call it from BeforeSuite, after Start. It registers the stop of the manager with
+// DeferCleanup, so that it stops before the API server.
 func (e *Environment) StartManager(cacheOptions cache.Options, register func(ctrl.Manager) error) ctrl.Manager {
 	ginkgo.GinkgoHelper()
 	ginkgo.By("starting a manager of its own")

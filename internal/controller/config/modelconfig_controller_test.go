@@ -18,9 +18,16 @@ package config_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"time"
@@ -853,3 +860,54 @@ var _ = Describe("ModelConfigReconciler.Reconcile of an unreachable endpoint", f
 		Expect(reconcile().RequeueAfter).To(Equal(time.Minute))
 	})
 })
+
+// A ModelConfig's caBundle alone checks the endpoint's certificate, in the probe as in the runner's client, which
+// llm.New builds alike. The test endpoint shows a certificate of a test authority, which the system's roots don't know.
+var _ = Describe("ModelConfigReconciler.Reconcile of a ModelConfig with a caBundle", func() {
+	DescribeTable("checks the endpoint's certificate against the bundle alone",
+		func(bundle func() []byte, reason string) {
+			const name = "ca-bundle"
+			obj := newModelConfig(name, listedModel, name)
+			obj.Spec.CABundle = bundle()
+			obj.Generation = 1
+			fakeClient := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).
+				WithObjects(obj, apiKeySecret(name, "key-of-"+name, usable)).
+				WithStatusSubresource(&configv1alpha1.ModelConfig{}).Build()
+			// No HTTP client of the test's: the probe's own is the one that the bundle sets up.
+			reconciler := &models.ModelConfigReconciler{Client: fakeClient, Scheme: fakeClient.Scheme(),
+				OperatorNamespace: operatorNamespace, Recorder: events.NewFakeRecorder(10)}
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: name}}
+
+			_, err := reconciler.Reconcile(ctx, request)
+
+			Expect(err).NotTo(HaveOccurred())
+			var got configv1alpha1.ModelConfig
+			Expect(fakeClient.Get(ctx, request.NamespacedName, &got)).To(Succeed())
+			Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)).To(
+				HaveField("Reason", reason))
+		},
+		Entry("reaches an endpoint that the bundle's authority signed",
+			func() []byte {
+				return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: llmServer.Certificate().Raw})
+			}, configv1alpha1.ReasonAvailable),
+		Entry("refuses it with the system's roots, without a bundle",
+			func() []byte { return nil }, configv1alpha1.ReasonEndpointUnreachable),
+		Entry("refuses it with another authority's bundle", anotherAuthority, configv1alpha1.ReasonEndpointUnreachable),
+		Entry("finds a bundle without a certificate invalid",
+			func() []byte { return []byte("no certificate") }, configv1alpha1.ReasonInvalid),
+	)
+})
+
+// anotherAuthority returns the PEM certificate of an authority that signed no server's certificate.
+func anotherAuthority() []byte {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	Expect(err).NotTo(HaveOccurred())
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "another authority"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	Expect(err).NotTo(HaveOccurred())
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}

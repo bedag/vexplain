@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: agent
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  # vexplain-agent keeps its A2A tasks in memory, and joins a second message for a case to the run of that case in its
+  # process. A second replica would know neither, so the manager would read a running case's task as unknown and hand
+  # the case out again. So one replica, and a new pod starts only once the old one is gone: the runs of the old pod
+  # end with it, and the manager hands their cases out again once it finds their tasks unknown.
+  # shortcut: one replica that is recreated, until the tasks are in a store that the replicas share; then run more
+  # replicas and roll the updates.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexplain
+      app.kubernetes.io/component: agent
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: agent
+      labels:
+        app.kubernetes.io/name: vexplain
+        app.kubernetes.io/component: agent
+    spec:
+      serviceAccountName: agent
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: agent
+        image: agent:latest
+        args:
+        - --bind-address=:8443
+        - --tls-cert-file=/etc/vexplain/tls/tls.crt
+        - --tls-private-key-file=/etc/vexplain/tls/tls.key
+        # vexplain-mcp shows a certificate of vexplain's own authority, which alone checks it.
+        - --authority-bundle-file=/etc/vexplain/ca/ca.crt
+        - --operator-namespace=$(POD_NAMESPACE)
+        # The token with which the runner calls vexplain-mcp, and the only URL that it goes to.
+        - --mcp-token-file=/var/run/secrets/vexplain/mcp/token
+        - --mcp-url=https://vexplain-mcp.$(POD_NAMESPACE).svc/mcp
+        # The leader keeps the ModelConfigs' status, so that it has one writer once there are more replicas.
+        - --leader-elect
+        env:
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        # The soft limit of the Go runtime's memory, below the container's limit.
+        - name: GOMEMLIMIT
+          value: 200MiB
+        ports:
+        - containerPort: 8443
+          name: https
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          # Set at the pod as well: a strict Pod Security policy, Kyverno's for one, asks for the profile at both.
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop:
+            - "ALL"
+        # The port opens once the cache holds the ModelConfigs and the models' keys, so a ready pod runs a case without
+        # a wait. A kind that doesn't sync within half a minute stops the process, with an error that names it, before
+        # the liveness probe gives up at 55 seconds. /healthz and the agent card are the paths that ask for no token.
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        # A run holds its conversation with the model, of up to its profile's maxTokens, and the cache holds only
+        # what admins write.
+        # shortcut: the limit is an estimate and not measured; measure it with the end-to-end scenario of a whole
+        # case, and set it from that.
+        # There is no CPU limit: the runtime sets GOMAXPROCS from it, and the leader's lease shares that budget with
+        # the runs.
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/vexplain/tls
+          readOnly: true
+        - name: ca
+          mountPath: /etc/vexplain/ca
+          readOnly: true
+        - name: mcp-token
+          mountPath: /var/run/secrets/vexplain/mcp
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          # The Secret that the manager writes for the Service vexplain-agent, which kustomize doesn't rename: the pod
+          # starts once the manager has issued the certificate.
+          secretName: vexplain-agent-tls
+      - name: ca
+        configMap:
+          # The ConfigMap in which the manager publishes the certificate of vexplain's authority, which kustomize
+          # doesn't rename either. The kubelet brings a renewed bundle to the file, and vexplain-agent reads the file
+          # for every request to vexplain-mcp.
+          name: vexplain-ca
+      - name: mcp-token
+        projected:
+          sources:
+          # A token of the pod's ServiceAccount for vexplain-mcp alone, which the kubelet renews before it expires.
+          - serviceAccountToken:
+              audience: vexplain-mcp
+              expirationSeconds: 3600
+              path: token
+      terminationGracePeriodSeconds: 30

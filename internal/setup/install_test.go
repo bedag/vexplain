@@ -33,6 +33,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
@@ -111,6 +112,12 @@ const (
 	kindClusterRoleBinding = "ClusterRoleBinding"
 	collectorScanner       = "scanner"
 	kindAPIService         = "APIService"
+	kindService            = "Service"
+	resourceSecrets        = "/secrets"
+	groupCoordination      = "coordination.k8s.io"
+	argBindAddress         = "--bind-address=:8443"
+	portHTTPS              = "https"
+	resourceLeases         = "leases"
 	argSpoke               = "--mode=spoke"
 	argHub                 = "--mode=hub"
 )
@@ -251,7 +258,7 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 	}
 	slices.Sort(spokeKinds)
 	require.Equal(t, []string{kindAPIService, "ClusterRole", kindClusterRoleBinding, "Collector", "CustomResourceDefinition", kindDeployment,
-		"Namespace", "NetworkPolicy", "PersistentVolumeClaim", "Role", kindRoleBinding, "Service", kindServiceAccount},
+		"Namespace", "NetworkPolicy", "PersistentVolumeClaim", "Role", kindRoleBinding, kindService, kindServiceAccount},
 		slices.Compact(spokeKinds))
 
 	for _, arg := range managerArgs(t, single) {
@@ -483,7 +490,7 @@ var (
 	}
 	mcpNamespacedGrants = map[string][]string{
 		"/" + configMaps:             cacheVerbs,
-		"/secrets":                   cacheVerbs,
+		resourceSecrets:              cacheVerbs,
 		"/events":                    {verbCreate, verbPatch},
 		"coordination.k8s.io/leases": {verbCreate, verbGet, verbUpdate},
 	}
@@ -503,13 +510,13 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 	// No rule can limit a create to a name.
 	var leases []rbacv1.PolicyRule
 	for _, rule := range roles["Role/mcp"].Rules {
-		if slices.Contains(rule.Resources, "leases") {
+		if slices.Contains(rule.Resources, resourceLeases) {
 			leases = append(leases, rule)
 		}
 	}
 	require.ElementsMatch(t, []rbacv1.PolicyRule{
-		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{verbCreate}},
-		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"},
+		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases}, Verbs: []string{verbCreate}},
+		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases},
 			ResourceNames: []string{"mcp.vexplain.bedag.ch"}, Verbs: []string{verbGet, verbUpdate}},
 	}, leases)
 
@@ -536,7 +543,7 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		require.Equal(t, appsv1.RecreateDeploymentStrategyType, deployment.Spec.Strategy.Type, dir)
 		require.Contains(t, objects, "ServiceAccount/"+mcpName, dir)
 		require.Equal(t, mcpName, pod.Spec.ServiceAccountName, dir)
-		require.Subset(t, container.Args, []string{"--leader-elect", "--bind-address=:8443",
+		require.Subset(t, container.Args, []string{"--leader-elect", argBindAddress,
 			"--operator-namespace=$(POD_NAMESPACE)"}, dir)
 
 		// It serves with the certificate that the manager issues for its Service.
@@ -551,7 +558,7 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		// Its Service and its Deployment select its pods and no others, and no other Service or Deployment selects them.
 		require.Contains(t, objects, "Service/"+mcpName, dir)
 		service := as[corev1.Service](t, objects["Service/"+mcpName])
-		require.Equal(t, []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt32(8443),
+		require.Equal(t, []corev1.ServicePort{{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443),
 			Protocol: corev1.ProtocolTCP}}, service.Spec.Ports, dir)
 		require.EqualValues(t, 8443, container.Ports[0].ContainerPort, dir)
 		for key, object := range objects {
@@ -563,7 +570,7 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 					labels.SelectorFromSet(service.Spec.Selector).Matches(labels.Set(other.Spec.Template.Labels)), "%s: %s", dir, key)
 				require.Equal(t, name == mcpName,
 					labels.SelectorFromSet(other.Spec.Selector.MatchLabels).Matches(labels.Set(pod.Labels)), "%s: %s", dir, key)
-			case "Service":
+			case kindService:
 				other := as[corev1.Service](t, object)
 				require.Equal(t, name == mcpName,
 					labels.SelectorFromSet(other.Spec.Selector).Matches(labels.Set(pod.Labels)), "%s: %s", dir, key)
@@ -633,7 +640,7 @@ func TestTheInstallsThatRunTheHubRunTheAdvisoriesServer(t *testing.T) {
 		objects := render(t, dir)
 		deployment, container := serverOf(t, objects, advisoriesName)
 		pod := deployment.Spec.Template
-		require.Equal(t, []string{"--bind-address=:8443", "--tls-cert-file=/etc/vexplain/tls/tls.crt",
+		require.Equal(t, []string{argBindAddress, "--tls-cert-file=/etc/vexplain/tls/tls.crt",
 			"--tls-private-key-file=/etc/vexplain/tls/tls.key"}, container.Args, dir)
 		require.Len(t, pod.Spec.Volumes, 1, dir)
 		require.Equal(t, advisoriesName+"-tls", pod.Spec.Volumes[0].Secret.SecretName, dir)
@@ -660,7 +667,7 @@ func TestTheInstallsThatRunTheHubRunTheAdvisoriesServer(t *testing.T) {
 		// Its Service selects its pods, and vexplain-mcp's selects none of them, which that test checks too.
 		require.Contains(t, objects, "Service/"+advisoriesName, dir)
 		service := as[corev1.Service](t, objects["Service/"+advisoriesName])
-		require.Equal(t, []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt32(8443),
+		require.Equal(t, []corev1.ServicePort{{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443),
 			Protocol: corev1.ProtocolTCP}}, service.Spec.Ports, dir)
 		require.True(t, labels.SelectorFromSet(service.Spec.Selector).Matches(labels.Set(pod.Labels)), dir)
 
@@ -724,13 +731,171 @@ func TestTheInstallsThatRunTheHubRunTheAdvisoriesServer(t *testing.T) {
 	}
 }
 
-// The agent workers are gone until the triage plane returns: no install runs them or grants them a role.
-func TestTheInstallRunsNoAgentWorkers(t *testing.T) {
-	for _, dir := range []string{installDefault, installHub, installSpoke} {
-		for key := range render(t, dir) {
-			_, name, _ := strings.Cut(key, "/")
-			require.False(t, strings.HasPrefix(name, "vexplain-agent"), "%s: %s", dir, key)
+// agentName is vexplain-agent's Deployment, Service, ServiceAccount and roles, with the install's prefix.
+const agentName = "vexplain-agent"
+
+// What vexplain-agent uses, by API group and resource. Cluster-wide: it reviews the manager's token, reads the
+// ModelConfigs from its cache, writes their status, and files the events of a model that can't be used, which the
+// events API keeps in the namespace default for a cluster-scoped object. In the operator's namespace: the Secrets of
+// the models' keys, from its cache, and the lease of its leader with that lease's events.
+var (
+	agentGrants = map[string][]string{
+		"authentication.k8s.io/tokenreviews": {verbCreate},
+		groupConfig + "/modelconfigs":        cacheVerbs,
+		groupConfig + "/modelconfigs/status": {verbUpdate},
+		"events.k8s.io/events":               {verbCreate, verbPatch},
+	}
+	agentNamespacedGrants = map[string][]string{
+		resourceSecrets:              cacheVerbs,
+		"/events":                    {verbCreate, verbPatch},
+		"coordination.k8s.io/leases": {verbCreate, verbGet, verbUpdate},
+	}
+)
+
+// vexplain-agent holds what its code reads and writes, and nothing else: no write of a ModelConfig's spec, no read of
+// a case or of the ledger, which it reaches through vexplain-mcp alone, and no rule that names a resource by a
+// wildcard. The manager holds nothing of it, so no other part reads a model's key.
+func TestTheAgentRoleHoldsWhatVexplainAgentUses(t *testing.T) {
+	roles := rolesIn(t, filepath.Join("..", "agent", "role.yaml"))
+	require.Len(t, roles, 2)
+	every := func(rbacv1.PolicyRule) bool { return true }
+	require.Equal(t, agentGrants, grantsOf(roles["ClusterRole/agent"].Rules, every))
+	require.Equal(t, agentNamespacedGrants, grantsOf(roles["Role/agent"].Rules, every))
+	require.Equal(t, operatorNamespace, roles["Role/agent"].Namespace)
+	var leases []rbacv1.PolicyRule
+	for _, rule := range roles["Role/agent"].Rules {
+		if slices.Contains(rule.Resources, resourceLeases) {
+			leases = append(leases, rule)
 		}
+	}
+	require.ElementsMatch(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases}, Verbs: []string{verbCreate}},
+		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases},
+			ResourceNames: []string{"agent.vexplain.bedag.ch"}, Verbs: []string{verbGet, verbUpdate}},
+	}, leases)
+
+	for name, role := range managerRoles(t) {
+		require.Empty(t, verbsOn(role.Rules, groupConfig, "modelconfigs"), name)
+		require.Empty(t, verbsOn(role.Rules, groupConfig, "modelconfigs/status"), name)
+	}
+}
+
+// The installs that run the hub run vexplain-agent beside it, under the name that the manager's certificate is for:
+// one replica, behind a Service that selects its pods alone, with its own ServiceAccount, which holds its two roles
+// and no other. It trusts vexplain's authority for vexplain-mcp, which alone gets its token, and its port is open to
+// the manager's pods alone. A spoke's install ships none of it.
+func TestTheInstallsThatRunTheHubRunVexplainAgent(t *testing.T) {
+	require.Contains(t, setup.TriageServing, setup.Serving{Service: agentName})
+	account := rbacv1.Subject{Kind: kindServiceAccount, Name: agentName, Namespace: operatorNamespace}
+	for _, dir := range []string{installDefault, installHub, installE2E} {
+		objects := render(t, dir)
+		deployment, container := serverOf(t, objects, agentName)
+		pod := deployment.Spec.Template
+		// Its tasks are in its memory, so one replica, which is gone before the next one starts.
+		require.EqualValues(t, 1, *deployment.Spec.Replicas, dir)
+		require.Equal(t, appsv1.RecreateDeploymentStrategyType, deployment.Spec.Strategy.Type, dir)
+		require.Contains(t, objects, "ServiceAccount/"+agentName, dir)
+		require.Equal(t, agentName, pod.Spec.ServiceAccountName, dir)
+		require.Subset(t, container.Args, []string{"--leader-elect", argBindAddress,
+			"--operator-namespace=$(POD_NAMESPACE)", "--authority-bundle-file=/etc/vexplain/ca/" + cabundle.Key,
+			"--mcp-url=https://" + mcpName + ".$(POD_NAMESPACE).svc/mcp"}, dir)
+
+		// It serves with the certificate that the manager issues for its Service, trusts the bundle that the manager
+		// publishes, and calls vexplain-mcp with a token for that audience alone.
+		var secrets []string
+		var tokens []corev1.ServiceAccountTokenProjection
+		for _, volume := range pod.Spec.Volumes {
+			switch {
+			case volume.Secret != nil:
+				secrets = append(secrets, volume.Secret.SecretName)
+			case volume.Projected != nil:
+				for _, source := range volume.Projected.Sources {
+					require.NotNil(t, source.ServiceAccountToken, dir)
+					tokens = append(tokens, *source.ServiceAccountToken)
+				}
+			}
+		}
+		require.Equal(t, []string{agentName + "-tls"}, secrets, dir)
+		require.Equal(t, []corev1.ServiceAccountTokenProjection{{Audience: mcpName, ExpirationSeconds: ptr.To[int64](3600),
+			Path: "token"}}, tokens, dir)
+		require.Contains(t, container.Args, "--mcp-token-file=/var/run/secrets/vexplain/mcp/token", dir)
+		require.Contains(t, pod.Spec.Volumes, corev1.Volume{Name: "ca", VolumeSource: corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cabundle.ConfigMap}}}}, dir)
+
+		// Its Service and its Deployment select its pods and no others, and no other Service or Deployment selects them.
+		require.Contains(t, objects, "Service/"+agentName, dir)
+		service := as[corev1.Service](t, objects["Service/"+agentName])
+		require.Equal(t, []corev1.ServicePort{{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443),
+			Protocol: corev1.ProtocolTCP}}, service.Spec.Ports, dir)
+		require.EqualValues(t, 8443, container.Ports[0].ContainerPort, dir)
+		for key, object := range objects {
+			kind, name, _ := strings.Cut(key, "/")
+			switch kind {
+			case kindDeployment:
+				other := as[appsv1.Deployment](t, object)
+				require.Equal(t, name == agentName,
+					labels.SelectorFromSet(service.Spec.Selector).Matches(labels.Set(other.Spec.Template.Labels)), "%s: %s", dir, key)
+				require.Equal(t, name == agentName,
+					labels.SelectorFromSet(other.Spec.Selector.MatchLabels).Matches(labels.Set(pod.Labels)), "%s: %s", dir, key)
+			case kindService:
+				other := as[corev1.Service](t, object)
+				require.Equal(t, name == agentName,
+					labels.SelectorFromSet(other.Spec.Selector).Matches(labels.Set(pod.Labels)), "%s: %s", dir, key)
+			}
+		}
+
+		// The manager's pods alone reach its port.
+		require.Contains(t, objects, "NetworkPolicy/vexplain-allow-manager-to-agent", dir)
+		policy := as[networkingv1.NetworkPolicy](t, objects["NetworkPolicy/vexplain-allow-manager-to-agent"])
+		require.Equal(t, pod.Labels, policy.Spec.PodSelector.MatchLabels, dir)
+		require.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, policy.Spec.PolicyTypes, dir)
+		require.Len(t, policy.Spec.Ingress, 1, dir)
+		require.Len(t, policy.Spec.Ingress[0].From, 1, dir)
+		from := policy.Spec.Ingress[0].From[0]
+		require.Nil(t, from.NamespaceSelector, dir)
+		require.Nil(t, from.IPBlock, dir)
+		for key, object := range objects {
+			if kind, name, _ := strings.Cut(key, "/"); kind == kindDeployment {
+				other := as[appsv1.Deployment](t, object)
+				require.Equal(t, name == "vexplain-controller-manager",
+					labels.SelectorFromSet(from.PodSelector.MatchLabels).Matches(labels.Set(other.Spec.Template.Labels)),
+					"%s: %s", dir, key)
+			}
+		}
+		require.Len(t, policy.Spec.Ingress[0].Ports, 1, dir)
+		require.Equal(t, intstr.FromInt32(8443), *policy.Spec.Ingress[0].Ports[0].Port, dir)
+
+		// It runs as restricted as vexplain-mcp, whose security contexts the test of its install pins.
+		mcpDeployment, mcp := serverOf(t, objects, mcpName)
+		require.Equal(t, mcpDeployment.Spec.Template.Spec.SecurityContext, pod.Spec.SecurityContext, dir)
+		require.Equal(t, mcp.SecurityContext, container.SecurityContext, dir)
+
+		var bound []string
+		for key, object := range objects {
+			if kind, _, _ := strings.Cut(key, "/"); kind != kindRoleBinding && kind != kindClusterRoleBinding {
+				continue
+			}
+			binding := as[rbacv1.RoleBinding](t, object)
+			if !slices.Contains(binding.Subjects, account) {
+				continue
+			}
+			require.Equal(t, []rbacv1.Subject{account}, binding.Subjects, "%s: %s", dir, key)
+			role := binding.RoleRef.Kind + "/" + binding.RoleRef.Name
+			require.Contains(t, objects, role, "%s: %s binds a role that the install doesn't ship", dir, key)
+			bound = append(bound, role)
+		}
+		slices.Sort(bound)
+		require.Equal(t, []string{"ClusterRole/" + agentName, "Role/" + agentName}, bound, dir)
+		require.Equal(t, agentGrants,
+			grantsOf(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+agentName]).Rules, func(rbacv1.PolicyRule) bool { return true }), dir)
+	}
+	// A spoke ships nothing of it: no object under its name, and none that carries its label.
+	for key, object := range render(t, installSpoke) {
+		_, name, _ := strings.Cut(key, "/")
+		require.False(t, strings.HasPrefix(name, agentName), "a spoke ships %s", key)
+		raw, err := yaml.Marshal(object)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "app.kubernetes.io/component: agent", "a spoke ships %s", key)
 	}
 }
 
@@ -1047,7 +1212,7 @@ var (
 	}
 	everyModeNamespacedGrants = map[string][]string{
 		"/pods":                                  readVerbs,
-		"/secrets":                               {verbCreate, verbDelete, verbGet, verbUpdate},
+		resourceSecrets:                          {verbCreate, verbDelete, verbGet, verbUpdate},
 		"/serviceaccounts":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 		"/services":                              {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 		"apps/deployments":                       {verbCreate, verbGet, verbList, verbUpdate, verbWatch},

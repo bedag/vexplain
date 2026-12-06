@@ -1157,6 +1157,11 @@ func (in *ModelConfigSpec) DeepCopyInto(out *ModelConfigSpec) {
 		**out = **in
 	}
 	out.APIKeySecretRef = in.APIKeySecretRef
+	if in.CABundle != nil {
+		in, out := &in.CABundle, &out.CABundle
+		*out = make([]byte, len(*in))
+		copy(*out, *in)
+	}
 	if in.RequestTimeoutSeconds != nil {
 		in, out := &in.RequestTimeoutSeconds, &out.RequestTimeoutSeconds
 		*out = new(int32)

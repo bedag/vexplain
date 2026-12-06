@@ -622,7 +622,8 @@ spec:
 
 **vexplain's runner, `vexplain-agent`,** serves A2A and drives a model that speaks the OpenAI API with tool calls.
 One Deployment serves every `Builtin` profile: it reads the case's profile and that profile's ModelConfig, a kind that
-stays as it is.
+stays as it is but for a `caBundle`, as an MCPServer names one: with it, that bundle alone checks the model endpoint's
+certificate, in the runner's requests and in the probe; without it, the system's roots do.
 
 1. **It gets the case** with `get_case`, and builds the prompt from three layers: the contract that holds for every
    case, which is vexplain's and has a version; the playbook's instructions; and the profile's instructions with the

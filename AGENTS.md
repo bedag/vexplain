@@ -65,13 +65,14 @@ Run `make manifests generate && make proto-check && make lint && make test && ma
 - **Binaries and images:**
   - the manager, `cmd/main.go`, is the root `Dockerfile`'s target `manager`, built as `IMG`;
   - the API servers, `cmd/apiserver`, are one binary in two modes (`--mode=spoke`, `--mode=hub`): the root `Dockerfile`'s target `apiserver`, built as `APISERVER_IMG`;
+  - the triage plane's vexplain-mcp, `cmd/mcp`, and vexplain-agent, `cmd/agent`, are the root `Dockerfile`'s targets `mcp` and `agent`, built as `MCP_IMG` and `AGENT_IMG`;
   - each built-in collector is `collectors/<name>`, with a `Dockerfile` of its own.
 - **Roles:**
   - the markers of every package make `manager-role`, the role of what every mode runs, except the four below; the collectors' streams write the spoke's Evidence with it;
   - those of `internal/controller/hub/...` make `manager-hub`, in `config/rbac/hub` with its bindings, which the default install, and so the hub's, and the e2e install bind besides `manager-role`; the spoke install binds `manager-role` alone, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name. The copier, the collectors' operations and the hub's streams write the hub's Evidence with `manager-hub`, and the copier reads the spoke's;
   - those of `internal/remote/hubaccess` make the hub's `hub-reader` on a spoke, in `config/rbac/hub-access`;
   - those of `internal/apiserver/...` make the API servers' role `apiserver`, in `config/apiserver/base`, and no other role takes them; the roles that carry an aggregation label are YAML;
-  - those of `internal/agent/models` and `internal/agent/profile` make no role, since no binary runs the ModelConfig and AgentProfile controllers until the triage plane returns.
+  - those of `cmd/mcp`, `internal/agent/mcpserver` and `internal/agent/gateway` make vexplain-mcp's role `mcp`, in `config/mcp`, and those of `cmd/agent`, `internal/agent/models` and `internal/agent/runner` make vexplain-agent's role `agent`, in `config/agent`: the manager holds neither, so no other part reads a model's key; those of `internal/agent/profile` make no role, since no binary runs the AgentProfile controller yet.
 - **API groups** under `vexplain.bedag.ch` ([architecture, section 8](docs/design/architecture.md#8-api-groups)):
   - `config`: admin-owned kinds, as CRDs (`api/config/v1alpha1`)
   - `cluster` and `fleet`: evidence, results and the reports `Report` and `ClusterReport` (look them up as `reports.cluster.vexplain.bedag.ch`, since `reports` alone can resolve to another group; `api/cluster/v1alpha1`, `api/fleet/v1alpha1`), never CRDs (`+kubebuilder:skip`); the OpenAPI is in `internal/apiserver/openapi`, served by the spoke and hub API servers, whose strategies validate against it

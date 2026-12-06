@@ -60,8 +60,8 @@ var (
 	k8sClient client.Client
 	// k8sManager runs the controllers, wired by setup.Register as in production.
 	k8sManager ctrl.Manager
-	// modelConfigs runs the ModelConfig controller, on a manager of its own built from models.CacheOptions: no binary
-	// runs the controller until the triage plane returns.
+	// modelConfigs runs the ModelConfig controller, on a manager of its own built from models.CacheOptions, as
+	// vexplain-agent runs it beside the manager.
 	modelConfigs ctrl.Manager
 	// collectors routes the manager's collector pool to the collectors that the specs serve.
 	collectors *collectorRoutes

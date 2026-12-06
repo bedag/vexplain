@@ -1,0 +1,13 @@
+# vexplain-agent, vexplain's runner of the triage plane, with the names before the install's prefix: its Deployment, its
+# Service, its ServiceAccount and its roles are all vexplain-agent once an install has given them its prefix vexplain-.
+# controller-gen generates role.yaml from the markers of cmd/agent, internal/agent/models and internal/agent/runner,
+# and markers generate no bindings, so those are YAML. make deploy's set-images sets the image, as it does the
+# manager's.
+resources:
+- role.yaml
+- role_binding.yaml
+- cluster_role_binding.yaml
+- service_account.yaml
+- service.yaml
+- deployment.yaml
+- network_policy.yaml
