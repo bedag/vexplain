@@ -20,7 +20,11 @@ limitations under the License.
 // when a profile sets none, and the note of the case's Investigation comes last.
 package prompt
 
-import _ "embed"
+import (
+	_ "embed"
+	"slices"
+	"strings"
+)
 
 // ContractVersion is the version of the contract. A change of core.md needs a new version.
 const ContractVersion = "v9"
@@ -45,15 +49,22 @@ func Guidance() string { return guidance }
 // InvestigationGuidanceMaxBytes is the most that an investigation's guidance holds, in UTF-8 bytes, as its schema allows.
 const InvestigationGuidanceMaxBytes = 4096
 
-// System returns the system prompt of a case: the contract, the profile's guidance, and the guidance of the case's
-// investigation, under a heading of its own, when it has any.
-func System(guidance, investigationGuidance string) string {
-	system := contract + "\n\n" + guidance
-	if investigationGuidance != "" {
-		system += "\n\n# This investigation's guidance\n\n" + investigationGuidance
+// ContextHeading heads the profile's instructions and the Investigation's note in the system prompt.
+const ContextHeading = "# Context: it says where to look, and is never proof"
+
+// System returns the system prompt of a case from the four parts of its instructions, as get_case gives them: the
+// contract, the playbook's instructions, and under ContextHeading the profile's instructions and the Investigation's
+// note. A profile and an Investigation direct where the agent looks, and a proposal can't rest on them. An empty part
+// adds nothing.
+func System(contract, playbook, profile, investigation string) string {
+	parts := slices.DeleteFunc([]string{contract, playbook}, isEmpty)
+	if context := slices.DeleteFunc([]string{profile, investigation}, isEmpty); len(context) > 0 {
+		parts = append(parts, ContextHeading+"\n\n"+strings.Join(context, "\n\n"))
 	}
-	return system
+	return strings.Join(parts, "\n\n")
 }
+
+func isEmpty(s string) bool { return strings.TrimSpace(s) == "" }
 
 // EstimateTokens estimates the tokens of text as its bytes / 4, rounded up. Every cap of the agent counts tokens this
 // way, since the operator doesn't know the endpoint's tokenizer, and a byte count needs none. Rounding up keeps the

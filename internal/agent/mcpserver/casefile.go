@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	k8sjson "k8s.io/apimachinery/pkg/util/json"
@@ -97,6 +98,8 @@ type caseFile struct {
 	ModelRef     string                     `json:"modelRef"`
 	InputHash    string                     `json:"inputHash"`
 	Tools        []string                   `json:"tools"`
+	// Deadline is when the gate closes: the hand-out plus the timeout of the profile that the case was handed out to.
+	Deadline time.Time `json:"deadline"`
 }
 
 // getCase returns the case. Its first call for a run writes the case into the ledger: the finding, each included
@@ -108,7 +111,8 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	file := caseFile{Records: []shown{}, Tools: []string{}, Limits: limitsOf(r.limits)}
+	file := caseFile{Records: []shown{}, Tools: []string{}, Limits: limitsOf(r.limits),
+		Deadline: r.assessment.Status.StartTime.Add(time.Duration(r.limits.TimeoutSeconds) * time.Second)}
 	if file.Instructions, err = s.instructions(ctx, r); err != nil {
 		return nil, err
 	}

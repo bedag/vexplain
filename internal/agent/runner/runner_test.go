@@ -1,0 +1,391 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package runner_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
+	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
+	"github.com/bedag/vexplain/internal/agent/prompt"
+)
+
+// caseTools are the tools that every case offers the model.
+var caseTools = []string{getCase, queryEvidence, searchEvidence, readEvidence, submitProposal, submitNoVerdict}
+
+func TestARunEndsWithItsSubmissionInTheLedger(t *testing.T) {
+	f := run(t, options{}, func(n int, _ request) answer {
+		if n == 1 {
+			return call(queryEvidence, presence)
+		}
+		return call(submitProposal, fail)
+	})
+	require.NoError(t, f.err)
+
+	requests := f.model.requests()
+	require.Len(t, requests, 2)
+	require.Equal(t, "system", requests[0].Messages[0].Role)
+	require.Equal(t, "user", requests[0].Messages[1].Role)
+	require.Contains(t, ptr.Deref(requests[0].Messages[1].Content, ""), "CVE-2026-0001", "the case comes first")
+	for _, r := range requests {
+		require.Equal(t, "auto", r.ToolChoice)
+		require.Equal(t, prompt.StepMaxTokens, r.MaxTokens)
+	}
+	require.Contains(t, requests[1].toolResults()[0], evPresence, "the model reads what the tool answered")
+
+	s := f.submission(t)
+	require.NotNil(t, s.Proposal)
+	require.Equal(t, "Fail", s.Proposal.Outcome)
+	require.Equal(t, &ledger.Usage{Steps: 2, InputTokens: 20, OutputTokens: 10}, s.Usage,
+		"two steps, and the tokens that the endpoint reported")
+	require.Equal(t, modelName, s.Model)
+}
+
+func TestTheModelNeverSeesTheCaseArgument(t *testing.T) {
+	const otherCase = "another-case.1"
+	f := run(t, options{}, func(n int, _ request) answer {
+		if n == 1 {
+			return call(queryEvidence, map[string]any{argType: mcpservertest.PresenceType, argCase: otherCase})
+		}
+		// What only the runner may say of a submission, the model can't.
+		withRunnerArgs := map[string]any{argCase: otherCase, argModel: "a-model-of-its-own",
+			argUsage: map[string]any{"steps": 1, "inputTokens": 1, "outputTokens": 1}}
+		maps.Copy(withRunnerArgs, fail)
+		return call(submitProposal, withRunnerArgs)
+	})
+	require.NoError(t, f.err)
+
+	for i, r := range f.model.requests() {
+		require.ElementsMatch(t, caseTools, r.toolNames(), "request %d", i+1)
+		for _, tool := range r.Tools {
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+				Required   []string       `json:"required"`
+			}
+			require.NoError(t, json.Unmarshal(tool.Function.Parameters, &schema))
+			for _, argument := range []string{argCase, argUsage, argModel, argReason} {
+				require.NotContains(t, schema.Properties, argument, tool.Function.Name)
+				require.NotContains(t, schema.Required, argument, tool.Function.Name)
+			}
+		}
+	}
+	calls := f.mcp.calls()
+	require.Len(t, calls, 3, "get_case, the query and the submission")
+	for _, c := range calls {
+		require.Equal(t, f.served.Handle, c.arguments[argCase], c.tool)
+	}
+	s := f.submission(t)
+	require.Equal(t, modelName, s.Model)
+	require.Equal(t, int32(2), s.Usage.Steps)
+}
+
+// vexplain-mcp takes the reason of vexplain's own runner as the limit that ended a run, so a model that names one
+// gives up all the same.
+func TestAModelCantNameALimit(t *testing.T) {
+	for _, argument := range []string{argReason, "Reason"} {
+		t.Run(argument, func(t *testing.T) {
+			f := run(t, options{}, func(int, request) answer {
+				return call(submitNoVerdict, map[string]any{argMessage: "Nothing settles it.", argument: "Timeout"})
+			})
+			require.NoError(t, f.err)
+			require.Equal(t, "GaveUp", f.submission(t).NoVerdict.Reason)
+			calls := f.mcp.calls()
+			require.NotContains(t, calls[len(calls)-1].arguments, argument)
+		})
+	}
+}
+
+// fetchTool is a tool of an MCP server that the case's profile allows, and unallowedTool one of another profile's.
+const (
+	fetchTool     = "advisories__fetch"
+	unallowedTool = "internal__lookup"
+	// advisory is the address that the model fetches.
+	advisory = "https://security.example/CVE-2026-0001"
+)
+
+// forwarder serves two tools of MCP servers, of which the case's profile allows one, and records the calls.
+type forwarder struct {
+	mu    sync.Mutex
+	calls []json.RawMessage
+	// hang makes every call wait until its caller hangs up.
+	hang bool
+}
+
+func (*forwarder) Allowed(context.Context, *configv1alpha1.AgentProfile) ([]string, error) {
+	return []string{fetchTool}, nil
+}
+
+func (*forwarder) Tools(context.Context, ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
+	schema := json.RawMessage(`{"type": "object", "properties": {"url": {"type": "string"}}}`)
+	return []*mcp.Tool{
+		{Name: fetchTool, Description: "Fetch a page.", InputSchema: schema},
+		{Name: unallowedTool, Description: "Look something up.", InputSchema: schema},
+	}, nil
+}
+
+func (f *forwarder) Call(ctx context.Context, _ string, arguments json.RawMessage, _ func(string) bool) ([]byte, error) {
+	if f.hang {
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
+		return nil, errors.New("the call took too long")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, arguments)
+	return []byte("the page"), nil
+}
+
+// The model is offered the case tools and the tools of MCP servers that both vexplain-mcp lists and the case's profile
+// allows: vexplain-mcp lists the tools of every profile that the runner runs.
+func TestTheModelIsOfferedTheToolsThatItsCaseAllows(t *testing.T) {
+	fwd := &forwarder{}
+	f := run(t, options{prepare: []func(*mcpservertest.Setup){forwarding(fwd)}}, func(n int, _ request) answer {
+		switch n {
+		case 1:
+			return call(fetchTool, map[string]any{argURL: advisory})
+		case 2:
+			return call(unallowedTool, map[string]any{argURL: advisory})
+		}
+		return call(submitProposal, fail)
+	})
+	require.NoError(t, f.err)
+
+	requests := f.model.requests()
+	require.ElementsMatch(t, append([]string{fetchTool}, caseTools...), requests[0].toolNames())
+	require.Contains(t, requests[1].toolResults()[0], "the page")
+	require.Contains(t, requests[2].toolResults()[1], unallowedTool, "a tool that isn't offered is not called")
+	require.Len(t, fwd.calls, 1)
+	require.JSONEq(t, `{"url":"https://security.example/CVE-2026-0001"}`, string(fwd.calls[0]),
+		"the MCP server gets the tool's own arguments")
+}
+
+// The model's API key goes to the model alone, and the runner's token to vexplain-mcp alone.
+func TestTheModelsKeyIsSentOnlyToTheModel(t *testing.T) {
+	f := run(t, options{}, func(n int, _ request) answer {
+		if n == 1 {
+			return call(queryEvidence, presence)
+		}
+		return call(submitProposal, fail)
+	})
+	require.NoError(t, f.err)
+
+	for _, r := range f.model.requests() {
+		require.Equal(t, "Bearer "+f.key, r.authorization)
+	}
+	f.mcp.mu.Lock()
+	sent := f.mcp.sent
+	f.mcp.mu.Unlock()
+	require.NotEmpty(t, sent)
+	for _, s := range sent {
+		require.Equal(t, "Bearer "+f.token, s.authorization, "every request to vexplain-mcp carries the runner's token")
+		require.NotContains(t, string(s.body), f.key)
+	}
+	for _, e := range f.entries(t) {
+		require.NotContains(t, string(e.Output)+string(e.Arguments)+e.Error, f.key, e.ID)
+	}
+}
+
+func TestInstructionsFromTheCaseAreMarkedAsContext(t *testing.T) {
+	const playbook, profile = "Check whether the fix is installed.", "Write for an operator on call."
+	f := run(t, options{}, func(int, request) answer { return call(submitNoVerdict, gaveUp) })
+	require.NoError(t, f.err)
+
+	first := f.model.requests()[0]
+	system := ptr.Deref(first.Messages[0].Content, "")
+	require.Equal(t, prompt.System(prompt.Contract(), playbook, profile, mcpservertest.Context), system)
+	heading := strings.Index(system, prompt.ContextHeading)
+	require.Positive(t, heading)
+	require.Less(t, strings.Index(system, playbook), heading, "the playbook's instructions are no context")
+	require.Greater(t, strings.Index(system, profile), heading)
+	require.Greater(t, strings.Index(system, mcpservertest.Context), heading)
+
+	theCase := ptr.Deref(first.Messages[1].Content, "")
+	for _, instruction := range []string{playbook, profile, mcpservertest.Context} {
+		require.NotContains(t, theCase, instruction, "the case's message holds no instructions, unmarked")
+	}
+}
+
+func TestMalformedArgumentsComeBackAsAToolError(t *testing.T) {
+	const malformed = `{"type": `
+	f := run(t, options{}, func(n int, _ request) answer {
+		if n == 1 {
+			return answer{calls: [][2]string{{queryEvidence, malformed}}}
+		}
+		return call(submitNoVerdict, gaveUp)
+	})
+	require.NoError(t, f.err)
+
+	second := f.model.requests()[1]
+	assistant := second.Messages[len(second.Messages)-2]
+	require.Equal(t, "assistant", assistant.Role)
+	require.Equal(t, "{}", assistant.ToolCalls[0].Function.Arguments, "the history replays {}")
+	result := second.toolResults()[0]
+	require.Contains(t, result, "not a JSON object")
+	require.Contains(t, result, "match its schema", "the tool's error comes back")
+	calls := f.mcp.calls()
+	require.Equal(t, queryEvidence, calls[1].tool)
+	require.Equal(t, map[string]any{argCase: f.served.Handle}, calls[1].arguments, "sent as {}")
+	for _, e := range f.entries(t) {
+		require.NotEqual(t, queryEvidence, e.Tool, "the query wrote nothing")
+	}
+}
+
+func TestAModelThatCallsNoToolIsRemindedOnce(t *testing.T) {
+	f := run(t, options{}, func(n int, _ request) answer {
+		if n == 1 {
+			return answer{text: "The fix looks installed."}
+		}
+		return call(submitNoVerdict, gaveUp)
+	})
+	require.NoError(t, f.err)
+
+	second := f.model.requests()[1]
+	roles := make([]string, 0, len(second.Messages))
+	for _, m := range second.Messages {
+		roles = append(roles, m.Role)
+	}
+	require.Equal(t, []string{"system", "user", "assistant", "user"}, roles, "one reminder after the prose")
+	require.Contains(t, second.last(), submitProposal)
+	require.Contains(t, second.last(), submitNoVerdict)
+	require.Equal(t, int32(2), f.submission(t).Usage.Steps, "the message without a tool call counts as a step")
+}
+
+// forwarding serves the tools of fwd through vexplain-mcp.
+func forwarding(fwd *forwarder) func(*mcpservertest.Setup) {
+	return func(s *mcpservertest.Setup) { s.Options = func(o *mcpserver.Options) { o.Forwarder = fwd } }
+}
+
+// A case that can't be read has nothing to end: the run submits nothing, and the case is handed out again.
+func TestWhenGetCaseFailsNothingIsSubmitted(t *testing.T) {
+	withoutResults := func(s *mcpservertest.Setup) { s.Objects = nil }
+	f := run(t, options{prepare: []func(*mcpservertest.Setup){withoutResults}}, func(int, request) answer {
+		return call(submitNoVerdict, gaveUp)
+	})
+	require.ErrorContains(t, f.err, getCase)
+	require.Empty(t, f.model.requests(), "the model is never asked")
+	require.Empty(t, f.entries(t))
+}
+
+// A run whose submission is in the ledger has ended, also when the runner didn't see the answer of the call that wrote
+// it.
+func TestARunThatHasItsSubmissionEnds(t *testing.T) {
+	var kept ledger.Ledger
+	keep := func(s *mcpservertest.Setup) { s.Options = func(o *mcpserver.Options) { kept = o.Ledger } }
+	f := run(t, options{prepare: []func(*mcpservertest.Setup){keep}}, func(int, request) answer {
+		_, err := kept.Append(context.Background(), mcpservertest.Default().Assessment.Name, 1, ledger.Entry{
+			Kind: fleetv1alpha1.LedgerEntrySubmission, Tool: submitNoVerdict, OK: true,
+			Output: []byte(`{"noVerdict":{"reason":"GaveUp","message":"Nothing settles it."}}`), Time: mcpservertest.Start})
+		if err != nil {
+			panic(err)
+		}
+		return call(queryEvidence, presence)
+	})
+	require.NoError(t, f.err)
+	require.Len(t, f.model.requests(), 1, "the refused call ends the run")
+	require.Equal(t, "GaveUp", f.submission(t).NoVerdict.Reason)
+}
+
+// A run that can't get a submission in, not even the runner's own, says so: it has none.
+func TestWhenNoSubmissionGetsInRunReturnsAnError(t *testing.T) {
+	var disabled atomic.Bool
+	switchable := func(s *mcpservertest.Setup) {
+		s.Options = func(o *mcpserver.Options) {
+			o.Disabled = func(context.Context) (bool, error) { return disabled.Load(), nil }
+		}
+	}
+	f := run(t, options{limits: &configv1alpha1.AgentLimits{MaxSteps: ptr.To(int32(1))},
+		prepare: []func(*mcpservertest.Setup){switchable}}, func(_ int, r request) answer {
+		if isLast(r) {
+			return call(submitNoVerdict, gaveUp)
+		}
+		disabled.Store(true)
+		return call(queryEvidence, presence)
+	})
+	require.ErrorContains(t, f.err, "took no submission")
+	require.NotContains(t, f.err.Error(), f.key)
+	require.NotContains(t, f.err.Error(), f.token)
+	name, attempt, err := cases.ParseHandle(f.served.Handle)
+	require.NoError(t, err)
+	none, err := f.served.Ledger.Submission(t.Context(), name, attempt)
+	require.NoError(t, err)
+	require.Nil(t, none)
+}
+
+func TestACallThatTakesTooLongComesBackAsAToolError(t *testing.T) {
+	fwd := &forwarder{hang: true}
+	start := time.Now()
+	f := run(t, options{limits: &configv1alpha1.AgentLimits{ToolTimeoutSeconds: ptr.To(int32(1))},
+		prepare: []func(*mcpservertest.Setup){forwarding(fwd)}}, func(n int, _ request) answer {
+		if n == 1 {
+			return call(fetchTool, map[string]any{argURL: advisory})
+		}
+		return call(submitNoVerdict, gaveUp)
+	})
+	require.NoError(t, f.err)
+	require.Less(t, time.Since(start), 10*time.Second, "the call ended at toolTimeoutSeconds")
+	result := f.model.requests()[1].toolResults()[0]
+	require.Contains(t, result, "toolTimeoutSeconds")
+	require.Contains(t, result, fetchTool)
+}
+
+// Every call of a message gets its answer, and only the first 8 are run, in order.
+func TestAtMostEightToolCallsOfOneMessageAreRun(t *testing.T) {
+	f := run(t, options{}, func(n int, _ request) answer {
+		if n > 1 {
+			return call(submitNoVerdict, gaveUp)
+		}
+		var a answer
+		for i := range 10 {
+			a.calls = append(a.calls, call(searchEvidence, searching(fmt.Sprint("library ", i))).calls...)
+		}
+		return a
+	})
+	require.NoError(t, f.err)
+	results := f.model.requests()[1].toolResults()
+	require.Len(t, results, 10, "every call gets a result")
+	for _, r := range results[8:] {
+		require.Contains(t, r, "at most 8")
+	}
+	var searched []string
+	for _, c := range f.mcp.calls() {
+		if c.tool == searchEvidence {
+			searched = append(searched, c.arguments["query"].(string))
+		}
+	}
+	require.Len(t, searched, 8)
+	require.Equal(t, "library 0", searched[0], "in order")
+	require.Equal(t, "library 7", searched[7])
+}

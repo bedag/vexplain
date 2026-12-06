@@ -312,6 +312,22 @@ func TestAnEntryIsCutToTheToolResultsLimit(t *testing.T) {
 	require.LessOrEqual(t, again[0].Bytes, 1024)
 }
 
+// A runner ends its run before the gate closes, and the gate closes at the hand-out plus the timeout of the profile
+// that the case was handed out to: a runner that received the case late learns how much of its time is left.
+func TestGetCaseGivesTheDeadlineOfTheHandOut(t *testing.T) {
+	s := mcpservertest.Serve(t, withLimits(configv1alpha1.AgentLimits{TimeoutSeconds: ptr.To(int32(600))}))
+	s.Clock.SetTime(mcpservertest.Start.Add(time.Minute))
+	text, isError := call(t, s.Session(t, mcpservertest.BuiltinRunner), getCase, map[string]any{argCase: s.Handle})
+	require.False(t, isError, text)
+	var file struct {
+		Deadline string `json:"deadline"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &file))
+	deadline, err := time.Parse(time.RFC3339, file.Deadline)
+	require.NoError(t, err, "an RFC 3339 time")
+	require.True(t, mcpservertest.Start.Add(10*time.Minute).Equal(deadline), "the hand-out plus timeoutSeconds: %s", deadline)
+}
+
 func TestGetCaseNamesTheToolsOfTheProfilesMCPServers(t *testing.T) {
 	s := mcpservertest.Serve(t, forwarding(fetching()))
 	require.Equal(t, []string{fetchTool}, readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner)).Tools)

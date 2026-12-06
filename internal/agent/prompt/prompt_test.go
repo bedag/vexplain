@@ -25,12 +25,13 @@ import (
 	"github.com/bedag/vexplain/internal/agent/prompt"
 )
 
-// The contract holds for every playbook, so it names nothing of one use case: what a case is about comes from the
-// playbook's instructions.
+// The contract holds for every playbook, and so do the instructions shipped for a profile without its own: neither
+// names anything of one use case, which comes from the playbook's instructions.
 func TestTheContractNamesNoUseCase(t *testing.T) {
-	contract := strings.ToLower(prompt.Contract())
-	for _, term := range []string{"cve", "vulnerab", "image", "package", "sbom"} {
-		require.NotContains(t, contract, term)
+	for name, text := range map[string]string{"contract": prompt.Contract(), "guidance": prompt.Guidance()} {
+		for _, term := range []string{"cve", "vulnerab", "image", "package", "sbom", "advisor", "describe", "runsin"} {
+			require.NotContains(t, strings.ToLower(text), term, name)
+		}
 	}
 }
 
@@ -58,34 +59,22 @@ func TestTheContractStatesWhatTheCheckAndTheRunnerDependOn(t *testing.T) {
 	require.Equal(t, "v9", prompt.ContractVersion)
 }
 
-// A binary without a distribution or an ecosystem has no provider's advisory to fetch, and the shipped guidance sends
-// the agent to a provider's advisory only where the package has a provider.
-func TestTheGuidanceFetchesAnAdvisoryOnlyForAPackageWithAProvider(t *testing.T) {
-	require.Contains(t, prompt.Guidance(), "for a package that has a provider, a distribution or an ecosystem")
-}
-
-// The shipped guidance looks for the fix status before the image's own evidence.
-func TestTheGuidanceLooksForTheFixStatusBeforeTheImagesEvidence(t *testing.T) {
-	guidance := prompt.Guidance()
-	advisory, evidence := strings.Index(guidance, "`advisories__fetch`"), strings.Index(guidance, "through `search_evidence`")
-	require.Positive(t, advisory)
-	require.Positive(t, evidence)
-	require.Less(t, advisory, evidence)
-	require.Contains(t, guidance, "several terms in one search")
-}
-
-func TestTheSystemPromptAddsAnInvestigationsGuidanceUnderAHeadingOfItsOwn(t *testing.T) {
-	require.Equal(t, prompt.Contract()+"\n\nHouse style.", prompt.System("House style.", ""))
-	require.Equal(t, prompt.Contract()+"\n\nHouse style.\n\n# This investigation's guidance\n\nCheck the module.",
-		prompt.System("House style.", "Check the module."))
+// The system prompt is the contract, the playbook's instructions, and under a heading of their own, which says that
+// they are context and never proof, the profile's instructions and the Investigation's note. An empty part adds
+// nothing, and the heading comes only with what it heads.
+func TestTheSystemPromptMarksTheProfileAndTheInvestigationAsContext(t *testing.T) {
+	require.Equal(t, "Contract.\n\nPlaybook.\n\n"+prompt.ContextHeading+"\n\nProfile.\n\nInvestigation.",
+		prompt.System("Contract.", "Playbook.", "Profile.", "Investigation."))
+	require.Equal(t, "Contract.\n\n"+prompt.ContextHeading+"\n\nInvestigation.", prompt.System("Contract.", "", "", "Investigation."))
+	require.Equal(t, "Contract.\n\nPlaybook.", prompt.System("Contract.", "Playbook.", "", ""))
+	require.Contains(t, strings.ToLower(prompt.ContextHeading), "context")
+	require.Contains(t, strings.ToLower(prompt.ContextHeading), "never proof")
 }
 
 func TestTheGuidanceSaysWhereToLookFirstAndHowToWriteTheSummary(t *testing.T) {
 	guidance := prompt.Guidance()
-	require.Contains(t, guidance, "Where to look first")
-	require.Contains(t, guidance, "The summary")
-	for _, term := range []string{"first sentence", "statusNotes", "runsIn", "aliases", "`runsIn.exposure`",
-		"the names of the rules", "distribution release", "a mitigation"} {
+	for _, term := range []string{"Where to look first", "The summary", "`query_evidence`", "`search_evidence`",
+		"several terms in one search", "first sentence", "Say what you couldn't check"} {
 		require.Contains(t, guidance, term)
 	}
 }
