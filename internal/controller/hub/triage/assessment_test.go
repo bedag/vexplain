@@ -1297,11 +1297,98 @@ func TestTheFinalizerDeletesAnEntryWrittenWhileItDeleted(t *testing.T) {
 	late.Identify()
 	require.NoError(t, r.c.Delete(t.Context(), r.get(t)))
 
+	// A look that found entries deletes them and comes back, through the queue, to list again.
+	require.Error(t, r.look(t))
+	require.Error(t, r.look(t))
 	r.reconcile(t)
 	require.True(t, apierrors.IsNotFound(r.c.Get(t.Context(), client.ObjectKey{Name: r.name}, &triagev1alpha1.Assessment{})))
 	var left fleetv1alpha1.LedgerEntryList
 	require.NoError(t, r.c.List(t.Context(), &left))
 	require.Empty(t, left.Items)
+}
+
+// A stream of new entries never holds the controller's only worker: each look of a deleted Assessment lists its entries
+// once, and one that found some returns, for the queue to bring it back after its pause.
+func TestAStreamOfEntriesDoesntHoldTheWorker(t *testing.T) {
+	n := 0
+	entry := func() *fleetv1alpha1.LedgerEntry {
+		n++
+		e := &fleetv1alpha1.LedgerEntry{Attempt: 1, ID: "ev-" + strconv.Itoa(n),
+			EntryKind: fleetv1alpha1.LedgerEntryContext, CallResult: fleetv1alpha1.CallSucceeded, Time: metav1.Now()}
+		return e
+	}
+	var name string
+	r := newRuns(t, runningDefault, func(s *runsSetup) {
+		s.funcs.Delete = func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, isEntry := obj.(*fleetv1alpha1.LedgerEntry); isEntry {
+				next := entry()
+				next.Assessment = name
+				next.Identify()
+				if err := c.Create(ctx, next); err != nil {
+					return err
+				}
+			}
+			return c.Delete(ctx, obj, opts...)
+		}
+	})
+	name = r.name
+	first := entry()
+	first.Assessment = r.name
+	first.Identify()
+	require.NoError(t, r.c.Create(t.Context(), first))
+	require.NoError(t, r.c.Delete(t.Context(), r.get(t)))
+
+	looked := make(chan error, 1)
+	go func() { looked <- r.look(t) }()
+	select {
+	case err := <-looked:
+		require.Error(t, err)
+	case <-time.After(waiting):
+		t.Fatal("the look keeps deleting a stream of entries")
+	}
+	require.NotNil(t, r.get(t), "the Assessment waits for a list that finds no entry")
+}
+
+// The deadline is told before the runner's answer is written, so a write of the answer that fails keeps no case
+// running past its deadline: its hand-out fails at the deadline, as one without an answer does.
+func TestAnAnswerThatCantBeWrittenKeepsNoCasePastItsDeadline(t *testing.T) {
+	refusedStatus := apierrors.NewInvalid(schema.GroupKind{Group: triagev1alpha1.GroupVersion.Group, Kind: "Assessment"},
+		"a", field.ErrorList{field.Invalid(field.NewPath("status", "task"), "", "refused")})
+	r := newRuns(t, queuedBy, func(s *runsSetup) {
+		s.funcs.SubResourceUpdate = func(ctx context.Context, c client.Client, sub string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			if a, ok := obj.(*triagev1alpha1.Assessment); ok && a.Status.Task != nil {
+				return refusedStatus
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		}
+	})
+	r.reconcile(t)
+	require.Eventually(t, func() bool { return r.look(t) != nil }, waiting, 10*time.Millisecond,
+		"the answer's write fails before the deadline")
+	r.clock.Step(61 * time.Second)
+	r.reconcile(t)
+	// The hand-out failed, and its pause is over: the case is out again, as its next attempt.
+	got := r.get(t)
+	require.Equal(t, ptr.To[int32](1), got.Status.FailedAttempts)
+	require.Equal(t, ptr.To[int32](2), got.Status.Attempt)
+}
+
+// A task or context ID longer than the status takes ends its hand-out as a failed one, which says why, rather than a
+// status write that fails on every look.
+func TestAnAnswerWithAnIDTooLongForTheStatusFailsItsHandOut(t *testing.T) {
+	long := strings.Repeat("t", 257)
+	for name, ids := range map[string][2]string{"task": {long, "context"}, "context": {"task", long}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRuns(t, queuedBy)
+			r.runner.answer(func(ctx context.Context, _ string) (string, string, error) { return ids[0], ids[1], ctx.Err() })
+			r.reconcile(t)
+			r.until(t, func(a *triagev1alpha1.Assessment) bool { return ptr.Deref(a.Status.FailedAttempts, 0) == 1 })
+			got := r.get(t)
+			require.Nil(t, got.Status.Task)
+			require.Contains(t, readyOf(got).Message, "longer than the 256 characters that the status takes")
+		})
+	}
 }
 
 // A hand-out takes an attempt above every attempt that the ledger holds for the case's digest, so that an entry that a

@@ -300,18 +300,19 @@ func (r *assessments) release(ctx context.Context, a *triagev1alpha1.Assessment,
 	if !controllerutil.ContainsFinalizer(a, ledgerFinalizer) {
 		return nil
 	}
+	// One list a look: a list that found entries comes back through the queue, after its pause, so that a stream of new
+	// entries never holds the controller's only worker. vexplain-mcp's gate takes no call of a deleted Assessment, so
+	// the run is cancelled once, by the look whose list found none.
+	switch deleted, err := r.deleteEntries(ctx, a); {
+	case err != nil:
+		return err
+	case deleted > 0:
+		return fmt.Errorf("deleted %d ledger entries of the Assessment %s, which are listed again before it goes",
+			deleted, a.Name)
+	}
 	wasRunning := readyReason(a) == triagev1alpha1.ReasonRunning
 	if wasRunning {
 		r.stop(ctx, a)
-	}
-	for {
-		deleted, err := r.deleteEntries(ctx, a)
-		if err != nil {
-			return err
-		}
-		if deleted == 0 {
-			break
-		}
 	}
 	controllerutil.RemoveFinalizer(a, ledgerFinalizer)
 	if err := r.Update(ctx, a); err != nil {

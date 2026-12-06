@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -129,8 +130,11 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 	}
 
 	result, returned := r.sentOf(handle)
-	if err := r.answered(ctx, a, result, returned); err != nil {
-		return err
+	// Past the deadline the answer is no longer written, so that a write of it that fails can't keep the case running.
+	if !pastDeadline {
+		if err := r.answered(ctx, a, result, returned); err != nil {
+			return err
+		}
 	}
 	kind, failure, since := r.standing(ctx, a, p, result, returned, pastDeadline, now)
 	switch {
@@ -207,7 +211,7 @@ func permanent(err error) bool {
 // answered writes what the runner answered to the hand-out, once it has: its task, and the Ready message that says the
 // runner has the case.
 func (r *assessments) answered(ctx context.Context, a *triagev1alpha1.Assessment, result sendResult, returned bool) error {
-	if !returned || result.err != nil {
+	if !returned || result.err != nil || !fits(result) {
 		return nil
 	}
 	attempt := ptr.Deref(a.Status.Attempt, 0)
@@ -246,6 +250,9 @@ func (r *assessments) standing(ctx context.Context, a *triagev1alpha1.Assessment
 		return failedDeadline, "the deadline passed without a submission", since
 	case returned && result.err != nil:
 		return failedRunner, "the runner refused the case: " + result.err.Error(), since
+	case returned && !fits(result):
+		return failedRunner, fmt.Sprintf("the runner answered with a task or context ID longer than the %d characters "+
+			"that the status takes", maxIDChars), since
 	case a.Status.Task == nil && returned:
 		// The runner answered the call without a task, so the call's return is its word that it is done.
 		return "", "", result.at
@@ -270,6 +277,14 @@ func (r *assessments) standing(ctx context.Context, a *triagev1alpha1.Assessment
 		return "", "", first.(time.Time)
 	}
 	return "", "", since
+}
+
+// maxIDChars is the most characters of a task's ID and of its context's ID that the Assessment's status takes.
+const maxIDChars = 256
+
+// fits says whether the status takes the task and context IDs of the runner's answer.
+func fits(result sendResult) bool {
+	return utf8.RuneCountInString(result.taskID) <= maxIDChars && utf8.RuneCountInString(result.contextID) <= maxIDChars
 }
 
 // taskAnswer is what a runner answered when asked after its task, and when the controller asked.
