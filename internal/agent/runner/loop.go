@@ -73,15 +73,17 @@ const (
 
 // run is one investigation of a case.
 type run struct {
-	clock        clock.Clock
-	mcp          *vexplainMCP
-	model        *llm.Client
-	modelName    string
-	handle       string
-	limits       profile.Limits
-	window       int
-	tools        []llm.Tool
-	deadline     time.Time
+	clock     clock.Clock
+	mcp       *vexplainMCP
+	model     *llm.Client
+	modelName string
+	handle    string
+	limits    profile.Limits
+	window    int
+	tools     []llm.Tool
+	deadline  time.Time
+	// margin is how long before the gate closes deadline is: the time of the last call and the submissions.
+	margin       time.Duration
 	conversation conversation
 	// steps counts the model's calls in the loop, and usage what the endpoint reported for every call. spent is what
 	// counts towards maxTokens: what the endpoint reported, or where it reported nothing, the estimate of what it read
@@ -254,13 +256,11 @@ func (r *run) call(ctx context.Context, name string, args map[string]json.RawMes
 			sent[argReason] = reason
 		}
 	}
-	timed, cancel := context.WithTimeout(ctx, time.Duration(r.limits.ToolTimeoutSeconds)*time.Second)
-	defer cancel()
-	text, isError, err := r.mcp.call(timed, name, sent)
+	text, isError, err := r.mcp.call(ctx, time.Duration(r.limits.ToolTimeoutSeconds)*time.Second, name, sent)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return notRun, "", goOn
-	case err != nil && timed.Err() != nil:
+	case errors.Is(err, errToolTimeout):
 		return fmt.Sprintf("%sThe call of %s did not answer within %d seconds (toolTimeoutSeconds).", failed, name,
 			r.limits.ToolTimeoutSeconds), stubOf(name, "", true), goOn
 	case err != nil:
@@ -292,7 +292,7 @@ func (r *run) call(ctx context.Context, name string, args map[string]json.RawMes
 // submitted: nothing reads structure out of it. The submissions end when the gate closes.
 func (r *run) last(ctx context.Context, limit string) error {
 	args, isObject := r.lastCall(ctx, limit)
-	ctx, cancel := until(ctx, r.clock, r.deadline.Add(margin))
+	ctx, cancel := until(ctx, r.clock, r.deadline.Add(r.margin))
 	defer cancel()
 	if isObject {
 		switch _, _, out := r.call(ctx, toolSubmitNoVerdict, args, limit); out {
@@ -322,7 +322,7 @@ func (r *run) lastCall(ctx context.Context, limit string) (map[string]json.RawMe
 	if i < 0 {
 		return nil, false
 	}
-	ctx, cancel := until(ctx, r.clock, r.deadline.Add(margin/2))
+	ctx, cancel := until(ctx, r.clock, r.deadline.Add(r.margin/2))
 	defer cancel()
 	tools := r.tools[i : i+1]
 	var messages []llm.Message

@@ -29,6 +29,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -389,26 +390,90 @@ func TestARunStopsAtTheGatesFirstWordThatItCantGoOn(t *testing.T) {
 	}
 }
 
-// A call that can't reach vexplain-mcp is made again twice, and then the run stops as at the gate's word.
-func TestARunStopsWhenVexplainMCPCantBeReached(t *testing.T) {
+// stepWhileWaiting moves the clock on by a second whenever the runner waits on it for more than the run's deadline:
+// a pause before a call is made again. before runs ahead of each step.
+func stepWhileWaiting(t *testing.T, clock *clocktesting.FakeClock, before func()) {
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Millisecond):
+			}
+			if clock.Waiters() >= 2 {
+				before()
+				clock.Step(time.Second)
+			}
+		}
+	}()
+}
+
+// pausesOf returns the time between each two calls of the tool that reached vexplain-mcp, by the runner's clock.
+func pausesOf(f *fixture, tool string) []time.Duration {
+	var at []time.Time
+	for _, c := range f.mcp.calls() {
+		if c.tool == tool {
+			at = append(at, c.at)
+		}
+	}
+	var pauses []time.Duration
+	for i := 1; i < len(at); i++ {
+		pauses = append(pauses, at[i].Sub(at[i-1]))
+	}
+	return pauses
+}
+
+// A call that can't reach vexplain-mcp, as while it restarts, is made again after a pause that doubles from a second
+// to 30 seconds at most, and the run goes on once vexplain-mcp answers.
+func TestACallIsMadeAgainUntilVexplainMCPAnswers(t *testing.T) {
+	clock := clocktesting.NewFakeClock(mcpservertest.Start)
 	var f *fixture
-	f = newFixture(t, options{}, func(int, request) answer {
-		f.mcp.down.Store(true)
-		return call(queryEvidence, presence)
+	f = newFixture(t, options{clock: clock}, func(n int, _ request) answer {
+		if n == 1 {
+			f.mcp.down.Store(true)
+			return call(queryEvidence, presence)
+		}
+		return call(submitNoVerdict, gaveUp)
+	})
+	stepWhileWaiting(t, clock, func() {
+		if len(pausesOf(f, queryEvidence)) >= 7 {
+			f.mcp.down.Store(false)
+		}
 	})
 	f.start(t)
 
-	require.ErrorContains(t, f.err, "could not be reached")
+	require.NoError(t, f.err)
+	require.NotNil(t, f.submission(t).NoVerdict)
+	s := time.Second
+	require.Equal(t, []time.Duration{s, 2 * s, 4 * s, 8 * s, 16 * s, 30 * s, 30 * s, 30 * s}, pausesOf(f, queryEvidence))
+}
+
+// A call that can't reach vexplain-mcp is made again until the run's deadline, and the run then ends without a
+// submission, whose error names neither the model's key nor the runner's token.
+func TestARunWhoseVexplainMCPStaysOutOfReachEndsAtItsDeadline(t *testing.T) {
+	clock := clocktesting.NewFakeClock(mcpservertest.Start)
+	var f *fixture
+	f = newFixture(t, options{clock: clock, limits: &configv1alpha1.AgentLimits{TimeoutSeconds: ptr.To(int32(300))}},
+		func(int, request) answer {
+			f.mcp.down.Store(true)
+			return call(queryEvidence, presence)
+		})
+	stepWhileWaiting(t, clock, func() {})
+	f.start(t)
+
+	require.Error(t, f.err)
 	require.NotContains(t, f.err.Error(), f.key)
 	require.NotContains(t, f.err.Error(), f.token)
-	require.Len(t, f.model.requests(), 1, "the model is called no more")
-	tries := 0
-	for _, c := range f.mcp.calls() {
-		if c.tool == queryEvidence {
-			tries++
-		}
+	pauses := pausesOf(f, queryEvidence)
+	require.Greater(t, len(pauses), 8, "made again until the deadline")
+	for _, pause := range pauses {
+		require.LessOrEqual(t, pause, 30*time.Second)
 	}
-	require.Equal(t, 3, tries, "the call and two tries again")
+	for _, c := range f.mcp.calls() {
+		require.False(t, c.at.After(mcpservertest.Start.Add(300*time.Second)), "nothing is tried past the gate's close")
+	}
 }
 
 func TestACallThatTakesTooLongComesBackAsAToolError(t *testing.T) {

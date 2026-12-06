@@ -55,9 +55,10 @@ type Deps struct {
 	Clock clock.Clock
 }
 
-// margin is how long before the gate closes the runner stops its work: the last call and a submission must land
-// before vexplain-mcp refuses them.
-const margin = 30 * time.Second
+// maxMargin is how long before the gate closes the runner stops its work at most: the last call and a submission must
+// land before vexplain-mcp refuses them. A quarter of the profile's timeout is the margin where that is less, so that
+// the least timeout, 30 seconds, leaves the loop time to work.
+const maxMargin = 30 * time.Second
 
 // caseFile is what the runner reads of get_case's result.
 type caseFile struct {
@@ -86,12 +87,12 @@ func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
 	if err != nil {
 		return fmt.Errorf("connect to vexplain-mcp: %w", err)
 	}
-	conn := &vexplainMCP{session: session, dial: dial}
+	conn := &vexplainMCP{session: session, dial: dial, clock: d.Clock}
 	defer conn.close()
 
 	// The case is read before anything is submitted: a run that can't read it has nothing to end, and the case is
 	// handed out again.
-	text, failed, err := conn.call(ctx, toolGetCase, map[string]any{argCase: handle})
+	text, failed, err := conn.call(ctx, 0, toolGetCase, map[string]any{argCase: handle})
 	switch {
 	case err != nil:
 		return fmt.Errorf("call %s: %w", toolGetCase, err)
@@ -120,13 +121,14 @@ func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
 	if !c.Deadline.IsZero() && c.Deadline.Before(deadline) {
 		deadline = c.Deadline
 	}
+	margin := min(maxMargin, time.Duration(limits.TimeoutSeconds)*time.Second/4)
 	var options []llm.Option
 	if d.Observe != nil {
 		options = append(options, llm.WithObserver(d.Observe))
 	}
 	r := &run{
 		clock: d.Clock, mcp: conn, model: llm.New(config, options...), modelName: config.Model,
-		handle: handle, limits: limits, window: window, tools: tools, deadline: deadline.Add(-margin),
+		handle: handle, limits: limits, window: window, tools: tools, deadline: deadline.Add(-margin), margin: margin,
 		conversation: conversation{messages: []llm.Message{
 			{Role: roleSystem, Content: prompt.System(c.Instructions.Contract, c.Instructions.Playbook,
 				c.Instructions.Profile, c.Instructions.Investigation)},

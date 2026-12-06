@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Command agent is vexplain-agent, vexplain's own runner: every replica serves A2A over HTTPS to the manager alone,
-// and runs each case that it is handed through vexplain-mcp, and the leader keeps the status of the ModelConfigs. The
+// and runs each case that it is handed through vexplain-mcp, and keeps the status of the ModelConfigs. The
 // model's API key stays in this process: it goes to the model's endpoint alone, and the token of vexplain-agent for
 // vexplain-mcp to vexplain-mcp alone.
 package main
@@ -75,7 +75,6 @@ type options struct {
 	mcpTokenFile      string
 	mcpURL            string
 	manager           string
-	leaderElect       bool
 }
 
 func (o *options) addFlags(flags *flag.FlagSet) {
@@ -92,8 +91,6 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"run against and that the token goes to. Required, HTTPS.")
 	flags.StringVar(&o.manager, "manager", "vexplain-controller-manager",
 		"The manager's ServiceAccount, in the operator's namespace: the only caller that may hand out a case.")
-	flags.BoolVar(&o.leaderElect, "leader-elect", false,
-		"Keep the ModelConfigs' status on one replica at a time. Every replica serves A2A.")
 }
 
 func main() {
@@ -115,15 +112,7 @@ func main() {
 // What run wires that no package below asks for itself: the review of every caller's token.
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
 
-// The lease of the leader, and the events that the election records on it, in the operator's namespace. The manager's
-// own lease is there too, so vexplain-agent reads and renews its lease by name; no rule can limit a create to a name.
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=create,namespace=vexplain-system
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;update,resourceNames=agent.vexplain.bedag.ch,namespace=vexplain-system
-// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch,namespace=vexplain-system
-
 const (
-	// leaderLease is the name of the leader's lease, which the role names.
-	leaderLease = "agent.vexplain.bedag.ch"
 	// service is vexplain-agent's Service, in the operator's namespace, under whose name the manager issues the
 	// serving certificate and the agent card names the endpoint.
 	service = "vexplain-agent"
@@ -169,15 +158,12 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		// alone. check has refused an empty namespace, which to a cache means every namespace.
 		Cache: models.CacheOptions(o.operatorNamespace),
 		// The default would serve metrics in the clear on :8080, and vexplain-agent has none of its own yet.
-		Metrics:                 metricsserver.Options{BindAddress: "0"},
-		LeaderElection:          o.leaderElect,
-		LeaderElectionID:        leaderLease,
-		LeaderElectionNamespace: o.operatorNamespace,
+		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
 	if err != nil {
 		return fmt.Errorf("build the manager: %w", err)
 	}
-	// A controller runs on the leader alone, so one replica probes each model and writes its status.
+	// One replica runs, without leader election: a lost lease would end the process, and its running runs with it.
 	reconciler := &models.ModelConfigReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(),
 		OperatorNamespace: o.operatorNamespace, Recorder: mgr.GetEventRecorder(eventSource)}
 	if err := reconciler.SetupWithManager(mgr); err != nil {

@@ -558,9 +558,12 @@ its claims cite entries that nobody can read.
 ## Limits as built
 
 - A case whose included record is larger than 4 MiB isn't triaged, and a tool's answer past 4 MiB is an error.
-- `vexplain-mcp` runs one replica, recreated when it updates, which leaves the agent's calls unanswered for the seconds
-  between two pods. It lets one call of a run at a time through with a lock of its process, so more replicas could write
-  an entry twice. More come when the calls of a run are serialised across replicas.
+- `vexplain-mcp` and `vexplain-agent` run one replica each, without leader election, recreated when they update. While
+  `vexplain-mcp` restarts, its calls fail for the seconds between two pods, and runners make them again after a pause
+  that doubles from a second to 30 seconds, until their run's deadline. A restart of `vexplain-agent` drops its running
+  runs: the manager hands those cases out again after the pause for a failed hand-out, and their tokens are paid
+  again. `vexplain-mcp` lets one call of a run at a time through with a lock of its process, so more replicas could
+  write an entry twice. More come when the calls of a run are serialised across replicas.
 - Its memory limit of 512 MiB is an estimate, not a measurement: a call holds a record of up to 4 MiB a few times over.
 - The ledger's retention is the Assessment's: nothing expires an entry.
 

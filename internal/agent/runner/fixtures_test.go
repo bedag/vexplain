@@ -35,6 +35,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/clock"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
@@ -243,17 +244,19 @@ func (m *model) requests() []request {
 }
 
 // sent is one HTTP request that reached vexplain-mcp: its Authorization header, its body, and for a tools/call the
-// tool and its arguments.
+// tool and its arguments, and when it was sent by the runner's clock.
 type sent struct {
 	authorization string
 	body          []byte
 	tool          string
 	arguments     map[string]any
+	at            time.Time
 }
 
 // recorder records every request to vexplain-mcp before it passes it on.
 type recorder struct {
-	next http.RoundTripper
+	next  http.RoundTripper
+	clock clock.PassiveClock
 	// down makes every request fail before it reaches vexplain-mcp, as when it can't be reached.
 	down atomic.Bool
 	mu   sync.Mutex
@@ -261,7 +264,7 @@ type recorder struct {
 }
 
 func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
-	s := sent{authorization: req.Header.Get("Authorization")}
+	s := sent{authorization: req.Header.Get("Authorization"), at: r.clock.Now()}
 	if req.Body != nil {
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
@@ -366,7 +369,7 @@ func newFixture(t *testing.T, o options, script func(n int, r request) answer) *
 		f.served.Clock.SetTime(now)
 	}
 	f.token = f.served.Token(t, mcpservertest.BuiltinRunner)
-	f.mcp = &recorder{next: f.served.HTTP.Transport}
+	f.mcp = &recorder{next: f.served.HTTP.Transport, clock: f.clock}
 	window := o.window
 	if window == 0 {
 		window = 200000

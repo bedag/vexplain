@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Command mcp is vexplain-mcp: the MCP server through which an agent does everything for a case. Every replica serves
-// /mcp over HTTPS, to callers that present a ServiceAccount token for the audience vexplain-mcp, and the leader keeps
+// /mcp over HTTPS, to callers that present a ServiceAccount token for the audience vexplain-mcp, and it keeps
 // the status of the MCPServers. It keeps no state: what it knows is in the Kubernetes API and the hub API server.
 package main
 
@@ -72,7 +72,6 @@ type options struct {
 	authorityFile     string
 	operatorNamespace string
 	builtinRunner     string
-	leaderElect       bool
 }
 
 func (o *options) addFlags(flags *flag.FlagSet) {
@@ -85,8 +84,6 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"holds the ConfigMaps of instructions, the Secrets of the MCP servers' headers and vexplain's own runner.")
 	flags.StringVar(&o.builtinRunner, "builtin-runner", "vexplain-agent",
 		"The ServiceAccount of vexplain's own runner, in the operator's namespace.")
-	flags.BoolVar(&o.leaderElect, "leader-elect", false,
-		"Keep the MCPServers' status on one replica at a time. Every replica serves /mcp.")
 }
 
 func main() {
@@ -127,15 +124,6 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // the records of a case. It reads no record by name.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=list;watch
 
-// The lease of the leader, and the events that the election records on it, in the operator's namespace. The manager's
-// own lease is there too, so vexplain-mcp reads and renews its lease by name; no rule can limit a create to a name.
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=create,namespace=vexplain-system
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;update,resourceNames=mcp.vexplain.bedag.ch,namespace=vexplain-system
-// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch,namespace=vexplain-system
-
-// leaderLease is the name of the leader's lease, which the role names.
-const leaderLease = "mcp.vexplain.bedag.ch"
-
 // cached are the kinds that the server reads through the manager's cache. Their informers start, and sync, before
 // anything is served: a call must not be the first to find that a kind can't be listed.
 var cached = []client.Object{
@@ -160,10 +148,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		Scheme: scheme,
 		Cache:  cacheOptions(o.operatorNamespace),
 		// The default would serve metrics in the clear on :8080, and vexplain-mcp has none of its own yet.
-		Metrics:                 metricsserver.Options{BindAddress: "0"},
-		LeaderElection:          o.leaderElect,
-		LeaderElectionID:        leaderLease,
-		LeaderElectionNamespace: o.operatorNamespace,
+		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
 	if err != nil {
 		return fmt.Errorf("build the manager: %w", err)
@@ -182,7 +167,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	// The servers that vexplain ships show a certificate of vexplain's own authority, and their MCPServers name no
 	// bundle: the manager publishes it only once it runs.
 	forwarder := gateway.New(mgr.GetClient(), o.operatorNamespace).TrustAuthority(o.authorityFile)
-	// A controller runs on the leader alone, so one replica asks each MCP server for its tools and writes its status.
+	// One replica runs, without leader election: a lost lease would end the process, which serves every run.
 	reconciler := &gateway.MCPServerReconciler{Client: mgr.GetClient(), Gateway: forwarder}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the MCPServer controller: %w", err)

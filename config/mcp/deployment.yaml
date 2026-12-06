@@ -45,8 +45,6 @@ spec:
         # authority, and their MCPServers name no caBundle.
         - --authority-bundle-file=/etc/vexplain/ca/ca.crt
         - --operator-namespace=$(POD_NAMESPACE)
-        # The leader keeps the MCPServers' status, so that it has one writer once there are more replicas.
-        - --leader-elect
         env:
         - name: POD_NAMESPACE
           valueFrom:
@@ -89,8 +87,7 @@ spec:
         # it is decoded, shown and written, and the cache holds only what admins write.
         # shortcut: the limit is an estimate and not measured; measure it with the end-to-end scenario of a whole
         # case, and set it from that.
-        # There is no CPU limit: the runtime sets GOMAXPROCS from it, and the leader's lease shares that budget with
-        # the calls being served.
+        # There is no CPU limit: the runtime sets GOMAXPROCS from it, and a throttled process answers late.
         resources:
           limits:
             memory: 512Mi

@@ -179,6 +179,16 @@ func TestWhenTheLastCallReturnsProseTheRunnerSubmitsItself(t *testing.T) {
 	}
 }
 
+// The least timeout that a profile takes, 30 seconds, still leaves the loop time to work: the runner stops a quarter of
+// the timeout before the gate closes when that is less than 30 seconds.
+func TestTheLeastTimeoutLeavesTheLoopTimeToWork(t *testing.T) {
+	f := run(t, options{limits: &configv1alpha1.AgentLimits{TimeoutSeconds: ptr.To(int32(30))}},
+		func(int, request) answer { return call(submitNoVerdict, gaveUp) })
+	require.NoError(t, f.err)
+	require.NotNil(t, f.submission(t).NoVerdict)
+	require.False(t, isLast(f.model.requests()[0]), "the first request is the loop's, not the last call at a limit")
+}
+
 func TestTheTokenBudgetAndTheTimeoutAreLimitsToo(t *testing.T) {
 	t.Run("maxTokens", func(t *testing.T) {
 		limits := &configv1alpha1.AgentLimits{MaxTokens: ptr.To(int32(20000)), ReservedTokens: ptr.To(int32(500))}

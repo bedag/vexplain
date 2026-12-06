@@ -24,8 +24,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/clock"
 
 	"github.com/bedag/vexplain/internal/agent/prompt"
 	"github.com/bedag/vexplain/internal/llm"
@@ -155,23 +157,49 @@ func withoutRunnerArgs(tool string, schema any) (json.RawMessage, error) {
 	return json.Marshal(object)
 }
 
-// mcpTries is how often a call that can't reach vexplain-mcp is made.
-const mcpTries = 3
+// The pause before a call that couldn't reach vexplain-mcp is made again: the first, which doubles at each try up to
+// the last.
+const (
+	firstPause = time.Second
+	lastPause  = 30 * time.Second
+)
+
+// errToolTimeout is call's error for a try that vexplain-mcp didn't answer within the tool's timeout.
+var errToolTimeout = errors.New("vexplain-mcp didn't answer within the tool's timeout")
 
 // vexplainMCP is the run's session on vexplain-mcp, and how to open another.
 type vexplainMCP struct {
 	session *mcp.ClientSession
 	dial    func(ctx context.Context) (*mcp.ClientSession, error)
+	clock   clock.Clock
 }
 
-// call calls a tool, and makes the call again, mcpTries times in all, while it can't reach vexplain-mcp. A session
-// whose request failed may be broken for good, so each try after the first opens another, where it can.
-func (m *vexplainMCP) call(ctx context.Context, name string, arguments any) (string, bool, error) {
-	for try := 1; ; try++ {
-		text, isError, err := callTool(ctx, m.session, name, arguments)
-		if err == nil || ctx.Err() != nil || try == mcpTries {
-			return text, isError, err
+// call calls a tool, each try within timeout (0: none), and makes the call again while it can't reach vexplain-mcp, as
+// while vexplain-mcp restarts: after a pause that doubles from firstPause to lastPause, until ctx, which the run's
+// deadline ends, ends. A session whose request failed may be broken for good, so each try after the first opens
+// another, where it can. A try that vexplain-mcp doesn't answer in time gives errToolTimeout.
+func (m *vexplainMCP) call(ctx context.Context, timeout time.Duration, name string, arguments any) (string, bool, error) {
+	pause := firstPause
+	for {
+		try, cancel := ctx, context.CancelFunc(func() {})
+		if timeout > 0 {
+			try, cancel = context.WithTimeout(ctx, timeout)
 		}
+		text, isError, err := callTool(try, m.session, name, arguments)
+		timedOut := try.Err() != nil
+		cancel()
+		switch {
+		case err == nil, ctx.Err() != nil:
+			return text, isError, err
+		case timedOut:
+			return "", false, fmt.Errorf("%w: %w", errToolTimeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", false, err
+		case <-m.clock.After(pause):
+		}
+		pause = min(2*pause, lastPause)
 		if session, err := m.dial(ctx); err == nil {
 			_ = m.session.Close()
 			m.session = session

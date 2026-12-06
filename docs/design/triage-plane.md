@@ -617,6 +617,8 @@ spec:
   | The task ends without a submission | Records no verdict, reason `RunnerNoSubmission` |
   | The task fails, or the deadline passes | Cancels the task and hands the case out again, five times at most; then no verdict, reason `RunnerError` |
   | The hub's manager restarts | Reads the ledger of each running case; asks for the task where it knows the ID; otherwise waits for the deadline |
+  | `vexplain-mcp` restarts | Nothing: its calls fail between two pods, and vexplain's runner makes them again after a pause that doubles from a second to 30 seconds, until the run's deadline |
+  | `vexplain-agent` restarts | Its running runs are lost: their tasks fail or the deadline passes, and the cases are handed out again after the pause for a failed hand-out, their tokens paid again |
 
 - **A case handed out again is a new attempt.** `vexplain-mcp` takes calls for the current attempt alone, so a runner
   that was given up on can no longer submit.

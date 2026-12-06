@@ -47,8 +47,6 @@ spec:
         # The token with which the runner calls vexplain-mcp, and the only URL that it goes to.
         - --mcp-token-file=/var/run/secrets/vexplain/mcp/token
         - --mcp-url=https://vexplain-mcp.$(POD_NAMESPACE).svc/mcp
-        # The leader keeps the ModelConfigs' status, so that it has one writer once there are more replicas.
-        - --leader-elect
         env:
         - name: POD_NAMESPACE
           valueFrom:
@@ -91,8 +89,7 @@ spec:
         # what admins write.
         # shortcut: the limit is an estimate and not measured; measure it with the end-to-end scenario of a whole
         # case, and set it from that.
-        # There is no CPU limit: the runtime sets GOMAXPROCS from it, and the leader's lease shares that budget with
-        # the runs.
+        # There is no CPU limit: the runtime sets GOMAXPROCS from it, and a throttled process answers late.
         resources:
           limits:
             memory: 256Mi

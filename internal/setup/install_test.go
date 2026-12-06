@@ -500,8 +500,8 @@ var cacheVerbs = []string{verbList, verbWatch}
 // itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, reads
 // the hub's evidence there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
-// instructions and the Secrets of the MCP servers' headers, from its cache, and the lease of its leader with that
-// lease's events.
+// instructions and the Secrets of the MCP servers' headers, from its cache. It runs one replica without leader
+// election, so it holds no lease.
 var (
 	mcpGrants = map[string][]string{
 		"authentication.k8s.io/tokenreviews":        {verbCreate},
@@ -519,10 +519,8 @@ var (
 		groupTriage + "/verdicts":                   {verbList},
 	}
 	mcpNamespacedGrants = map[string][]string{
-		"/" + configMaps:             cacheVerbs,
-		resourceSecrets:              cacheVerbs,
-		"/events":                    {verbCreate, verbPatch},
-		"coordination.k8s.io/leases": {verbCreate, verbGet, verbUpdate},
+		"/" + configMaps: cacheVerbs,
+		resourceSecrets:  cacheVerbs,
 	}
 )
 
@@ -535,19 +533,6 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 	require.Equal(t, mcpGrants, grantsOf(roles["ClusterRole/mcp"].Rules, every))
 	require.Equal(t, mcpNamespacedGrants, grantsOf(roles["Role/mcp"].Rules, every))
 	require.Equal(t, operatorNamespace, roles["Role/mcp"].Namespace)
-	// The manager's leader lease is in the same namespace: vexplain-mcp reads and renews its own lease alone, by name.
-	// No rule can limit a create to a name.
-	var leases []rbacv1.PolicyRule
-	for _, rule := range roles["Role/mcp"].Rules {
-		if slices.Contains(rule.Resources, resourceLeases) {
-			leases = append(leases, rule)
-		}
-	}
-	require.ElementsMatch(t, []rbacv1.PolicyRule{
-		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases}, Verbs: []string{verbCreate}},
-		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases},
-			ResourceNames: []string{"mcp.vexplain.bedag.ch"}, Verbs: []string{verbGet, verbUpdate}},
-	}, leases)
 
 	// The markers of vexplain-mcp's packages are in neither of the manager's roles. The hub's manager reviews its own
 	// tokens, before one goes to an External runner's audience.
@@ -578,7 +563,8 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		require.Equal(t, appsv1.RecreateDeploymentStrategyType, deployment.Spec.Strategy.Type, dir)
 		require.Contains(t, objects, "ServiceAccount/"+mcpName, dir)
 		require.Equal(t, mcpName, pod.Spec.ServiceAccountName, dir)
-		require.Subset(t, container.Args, []string{"--leader-elect", argBindAddress,
+		require.NotContains(t, container.Args, "--leader-elect", "%s: a lost lease would end the process", dir)
+		require.Subset(t, container.Args, []string{argBindAddress,
 			"--operator-namespace=$(POD_NAMESPACE)"}, dir)
 
 		// It serves with the certificate that the manager issues for its Service.
@@ -772,7 +758,7 @@ const agentName = "vexplain-agent"
 // What vexplain-agent uses, by API group and resource. Cluster-wide: it reviews the manager's token, reads the
 // ModelConfigs from its cache, writes their status, and files the events of a model that can't be used, which the
 // events API keeps in the namespace default for a cluster-scoped object. In the operator's namespace: the Secrets of
-// the models' keys, from its cache, and the lease of its leader with that lease's events.
+// the models' keys, from its cache. It runs one replica without leader election, so it holds no lease.
 var (
 	agentGrants = map[string][]string{
 		"authentication.k8s.io/tokenreviews": {verbCreate},
@@ -781,9 +767,7 @@ var (
 		"events.k8s.io/events":               {verbCreate, verbPatch},
 	}
 	agentNamespacedGrants = map[string][]string{
-		resourceSecrets:              cacheVerbs,
-		"/events":                    {verbCreate, verbPatch},
-		"coordination.k8s.io/leases": {verbCreate, verbGet, verbUpdate},
+		resourceSecrets: cacheVerbs,
 	}
 )
 
@@ -799,17 +783,6 @@ func TestTheAgentRoleHoldsWhatVexplainAgentUses(t *testing.T) {
 	require.Equal(t, agentGrants, grantsOf(roles["ClusterRole/agent"].Rules, every))
 	require.Equal(t, agentNamespacedGrants, grantsOf(roles["Role/agent"].Rules, every))
 	require.Equal(t, operatorNamespace, roles["Role/agent"].Namespace)
-	var leases []rbacv1.PolicyRule
-	for _, rule := range roles["Role/agent"].Rules {
-		if slices.Contains(rule.Resources, resourceLeases) {
-			leases = append(leases, rule)
-		}
-	}
-	require.ElementsMatch(t, []rbacv1.PolicyRule{
-		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases}, Verbs: []string{verbCreate}},
-		{APIGroups: []string{groupCoordination}, Resources: []string{resourceLeases},
-			ResourceNames: []string{"agent.vexplain.bedag.ch"}, Verbs: []string{verbGet, verbUpdate}},
-	}, leases)
 
 	for name, role := range managerRoles(t) {
 		if name == clusterRoleHub {
@@ -837,7 +810,8 @@ func TestTheInstallsThatRunTheHubRunVexplainAgent(t *testing.T) {
 		require.Equal(t, appsv1.RecreateDeploymentStrategyType, deployment.Spec.Strategy.Type, dir)
 		require.Contains(t, objects, "ServiceAccount/"+agentName, dir)
 		require.Equal(t, agentName, pod.Spec.ServiceAccountName, dir)
-		require.Subset(t, container.Args, []string{"--leader-elect", argBindAddress,
+		require.NotContains(t, container.Args, "--leader-elect", "%s: a lost lease would end the process", dir)
+		require.Subset(t, container.Args, []string{argBindAddress,
 			"--operator-namespace=$(POD_NAMESPACE)", "--authority-bundle-file=/etc/vexplain/ca/" + cabundle.Key,
 			"--mcp-url=https://" + mcpName + ".$(POD_NAMESPACE).svc/mcp"}, dir)
 
