@@ -95,18 +95,8 @@ func (r *reconciler) release(ctx context.Context, inv *triagev1alpha1.Investigat
 	if !controllerutil.ContainsFinalizer(inv, finalizer) {
 		return nil
 	}
-	var pb configv1alpha1.Playbook
-	switch err := r.Get(ctx, client.ObjectKey{Name: inv.Spec.PlaybookRef.Name}, &pb); {
-	case apierrors.IsNotFound(err):
-		if err := r.withdraw(ctx, inv, nil); err != nil {
-			return err
-		}
-	case err != nil:
+	if err := r.withdraw(ctx, inv); err != nil {
 		return err
-	default:
-		if err := r.withdraw(ctx, inv, &pb); err != nil {
-			return err
-		}
 	}
 	controllerutil.RemoveFinalizer(inv, finalizer)
 	return client.IgnoreNotFound(r.Update(ctx, inv))
@@ -144,6 +134,11 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 		return nil
 	}
 
+	if !isEnabled {
+		if err := r.withdraw(ctx, inv); err != nil {
+			return err
+		}
+	}
 	pb, h, err := r.playbookOf(ctx, inv)
 	if err != nil {
 		return err
@@ -248,27 +243,15 @@ func summaryOf(inv *triagev1alpha1.Investigation, selected selection, t tally) s
 	return summary
 }
 
-// playbookOf returns the Investigation's playbook, and withdraws the queued cases of a disabled Investigation, whose
-// playbook may be gone. It returns a hold for a playbook that doesn't exist.
+// playbookOf returns the Investigation's playbook, or a hold for a playbook that doesn't exist.
 func (r *reconciler) playbookOf(ctx context.Context, inv *triagev1alpha1.Investigation) (*configv1alpha1.Playbook, *hold, error) {
 	var pb configv1alpha1.Playbook
-	err := r.Get(ctx, client.ObjectKey{Name: inv.Spec.PlaybookRef.Name}, &pb)
-	found := err == nil
-	if err != nil && !apierrors.IsNotFound(err) {
-		return nil, nil, err
-	}
-	if !enabled(inv) {
-		var gone *configv1alpha1.Playbook
-		if found {
-			gone = &pb
-		}
-		if err := r.withdraw(ctx, inv, gone); err != nil {
-			return nil, nil, err
-		}
-	}
-	if !found {
+	switch err := r.Get(ctx, client.ObjectKey{Name: inv.Spec.PlaybookRef.Name}, &pb); {
+	case apierrors.IsNotFound(err):
 		return nil, &hold{reason: reasonPlaybookNotFound, progress: conditions.Stalled,
 			message: fmt.Sprintf("The Playbook %s doesn't exist.", inv.Spec.PlaybookRef.Name)}, nil
+	case err != nil:
+		return nil, nil, err
 	}
 	return &pb, nil, nil
 }
@@ -533,33 +516,27 @@ func referenceTo(inv *triagev1alpha1.Investigation) *triagev1alpha1.Investigatio
 	return &triagev1alpha1.InvestigationReference{Namespace: inv.Namespace, Name: inv.Name, UID: string(inv.UID)}
 }
 
-// withdraw takes back the Investigation's queued cases, which a deleted or disabled Investigation stops handing out:
-// an Assessment that another enabled Investigation of the playbook selects is handed to it, and one that none selects is
-// deleted. An Assessment that the agent works on is left, which the agent's own part cancels. pb is nil for a playbook
-// that is gone, which no Investigation selects from.
-func (r *reconciler) withdraw(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook) error {
+// withdraw takes back the Investigation's queued cases, which a deleted or disabled Investigation stops handing out, and
+// drops its reference from each. An Assessment that has an earlier run, which the Investigation queued again after the
+// case's evidence changed, goes back to the judged state it had, its earlier run as it was, since that run is the
+// agent's work and a person's disable is no reason to lose it. One without an earlier run is deleted. Another
+// Investigation that selects the case queues it on its own next pass, by its own trigger, holds and cap, and charges it
+// there. An Assessment that the agent works on is left, which the agent's own part cancels.
+func (r *reconciler) withdraw(ctx context.Context, inv *triagev1alpha1.Investigation) error {
 	var list triagev1alpha1.AssessmentList
 	if err := r.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: inv.Spec.PlaybookRef.Name}); err != nil {
 		return fmt.Errorf("list the Assessments of the playbook %s: %w", inv.Spec.PlaybookRef.Name, err)
 	}
-	var mine []*triagev1alpha1.Assessment
 	for i := range list.Items {
 		a := &list.Items[i]
-		if ref := a.Status.InvestigationRef; ref != nil && ref.UID == string(inv.UID) && phaseOf(a) == queuedPhase {
-			mine = append(mine, a)
+		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) || phaseOf(a) != queuedPhase {
+			continue
 		}
-	}
-	if len(mine) == 0 {
-		return nil
-	}
-	takers, err := r.takers(ctx, inv, pb)
-	if err != nil {
-		return err
-	}
-	for _, a := range mine {
 		var err error
-		if taker, ok := takers[a.Name]; ok {
-			a.Status.InvestigationRef = referenceTo(taker)
+		if hasRun(a) {
+			conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
+				Message: "The earlier run of the agent judged the case.", ObservedGeneration: a.Generation}, conditions.None)
+			a.Status.InvestigationRef = nil
 			err = r.Status().Update(ctx, a)
 		} else {
 			// The version guards against a case that the agent has taken since the list: its delete then conflicts, and the
@@ -573,47 +550,8 @@ func (r *reconciler) withdraw(ctx context.Context, inv *triagev1alpha1.Investiga
 	return nil
 }
 
-// takers returns, by name of its Assessment, the first of the other enabled Investigations of inv's playbook that
-// selects each case. A condition of another Investigation that can't be decided makes it select nothing, which is the
-// error of that Investigation alone.
-func (r *reconciler) takers(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook) (
-	map[string]*triagev1alpha1.Investigation, error) {
-	if pb == nil || pb.Spec.Triage == nil {
-		return nil, nil
-	}
-	var list triagev1alpha1.InvestigationList
-	if err := r.List(ctx, &list); err != nil {
-		return nil, fmt.Errorf("list the Investigations: %w", err)
-	}
-	var others []*triagev1alpha1.Investigation
-	for i := range list.Items {
-		o := &list.Items[i]
-		if o.UID != inv.UID && o.Spec.PlaybookRef.Name == pb.Name && enabled(o) && o.DeletionTimestamp.IsZero() {
-			others = append(others, o)
-		}
-	}
-	if len(others) == 0 {
-		return nil, nil
-	}
-	var results fleetv1alpha1.ResultList
-	if err := r.opts.Hub.List(ctx, &results, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb.Name}); err != nil {
-		return nil, fmt.Errorf("list the results of the playbook %s: %w", pb.Name, err)
-	}
-	takers := map[string]*triagev1alpha1.Investigation{}
-	for _, other := range others {
-		selected, err := selectCases(ctx, r.opts, pb, other, results.Items)
-		var invalid conditionError
-		switch {
-		case errors.As(err, &invalid):
-			continue
-		case err != nil:
-			return nil, err
-		}
-		for _, c := range selected.matched {
-			if _, taken := takers[c.Name()]; !taken {
-				takers[c.Name()] = other
-			}
-		}
-	}
-	return takers, nil
+// hasRun says whether the Assessment holds the result of an earlier run: an attempt that ended in a proposal or without
+// a verdict. A case that waits to run again after a failed attempt holds none.
+func hasRun(a *triagev1alpha1.Assessment) bool {
+	return ptr.Deref(a.Status.Attempt, 0) > 0 && (a.Status.Proposal != nil || a.Status.NoVerdict != nil)
 }

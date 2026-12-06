@@ -163,6 +163,8 @@ func judged(name, hash string) {
 		var a triagev1alpha1.Assessment
 		g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &a)).To(Succeed())
 		a.Status.Attempt, a.Status.InputHash = ptr.To[int32](1), &hash
+		a.Status.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeFail,
+			Message: "The fix isn't installed.", Summary: "The package is older than the fix."}
 		meta.SetStatusCondition(&a.Status.Conditions, metav1.Condition{Type: configv1alpha1.ConditionReady,
 			Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged, Message: "Judged.", ObservedGeneration: a.Generation})
 		g.Expect(k8sClient.Status().Update(ctx, &a)).To(Succeed())
@@ -532,7 +534,46 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 0, 0, 1) })
 	})
 
-	It("leaves a queued case to another Investigation that selects it", func() {
+	It("gives an earlier judgement back when it withdraws, and deletes what it alone queued", func() {
+		s := newScene(nil, sbomType)
+		s.open("a", 2)
+		s.open("b", 1)
+		inv := s.investigate(5, continuous)
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 2) })
+		// The agent judged a, and a's evidence then changed, so the Investigation queued it again; b has had no run.
+		aName := s.caseName("a", nil)
+		judged(aName, s.hash())
+		s.reset()
+		s.record(sbomType, "a", `{"packages":["a","another"]}`)
+		s.record(sbomType, "b", `{"packages":["b"]}`)
+		tick(tickEach)
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 3) })
+
+		Eventually(func(g Gomega) {
+			var got triagev1alpha1.Investigation
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inv), &got)).To(Succeed())
+			got.Spec.State = ptr.To(triagev1alpha1.InvestigationDisabled)
+			g.Expect(k8sClient.Update(ctx, &got)).To(Succeed())
+		}, waiting, polling).Should(Succeed())
+
+		// b goes, and a is what the agent judged: its run, its proposal and its attempt stay, and no Investigation names it.
+		Eventually(func(g Gomega) {
+			held := s.assessments()
+			g.Expect(held).To(HaveLen(1))
+			a, ok := held[aName]
+			g.Expect(ok).To(BeTrue())
+			ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+			g.Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonJudged))
+			g.Expect(a.Status.InvestigationRef).To(BeNil())
+			g.Expect(a.Status.Attempt).To(HaveValue(BeEquivalentTo(1)))
+			g.Expect(a.Status.Proposal).NotTo(BeNil())
+			g.Expect(a.Status.Proposal.Outcome).To(Equal(triagev1alpha1.OutcomeFail))
+		}, waiting, polling).Should(Succeed())
+	})
+
+	It("leaves a case that it withdrew to another Investigation's own pass", func() {
 		s := newScene(nil, sbomType)
 		s.open("a", 2)
 		first := s.investigate(5)
@@ -542,13 +583,39 @@ var _ = Describe("The Investigation controller", func() {
 		status(second, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 0) })
 
 		Expect(k8sClient.Delete(ctx, first)).To(Succeed())
+		Eventually(s.assessments, waiting, polling).Should(BeEmpty())
 
-		Eventually(func(g Gomega) {
-			a, ok := s.assessments()[s.caseName("a", nil)]
-			g.Expect(ok).To(BeTrue())
-			g.Expect(a.Status.InvestigationRef).NotTo(BeNil())
-			g.Expect(a.Status.InvestigationRef.Name).To(Equal(second.Name))
-		}, waiting, polling).Should(Succeed())
+		// It queues the case as its own hand-out, and charges it, when its tick comes.
+		tick(tickEach)
+		status(second, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
+		a, ok := s.assessments()[s.caseName("a", nil)]
+		Expect(ok).To(BeTrue())
+		Expect(a.Status.InvestigationRef).NotTo(BeNil())
+		Expect(a.Status.InvestigationRef.Name).To(Equal(second.Name))
+	})
+
+	It("doesn't queue a withdrawn case for another Investigation that is at its cap", func() {
+		s := newScene(nil, sbomType)
+		s.open("a", 3)
+		s.open("b", 1)
+		first := s.investigate(1)
+		status(first, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 1, 0, 1) })
+		// The second one finds a queued, and spends its one hand-out on b.
+		second := s.investigate(1, continuous)
+		status(second, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 1) })
+
+		Expect(k8sClient.Delete(ctx, first)).To(Succeed())
+		Eventually(func() []string {
+			var names []string
+			for name := range s.assessments() {
+				names = append(names, name)
+			}
+			return names
+		}, waiting, polling).Should(ConsistOf(s.caseName("b", nil)))
+
+		tick(tickEach)
+		Consistently(func() int { return len(s.assessments()) }, 2*time.Second, polling).Should(Equal(1))
+		status(second, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 1, 0, 1) })
 	})
 
 	It("creates the Assessment of a finding whose field is no label key", func() {
