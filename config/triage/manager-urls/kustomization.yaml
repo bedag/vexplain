@@ -1,0 +1,18 @@
+# The addresses that the hub's manager hands a case out with, as a component: vexplain-mcp, which a runner reads its case
+# from, and vexplain-agent, the runner of vexplain's own profiles. The installs that run the hub name it after
+# name-prefix, with config/triage. vexplain-agent's own --mcp-url (config/agent) is the same address as the manager's, so
+# that the case that the manager names is the one that the runner reads. A spoke's install leaves it out.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+- target:
+    kind: Deployment
+    name: vexplain-controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mcp-url=https://vexplain-mcp.$(POD_NAMESPACE).svc/mcp
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --agent-url=https://vexplain-agent.$(POD_NAMESPACE).svc

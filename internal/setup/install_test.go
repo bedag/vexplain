@@ -111,6 +111,7 @@ const (
 	kindServiceAccount     = "ServiceAccount"
 	kindClusterRoleBinding = "ClusterRoleBinding"
 	collectorScanner       = "scanner"
+	clusterRoleHub         = "ClusterRole/manager-hub"
 	kindAPIService         = "APIService"
 	kindService            = "Service"
 	resourceSecrets        = "/secrets"
@@ -418,24 +419,40 @@ func TestTheInstallShipsOnlyTheConfigAndTriageGroups(t *testing.T) {
 	}
 }
 
-// The AgentProfile controller is parked with the triage plane, so the manager's roles hold none of its rules: not its
-// profiles, not the ModelConfigs that it reads, and not the ConfigMaps of its guidance.
-func TestTheManagersRoleHoldsNothingOfTheAgentProfileController(t *testing.T) {
+// The AgentProfile controller runs in the hub's manager, so manager-hub holds its rules: the profiles, which it creates
+// the default of and whose status it writes, and the ModelConfigs that it reads and never writes. manager-role holds
+// none of them, so a spoke's manager, which binds that role alone, holds none either. The ConfigMaps of the profiles'
+// instructions are read from the operator's namespace alone, by the Role, and no ClusterRole lists or watches one.
+func TestOnlyTheHubsRoleHoldsTheAgentProfileController(t *testing.T) {
 	roles := managerRoles(t)
-	require.Contains(t, roles, "Role/manager-role")
+	require.Contains(t, roles, clusterRoleHub)
+	require.Contains(t, roles, "Role/manager-hub")
+	hubRules := roles[clusterRoleHub].Rules
+	require.Equal(t, []string{verbCreate, verbGet, verbList, verbWatch}, verbsOn(hubRules, groupConfig, "agentprofiles"))
+	require.Equal(t, []string{verbUpdate}, verbsOn(hubRules, groupConfig, "agentprofiles/status"))
+	require.Equal(t, readVerbs, verbsOn(hubRules, groupConfig, "modelconfigs"))
+	require.Empty(t, verbsOn(hubRules, groupConfig, "modelconfigs/status"))
+	// The Role's rules on ConfigMaps are the profiles' instructions, which it reads, and the authority's bundle.
+	require.Equal(t, []string{verbCreate, verbGet, verbList, verbUpdate, verbWatch},
+		verbsOn(roles["Role/manager-hub"].Rules, "", configMaps))
+
 	for name, role := range roles {
-		for _, resource := range []string{"agentprofiles", "agentprofiles/status", "modelconfigs", "modelconfigs/status"} {
-			require.Empty(t, verbsOn(role.Rules, "config.vexplain.bedag.ch", resource), "%s: %s", name, resource)
+		if name == clusterRoleHub || name == "Role/manager-hub" {
+			continue
 		}
-		// Its guidance came from ConfigMaps that a cache held: no role of the manager lists or watches one.
+		for _, resource := range []string{"agentprofiles", "agentprofiles/status", "modelconfigs", "modelconfigs/status"} {
+			require.Empty(t, verbsOn(role.Rules, groupConfig, resource), "%s: %s", name, resource)
+		}
 		require.NotContains(t, verbsOn(role.Rules, "", configMaps), verbList, "%s: configmaps", name)
 		require.NotContains(t, verbsOn(role.Rules, "", configMaps), verbWatch, "%s: configmaps", name)
 	}
+	require.Empty(t, verbsOn(hubRules, "", configMaps))
 }
 
 // A manager that runs the hub publishes its authority's certificate in one ConfigMap of its namespace, for the callers
-// of the triage plane's servers: it creates it, and reads and updates that one by name. The rules are manager-hub's,
-// which a spoke's install doesn't bind, and no other rule of the manager's roles reaches a ConfigMap.
+// of the triage plane's servers: it creates it, and reads and updates that one by name. It also reads the ConfigMaps of
+// the AgentProfiles' instructions, in the same namespace. The rules are manager-hub's, which a spoke's install doesn't
+// bind, and no other rule of the manager's roles reaches a ConfigMap.
 func TestTheManagersRoleKeepsOnlyTheAuthoritysBundleAmongTheConfigMaps(t *testing.T) {
 	var rules []rbacv1.PolicyRule
 	for name, role := range managerRoles(t) {
@@ -447,7 +464,7 @@ func TestTheManagersRoleKeepsOnlyTheAuthoritysBundleAmongTheConfigMaps(t *testin
 		}
 	}
 	require.ElementsMatch(t, []rbacv1.PolicyRule{
-		{APIGroups: []string{""}, Resources: []string{configMaps}, Verbs: []string{verbCreate}},
+		{APIGroups: []string{""}, Resources: []string{configMaps}, Verbs: []string{verbCreate, verbGet, verbList, verbWatch}},
 		{APIGroups: []string{""}, Resources: []string{configMaps}, ResourceNames: []string{cabundle.ConfigMap},
 			Verbs: []string{verbGet, verbUpdate}},
 	}, rules)
@@ -754,7 +771,9 @@ var (
 
 // vexplain-agent holds what its code reads and writes, and nothing else: no write of a ModelConfig's spec, no read of
 // a case or of the ledger, which it reaches through vexplain-mcp alone, and no rule that names a resource by a
-// wildcard. The manager holds nothing of it, so no other part reads a model's key.
+// wildcard. The manager holds none of its rights on Secrets or on a ModelConfig's status, so no other part reads a
+// model's key or writes what the agent says of its model; the hub's manager reads the ModelConfigs themselves, which
+// name a key and hold none, for the AgentProfile controller.
 func TestTheAgentRoleHoldsWhatVexplainAgentUses(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("..", "agent", "role.yaml"))
 	require.Len(t, roles, 2)
@@ -775,7 +794,11 @@ func TestTheAgentRoleHoldsWhatVexplainAgentUses(t *testing.T) {
 	}, leases)
 
 	for name, role := range managerRoles(t) {
-		require.Empty(t, verbsOn(role.Rules, groupConfig, "modelconfigs"), name)
+		if name == clusterRoleHub {
+			require.Equal(t, readVerbs, verbsOn(role.Rules, groupConfig, "modelconfigs"), name)
+		} else {
+			require.Empty(t, verbsOn(role.Rules, groupConfig, "modelconfigs"), name)
+		}
 		require.Empty(t, verbsOn(role.Rules, groupConfig, "modelconfigs/status"), name)
 	}
 }
@@ -896,6 +919,38 @@ func TestTheInstallsThatRunTheHubRunVexplainAgent(t *testing.T) {
 		raw, err := yaml.Marshal(object)
 		require.NoError(t, err)
 		require.NotContains(t, string(raw), "app.kubernetes.io/component: agent", "a spoke ships %s", key)
+	}
+}
+
+// flagOf returns the value of the one argument that starts with prefix.
+func flagOf(t *testing.T, args []string, prefix string) string {
+	t.Helper()
+	var values []string
+	for _, arg := range args {
+		if value, ok := strings.CutPrefix(arg, prefix); ok {
+			values = append(values, value)
+		}
+	}
+	require.Len(t, values, 1, prefix)
+	return values[0]
+}
+
+// The manager tells a runner to read its case from vexplain-mcp at the address that vexplain-agent itself calls it at: the
+// two flags --mcp-url hold one string in each install that runs the hub, so that a change of one can't leave the other
+// behind. The manager also hands the cases of vexplain's own runner to vexplain-agent's Service. A spoke's manager takes
+// neither flag, since it hands out no case.
+func TestTheManagerAndVexplainAgentNameTheSameMCPServer(t *testing.T) {
+	const mcpURL = "https://" + mcpName + ".$(POD_NAMESPACE).svc/mcp"
+	for _, dir := range []string{installDefault, installHub, installE2E} {
+		objects := render(t, dir)
+		_, agent := serverOf(t, objects, agentName)
+		require.Equal(t, mcpURL, flagOf(t, managerArgs(t, objects), "--mcp-url="), dir)
+		require.Equal(t, mcpURL, flagOf(t, agent.Args, "--mcp-url="), dir)
+		require.Equal(t, "https://"+agentName+".$(POD_NAMESPACE).svc", flagOf(t, managerArgs(t, objects), "--agent-url="), dir)
+	}
+	for _, arg := range managerArgs(t, render(t, installSpoke)) {
+		require.NotContains(t, arg, "--mcp-url")
+		require.NotContains(t, arg, "--agent-url")
 	}
 }
 
@@ -1173,8 +1228,8 @@ var managerGrants = map[string][]string{
 // grants anything on the two servers' groups.
 func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("hub", "role.yaml"))
-	require.Contains(t, roles, "ClusterRole/manager-hub")
-	role := roles["ClusterRole/manager-hub"]
+	require.Contains(t, roles, clusterRoleHub)
+	role := roles[clusterRoleHub]
 	require.Equal(t, managerGrants, grantsOnTheGroups(role.Rules))
 	for _, resource := range []string{"playbooks", "rules"} {
 		require.Equal(t, readVerbs, verbsOn(role.Rules, groupConfig, resource), resource)
@@ -1185,7 +1240,7 @@ func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 	require.Contains(t, roles, "Role/manager-hub")
 	require.Equal(t, []string{verbCreate, verbGet, verbUpdate}, verbsOn(roles["Role/manager-hub"].Rules, "", "secrets"))
 	for name, r := range roles {
-		if name != "ClusterRole/manager-hub" {
+		if name != clusterRoleHub {
 			require.Empty(t, grantsOnTheGroups(r.Rules), name)
 		}
 	}

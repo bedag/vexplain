@@ -1,0 +1,227 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package triage is the triage plane's controller, which runs in the hub's manager. It selects the open cases that an
+// Investigation asks the agent to judge, and queues an Assessment for each, up to the Investigation's maxCases.
+package triage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/clock"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/a2a"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+)
+
+// tickEvery is how often the controller looks at every Investigation again: the hub's results and evidence are read
+// through the hub API server, which no watch of this controller covers, so a Continuous Investigation, a Once that
+// isn't complete and a Schedule, whose times it can be a tick late for, all follow the world at this pace.
+const tickEvery = time.Minute
+
+// Options configure the triage controller.
+type Options struct {
+	// Hub is a client of the hub API server, which the controller reads the Results through. It reads directly, never
+	// through a cache.
+	Hub client.WithWatch
+	// Evidence reads the hub's records and what its catalog says of their types.
+	Evidence evidence.Reader
+	// Ledger keeps the entries of the runs, which the hand-out of a case reads. It is for the controller's next part.
+	Ledger ledger.Ledger
+	// A2A hands a case to a runner. It is for the controller's next part.
+	A2A a2a.Client
+	// MCPURL is the address of vexplain-mcp, which a runner reads its case from. It is for the controller's next part.
+	MCPURL string
+	// AgentURL is the address of vexplain-agent, the runner of a profile that names the builtin one. It is for the
+	// controller's next part.
+	AgentURL string
+	// OperatorNamespace is the namespace the manager runs in. It must not be empty.
+	OperatorNamespace string
+	// Clock tells the time of the Investigations' schedules and status, and ticks the controller's look at every
+	// Investigation. A test passes a fake one.
+	Clock clock.WithTicker
+}
+
+// The conditions of an Investigation besides the reasons that the API names.
+const (
+	reasonPlaybookNotFound       = "PlaybookNotFound"
+	reasonDisabled               = "Disabled"
+	reasonInvalidSchedule        = "InvalidSchedule"
+	reasonInvalidMatchConditions = "InvalidMatchConditions"
+	reasonScheduled              = "Scheduled"
+	reasonSelecting              = "Selecting"
+	reasonCompleted              = "Completed"
+)
+
+// finalizer keeps an Investigation until the controller has withdrawn its queued cases: an Assessment is cluster-scoped,
+// so nothing owns it, and the Investigation's deletion would otherwise leave them queued for nobody.
+const finalizer = "triage.vexplain.bedag.ch/investigation"
+
+// Register sets up the Investigation controller with the manager, and the tick that makes it look at every
+// Investigation again. It reads the Playbooks, the OperatorConfig and the Assessments through the manager's cache, and
+// the Assessments of a playbook, which a pass must read as they are, through its API reader.
+func Register(mgr ctrl.Manager, o Options) error {
+	switch {
+	case o.Hub == nil:
+		return errors.New("the triage controller needs a client of the hub API server")
+	case o.Evidence == nil:
+		return errors.New("the triage controller needs an evidence reader")
+	case o.Clock == nil:
+		return errors.New("the triage controller needs a clock")
+	case o.OperatorNamespace == "":
+		// To a cache, "" means every namespace.
+		return errors.New("the operator namespace is empty")
+	}
+	r := &reconciler{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o}
+	events := make(chan event.GenericEvent)
+	if err := mgr.Add(r.ticker(events)); err != nil {
+		return fmt.Errorf("add the tick of the Investigations: %w", err)
+	}
+	return ctrl.NewControllerManagedBy(mgr).
+		// The controller's own status writes start no reconcile: a spec that changed, or a deletion, does.
+		For(&triagev1alpha1.Investigation{}, builder.WithPredicates(predicate.Or(
+			predicate.GenerationChangedPredicate{}, predicate.NewPredicateFuncs(deleting)))).
+		Watches(&configv1alpha1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.investigationsOfPlaybook),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		// The agent's switch is in the OperatorConfig's spec.
+		Watches(&configv1alpha1.OperatorConfig{}, handler.EnqueueRequestsFromMapFunc(r.allInvestigations),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		// An Assessment that the agent judged, or that someone deleted, changes what its Investigation counts.
+		Watches(&triagev1alpha1.Assessment{}, handler.EnqueueRequestsFromMapFunc(investigationOfAssessment)).
+		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
+		Named("triage-investigation").
+		Complete(r)
+}
+
+// deleting says whether the object is being deleted.
+func deleting(obj client.Object) bool { return !obj.GetDeletionTimestamp().IsZero() }
+
+// reconciler reconciles the Investigations.
+type reconciler struct {
+	// Client reads from the manager's cache, and writes.
+	client.Client
+	// reader reads from the API server.
+	reader client.Reader
+	opts   Options
+	// warned holds the fields, by playbook, that were said to get no label.
+	warned sync.Map
+}
+
+// ticker returns the runnable that, at each tick of the clock, asks for every Investigation to be looked at again. It
+// runs on the leader, as the controller does.
+func (r *reconciler) ticker(events chan<- event.GenericEvent) manager.Runnable {
+	return manager.RunnableFunc(func(ctx context.Context) error {
+		ticker := r.opts.Clock.NewTicker(tickEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C():
+			}
+			var list triagev1alpha1.InvestigationList
+			if err := r.List(ctx, &list); err != nil {
+				logf.FromContext(ctx).Error(err, "Could not list the Investigations to look at them again")
+				continue
+			}
+			for i := range list.Items {
+				select {
+				case <-ctx.Done():
+					return nil
+				case events <- event.GenericEvent{Object: &list.Items[i]}:
+				}
+			}
+		}
+	})
+}
+
+// allInvestigations returns the requests of every Investigation.
+func (r *reconciler) allInvestigations(ctx context.Context, _ client.Object) []reconcile.Request {
+	return r.requestsOf(ctx, func(*triagev1alpha1.Investigation) bool { return true })
+}
+
+// investigationsOfPlaybook returns the requests of the Investigations of the playbook obj.
+func (r *reconciler) investigationsOfPlaybook(ctx context.Context, obj client.Object) []reconcile.Request {
+	return r.requestsOf(ctx, func(inv *triagev1alpha1.Investigation) bool { return inv.Spec.PlaybookRef.Name == obj.GetName() })
+}
+
+// requestsOf returns the requests of the Investigations that match, of which there are a few, so that a list costs less
+// than an index to keep.
+func (r *reconciler) requestsOf(ctx context.Context, match func(*triagev1alpha1.Investigation) bool) []reconcile.Request {
+	var list triagev1alpha1.InvestigationList
+	if err := r.List(ctx, &list); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list the Investigations that a change concerns")
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range list.Items {
+		if match(&list.Items[i]) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+		}
+	}
+	return requests
+}
+
+// investigationOfAssessment returns the request of the Investigation that an Assessment names.
+func investigationOfAssessment(_ context.Context, obj client.Object) []reconcile.Request {
+	ref := obj.(*triagev1alpha1.Assessment).Status.InvestigationRef
+	if ref == nil {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}}}
+}
+
+// labelsOf returns the labels of the Assessment of the case: its playbook, its subject, its digest, and one label for
+// each field of its finding's key. A field whose name is no label key gets none, and the controller says so once for each
+// playbook and field, since the Assessment is created all the same; a value that doesn't fit a label is digested.
+func (r *reconciler) labelsOf(ctx context.Context, c cases.Case) map[string]string {
+	labels := map[string]string{
+		triagev1alpha1.LabelPlaybook: c.Playbook,
+		triagev1alpha1.LabelSubject:  cases.Ref(c.Subject).LabelValue(),
+		triagev1alpha1.LabelCase:     triagev1alpha1.CaseDigest(c.Playbook, c.Subject, c.FindingKey),
+	}
+	for field, value := range c.FindingKey {
+		key := triagev1alpha1.FindingLabelPrefix + field
+		if len(validation.IsQualifiedName(key)) > 0 {
+			if _, said := r.warned.LoadOrStore(c.Playbook+"/"+field, true); !said {
+				logf.FromContext(ctx).Info("A field of a finding's key is no label key, so its Assessments have no label for it",
+					"playbook", c.Playbook, "field", field)
+			}
+			continue
+		}
+		labels[key] = triagev1alpha1.LabelValue(value)
+	}
+	return labels
+}

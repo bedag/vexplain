@@ -1,0 +1,47 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package triage
+
+import (
+	"context"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+)
+
+// The specs are in the external package triage_test, since the suite starts a manager through internal/setup, which
+// imports this package. What they check of the package's own functions comes through here.
+
+// Selection is a selection with its fields open.
+type Selection struct {
+	Matched []cases.Case
+	Impact  triagev1alpha1.InvestigationImpact
+}
+
+// SelectCases is selectCases.
+func SelectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
+	results []fleetv1alpha1.Result) (Selection, error) {
+	s, err := selectCases(ctx, o, pb, inv, results)
+	return Selection{Matched: s.matched, Impact: s.impact}, err
+}
+
+// Labeller returns the labelsOf of a reconciler of its own, which remembers the fields that it said went without a label.
+func Labeller() func(context.Context, cases.Case) map[string]string {
+	return (&reconciler{}).labelsOf
+}

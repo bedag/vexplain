@@ -47,6 +47,8 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
@@ -57,6 +59,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
@@ -89,7 +92,8 @@ var (
 //
 // It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
 // deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
-// read the pods of the cluster, and the operator doesn't.
+// read the pods of the cluster, and the operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which
+// are those of the AgentProfiles' instructions, and so it reads no ConfigMap elsewhere.
 //
 // It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
 // operatorNamespace, that carry the collector label: those through which the deployer grants the
@@ -110,6 +114,7 @@ func CacheOptions(operatorNamespace string) cache.Options {
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
 			&appsv1.Deployment{}:         inOperatorNamespace,
+			&corev1.ConfigMap{}:          inOperatorNamespace,
 			&corev1.Service{}:            inOperatorNamespace,
 			&corev1.ServiceAccount{}:     inOperatorNamespace,
 			&corev1.Pod{}:                inOperatorNamespace,
@@ -160,6 +165,12 @@ type Options struct {
 	// SpokeTokenLifetime is how long a token that the hub asks a spoke for lives; the hub renews it at half its
 	// lifetime. Zero means DefaultSpokeTokenLifetime.
 	SpokeTokenLifetime time.Duration
+	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
+	// It matters where the mode runs the hub role.
+	MCPURL string
+	// AgentURL is the address of vexplain-agent, which the hub's triage controller hands the cases of vexplain's own
+	// runner to. It matters where the mode runs the hub role.
+	AgentURL string
 }
 
 // The lifetime of the hub's tokens for its spokes: a day by default, and 10 minutes at least, the least that
@@ -174,9 +185,11 @@ const (
 // the engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile
 // them, the collectors' operations, which answer what the engine's runs miss, the copier of the hub's own cluster's
 // evidence into the hub API server, and the report builder, which writes each resource's report from the engine's
-// results. Those of the hub role are the code of internal/controller/hub and the packages below it, whose rights are
-// the role manager-hub, which only the installs that run the hub bind. It creates no Collector: the install does. It
-// runs no ModelConfig and no AgentProfile controller. It checks opts before it uses the manager.
+// results, the AgentProfile controller, and the triage controller, which selects the cases that an Investigation asks
+// the agent to judge. Those of the hub role are the code of internal/controller/hub, of internal/agent/profile and the
+// packages below them, whose rights are the role manager-hub, which only the installs that run the hub bind. It creates
+// no Collector: the install does. It runs no ModelConfig controller, which vexplain-agent runs. It checks opts before it
+// uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -251,6 +264,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			Spoke: c, Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
 		})); err != nil {
 			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
+		}
+		if err := registerTriage(mgr, c, opts); err != nil {
+			return err
 		}
 	}
 	if err := registerAPIServers(mgr, opts, authority); err != nil {
@@ -336,6 +352,27 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collecto
 func registerReports(mgr ctrl.Manager, results client.WithWatch, provider clusters.Clusters) error {
 	if err := mgr.Add(reports.New(reports.Options{Results: results, Clusters: provider})); err != nil {
 		return fmt.Errorf("add the report builder: %w", err)
+	}
+	return nil
+}
+
+// registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results through
+// results. No evidence type is served to the triage controller yet, so a playbook that names evidence has no case handed
+// out.
+func registerTriage(mgr ctrl.Manager, results client.WithWatch, opts Options) error {
+	if err := (&profile.AgentProfileReconciler{
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		OperatorNamespace: opts.OperatorNamespace,
+		Recorder:          mgr.GetEventRecorder(eventSource),
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the AgentProfile controller: %w", err)
+	}
+	if err := triage.Register(mgr, triage.Options{
+		Hub: results, Evidence: evidence.Unserved{}, OperatorNamespace: opts.OperatorNamespace,
+		MCPURL: opts.MCPURL, AgentURL: opts.AgentURL, Clock: clock.RealClock{},
+	}); err != nil {
+		return fmt.Errorf("set up the triage controller: %w", err)
 	}
 	return nil
 }

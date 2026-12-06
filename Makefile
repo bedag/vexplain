@@ -77,9 +77,7 @@ help: ## Display this help.
 ROOT_MODULE = $(shell sed -n 's/^module //p' go.mod)
 SUBMODULES = $(shell go list -m -f '{{if ne .Path "$(ROOT_MODULE)"}}{{.Dir}}{{end}}')
 
-# The AgentProfile controller runs in no binary yet, so its RBAC markers make no role.
 # controller-gen takes a list of packages separated by semicolons.
-UNWIRED_PACKAGES = ./internal/agent/profile
 # The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
 # ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
@@ -87,21 +85,22 @@ HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
 # config/apiserver/base, which the manager doesn't hold.
 APISERVER_PACKAGES = ./internal/apiserver/...
 # The controllers that only the hub runs make a role of their own, manager-hub in config/rbac/hub, which the installs
-# that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's controllers.
-HUB_PACKAGES = ./internal/controller/hub/...
+# that run the hub bind besides manager-role: a spoke's manager holds no right of the hub's controllers. The AgentProfile
+# controller is one of them.
+HUB_PACKAGES = ./internal/controller/hub/... ./internal/agent/profile
 # vexplain-mcp runs with a ServiceAccount of its own too, so the markers of its binary and of the packages that only it
 # runs make its own role, mcp in config/mcp, which the manager doesn't hold.
 MCP_PACKAGES = ./cmd/mcp ./internal/agent/mcpserver ./internal/agent/gateway
 # So does vexplain-agent: the markers of its binary, of the ModelConfig controller that it runs and of its runner make
 # its own role, agent in config/agent, which the manager doesn't hold, so that no other part reads the model's key.
 AGENT_PACKAGES = ./cmd/agent ./internal/agent/models ./internal/agent/runner
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(UNWIRED_PACKAGES) $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="$(MANAGER_PACKAGES)" \
 		output:crd:artifacts:config=config/crd/bases
-	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(HUB_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(shell go list $(HUB_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
 	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 	"$(CONTROLLER_GEN)" rbac:roleName=mcp paths="$(shell go list $(MCP_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/mcp

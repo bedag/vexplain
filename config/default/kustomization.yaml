@@ -42,11 +42,13 @@ resources:
 
 # Components run in their order, once the resources above are gathered: name-prefix gives those the prefix
 # vexplain-, and defaults then adds the built-in collectors under their own names, as registration adds the MCPServer
-# of the advisories server under its own. The namespace above, and the patches and replacements below, apply to all.
+# of the advisories server under its own, and manager-urls gives the manager the addresses of vexplain-mcp and
+# vexplain-agent. The namespace above, and the patches and replacements below, apply to all.
 components:
 - name-prefix
 - defaults
 - ../advisories/registration
+- ../triage/manager-urls
 
 # Uncomment the patches line if you enable Metrics
 # The patches name the manager's Deployment.
