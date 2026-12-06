@@ -82,7 +82,8 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"The most bytes of a page that fetch reads, and of its text, from 1024 to 2097152: a page beyond is cut, and "+
 			"says so.")
 	flags.Int64Var(&o.timeoutSeconds, "timeout-seconds", fetch.DefaultTimeoutSeconds,
-		"How long one fetch may take, with its redirects and the whole page, from 1 to 120.")
+		"How long one fetch may take, with its redirects and the whole page, from 1 to 120. The MCPServer's "+
+			"timeoutSeconds must be longer, or vexplain-mcp ends the call first.")
 }
 
 // fetching returns the fetcher's options that the flags set, or what is wrong with them.

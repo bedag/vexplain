@@ -89,8 +89,9 @@ type MCPServerSpec struct {
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=8
 	HeadersFrom []HeaderFrom `json:"headersFrom,omitempty"`
-	// caBundle holds the PEM certificates that the server's certificate is checked against. Without it, the system's
-	// roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
+	// caBundle holds the PEM certificates that the server's certificate is checked against, and then they alone.
+	// Without it, the system's roots and vexplain's own authority check it. It holds at most 65536 bytes, which base64
+	// writes in 87384 characters.
 	// +optional
 	// +kubebuilder:validation:MaxLength=87384
 	CABundle []byte `json:"caBundle,omitempty"`

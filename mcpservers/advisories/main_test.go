@@ -64,6 +64,8 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 	require.Equal(t, hosts.Default, fetching.Domains)
 	require.EqualValues(t, 1<<20, fetching.MaxBytes)
 	require.Equal(t, 20*time.Second, fetching.Timeout)
+	// vexplain-mcp ends a call at the MCPServer's own timeout, so the admin learns to set that one longer.
+	require.Contains(t, flags.Lookup("timeout-seconds").Usage, "The MCPServer's timeoutSeconds must be longer")
 }
 
 // The list names hosts, never IP addresses, ports or wildcards, and the limits have bounds: a server that would fetch

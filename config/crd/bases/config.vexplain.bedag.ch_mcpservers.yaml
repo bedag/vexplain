@@ -83,8 +83,9 @@ spec:
                 x-kubernetes-list-type: atomic
               caBundle:
                 description: |-
-                  caBundle holds the PEM certificates that the server's certificate is checked against. Without it, the system's
-                  roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
+                  caBundle holds the PEM certificates that the server's certificate is checked against, and then they alone.
+                  Without it, the system's roots and vexplain's own authority check it. It holds at most 65536 bytes, which base64
+                  writes in 87384 characters.
                 format: byte
                 maxLength: 87384
                 type: string

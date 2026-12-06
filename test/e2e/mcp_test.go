@@ -35,6 +35,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -210,5 +211,49 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 			g.Expect(server.Status.Tools).To(HaveLen(1))
 			g.Expect(server.Status.Tools[0].Name).To(Equal("fetch"))
 		}).WithContext(ctx).WithTimeout(5 * time.Minute).Should(Succeed())
+	}, SpecTimeout(10*time.Minute))
+
+	// The advisories server asks its callers for nothing, so its NetworkPolicy is what keeps other callers out: kind's
+	// network plugin enforces it. A pod of the same namespace without vexplain-mcp's labels finds the Service's address
+	// and opens no connection to it.
+	It("lets no pod but vexplain-mcp's reach the advisories server", func(ctx SpecContext) {
+		By("waiting for the advisories server")
+		out, err := kubectl("", "rollout", "status", "deployment/"+advisoriesName, "-n", namespace, "--timeout=300s")
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("connecting from a pod without vexplain-mcp's labels")
+		// A refused connection times out, since the policy drops it.
+		script := `import socket
+socket.getaddrinfo("` + advisoriesName + `", 443)
+print("resolved")
+try:
+    socket.create_connection(("` + advisoriesName + `", 443), timeout=10).close()
+    print("connected")
+except OSError:
+    print("no connection")
+`
+		probe := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "e2e-advisories-probe", Namespace: namespace},
+			Spec: corev1.PodSpec{
+				RestartPolicy: corev1.RestartPolicyNever,
+				// The namespace enforces the restricted Pod Security Standard.
+				SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](65532),
+					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
+				Containers: []corev1.Container{{
+					Name: "main", Image: registry + "/linked@" + linkedDigest, Command: []string{"python3", "-c", script},
+					SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: ptr.To(false),
+						Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
+				}},
+			},
+		}
+		Expect(k8s.Create(ctx, probe)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, probe))).To(Succeed()) })
+		Eventually(func(g Gomega) {
+			g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(probe), probe)).To(Succeed())
+			g.Expect(probe.Status.Phase).To(Equal(corev1.PodSucceeded))
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+		out, err = kubectl("", "logs", "-n", namespace, probe.Name)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(strings.Fields(out)).To(Equal([]string{"resolved", "no", "connection"}))
 	}, SpecTimeout(10*time.Minute))
 })
