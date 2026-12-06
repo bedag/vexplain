@@ -435,18 +435,19 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 	]}`, string(evidence.Withhold(got[0].Data, served.Withheld)))
 }
 
-// A field is marked inside arrays and objects at any depth, through a chain of lone references, and in each schema of
-// allOf, anyOf and oneOf. A schema that doesn't read, as one with a reference outside it (unread), one that names
-// nothing or a cycle, that marks the whole data, that marks a field where the walk doesn't look, as under prefixItems or
-// then, that marks one with another value than true, or a definition that nothing references, withholds the whole
-// data. So does one that marks a field and holds a $ref with another keyword beside it anywhere, whether or not that
-// keyword's target value holds the mark: inlining keeps the site's own keyword and drops the target's, and the check
-// tells it by the schema's shape alone, since any second reading of where a reference leads can disagree with the
-// inliner's (slashed). So does one whose JSON holds a key twice in an object, which a decoder keeps only once. A schema
-// that marks nothing gives no pointers, whatever its references.
+// The marks are found by a walk of the schema as its producer declared it, which follows properties,
+// patternProperties, additionalProperties, unevaluatedProperties, items, prefixItems, additionalItems,
+// unevaluatedItems, contains, allOf, anyOf, oneOf, not, if, then, else, dependentSchemas and each local reference
+// #/$defs/<name>, together with the keywords beside it. Whatever it can't follow for sure withholds the whole data: a
+// mark that isn't the boolean true, a mark it didn't reach (in a definition that nothing references, under a keyword it
+// doesn't follow), a reference of another form (one with a / in its name, an external one, one that names nothing, an
+// anchor, #, #/definitions, a percent-escape, a number), a reference that comes round, a dynamic reference, an $id
+// below the root, another keyword that holds a reference, more than 1024 pointers, and a key twice in an object. A
+// schema without any mark gives no pointers, whatever else it holds.
 func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	c := hubAPI(t)
 	marked := `{"x-vexplain-withheld": true}`
+	cell := `"cell": {"properties": {"secret": ` + marked + `}}`
 	for evidenceType, s := range map[string]string{
 		"example.nested.v1alpha1": `{"type": "object", "properties": {
 			"matrix": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/cell"}}},
@@ -460,14 +461,14 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.prefixed.v1alpha1":    `{"type": "array", "prefixItems": [{"properties": {"owner": ` + marked + `}}]}`,
 		"example.conditional.v1alpha1": `{"if": {"required": ["a"]}, "then": {"properties": {"owner": ` + marked + `}}}`,
 		"example.quoted.v1alpha1":      `{"properties": {"owner": {"x-vexplain-withheld": "true"}}}`,
-		"example.shadowed.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}},
+		"example.shadowed.v1alpha1": `{"$defs": {` + cell + `},
 			"properties": {"a": {"$ref": "#/$defs/cell", "properties": {"value": {"type": "string"}}}}}`,
-		"example.typed.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}},
+		"example.typed.v1alpha1": `{"$defs": {` + cell + `},
 			"properties": {"a": {"$ref": "#/$defs/cell", "type": "object"}}}`,
-		"example.unused.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}}, "properties": {"a": {"type": "string"}}}`,
-		"example.twosites.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}}, "properties": {
+		"example.unused.v1alpha1": `{"$defs": {` + cell + `}, "properties": {"a": {"type": "string"}}}`,
+		"example.twosites.v1alpha1": `{"$defs": {` + cell + `}, "properties": {
 			"a": {"$ref": "#/$defs/cell"}, "b": {"$ref": "#/$defs/cell", "properties": {"value": {"type": "string"}}}}}`,
-		"example.twodefs.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}, "other": {"properties": {"owner": ` + marked + `}}},
+		"example.twodefs.v1alpha1": `{"$defs": {` + cell + `, "other": {"properties": {"owner": ` + marked + `}}},
 			"properties": {"a": {"$ref": "#/$defs/cell"}, "b": {"$ref": "#/$defs/cell"},
 			"c": {"$ref": "#/$defs/other", "properties": {"value": {"type": "string"}}}}}`,
 		"example.shared.v1alpha1": `{"$defs": {"cell": {"required": ["secret"], "properties": {"secret": ` + marked + `}}},
@@ -475,64 +476,175 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.dangling.v1alpha1": `{"properties": {"a": {"$ref": "#/$defs/nowhere"}}}`,
 		"example.cycle.v1alpha1": `{"$defs": {"one": {"$ref": "#/$defs/two"}, "two": {"$ref": "#/$defs/one"}},
 			"properties": {"a": {"$ref": "#/$defs/one"}}}`,
-		// The inliner reads "a/b" as one definition's name; a decoy at $defs.a.b holds no mark.
+		// "a/b" is one definition's name to one reader, and $defs.a.b, a decoy without a mark, to another.
 		"example.slashed.v1alpha1": `{"$defs": {"a/b": {"properties": {"secret": ` + marked + `}}, "a": {"b": {"type": "object"}}},
 			"properties": {"c": {"$ref": "#/$defs/a/b"},
 			"b": {"$ref": "#/$defs/a/b", "properties": {"value": {"type": "string"}}}}}`,
 		"example.described.v1alpha1": `{"$defs": {"note": {"type": "string"}},
 			"properties": {"owner": ` + marked + `, "note": {"$ref": "#/$defs/note", "description": "a note"}}}`,
 		"example.chained.v1alpha1": `{"$defs": {"outer": {"properties": {"inner": {"$ref": "#/$defs/inner"}}},
-			"inner": {"items": {"$ref": "#/$defs/cell"}}, "cell": {"properties": {"secret": ` + marked + `}}},
+			"inner": {"items": {"$ref": "#/$defs/cell"}}, ` + cell + `},
 			"properties": {"a": {"$ref": "#/$defs/outer"}}}`,
 		"example.referenced.v1alpha1": `{"$defs": {"note": {"type": "string"}},
 			"properties": {"note": {"$ref": "#/$defs/note", "description": "a note"}}}`,
 		"example.twiceproperty.v1alpha1": `{"properties": {"secret": ` + marked + `, "secret": {"type": "string"}}}`,
 		"example.twicemark.v1alpha1":     `{"properties": {"secret": {"x-vexplain-withheld": false, "x-vexplain-withheld": true}}}`,
-		"example.fanout.v1alpha1":        fanout(64),
+		"example.fanout.v1alpha1":        fanout(64, false),
+		"example.fanned.v1alpha1":        fanout(64, true),
+		"example.fanten.v1alpha1":        fanout(10, true),
+		"example.faneleven.v1alpha1":     fanout(11, true),
+		"example.idnamed.v1alpha1":       idNamed,
+		"example.annotated.v1alpha1": `{"$defs": {` + cell + `},
+			"properties": {"a": {"$ref": "#/$defs/cell", "description": "a cell"}}}`,
+		"example.keywordnamed.v1alpha1": `{"properties": {"properties": ` + marked + `, "items": ` + marked + `,
+			"$ref": ` + marked + `}}`,
+		"example.elsewhere.v1alpha1": `{"properties": {"owner": ` + marked + `,
+			"a": {"$ref": "https://schemas.example/elsewhere"}}}`,
+		"example.nowhere.v1alpha1": `{"properties": {"owner": ` + marked + `, "a": {"$ref": "#/$defs/nowhere"}}}`,
+		"example.round.v1alpha1": `{"$defs": {"one": {"$ref": "#/$defs/two"}, "two": {"$ref": "#/$defs/one"}},
+			"properties": {"owner": ` + marked + `, "a": {"$ref": "#/$defs/one"}}}`,
+		"example.anchored.v1alpha1": `{"$defs": {"cell": {"$anchor": "cell", "properties": {"secret": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#cell"}}}`,
+		"example.legacy.v1alpha1": `{"definitions": {` + cell + `}, "properties": {"a": {"$ref": "#/definitions/cell"}}}`,
+		"example.rooted.v1alpha1": `{"properties": {"owner": ` + marked + `, "self": {"$ref": "#"}}}`,
+		// Literal names without a mark, which a reader that decodes or cuts the reference takes for cell.
+		"example.percent.v1alpha1": `{"$defs": {` + cell + `, "c%65ll": {"type": "object"}},
+			"properties": {"a": {"$ref": "#/$defs/cell"}, "b": {"$ref": "#/$defs/c%65ll"}}}`,
+		"example.hashed.v1alpha1": `{"$defs": {` + cell + `, "cell#x": {"type": "object"}},
+			"properties": {"a": {"$ref": "#/$defs/cell"}, "b": {"$ref": "#/$defs/cell#x"}}}`,
+		"example.number.v1alpha1": `{"$defs": {` + cell + `}, "properties": {"a": {"$ref": 1}}}`,
+		// The walk follows no dynamic reference, which applies cell at b too.
+		"example.dynamic.v1alpha1": `{"$defs": {` + cell + `},
+			"properties": {"a": {"$ref": "#/$defs/cell"}, "b": {"$dynamicRef": "#/$defs/cell"}}}`,
+		"example.recursive.v1alpha1": `{"$defs": {` + cell + `},
+			"properties": {"a": {"$ref": "#/$defs/cell"}, "b": {"$recursiveRef": "#"}}}`,
+		// Below an $id, #/$defs/plain names b's own definition, which applies cell at b too.
+		"example.rebased.v1alpha1": `{"$id": "urn:example:root", "$defs": {` + cell + `, "plain": {"type": "object"}},
+			"properties": {"a": {"$ref": "#/$defs/cell"},
+			"b": {"$id": "urn:example:b", "$defs": {"plain": {"$ref": "urn:example:root#/$defs/cell"}},
+			      "$ref": "#/$defs/plain"}}}`,
+		// The walk doesn't follow dependencies, which applies cell at the root too.
+		"example.dependencies.v1alpha1": `{"$defs": {` + cell + `}, "properties": {"a": {"$ref": "#/$defs/cell"}},
+			"dependencies": {"a": {"$ref": "#/$defs/cell"}}}`,
+		"example.nesteddefs.v1alpha1": `{"properties": {"a": {"$defs": {` + cell + `}, "type": "object"}}}`,
+		"example.annotation.v1alpha1": `{"properties": {"a": {"default": ` + marked + `}}}`,
+		"example.allmarked.v1alpha1":  `{"x-vexplain-withheld": true, "properties": {"a": ` + marked + `}}`,
+		"example.inside.v1alpha1": `{"properties": {"a": {"x-vexplain-withheld": true,
+			"properties": {"b": ` + marked + `}}}}`,
+		"example.applied.v1alpha1": `{"$defs": {` + cell + `}, "properties": {"a": {
+			"contains": {"$ref": "#/$defs/cell"}, "not": {"properties": {"n": ` + marked + `}},
+			"dependentSchemas": {"x": {"properties": {"d": ` + marked + `}}},
+			"patternProperties": {"^p": {"properties": {"q": ` + marked + `}}},
+			"unevaluatedProperties": {"properties": {"u": ` + marked + `}},
+			"else": {"properties": {"e": ` + marked + `}}, "oneOf": [{"properties": {"o": ` + marked + `}}],
+			"allOf": [{"properties": {"l": ` + marked + `}}], "items": [{"properties": {"i": ` + marked + `}}],
+			"additionalItems": {"properties": {"x": ` + marked + `}},
+			"unevaluatedItems": {"properties": {"y": ` + marked + `}}}}}`,
+		"example.escaped.v1alpha1": `{"$defs": {"a/b~c": {"properties": {"secret": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#/$defs/a~1b~0c"}}}`,
 	} {
 		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
 			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
 	}
 	h := started(t, c)
 
+	const aSecret, owner = "/a/secret", "/owner"
 	for evidenceType, want := range map[string][]string{
 		"example.nested.v1alpha1":        {"/byName/*/owner", "/either/a~1b", "/either/c~0d", "/matrix/*/*/secret"},
 		"example.whole.v1alpha1":         {""},
-		"example.unread.v1alpha1":        {""},
+		"example.unread.v1alpha1":        nil, // no mark: nothing to withhold, wherever its reference leads
 		"example.unmarked.v1alpha1":      nil,
-		"example.prefixed.v1alpha1":      {""},
-		"example.conditional.v1alpha1":   {""},
+		"example.prefixed.v1alpha1":      {"/*/owner"},
+		"example.conditional.v1alpha1":   {owner},
 		"example.quoted.v1alpha1":        {""},
-		"example.shadowed.v1alpha1":      {""},
-		"example.typed.v1alpha1":         {""},
+		"example.shadowed.v1alpha1":      {aSecret}, // the keywords beside a reference apply too
+		"example.typed.v1alpha1":         {aSecret},
 		"example.unused.v1alpha1":        {""},
-		"example.twosites.v1alpha1":      {""},
-		"example.twodefs.v1alpha1":       {""},
-		"example.shared.v1alpha1":        {""},
-		"example.dangling.v1alpha1":      {""},
-		"example.cycle.v1alpha1":         {""},
+		"example.twosites.v1alpha1":      {aSecret, "/b/secret"},
+		"example.twodefs.v1alpha1":       {aSecret, "/b/secret", "/c/owner"},
+		"example.shared.v1alpha1":        {aSecret},
+		"example.dangling.v1alpha1":      nil,
+		"example.cycle.v1alpha1":         nil,
 		"example.slashed.v1alpha1":       {""},
-		"example.described.v1alpha1":     {""},
+		"example.described.v1alpha1":     {owner},
 		"example.chained.v1alpha1":       {"/a/inner/*/secret"},
 		"example.referenced.v1alpha1":    nil,
 		"example.twiceproperty.v1alpha1": {""},
 		"example.twicemark.v1alpha1":     {""},
-		"example.fanout.v1alpha1":        {"/owner"},
+		"example.fanout.v1alpha1":        {owner},
+		"example.fanned.v1alpha1":        {""},
+		"example.faneleven.v1alpha1":     {""},
+		"example.idnamed.v1alpha1":       {"/o/$id", "/p/k", "/q/k"},
+		"example.annotated.v1alpha1":     {aSecret},
+		"example.keywordnamed.v1alpha1":  {"/$ref", "/items", "/properties"},
+		"example.elsewhere.v1alpha1":     {""},
+		"example.nowhere.v1alpha1":       {""},
+		"example.round.v1alpha1":         {""},
+		"example.anchored.v1alpha1":      {""},
+		"example.legacy.v1alpha1":        {""},
+		"example.rooted.v1alpha1":        {""},
+		"example.percent.v1alpha1":       {""},
+		"example.hashed.v1alpha1":        {""},
+		"example.number.v1alpha1":        {""},
+		"example.dynamic.v1alpha1":       {""},
+		"example.recursive.v1alpha1":     {""},
+		"example.rebased.v1alpha1":       {""},
+		"example.dependencies.v1alpha1":  {""},
+		"example.nesteddefs.v1alpha1":    {""},
+		"example.annotation.v1alpha1":    {""},
+		"example.allmarked.v1alpha1":     {""},
+		"example.inside.v1alpha1":        {"/a", "/a/b"},
+		"example.applied.v1alpha1": {"/a/*/i", "/a/*/q", "/a/*/secret", "/a/*/u", "/a/*/x", "/a/*/y", "/a/d", "/a/e",
+			"/a/l", "/a/n", "/a/o"},
+		"example.escaped.v1alpha1": {aSecret},
 	} {
 		got, ok, _ := h.Type(evidenceType)
 		require.True(t, ok, evidenceType)
 		require.Equal(t, want, got.Withheld, evidenceType)
 	}
+	got, _, _ := h.Type("example.fanten.v1alpha1")
+	require.Len(t, got.Withheld, 1024, "2^10 pointers are within the bound")
 }
 
-// fanout returns a schema that marks /owner, with n definitions that nothing references, each referring to the next
-// twice by lone references: a check that followed each reference where it stands would walk 2^n paths, while one that
-// follows none does work in proportion to the schema's size.
-func fanout(n int) string {
+// idNamed is a schema that marks a property named $id, beside a definition reached through two lone references.
+const idNamed = `{"$defs": {"cell": {"properties": {"k": {"x-vexplain-withheld": true}}}},
+	"properties": {"p": {"$ref": "#/$defs/cell"}, "q": {"$ref": "#/$defs/cell"},
+	               "o": {"properties": {"$id": {"x-vexplain-withheld": true}}}}}`
+
+// The data of a type whose schema marks a property named $id loses that property, and the marked fields of a
+// definition reached twice.
+func TestAMarkedPropertyNamedAsAKeywordIsWithheld(t *testing.T) {
+	c := hubAPI(t)
+	const idType = "example.idnamed.v1alpha1"
+	heartbeat(t, c, scanner, clusterA, now,
+		collector.EvidenceType{Type: idType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(idNamed)})
+	write(t, c, about(idType, firstImage, now,
+		`{"p": {"k": "p-secret", "v": 1}, "q": {"k": "q-secret"}, "o": {"$id": "owner-secret", "name": "web"}}`),
+		scanner, clusterA)
+	h := started(t, c)
+
+	served, ok, err := h.Type(idType)
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, err := h.Records(t.Context(), idType, image)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.JSONEq(t, `{"p": {"v": 1}, "q": {}, "o": {"name": "web"}}`,
+		string(evidence.Withhold(got[0].Data, served.Withheld)))
+}
+
+// fanout returns a schema of n definitions, each referring to the next twice by lone references. When referenced, the
+// root refers to the first and the last marks itself, which marks 2^n fields; otherwise nothing refers to them and the
+// root marks /owner. A walk that took a definition anew wherever it is referenced would take 2^n steps.
+func fanout(n int, referenced bool) string {
 	var defs strings.Builder
 	for i := range n {
 		fmt.Fprintf(&defs, `"d%d": {"properties": {"x": {"$ref": "#/$defs/d%d"}, "y": {"$ref": "#/$defs/d%d"}}}, `,
 			i, i+1, i+1)
+	}
+	if referenced {
+		return `{"$defs": {` + defs.String() + fmt.Sprintf(`"d%d": {"x-vexplain-withheld": true}}, `, n) +
+			`"properties": {"a": {"$ref": "#/$defs/d0"}}}`
 	}
 	return `{"$defs": {` + defs.String() + fmt.Sprintf(`"d%d": {"type": "string"}}, `, n) +
 		`"properties": {"owner": {"x-vexplain-withheld": true}}}`

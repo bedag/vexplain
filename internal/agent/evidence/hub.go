@@ -25,7 +25,9 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,9 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/apiserver/pkg/cel/openapi"
 	toolscache "k8s.io/client-go/tools/cache"
-	"k8s.io/kube-openapi/pkg/validation/spec"
 	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -364,54 +364,191 @@ func (h *Hub) builtInMarks(evidenceType string) []string {
 	return marks
 }
 
-// markedIn returns the pointers of the fields that the JSON Schema raw marks with WithheldKeyword, with * for every
-// element of an array and every member of an object. It returns "", the whole data, when the schema doesn't read, when
-// its JSON holds a key twice in an object, when the walk found fewer marks than the schema holds, as declared or
-// inlined, as under a keyword that it doesn't follow, when inlining dropped a mark, when a mark isn't the boolean true,
-// and when the schema holds a mark and a $ref with another keyword beside it: a mark that can't be placed withholds all.
+// maxPointers bounds the pointers that one schema marks: references that fan out beyond it withhold the whole data.
+const maxPointers = 1024
+
+// errUnfollowed is the walk's error for a part of a schema that it can't follow for sure.
+var errUnfollowed = errors.New("the walk can't follow this part of the schema")
+
+// markedIn returns the pointers of the fields that the JSON Schema raw, as its producer declared it, marks with
+// WithheldKeyword, with * for every element of an array and every member of an object. It returns "", the whole data,
+// when raw doesn't read or holds a key twice in an object, when the walk meets what it can't follow for sure, and when
+// a mark is one the walk didn't reach: a mark that can't be placed withholds all. A schema without any mark gives none.
 func markedIn(raw []byte) []string {
-	s, ok := catalog.Schema(raw).(*openapi.Schema)
-	if !ok || s == nil || s.Schema == nil || keyTwice(raw) {
+	var doc any
+	if keyTwice(raw) || json.Unmarshal(raw, &doc) != nil {
 		return []string{""}
 	}
-	var out []string
-	marked(s.Schema, "", &out)
-	var declared, doc any
-	inlined, err := json.Marshal(s.Schema)
-	if err == nil {
-		err = json.Unmarshal(inlined, &doc)
+	marks := countMarks(doc)
+	if marks == 0 {
+		return nil
 	}
-	if err == nil {
-		err = json.Unmarshal(raw, &declared)
-	}
-	// Inlining can drop a mark, as a $ref's target's properties beside the site's own, so the marks are also counted in
-	// the schema as declared; one in a definition that nothing references counts too, which withholds all. Totals can't
-	// tell one site from another, and the check reads no reference, since a second reading of where one leads can
-	// disagree with the inliner's: a schema that marks fields writes each reference alone, and so drops no mark.
-	marks, allTrue := countMarks(doc)
-	declaredMarks, declaredTrue := countMarks(declared)
-	if err != nil || !allTrue || !declaredTrue || marks > len(out) || declaredMarks > len(out) || marks < declaredMarks ||
-		declaredMarks > 0 && refBeside(declared) {
+	root, _ := doc.(map[string]any)
+	defs, _ := root["$defs"].(map[string]any)
+	w := &walker{defs: defs, done: map[string][]string{}, open: map[string]bool{}, reached: map[string]bool{}}
+	out, err := w.schema(doc, "")
+	if err != nil || len(w.reached) < marks || slices.Contains(out, "") {
 		return []string{""}
 	}
 	return out
 }
 
-// refBeside says whether an object in v holds $ref together with any other keyword, which inlining merges with the
-// reference's target, keeping the object's own keyword where both set one.
-func refBeside(v any) bool {
+// walker walks a declared schema from its root, and follows its references into the root's $defs alone.
+type walker struct {
+	defs map[string]any
+	// done holds a definition's pointers, relative to where it is referenced, once walked: a definition is walked once.
+	done map[string][]string
+	// open holds the definitions being walked, which a reference that comes round names again.
+	open map[string]bool
+	// reached holds where in the declared schema each mark that the walk reached is.
+	reached map[string]bool
+}
+
+// beside gives, by keyword, where the schemas of a keyword apply, relative to where the schema that holds it does; *
+// for every element or member.
+var beside = map[string]string{
+	"additionalProperties": "/*", "unevaluatedProperties": "/*", "items": "/*", "additionalItems": "/*",
+	"unevaluatedItems": "/*", "contains": "/*", "not": "", "if": "", "then": "", "else": "",
+}
+
+// lists gives, by keyword whose value is an array of schemas, where they apply.
+var lists = map[string]string{"items": "/*", "prefixItems": "/*", "allOf": "", "anyOf": "", "oneOf": ""}
+
+// byName gives, by keyword whose value is an object of schemas, where they apply; a property's under its name.
+var byName = map[string]string{"patternProperties": "/*", "dependentSchemas": ""}
+
+// sub is a schema that a keyword holds: where it applies, relative to its holder, and where it is in the schema.
+type sub struct {
+	prefix, at string
+	schema     any
+}
+
+// schema returns the pointers, relative to the data that v describes, of the fields that v marks. at is where v is in
+// the declared schema.
+func (w *walker) schema(v any, at string) ([]string, error) {
+	node, ok := v.(map[string]any)
+	if !ok {
+		if holds(v) {
+			return nil, errUnfollowed // neither a schema object nor a boolean, yet it holds a mark or a reference
+		}
+		return nil, nil
+	}
+	var out, refs []string
+	var subs []sub
+	for key, value := range node {
+		applied, isApplicator := subsOf(key, value, at)
+		switch {
+		case key == WithheldKeyword:
+			if value != true {
+				return nil, errUnfollowed
+			}
+			w.reached[at] = true
+			out = append(out, "")
+		case key == "$ref":
+			var err error
+			if refs, err = w.ref(value); err != nil {
+				return nil, err
+			}
+		case isApplicator:
+			subs = append(subs, applied...)
+		case key == "$defs" || key == "definitions":
+			// Definitions apply only where a reference names them; a mark that none reaches withholds all.
+		case key == "$id" && at != "", key == "$dynamicRef", key == "$recursiveRef", holds(value):
+			// An $id below the root changes what a local reference names, a dynamic reference is told at run time, and
+			// another keyword's schemas are ones the walk doesn't apply.
+			return nil, errUnfollowed
+		}
+	}
+	out = append(out, refs...)
+	for _, s := range subs {
+		if len(out) > maxPointers {
+			return nil, errUnfollowed
+		}
+		pointers, err := w.schema(s.schema, s.at)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pointers {
+			out = append(out, s.prefix+p)
+		}
+	}
+	if len(out) > maxPointers {
+		return nil, errUnfollowed
+	}
+	return out, nil
+}
+
+// subsOf returns the schemas that the keyword key, of value, holds as an applicator that the walk follows, or false.
+func subsOf(key string, value any, at string) ([]sub, bool) {
+	at += "/" + escape.Replace(key)
+	members, isObject := value.(map[string]any)
+	list, isList := value.([]any)
+	named, isNamed := byName[key]
+	listed, isListed := lists[key]
+	var subs []sub
+	switch prefix, isBeside := beside[key]; {
+	case isObject && (key == "properties" || isNamed):
+		for name, s := range members {
+			prefix := named
+			if !isNamed {
+				prefix = "/" + escape.Replace(name) // a property's name is a name, whatever it is spelled
+			}
+			subs = append(subs, sub{prefix: prefix, at: at + "/" + escape.Replace(name), schema: s})
+		}
+	case isList && isListed:
+		for i, s := range list {
+			subs = append(subs, sub{prefix: listed, at: at + "/" + strconv.Itoa(i), schema: s})
+		}
+	case isBeside && !isList:
+		subs = []sub{{prefix: prefix, at: at, schema: value}}
+	default:
+		return nil, false
+	}
+	return subs, true
+}
+
+// ref returns the pointers that the definition that the reference value names marks, relative to where it applies.
+// The reference must name an entry of the root's $defs by one reference token: any other form withholds all.
+func (w *walker) ref(value any) ([]string, error) {
+	ref, _ := value.(string)
+	token, ok := strings.CutPrefix(ref, "#/$defs/")
+	if !ok || !referenceToken.MatchString(token) {
+		return nil, errUnfollowed
+	}
+	name := unescape.Replace(token)
+	def, ok := w.defs[name]
+	if !ok || w.open[name] {
+		return nil, errUnfollowed
+	}
+	if pointers, ok := w.done[name]; ok {
+		return pointers, nil
+	}
+	w.open[name] = true
+	pointers, err := w.schema(def, "/$defs/"+token)
+	delete(w.open, name)
+	w.done[name] = pointers
+	return pointers, err
+}
+
+// referenceToken matches one reference token as a URI's fragment holds it unchanged, with ~0 and ~1 its only escapes:
+// no /, no percent-escape, and nothing that a reader of the URI could take for something else, such as # or a space.
+var referenceToken = regexp.MustCompile(`^(?:[A-Za-z0-9\-._!$&'()*+,;=:@?]|~[01])*$`)
+
+// holds says whether v holds, at any depth, a mark or a reference, as a key of an object.
+func holds(v any) bool {
 	switch v := v.(type) {
 	case map[string]any:
-		if _, isRef := v["$ref"]; isRef && len(v) > 1 {
-			return true
-		}
-		for _, value := range v {
-			if refBeside(value) {
+		for key, value := range v {
+			switch key {
+			case WithheldKeyword, "$ref", "$dynamicRef", "$recursiveRef":
+				return true
+			}
+			if holds(value) {
 				return true
 			}
 		}
 	case []any:
-		return slices.ContainsFunc(v, refBeside)
+		return slices.ContainsFunc(v, holds)
 	}
 	return false
 }
@@ -455,58 +592,24 @@ func keyTwice(raw []byte) bool {
 	}
 }
 
-// countMarks returns how many objects in v hold WithheldKeyword, and whether each holds the boolean true.
-func countMarks(v any) (int, bool) {
-	marks, allTrue := 0, true
+// countMarks returns how many keys of objects in v are WithheldKeyword.
+func countMarks(v any) int {
+	marks := 0
 	switch v := v.(type) {
 	case map[string]any:
 		for key, value := range v {
 			if key == WithheldKeyword {
 				marks++
-				allTrue = allTrue && value == true
 			}
-			n, all := countMarks(value)
-			marks, allTrue = marks+n, allTrue && all
+			marks += countMarks(value)
 		}
 	case []any:
 		for _, value := range v {
-			n, all := countMarks(value)
-			marks, allTrue = marks+n, allTrue && all
+			marks += countMarks(value)
 		}
 	}
-	return marks, allTrue
+	return marks
 }
 
 // escape turns a key into a JSON pointer's segment.
 var escape = strings.NewReplacer("~", "~0", "/", "~1")
-
-// marked appends to out the pointers below at of the fields that s marks, s's own included.
-func marked(s *spec.Schema, at string, out *[]string) {
-	if s == nil {
-		return
-	}
-	if withheld, _ := s.Extensions.GetBool(WithheldKeyword); withheld {
-		*out = append(*out, at)
-		return
-	}
-	for name, p := range s.Properties {
-		marked(&p, at+"/"+escape.Replace(name), out)
-	}
-	for _, p := range s.PatternProperties {
-		marked(&p, at+"/*", out)
-	}
-	if s.AdditionalProperties != nil {
-		marked(s.AdditionalProperties.Schema, at+"/*", out)
-	}
-	if s.Items != nil {
-		marked(s.Items.Schema, at+"/*", out)
-		for i := range s.Items.Schemas {
-			marked(&s.Items.Schemas[i], at+"/*", out)
-		}
-	}
-	for _, all := range [][]spec.Schema{s.AllOf, s.AnyOf, s.OneOf} {
-		for i := range all {
-			marked(&all[i], at, out)
-		}
-	}
-}
