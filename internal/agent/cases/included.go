@@ -25,12 +25,28 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 )
 
-// Refusal is the error of a record that a case can't be given: its type isn't served, or its key names no subject. It is
-// ErrIncomplete too, since the case lacks what its playbook promises. Message is what a caller may show; Cause and Log
-// are what it keeps to itself: Log says what a caller should log, with Cause when there is one.
+// RefusalReason says why a case can't be given a record.
+type RefusalReason string
+
+const (
+	// RefusedNotServed is a type that nothing serves, so nobody knows what it withholds.
+	RefusedNotServed RefusalReason = "NotServed"
+	// RefusedKey is a type whose key can't be applied to the case: it doesn't compile, errs, names no subject or another
+	// one, or the type is about more than one kind.
+	RefusedKey RefusalReason = "Key"
+	// RefusedTooLarge is a record that the ledger can't take, so a run would fail at its first call of get_case.
+	RefusedTooLarge RefusalReason = "TooLarge"
+)
+
+// Refusal is the error of a record that a case can't be given: its type isn't served, its key names no subject, or the
+// record is larger than the ledger takes. It is ErrIncomplete too, since the case lacks what its playbook promises.
+// Message is what a caller may show; Cause and Log are what it keeps to itself: Log says what a caller should log, with
+// Cause when there is one.
 type Refusal struct {
+	Reason  RefusalReason
 	Message string
 	Type    string
 	Log     string
@@ -64,31 +80,31 @@ func Records(ctx context.Context, r evidence.Reader, c Case, t configv1alpha1.Tr
 	[]evidence.Record, error) {
 	served, ok := r.Type(t.Type)
 	if !ok {
-		return nil, &Refusal{Type: t.Type, Message: fmt.Sprintf("nothing serves the type %s", t.Type)}
+		return nil, &Refusal{Reason: RefusedNotServed, Type: t.Type, Message: fmt.Sprintf("nothing serves the type %s", t.Type)}
 	}
 	subject := Ref(c.Subject)
 	switch {
 	case t.Key == nil && key != "":
-		return nil, &Refusal{Type: t.Type,
+		return nil, &Refusal{Reason: RefusedKey, Type: t.Type,
 			Message: fmt.Sprintf("the type %s has no key: its records are those about the case's subject alone", t.Type)}
 	case t.Key != nil:
 		// A key is a name, which two kinds could each hold.
 		if len(served.Subjects) != 1 {
-			return nil, &Refusal{Type: t.Type, Message: fmt.Sprintf("the type %s is about %d kinds, so a key names no subject of it",
+			return nil, &Refusal{Reason: RefusedKey, Type: t.Type, Message: fmt.Sprintf("the type %s is about %d kinds, so a key names no subject of it",
 				t.Type, len(served.Subjects))}
 		}
 		// The key reads the whole finding, withheld fields included, so the text of its error stays out of the message.
 		noName := fmt.Sprintf("the playbook's key of the type %s gives no name for the case", t.Type)
 		compiled, err := CompileKey(*t.Key)
 		if err != nil {
-			return nil, &Refusal{Type: t.Type, Message: noName, Log: "A playbook's key doesn't compile", Cause: err}
+			return nil, &Refusal{Reason: RefusedKey, Type: t.Type, Message: noName, Log: "A playbook's key doesn't compile", Cause: err}
 		}
 		name, err := compiled.Name(c)
 		if err != nil {
-			return nil, &Refusal{Type: t.Type, Message: noName, Log: "A playbook's key gives no name for a case"}
+			return nil, &Refusal{Reason: RefusedKey, Type: t.Type, Message: noName, Log: "A playbook's key gives no name for a case"}
 		}
 		if name == "" || (key != "" && key != name) {
-			return nil, &Refusal{Type: t.Type, Message: fmt.Sprintf(
+			return nil, &Refusal{Reason: RefusedKey, Type: t.Type, Message: fmt.Sprintf(
 				"the playbook's key of the type %s names another subject, and no other is read", t.Type)}
 		}
 		kind := served.Subjects[0]
@@ -106,7 +122,8 @@ func Records(ctx context.Context, r evidence.Reader, c Case, t configv1alpha1.Tr
 
 // Included returns the records that the case is given from the start: those of each type of include, by type, a type
 // without a record under its name too, which InputHash then calls incomplete. It stops at the first type that Records
-// refuses or can't read. The case's finding must be set when a key reads it.
+// refuses or can't read, and refuses a record that is larger than the ledger takes (ledger.MaxOutputBytes), which get_case
+// couldn't write into it. The case's finding must be set when a key reads it.
 func Included(ctx context.Context, r evidence.Reader, include []configv1alpha1.TriageEvidenceType, c Case) (
 	map[string][]evidence.Record, error) {
 	records := make(map[string][]evidence.Record, len(include))
@@ -114,6 +131,12 @@ func Included(ctx context.Context, r evidence.Reader, include []configv1alpha1.T
 		found, err := Records(ctx, r, c, t, "")
 		if err != nil {
 			return nil, err
+		}
+		for _, record := range found {
+			if len(record.Data) > ledger.MaxOutputBytes {
+				return nil, &Refusal{Reason: RefusedTooLarge, Type: t.Type, Message: fmt.Sprintf(
+					"a record of the type %s is larger than the ledger takes, so the case can't be handed over", t.Type)}
+			}
 		}
 		records[t.Type] = found
 	}

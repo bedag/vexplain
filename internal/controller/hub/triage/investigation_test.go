@@ -35,6 +35,7 @@ import (
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
@@ -325,6 +326,7 @@ var _ = Describe("The Investigation controller", func() {
 			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Message).To(ContainSubstring("1 skipped"))
+			g.Expect(ready.Message).To(ContainSubstring("1 for missing or stale evidence"))
 		})
 		Expect(s.assessments()).To(HaveKey(s.caseName("a", nil)))
 		Expect(s.assessments()).To(HaveLen(1))
@@ -335,6 +337,27 @@ var _ = Describe("The Investigation controller", func() {
 		s.record(sbomType, "b", `{"packages":["b"]}`)
 		tick(tickEach)
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 2) })
+	})
+
+	It("skips a case whose included record is too large for a case, and charges nothing for it", func() {
+		s := newScene(nil, sbomType)
+		s.open("a", 2)
+		s.open("b", 1)
+		// The record of b is larger than the ledger takes, so a run would fail at its first call of get_case.
+		s.reset()
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		s.record(sbomType, "b", strings.Repeat("x", ledger.MaxOutputBytes+1))
+		inv := s.investigate(5, continuous)
+
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
+			counted(g, got, 2, 1, 0, 1)
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Message).To(ContainSubstring("1 skipped"))
+			g.Expect(ready.Message).To(ContainSubstring("1 for a record too large for a case"))
+		})
+		Expect(s.assessments()).To(HaveLen(1))
+		Expect(s.assessments()).To(HaveKey(s.caseName("a", nil)))
 	})
 
 	It("is not Ready for a playbook without a triage section", func() {
@@ -606,8 +629,9 @@ var _ = Describe("The Investigation controller", func() {
 
 		Expect(k8sClient.Delete(ctx, first)).To(Succeed())
 		Eventually(func() []string {
-			var names []string
-			for name := range s.assessments() {
+			held := s.assessments()
+			names := make([]string, 0, len(held))
+			for name := range held {
 				names = append(names, name)
 			}
 			return names

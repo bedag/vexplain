@@ -20,6 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -30,6 +33,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -177,26 +181,15 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 		status.Cases = &triagev1alpha1.InvestigationCases{}
 	}
 	charged := ptr.Deref(status.Cases.Charged, 0)
-	if allowed && due && trigger == triagev1alpha1.TriggerSchedule {
+	run := allowed && due && trigger == triagev1alpha1.TriggerSchedule
+	if run {
 		// A run of a schedule starts the count again.
 		status.LastScheduleTime = &metav1.Time{Time: now}
 		charged = 0
 	}
-	tally, steps, err := r.plan(ctx, inv, pb, selected, charged, allowed && due)
+	tally, err := r.handOut(ctx, inv, pb, selected, charged, allowed && due, run, now)
 	if err != nil {
 		return err
-	}
-	// The hand-outs are paid for before they are made, so that nothing that fails afterwards, a create, a conflict or a
-	// crash, lets a retry hand out more than maxCases: what a failure leaves unmade stays paid for.
-	if n := paid(steps); n > 0 {
-		if err := r.reserve(ctx, inv, now, allowed && due && trigger == triagev1alpha1.TriggerSchedule, n); err != nil {
-			return err
-		}
-	}
-	for _, st := range steps {
-		if err := r.spend(ctx, inv, st); err != nil {
-			return err
-		}
 	}
 	record(status, selected, tally)
 	if allowed && due && status.StartTime == nil {
@@ -210,6 +203,9 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	case effective.AgentDisabled:
 		ready(metav1.ConditionFalse, hold{reason: triagev1alpha1.ReasonAgentDisabled,
 			message: "The agent is disabled in the OperatorConfig, so nothing is handed out. " + summary})
+	// A Once Investigation completes when nothing is queued or running and nothing is left to hand out, or the cap is
+	// reached. A skipped case counts as left: it waits for its evidence, so an Investigation with one whose evidence never
+	// returns stays open, and keeps looking at every tick, until the evidence is back or the cap is spent.
 	case trigger == triagev1alpha1.TriggerOnce && !tally.inProgress && (tally.left == 0 || tally.charged >= inv.Spec.MaxCases):
 		status.CompletionTime = &metav1.Time{Time: now}
 		ready(metav1.ConditionTrue, hold{reason: reasonCompleted,
@@ -237,10 +233,38 @@ func record(status *triagev1alpha1.InvestigationStatus, selected selection, t ta
 func summaryOf(inv *triagev1alpha1.Investigation, selected selection, t tally) string {
 	summary := fmt.Sprintf("%d cases matched: %d queued, %d reused, %d of at most %d handed out", len(selected.matched),
 		t.queued, t.reused, t.charged, inv.Spec.MaxCases)
-	if t.skipped > 0 {
-		summary += fmt.Sprintf("; %d skipped, since a record that they rest on is missing or stale", t.skipped)
+	var total int32
+	reasons := make([]string, 0, len(t.skipped))
+	for _, reason := range slices.Sorted(maps.Keys(t.skipped)) {
+		total += t.skipped[reason]
+		reasons = append(reasons, fmt.Sprintf("%d for %s", t.skipped[reason], reason))
+	}
+	if total > 0 {
+		summary += fmt.Sprintf("; %d skipped: %s", total, strings.Join(reasons, ", "))
 	}
 	return summary
+}
+
+// The reasons that a case is skipped, as the Ready condition counts them.
+const (
+	skipEvidence = "missing or stale evidence"
+	skipTooLarge = "a record too large for a case"
+	skipKey      = "a key that fails"
+)
+
+// skipReason says why a case whose evidence is incomplete is skipped: a refusal has its reason, and an incomplete case
+// that holds no record, or a stale one, is for want of evidence.
+func skipReason(err error) string {
+	var refusal *cases.Refusal
+	if errors.As(err, &refusal) {
+		switch refusal.Reason {
+		case cases.RefusedTooLarge:
+			return skipTooLarge
+		case cases.RefusedKey:
+			return skipKey
+		}
+	}
+	return skipEvidence
 }
 
 // playbookOf returns the Investigation's playbook, or a hold for a playbook that doesn't exist.
@@ -304,13 +328,36 @@ func onDemand(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 // tally is what a pass found of the matched cases' Assessments.
 type tally struct {
 	queued, reused, charged int32
-	// skipped counts the cases that wait for their evidence.
-	skipped int32
+	// skipped counts the cases that wait for their evidence or can't be given it, by the reason, which skipReason names.
+	skipped map[string]int32
 	// left counts the matched cases that hold no Assessment on their current evidence, whether for want of evidence, of
 	// the cap, or of a run.
 	left int
 	// inProgress says that an Assessment of a matched case waits or runs.
 	inProgress bool
+}
+
+// handOut plans the pass's hand-outs, pays for them in the Investigation's status, and then makes them. run says that
+// the pass starts a run of a Schedule. The hand-outs are paid for before they are made, so that nothing that fails
+// afterwards, a create, a conflict or a crash, lets a retry hand out more than maxCases: what a failure leaves unmade
+// stays paid for.
+func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+	selected selection, charged int32, allowed, run bool, now time.Time) (tally, error) {
+	t, steps, err := r.plan(ctx, inv, pb, selected, charged, allowed)
+	if err != nil {
+		return t, err
+	}
+	if n := paid(steps); n > 0 {
+		if err := r.reserve(ctx, inv, now, run, n); err != nil {
+			return t, err
+		}
+	}
+	for _, st := range steps {
+		if err := r.spend(ctx, inv, st); err != nil {
+			return t, err
+		}
+	}
+	return t, nil
 }
 
 // step is one write that a pass makes for a matched case: the creation of its Assessment, when a is nil, or the queueing
@@ -338,7 +385,7 @@ func paid(steps []step) int32 {
 // reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done.
 func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
 	selected selection, charged int32, allowed bool) (tally, []step, error) {
-	t := tally{charged: charged}
+	t := tally{charged: charged, skipped: map[string]int32{}}
 	var steps []step
 	var list triagev1alpha1.AssessmentList
 	if err := r.reader.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: pb.Name}); err != nil {
@@ -350,6 +397,22 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 	}
 	// canQueue says whether the cap leaves room for one more hand-out.
 	canQueue := func() bool { return allowed && t.charged < inv.Spec.MaxCases }
+	// told holds the refusals that this pass has logged: one cause is told once, however many cases it touches.
+	told := map[string]bool{}
+	skip := func(err error) {
+		t.skipped[skipReason(err)]++
+		t.left++
+		var refusal *cases.Refusal
+		if errors.As(err, &refusal) && !told[string(refusal.Reason)+"/"+refusal.Type] {
+			told[string(refusal.Reason)+"/"+refusal.Type] = true
+			log := logf.FromContext(ctx).WithValues("type", refusal.Type, "reason", refusal.Reason)
+			if refusal.Cause != nil {
+				log.Error(refusal.Cause, "A case can't be given a record that the playbook names: "+refusal.Message)
+			} else {
+				log.Info("A case can't be given a record that the playbook names: " + refusal.Message)
+			}
+		}
+	}
 	queue := func(c cases.Case, a *triagev1alpha1.Assessment) {
 		steps = append(steps, step{c: c, a: a, charge: true})
 		t.queued++
@@ -366,8 +429,7 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 				continue
 			}
 			if _, err := current(ctx, r.opts.Evidence, pb, &c); errors.Is(err, cases.ErrIncomplete) {
-				t.skipped++
-				t.left++
+				skip(err)
 				continue
 			} else if err != nil {
 				return t, nil, err
@@ -386,8 +448,7 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 			switch {
 			case errors.Is(err, cases.ErrIncomplete):
 				// It rests on records that aren't there now, so it isn't handed out again until they are.
-				t.skipped++
-				t.left++
+				skip(err)
 			case err != nil:
 				return t, nil, err
 			case hash == ptr.Deref(a.Status.InputHash, ""):

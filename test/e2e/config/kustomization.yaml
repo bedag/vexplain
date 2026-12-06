@@ -15,8 +15,9 @@ resources:
 - ../../../config/triage
 # Components run in their order: name-prefix gives the resources above the prefix vexplain-, as in config/default;
 # defaults then adds the built-in collectors under their own names, registration the MCPServer of the advisories server
-# under its own, manager-urls the addresses of vexplain-mcp and vexplain-agent for the manager, and scope the OperatorConfig, which puts only the namespaces that phase 3's specs label in the
-# collectors' scope; offline gives the vulnerabilities collector and the scanner their settings.
+# under its own, manager-urls the addresses of vexplain-mcp and vexplain-agent for the manager, and scope the
+# OperatorConfig, which puts only the namespaces that phase 3's specs label in the collectors' scope; offline gives the
+# vulnerabilities collector and the scanner their settings.
 components:
 - ../../../config/default/name-prefix
 - ../../../config/default/defaults

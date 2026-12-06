@@ -20,9 +20,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -55,9 +58,11 @@ type world struct {
 	reconciler reconcile.Reconciler
 	key        client.ObjectKey
 	clock      *testingclock.FakeClock
+	evidence   *evidence.Fake
 }
 
-func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs interceptor.Funcs) *world {
+func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs interceptor.Funcs,
+	changes ...func(*configv1alpha1.Playbook)) *world {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
@@ -65,7 +70,12 @@ func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs i
 	} {
 		require.NoError(t, add(scheme))
 	}
-	objects := []client.Object{triagePlaybook(reservedPlaybook), investigation}
+	pb := triagePlaybook(reservedPlaybook)
+	for _, change := range changes {
+		change(pb)
+	}
+	objects := make([]client.Object, 0, 5)
+	objects = append(objects, pb, investigation)
 	for _, image := range []string{"a", "b", "c"} {
 		r := resultOf(reservedPlaybook, imageRef(image), nil, workload(cluster1, "team-a", image), warn)
 		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
@@ -74,9 +84,10 @@ func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs i
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
 		WithStatusSubresource(&triagev1alpha1.Investigation{}, &triagev1alpha1.Assessment{}).
 		WithInterceptorFuncs(funcs).Build()
-	w := &world{c: c, key: client.ObjectKeyFromObject(investigation), clock: testingclock.NewFakeClock(time.Now())}
+	w := &world{c: c, key: client.ObjectKeyFromObject(investigation), clock: testingclock.NewFakeClock(time.Now()),
+		evidence: &evidence.Fake{}}
 	w.reconciler = triage.NewReconciler(c, triage.Options{
-		Hub: c, Evidence: &evidence.Fake{}, OperatorNamespace: "vexplain-system", Clock: w.clock,
+		Hub: c, Evidence: w.evidence, OperatorNamespace: "vexplain-system", Clock: w.clock,
 	})
 	return w
 }
@@ -93,7 +104,12 @@ func investigationWith(maxCases int32, trigger *triagev1alpha1.InvestigationTrig
 // reconcile runs one pass, and returns its error.
 func (w *world) reconcile(t *testing.T) error {
 	t.Helper()
-	_, err := w.reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: w.key})
+	return w.reconcileIn(t.Context())
+}
+
+// reconcileIn runs one pass with ctx, whose logger the pass logs to.
+func (w *world) reconcileIn(ctx context.Context) error {
+	_, err := w.reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: w.key})
 	return err
 }
 
@@ -189,4 +205,29 @@ func TestAScheduleSavesItsRunWithTheCharge(t *testing.T) {
 	require.NoError(t, w.reconcile(t))
 	require.Zero(t, w.assessments(t))
 	require.Equal(t, ptr.To[int32](2), w.investigation(t).Status.Cases.Charged)
+}
+
+// A case that can't be given its records because a key of the playbook fails is skipped and not charged. The condition
+// counts the skipped cases by their reason, so that a broken key doesn't read as an outage of the evidence, and the
+// controller logs the refusal's cause once for the pass, however many cases it touches.
+func TestARefusalIsCountedByItsReasonAndLoggedOncePerPass(t *testing.T) {
+	var out strings.Builder
+	log := funcr.New(func(prefix, args string) { out.WriteString(prefix + args + "\n") }, funcr.Options{})
+	w := newWorld(t, investigationWith(3, nil), interceptor.Funcs{}, func(pb *configv1alpha1.Playbook) {
+		pb.Spec.Triage.Evidence = &configv1alpha1.TriageEvidence{Include: []configv1alpha1.TriageEvidenceType{
+			{Type: sbomType, Key: ptr.To("case.subject.name.(")}}}
+	})
+	w.evidence.Serve(sbomType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
+
+	require.NoError(t, w.reconcileIn(logf.IntoContext(t.Context(), log)))
+
+	require.Zero(t, w.assessments(t))
+	inv := w.investigation(t)
+	require.Equal(t, ptr.To[int32](0), inv.Status.Cases.Charged)
+	ready := inv.Status.Conditions[0]
+	require.Contains(t, ready.Message, "3 skipped")
+	require.Contains(t, ready.Message, "3 for a key that fails")
+	require.NotContains(t, ready.Message, "missing or stale")
+	require.Equal(t, 1, strings.Count(out.String(), "\n"), out.String())
+	require.Contains(t, out.String(), sbomType)
 }
