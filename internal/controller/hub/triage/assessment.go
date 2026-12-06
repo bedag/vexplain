@@ -108,6 +108,10 @@ func registerAssessments(mgr ctrl.Manager, o Options) error {
 		// A Verdict that comes, goes or changes, its status too, which says from when on it counts, changes what counts
 		// of the Assessments that it selects or decided, before the change and after it.
 		Watches(&triagev1alpha1.Verdict{}, both(r.assessmentsOfVerdicts)).
+		// A playbook's triage section says what a case's current evidence is, so its change decides each of the
+		// playbook's Assessments again.
+		Watches(&configv1alpha1.Playbook{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOfPlaybook),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
 		// One Assessment at a time, so that two hand-outs never count the running cases at once. The worker never waits
 		// on a runner: every call to one runs outside the reconcile.
@@ -176,6 +180,20 @@ func (r *assessments) assessmentsOf(ctx context.Context, obj client.Object) []re
 		if ref := list.Items[i].Status.InvestigationRef; ref != nil && ref.UID == string(obj.GetUID()) {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
 		}
+	}
+	return requests
+}
+
+// assessmentsOfPlaybook returns the requests of the Assessments of the playbook obj.
+func (r *assessments) assessmentsOfPlaybook(ctx context.Context, obj client.Object) []reconcile.Request {
+	var list triagev1alpha1.AssessmentList
+	if err := r.List(ctx, &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: obj.GetName()}); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list the Assessments of a playbook", "playbook", obj.GetName())
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(list.Items))
+	for i := range list.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
 	}
 	return requests
 }

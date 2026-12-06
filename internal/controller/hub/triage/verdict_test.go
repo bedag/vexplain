@@ -277,6 +277,43 @@ var _ = Describe("Verdicts", func() {
 		verdictCounts(v, 1, 1, 0, 0)
 	})
 
+	It("decides a playbook's Assessments again when its triage section changes", func() {
+		s := newScene(nil, sbomType)
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		name := s.judgedCase("a", cve1, outcomePass)
+		v := s.verdict(outcomePass, map[string]string{vulnerabilityLabel: cve1})
+		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+		before := assessment(Default, name).Status
+
+		editPlaybook := func(edit func(*configv1alpha1.Playbook)) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				var pb configv1alpha1.Playbook
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: s.playbook}, &pb)).To(Succeed())
+				edit(&pb)
+				g.Expect(k8sClient.Update(ctx, &pb)).To(Succeed())
+			}, waiting, polling).Should(Succeed())
+		}
+
+		By("editing the playbook outside its triage section")
+		editPlaybook(func(pb *configv1alpha1.Playbook) {
+			pb.Spec.Rules = append(pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: "another-rule"})
+		})
+		Consistently(func(g Gomega) {
+			g.Expect(assessment(g, name).Status).To(Equal(before))
+		}, 2*time.Second, polling).Should(Succeed())
+
+		By("including one more type, whose record the case's hash doesn't cover")
+		s.fake.Serve(findingsType, evidence.Type{Subjects: []schema.GroupKind{{Group: subjectGroup, Kind: subjectKind}}})
+		s.record(findingsType, "a", `{"vulnerabilities":[]}`)
+		editPlaybook(func(pb *configv1alpha1.Playbook) {
+			pb.Spec.Triage.Evidence.Include = append(pb.Spec.Triage.Evidence.Include,
+				configv1alpha1.TriageEvidenceType{Type: findingsType})
+		})
+		countsAs(name, triagev1alpha1.ReasonSuperseded, nil)
+		Expect(inForce(assessment(Default, name)).Message).To(ContainSubstring("changed"))
+	})
+
 	It("refuses to count while an included record is stale", func() {
 		s := newScene(nil, sbomType)
 		s.record(sbomType, "a", `{"packages":["a"]}`)
