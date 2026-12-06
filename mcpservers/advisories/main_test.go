@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -27,6 +28,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"flag"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -34,6 +36,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -91,7 +94,7 @@ func TestTheFlagsAreChecked(t *testing.T) {
 }
 
 // served serves the handler of a fetcher that reaches the site alone, behind TLS, and returns the server.
-func served(t *testing.T, site http.Handler) *httptest.Server {
+func served(t *testing.T, maxBytes int64, site http.Handler) *httptest.Server {
 	t.Helper()
 	pages := httptest.NewTLSServer(site)
 	t.Cleanup(pages.Close)
@@ -101,27 +104,65 @@ func served(t *testing.T, site http.Handler) *httptest.Server {
 		return d.DialContext(ctx, network, pages.Listener.Addr().String())
 	}
 	server := httptest.NewTLSServer(handler(fetch.New(fetch.Options{
-		Domains: []string{allowed}, MaxBytes: fetch.DefaultMaxBytes, Timeout: 5 * time.Second, Transport: transport,
+		Domains: []string{allowed}, MaxBytes: maxBytes, Timeout: 5 * time.Second, Transport: transport,
 	})))
 	t.Cleanup(server.Close)
 	return server
 }
 
-func TestTheToolIsServedOverMCP(t *testing.T) {
-	server := served(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<script>alert(1)</script><p>CVE-2026-0001 is fixed in 1.2.3.</p>"))
-	}))
+// recorder keeps the bodies of the answers that a client receives, as they were sent.
+type recorder struct {
+	next   http.RoundTripper
+	mu     sync.Mutex
+	bodies [][]byte
+}
+
+func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := r.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	r.mu.Lock()
+	r.bodies = append(r.bodies, body)
+	r.mu.Unlock()
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	return response, err
+}
+
+// last returns the body of the last answer.
+func (r *recorder) last() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.bodies[len(r.bodies)-1]
+}
+
+// connect connects the SDK's client to the server, and returns the session with what it receives.
+func connect(t *testing.T, server *httptest.Server) (*mcp.ClientSession, *recorder) {
+	t.Helper()
+	received := &recorder{next: server.Client().Transport}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(),
-		&mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: server.Client(),
+		&mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: received},
 			DisableStandaloneSSE: true}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
+	return session, received
+}
+
+func TestTheToolIsServedOverMCP(t *testing.T) {
+	server := served(t, fetch.DefaultMaxBytes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<script>alert(1)</script><p>CVE-2026-0001 is fixed in 1.2.3.</p>"))
+	}))
+	session, received := connect(t, server)
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, listed.Tools, 1)
 	require.Equal(t, toolFetch, listed.Tools[0].Name)
+	// A declared output schema would oblige the server to send the page a second time, as structured content.
+	require.Nil(t, listed.Tools[0].OutputSchema)
 	schema, err := json.Marshal(listed.Tools[0].InputSchema)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"type": "object", "required": ["url"], "additionalProperties": false, "properties": {"url": {
@@ -137,6 +178,10 @@ func TestTheToolIsServedOverMCP(t *testing.T) {
 	require.True(t, isText)
 	require.JSONEq(t, `{"url": "https://`+allowed+`/CVE-2026-0001", "status": 200, "contentType": "text/html",
 		"text": "CVE-2026-0001 is fixed in 1.2.3.", "truncated": false}`, text.Text)
+	// The page travels once.
+	require.Nil(t, result.StructuredContent)
+	require.Equal(t, 1, bytes.Count(received.last(), []byte("CVE-2026-0001 is fixed in 1.2.3.")),
+		string(received.last()))
 
 	// A refusal is the tool's error, in the fetcher's fixed words.
 	result, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: toolFetch,
@@ -149,9 +194,43 @@ func TestTheToolIsServedOverMCP(t *testing.T) {
 	require.Equal(t, "the host is not on the allowlist", text.Text)
 }
 
+// vexplain-mcp takes an answer of at most 4 MiB, measured as the text that it receives. A page as long as --max-bytes
+// allows, and made of what JSON writes longest, comes back whole and under 3 MiB, cut further, and says so.
+func TestAFullPageFitsWhatVexplainMCPTakes(t *testing.T) {
+	// Each line is 13 bytes long, and 21 in JSON: the text drops the control character.
+	line := `""""<>&\\\\` + "\x01\n"
+	body := strings.Repeat(line, maxMaxBytes/len(line)+1)[:maxMaxBytes]
+	server := served(t, maxMaxBytes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(body))
+	}))
+	session, received := connect(t, server)
+
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: toolFetch,
+		Arguments: arguments{URL: "https://" + allowed + "/full"}})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.Nil(t, result.StructuredContent)
+	require.Len(t, result.Content, 1)
+	text, isText := result.Content[0].(*mcp.TextContent)
+	require.True(t, isText)
+	require.LessOrEqual(t, len(text.Text), 3<<20)
+	// vexplain-mcp reads six bytes of a response for each byte of an answer, and a little more.
+	require.LessOrEqual(t, len(received.last()), 6*(4<<20)+64<<10)
+
+	var page fetch.Page
+	require.NoError(t, json.Unmarshal([]byte(text.Text), &page))
+	require.True(t, page.Truncated)
+	whole := strings.ReplaceAll(body, "\x01", "")
+	require.True(t, strings.HasPrefix(whole, page.Text))
+	// The text ends with a line, and is cut no further than it has to be.
+	require.Equal(t, byte('\n'), whole[len(page.Text)])
+	require.Greater(t, len(text.Text), 3<<20-1<<10)
+}
+
 // The kubelet's probes get an answer on their own path, and nothing but /mcp is served beside it.
 func TestTheHealthPathAnswersAProbe(t *testing.T) {
-	server := served(t, http.NotFoundHandler())
+	server := served(t, fetch.DefaultMaxBytes, http.NotFoundHandler())
 	for path, want := range map[string]int{
 		"/healthz": http.StatusOK, "/": http.StatusNotFound, "/healthz/mcp": http.StatusNotFound,
 	} {

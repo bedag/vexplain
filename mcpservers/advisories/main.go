@@ -23,8 +23,10 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,6 +37,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -53,6 +56,9 @@ const (
 	minMaxBytes       = 1024
 	maxMaxBytes       = 2 << 20
 	maxTimeoutSeconds = 120
+	// maxAnswerBytes bounds the page's JSON, which is the answer as vexplain-mcp measures it. vexplain-mcp fails an
+	// answer past 4 MiB, a cap of its own that this module can't import; 3 MiB stays below it with a margin.
+	maxAnswerBytes = 3 << 20
 )
 
 // options are what the flags set.
@@ -130,16 +136,56 @@ func handler(f *fetch.Fetcher) http.Handler {
 		Description: "Fetches an advisory page and returns its text: what a browser shows, with the text of links but " +
 			"not their URLs. Only https pages on the server's allowlist of advisory hosts are fetched. A page is external " +
 			"evidence: it explains, and never shows that a package is fixed or not affected.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in arguments) (*mcp.CallToolResult, fetch.Page, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in arguments) (*mcp.CallToolResult, any, error) {
 		// The fetcher's errors are in fixed words, so they are the tool's errors as they are.
 		page, err := f.Fetch(ctx, in.URL)
-		return nil, page, err
+		if err != nil {
+			return nil, nil, err
+		}
+		encoded, err := answer(page)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The page goes in one text content alone: with no output of its own, the SDK adds no structured copy.
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}, nil, nil
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true}))
 	mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	return mux
+}
+
+// answer returns the page's JSON, at most maxAnswerBytes long. JSON writes some characters longer than the text holds
+// them, so a page can fit --max-bytes and still be too long: its text is then cut further, at a line where it can be,
+// and says so. HTML isn't escaped, so that a < takes one byte and not six.
+func answer(page fetch.Page) ([]byte, error) {
+	for {
+		var b bytes.Buffer
+		encoder := json.NewEncoder(&b)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(page); err != nil {
+			return nil, err
+		}
+		encoded := bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+		switch {
+		case len(encoded) <= maxAnswerBytes:
+			return encoded, nil
+		case page.Text == "":
+			return nil, errors.New("the answer is too long, even without the page's text")
+		}
+		// Cut in proportion to what is over, and by a byte at least, so that the loop ends.
+		n := min(len(page.Text)*maxAnswerBytes/len(encoded), len(page.Text)-1)
+		for n > 0 && !utf8.RuneStart(page.Text[n]) {
+			n--
+		}
+		cut := page.Text[:n]
+		// A line break in the second half of what is kept ends the text at a line, losing at most half of it.
+		if line := strings.LastIndexByte(cut, '\n'); line >= n/2 {
+			cut = cut[:line]
+		}
+		page.Text, page.Truncated = cut, true
+	}
 }
 
 // run serves the advisories server until ctx ends, and lets the calls in flight finish. It checks the flags and reads
