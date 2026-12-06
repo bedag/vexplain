@@ -19,6 +19,7 @@ package evidence
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -61,6 +62,8 @@ type Hub struct {
 	mu sync.Mutex
 	// withheld holds, by heartbeat and type, the pointers that the declaration's schema of the type marks.
 	withheld map[string]map[string][]string
+	// builtIn holds, by type, the pointers that the SDK's schema of the type marks, once read.
+	builtIn map[string][]string
 	// changes is Changed's channel; nil while nobody asked for it, and the records aren't watched.
 	changes chan fleetv1alpha1.ObjectRef
 	// held holds, by name, what tells the records' changes apart: their digest and their subject.
@@ -78,7 +81,7 @@ var _ Reader = (*Hub)(nil)
 // NewHub returns a Hub that reads the hub API server through hub, and tells a record's freshness by clk.
 func NewHub(hub client.WithWatch, clk clock.PassiveClock) *Hub {
 	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), withheld: map[string]map[string][]string{},
-		held: map[string]held{}}
+		builtIn: map[string][]string{}, held: map[string]held{}}
 }
 
 // NeedLeaderElection says that a Hub runs on every replica, since every replica of vexplain-mcp serves, unless it tells
@@ -189,9 +192,10 @@ func (h *Hub) beat(ctx context.Context, obj any) {
 			withheld[t.Type] = markedIn(t.Schema)
 		}
 	}
+	// The marks and the catalog change under one lock, so that Type never sees a type served without its marks.
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.withheld[e.Name] = withheld
-	h.mu.Unlock()
 	h.catalog.Put(catalog.Heartbeat{
 		Name: e.Name, Collector: catalog.Collector{Source: e.Source, Cluster: ptr.Deref(e.Cluster, "")}, Time: e.Time.Time,
 		Declaration: d,
@@ -201,8 +205,8 @@ func (h *Hub) beat(ctx context.Context, obj any) {
 // forget drops the heartbeat of name.
 func (h *Hub) forget(name string) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	delete(h.withheld, name)
-	h.mu.Unlock()
 	h.catalog.Delete(name, h.clock.Now())
 }
 
@@ -339,30 +343,47 @@ func (h *Hub) staleSince(evidenceType, source, cluster string, made time.Time, n
 	return &since
 }
 
-// Type returns the catalog's subject kinds of the type, and the pointers of the fields that the schema of any of its
-// declarations marks, held or stale, so that a collector's versions that disagree withhold all that either marks.
+// Type returns the catalog's subject kinds of the type, and the pointers of the fields that are marked by the schema of
+// any declaration of it that the Hub holds, fresh or stale, and, for a type that the SDK defines, by the SDK's schema:
+// a field stays withheld while one of them marks it, even from a producer that declares the type without a schema.
 func (h *Hub) Type(evidenceType string) (Type, bool) {
 	if !h.synced.Load() {
 		return Type{}, false
 	}
+	// One lock over the catalog and the marks, which beat and forget change together.
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.catalog.Tick(h.clock.Now())
 	t, ok := h.catalog.Type(evidenceType)
 	if !ok {
 		return Type{}, false
 	}
-	var withheld []string
-	h.mu.Lock()
+	withheld := slices.Clone(h.builtInMarks(evidenceType))
 	for _, byType := range h.withheld {
 		withheld = append(withheld, byType[evidenceType]...)
 	}
-	h.mu.Unlock()
 	slices.Sort(withheld)
 	return Type{Subjects: t.Subjects, Withheld: slices.Compact(withheld)}, true
 }
 
+// builtInMarks returns the pointers that the SDK's schema of evidenceType marks; none for a type it doesn't define.
+// h.mu is held.
+func (h *Hub) builtInMarks(evidenceType string) []string {
+	if marks, ok := h.builtIn[evidenceType]; ok {
+		return marks
+	}
+	var marks []string
+	if raw, ok := sdkevidence.Schema(evidenceType); ok {
+		marks = markedIn(raw)
+	}
+	h.builtIn[evidenceType] = marks
+	return marks
+}
+
 // markedIn returns the pointers of the fields that the JSON Schema raw marks with WithheldKeyword, with * for every
-// element of an array and every member of an object, and "" for the whole data when the schema doesn't read: unknown
-// marks withhold all.
+// element of an array and every member of an object. It returns "", the whole data, when the schema doesn't read, and
+// when the walk found fewer marks than the schema holds, as under a keyword that it doesn't follow, or a mark isn't
+// the boolean true: a mark that can't be placed withholds all.
 func markedIn(raw []byte) []string {
 	s, ok := catalog.Schema(raw).(*openapi.Schema)
 	if !ok || s == nil || s.Schema == nil {
@@ -370,7 +391,37 @@ func markedIn(raw []byte) []string {
 	}
 	var out []string
 	marked(s.Schema, "", &out)
+	inlined, err := json.Marshal(s.Schema)
+	var doc any
+	if err == nil {
+		err = json.Unmarshal(inlined, &doc)
+	}
+	if marks, allTrue := countMarks(doc); err != nil || !allTrue || marks > len(out) {
+		return []string{""}
+	}
 	return out
+}
+
+// countMarks returns how many objects in v hold WithheldKeyword, and whether each holds the boolean true.
+func countMarks(v any) (int, bool) {
+	marks, allTrue := 0, true
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if key == WithheldKeyword {
+				marks++
+				allTrue = allTrue && value == true
+			}
+			n, all := countMarks(value)
+			marks, allTrue = marks+n, allTrue && all
+		}
+	case []any:
+		for _, value := range v {
+			n, all := countMarks(value)
+			marks, allTrue = marks+n, allTrue && all
+		}
+	}
+	return marks, allTrue
 }
 
 // escape turns a key into a JSON pointer's segment.

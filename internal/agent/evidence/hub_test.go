@@ -325,6 +325,18 @@ func TestATypeNothingProducesIsNotServed(t *testing.T) {
 	require.Equal(t, evidence.Type{Subjects: []schema.GroupKind{imageKind}}, got, "its schema marks nothing")
 }
 
+// A built-in type keeps the marks of the SDK's schema, also from a producer that declares it without one.
+func TestABuiltInTypeKeepsTheMarksOfItsSchema(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, "workloads", clusterA, now, typeOf(sdkevidence.TypePresence, 0))
+	h := started(t, c)
+
+	served, ok := h.Type(sdkevidence.TypePresence)
+	require.True(t, ok)
+	require.Equal(t, []string{"/workloads/*/labels", "/workloads/*/namespaceAnnotations", "/workloads/*/namespaceLabels"},
+		served.Withheld)
+}
+
 func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 	c := hubAPI(t)
 	presenceSchema, ok := sdkevidence.Schema(sdkevidence.TypePresence)
@@ -360,7 +372,8 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 }
 
 // A field is marked inside arrays and objects at any depth, and in each schema of allOf, anyOf and oneOf. A schema that
-// doesn't read, or that marks the whole data, withholds the whole data.
+// doesn't read, that marks the whole data, that marks a field where the walk doesn't look, as under prefixItems or
+// then, or that marks one with another value than true, withholds the whole data.
 func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	c := hubAPI(t)
 	marked := `{"x-vexplain-withheld": true}`
@@ -371,9 +384,12 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 			"either": {"anyOf": [{"properties": {"a/b": ` + marked + `}}, {"properties": {"c~d": ` + marked + `}}]},
 			"plain": {"type": "string"}
 		}, "$defs": {"cell": {"properties": {"secret": ` + marked + `, "value": {"type": "string"}}}}}`,
-		"example.whole.v1alpha1":    marked,
-		"example.unread.v1alpha1":   `{"properties": {"a": {"$ref": "https://schemas.example/elsewhere"}}}`,
-		"example.unmarked.v1alpha1": `{"properties": {"a": {"type": "string"}}}`,
+		"example.whole.v1alpha1":       marked,
+		"example.unread.v1alpha1":      `{"properties": {"a": {"$ref": "https://schemas.example/elsewhere"}}}`,
+		"example.unmarked.v1alpha1":    `{"properties": {"a": {"type": "string"}}}`,
+		"example.prefixed.v1alpha1":    `{"type": "array", "prefixItems": [{"properties": {"owner": ` + marked + `}}]}`,
+		"example.conditional.v1alpha1": `{"if": {"required": ["a"]}, "then": {"properties": {"owner": ` + marked + `}}}`,
+		"example.quoted.v1alpha1":      `{"properties": {"owner": {"x-vexplain-withheld": "true"}}}`,
 	} {
 		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
 			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
@@ -381,10 +397,13 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	h := started(t, c)
 
 	for evidenceType, want := range map[string][]string{
-		"example.nested.v1alpha1":   {"/byName/*/owner", "/either/a~1b", "/either/c~0d", "/matrix/*/*/secret"},
-		"example.whole.v1alpha1":    {""},
-		"example.unread.v1alpha1":   {""},
-		"example.unmarked.v1alpha1": nil,
+		"example.nested.v1alpha1":      {"/byName/*/owner", "/either/a~1b", "/either/c~0d", "/matrix/*/*/secret"},
+		"example.whole.v1alpha1":       {""},
+		"example.unread.v1alpha1":      {""},
+		"example.unmarked.v1alpha1":    nil,
+		"example.prefixed.v1alpha1":    {""},
+		"example.conditional.v1alpha1": {""},
+		"example.quoted.v1alpha1":      {""},
 	} {
 		got, ok := h.Type(evidenceType)
 		require.True(t, ok, evidenceType)
