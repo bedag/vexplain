@@ -18,12 +18,16 @@ package triage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -47,39 +51,61 @@ import (
 )
 
 const (
-	// maxAttempts is how many times a case is handed out before a failing runner ends it without a verdict.
+	// maxAttempts is how many hand-outs of a run of the case may fail before the case ends without a verdict.
 	maxAttempts = 5
+	// backoff is the pause after a run's first failed hand-out, which doubles with each later one.
+	backoff = 15 * time.Second
 	// grace is how long a run whose runner says it is done has to show its submission in the ledger.
 	grace = 30 * time.Second
 	// runnerCallTimeout bounds a question to a runner about its task, and its cancellation.
-	runnerCallTimeout = 30 * time.Second
+	runnerCallTimeout = 10 * time.Second
 	// maxModelChars is the most characters of a model's name that a status holds.
 	maxModelChars = 256
 )
 
-// check looks at a running case: a submission of its attempt in the ledger is recorded; a run past its deadline, whose
-// Send failed, or whose task failed or is unknown to its runner is cancelled and handed out again, up to maxAttempts; a
-// run whose runner says it is done and that has no submission after the grace ends without a verdict; any other waits.
-// A case that the agent's switch stops, or that its Investigation no longer wants, is cancelled and queued again. The
-// ledger is the one source of how a run ended: a submission of another attempt is never read.
+// How a hand-out ended without a submission, as the message of a case that ran out of hand-outs counts them.
+const (
+	failedRunner     = "runner error"
+	failedTask       = "failed task"
+	failedLostTask   = "lost task"
+	failedDeadline   = "deadline"
+	failedSubmission = "missing submission"
+)
+
+// failureKinds are the ways a hand-out fails, in the order that a message counts them.
+var failureKinds = []string{failedRunner, failedTask, failedLostTask, failedDeadline, failedSubmission}
+
+// check looks at a running case. A submission of its attempt in the ledger is recorded. A case that the agent's switch
+// stops, or that its Investigation no longer wants, is cancelled and queued again, which costs it no failed hand-out.
+// A run past its deadline, whose Send failed, or whose task failed or is unknown to its runner is cancelled: a failed
+// hand-out, after which the case is handed out again, after a pause, until the fifth ends it without a verdict. A run
+// whose runner says it is done and that has no submission after the grace ends without a verdict. Any other waits. The
+// ledger is the one source of how a run ended: a submission of another attempt is never read. The look never waits on
+// a runner: its answers come from calls outside the reconcile, and the deadline holds whatever a runner answers.
 func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) error {
 	handle, attempt := handleOf(a), ptr.Deref(a.Status.Attempt, 0)
-	profileName := ptr.Deref(a.Status.AgentProfile, "")
-	s, err := r.opts.Ledger.Submission(ctx, a.Name, attempt)
-	if err != nil {
-		return fmt.Errorf("read the submission of %s: %w", handle, err)
+	unrecorded, err := r.submitted(ctx, a, now)
+	if err != nil || readyReason(a) != triagev1alpha1.ReasonRunning {
+		return err
 	}
-	if s != nil {
-		r.handouts.Cancel(handle)
-		record(a, *s, now)
-		if err := r.judgedOn(ctx, a); err != nil {
-			return err
+	if a.Status.StartTime == nil {
+		return r.endRun(ctx, a, fmt.Sprintf("Attempt %d has no start time, so no deadline can end it.", attempt), now)
+	}
+	p, err := r.profile(ctx, ptr.Deref(a.Status.AgentProfile, ""))
+	if err != nil {
+		return err
+	}
+	var limits *configv1alpha1.AgentLimits
+	if p != nil {
+		limits = p.Spec.Limits
+	}
+	pastDeadline := now.After(a.Status.StartTime.Add(time.Duration(agentprofile.LimitsOf(limits).TimeoutSeconds) * time.Second))
+	if unrecorded != nil {
+		if pastDeadline {
+			return r.endRun(ctx, a,
+				fmt.Sprintf("Attempt %d's submission couldn't be recorded by its deadline: %v", attempt, unrecorded), now)
 		}
-		if err := r.write(ctx, a); err != nil {
-			return err
-		}
-		r.forget(handle)
-		return r.dispatch(ctx, profileName, now)
+		return unrecorded
 	}
 
 	effective, err := settings.Load(ctx, r.Client)
@@ -91,50 +117,271 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 		return err
 	}
 	if effective.AgentDisabled || inv == nil || !enabled(inv) {
-		r.stop(ctx, a)
-		why := "The agent is disabled, so its run is cancelled and the case waits."
+		why := "the agent is disabled, so its run is cancelled and the case waits"
 		if !effective.AgentDisabled {
-			why = "Its Investigation no longer wants the case, so its run is cancelled."
+			why = "its Investigation no longer wants the case, so its run is cancelled"
 		}
-		requeue(a, fmt.Sprintf("Attempt %d: %s", attempt, why))
-		if err := r.write(ctx, a); err != nil {
-			return err
-		}
-		r.forget(handle)
-		return r.dispatch(ctx, profileName, now)
+		r.stop(ctx, a)
+		requeue(a, fmt.Sprintf("Attempt %d: %s.", attempt, why))
+		// The run is over without having failed: the next hand-out follows without a pause.
+		a.Status.StartTime, a.Status.Task = nil, nil
+		return r.finish(ctx, a, now)
 	}
 
 	result, returned := r.sentOf(handle)
-	if result.taskID != "" && a.Status.Task == nil {
-		a.Status.Task = &triagev1alpha1.AssessmentTask{ID: result.taskID}
-		if result.contextID != "" {
-			a.Status.Task.ContextID = &result.contextID
-		}
-		if err := r.Status().Update(ctx, a); err != nil {
-			return fmt.Errorf("write the task of %s: %w", handle, err)
-		}
-	}
-	failure, done, since, err := r.standing(ctx, a, profileName, result, returned, now)
-	if err != nil {
+	if err := r.answered(ctx, a, result, returned); err != nil {
 		return err
 	}
-
+	kind, failure, since := r.standing(ctx, a, p, result, returned, pastDeadline, now)
 	switch {
 	case failure != "":
 		r.stop(ctx, a)
-		if attempt < maxAttempts {
-			requeue(a, fmt.Sprintf("Attempt %d failed: %s.", attempt, failure))
+		failed := r.failed(a, kind)
+		if failed < maxAttempts {
+			requeue(a, fmt.Sprintf("Attempt %d failed: %s. The case is handed out again from %s.", attempt, failure,
+				dueOf(a).UTC().Format(time.RFC3339)))
 		} else {
-			end(a, triagev1alpha1.NoVerdictRunnerError,
-				fmt.Sprintf("Each of the %d attempts failed; the last: %s.", attempt, failure), now)
+			end(a, triagev1alpha1.NoVerdictRunnerError, r.howTheyEnded(a.Name, failed)+"; the last: "+failure+".", now)
 		}
-	case done && !now.Before(since.Add(grace)):
+	case !since.IsZero() && !now.Before(since.Add(grace)):
 		r.handouts.Cancel(handle)
+		r.failed(a, failedSubmission)
 		end(a, triagev1alpha1.NoVerdictRunnerNoSubmission,
 			fmt.Sprintf("Attempt %d ended without a submission in the ledger.", attempt), now)
 	default:
 		return nil
 	}
+	return r.finish(ctx, a, now)
+}
+
+// readyReason returns the reason of the Assessment's Ready condition.
+func readyReason(a *triagev1alpha1.Assessment) string {
+	if ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady); ready != nil {
+		return ready.Reason
+	}
+	return ""
+}
+
+// submitted records the submission of the case's attempt, if the ledger holds one; the case is then judged. A
+// submission that can't be recorded for good, since it doesn't decode or the API refuses the status that it makes,
+// ends the case without a verdict. One that can't be recorded now is returned as unrecorded, and the deadline ends
+// the case if that lasts.
+func (r *assessments) submitted(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) (unrecorded, err error) {
+	attempt := ptr.Deref(a.Status.Attempt, 0)
+	s, err := r.opts.Ledger.Submission(ctx, a.Name, attempt)
+	switch {
+	case err != nil && permanent(err):
+		return nil, r.endRun(ctx, a, fmt.Sprintf("Attempt %d's submission can't be read: %v", attempt, err), now)
+	case err != nil:
+		return fmt.Errorf("read the submission of %s: %w", handleOf(a), err), nil
+	case s == nil:
+		return nil, nil
+	}
+	judged := a.DeepCopy()
+	record(judged, *s, now)
+	if err := r.judgedOn(ctx, judged); err != nil {
+		return err, nil
+	}
+	switch err := r.write(ctx, judged); {
+	case apierrors.IsInvalid(err):
+		return nil, r.endRun(ctx, a, fmt.Sprintf("The Assessment refuses attempt %d's submission: %v", attempt, err), now)
+	case err != nil:
+		return err, nil
+	}
+	*a = *judged
+	r.handouts.Cancel(handleOf(a))
+	r.forget(handleOf(a))
+	r.failures.Delete(a.Name)
+	_, err = r.dispatch(ctx, ptr.Deref(a.Status.AgentProfile, ""), now)
+	return nil, err
+}
+
+// permanent says whether reading a submission failed for good: its output doesn't decode, or is larger than the ledger
+// takes.
+func permanent(err error) bool {
+	var syntax *json.SyntaxError
+	var typed *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &typed) || errors.Is(err, ledger.ErrTooLarge)
+}
+
+// answered writes what the runner answered to the hand-out, once it has: its task, and the Ready message that says the
+// runner has the case.
+func (r *assessments) answered(ctx context.Context, a *triagev1alpha1.Assessment, result sendResult, returned bool) error {
+	if !returned || result.err != nil {
+		return nil
+	}
+	attempt := ptr.Deref(a.Status.Attempt, 0)
+	message := fmt.Sprintf("The runner answered attempt %d without a task; the case waits for its submission.", attempt)
+	changed := false
+	if result.taskID != "" {
+		message = fmt.Sprintf("The runner took attempt %d as a task; the case waits for its submission.", attempt)
+		if a.Status.Task == nil {
+			a.Status.Task = &triagev1alpha1.AssessmentTask{ID: result.taskID}
+			if result.contextID != "" {
+				a.Status.Task.ContextID = &result.contextID
+			}
+			changed = true
+		}
+	}
+	changed = conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse,
+		Reason: triagev1alpha1.ReasonRunning, Message: message, ObservedGeneration: a.Generation}, conditions.Reconciling) ||
+		changed
+	if !changed {
+		return nil
+	}
+	if err := r.Status().Update(ctx, a); err != nil {
+		return fmt.Errorf("write what the runner answered to %s: %w", handleOf(a), err)
+	}
+	return nil
+}
+
+// standing says how a run without a submission stands, from what the controller knows: the kind and text of its
+// failure, if it failed, or else since when its runner says it is done. It asks the runner after its task, outside the
+// reconcile, when its last answer is older than lookEvery.
+func (r *assessments) standing(ctx context.Context, a *triagev1alpha1.Assessment, p *configv1alpha1.AgentProfile,
+	result sendResult, returned, pastDeadline bool, now time.Time) (kind, failure string, since time.Time) {
+	handle := handleOf(a)
+	switch {
+	case pastDeadline:
+		return failedDeadline, "the deadline passed without a submission", since
+	case returned && result.err != nil:
+		return failedRunner, "the runner refused the case: " + result.err.Error(), since
+	case a.Status.Task == nil && returned:
+		// The runner answered the call without a task, so the call's return is its word that it is done.
+		return "", "", result.at
+	case a.Status.Task == nil:
+		return "", "", since
+	}
+	answer, ok := r.answerOf(handle)
+	if !ok || !now.Before(answer.asked.Add(lookEvery)) {
+		r.ask(ctx, a, p, now)
+	}
+	switch {
+	case !ok:
+	case answer.err != nil:
+		// The question failed, which says nothing of the run: the deadline still ends it.
+		logf.FromContext(ctx).Error(answer.err, "Could not ask the runner for its task", "handle", handle)
+	case answer.state == a2a.StateFailed:
+		return failedTask, "the runner's task failed", since
+	case answer.state == a2a.StateUnknown:
+		return failedLostTask, "the runner doesn't know the task", since
+	case answer.state == a2a.StateCompleted:
+		first, _ := r.finished.LoadOrStore(handle, answer.asked)
+		return "", "", first.(time.Time)
+	}
+	return "", "", since
+}
+
+// taskAnswer is what a runner answered when asked after its task, and when the controller asked.
+type taskAnswer struct {
+	state a2a.State
+	err   error
+	asked time.Time
+}
+
+// answerOf returns the runner's last answer about the task of the handle.
+func (r *assessments) answerOf(handle string) (taskAnswer, bool) {
+	v, ok := r.answers.Load(handle)
+	if !ok {
+		return taskAnswer{}, false
+	}
+	return v.(taskAnswer), true
+}
+
+// ask asks the profile's runner after the running case's task, outside the reconcile, and wakes the case with the
+// answer.
+func (r *assessments) ask(ctx context.Context, a *triagev1alpha1.Assessment, p *configv1alpha1.AgentProfile, now time.Time) {
+	if p == nil || a.Status.Task == nil {
+		return
+	}
+	target, why, err := r.target(ctx, p)
+	if err != nil || why != "" {
+		logf.FromContext(ctx).Error(err, "Could not ask the runner after its task: "+why, "handle", handleOf(a))
+		return
+	}
+	handle, name, taskID, question := handleOf(a), a.Name, a.Status.Task.ID, r.opts.A2A.Task
+	r.outside("task "+handle, func(ctx context.Context) {
+		state, err := question(ctx, target, taskID)
+		r.answers.Store(handle, taskAnswer{state: state, err: err, asked: now})
+		r.wake(name)
+	})
+}
+
+// outside runs call in a goroutine of its own, bounded by runnerCallTimeout, unless a call of the key runs already: the
+// one worker of the controller never waits on a runner.
+func (r *assessments) outside(key string, call func(ctx context.Context)) {
+	if _, running := r.calls.LoadOrStore(key, true); running {
+		return
+	}
+	go func() {
+		defer r.calls.Delete(key)
+		ctx, cancel := context.WithTimeout(context.Background(), runnerCallTimeout)
+		defer cancel()
+		call(ctx)
+	}()
+}
+
+// failed counts a failed hand-out of the case's current run, of the kind, and returns how many there are now.
+func (r *assessments) failed(a *triagev1alpha1.Assessment, kind string) int32 {
+	failed := ptr.Deref(a.Status.FailedAttempts, 0) + 1
+	a.Status.FailedAttempts = &failed
+	counts := map[string]int32{}
+	if v, ok := r.failures.Load(a.Name); ok {
+		maps.Copy(counts, v.(map[string]int32))
+	}
+	counts[kind]++
+	r.failures.Store(a.Name, counts)
+	return failed
+}
+
+// howTheyEnded says how the failed hand-outs of the case's current run ended, as far as this manager saw them.
+func (r *assessments) howTheyEnded(name string, failed int32) string {
+	counts := map[string]int32{}
+	if v, ok := r.failures.Load(name); ok {
+		counts = v.(map[string]int32)
+	}
+	parts := make([]string, 0, len(failureKinds)+1)
+	var seen int32
+	for _, kind := range failureKinds {
+		if n := counts[kind]; n > 0 {
+			seen += n
+			parts = append(parts, plural(n, kind))
+		}
+	}
+	if unseen := failed - seen; unseen > 0 {
+		parts = append(parts, fmt.Sprintf("%d before this manager started", unseen))
+	}
+	return fmt.Sprintf("%s failed: %s", plural(failed, "hand-out"), strings.Join(parts, ", "))
+}
+
+// plural writes n of the noun.
+func plural(n int32, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// dueOf returns when the queued case may be handed out again: after a failed hand-out, the start of that hand-out
+// plus backoff, doubled for each failed hand-out before it; the zero time when it may go now.
+func dueOf(a *triagev1alpha1.Assessment) time.Time {
+	failed := ptr.Deref(a.Status.FailedAttempts, 0)
+	if failed <= 0 || a.Status.StartTime == nil {
+		return time.Time{}
+	}
+	return a.Status.StartTime.Add(backoff << min(failed-1, maxAttempts))
+}
+
+// endRun cancels the run and ends the case without a verdict, for the runner's error that the message says.
+func (r *assessments) endRun(ctx context.Context, a *triagev1alpha1.Assessment, message string, now time.Time) error {
+	r.stop(ctx, a)
+	end(a, triagev1alpha1.NoVerdictRunnerError, message, now)
+	return r.finish(ctx, a, now)
+}
+
+// finish writes how the look changed the case: for a run that ended without a verdict, with the evidence it was judged
+// on. It then forgets the run's call, and gives its place to the next case of its profile.
+func (r *assessments) finish(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) error {
 	if a.Status.NoVerdict != nil {
 		if err := r.judgedOn(ctx, a); err != nil {
 			return err
@@ -143,52 +390,9 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 	if err := r.write(ctx, a); err != nil {
 		return err
 	}
-	r.forget(handle)
-	return r.dispatch(ctx, profileName, now)
-}
-
-// standing says how a run that has no submission stands: what failed, if its runner failed it, or else whether its
-// runner says it is done, and since when.
-func (r *assessments) standing(ctx context.Context, a *triagev1alpha1.Assessment, profileName string, result sendResult,
-	returned bool, now time.Time) (failure string, done bool, since time.Time, err error) {
-	handle := handleOf(a)
-	p, err := r.profile(ctx, profileName)
-	if err != nil {
-		return "", false, time.Time{}, err
-	}
-	var limits *configv1alpha1.AgentLimits
-	if p != nil {
-		limits = p.Spec.Limits
-	}
-	deadline := ptr.Deref(a.Status.StartTime, metav1.Time{Time: now}).Add(
-		time.Duration(agentprofile.LimitsOf(limits).TimeoutSeconds) * time.Second)
-	switch {
-	case now.After(deadline):
-		return "the deadline passed without a submission", false, since, nil
-	case returned && result.err != nil:
-		return "the runner refused the case: " + result.err.Error(), false, since, nil
-	case a.Status.Task != nil && p != nil:
-		state, err := r.taskState(ctx, p, a.Status.Task.ID)
-		switch {
-		case err != nil:
-			// The question failed, which says nothing of the run: the deadline still ends it.
-			logf.FromContext(ctx).Error(err, "Could not ask the runner for its task", "handle", handle)
-		case state == a2a.StateFailed:
-			return "the runner's task failed", false, since, nil
-		case state == a2a.StateUnknown:
-			return "the runner doesn't know the task", false, since, nil
-		case state == a2a.StateCompleted:
-			first, _ := r.finished.LoadOrStore(handle, now)
-			return "", true, first.(time.Time), nil
-		}
-	case returned:
-		// The runner answered the call without a task, so the call's return is its word that it is done.
-		return "", true, result.at, nil
-	case !r.handouts.Open(handle):
-		logf.FromContext(ctx).V(1).Info("A run that the controller didn't start, or no longer knows the call of, "+
-			"waits for its deadline", "handle", handle, "deadline", deadline)
-	}
-	return "", false, since, nil
+	r.forget(handleOf(a))
+	_, err := r.dispatch(ctx, ptr.Deref(a.Status.AgentProfile, ""), now)
+	return err
 }
 
 // judgedOn records, for a run that ended without the hash of what it was given, the hash of the case's evidence now,
@@ -231,24 +435,12 @@ func (r *assessments) sentOf(handle string) (sendResult, bool) {
 func (r *assessments) forget(handle string) {
 	r.sent.Delete(handle)
 	r.finished.Delete(handle)
+	r.answers.Delete(handle)
 }
 
-// taskState asks the profile's runner for the state of its task.
-func (r *assessments) taskState(ctx context.Context, p *configv1alpha1.AgentProfile, taskID string) (a2a.State, error) {
-	target, ok, err := r.target(ctx, p)
-	if err != nil || !ok {
-		return "", fmt.Errorf("the runner of the AgentProfile %s can't be reached as configured (%v)", p.Name, err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, runnerCallTimeout)
-	defer cancel()
-	return r.opts.A2A.Task(ctx, target, taskID)
-}
-
-// stop cancels the run of the Assessment's current attempt: its open call, and its task where the controller knows it.
-// The caller forgets what it holds of the call once the run's end is written, so that a write that fails is retried on
-// what is known.
-// A cancellation that fails is logged and costs nothing more: vexplain-mcp's gate refuses every call of an attempt that
-// is no longer the case's current, running one.
+// stop cancels the run of the Assessment's current attempt: its open call, and, outside the reconcile, its task where
+// the controller knows it. A cancellation that fails is logged and costs nothing more: vexplain-mcp's gate refuses
+// every call of an attempt that is no longer the case's current, running one.
 func (r *assessments) stop(ctx context.Context, a *triagev1alpha1.Assessment) {
 	handle := handleOf(a)
 	r.handouts.Cancel(handle)
@@ -267,31 +459,37 @@ func (r *assessments) stop(ctx context.Context, a *triagev1alpha1.Assessment) {
 		log.Error(err, "Could not cancel the runner's task, since its AgentProfile can't be read")
 		return
 	}
-	target, ok, err := r.target(ctx, p)
-	if err != nil || !ok {
-		log.Error(err, "Could not cancel the runner's task, since its runner can't be reached as configured")
+	target, why, err := r.target(ctx, p)
+	if err != nil || why != "" {
+		log.Error(err, "Could not cancel the runner's task: "+why)
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, runnerCallTimeout)
-	defer cancel()
-	if err := r.opts.A2A.Cancel(ctx, target, taskID); err != nil {
-		log.Error(err, "Could not cancel the runner's task")
-	}
+	cancelTask := r.opts.A2A.Cancel
+	r.outside("cancel "+handle, func(ctx context.Context) {
+		if err := cancelTask(ctx, target, taskID); err != nil {
+			log.Error(err, "Could not cancel the runner's task")
+		}
+	})
 }
 
-// write stores the Assessment's outcome label, and then its status: the Investigation acts on the status, so the label
-// is in place when the status says how the run stands, and no later write of the controller's races the
-// Investigation's. A label that is as it was is no write: the API server keeps an unchanged object as it is.
+// write stores the Assessment's status, and then its outcome label, which the write of the status leaves as it was.
+// A label that fails to follow is set again by the next look.
 func (r *assessments) write(ctx context.Context, a *triagev1alpha1.Assessment) error {
-	status := a.Status
-	setOutcomeLabel(a)
-	// The write of the object returns its status as stored, which the write of the status then replaces.
-	if err := r.Update(ctx, a); err != nil {
-		return fmt.Errorf("label the Assessment %s with its outcome: %w", a.Name, err)
-	}
-	a.Status = status
 	if err := r.Status().Update(ctx, a); err != nil {
 		return fmt.Errorf("write the status of the Assessment %s: %w", a.Name, err)
+	}
+	return r.syncLabel(ctx, a)
+}
+
+// syncLabel makes the Assessment's outcome label say what its status holds.
+func (r *assessments) syncLabel(ctx context.Context, a *triagev1alpha1.Assessment) error {
+	before := maps.Clone(a.Labels)
+	setOutcomeLabel(a)
+	if maps.Equal(before, a.Labels) {
+		return nil
+	}
+	if err := r.Update(ctx, a); err != nil {
+		return fmt.Errorf("label the Assessment %s with its outcome: %w", a.Name, err)
 	}
 	return nil
 }
@@ -332,6 +530,8 @@ func record(a *triagev1alpha1.Assessment, s ledger.Submission, now time.Time) {
 			Message: "The submission holds neither a proposal nor a no-verdict."}
 	}
 	st.InputHash = nonEmpty(s.InputHash)
+	// A run that ended with a submission ends the count of the run's failed hand-outs.
+	st.FailedAttempts = nil
 	st.Repairs = ptr.To(s.Repairs)
 	st.Model = nonEmpty(text.CutChars(s.Model, maxModelChars))
 	st.Usage = &triagev1alpha1.AssessmentUsage{}

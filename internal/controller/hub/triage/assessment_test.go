@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,11 +36,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	testingclock "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -56,6 +60,10 @@ import (
 )
 
 const (
+	// runnerAudience is the audience, and the ServiceAccount, of the foreign runners of the tests.
+	runnerAudience = "runner"
+	// nothingToGoOn is the message of an agent's giving up.
+	nothingToGoOn = "Nothing to go on."
 	// mcpURL and agentURL are the addresses of vexplain-mcp and vexplain-agent that the controller under test hands out.
 	mcpURL   = "https://mcp.example"
 	agentURL = "https://agent.example"
@@ -72,6 +80,8 @@ type fakeRunner struct {
 	cancels []string // the cancelled tasks
 	send    func(ctx context.Context, handle string) (taskID, contextID string, err error)
 	state   a2a.State
+	// silent is the URL of a runner that never answers a question after a task.
+	silent string
 }
 
 var _ a2a.Client = (*fakeRunner)(nil)
@@ -80,7 +90,7 @@ var _ a2a.Client = (*fakeRunner)(nil)
 func (f *fakeRunner) reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sends, f.targets, f.asked, f.cancels, f.state = nil, nil, 0, nil, a2a.StateWorking
+	f.sends, f.targets, f.asked, f.cancels, f.state, f.silent = nil, nil, 0, nil, a2a.StateWorking, ""
 	f.send = func(_ context.Context, handle string) (string, string, error) { return "task-" + handle, handle, nil }
 }
 
@@ -106,11 +116,30 @@ func (f *fakeRunner) Send(ctx context.Context, to a2a.Target, handle, _ string) 
 	return send(ctx, handle)
 }
 
-func (f *fakeRunner) Task(context.Context, a2a.Target, string) (a2a.State, error) {
+// silence makes the runner at the URL never answer a question after a task.
+func (f *fakeRunner) silence(url string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.silent = url
+}
+
+func (f *fakeRunner) Task(ctx context.Context, to a2a.Target, _ string) (a2a.State, error) {
+	f.mu.Lock()
 	f.asked++
-	return f.state, nil
+	state, silent := f.state, f.silent
+	f.mu.Unlock()
+	if silent != "" && to.URL == silent {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return state, nil
+}
+
+// sentTo returns the targets that the runner was sent the cases to.
+func (f *fakeRunner) sentTo() []a2a.Target {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.targets)
 }
 
 func (f *fakeRunner) Cancel(_ context.Context, _ a2a.Target, taskID string) error {
@@ -165,6 +194,39 @@ func newProfile(timeoutSeconds int32) string {
 	p.Status = ready
 	Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
 	return p.Name
+}
+
+// newExternalProfile creates a ready profile of a foreign runner at the URL, that runs two cases at a time, each for at
+// most timeoutSeconds, and returns its name.
+func newExternalProfile(url string, timeoutSeconds int32) string {
+	GinkgoHelper()
+	p := agentProfile(apiName("profile"), 2, timeoutSeconds)
+	p.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal, External: &configv1alpha1.ExternalRunner{
+		URL: url, Audience: runnerAudience, ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience}}}
+	ready := p.Status
+	createObject(p)
+	p.Status = ready
+	Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+	return p.Name
+}
+
+// handles returns the handles of the case's first n hand-outs.
+func handles(name string, n int32) []string {
+	out := make([]string, 0, n)
+	for attempt := int32(1); attempt <= n; attempt++ {
+		out = append(out, cases.Handle(name, attempt))
+	}
+	return out
+}
+
+// failedQueued waits until the Assessment waits for its next hand-out with the failed hand-outs of its run.
+func failedQueued(name string, failed int32) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		got := assessment(g, name)
+		g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonQueued))
+		g.Expect(ptr.Deref(got.Status.FailedAttempts, 0)).To(Equal(failed))
+	}, waiting, polling).Should(Succeed())
 }
 
 // handedTo makes the playbook hand its cases to the profile.
@@ -370,7 +432,7 @@ var _ = Describe("The Assessment controller", func() {
 		}, waiting, polling).Should(Succeed())
 	})
 
-	It("hands a failed run out again, five times at most", func() {
+	It("hands a failed run out again after a pause, five times at most, and five times again on new evidence", func() {
 		runner.answer(func(context.Context, string) (string, string, error) {
 			return "", "", errors.New("the runner is away")
 		})
@@ -378,21 +440,109 @@ var _ = Describe("The Assessment controller", func() {
 		s.open("a", 1)
 		s.investigate(5, continuous)
 		name := s.caseName("a", nil)
+		Eventually(runner.handles, waiting, polling).Should(Equal(handles(name, 1)))
+		failedQueued(name, 1)
 
+		// Each failed hand-out is followed by a pause from its start: 15, 30, 60 and 120 seconds.
+		for i, pause := range []time.Duration{15, 30, 60, 120} {
+			fakeClock.Step(pause*time.Second - time.Second)
+			poke(name)
+			Consistently(runner.handles, time.Second, polling).Should(HaveLen(i+1), "before the pause of %ds", pause)
+			fakeClock.Step(time.Second)
+			poke(name)
+			Eventually(runner.handles, waiting, polling).Should(Equal(handles(name, int32(i+2))))
+		}
 		Eventually(func(g Gomega) {
 			got := assessment(g, name)
 			g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonJudged))
 			g.Expect(got.Status.Attempt).To(HaveValue(BeEquivalentTo(5)))
+			g.Expect(got.Status.FailedAttempts).To(HaveValue(BeEquivalentTo(5)))
 			g.Expect(got.Status.NoVerdict).NotTo(BeNil())
 			g.Expect(got.Status.NoVerdict.Reason).To(Equal(triagev1alpha1.NoVerdictRunnerError))
+			g.Expect(got.Status.NoVerdict.Message).To(HavePrefix("5 hand-outs failed: 5 runner errors; the last: "))
 			g.Expect(got.Status.NoVerdict.Message).To(ContainSubstring("the runner is away"))
 			// The run left no hash, so the case's evidence at its end is what it was judged on.
 			g.Expect(got.Status.InputHash).To(HaveValue(Equal(s.hash("a"))))
 		}, waiting, polling).Should(Succeed())
-		fiveAttempts := []string{
-			cases.Handle(name, 1), cases.Handle(name, 2), cases.Handle(name, 3), cases.Handle(name, 4), cases.Handle(name, 5)}
-		Consistently(runner.handles, 2*time.Second, polling).Should(Equal(fiveAttempts))
-		handedOutAgainOnlyOnNewEvidence(s, name, fiveAttempts)
+		Consistently(runner.handles, 2*time.Second, polling).Should(Equal(handles(name, 5)))
+
+		// On new evidence the case is a new run, with its five hand-outs: the first failure queues it again.
+		handedOutAgainOnlyOnNewEvidence(s, name, handles(name, 5))
+		failedQueued(name, 1)
+	})
+
+	It("hands a case that the agent's switch cancelled out again without counting a failed hand-out", func() {
+		var sent atomic.Int32
+		runner.answer(func(_ context.Context, handle string) (string, string, error) {
+			if sent.Add(1) <= 4 {
+				return "", "", errors.New("the runner is away")
+			}
+			return "task-" + handle, handle, nil
+		})
+		s := newScene(handedTo(newProfile(900)), sbomType)
+		s.open("a", 1)
+		s.investigate(5, continuous)
+		name := s.caseName("a", nil)
+		for i, pause := range []time.Duration{15, 30, 60, 120} {
+			failedQueued(name, int32(i+1))
+			fakeClock.Step(pause * time.Second)
+			poke(name)
+		}
+		Eventually(func(g Gomega) {
+			g.Expect(runningAt(name, 5).Status.Task).NotTo(BeNil())
+			g.Expect(assessment(g, name).Status.FailedAttempts).To(HaveValue(BeEquivalentTo(4)))
+		}, waiting, polling).Should(Succeed())
+
+		setAgent(configv1alpha1.AgentStateDisabled)
+		Eventually(runner.cancelled, waiting, polling).Should(Equal([]string{"task-" + cases.Handle(name, 5)}))
+		failedQueued(name, 4)
+
+		// Enabled again, the agent gets the case at once, as its fifth try; its task fails, which is the fifth failure.
+		runner.tasks(a2a.StateFailed)
+		setAgent(configv1alpha1.AgentStateEnabled)
+		Eventually(func(g Gomega) {
+			got := assessment(g, name)
+			g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonJudged))
+			g.Expect(got.Status.Attempt).To(HaveValue(BeEquivalentTo(6)))
+			g.Expect(got.Status.FailedAttempts).To(HaveValue(BeEquivalentTo(5)))
+			g.Expect(got.Status.NoVerdict.Message).To(HavePrefix(
+				"5 hand-outs failed: 4 runner errors, 1 failed task; the last: the runner's task failed"))
+		}, waiting, polling).Should(Succeed())
+		Expect(runner.handles()).To(Equal(handles(name, 6)))
+	})
+
+	It("records another profile's case while a runner doesn't answer, and ends the silent run at its deadline", func() {
+		const silentURL = "https://silent.example/a2a"
+		runner.silence(silentURL)
+		quiet := newScene(handedTo(newExternalProfile(silentURL, 60)), sbomType)
+		quiet.open("a", 1)
+		quiet.investigate(5)
+		a := quiet.caseName("a", nil)
+		Eventually(func(g Gomega) {
+			g.Expect(runningAt(a, 1).Status.Task).NotTo(BeNil())
+			g.Expect(runner.questions()).To(BeNumerically(">", 0))
+		}, waiting, polling).Should(Succeed())
+
+		other := newScene(handedTo(newProfile(900)), sbomType)
+		other.open("b", 1)
+		other.investigate(5)
+		b := other.caseName("b", nil)
+		runningAt(b, 1)
+		Expect(submit(hubLedger, b, 1, ledger.Submission{InputHash: other.hash("b"), NoVerdict: &proposal.NoVerdict{
+			Reason: string(triagev1alpha1.NoVerdictGaveUp), Message: nothingToGoOn}})).To(Succeed())
+		// Well within the time that the silent runner holds a question.
+		Eventually(func(g Gomega) {
+			g.Expect(readyOf(assessment(g, b)).Reason).To(Equal(triagev1alpha1.ReasonJudged))
+		}, 3*time.Second, polling).Should(Succeed())
+
+		fakeClock.Step(61 * time.Second)
+		poke(a)
+		// Its hand-out failed at the deadline, and its pause is over, so it is out again as its second attempt.
+		Eventually(func(g Gomega) {
+			got := assessment(g, a)
+			g.Expect(got.Status.FailedAttempts).To(HaveValue(BeEquivalentTo(1)))
+			g.Expect(got.Status.Attempt).To(HaveValue(BeEquivalentTo(2)))
+		}, 3*time.Second, polling).Should(Succeed())
 	})
 
 	It("doesn't hand out again a case whose no-verdict came before get_case, until its evidence changes", func() {
@@ -403,7 +553,7 @@ var _ = Describe("The Assessment controller", func() {
 		runningAt(name, 1)
 
 		Expect(submit(hubLedger, name, 1, ledger.Submission{NoVerdict: &proposal.NoVerdict{
-			Reason: string(triagev1alpha1.NoVerdictGaveUp), Message: "Nothing to go on."}})).To(Succeed())
+			Reason: string(triagev1alpha1.NoVerdictGaveUp), Message: nothingToGoOn}})).To(Succeed())
 		Eventually(func(g Gomega) {
 			got := assessment(g, name)
 			g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonJudged))
@@ -430,7 +580,11 @@ var _ = Describe("The Assessment controller", func() {
 		}, {
 			what:   "a call that the runner answered without a task, once the agent was done",
 			answer: func(context.Context, string) (string, string, error) { return "", "", nil },
-			done:   func(string) { Consistently(runner.handles, time.Second, polling).Should(HaveLen(1)) },
+			done: func(name string) {
+				Eventually(func(g Gomega) {
+					g.Expect(readyOf(assessment(g, name)).Message).To(ContainSubstring("answered attempt 1 without a task"))
+				}, waiting, polling).Should(Succeed())
+			},
 		}} {
 			By(finished.what)
 			runner.reset()
@@ -626,17 +780,26 @@ type runs struct {
 	ledger     ledger.Ledger
 	runner     *fakeRunner
 	clock      *testingclock.FakeClock
-	// returned hears of each Send that returned.
-	returned chan string
-	name     string
-	inv      *triagev1alpha1.Investigation
+	name       string
+	inv        *triagev1alpha1.Investigation
+}
+
+// runsSetup is what a test changes of the world of newRuns before it starts: the controller's options, the objects
+// besides the Assessment, the profile and its playbook and Investigation, what fails, and the ledger that the
+// controller reads.
+type runsSetup struct {
+	o       triage.Options
+	profile *configv1alpha1.AgentProfile
+	objects []client.Object
+	funcs   interceptor.Funcs
+	ledger  func(ledger.Ledger) ledger.Ledger
 }
 
 // newRuns returns a fake API server with a ready profile whose runs time out after a minute, its playbook, an enabled
-// Investigation, and the Assessment of one of its cases with the status that status gives it, under the controller's
-// options as configure changes them.
+// Investigation, and the Assessment of one of its cases with the status that status gives it, as configure changes the
+// setup.
 func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus,
-	configure ...func(*triage.Options)) *runs {
+	configure ...func(*runsSetup)) *runs {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
@@ -645,10 +808,9 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 		require.NoError(t, add(scheme))
 	}
 	r := &runs{ledger: ledger.NewMemory(), runner: &fakeRunner{}, clock: testingclock.NewFakeClock(time.Now()),
-		returned: make(chan string, 16), inv: investigationOf()}
+		inv: investigationOf()}
 	r.runner.reset()
 	r.inv.UID = "5b0c1f8e-0000-4000-8000-000000000002"
-	pb := triagePlaybook(playbookName)
 	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
 	r.name = triagev1alpha1.CaseName(playbookName, subject, nil)
 	a := &triagev1alpha1.Assessment{
@@ -657,35 +819,47 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 		Spec:   triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName}, Subject: subject},
 		Status: status(r.inv, r.clock.Now()),
 	}
-	r.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(agentProfile("default", 2, 60), pb, r.inv, a).
-		WithStatusSubresource(&configv1alpha1.AgentProfile{}, &triagev1alpha1.Investigation{}, &triagev1alpha1.Assessment{}).
-		Build()
-	o := triage.Options{
-		Hub: r.c, Evidence: &evidence.Fake{}, Ledger: r.ledger, A2A: r.runner, MCPURL: mcpURL, AgentURL: agentURL,
-		OperatorNamespace: "vexplain-system", Clock: r.clock,
+	setup := &runsSetup{
+		o: triage.Options{
+			Evidence: &evidence.Fake{}, A2A: r.runner, MCPURL: mcpURL, AgentURL: agentURL,
+			OperatorNamespace: "vexplain-system", Clock: r.clock,
+		},
+		profile: agentProfile("default", 2, 60),
+		ledger:  func(l ledger.Ledger) ledger.Ledger { return l },
 	}
 	for _, f := range configure {
-		f(&o)
+		f(setup)
 	}
-	r.reconciler = triage.NewAssessmentReconciler(r.c, o, func(name string) { r.returned <- name })
+	objects := append([]client.Object{setup.profile, triagePlaybook(playbookName), r.inv, a}, setup.objects...)
+	r.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
+		WithStatusSubresource(&configv1alpha1.AgentProfile{}, &triagev1alpha1.Investigation{}, &triagev1alpha1.Assessment{}).
+		WithInterceptorFuncs(setup.funcs).Build()
+	setup.o.Hub, setup.o.Ledger = r.c, setup.ledger(r.ledger)
+	r.reconciler = triage.NewAssessmentReconciler(r.c, setup.o, func(string) {})
 	return r
 }
 
-// reconcile looks at the Assessment once.
-func (r *runs) reconcile(t *testing.T) {
+// look looks at the Assessment once, and returns the error of the look.
+func (r *runs) look(t *testing.T) error {
 	t.Helper()
 	_, err := r.reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: r.name}})
-	require.NoError(t, err)
+	return err
 }
 
-// sent waits until the Send of the next hand-out returned.
-func (r *runs) sent(t *testing.T) {
+// reconcile looks at the Assessment once, which must succeed.
+func (r *runs) reconcile(t *testing.T) {
 	t.Helper()
-	select {
-	case <-r.returned:
-	case <-time.After(waiting):
-		t.Fatal("no Send returned")
-	}
+	require.NoError(t, r.look(t))
+}
+
+// until looks at the Assessment until holds says yes of it: a call that the controller made outside its look has
+// returned and been seen.
+func (r *runs) until(t *testing.T, holds func(*triagev1alpha1.Assessment) bool) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		r.reconcile(t)
+		return holds(r.get(t))
+	}, waiting, 10*time.Millisecond)
 }
 
 // get reads the Assessment.
@@ -712,23 +886,34 @@ func queuedBy(inv *triagev1alpha1.Investigation, _ time.Time) triagev1alpha1.Ass
 	}
 }
 
+// runningDefault is the status of a case that a manager handed to the profile default at the start of the test.
+func runningDefault(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus {
+	return runStatus("default", inv, now)
+}
+
+// failing answers every Send with an error.
+func failing(context.Context, string) (string, string, error) {
+	return "", "", errors.New("the runner is away")
+}
+
 // A submission of attempt 1 that arrives once attempt 2 runs, as from a runner that was given up on at its deadline,
 // changes nothing: only the current attempt's submission is read, and attempt 2's is recorded.
 func TestALateSubmissionOfAnEarlierAttemptIsIgnored(t *testing.T) {
 	r := newRuns(t, queuedBy)
 
 	r.reconcile(t) // hands out attempt 1
-	r.sent(t)
-	r.reconcile(t) // writes its task
+	r.until(t, func(a *triagev1alpha1.Assessment) bool { return a.Status.Task != nil })
 	require.Equal(t, "task-"+cases.Handle(r.name, 1), r.get(t).Status.Task.ID)
 
 	r.clock.Step(61 * time.Second)
-	r.reconcile(t) // the deadline passed: cancelled, queued again, and handed out as attempt 2
-	r.sent(t)
-	require.Equal(t, []string{"task-" + cases.Handle(r.name, 1)}, r.runner.cancelled())
+	r.reconcile(t) // the deadline passed: cancelled, queued again, and handed out as attempt 2, its pause being over
+	require.Eventually(t, func() bool { return slices.Equal(r.runner.cancelled(), []string{"task-" + cases.Handle(r.name, 1)}) },
+		waiting, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(r.runner.handles()) == 2 }, waiting, 10*time.Millisecond)
 	require.Equal(t, []string{cases.Handle(r.name, 1), cases.Handle(r.name, 2)}, r.runner.handles())
 	before := r.get(t)
 	require.Equal(t, ptr.To[int32](2), before.Status.Attempt)
+	require.Equal(t, ptr.To[int32](1), before.Status.FailedAttempts)
 	require.Equal(t, triagev1alpha1.ReasonRunning, readyOf(before).Reason)
 
 	r.submit(t, 1, "Pass")
@@ -744,6 +929,7 @@ func TestALateSubmissionOfAnEarlierAttemptIsIgnored(t *testing.T) {
 	judged := r.get(t)
 	require.Equal(t, triagev1alpha1.ReasonJudged, readyOf(judged).Reason)
 	require.Equal(t, ptr.To[int32](2), judged.Status.Attempt)
+	require.Nil(t, judged.Status.FailedAttempts, "a run that ended with a submission counts no failed hand-out")
 	require.NotNil(t, judged.Status.Proposal)
 	require.Equal(t, triagev1alpha1.OutcomeFail, judged.Status.Proposal.Outcome)
 	require.Equal(t, "Attempt 2.", judged.Status.Proposal.Message)
@@ -754,9 +940,7 @@ func TestALateSubmissionOfAnEarlierAttemptIsIgnored(t *testing.T) {
 // A manager that restarted while a case ran knows nothing of the call that it lost, nor its task: it waits, sends
 // nothing, and records the runner's own submission once it is in the ledger.
 func TestARestartFindsTheSubmissionOfACallItLost(t *testing.T) {
-	r := newRuns(t, func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus {
-		return runStatus("default", inv, now)
-	})
+	r := newRuns(t, runningDefault)
 
 	r.reconcile(t)
 	require.Equal(t, triagev1alpha1.ReasonRunning, readyOf(r.get(t)).Reason)
@@ -778,20 +962,233 @@ func TestARestartFindsTheSubmissionOfACallItLost(t *testing.T) {
 	require.Empty(t, r.runner.handles())
 }
 
-// A case that can't be handed out for want of an address says which flag the manager lacks, and is not sent: the
-// address of vexplain-mcp for every runner, and the address of vexplain-agent for vexplain's own.
-func TestACaseThatWaitsForAnAddressSaysWhichFlagIsMissing(t *testing.T) {
-	for flag, configure := range map[string]func(*triage.Options){
-		"--mcp-url":   func(o *triage.Options) { o.MCPURL = "" },
-		"--agent-url": func(o *triage.Options) { o.AgentURL = "" },
+// A Send that the runner holds past the deadline is cancelled, and the hand-out counts as failed.
+func TestASendStillOpenAtTheDeadlineIsCancelled(t *testing.T) {
+	r := newRuns(t, queuedBy)
+	ended := make(chan error, 1)
+	r.runner.answer(func(ctx context.Context, _ string) (string, string, error) {
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return "", "", ctx.Err()
+	})
+
+	r.reconcile(t)
+	require.Eventually(t, func() bool { return len(r.runner.handles()) == 1 }, waiting, 10*time.Millisecond)
+	r.clock.Step(61 * time.Second)
+	r.reconcile(t)
+	select {
+	case err := <-ended:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(waiting):
+		t.Fatal("the open Send wasn't cancelled")
+	}
+	// The hand-out failed, and its pause is over: the case is out again, as its next attempt.
+	got := r.get(t)
+	require.Equal(t, ptr.To[int32](1), got.Status.FailedAttempts)
+	require.Equal(t, ptr.To[int32](2), got.Status.Attempt)
+}
+
+// vexplain-agent's certificate is checked against vexplain's own authority's bundle as it is at each hand-out, so that
+// a renewed authority needs no restart.
+func TestABuiltinTargetReadsTheAuthoritysBundleAtEachHandOut(t *testing.T) {
+	var bundle atomic.Value
+	bundle.Store([]byte("first bundle"))
+	r := newRuns(t, queuedBy, func(s *runsSetup) {
+		s.o.AgentCABundle = func(context.Context) ([]byte, error) { return bundle.Load().([]byte), nil }
+	})
+	r.runner.answer(failing)
+
+	r.reconcile(t)
+	r.until(t, func(a *triagev1alpha1.Assessment) bool { return ptr.Deref(a.Status.FailedAttempts, 0) == 1 })
+	bundle.Store([]byte("renewed bundle"))
+	r.clock.Step(15 * time.Second)
+	r.until(t, func(*triagev1alpha1.Assessment) bool { return len(r.runner.sentTo()) == 2 })
+
+	require.Equal(t, []a2a.Target{
+		{URL: agentURL, Audience: identity.AudienceAgent, CABundle: []byte("first bundle")},
+		{URL: agentURL, Audience: identity.AudienceAgent, CABundle: []byte("renewed bundle")},
+	}, r.runner.sentTo())
+}
+
+// A foreign agent's certificate is checked against its profile's caBundle, and without one against the client's
+// roots, which a target without a bundle leaves to the client.
+func TestAnExternalTargetCarriesItsProfilesBundle(t *testing.T) {
+	for name, caBundle := range map[string][]byte{"with a caBundle": []byte("the agent's bundle"), "without": nil} {
+		t.Run(name, func(t *testing.T) {
+			r := newRuns(t, queuedBy, func(s *runsSetup) {
+				s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal,
+					External: &configv1alpha1.ExternalRunner{URL: "https://runner.example/a2a", Audience: runnerAudience,
+						ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: "team-a", Name: runnerAudience},
+						CABundle:          caBundle}}
+			})
+			r.reconcile(t)
+			require.Eventually(t, func() bool { return len(r.runner.sentTo()) == 1 }, waiting, 10*time.Millisecond)
+			require.Equal(t, a2a.Target{URL: "https://runner.example/a2a", Audience: runnerAudience, CABundle: caBundle},
+				r.runner.sentTo()[0])
+		})
+	}
+}
+
+// Every look of a judged case whose outcome label doesn't say what its status holds sets the label again, as after a
+// label write that failed once its status was written.
+func TestAJudgedCaseGetsTheLabelOfItsStatus(t *testing.T) {
+	r := newRuns(t, func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus {
+		st := runStatus("default", inv, now)
+		st.Conditions[0].Status, st.Conditions[0].Reason = metav1.ConditionTrue, triagev1alpha1.ReasonJudged
+		st.NoVerdict = &triagev1alpha1.NoVerdict{Reason: triagev1alpha1.NoVerdictGaveUp, Message: nothingToGoOn}
+		return st
+	})
+	r.reconcile(t)
+	require.Equal(t, triagev1alpha1.OutcomeLabelNoVerdict, r.get(t).Labels[triagev1alpha1.LabelOutcome])
+}
+
+// failingLedger is a ledger whose reads of a submission fail with err.
+type failingLedger struct {
+	ledger.Ledger
+	err error
+}
+
+func (l failingLedger) Submission(context.Context, string, int32) (*ledger.Submission, error) {
+	return nil, l.err
+}
+
+// A submission that can't be recorded never keeps the deadline from ending its case: one that can't be recorded for
+// good ends the case at once, and one whose reading fails ends it at the deadline.
+func TestASubmissionThatCantBeRecordedEndsItsCase(t *testing.T) {
+	refusedStatus := apierrors.NewInvalid(schema.GroupKind{Group: triagev1alpha1.GroupVersion.Group, Kind: "Assessment"},
+		"a", field.ErrorList{field.Invalid(field.NewPath("status", "proposal"), "", "refused")})
+	for _, tc := range []struct {
+		name      string
+		configure func(*runsSetup)
+		submit    func(r *runs)
+		// atOnce says that the case ends at the first look, and message what its no-verdict says.
+		atOnce  bool
+		message string
+	}{{
+		name: "a submission that doesn't decode",
+		submit: func(r *runs) {
+			_, err := r.ledger.Append(context.Background(), r.name, 1, ledger.Entry{Kind: fleetv1alpha1.LedgerEntrySubmission,
+				OK: true, Output: []byte("{not json"), Time: time.Now()})
+			require.NoError(t, err)
+		},
+		atOnce: true, message: "submission can't be read",
+	}, {
+		name: "a status that the API refuses",
+		configure: func(s *runsSetup) {
+			s.funcs.SubResourceUpdate = func(ctx context.Context, c client.Client, sub string, obj client.Object,
+				opts ...client.SubResourceUpdateOption) error {
+				if a, ok := obj.(*triagev1alpha1.Assessment); ok && a.Status.Proposal != nil {
+					return refusedStatus
+				}
+				return c.SubResource(sub).Update(ctx, obj, opts...)
+			}
+		},
+		submit:  func(r *runs) { r.submit(t, 1, "Pass") },
+		atOnce:  true,
+		message: "refuses attempt 1's submission",
+	}, {
+		name: "a read that fails",
+		configure: func(s *runsSetup) {
+			s.ledger = func(l ledger.Ledger) ledger.Ledger {
+				return failingLedger{Ledger: l, err: errors.New("the hub API server is away")}
+			}
+		},
+		submit:  func(*runs) {},
+		message: "couldn't be recorded by its deadline",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var configure []func(*runsSetup)
+			if tc.configure != nil {
+				configure = append(configure, tc.configure)
+			}
+			r := newRuns(t, runningDefault, configure...)
+			tc.submit(r)
+			if !tc.atOnce {
+				require.Error(t, r.look(t))
+				require.Equal(t, triagev1alpha1.ReasonRunning, readyOf(r.get(t)).Reason)
+				r.clock.Step(61 * time.Second)
+			}
+			r.reconcile(t)
+			got := r.get(t)
+			require.Equal(t, triagev1alpha1.ReasonJudged, readyOf(got).Reason)
+			require.Nil(t, got.Status.Proposal)
+			require.NotNil(t, got.Status.NoVerdict)
+			require.Equal(t, triagev1alpha1.NoVerdictRunnerError, got.Status.NoVerdict.Reason)
+			require.Contains(t, got.Status.NoVerdict.Message, tc.message)
+		})
+	}
+}
+
+// A NotFound of another object than the Assessment, such as the hub API server's, is the look's error, not a case that
+// is gone.
+func TestANotFoundOfAnotherObjectIsAnError(t *testing.T) {
+	r := newRuns(t, runningDefault, func(s *runsSetup) {
+		s.ledger = func(l ledger.Ledger) ledger.Ledger {
+			return failingLedger{Ledger: l, err: apierrors.NewNotFound(
+				schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "ledgerentries"}, "")}
+		}
+	})
+	require.True(t, apierrors.IsNotFound(r.look(t)))
+}
+
+// A run without a start has no deadline, so it ends without a verdict at once.
+func TestARunWithoutAStartEndsWithoutAVerdict(t *testing.T) {
+	r := newRuns(t, func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus {
+		st := runStatus("default", inv, now)
+		st.StartTime = nil
+		return st
+	})
+	r.reconcile(t)
+	got := r.get(t)
+	require.Equal(t, triagev1alpha1.ReasonJudged, readyOf(got).Reason)
+	require.Equal(t, triagev1alpha1.NoVerdictRunnerError, got.Status.NoVerdict.Reason)
+	require.Contains(t, got.Status.NoVerdict.Message, "no start time")
+}
+
+// The look at the queues skips a queued case that no Investigation names yet, which is still being queued, so that it
+// doesn't stand for its playbook's queue.
+func TestTheLooksSkipACaseThatNoInvestigationNames(t *testing.T) {
+	stray := &triagev1alpha1.Assessment{
+		ObjectMeta: metav1.ObjectMeta{Name: playbookName + "-" + strings.Repeat("0", 40),
+			Labels: map[string]string{triagev1alpha1.LabelPlaybook: playbookName}},
+		Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName},
+			Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "stray"}},
+	}
+	r := newRuns(t, queuedBy, func(s *runsSetup) { s.objects = append(s.objects, stray) })
+	require.Equal(t, []reconcile.Request{{NamespacedName: client.ObjectKey{Name: r.name}}}, triage.Looks(r.reconciler))
+}
+
+// Every reason that a queued case waits for is in its Ready condition's message, and the case is not sent.
+func TestEveryReasonACaseWaitsForIsInItsReadyMessage(t *testing.T) {
+	disabled := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
+		Spec: configv1alpha1.OperatorConfigSpec{Agent: &configv1alpha1.AgentSettings{
+			State: ptr.To(configv1alpha1.AgentStateDisabled)}}}
+	for _, tc := range []struct {
+		name      string
+		configure func(*runsSetup)
+		message   string
+	}{
+		{"no --mcp-url", func(s *runsSetup) { s.o.MCPURL = "" }, "the manager runs without --mcp-url"},
+		{"no --agent-url", func(s *runsSetup) { s.o.AgentURL = "" }, "the manager runs without --agent-url"},
+		{"the agent is disabled", func(s *runsSetup) { s.objects = append(s.objects, disabled) }, "The agent is disabled"},
+		{"no profile", func(s *runsSetup) { s.profile.Name = "another" }, "The AgentProfile default doesn't exist"},
+		{"a profile that isn't ready", func(s *runsSetup) {
+			s.profile.Status.Conditions[0].Status, s.profile.Status.Conditions[0].Message = metav1.ConditionFalse, "No model."
+		}, "The AgentProfile default isn't ready: No model."},
+		{"an External runner without its settings", func(s *runsSetup) {
+			s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal}
+		}, "names an External runner without its settings"},
+		{"a runner that this version doesn't know", func(s *runsSetup) {
+			s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: "Later"}
+		}, `a runner of the type "Later", which this version doesn't know`},
 	} {
-		t.Run(flag, func(t *testing.T) {
-			r := newRuns(t, queuedBy, configure)
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRuns(t, queuedBy, tc.configure)
 
 			r.reconcile(t)
 			ready := readyOf(r.get(t))
 			require.Equal(t, triagev1alpha1.ReasonQueued, ready.Reason)
-			require.Contains(t, ready.Message, "the manager runs without "+flag)
+			require.Contains(t, ready.Message, tc.message)
 			require.Empty(t, r.runner.handles())
 
 			// A later look says it again, and writes nothing new.
@@ -800,6 +1197,65 @@ func TestACaseThatWaitsForAnAddressSaysWhichFlagIsMissing(t *testing.T) {
 			require.Equal(t, before, r.get(t).ResourceVersion)
 		})
 	}
+}
+
+// A running case that is being deleted keeps its place among its profile's running cases until it is gone, so that no
+// hand-out passes maxConcurrentCases before its run is cancelled.
+func TestARunningCaseBeingDeletedKeepsItsPlace(t *testing.T) {
+	r := newRuns(t, queuedBy, func(s *runsSetup) {
+		s.profile.Spec.Limits.MaxConcurrentCases = ptr.To[int32](1)
+		s.objects = append(s.objects, &triagev1alpha1.Assessment{
+			ObjectMeta: metav1.ObjectMeta{Name: playbookName + "-" + strings.Repeat("1", 40),
+				Labels:     map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
+				Finalizers: []string{"triage.vexplain.bedag.ch/ledger"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}},
+			Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName},
+				Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "going"}},
+			Status: runStatus("default", investigationOf(), time.Now()),
+		})
+	})
+	r.reconcile(t)
+	require.Contains(t, readyOf(r.get(t)).Message, "Waiting for a free place")
+	require.Empty(t, r.runner.handles())
+}
+
+// A deleted Assessment's finalizer lists its ledger entries once more after it deleted them, and deletes what was
+// written in between, before it lets the Assessment go.
+func TestTheFinalizerDeletesAnEntryWrittenWhileItDeleted(t *testing.T) {
+	entry := func(attempt int32, id string) *fleetv1alpha1.LedgerEntry {
+		e := &fleetv1alpha1.LedgerEntry{Assessment: "", Attempt: attempt, ID: id,
+			EntryKind: fleetv1alpha1.LedgerEntryContext, CallResult: fleetv1alpha1.CallSucceeded, Time: metav1.Now()}
+		return e
+	}
+	var late *fleetv1alpha1.LedgerEntry
+	r := newRuns(t, func(inv *triagev1alpha1.Investigation, now time.Time) triagev1alpha1.AssessmentStatus {
+		return runStatus("default", inv, now)
+	}, func(s *runsSetup) {
+		s.funcs.Delete = func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, isEntry := obj.(*fleetv1alpha1.LedgerEntry); isEntry && late != nil {
+				written := late
+				late = nil
+				if err := c.Create(ctx, written); err != nil {
+					return err
+				}
+			}
+			return c.Delete(ctx, obj, opts...)
+		}
+	})
+	for _, e := range []*fleetv1alpha1.LedgerEntry{entry(1, "ev-1"), entry(1, "ev-2")} {
+		e.Assessment = r.name
+		e.Identify()
+		require.NoError(t, r.c.Create(t.Context(), e))
+	}
+	late = entry(1, "ev-3")
+	late.Assessment = r.name
+	late.Identify()
+	require.NoError(t, r.c.Delete(t.Context(), r.get(t)))
+
+	r.reconcile(t)
+	require.True(t, apierrors.IsNotFound(r.c.Get(t.Context(), client.ObjectKey{Name: r.name}, &triagev1alpha1.Assessment{})))
+	var left fleetv1alpha1.LedgerEntryList
+	require.NoError(t, r.c.List(t.Context(), &left))
+	require.Empty(t, left.Items)
 }
 
 // The manager says once, at start, which address that the hand-outs need it runs without, and nothing when it has both.

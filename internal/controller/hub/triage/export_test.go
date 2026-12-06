@@ -55,6 +55,11 @@ func NewReconciler(c client.WithWatch, o Options) reconcile.Reconciler {
 	return &reconciler{Client: c, reader: c, opts: o}
 }
 
+// Looks returns the requests that the look of the Assessment reconciler r, which NewAssessmentReconciler made, asks for.
+func Looks(r reconcile.Reconciler) []reconcile.Request {
+	return r.(*assessments).looks(context.Background(), nil)
+}
+
 // WarnOfMissingAddresses is warnOfMissingAddresses.
 var WarnOfMissingAddresses = warnOfMissingAddresses
 

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -72,8 +71,10 @@ type assessments struct {
 	reader   client.Reader
 	opts     Options
 	handouts *handouts
-	// sent holds what each Send returned, by handle, and finished when the controller first saw a task completed.
-	sent, finished sync.Map
+	// sent holds what each Send returned, by handle; answers the runner's last answer about each task; finished when the
+	// controller first saw a task completed; calls the keys of the runner calls that run outside the reconcile; and
+	// failures how the failed hand-outs of each case's current run ended, by kind, as far as this manager saw them.
+	sent, answers, finished, calls, failures sync.Map
 	// wake asks for the Assessment of the name to be reconciled.
 	wake func(name string)
 }
@@ -102,7 +103,8 @@ func registerAssessments(mgr ctrl.Manager, o Options) error {
 		Watches(&triagev1alpha1.Investigation{}, handler.EnqueueRequestsFromMapFunc(r.assessmentsOf),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
-		// One Assessment at a time, so that two hand-outs never count the running cases at once.
+		// One Assessment at a time, so that two hand-outs never count the running cases at once. The worker never waits
+		// on a runner: every call to one runs outside the reconcile.
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		Named("triage-assessment").
 		Complete(r)
@@ -132,7 +134,8 @@ func (r *assessments) ticker(events chan<- event.GenericEvent) manager.Runnable 
 }
 
 // looks returns the requests of every running Assessment, and of one queued Assessment of each playbook, whose
-// reconcile hands out the playbook's queue in its order.
+// reconcile hands out the playbook's queue in its order. A queued Assessment that no Investigation names yet is still
+// being queued, and hands out nothing.
 func (r *assessments) looks(ctx context.Context, _ client.Object) []reconcile.Request {
 	var list triagev1alpha1.AssessmentList
 	if err := r.List(ctx, &list); err != nil {
@@ -145,7 +148,7 @@ func (r *assessments) looks(ctx context.Context, _ client.Object) []reconcile.Re
 		a := &list.Items[i]
 		switch {
 		case running(a):
-		case phaseOf(a) == queuedPhase && !queues[a.Spec.PlaybookRef.Name]:
+		case phaseOf(a) == queuedPhase && a.Status.InvestigationRef != nil && !queues[a.Spec.PlaybookRef.Name]:
 			queues[a.Spec.PlaybookRef.Name] = true
 		default:
 			continue
@@ -173,7 +176,7 @@ func (r *assessments) assessmentsOf(ctx context.Context, obj client.Object) []re
 
 // Reconcile hands a queued case out when its profile has room, records how a running case ends, and lets a deleted
 // Assessment go once its ledger entries are gone. The Assessment is read from the API server: a cached copy that lags
-// behind the last write would hand a case out twice.
+// behind the last write would hand a case out twice. A NotFound is dropped only when it is the Assessment's own.
 func (r *assessments) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	now := r.opts.Clock.Now()
 	var a triagev1alpha1.Assessment
@@ -181,82 +184,124 @@ func (r *assessments) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Res
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !a.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, r.release(ctx, &a, now)
+		return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, r.release(ctx, &a, now))
 	}
 	if controllerutil.AddFinalizer(&a, ledgerFinalizer) {
 		if err := r.Update(ctx, &a); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
+			return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, err)
 		}
 	}
+	// A label that didn't follow its status's last write follows it now.
+	if err := r.syncLabel(ctx, &a); err != nil {
+		return ctrl.Result{}, r.unlessGone(ctx, req.NamespacedName, err)
+	}
+	var result ctrl.Result
+	var err error
 	switch {
 	case running(&a):
-		return ctrl.Result{}, client.IgnoreNotFound(r.check(ctx, &a, now))
+		err = r.check(ctx, &a, now)
 	case phaseOf(&a) == queuedPhase:
-		return ctrl.Result{}, client.IgnoreNotFound(r.queued(ctx, &a, now))
+		result, err = r.queued(ctx, &a, now)
 	}
-	return ctrl.Result{}, nil
+	return result, r.unlessGone(ctx, req.NamespacedName, err)
+}
+
+// unlessGone returns err, unless it is a NotFound and the Assessment of the key is gone: a NotFound of another object,
+// such as the hub API server's, is the reconcile's error.
+func (r *assessments) unlessGone(ctx context.Context, key client.ObjectKey, err error) error {
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	if apierrors.IsNotFound(r.reader.Get(ctx, key, &triagev1alpha1.Assessment{})) {
+		return nil
+	}
+	return err
 }
 
 // running says whether the agent works on the Assessment's case: its Ready has the reason Running.
 func running(a *triagev1alpha1.Assessment) bool {
-	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
-	return a.DeletionTimestamp.IsZero() && ready != nil && ready.Reason == triagev1alpha1.ReasonRunning
+	return a.DeletionTimestamp.IsZero() && readyReason(a) == triagev1alpha1.ReasonRunning
 }
 
 // queued hands out the queue of the case's profile, which this case is in, unless the Investigation that queued the case
 // no longer wants it: then the case is withdrawn, as the Investigation's own withdrawal does. A case without an
-// Investigation yet is one that the Investigation is still queueing.
-func (r *assessments) queued(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) error {
+// Investigation yet is one that the Investigation is still queueing. The reconcile comes back when the first case of
+// the queue that waits after a failed hand-out is due.
+func (r *assessments) queued(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) (ctrl.Result, error) {
 	if a.Status.InvestigationRef == nil {
-		return nil
+		return ctrl.Result{}, nil
 	}
 	inv, err := r.investigationOf(ctx, a)
 	if err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
 	if inv == nil || !enabled(inv) {
-		return withdrawOne(ctx, r.Client, a)
+		return ctrl.Result{}, withdrawOne(ctx, r.Client, a)
 	}
 	profileName, err := r.profileNameOf(ctx, a)
 	if err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
-	return r.dispatch(ctx, profileName, now)
+	if profileName == "" {
+		return ctrl.Result{}, r.wait(ctx, a, fmt.Sprintf("The playbook %s doesn't exist or has no triage section, so "+
+			"no AgentProfile takes the case.", a.Spec.PlaybookRef.Name))
+	}
+	next, err := r.dispatch(ctx, profileName, now)
+	if err != nil || next.IsZero() {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: next.Sub(now)}, nil
 }
 
-// release lets a deleted Assessment go once its run is cancelled and its ledger entries, of every attempt, are deleted.
-// A running case's place goes to the next in its profile's queue.
+// release lets a deleted Assessment go once its run is cancelled and its ledger entries, of every attempt, are deleted:
+// it lists them until a list finds none, so that no entry written before vexplain-mcp's gate saw the deletion outlives
+// it. A running case's place goes to the next in its profile's queue.
 func (r *assessments) release(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) error {
 	if !controllerutil.ContainsFinalizer(a, ledgerFinalizer) {
 		return nil
 	}
-	ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
-	wasRunning := ready != nil && ready.Reason == triagev1alpha1.ReasonRunning
+	wasRunning := readyReason(a) == triagev1alpha1.ReasonRunning
 	if wasRunning {
 		r.stop(ctx, a)
 	}
+	for {
+		deleted, err := r.deleteEntries(ctx, a)
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			break
+		}
+	}
+	controllerutil.RemoveFinalizer(a, ledgerFinalizer)
+	if err := r.Update(ctx, a); err != nil {
+		return err
+	}
+	r.forget(handleOf(a))
+	r.failures.Delete(a.Name)
+	if wasRunning {
+		_, err := r.dispatch(ctx, ptr.Deref(a.Status.AgentProfile, ""), now)
+		return err
+	}
+	return nil
+}
+
+// deleteEntries deletes the ledger entries of the Assessment, of every attempt, that a list finds, and returns how many.
+func (r *assessments) deleteEntries(ctx context.Context, a *triagev1alpha1.Assessment) (int, error) {
 	entries := &metav1.PartialObjectMetadataList{}
 	entries.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("LedgerEntryList"))
 	run := fleetv1alpha1.LedgerEntry{Assessment: a.Name}.DerivedLabels()
 	if err := r.opts.Hub.List(ctx, entries,
 		client.MatchingLabels{fleetv1alpha1.LabelAssessment: run[fleetv1alpha1.LabelAssessment]}); err != nil {
-		return fmt.Errorf("list the ledger entries of the Assessment %s: %w", a.Name, err)
+		return 0, fmt.Errorf("list the ledger entries of the Assessment %s: %w", a.Name, err)
 	}
 	for _, e := range entries.Items {
 		entry := &fleetv1alpha1.LedgerEntry{ObjectMeta: metav1.ObjectMeta{Name: e.Name}}
 		if err := r.opts.Hub.Delete(ctx, entry); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("delete the ledger entry %s: %w", e.Name, err)
+			return 0, fmt.Errorf("delete the ledger entry %s: %w", e.Name, err)
 		}
 	}
-	controllerutil.RemoveFinalizer(a, ledgerFinalizer)
-	if err := r.Update(ctx, a); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	r.forget(handleOf(a))
-	if wasRunning {
-		return r.dispatch(ctx, ptr.Deref(a.Status.AgentProfile, ""), now)
-	}
-	return nil
+	return len(entries.Items), nil
 }
 
 // investigationOf returns the Investigation that handed the case out, nil when it is gone, being deleted, or another of

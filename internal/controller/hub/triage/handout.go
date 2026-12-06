@@ -26,6 +26,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -36,6 +38,7 @@ import (
 	agentprofile "github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/settings"
+	"github.com/bedag/vexplain/internal/text"
 )
 
 // handouts holds the Send calls that are still open, by handle, so that one case is sent once.
@@ -97,78 +100,124 @@ type sendResult struct {
 }
 
 // dispatch hands out queued cases of the profile while fewer than its maxConcurrentCases run, in the order of
-// cases.Order: the agent and the profile must be enabled and ready, and each case's Investigation must want it. The
-// Assessments are listed from the API server, not the cache, since a cached list that lags behind the last hand-out
-// would count one running case too few, and the controller reconciles one Assessment at a time, so that no two
-// dispatches count at once.
+// cases.Order: the agent and the profile must be enabled and ready, the runner reachable as configured, each case's
+// Investigation must want it, and a case whose last hand-out failed must be due. Every queued case of the profile that
+// isn't handed out says why in its Ready condition. It returns when the first case that waits for its pause is due, or
+// the zero time. The Assessments are listed from the API server, not the cache, since a cached list that lags behind
+// the last hand-out would count one running case too few, and the controller reconciles one Assessment at a time, so
+// that no two dispatches count at once. A running case that is being deleted counts until it is gone, so that its place
+// isn't given away before its run is cancelled.
 //
 // shortcut: each dispatch lists every Assessment from the API server, and the results of each queued playbook when the
 // queue is longer than the room; keep the counts in memory when the number of Assessments shows in the API server's load.
-func (r *assessments) dispatch(ctx context.Context, profileName string, now time.Time) error {
+func (r *assessments) dispatch(ctx context.Context, profileName string, now time.Time) (time.Time, error) {
 	if profileName == "" {
-		return nil
-	}
-	effective, err := settings.Load(ctx, r.Client)
-	if err != nil || effective.AgentDisabled {
-		return err
-	}
-	p, err := r.profile(ctx, profileName)
-	if err != nil || p == nil {
-		return err
-	}
-	if ready := meta.FindStatusCondition(p.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
-		ready.Status != metav1.ConditionTrue {
-		return nil
+		return time.Time{}, nil
 	}
 	var list triagev1alpha1.AssessmentList
 	if err := r.reader.List(ctx, &list); err != nil {
-		return fmt.Errorf("list the Assessments: %w", err)
+		return time.Time{}, fmt.Errorf("list the Assessments: %w", err)
 	}
-	free := agentprofile.LimitsOf(p.Spec.Limits).MaxConcurrentCases
+	running := 0
 	var queued []*triagev1alpha1.Assessment
 	for i := range list.Items {
 		a := &list.Items[i]
 		switch {
-		case running(a) && ptr.Deref(a.Status.AgentProfile, "") == profileName:
-			free--
+		case readyReason(a) == triagev1alpha1.ReasonRunning && ptr.Deref(a.Status.AgentProfile, "") == profileName &&
+			controllerutil.ContainsFinalizer(a, ledgerFinalizer):
+			running++
 		case phaseOf(a) == queuedPhase && a.Status.InvestigationRef != nil:
 			name, err := r.profileNameOf(ctx, a)
 			if err != nil {
-				return err
+				return time.Time{}, err
 			}
 			if name == profileName {
 				queued = append(queued, a)
 			}
 		}
 	}
-	if free <= 0 || len(queued) == 0 {
-		return nil
+	if len(queued) == 0 {
+		return time.Time{}, nil
 	}
+	p, why, err := r.ready(ctx, profileName)
+	if err != nil {
+		return time.Time{}, err
+	}
+	var target a2a.Target
+	if why == "" {
+		if target, why, err = r.target(ctx, p); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if why != "" {
+		for _, a := range queued {
+			if err := r.wait(ctx, a, why); err != nil {
+				return time.Time{}, err
+			}
+		}
+		return time.Time{}, nil
+	}
+	free := agentprofile.LimitsOf(p.Spec.Limits).MaxConcurrentCases - running
 	if len(queued) > free {
 		if queued, err = r.ordered(ctx, queued); err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
+	var next time.Time
 	for _, a := range queued {
-		if free == 0 {
-			return nil
-		}
 		inv, err := r.investigationOf(ctx, a)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
-		if inv == nil || !enabled(inv) {
-			continue
-		}
-		handed, err := r.handOut(ctx, a, p, now)
-		if err != nil {
-			return err
-		}
-		if handed {
+		switch due := dueOf(a); {
+		case inv == nil || !enabled(inv):
+			// Its withdrawal is its own reconcile's.
+		case now.Before(due):
+			// Its Ready message says when it is due, since its failed hand-out.
+			if next.IsZero() || due.Before(next) {
+				next = due
+			}
+		case free <= 0:
+			err = r.wait(ctx, a, fmt.Sprintf("Waiting for a free place among the running cases of the AgentProfile %s.",
+				p.Name))
+		default:
+			err = r.handOut(ctx, a, p, target, now)
 			free--
 		}
+		if err != nil {
+			return time.Time{}, err
+		}
 	}
-	return nil
+	return next, nil
+}
+
+// ready returns the profile of the name, and why it can't take cases now, if it can't: the agent is disabled, or the
+// profile doesn't exist or isn't ready.
+func (r *assessments) ready(ctx context.Context, profileName string) (*configv1alpha1.AgentProfile, string, error) {
+	effective, err := settings.Load(ctx, r.Client)
+	if err != nil {
+		return nil, "", err
+	}
+	if effective.AgentDisabled {
+		return nil, "The agent is disabled in the OperatorConfig, so no case is handed out.", nil
+	}
+	p, err := r.profile(ctx, profileName)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case p == nil:
+		return nil, fmt.Sprintf("The AgentProfile %s doesn't exist.", profileName), nil
+	}
+	if ready := meta.FindStatusCondition(p.Status.Conditions, configv1alpha1.ConditionReady); ready == nil ||
+		ready.Status != metav1.ConditionTrue {
+		message := "it has no Ready condition yet"
+		if ready != nil {
+			message = ready.Message
+		}
+		return nil, text.CutChars(fmt.Sprintf("The AgentProfile %s isn't ready: %s", profileName, message),
+			maxMessageChars), nil
+	}
+	return p, "", nil
 }
 
 // ordered returns the queued Assessments in the order of cases.Order, by their cases as the hub's results count them
@@ -209,20 +258,15 @@ func (r *assessments) ordered(ctx context.Context, queued []*triagev1alpha1.Asse
 	return out, nil
 }
 
-// handOut hands the queued Assessment a to the profile's runner: it writes the run's status first, the next attempt,
-// its start, the profile and Ready False with the reason Running, which vexplain-mcp's gate binds the run to, and sends
-// the case only once that write succeeded. The earlier run's result and its outcome label go, since the status holds the
-// latest run, and a run handed out again must not show what an attempt with another ledger found. It
-// says whether it handed the case out: a profile whose runner can't be reached as configured holds its cases.
+// handOut hands the queued Assessment a to the profile's runner at target: it writes the run's status first, the next
+// attempt, its start, the profile and Ready False with the reason Running, which vexplain-mcp's gate binds the run to,
+// and sends the case only once that write succeeded. The earlier run's result and its outcome label go, since the
+// status holds the latest run, and a run handed out again must not show what an attempt with another ledger found.
 func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment, p *configv1alpha1.AgentProfile,
-	now time.Time) (bool, error) {
-	if flag := r.missingAddress(p); flag != "" {
-		return false, r.wait(ctx, a, fmt.Sprintf("Waiting for the agent: the manager runs without %s, so no case of "+
-			"the AgentProfile %s can be handed out.", flag, p.Name))
-	}
-	target, ok, err := r.target(ctx, p)
-	if err != nil || !ok {
-		return false, err
+	target a2a.Target, now time.Time) error {
+	if ptr.Deref(a.Status.FailedAttempts, 0) == 0 {
+		// A new run: what this manager saw of an earlier run's failed hand-outs is no longer the case's.
+		r.failures.Delete(a.Name)
 	}
 	attempt := ptr.Deref(a.Status.Attempt, 0) + 1
 	st := &a.Status
@@ -233,8 +277,8 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 		Message:            fmt.Sprintf("Attempt %d is handed to the runner of the AgentProfile %s.", attempt, p.Name),
 		ObservedGeneration: a.Generation}, conditions.Reconciling)
 	conditions.Observe(&st.ObservedGeneration, a.Generation)
-	if err := r.write(ctx, a); err != nil {
-		return false, fmt.Errorf("hand out: %w", err)
+	if err := r.Status().Update(ctx, a); err != nil {
+		return fmt.Errorf("hand out the Assessment %s: %w", a.Name, err)
 	}
 	name, handle, mcpURL, send := a.Name, cases.Handle(a.Name, attempt), r.opts.MCPURL, r.opts.A2A.Send
 	r.handouts.Start(handle,
@@ -243,26 +287,18 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 			r.sent.Store(handle, sendResult{taskID: taskID, contextID: contextID, err: err, at: r.opts.Clock.Now()})
 			r.wake(name)
 		})
-	return true, nil
-}
-
-// missingAddress names the flag of the address that a hand-out to the profile needs and the manager runs without: the
-// address of vexplain-mcp, which every runner reads its case from, and for vexplain's own runner the address of
-// vexplain-agent. It is "" when nothing is missing.
-func (r *assessments) missingAddress(p *configv1alpha1.AgentProfile) string {
-	switch {
-	case r.opts.MCPURL == "":
-		return "--mcp-url"
-	case p.Spec.Runner.Type == configv1alpha1.RunnerBuiltin && r.opts.AgentURL == "":
-		return "--agent-url"
+	// The case is sent: a label that fails to follow is set again by the next look.
+	if err := r.syncLabel(ctx, a); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not take the outcome label off a case handed out again", "handle", handle)
 	}
-	return ""
+	return nil
 }
 
 // wait says in the queued Assessment's Ready condition why its case waits, unless it says so already.
 func (r *assessments) wait(ctx context.Context, a *triagev1alpha1.Assessment, why string) error {
 	if !conditions.SetReady(&a.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse,
-		Reason: triagev1alpha1.ReasonQueued, Message: why, ObservedGeneration: a.Generation}, conditions.Reconciling) {
+		Reason: triagev1alpha1.ReasonQueued, Message: text.CutChars(text.Printable(why), maxMessageChars),
+		ObservedGeneration: a.Generation}, conditions.Reconciling) {
 		return nil
 	}
 	if err := r.Status().Update(ctx, a); err != nil {
@@ -271,26 +307,35 @@ func (r *assessments) wait(ctx context.Context, a *triagev1alpha1.Assessment, wh
 	return nil
 }
 
-// target returns the runner of the profile: vexplain-agent, with vexplain's own authority's current bundle, for a
-// Builtin runner, and the profile's agent, with its caBundle or else the client's roots, for an External one. It is not
-// ok for a runner that can't be reached as configured, nor without the address of vexplain-mcp, which the runner reads
-// its case from: the case waits.
-func (r *assessments) target(ctx context.Context, p *configv1alpha1.AgentProfile) (a2a.Target, bool, error) {
+// target is the one place that decides where the profile's cases go: vexplain-agent, with vexplain's own authority's
+// current bundle, for a Builtin runner, and the profile's agent, with its caBundle or else the client's roots, for an
+// External one. When they can't go anywhere as configured, it says why instead, as the Ready message of a case that
+// waits for it.
+func (r *assessments) target(ctx context.Context, p *configv1alpha1.AgentProfile) (a2a.Target, string, error) {
+	cannot := func(format string, args ...any) (a2a.Target, string, error) {
+		return a2a.Target{}, "Waiting for the agent: " + fmt.Sprintf(format, args...), nil
+	}
 	switch runner := p.Spec.Runner; {
 	case r.opts.MCPURL == "":
-	case runner.Type == configv1alpha1.RunnerBuiltin && r.opts.AgentURL != "":
+		return cannot("the manager runs without --mcp-url, so no case of the AgentProfile %s can be handed out.", p.Name)
+	case runner.Type == configv1alpha1.RunnerBuiltin && r.opts.AgentURL == "":
+		return cannot("the manager runs without --agent-url, so no case of the AgentProfile %s can be handed out.", p.Name)
+	case runner.Type == configv1alpha1.RunnerBuiltin:
 		t := a2a.Target{URL: r.opts.AgentURL, Audience: identity.AudienceAgent}
 		if r.opts.AgentCABundle != nil {
 			bundle, err := r.opts.AgentCABundle(ctx)
 			if err != nil {
-				return a2a.Target{}, false, fmt.Errorf("read the authority's bundle for vexplain-agent: %w", err)
+				return a2a.Target{}, "", fmt.Errorf("read the authority's bundle for vexplain-agent: %w", err)
 			}
 			t.CABundle = bundle
 		}
-		return t, true, nil
+		return t, "", nil
 	case runner.Type == configv1alpha1.RunnerExternal && runner.External != nil:
 		return a2a.Target{URL: runner.External.URL, Audience: runner.External.Audience,
-			CABundle: runner.External.CABundle}, true, nil
+			CABundle: runner.External.CABundle}, "", nil
+	case runner.Type == configv1alpha1.RunnerExternal:
+		return cannot("the AgentProfile %s names an External runner without its settings.", p.Name)
 	}
-	return a2a.Target{}, false, nil
+	return cannot("the AgentProfile %s names a runner of the type %q, which this version doesn't know.", p.Name,
+		p.Spec.Runner.Type)
 }
