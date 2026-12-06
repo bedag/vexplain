@@ -60,6 +60,15 @@ type envelope struct {
 	StaleSince      *time.Time                `json:"staleSince,omitempty"`
 }
 
+// envelopeOf returns the record without its data, with at most most of its resources.
+func envelopeOf(record evidence.Record, most int) *envelope {
+	return &envelope{
+		Type: record.Type, Source: record.Source, Cluster: record.Cluster, Subject: record.Subject,
+		Resources: record.Resources[:min(len(record.Resources), most)], ResourceCount: len(record.Resources),
+		Time: record.Time, CoveragePercent: record.CoveragePercent, StaleSince: record.StaleSince,
+	}
+}
+
 // show returns e as a tool shows it, with an excerpt of at most a tool result's bytes and of what the budget has left,
 // which it takes from the budget.
 func (s *Server) show(r *run, e ledger.Entry, budget *int) shown {
@@ -70,12 +79,8 @@ func (s *Server) show(r *run, e ledger.Entry, budget *int) shown {
 	if err != nil {
 		out.Note = err.Error()
 	}
-	if record := e.Record; record != nil {
-		out.Record = &envelope{
-			Type: record.Type, Source: record.Source, Cluster: record.Cluster, Subject: record.Subject,
-			Resources: record.Resources[:min(len(record.Resources), maxShownResources)], ResourceCount: len(record.Resources),
-			Time: record.Time, CoveragePercent: record.CoveragePercent, StaleSince: record.StaleSince,
-		}
+	if e.Record != nil {
+		out.Record = envelopeOf(*e.Record, maxShownResources)
 	}
 	return out
 }

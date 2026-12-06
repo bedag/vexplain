@@ -11,6 +11,12 @@ rules:
   verbs:
   - create
 - apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
   - config.vexplain.bedag.ch
   resources:
   - agentprofiles
@@ -45,6 +51,7 @@ rules:
   - assessments
   verbs:
   - get
+  - list
 - apiGroups:
   - triage.vexplain.bedag.ch
   resources:
@@ -52,6 +59,12 @@ rules:
   verbs:
   - list
   - watch
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - verdicts
+  verbs:
+  - list
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

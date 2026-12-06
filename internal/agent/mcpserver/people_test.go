@@ -1,0 +1,541 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package mcpserver_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
+	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
+)
+
+// The tools of the people's view, and the API groups whose resources they read.
+const (
+	listOpenFindings = "list_open_findings"
+	getAssessment    = "get_assessment"
+	listAssessments  = "list_assessments"
+	listVerdicts     = "list_verdicts"
+	getLedger        = "get_ledger"
+
+	fleetGroup  = "fleet.vexplain.bedag.ch"
+	triageGroup = "triage.vexplain.bedag.ch"
+
+	argLimit      = "limit"
+	argPlaybook   = "playbook"
+	argSelector   = "selector"
+	argSubject    = "subject"
+	argAssessment = "assessment"
+	argName       = "name"
+	argAttempt    = "attempt"
+
+	verbList = "list"
+	verbGet  = "get"
+
+	resResults       = "results"
+	resAssessments   = "assessments"
+	resVerdicts      = "verdicts"
+	resLedgerEntries = "ledgerentries"
+	resEvidences     = "evidences"
+
+	imageGroup = "vexplain.bedag.ch"
+)
+
+var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, queryEvidence}
+
+// cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
+// first test needs it, and TestMain stops it.
+var cluster struct {
+	once sync.Once
+	env  *envtest.Environment
+	api  client.Client
+	err  error
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cluster.env != nil {
+		if err := cluster.env.Stop(); err != nil {
+			fmt.Fprintln(os.Stderr, "stopping the API server:", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+// assetsDirectory is where the binaries of the API server are when KUBEBUILDER_ASSETS, which `make test` sets, is not.
+func assetsDirectory() string {
+	if os.Getenv("KUBEBUILDER_ASSETS") != "" {
+		return ""
+	}
+	root := filepath.Join("..", "..", "..", "bin", "k8s")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return filepath.Join(root, entry.Name())
+		}
+	}
+	return ""
+}
+
+// apiServer returns a client of the API server, which it starts once.
+func apiServer(t *testing.T) client.Client {
+	t.Helper()
+	cluster.once.Do(func() {
+		cluster.env = &envtest.Environment{BinaryAssetsDirectory: assetsDirectory()}
+		cfg, err := cluster.env.Start()
+		if err != nil {
+			cluster.err = err
+			return
+		}
+		scheme := runtime.NewScheme()
+		if cluster.err = clientgoscheme.AddToScheme(scheme); cluster.err != nil {
+			return
+		}
+		cluster.api, cluster.err = client.New(cfg, client.Options{Scheme: scheme})
+	})
+	require.NoError(t, cluster.err,
+		"start the API server: KUBEBUILDER_ASSETS names its binaries, which `make setup-envtest` fetches")
+	return cluster.api
+}
+
+// persons serves the case of Default, and lets the people's tools ask the API server what a caller may read.
+func persons(t *testing.T, prepare ...func(*mcpservertest.Setup)) *mcpservertest.Served {
+	t.Helper()
+	api := apiServer(t)
+	return mcpservertest.Serve(t, append([]func(*mcpservertest.Setup){authorizedBy(api)}, prepare...)...)
+}
+
+// authorizedBy makes the server ask the client its SubjectAccessReviews.
+func authorizedBy(c client.Client) func(*mcpservertest.Setup) {
+	return func(setup *mcpservertest.Setup) {
+		previous := setup.Options
+		setup.Options = func(o *mcpserver.Options) {
+			if previous != nil {
+				previous(o)
+			}
+			o.Authorizer = c
+		}
+	}
+}
+
+// right is one thing that a person may do.
+type right struct{ verb, group, resource string }
+
+const (
+	// wait bounds how long a test waits for the API server to answer by a new binding, and tick is how often it asks.
+	wait = 20 * time.Second
+	tick = 20 * time.Millisecond
+)
+
+// flat returns a name of the API server's objects that names the test.
+func flat(t *testing.T) string {
+	return strings.ToLower(strings.NewReplacer("/", "-", "_", "-").Replace(t.Name()))
+}
+
+// userOf returns a user that no other test shares.
+func userOf(t *testing.T) string { return "person-" + flat(t) }
+
+// user returns the subject of a binding for the test's user.
+func user(t *testing.T) rbacv1.Subject {
+	return rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: userOf(t)}
+}
+
+// grant binds the subject to the rights, and waits until the API server answers by them.
+func grant(t *testing.T, subject rbacv1.Subject, rights ...right) {
+	t.Helper()
+	api := apiServer(t)
+	name := "grant-" + flat(t) + "-" + strings.ToLower(subject.Kind)
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	for _, r := range rights {
+		role.Rules = append(role.Rules, rbacv1.PolicyRule{APIGroups: []string{r.group}, Resources: []string{r.resource},
+			Verbs: []string{r.verb}})
+	}
+	require.NoError(t, api.Create(t.Context(), role))
+	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		Subjects: []rbacv1.Subject{subject}}))
+	who := identity.Caller{Name: subject.Name}
+	if subject.Kind == rbacv1.GroupKind {
+		who = identity.Caller{Name: "someone", Groups: []string{subject.Name}}
+	}
+	require.Eventually(t, func() bool {
+		for _, r := range rights {
+			if ok, err := identity.Allowed(t.Context(), api, who, r.verb, r.group, r.resource, "", ""); err != nil || !ok {
+				return false
+			}
+		}
+		return true
+	}, wait, tick)
+}
+
+// reading is what each of the six tools needs of its caller, and arguments that it takes.
+var reading = map[string]struct {
+	needs right
+	args  map[string]any
+}{
+	listOpenFindings: {right{verbList, fleetGroup, resResults}, map[string]any{argPlaybook: mcpservertest.Playbook}},
+	getAssessment:    {right{verbGet, triageGroup, resAssessments}, map[string]any{argName: "any"}},
+	listAssessments:  {right{verbList, triageGroup, resAssessments}, map[string]any{}},
+	listVerdicts:     {right{verbList, triageGroup, resVerdicts}, map[string]any{}},
+	getLedger:        {right{verbList, fleetGroup, resLedgerEntries}, map[string]any{argAssessment: "any", argAttempt: 1}},
+	queryEvidence: {right{verbList, fleetGroup, resEvidences}, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11")}},
+}
+
+// allRights returns what the six tools need together.
+func allRights() []right {
+	rights := make([]right, 0, len(reading))
+	for _, r := range reading {
+		rights = append(rights, r.needs)
+	}
+	return rights
+}
+
+// image returns the subject argument for an image.
+func image(name string) map[string]any {
+	return map[string]any{"group": imageGroup, "kind": "Image", argName: name}
+}
+
+// toolNames returns the names of the tools that the session is listed.
+func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+	t.Helper()
+	listed, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	names := make([]string, 0, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func TestAPersonGetsTheViewAndNoCaseTool(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, external("foreign")) })
+
+	person := s.Session(t, userOf(t))
+	require.ElementsMatch(t, peopleTools, toolNames(t, person))
+	listed, err := person.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	for _, tool := range listed.Tools {
+		require.NotContains(t, tool.InputSchema.(map[string]any)["properties"], argCase, "%s takes no case", tool.Name)
+	}
+	for _, runner := range []string{mcpservertest.BuiltinRunner, foreignRunner} {
+		require.ElementsMatch(t, caseTools, toolNames(t, s.Session(t, runner)), "a runner keeps the case tools alone")
+	}
+
+	// A person who may read everything is still given no case tool.
+	grant(t, user(t), allRights()...)
+	for _, tool := range []string{getCase, searchEvidence, readEvidence, submitProposal, submitNoVerdict} {
+		_, err := person.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: arguments(s.Handle)[tool]})
+		require.Error(t, err, tool)
+	}
+	// query_evidence, whose name the case tools share, takes a person's arguments and never a case.
+	require.Contains(t, refused(t, person, queryEvidence, arguments(s.Handle)[queryEvidence]), "schema")
+	require.Empty(t, entries(t, s))
+}
+
+func TestEachToolChecksTheCallersOwnRight(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbGet, triageGroup, resAssessments})
+	person := s.Session(t, userOf(t))
+
+	got := answer(t, person, getAssessment, map[string]any{argName: s.Assessment.Name})
+	require.Equal(t, s.Assessment.Name, got["metadata"].(map[string]any)["name"])
+
+	for tool, r := range reading {
+		if tool == getAssessment {
+			continue
+		}
+		require.Contains(t, refused(t, person, tool, r.args), r.needs.verb+" "+r.needs.resource, tool)
+	}
+	require.Contains(t, refused(t, person, getLedger, reading[getLedger].args), "list ledgerentries")
+
+	// Another user holds nothing, and a right of the Assessment's name is no right to every name.
+	require.Contains(t, refused(t, s.Session(t, "nobody-"+flat(t)), getAssessment,
+		map[string]any{argName: s.Assessment.Name}), "get assessments")
+}
+
+func TestAGroupsRightIsTheCallersRight(t *testing.T) {
+	s := persons(t)
+	group := "readers-" + flat(t)
+	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: group},
+		right{verbList, triageGroup, resVerdicts})
+
+	require.Contains(t, refused(t, s.Session(t, userOf(t)), listVerdicts, nil), "list verdicts")
+	answer(t, s.Session(t, userOf(t), group), listVerdicts, nil)
+}
+
+func TestAReviewThatCantBeAskedIsAnErrorAndReadsNothing(t *testing.T) {
+	reads := &countingReader{}
+	s := mcpservertest.Serve(t, authorizedBy(failingReviews{apiServer(t)}), func(c *mcpservertest.Setup) {
+		previous := c.Options
+		c.Options = func(o *mcpserver.Options) {
+			previous(o)
+			reads.Reader = o.Reader // the fixture's one client is the hub as well
+			o.Reader, o.Hub = reads, reads
+		}
+	})
+	person := s.Session(t, userOf(t))
+	for tool, r := range reading {
+		text := refused(t, person, tool, r.args)
+		require.NotContains(t, text, apiText, tool)
+		require.Contains(t, text, "try again", tool)
+	}
+	require.Zero(t, reads.count(), "nothing was read before the right was known")
+}
+
+// apiText is what a failing API server says, which no caller may read.
+const apiText = "the API server failed in a way that only its log may say"
+
+// failingReviews is a client whose creates fail, as an API server that can't answer a SubjectAccessReview.
+type failingReviews struct{ client.Client }
+
+func (failingReviews) Create(context.Context, client.Object, ...client.CreateOption) error {
+	return errors.New(apiText)
+}
+
+// countingReader counts the reads that reach it.
+type countingReader struct {
+	client.Reader
+	mu sync.Mutex
+	n  int
+}
+
+func (c *countingReader) hit() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n++
+}
+
+func (c *countingReader) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
+}
+
+func (c *countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	c.hit()
+	return c.Reader.Get(ctx, key, obj, opts...)
+}
+
+func (c *countingReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	c.hit()
+	return c.Reader.List(ctx, list, opts...)
+}
+
+func TestAPersonNeverReachesAnMCPServersTool(t *testing.T) {
+	f := fetching()
+	s := persons(t, forwarding(f))
+	grant(t, user(t), allRights()...)
+	person := s.Session(t, userOf(t))
+
+	for _, args := range []map[string]any{fetch(s.Handle, source), {argURL: source}} {
+		result, err := person.CallTool(t.Context(), &mcp.CallToolParams{Name: fetchTool, Arguments: args})
+		require.True(t, err != nil || result.IsError, "the call of %s was answered", fetchTool)
+	}
+	require.NotContains(t, toolNames(t, person), fetchTool)
+	require.Empty(t, f.called(), "the upstream saw no request")
+	require.Zero(t, f.listed(), "and was not asked for its tools")
+	require.Empty(t, entries(t, s))
+}
+
+func TestTheViewWithholdsNothingFromAPerson(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+	person := s.Session(t, userOf(t))
+
+	// The type withholds the workloads' labels from the model, and the ledger keeps them whole, for people.
+	text, isError := call(t, person, queryEvidence, map[string]any{argType: mcpservertest.PresenceType, argSubject: image("sha256:aa11")})
+	require.False(t, isError, text)
+	require.Contains(t, text, `"owner":"team-a"`)
+	require.Contains(t, text, "cluster-a")
+
+	// A type that nothing serves is an error, and no empty answer.
+	require.Contains(t, refused(t, person, queryEvidence, map[string]any{argType: "ch.example.unknown.v1", argSubject: image("x")}),
+		"nothing serves")
+	// Reading evidence writes no entry.
+	require.Empty(t, entries(t, s))
+}
+
+// manyAssessments adds n Assessments labelled team=a to the setup.
+func manyAssessments(n int) func(*mcpservertest.Setup) {
+	return func(c *mcpservertest.Setup) {
+		for i := range n {
+			c.Objects = append(c.Objects, &triagev1alpha1.Assessment{
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("extra-%03d", i), Labels: map[string]string{"team": "a"}},
+				Spec:       c.Assessment.Spec})
+		}
+	}
+}
+
+func TestALimitAboveTwoHundredIsTwoHundred(t *testing.T) {
+	s := persons(t, manyAssessments(250))
+	grant(t, user(t), right{verbList, triageGroup, resAssessments})
+	person := s.Session(t, userOf(t))
+
+	count := func(args map[string]any) (int, bool) {
+		got := answer(t, person, listAssessments, args)
+		return len(got["assessments"].([]any)), got["truncated"].(bool)
+	}
+	n, truncated := count(map[string]any{argLimit: 1000})
+	require.Equal(t, 200, n)
+	require.True(t, truncated)
+	n, truncated = count(map[string]any{})
+	require.Equal(t, 50, n, "no limit is 50")
+	require.True(t, truncated)
+	n, truncated = count(map[string]any{argLimit: 7, argSelector: "team=a"})
+	require.Equal(t, 7, n)
+	require.True(t, truncated)
+	n, truncated = count(map[string]any{argLimit: 200, argSelector: "team=b"})
+	require.Zero(t, n)
+	require.False(t, truncated)
+
+	require.Contains(t, refused(t, person, listAssessments, map[string]any{argLimit: 0}), "schema")
+	require.Contains(t, refused(t, person, listAssessments, map[string]any{argLimit: -3}), "schema")
+	require.Contains(t, refused(t, person, listAssessments, map[string]any{argSelector: "team in ("}), "selector")
+	require.Contains(t, refused(t, person, listOpenFindings, map[string]any{argPlaybook: "p", argLimit: 0}), "schema")
+}
+
+func TestAnAssessmentIsReadByName(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbGet, triageGroup, resAssessments})
+	require.Contains(t, refused(t, s.Session(t, userOf(t)), getAssessment, map[string]any{argName: "no-such-case"}), "no-such-case")
+}
+
+func TestVerdictsAreListedWithTheirStatus(t *testing.T) {
+	verdict := &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: "accepted"},
+		Spec:   triagev1alpha1.VerdictSpec{Message: "Accepted by team-a."},
+		Status: triagev1alpha1.VerdictStatus{Assessments: &triagev1alpha1.VerdictAssessments{Selected: ptr.To(int32(3))}}}
+	s := persons(t, func(c *mcpservertest.Setup) { c.Objects = append(c.Objects, verdict) })
+	grant(t, user(t), right{verbList, triageGroup, resVerdicts})
+
+	got := answer(t, s.Session(t, userOf(t)), listVerdicts, nil)["verdicts"].([]any)
+	require.Len(t, got, 1)
+	require.Equal(t, float64(3), got[0].(map[string]any)["status"].(map[string]any)["assessments"].(map[string]any)["selected"])
+}
+
+// result returns a Result of the playbook about the image, for the finding, of the Deployment, with the outcome.
+func result(imageName, vulnerability string, outcome fleetv1alpha1.Outcome, deployment string) *fleetv1alpha1.Result {
+	ref := cases.Ref(triagev1alpha1.Subject{Group: imageGroup, Kind: "Image", Name: imageName})
+	key := map[string]string{"vulnerabilityID": vulnerability}
+	r := &fleetv1alpha1.Result{
+		Playbook: mcpservertest.Playbook, Subject: ref, Finding: key, Outcome: outcome, Time: metav1.NewTime(mcpservertest.Start),
+		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
+			Namespace: ptr.To("shop"), Name: deployment},
+	}
+	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, key, r.Resource)
+	r.Labels = r.DerivedLabels()
+	return r
+}
+
+func TestOpenFindingsAreCasesInTheOrderOfTheirWarnings(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects,
+			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"),
+			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "api"),
+			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "jobs"),
+			// A finding that failed, and one that passed, are no open finding.
+			result("sha256:cc33", "CVE-2026-0003", fleetv1alpha1.OutcomeFail, "web"),
+			result("sha256:dd44", "CVE-2026-0004", fleetv1alpha1.OutcomePass, "web"),
+		)
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resResults})
+	person := s.Session(t, userOf(t))
+
+	got := answer(t, person, listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
+	findings := got["findings"].([]any)
+	require.Len(t, findings, 2)
+	first, second := findings[0].(map[string]any), findings[1].(map[string]any)
+	require.Equal(t, "sha256:bb22", first["subject"].(map[string]any)["name"])
+	require.Equal(t, float64(3), first["warn"])
+	require.Equal(t, "sha256:aa11", second["subject"].(map[string]any)["name"])
+	require.Equal(t, float64(2), second["warn"])
+	require.Equal(t, s.Assessment.Name, second["name"], "the case's name is its Assessment's, for get_assessment")
+
+	one := answer(t, person, listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook, argLimit: 1})
+	require.Len(t, one["findings"], 1)
+	require.Equal(t, float64(2), one["total"])
+	none := answer(t, person, listOpenFindings, map[string]any{argPlaybook: "another"})
+	require.Empty(t, none["findings"])
+}
+
+func TestALedgerIsReadInTheOrderOfItsIDsAndEachOutputIsCut(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbList, fleetGroup, resLedgerEntries})
+	name, attempt := s.Assessment.Name, int32(1)
+	long := strings.Repeat("€", 2000) // 6000 bytes, three to a character
+	for i := 1; i <= 12; i++ {
+		output := fmt.Sprintf("output %d", i)
+		if i == 3 {
+			output = long
+		}
+		_, err := s.Ledger.Append(t.Context(), name, attempt, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryToolResult,
+			Tool: "t", OK: true, Output: []byte(output), Time: mcpservertest.Start})
+		require.NoError(t, err)
+	}
+
+	got := answer(t, s.Session(t, userOf(t)), getLedger, map[string]any{argAssessment: name, argAttempt: 1})
+	var ids []string
+	for _, e := range got["entries"].([]any) {
+		entry := e.(map[string]any)
+		ids = append(ids, entry["id"].(string))
+		output, isCut := entry["output"].(string), entry["cut"].(bool)
+		if entry["id"] != "ev-3" {
+			require.False(t, isCut, entry["id"])
+			continue
+		}
+		require.True(t, isCut)
+		require.True(t, utf8.ValidString(output))
+		require.Len(t, output, 3999, "cut at the last character that fits in 4000 bytes")
+		require.Equal(t, float64(6000), entry["outputBytes"])
+	}
+	want := make([]string, 12)
+	for i := range want {
+		want[i] = fmt.Sprintf("ev-%d", i+1)
+	}
+	require.Equal(t, want, ids, "by ID, so ev-10 follows ev-9")
+
+	// A run without entries is an empty answer.
+	empty := answer(t, s.Session(t, userOf(t)), getLedger, map[string]any{argAssessment: name, argAttempt: 2})
+	require.Empty(t, empty["entries"])
+}

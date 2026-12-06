@@ -182,7 +182,9 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		Client: mgr.GetClient(),
 		Reader: mgr.GetAPIReader(),
 		Hub:    hub,
-		Ledger: ledgerapi.New(hub),
+		// A SubjectAccessReview is created, never read, so the cache the client reads from is no part of it.
+		Authorizer: mgr.GetClient(),
+		Ledger:     ledgerapi.New(hub),
 		// Nothing reads the hub's evidence yet, so a case is served only for a playbook that names none.
 		Evidence:  evidence.Unserved{},
 		Forwarder: forwarder,

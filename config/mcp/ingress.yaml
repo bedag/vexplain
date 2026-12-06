@@ -1,0 +1,29 @@
+# An example, left out of kustomization.yaml: how a person's assistant reaches /mcp from outside the cluster. The caller
+# presents a Kubernetes token issued for the audience vexplain-mcp, and gets the read-only view of what its own
+# Kubernetes rights allow. vexplain-mcp serves HTTPS alone, so the controller must speak HTTPS to the Service and be
+# told so; the annotation below is ingress-nginx's. Use your own host name and ingress class.
+#
+# apiVersion: networking.k8s.io/v1
+# kind: Ingress
+# metadata:
+#   name: mcp
+#   namespace: system
+#   annotations:
+#     nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+# spec:
+#   ingressClassName: nginx
+#   tls:
+#   - hosts:
+#     - vexplain-mcp.example
+#     secretName: vexplain-mcp-ingress-tls
+#   rules:
+#   - host: vexplain-mcp.example
+#     http:
+#       paths:
+#       - path: /mcp
+#         pathType: Exact
+#         backend:
+#           service:
+#             name: mcp
+#             port:
+#               name: https

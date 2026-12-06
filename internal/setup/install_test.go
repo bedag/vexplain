@@ -495,23 +495,26 @@ const (
 // cacheVerbs are what a cache needs of a kind: it lists and watches, and a read from it sends no get.
 var cacheVerbs = []string{verbList, verbWatch}
 
-// What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens, gets the Assessment
-// of a call from the API server itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
+// What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens and asks what a
+// person may read, gets the Assessment of a call, and lists Assessments and Verdicts for a person, from the API server
+// itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, and writes
 // and lists the ledger there. In the operator's namespace: the ConfigMaps of the instructions and the Secrets of the
 // MCP servers' headers, from its cache, and the lease of its leader with that lease's events.
 var (
 	mcpGrants = map[string][]string{
-		"authentication.k8s.io/tokenreviews": {verbCreate},
-		groupConfig + "/agentprofiles":       cacheVerbs,
-		groupConfig + "/mcpservers":          cacheVerbs,
-		groupConfig + "/mcpservers/status":   {verbUpdate},
-		groupConfig + "/operatorconfigs":     cacheVerbs,
-		groupConfig + "/playbooks":           cacheVerbs,
-		groupHub + "/" + ledgerEntries:       {verbCreate, verbList},
-		groupHub + "/results":                {verbList},
-		groupTriage + "/assessments":         {verbGet},
-		groupTriage + "/investigations":      cacheVerbs,
+		"authentication.k8s.io/tokenreviews":        {verbCreate},
+		"authorization.k8s.io/subjectaccessreviews": {verbCreate},
+		groupConfig + "/agentprofiles":              cacheVerbs,
+		groupConfig + "/mcpservers":                 cacheVerbs,
+		groupConfig + "/mcpservers/status":          {verbUpdate},
+		groupConfig + "/operatorconfigs":            cacheVerbs,
+		groupConfig + "/playbooks":                  cacheVerbs,
+		groupHub + "/" + ledgerEntries:              {verbCreate, verbList},
+		groupHub + "/results":                       {verbList},
+		groupTriage + "/assessments":                {verbGet, verbList},
+		groupTriage + "/investigations":             cacheVerbs,
+		groupTriage + "/verdicts":                   {verbList},
 	}
 	mcpNamespacedGrants = map[string][]string{
 		"/" + configMaps:             cacheVerbs,

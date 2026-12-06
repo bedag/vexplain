@@ -16,7 +16,8 @@ limitations under the License.
 
 // Package mcpserver is vexplain-mcp: the MCP server through which an agent does everything for a case. It serves the
 // case, reads the hub's evidence for it, records every step in the run's ledger and takes the agent's submission after
-// checking it. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
+// checking it. It also gives a person, or a person's assistant, a read-only view of what the caller's own Kubernetes
+// rights allow. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
 // tool checks its own call, and the server keeps no state: what it knows is in the Kubernetes API, the hub and the
 // ledger.
 //
@@ -76,6 +77,9 @@ type Options struct {
 	Evidence evidence.Reader
 	// Forwarder serves the tools of MCP servers; nil for none.
 	Forwarder Forwarder
+	// Authorizer creates the SubjectAccessReviews with which the people's tools ask whether a caller may read what the
+	// tool reads. Without it, a caller that is no runner gets no tool: nobody could say what it may read.
+	Authorizer client.Client
 	// Disabled says whether the agent must do no work.
 	Disabled func(ctx context.Context) (bool, error)
 	// BuiltinRunner is the caller that vexplain's own runner is, as identity.ServiceAccountName gives it.
@@ -88,9 +92,10 @@ type Options struct {
 
 // Server serves the case tools.
 type Server struct {
-	o     Options
-	tools []tool
-	runs  runLocks
+	o      Options
+	tools  []tool
+	people []personTool
+	runs   runLocks
 }
 
 // runLocks lets one call of a run's runner at a time through the gate and its tool, so that what the gate saw of the ledger
@@ -218,6 +223,7 @@ func New(o Options) *Server {
 		newTool(toolSubmitNoVerdict, "End the run without a proposal, when the evidence can't settle the case.",
 			string(proposal.NoVerdictSchema()), s.submitNoVerdict, runnerArgs, reasonArg),
 	}
+	s.people = s.peopleTools()
 	return s
 }
 
@@ -229,6 +235,16 @@ func newTool(name, description, schema string, run func(context.Context, *run, j
 	if err != nil {
 		panic(fmt.Errorf("the schema of %s: %w", name, err))
 	}
+	return tool{
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		schema:     compile(name, raw),
+		run:        run,
+	}
+}
+
+// compile returns the schema that a tool's arguments must match. A schema that doesn't compile is a mistake of this
+// package, which every test of it finds.
+func compile(name string, raw json.RawMessage) *jsonschema.Schema {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		panic(fmt.Errorf("the schema of %s: %w", name, err))
@@ -237,11 +253,7 @@ func newTool(name, description, schema string, run func(context.Context, *run, j
 	if err := compiler.AddResource("urn:vexplain:"+name, doc); err != nil {
 		panic(fmt.Errorf("the schema of %s: %w", name, err))
 	}
-	return tool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
-		schema:     compiler.MustCompile("urn:vexplain:" + name),
-		run:        run,
-	}
+	return compiler.MustCompile("urn:vexplain:" + name)
 }
 
 // withCase returns the schema of a tool's arguments, a JSON object, with the case, and more, each a JSON object of
@@ -282,14 +294,24 @@ func (s *Server) Handler(verify auth.TokenVerifier) http.Handler {
 }
 
 // serverFor returns the MCP server of one request: the case tools and the tools of MCP servers for a caller that is a
-// runner, and no tool at all for any other.
+// runner, the people's view for any other caller, and no tool at all when who the caller is can't be told.
 func (s *Server) serverFor(request *http.Request) *mcp.Server {
 	// The capability is stated, so that a caller without tools gets an empty list and no error. A stateless server
 	// can't tell anybody that its list changed.
 	server := mcp.NewServer(&mcp.Implementation{Name: identity.AudienceMCP, Version: prompt.ContractVersion},
 		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
 	info := auth.TokenInfoFromContext(request.Context())
-	if info == nil || !s.runner(request.Context(), info.UserID) {
+	if info == nil || info.UserID == "" {
+		return server
+	}
+	isRunner, err := s.runner(request.Context(), info.UserID)
+	switch {
+	case err != nil:
+		// A runner could be taken for a person, who may be given tools that a runner never gets.
+		logf.FromContext(request.Context()).Error(err, "Could not list the AgentProfiles, so a caller gets no tools")
+		return server
+	case !isRunner:
+		s.addPeople(server, info)
 		return server
 	}
 	caller := info.UserID
@@ -304,26 +326,25 @@ func (s *Server) serverFor(request *http.Request) *mcp.Server {
 	return server
 }
 
-// runner says whether the caller is a runner: vexplain's own, or the agent of any AgentProfile. When the profiles can't
-// be read, only vexplain's own is one.
-func (s *Server) runner(ctx context.Context, caller string) bool {
+// runner says whether the caller is a runner: vexplain's own, or the agent of any AgentProfile. It is an error when the
+// profiles can't be read and the caller isn't vexplain's own: then nobody knows.
+func (s *Server) runner(ctx context.Context, caller string) (bool, error) {
 	if caller == "" {
-		return false
+		return false, nil
 	}
 	if caller == s.o.BuiltinRunner {
-		return true
+		return true, nil
 	}
 	var profiles configv1alpha1.AgentProfileList
 	if err := s.o.Client.List(ctx, &profiles); err != nil {
-		logf.FromContext(ctx).Error(err, "Could not list the AgentProfiles, so a caller gets no tools")
-		return false
+		return false, err
 	}
 	for i := range profiles.Items {
 		if runnerOf(&profiles.Items[i], s.o.BuiltinRunner) == caller {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // errArguments refuses arguments that match their schema and that a tool still can't read: JSON Schema takes a number
@@ -354,19 +375,29 @@ func (s *Server) result(ctx context.Context, answer any, err error) *mcp.CallToo
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}
 }
 
-// answer checks the arguments against the tool's schema, then the call at the gate, and only then runs the tool. One
-// call of a run is at the gate or in its tool at a time.
-func (s *Server) answer(ctx context.Context, caller string, t tool, arguments json.RawMessage) (any, error) {
-	if len(bytes.TrimSpace(arguments)) == 0 {
+// checked returns the arguments of a call of the tool, which must match its schema; none are the empty object.
+func checked(schema *jsonschema.Schema, tool string, arguments json.RawMessage) (json.RawMessage, error) {
+	// A client may leave the arguments out, or send null, of a tool that takes none.
+	if trimmed := bytes.TrimSpace(arguments); len(trimmed) == 0 || string(trimmed) == "null" {
 		arguments = json.RawMessage(`{}`)
 	}
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(arguments))
 	if err != nil {
 		return nil, errors.New("the arguments are not JSON")
 	}
-	if err := t.schema.Validate(doc); err != nil {
+	if err := schema.Validate(doc); err != nil {
 		// The error quotes the caller's own arguments, and nothing else.
-		return nil, fmt.Errorf("the arguments of %s don't match its schema: %w", t.definition.Name, err)
+		return nil, fmt.Errorf("the arguments of %s don't match its schema: %w", tool, err)
+	}
+	return arguments, nil
+}
+
+// answer checks the arguments against the tool's schema, then the call at the gate, and only then runs the tool. One
+// call of a run is at the gate or in its tool at a time.
+func (s *Server) answer(ctx context.Context, caller string, t tool, arguments json.RawMessage) (any, error) {
+	arguments, err := checked(t.schema, t.definition.Name, arguments)
+	if err != nil {
+		return nil, err
 	}
 	var named struct {
 		Case string `json:"case"`

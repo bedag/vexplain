@@ -11,3 +11,4 @@ resources:
 - service.yaml
 - deployment.yaml
 - network_policy.yaml
+# - ingress.yaml, once its example is yours: a person's assistant from outside the cluster

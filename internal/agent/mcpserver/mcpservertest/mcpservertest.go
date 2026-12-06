@@ -204,7 +204,13 @@ type Served struct {
 	Handle     string
 
 	mu     sync.Mutex
-	tokens map[string]string // the caller of each token
+	tokens map[string]caller // who each token names
+}
+
+// caller is who a token names: a user, and the groups that the API server would give it.
+type caller struct {
+	name   string
+	groups []string
 }
 
 // Serve serves the case of Default, as prepare changed it, until the test ends.
@@ -229,7 +235,7 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 		Disabled:   &atomic.Bool{},
 		Assessment: setup.Assessment,
 		Handle:     cases.Handle(setup.Assessment.Name, ptr.Deref(setup.Assessment.Status.Attempt, 0)),
-		tokens:     map[string]string{},
+		tokens:     map[string]caller{},
 	}
 	for _, r := range setup.Records {
 		s.Evidence.Put(r)
@@ -255,15 +261,15 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 func (s *Served) verify(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	caller, ok := s.tokens[token]
+	who, ok := s.tokens[token]
 	if !ok {
 		return nil, fmt.Errorf("%w: nobody was given the token", auth.ErrInvalidToken)
 	}
-	return &auth.TokenInfo{UserID: caller}, nil
+	return &auth.TokenInfo{UserID: who.name, Extra: map[string]any{"groups": who.groups}}, nil
 }
 
-// Token returns a new token that names caller to the server.
-func (s *Served) Token(t *testing.T, caller string) string {
+// Token returns a new token that names the user, with the groups, to the server.
+func (s *Served) Token(t *testing.T, user string, groups ...string) string {
 	t.Helper()
 	raw := make([]byte, 16)
 	_, err := rand.Read(raw)
@@ -271,7 +277,7 @@ func (s *Served) Token(t *testing.T, caller string) string {
 	token := hex.EncodeToString(raw)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tokens[token] = caller
+	s.tokens[token] = caller{name: user, groups: groups}
 	return token
 }
 
@@ -287,10 +293,10 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-// Session connects the SDK's client to the server as caller, until the test ends.
-func (s *Served) Session(t *testing.T, caller string) *mcp.ClientSession {
+// Session connects the SDK's client to the server as the user, with the groups, until the test ends.
+func (s *Served) Session(t *testing.T, user string, groups ...string) *mcp.ClientSession {
 	t.Helper()
-	httpClient := &http.Client{Transport: bearer{token: s.Token(t, caller), next: s.HTTP.Transport}}
+	httpClient := &http.Client{Transport: bearer{token: s.Token(t, user, groups...), next: s.HTTP.Transport}}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(),
 		&mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
 	require.NoError(t, err)
