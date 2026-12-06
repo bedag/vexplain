@@ -43,7 +43,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -168,55 +167,14 @@ func TestTheCacheHoldsOnlyTheModelKeysOfTheOperatorsNamespace(t *testing.T) {
 	}
 }
 
-// The kubelet's probes carry no token. Their path answers them, and every other request reaches the A2A handler.
-func TestTheHealthPathAnswersAProbeAndOpensNothingElse(t *testing.T) {
-	guarded := handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	for _, request := range []struct {
-		method, path string
-		want         int
-	}{
-		{http.MethodGet, "/healthz", http.StatusOK},
-		{http.MethodPost, "/healthz", http.StatusUnauthorized},
-		{http.MethodPost, "/", http.StatusUnauthorized},
-		{http.MethodGet, "/.well-known/agent-card.json", http.StatusUnauthorized},
-	} {
-		answer := httptest.NewRecorder()
-		guarded.ServeHTTP(answer, httptest.NewRequest(request.method, request.path, nil))
-		require.Equal(t, request.want, answer.Code, "%s %s", request.method, request.path)
+// A run reads its model through the cache, and waits for it, so the server waits for the informer of every kind that
+// a run reads before it listens. How it waits is the serving package's.
+func TestTheServerWaitsForEveryKindThatARunReads(t *testing.T) {
+	kinds := make([]string, 0, len(cached))
+	for _, kind := range cached {
+		kinds = append(kinds, fmt.Sprintf("%T", kind))
 	}
-}
-
-// unsynced is a cache whose informer of one kind never syncs. It records the kinds that it was asked for.
-type unsynced struct {
-	kind  string
-	asked []string
-}
-
-func (u *unsynced) GetInformer(_ context.Context, obj client.Object, _ ...cache.InformerGetOption) (
-	cache.Informer, error) {
-	kind := fmt.Sprintf("%T", obj)
-	u.asked = append(u.asked, kind)
-	if kind == u.kind {
-		return nil, errors.New("timed out")
-	}
-	return nil, nil
-}
-
-// A run reads its model through the cache. So the informer of every kind that it reads starts before the address
-// listens, and a kind that can't sync stops the server with an error that names it, before anything listens.
-func TestNothingIsServedBeforeEveryCachedKindHasSynced(t *testing.T) {
-	every := &unsynced{}
-	require.NoError(t, synced(t.Context(), every, time.Second))
-	require.ElementsMatch(t, []string{"*v1alpha1.ModelConfig", "*v1.Secret"}, every.asked)
-
-	for _, kind := range every.asked {
-		address := freeAddress(t)
-		err := (&serving{address: address, informers: &unsynced{kind: kind}}).Start(t.Context())
-		require.ErrorContains(t, err, kind)
-		requireNoListener(t, address)
-	}
+	require.ElementsMatch(t, []string{"*v1alpha1.ModelConfig", "*v1.Secret"}, kinds)
 }
 
 // vexplain-mcp shows a certificate of vexplain's authority, which the kubelet brings to the file anew when it is

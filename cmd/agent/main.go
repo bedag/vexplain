@@ -33,7 +33,6 @@ import (
 	"net/url"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -43,11 +42,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -55,6 +52,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/models"
 	"github.com/bedag/vexplain/internal/agent/runner"
+	"github.com/bedag/vexplain/internal/agent/serving"
 	"github.com/bedag/vexplain/internal/llm"
 )
 
@@ -137,28 +135,6 @@ const (
 // is served: a run must not be the first to find that a kind can't be listed.
 var cached = []client.Object{&configv1alpha1.ModelConfig{}, &corev1.Secret{}}
 
-// syncTimeout is how long the informers of the cached kinds get to sync, all together. It ends before the liveness
-// probe gives up on a pod, so that a kind that can't sync stops the process with an error that names it.
-const syncTimeout = 30 * time.Second
-
-// informers is the part of the manager's cache that starts the informer of a kind and waits for its first sync.
-type informers interface {
-	GetInformer(ctx context.Context, obj client.Object, opts ...cache.InformerGetOption) (cache.Informer, error)
-}
-
-// synced starts the informer of every cached kind and waits until each has synced. A kind that doesn't sync within
-// the time, as one that the role doesn't let the cache list or whose CRD isn't installed, is an error that names it.
-func synced(ctx context.Context, from informers, within time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, within)
-	defer cancel()
-	for _, kind := range cached {
-		if _, err := from.GetInformer(ctx, kind); err != nil {
-			return fmt.Errorf("the cache of %T did not sync, so nothing is served: %w", kind, err)
-		}
-	}
-	return nil
-}
-
 // check returns the error of the first option that can't serve, before anything is asked of the cluster.
 func (o options) check() error {
 	required := []struct{ flag, value string }{
@@ -229,11 +205,14 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	if err := mgr.Add(certificate); err != nil {
 		return fmt.Errorf("add the watcher of the serving certificate: %w", err)
 	}
-	if err := mgr.Add(&serving{
-		address:     o.bindAddress,
-		informers:   mgr.GetCache(),
-		certificate: certificate.GetCertificate,
-		handler:     handler(a2aHandler),
+	// The A2A handler serves its agent card to anyone and A2A to the manager alone.
+	if err := mgr.Add(&serving.Server{
+		Name:        "agent",
+		Address:     o.bindAddress,
+		Informers:   mgr.GetCache(),
+		Cached:      cached,
+		Certificate: certificate.GetCertificate,
+		Handler:     a2aHandler,
 	}); err != nil {
 		return fmt.Errorf("add the server: %w", err)
 	}
@@ -308,43 +287,3 @@ func (a *authority) RoundTrip(r *http.Request) (*http.Response, error) {
 	a.mu.Unlock()
 	return transport.RoundTrip(r)
 }
-
-// handler returns what the address serves: served, the A2A handler, which serves its agent card to anyone and A2A to
-// the manager alone, and beside it the path of the kubelet's probes, which carry no token. A probe learns that the
-// server answers, and nothing else.
-func handler(served http.Handler) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/", served)
-	mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
-	return mux
-}
-
-// serving serves the handler over HTTPS on every replica, whoever leads. The manager starts it once its cache has
-// started, and it listens only once the informer of every cached kind has synced: until then the address refuses
-// connections, the pod isn't ready, and no run waits for a cache.
-type serving struct {
-	address     string
-	informers   informers
-	certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
-	handler     http.Handler
-}
-
-// Start waits for the cached kinds, then listens on the address and serves until ctx ends, and lets the calls in
-// flight finish. A kind that doesn't sync is its error, which stops the manager, and with it the process.
-func (s *serving) Start(ctx context.Context) error {
-	if err := synced(ctx, s.informers, syncTimeout); err != nil {
-		return err
-	}
-	listener, err := tls.Listen("tcp", s.address, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.certificate})
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", s.address, err)
-	}
-	return (&manager.Server{
-		Name:     "agent",
-		Server:   &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute},
-		Listener: listener,
-	}).Start(ctx)
-}
-
-// NeedLeaderElection says that every replica serves.
-func (*serving) NeedLeaderElection() bool { return false }
