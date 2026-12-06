@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -384,10 +385,138 @@ func markedIn(raw []byte) []string {
 	// the schema as declared; one in a definition that nothing references counts too, which withholds all.
 	marks, allTrue := countMarks(doc)
 	declaredMarks, declaredTrue := countMarks(declared)
-	if err != nil || !allTrue || !declaredTrue || marks > len(out) || declaredMarks > len(out) || marks < declaredMarks {
+	if err != nil || !allTrue || !declaredTrue || marks > len(out) || declaredMarks > len(out) || marks < declaredMarks ||
+		shadowsMark(declared) {
 		return []string{""}
 	}
 	return out
+}
+
+// shadowsMark says whether a $ref of the declared schema doc can't be followed, being outside it, naming nothing, or
+// in a cycle, or sits beside a keyword that its target also sets with a mark below it: inlining keeps the site's own
+// keyword then, and drops the target's mark. Each site is looked at, since totals can't tell one site from another.
+func shadowsMark(doc any) bool {
+	shadowed := false
+	var visit func(v any)
+	visit = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if _, isRef := v["$ref"]; isRef {
+				chain, ok := targetsOf(doc, v)
+				if !ok {
+					shadowed = true
+					return
+				}
+				for key := range v {
+					for _, target := range chain {
+						if value, set := target[key]; set && key != "$ref" && holdsMark(doc, value, map[string]bool{}) {
+							shadowed = true
+						}
+					}
+				}
+			}
+			for _, value := range v {
+				visit(value)
+			}
+		case []any:
+			for _, value := range v {
+				visit(value)
+			}
+		}
+	}
+	visit(doc)
+	return shadowed
+}
+
+// targetsOf returns the targets of site's $ref in doc, the first one and each that one refers to in turn; false when a
+// reference isn't a local one that resolves, or the chain comes round.
+func targetsOf(doc any, site map[string]any) ([]map[string]any, bool) {
+	var chain []map[string]any
+	seen := map[string]bool{}
+	for at := site; ; {
+		ref, isRef := at["$ref"]
+		if !isRef {
+			return chain, true
+		}
+		name, isText := ref.(string)
+		if !isText || seen[name] {
+			return nil, false
+		}
+		seen[name] = true
+		target, ok := resolve(doc, name)
+		next, isObject := target.(map[string]any)
+		if !ok || !isObject {
+			return nil, false
+		}
+		chain = append(chain, next)
+		at = next
+	}
+}
+
+// resolve returns what the local reference ref names in doc; false for one that isn't local, or names nothing.
+func resolve(doc any, ref string) (any, bool) {
+	if ref == "#" {
+		return doc, true
+	}
+	pointer, local := strings.CutPrefix(ref, "#/")
+	if !local || badEscape.MatchString(pointer) {
+		return nil, false
+	}
+	at := doc
+	for segment := range strings.SplitSeq(pointer, "/") {
+		switch node := at.(type) {
+		case map[string]any:
+			var ok bool
+			if at, ok = node[unescape.Replace(segment)]; !ok {
+				return nil, false
+			}
+		case []any:
+			i, err := strconv.Atoi(segment)
+			if err != nil || i < 0 || i >= len(node) {
+				return nil, false
+			}
+			at = node[i]
+		default:
+			return nil, false
+		}
+	}
+	return at, true
+}
+
+// holdsMark says whether v holds WithheldKeyword, also through its references, each followed once; a reference that
+// can't be followed holds one, since nobody knows.
+func holdsMark(doc, v any, followed map[string]bool) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		if _, marked := v[WithheldKeyword]; marked {
+			return true
+		}
+		if ref, isRef := v["$ref"]; isRef {
+			name, isText := ref.(string)
+			if !isText {
+				return true
+			}
+			if !followed[name] {
+				followed[name] = true
+				target, ok := resolve(doc, name)
+				if !ok || holdsMark(doc, target, followed) {
+					return true
+				}
+			}
+		}
+		for _, value := range v {
+			if holdsMark(doc, value, followed) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if holdsMark(doc, value, followed) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // countMarks returns how many objects in v hold WithheldKeyword, and whether each holds the boolean true.

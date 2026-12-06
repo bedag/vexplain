@@ -438,7 +438,9 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 // A field is marked inside arrays and objects at any depth, and in each schema of allOf, anyOf and oneOf. A schema that
 // doesn't read, that marks the whole data, that marks a field where the walk doesn't look, as under prefixItems or
 // then, that marks one with another value than true, or whose mark inlining drops, as a $ref's target's properties
-// beside the site's own, or that marks a definition that nothing references, withholds the whole data.
+// beside the site's own at any one site, that holds a reference that can't be followed, as one outside it (unread), one
+// that names nothing or a cycle, or that marks a definition that nothing references, withholds the whole data. A site that
+// shares only a keyword without a mark below it keeps the precise pointer.
 func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 	c := hubAPI(t)
 	marked := `{"x-vexplain-withheld": true}`
@@ -460,6 +462,16 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.typed.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}},
 			"properties": {"a": {"$ref": "#/$defs/cell", "type": "object"}}}`,
 		"example.unused.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}}, "properties": {"a": {"type": "string"}}}`,
+		"example.twosites.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}}, "properties": {
+			"a": {"$ref": "#/$defs/cell"}, "b": {"$ref": "#/$defs/cell", "properties": {"value": {"type": "string"}}}}}`,
+		"example.twodefs.v1alpha1": `{"$defs": {"cell": {"properties": {"secret": ` + marked + `}}, "other": {"properties": {"owner": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#/$defs/cell"}, "b": {"$ref": "#/$defs/cell"},
+			"c": {"$ref": "#/$defs/other", "properties": {"value": {"type": "string"}}}}}`,
+		"example.shared.v1alpha1": `{"$defs": {"cell": {"required": ["secret"], "properties": {"secret": ` + marked + `}}},
+			"properties": {"a": {"$ref": "#/$defs/cell", "required": ["value"], "description": "a cell"}}}`,
+		"example.dangling.v1alpha1": `{"properties": {"a": {"$ref": "#/$defs/nowhere"}}}`,
+		"example.cycle.v1alpha1": `{"$defs": {"one": {"$ref": "#/$defs/two"}, "two": {"$ref": "#/$defs/one"}},
+			"properties": {"a": {"$ref": "#/$defs/one"}}}`,
 	} {
 		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
 			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(s)})
@@ -477,6 +489,11 @@ func TestTheMarkedFieldsAreFoundAtAnyDepth(t *testing.T) {
 		"example.shadowed.v1alpha1":    {""},
 		"example.typed.v1alpha1":       {"/a/secret"},
 		"example.unused.v1alpha1":      {""},
+		"example.twosites.v1alpha1":    {""},
+		"example.twodefs.v1alpha1":     {""},
+		"example.shared.v1alpha1":      {"/a/secret"},
+		"example.dangling.v1alpha1":    {""},
+		"example.cycle.v1alpha1":       {""},
 	} {
 		got, ok, _ := h.Type(evidenceType)
 		require.True(t, ok, evidenceType)
