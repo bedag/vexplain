@@ -18,6 +18,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -42,6 +43,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
@@ -77,6 +79,7 @@ const (
 	resEvidences     = "evidences"
 
 	imageGroup = "vexplain.bedag.ch"
+	imageKind  = "Image"
 )
 
 var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, queryEvidence}
@@ -235,7 +238,7 @@ func allRights() []right {
 
 // image returns the subject argument for an image.
 func image(name string) map[string]any {
-	return map[string]any{"group": imageGroup, "kind": "Image", argName: name}
+	return map[string]any{"group": imageGroup, "kind": imageKind, argName: name}
 }
 
 // toolNames returns the names of the tools that the session is listed.
@@ -432,22 +435,85 @@ func TestAPersonNeverReachesAnMCPServersTool(t *testing.T) {
 	require.Empty(t, entries(t, s))
 }
 
-func TestTheViewWithholdsNothingFromAPerson(t *testing.T) {
-	s := persons(t)
+// The people's view shows a record as the agent is shown it: a type's withheld fields stay in the hub, where kubectl
+// reads them with the caller's own rights.
+const (
+	ownedPresence = `{"workloads":[{"namespace":"shop","name":"web","labels":{"owner":"team-a"},` +
+		`"namespaceLabels":{"team":"team-a"},"namespaceAnnotations":{"contact":"a@example.org"},"replicas":2}]}`
+	nothingWithheld = `{"packages":[{"name":"libc6","version":"2.36-9"}]}`
+)
+
+func withOwnerFields(c *mcpservertest.Setup) {
+	c.Types[mcpservertest.PresenceType] = evidence.Type{Subjects: c.Types[mcpservertest.PresenceType].Subjects,
+		Withheld: []string{"/workloads/*/labels", "/workloads/*/namespaceLabels", "/workloads/*/namespaceAnnotations"}}
+	for i := range c.Records {
+		switch c.Records[i].Type {
+		case mcpservertest.PresenceType:
+			c.Records[i].Data = json.RawMessage(ownedPresence)
+		case mcpservertest.SBOMType:
+			c.Records[i].Data = json.RawMessage(nothingWithheld)
+		}
+	}
+}
+
+func TestAPersonsEvidenceHoldsNoOwnerValues(t *testing.T) {
+	s := persons(t, withOwnerFields)
 	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
 	person := s.Session(t, userOf(t))
 
-	// The type withholds the workloads' labels from the model, and the ledger keeps them whole, for people.
 	text, isError := call(t, person, queryEvidence, map[string]any{argType: mcpservertest.PresenceType, argSubject: image("sha256:aa11")})
 	require.False(t, isError, text)
-	require.Contains(t, text, `"owner":"team-a"`)
+	for _, withheld := range []string{"team-a", "a@example.org", "labels", "Labels", "namespaceAnnotations"} {
+		require.NotContains(t, text, withheld)
+	}
+	require.Contains(t, text, `"name":"web"`)
+	require.Contains(t, text, `"replicas":2`)
 	require.Contains(t, text, "cluster-a")
+
+	// A type that withholds nothing is returned byte for byte as the hub holds it.
+	text, isError = call(t, person, queryEvidence, map[string]any{argType: mcpservertest.SBOMType, argSubject: image("sha256:aa11")})
+	require.False(t, isError, text)
+	require.Contains(t, text, nothingWithheld)
 
 	// A type that nothing serves is an error, and no empty answer.
 	require.Contains(t, refused(t, person, queryEvidence, map[string]any{argType: "ch.example.unknown.v1", argSubject: image("x")}),
 		"nothing serves")
 	// Reading evidence writes no entry.
 	require.Empty(t, entries(t, s))
+}
+
+func TestAPersonsLedgerHoldsNoOwnerValuesAndNoOutputThatCantBeShown(t *testing.T) {
+	s := persons(t, withOwnerFields)
+	grant(t, user(t), right{verbList, fleetGroup, resLedgerEntries})
+	name := s.Assessment.Name
+	record := func(evidenceType string) *evidence.Record {
+		return &evidence.Record{Type: evidenceType, Source: "workloads", Subject: fleetv1alpha1.ObjectRef{
+			Group: ptr.To(imageGroup), Kind: imageKind, Name: "sha256:aa11"}, Time: mcpservertest.Start}
+	}
+	for _, e := range []ledger.Entry{
+		{Kind: fleetv1alpha1.LedgerEntryEvidence, Record: record(mcpservertest.PresenceType), Output: []byte(ownedPresence)},
+		{Kind: fleetv1alpha1.LedgerEntryEvidence, Record: record("ch.example.unknown.v1"), Output: []byte(ownedPresence)},
+		{Kind: fleetv1alpha1.LedgerEntryEvidence, Output: []byte(ownedPresence)},
+		{Kind: fleetv1alpha1.LedgerEntryToolResult, Tool: "t", OK: true, Output: []byte("team-a answered")},
+	} {
+		e.Time = mcpservertest.Start
+		_, err := s.Ledger.Append(t.Context(), name, 1, e)
+		require.NoError(t, err)
+	}
+
+	got := answer(t, s.Session(t, userOf(t)), getLedger, map[string]any{argAssessment: name, argAttempt: 1})["entries"].([]any)
+	require.Len(t, got, 4)
+	shown := got[0].(map[string]any)["output"].(string)
+	require.Contains(t, shown, `"name": "web"`)
+	for _, withheld := range []string{"team-a", "a@example.org", "labels", "Labels", "namespaceAnnotations"} {
+		require.NotContains(t, shown, withheld)
+	}
+	for _, e := range got[1:3] {
+		entry := e.(map[string]any)
+		require.Empty(t, entry["output"], "fails closed: never the raw output")
+		require.Contains(t, entry["note"], "nothing of")
+	}
+	require.Equal(t, "team-a answered", got[3].(map[string]any)["output"], "other entries show their output as they are")
 }
 
 // manyAssessments adds n Assessments labelled team=a to the setup.
@@ -509,7 +575,7 @@ func TestVerdictsAreListedWithTheirStatus(t *testing.T) {
 
 // result returns a Result of the playbook about the image, for the finding, of the Deployment, with the outcome.
 func result(imageName, vulnerability string, outcome fleetv1alpha1.Outcome, deployment string) *fleetv1alpha1.Result {
-	ref := cases.Ref(triagev1alpha1.Subject{Group: imageGroup, Kind: "Image", Name: imageName})
+	ref := cases.Ref(triagev1alpha1.Subject{Group: imageGroup, Kind: imageKind, Name: imageName})
 	key := map[string]string{"vulnerabilityID": vulnerability}
 	r := &fleetv1alpha1.Result{
 		Playbook: mcpservertest.Playbook, Subject: ref, Finding: key, Outcome: outcome, Time: metav1.NewTime(mcpservertest.Start),

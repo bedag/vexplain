@@ -254,8 +254,9 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
   `kubectl get ledgerentries` lists a run in order. Past attempt 999 or entry 9999 the listing is off, so read a run's
   order from the entries' `id`, as the `get_ledger` tool of the [people's view](#reach-vexplain-mcp-from-outside) gives it.
 - **The ledger shows what the model doesn't.** The model never sees the fields that a type withholds, such as the
-  labels and annotations that name a workload's owner, but the ledger keeps the record whole, for people. Grant read
-  access to ledger entries only to whoever may read the evidence.
+  labels and annotations that name a workload's owner. The ledger keeps the record whole, so `kubectl` shows those
+  fields to whoever may read ledger entries, but the people's view leaves them out as well. Grant read access to ledger
+  entries only to whoever may read the evidence.
 - **The model sees the counts of a case's results, not their properties' values,** since a rule's property may copy an
   owner's value. The playbook's conditions, keys and validations still read `case.results.propertyValues`.
 - **Entries are written once** by `vexplain-mcp` alone, and nobody changes them. They are kept while their Assessment
@@ -496,7 +497,9 @@ spec:
 `get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `query_evidence`. A call carries a token issued
 for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`, and each tool
 asks the API server whether the caller may read what the tool reads: a caller gets what its own rights allow with
-kubectl, and nothing else.
+kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from the model,
+the same as the agent sees them, since a person's client may be an assistant on a model of its own; `kubectl` shows
+them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output, and says why.
 
 The Service `vexplain-mcp` serves HTTPS on port 443. To reach it from outside the cluster, add an Ingress. The commented
 example in [`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml), left out of `config/mcp/kustomization.yaml`, is

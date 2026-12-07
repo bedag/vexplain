@@ -32,6 +32,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
 )
 
@@ -165,7 +166,7 @@ func (s *Server) peopleTools() []personTool {
 		personal(s, toolGetLedger, "Read a run's ledger: everything the agent was given, called and submitted, in order. "+
 			"An output is cut at 4000 bytes, which the entry says.", getLedgerArg,
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
-		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, whole.", peopleQueryEvidenceArg,
+		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without the fields that the type withholds.", peopleQueryEvidenceArg,
 			right{verbList, fleetGroup, "evidences"}, nil, s.peopleQueryEvidence),
 	}
 }
@@ -306,7 +307,8 @@ type ledgerArgs struct {
 }
 
 // ledgerEntry is an entry of a run's ledger as get_ledger shows it: an output of more than maxLedgerOutput bytes is
-// cut at the last character that fits, and Cut says so, with OutputBytes the whole output's size.
+// cut at the last character that fits, and Cut says so, with OutputBytes the whole output's size. A record's output is
+// shown as the case tools show it, without the fields that its type withholds, and Note says why an entry shows none.
 type ledgerEntry struct {
 	ID             string          `json:"id"`
 	Kind           string          `json:"kind"`
@@ -317,6 +319,7 @@ type ledgerEntry struct {
 	DurationMillis int64           `json:"durationMillis"`
 	Record         *envelope       `json:"record,omitempty"`
 	Output         string          `json:"output"`
+	Note           string          `json:"note,omitempty"`
 	OutputBytes    int             `json:"outputBytes"`
 	Cut            bool            `json:"cut"`
 	Time           time.Time       `json:"time"`
@@ -332,22 +335,26 @@ func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 		Entries []ledgerEntry `json:"entries"`
 	}{Entries: make([]ledgerEntry, 0, len(stored))}
 	for _, e := range stored {
+		out, err := s.text(e)
 		shown := ledgerEntry{ID: e.ID, Kind: string(e.Kind), Tool: e.Tool, Arguments: e.Arguments, OK: e.OK, Error: e.Error,
-			DurationMillis: e.Duration.Milliseconds(), OutputBytes: len(e.Output), Time: e.Time}
+			DurationMillis: e.Duration.Milliseconds(), OutputBytes: len(out), Time: e.Time}
+		if err != nil {
+			shown.Note = err.Error()
+		}
 		if e.Record != nil {
 			shown.Record = envelopeOf(*e.Record, len(e.Record.Resources))
 		}
-		n := len(e.Output)
+		n := len(out)
 		if n > maxLedgerOutput {
 			n, shown.Cut = maxLedgerOutput, true
-			for n > 0 && !utf8.RuneStart(e.Output[n]) {
+			for n > 0 && !utf8.RuneStart(out[n]) {
 				n--
 			}
 			if n == 0 { // no character starts within the cap: the output is no text
 				n = maxLedgerOutput
 			}
 		}
-		shown.Output = string(e.Output[:n])
+		shown.Output = string(out[:n])
 		found.Entries = append(found.Entries, shown)
 	}
 	return found, nil
@@ -359,8 +366,9 @@ type evidenceArgs struct {
 	Subject fleetv1alpha1.ObjectRef `json:"subject"`
 }
 
-// peopleRecord is a record of the hub as a person reads it: whole, with every field that its type withholds from the
-// model, since that withholding is for the model's sake, and every resource.
+// peopleRecord is a record of the hub as a person reads it: every resource, and its data without the fields that its
+// type withholds, since a person's client may be an assistant on a model of its own. kubectl shows them, with the
+// caller's own rights.
 type peopleRecord struct {
 	envelope
 	Data json.RawMessage `json:"data"`
@@ -369,10 +377,11 @@ type peopleRecord struct {
 // peopleQueryEvidence returns the hub's records of the type about the subject, through the reader that the case tools
 // read through.
 func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (any, error) {
-	switch _, served, err := s.o.Evidence.Type(args.Type); {
+	served, ok, err := s.o.Evidence.Type(args.Type)
+	switch {
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the catalog's word on the type "+args.Type, err)
-	case !served:
+	case !ok:
 		return nil, fmt.Errorf("nothing serves the type %q", args.Type)
 	}
 	records, err := s.o.Evidence.Records(ctx, args.Type, args.Subject)
@@ -383,7 +392,11 @@ func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (an
 		Records []peopleRecord `json:"records"`
 	}{Records: make([]peopleRecord, 0, len(records))}
 	for _, r := range records {
-		found.Records = append(found.Records, peopleRecord{envelope: *envelopeOf(r, len(r.Resources)), Data: r.Data})
+		data := evidence.Withhold(r.Data, served.Withheld)
+		if len(data) == 0 {
+			return nil, fmt.Errorf("a record of %q can't be shown: its type withholds all of it, or its data is no JSON", args.Type)
+		}
+		found.Records = append(found.Records, peopleRecord{envelope: *envelopeOf(r, len(r.Resources)), Data: data})
 	}
 	return found, nil
 }

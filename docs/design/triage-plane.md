@@ -462,7 +462,7 @@ It has one endpoint, `/mcp`, as MCP servers usually do. Every call carries a tok
 | Caller | Gets |
 |---|---|
 | A runner | The case tools below, and the tools of its profile's MCP servers, for the cases that were handed to it |
-| A person, or a person's assistant | A read-only view: open findings, evidence, Assessments, Verdicts and a case's ledger. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. Never the MCP servers' tools, whose credentials aren't the caller's |
+| A person, or a person's assistant | A read-only view: open findings, evidence, Assessments, Verdicts and a case's ledger, with records and ledger entries shown without the fields that a type withholds, as the agent sees them; kubectl shows them whole. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. Never the MCP servers' tools, whose credentials aren't the caller's |
 
 **Every case tool names its case,** by the handle that the A2A message gave: the Assessment's name, the first eight hex
 digits of its UID and the attempt, in one string, `<name>.<uid>.<attempt>`, so that an Assessment that is deleted and
