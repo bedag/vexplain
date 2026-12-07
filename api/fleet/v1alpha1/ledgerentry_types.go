@@ -152,8 +152,9 @@ type LedgerRecord struct {
 //
 // Its name is the Assessment's whole name, the attempt in at least 3 digits and the number of its ID in at least 4,
 // joined by dashes, so that a run's names sort in its order. fleet.vexplain.bedag.ch/assessment holds the case's
-// digest, the last 40 characters of the Assessment's name, fleet.vexplain.bedag.ch/attempt the attempt, and fleet.vexplain.bedag.ch/submission is "true" on a Submission and absent otherwise. The hub refuses an
-// entry whose name or labels disagree with its fields. An entry keeps no managed fields, since its output can be large.
+// digest, the last 40 characters of the Assessment's name, fleet.vexplain.bedag.ch/attempt the attempt, and
+// fleet.vexplain.bedag.ch/submission is "true" on a Submission and absent otherwise. The hub refuses an entry whose
+// name or labels disagree with its fields. An entry keeps no managed fields, since its output can be large.
 // +kubebuilder:object:root=true
 type LedgerEntry struct {
 	metav1.TypeMeta `json:",inline"`
