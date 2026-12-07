@@ -74,12 +74,17 @@ var goldenMatches = []Match{
 		// The related NVD entry is the match's own ID: it is no alias. The constraint names the scheme that Grype
 		// compared in.
 		ConstraintFormats: []version.Format{version.ApkFormat},
-		PackageName:       muslName, PackageVersion: muslVersion, PackageType: typeAPK,
+		// The match's own source first, then the related vulnerability's.
+		References: []string{
+			"https://security.alpinelinux.org/vuln/CVE-2020-28928", "https://nvd.nist.gov/vuln/detail/CVE-2020-28928",
+		},
+		PackageName: muslName, PackageVersion: muslVersion, PackageType: typeAPK,
 		EPSSPermille: pm(6), EPSSDate: epssDate,
 		CVSS: []CVSS{{Version: cvss31, Vector: "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H"}},
 	},
 	{
 		VulnerabilityID: "CVE-2025-26519", PackageID: muslPackageID, Severity: severityHigh, FixState: "unknown",
+		References:  []string{"https://nvd.nist.gov/vuln/detail/CVE-2025-26519"},
 		PackageName: muslName, PackageVersion: muslVersion, PackageType: typeAPK,
 		EPSSPermille: pm(3), EPSSDate: epssDate,
 		// Two scores of one version stay two entries: they are different vectors.
@@ -92,6 +97,7 @@ var goldenMatches = []Match{
 		// Grype's own list of known exploited vulnerabilities names this one, and NVD names no fix.
 		VulnerabilityID: brotliCVE, PackageID: brotliPackageID, Severity: "Critical", FixState: "unknown",
 		KnownExploited: true, EPSSPermille: pm(826), EPSSDate: epssDate,
+		References:  []string{"https://nvd.nist.gov/vuln/detail/CVE-2026-111497"},
 		PackageName: "brotli-libs", PackageVersion: "1.0.9-r1", PackageType: typeAPK,
 		CVSS: []CVSS{
 			{Version: cvss31, Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
@@ -101,6 +107,7 @@ var goldenMatches = []Match{
 	{
 		// A match that says nothing of a fix has an empty state, which the wrapper keeps.
 		VulnerabilityID: "CVE-2026-40200", PackageID: muslPackageID, Severity: severityHigh, FixState: "",
+		References:  []string{"https://nvd.nist.gov/vuln/detail/CVE-2026-40200"},
 		PackageName: muslName, PackageVersion: muslVersion, PackageType: typeAPK,
 		EPSSPermille: pm(1), EPSSDate: epssDate,
 		CVSS: []CVSS{{Version: cvss31, Vector: "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H"}},
@@ -596,6 +603,16 @@ func TestMatchReadsAliasesAndTheSchemeOfTheConstraint(t *testing.T) {
 		"unique, sorted, and without the match's own ID")
 	require.Equal(t, []version.Format{version.SemanticFormat}, got[0].ConstraintFormats,
 		"semver and npm are one scheme, and an unknown one counts for nothing")
+}
+
+func TestMatchReadsTheSourcePagesOfTheVulnerabilityAndItsRelatedOnes(t *testing.T) {
+	const one = `{"vulnerability": {"id": "CVE-2026-1", "dataSource": "https://a.example/1", "severity": "High"},
+		"relatedVulnerabilities": [{"id": "GHSA-a", "dataSource": "https://b.example/1"}, {"id": "GHSA-b"}],
+		"artifact": {"id": "p1", "name": "n", "version": "0", "type": "deb"}}`
+	f := newFakeGrype(t, "cat <<'EOF'\n{\"matches\": ["+one+"]}\nEOF\n")
+	got, err := NewGrype(f.binary, t.TempDir()).Match(t.Context(), someSBOMPath)
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://a.example/1", "https://b.example/1"}, got[0].References)
 }
 
 func TestMatchKeepsEveryConstraintSchemeThatDiffers(t *testing.T) {

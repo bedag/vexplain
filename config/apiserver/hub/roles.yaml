@@ -11,6 +11,7 @@ rules:
   resources:
   - evidences
   - results
+  - ledgerentries
   verbs:
   - get
   - list

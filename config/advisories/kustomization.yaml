@@ -1,0 +1,11 @@
+# The advisories server, an MCP server of the triage plane that fetches public advisory pages, with the names before
+# the install's prefix: its Deployment, its Service and its ServiceAccount are all vexplain-advisories once an install
+# has given them its prefix vexplain-. It has no role: it asks the cluster for nothing. make deploy's set-images sets
+# the image, as it does the manager's.
+#
+# Its MCPServer is the component registration, which an install names after name-prefix, so that it stays advisories.
+resources:
+- service_account.yaml
+- service.yaml
+- deployment.yaml
+- network_policy.yaml

@@ -55,16 +55,32 @@ contract and the built-in collectors.
 
 - In every mode, the manager runs the controllers of `OperatorConfig` and `Collector`, which reads
   `CollectorRuntimeConfig`, and the collectors' streams, with the role `manager-role`. In the modes that run the hub,
-  the default `HubAndSpoke` and `Hub`, it also runs the controllers of `Spoke`, `Rule` and `Playbook`, the engine, the
-  report builder, the copier of its own cluster's evidence and the collectors' operations, with the role
-  `manager-hub`. The default and hub installs bind the manager both roles, and the spoke install only
-  `manager-role`, so a spoke's manager holds no hub rights but one: until phase 6, `manager-role` still grants get and
-  patch on the hub's APIService, `v1alpha1.fleet.vexplain.bedag.ch`, by name.
+  the default `HubAndSpoke` and `Hub`, it also runs the controllers of `Spoke`, `Rule`, `Playbook` and `AgentProfile`,
+  the engine, the report builder, the copier of its own cluster's evidence, the collectors' operations and the triage
+  controller, with the role `manager-hub`. The default and hub installs bind the manager both roles, and the spoke
+  install only `manager-role`, so a spoke's manager holds no hub rights but one: `manager-role` grants nothing on the
+  `fleet` and `triage` groups, nor on Rules, Playbooks, Spokes, ModelConfigs and AgentProfiles, and until phase 6 it
+  still grants get and patch on the APIServices of both API groups by name, the hub's
+  `v1alpha1.fleet.vexplain.bedag.ch` among them.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
-- The triage plane returns in phase 7. Its code is parked in `_parked/triage`, outside every build, and the manager
-  runs no `ModelConfig` and no `AgentProfile` controller until then.
 - [`docs/remote-spokes.md`](docs/remote-spokes.md) describes the system as it was before V1, and phase 6 rewrites it.
+
+Phase 7 added the triage plane. A playbook with a `triage` section sends the findings that its rules leave open to an
+agent, once an Investigation selects them. The agent works through `vexplain-mcp`, which gives it the case, reads
+evidence and calls tools for it, records everything in a ledger of the hub API server and checks every proposal. Its
+run ends in an `Assessment`: a proposal with its reasons, or no verdict. A proposed fail counts at once, and a pass waits
+until a person decides with a `Verdict`, for one Assessment or for thousands:
+
+```sh
+kubectl get assessments -l triage.vexplain.bedag.ch/outcome=Pass
+kubectl get verdicts
+```
+
+The triage plane runs on the hub, in the default and the hub install: `vexplain-mcp`, `vexplain-agent`, which drives a
+model that speaks the OpenAI API, and an advisories server. It needs a `ModelConfig` and the API key in a Secret, and
+spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through it. Decisions don't
+show in reports yet, and the agent doesn't learn from earlier decisions.
 
 ## Development
 
@@ -85,14 +101,19 @@ The default and hub installs run both API servers, and the spoke install runs th
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which
 the collector fills by download and updates every six hours.
 
+The default and hub installs also deploy the triage plane's `vexplain-mcp`, `vexplain-agent` and advisories server, under
+`mcp:latest`, `agent:latest` and `advisories:latest` unless `MCP_IMG`, `AGENT_IMG` and `ADVISORIES_IMG` name others.
+
 `make test-e2e` runs on a kind cluster of its own, with its own kubeconfig, `bin/kind-e2e.kubeconfig`, and a local
 registry, `vexplain-e2e-registry` on `127.0.0.1:5001`. A passing run deletes the cluster, the kubeconfig and the
-registry, and `make cleanup-test-e2e` deletes them after a failing one. Run `make help` for every target.
+registry, and `make cleanup-test-e2e` deletes them after a failing one. `KIND_CLUSTER` and `E2E_KUBECONFIG` name another
+cluster and kubeconfig, to run a second checkout's suite beside this one. Run `make help` for every target.
 
 ## Documentation
 
 - [Architecture](docs/design/architecture.md) and the [data plane](docs/design/data-plane.md)
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
+- [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
 - [Decision records](docs/decisions/README.md)
 - [Implementation plans](docs/plans/), one per phase
 - [AGENTS.md](AGENTS.md), the conventions for contributors and coding agents

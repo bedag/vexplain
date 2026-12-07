@@ -12,6 +12,7 @@ labels:
   includeSelectors: true
 
 patches:
+# The kept store holds what can't be rebuilt, beside store.db on the same volume, so a wipe of store.db leaves it alone.
 # The hub's limits follow its memory (see the base): requests of up to 68 MiB, so that the largest record that the hub
 # takes, 50 MiB after compression, fits once its gzipped data is base64 in JSON, a third larger. Four writes and sixteen
 # reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a bound that
@@ -20,6 +21,9 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --mode=hub
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --kept-sqlite-path=/var/lib/vexplain/kept.db
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --max-request-bytes=71303168

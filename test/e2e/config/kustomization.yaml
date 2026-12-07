@@ -1,7 +1,8 @@
 # The install of the end-to-end suite, in the namespace of the default install: the CRDs, the RBAC, with the role of the
 # controllers that only the hub runs and the scanner's defaults of the collectors' ceilings, the manager, both API
-# servers, the spoke's and the hub's, and the built-in collectors, as the default install runs them, with the settings
-# of a cluster that has no internet and a registry of its own.
+# servers, the spoke's and the hub's, the triage plane's vexplain-mcp, vexplain-agent and advisories server, and the
+# built-in collectors, as the default install runs them, with the settings of a cluster that has no internet and a
+# registry of its own.
 namespace: vexplain-system
 resources:
 - ../../../config/crd
@@ -11,13 +12,17 @@ resources:
 - ../../../config/manager
 - ../../../config/apiserver/spoke
 - ../../../config/apiserver/hub
+- ../../../config/triage
 # Components run in their order: name-prefix gives the resources above the prefix vexplain-, as in config/default;
-# defaults then adds the built-in collectors under their own names, and scope the OperatorConfig, which puts only the
-# namespaces that phase 3's specs label in the collectors' scope; offline gives the vulnerabilities collector and the
-# scanner their settings.
+# defaults then adds the built-in collectors under their own names, registration the MCPServer of the advisories server
+# under its own, manager-urls the addresses of vexplain-mcp and vexplain-agent for the manager, and scope the
+# OperatorConfig, which puts only the namespaces that phase 3's specs label in the collectors' scope; offline gives the
+# vulnerabilities collector and the scanner their settings.
 components:
 - ../../../config/default/name-prefix
 - ../../../config/default/defaults
+- ../../../config/advisories/registration
+- ../../../config/triage/manager-urls
 - scope
 - ../offline
 # The images that the suite builds, which the Makefile's set-images would name here: kind loads them, but the
@@ -30,6 +35,15 @@ images:
   newTag: e2e
 - name: apiserver
   newName: example.com/vexplain-apiserver
+  newTag: e2e
+- name: mcp
+  newName: example.com/vexplain-mcp
+  newTag: e2e
+- name: agent
+  newName: example.com/vexplain-agent
+  newTag: e2e
+- name: advisories
+  newName: example.com/vexplain-advisories
   newTag: e2e
 - name: workloads
   newName: example.com/vexplain-workloads

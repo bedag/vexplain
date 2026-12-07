@@ -92,10 +92,13 @@ type apiServer struct {
 	fields map[string]any
 }
 
+// componentLabel tells the pods of the install's servers apart.
+const componentLabel = "app.kubernetes.io/component"
+
 var (
 	spokeServer = apiServer{
 		deployment:   "vexplain-spoke-apiserver",
-		pods:         client.MatchingLabels{"app.kubernetes.io/component": "spoke-apiserver"},
+		pods:         client.MatchingLabels{componentLabel: "spoke-apiserver"},
 		apiService:   "apiservice/v1alpha1.cluster.vexplain.bedag.ch",
 		groupVersion: clusterv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "evidences.cluster.vexplain.bedag.ch",
@@ -103,7 +106,7 @@ var (
 	}
 	hubServer = apiServer{
 		deployment:   "vexplain-hub-apiserver",
-		pods:         client.MatchingLabels{"app.kubernetes.io/component": "hub-apiserver"},
+		pods:         client.MatchingLabels{componentLabel: "hub-apiserver"},
 		apiService:   "apiservice/v1alpha1.fleet.vexplain.bedag.ch",
 		groupVersion: fleetv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "evidences.fleet.vexplain.bedag.ch",

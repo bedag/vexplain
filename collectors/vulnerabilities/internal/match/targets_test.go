@@ -146,6 +146,38 @@ func TestAliasesAreUniqueSortedBoundedAndNeverTheMatchesOwnID(t *testing.T) {
 	}, m.Aliases, "the first 8 of the sorted list, without the match's own ID, an empty alias or one that is too long")
 }
 
+func TestReferencesAreHttpsUniqueSortedAndBounded(t *testing.T) {
+	const own, a, b, c, d, e = "https://z.example/own", "https://a.example", "https://b.example", "https://c.example",
+		"https://d.example", "https://e.example"
+	refs := func(in ...string) []string {
+		m, _ := matchOf(grype.Match{VulnerabilityID: cve1, PackageID: "p1", PackageName: "n", PackageType: typeDeb,
+			References: in})
+		return m.References
+	}
+
+	require.Equal(t, []string{a, b}, refs(b, a, b), "sorted, each once")
+	require.Equal(t, []string{a}, refs("http://x.example", "", "https://", "https://"+strings.Repeat("x", 2041), a),
+		"http, empty, too short and 2049 bytes are left out")
+	require.Len(t, refs("https://" + strings.Repeat("x", 2040))[0], 2048, "2048 bytes stay")
+	require.Nil(t, refs(), "none, no member")
+	require.Nil(t, refs("http://x.example"))
+	require.Equal(t, []string{a, b, c, own}, refs(own, e, d, c, b, a),
+		"of six, the own source's page and the first 3 of the others")
+	require.Equal(t, []string{a, b, c, d}, refs("http://x.example", e, d, c, b, a),
+		"an own page that is left out takes no place")
+}
+
+func TestMergedReferencesAreTheSameWhateverTheOrder(t *testing.T) {
+	const last = "https://x.example"
+	a := grype.Match{References: []string{"https://m.example", last}}
+	b := grype.Match{References: []string{"https://k.example", last}}
+
+	want := []string{"https://k.example", "https://m.example", last}
+	require.Equal(t, want, mergeMatches(a, b).References)
+	require.Equal(t, want, mergeMatches(b, a).References)
+	require.Equal(t, a.References, mergeMatches(a, grype.Match{}).References)
+}
+
 func TestTheEnvelopeIsLeftOutWhereItWouldNeedCutting(t *testing.T) {
 	long := strings.Repeat("v", 300)
 	m, _ := matchOf(grype.Match{VulnerabilityID: long, PackageID: "p", PackageName: "n", PackageVersion: "1", PackageType: typeDeb})

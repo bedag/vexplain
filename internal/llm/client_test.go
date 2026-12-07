@@ -18,6 +18,7 @@ package llm_test
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -302,4 +303,28 @@ func TestCompleteMakesNoRequestForToolParametersThatAreNoJSON(t *testing.T) {
 
 	require.Error(t, err)
 	require.Zero(t, requests.Load())
+}
+
+// A config's RootCAs alone check the endpoint's certificate, for the client that New builds itself: an endpoint signed
+// by a test authority is reached with that authority, and refused with the system's roots or another authority.
+func TestCompleteChecksTheEndpointAgainstTheConfigsRoots(t *testing.T) {
+	server := serve(t, answer(completion))
+	signer := x509.NewCertPool()
+	signer.AddCert(server.Certificate())
+	other, err := x509.ParseCertificate(anotherAuthority(t))
+	require.NoError(t, err)
+	another := x509.NewCertPool()
+	another.AddCert(other)
+
+	for name, roots := range map[string]*x509.CertPool{"the system's roots": nil, "another authority": another} {
+		cfg := configFor(server)
+		cfg.RootCAs = roots
+		_, err := llm.New(cfg).Complete(t.Context(), ping())
+		require.ErrorIs(t, err, llm.ErrUnreachable, name)
+	}
+	cfg := configFor(server)
+	cfg.RootCAs = signer
+	response, err := llm.New(cfg).Complete(t.Context(), ping())
+	require.NoError(t, err)
+	require.Equal(t, "pong", response.Message.Content)
 }

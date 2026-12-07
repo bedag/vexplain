@@ -100,6 +100,9 @@ type Options struct {
 	Mode Mode
 	// SQLitePath is the SQLite database that holds the server's objects.
 	SQLitePath string
+	// KeptSQLitePath is the SQLite database that holds the hub's objects of the kinds that are kept, which can't be
+	// rebuilt; the hub needs it once a kind is kept, and the spoke takes none.
+	KeptSQLitePath string
 	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
 	MaxRequestBytes int64
 	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
@@ -129,13 +132,16 @@ func NewOptions() *Options {
 		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, Recommended: r}
 }
 
-// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --max-request-bytes, --max-requests-inflight,
-// --max-mutating-requests-inflight, and the generic server's.
+// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --max-request-bytes,
+// --max-requests-inflight, --max-mutating-requests-inflight, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
 		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
 	fs.StringVar(&o.SQLitePath, "sqlite-path", o.SQLitePath,
 		"The SQLite database that holds the server's objects, which the server creates when it is missing.")
+	fs.StringVar(&o.KeptSQLitePath, "kept-sqlite-path", o.KeptSQLitePath,
+		"The hub's SQLite database that holds the objects that can't be rebuilt, which the server creates when it is "+
+			"missing. A wipe of --sqlite-path leaves it alone.")
 	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
 		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
 	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
@@ -153,6 +159,13 @@ func (o *Options) Validate() []error {
 	}
 	if o.SQLitePath == "" {
 		errs = append(errs, errors.New("--sqlite-path is required"))
+	}
+	if o.Mode == ModeSpoke && o.KeptSQLitePath != "" {
+		errs = append(errs, errSpokeKeeps)
+	}
+	// A wipe of the one database would take the kept objects with it.
+	if o.KeptSQLitePath != "" && o.KeptSQLitePath == o.SQLitePath {
+		errs = append(errs, errors.New("--kept-sqlite-path must be another database than --sqlite-path"))
 	}
 	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
 	if o.MaxRequestBytes <= 0 {
@@ -192,11 +205,15 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 // The store check of New finds the SQL store's Err by its signature, so a change of it would drop the check silently.
 var _ interface{ Err() error } = (*sqlstore.Store)(nil)
 
-// New returns a server of mode's group over s, as config configures it. It stores no object whose encoding passes the
-// request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL store has, fails the server's
-// readiness and liveness while Err reports an error: a store that refuses writes after a commit that it couldn't settle
-// does so until it is opened again, so its pod is restarted, and its clients list again.
-func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (*genericapiserver.GenericAPIServer, error) {
+// errSpokeKeeps refuses a kept store to the spoke.
+var errSpokeKeeps = errors.New("--kept-sqlite-path is the hub's: the spoke keeps nothing that can't be rebuilt")
+
+// New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
+// The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. It stores no
+// object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL
+// store has, fails the server's readiness and liveness while Err reports an error: a store that refuses writes after a
+// commit that it couldn't settle does so until it is opened again, so its pod is restarted, and its clients list again.
+func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.Store) (*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion
 	var kinds []registry.Kind
 	switch mode {
@@ -207,8 +224,22 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (
 	default:
 		return nil, fmt.Errorf("unknown mode %q", mode)
 	}
-	if e, ok := s.(interface{ Err() error }); ok {
-		config.AddHealthChecks(healthz.NamedCheck("store", func(*http.Request) error { return e.Err() }))
+	keptResources := map[schema.GroupResource]bool{}
+	for _, k := range kinds {
+		if k.Kept {
+			keptResources[k.Resource] = true
+		}
+	}
+	switch {
+	case mode == ModeSpoke && kept != nil:
+		return nil, errSpokeKeeps
+	case len(keptResources) > 0 && kept == nil:
+		return nil, errors.New("--kept-sqlite-path is required: the hub keeps objects that can't be rebuilt")
+	}
+	for name, st := range map[string]store.Store{"store": s, "kept-store": kept} {
+		if e, ok := st.(interface{ Err() error }); ok {
+			config.AddHealthChecks(healthz.NamedCheck(name, func(*http.Request) error { return e.Err() }))
+		}
 	}
 	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
 		return genericapiserver.DefaultBuildHandlerChain(refuseEvidenceApply(h, gv.Group), c)
@@ -218,7 +249,8 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s store.Store) (
 		return nil, err
 	}
 	info, err := registry.APIGroupInfo(gv, kinds, Scheme, Codecs,
-		storage.RESTOptionsGetter{Store: s, Codec: Codecs.LegacyCodec(gv), MaxObjectBytes: config.MaxRequestBodyBytes})
+		storage.RESTOptionsGetter{Store: s, Kept: kept, KeptResources: keptResources, Codec: Codecs.LegacyCodec(gv),
+			MaxObjectBytes: config.MaxRequestBodyBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +283,8 @@ func refuseEvidenceApply(next http.Handler, group string) http.Handler {
 	})
 }
 
-// Run opens the store at SQLitePath with StoreOptions, serves from it until ctx ends, and closes it.
+// Run opens the store at SQLitePath, and the kept store at KeptSQLitePath when it is set, with StoreOptions, serves
+// from them until ctx ends, and closes them.
 func (o *Options) Run(ctx context.Context) (err error) {
 	config, err := o.Config()
 	if err != nil {
@@ -262,7 +295,16 @@ func (o *Options) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
-	srv, err := New(o.Mode, config, s)
+	var kept store.Store
+	if o.KeptSQLitePath != "" {
+		k, err := sqlstore.OpenSQLite(ctx, o.KeptSQLitePath, StoreOptions)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, k.Close()) }()
+		kept = k
+	}
+	srv, err := New(o.Mode, config, s, kept)
 	if err != nil {
 		return err
 	}

@@ -50,6 +50,20 @@ spec:
           spec:
             description: spec defines the desired state of OperatorConfig
             properties:
+              agent:
+                description: agent holds the switch of the agent. When it is absent,
+                  the agent is enabled.
+                properties:
+                  state:
+                    default: Enabled
+                    description: |-
+                      state is Enabled, the default, or Disabled, which stops the agent's work on every case. More values may follow;
+                      one that the operator doesn't know stops the agent too.
+                    enum:
+                    - Enabled
+                    - Disabled
+                    type: string
+                type: object
               clusterName:
                 default: local
                 description: |-

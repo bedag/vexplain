@@ -90,8 +90,9 @@ status:
 - **vexplain doesn't check** that a collector can read the resources it names. A collector may learn of a Service
   from a proxy's configuration rather than from the Kubernetes API.
 - **Rules combine evidence. A new collector is for work that needs I/O or heavy compute,** such as pulling an image
-  to build its SBOM, or checking an SBOM against a vulnerability database. A collector may read other collectors'
-  evidence and publish its own.
+  to build its SBOM, or checking an SBOM against a vulnerability database. A collector builds on another only through
+  evidence: its operation names the types it consumes, and vexplain passes it those records
+  ([collector API](collector-api.md), section 12).
 
 ## 3. Rules
 
@@ -302,8 +303,8 @@ spec:
 - **A warn finding is open.** The triage plane may take it; how is its design.
 - **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
   rules read it. The outcomes move only towards caution on their own: an agent's proposed fail shows at once, a
-  proposed pass only once a person accepts it. How they come back is designed with the triage plane; the data plane
-  is designed and built without it.
+  proposed pass only once a person accepts it. How they come back is in the
+  [triage plane](triage-plane.md#10-how-decisions-come-back); the data plane is designed and built without it.
 
 ## 6. The engine
 
@@ -535,8 +536,9 @@ build on them later **[call]**.
 - With SQLite, each server runs one replica.
 - **While a server is down,** deleting a namespace in its cluster waits, and discovery reports an unavailable group;
   both recover when it is back. Uninstalling removes the APIService first.
-- **Nothing in either store needs a backup.** A spoke that loses its store gets its reports again from the hub and
-  its evidence from its collectors; a hub that loses its store pulls and scans again.
+- **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
+  own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
+  that loses its store pulls and scans again.
 
 ### 8.3 What the hub's credential on a spoke allows
 
@@ -575,11 +577,11 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before. The
    hub's controllers run as their own Deployment beside the spoke's, and the hub's own cluster becomes a cluster entry
    like any other, with labels of its own.
-7. **The triage plane,** after its design.
+7. **The triage plane,** after [its design](triage-plane.md): built.
 8. **Metrics.**
 
 The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier
-goes in phase 1. The triage plane stays broken until phase 7; its code is parked in `_parked/triage`, outside every build.
+goes in phase 1.
 
 ## 11. Left to the builder
 

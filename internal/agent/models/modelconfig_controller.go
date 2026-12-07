@@ -15,12 +15,13 @@ limitations under the License.
 */
 
 // Package models holds the ModelConfig controller: it probes each model's endpoint with the API key of its labelled
-// Secret, and gives the agent the client configuration of a model. No binary runs it until the triage plane returns,
-// and its markers make no role, so the manager holds no right on the keys.
+// Secret, and gives the agent the client configuration of a model. vexplain-agent runs it, and its markers make that
+// binary's role alone, so the manager holds no right on the keys.
 package models
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
@@ -95,9 +96,9 @@ type ModelConfigReconciler struct {
 	Now func() time.Time
 }
 
-// The controller reads a ModelConfig and writes only its status, with an update, so it holds no
-// write access to the object itself and no finalizers right.
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=modelconfigs,verbs=get;list;watch
+// The controller reads a ModelConfig from the cache, which lists and watches and sends no get, and writes only its
+// status, with an update, so it holds no write access to the object itself and no finalizers right.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=modelconfigs,verbs=list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=modelconfigs/status,verbs=update
 
 // The events API files the ModelUnavailable event. The recorder creates the event, and patches it
@@ -256,11 +257,14 @@ func (r *ModelConfigReconciler) check(ctx context.Context, obj *configv1alpha1.M
 	cfg, err := r.clientConfig(ctx, obj)
 	var (
 		unknown  *unknownProviderError
+		invalid  *invalidBundleError
 		unusable *unusableSecretError
 	)
 	switch {
 	case errors.As(err, &unknown):
 		return result.failure(configv1alpha1.ReasonUnknownValue, err), nil
+	case errors.As(err, &invalid):
+		return result.failure(configv1alpha1.ReasonInvalid, err), nil
 	case errors.As(err, &unusable):
 		return result.failure(configv1alpha1.ReasonSecretNotFound, err), nil
 	case err != nil:
@@ -326,6 +330,14 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 		configv1alpha1.ProviderOpenAICompatible {
 		return llm.Config{}, &unknownProviderError{provider: provider}
 	}
+	// The admin's bundle is the word on who signed the endpoint, so it alone checks it.
+	var roots *x509.CertPool
+	if len(spec.CABundle) > 0 {
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(spec.CABundle) {
+			return llm.Config{}, &invalidBundleError{}
+		}
+	}
 	key, err := r.apiKey(ctx, spec.APIKeySecretRef)
 	if err != nil {
 		return llm.Config{}, err
@@ -337,12 +349,15 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 		Timeout:          seconds(ptr.Deref(spec.RequestTimeoutSeconds, defaultRequestTimeoutSeconds)),
 		MaxConcurrent:    int(ptr.Deref(spec.MaxConcurrentRequests, defaultMaxConcurrentRequests)),
 		TemperatureMilli: ptr.Deref(spec.TemperatureMilli, defaultTemperatureMilli),
+		RootCAs:          roots,
 	}, nil
 }
 
 // The API keys are read from the cache of CacheOptions, which holds only the Secrets of the operator's namespace that
-// carry the label, so the rule is a Role in that namespace. No binary runs the controller yet, so no role is made of it.
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch,namespace=vexplain-system
+// carry the label, so the rule is a Role in that namespace, and the cache lists and watches and sends no get. A rule
+// can't name a label, so the role reaches every Secret of the namespace, and the cache's selector keeps the others out
+// of the process.
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-system
 
 // apiKey reads the API key that ref names from its Secret in the operator's namespace. The key is
 // an llm.Secret from the moment it is read, so that it never enters a log line, a condition, an
@@ -390,6 +405,11 @@ func notFoundOrUnlabelled(key client.ObjectKey) error {
 type unusableSecretError struct{ reason string }
 
 func (e *unusableSecretError) Error() string { return e.reason }
+
+// invalidBundleError is the error for a caBundle that holds no certificate.
+type invalidBundleError struct{}
+
+func (*invalidBundleError) Error() string { return "spec.caBundle holds no PEM certificate" }
 
 // unknownProviderError is the error for a provider that this version of the operator doesn't
 // know.

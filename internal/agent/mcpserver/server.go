@@ -1,0 +1,422 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package mcpserver is vexplain-mcp: the MCP server through which an agent does everything for a case. It serves the
+// case, reads the hub's evidence for it, records every step in the run's ledger and takes the agent's submission after
+// checking it. It also gives a person, or a person's assistant, a read-only view of what the caller's own Kubernetes
+// rights allow. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
+// tool checks its own call, and the server keeps no state: what it knows is in the Kubernetes API, the hub and the
+// ledger.
+//
+// No error that a tool answers holds a secret, or the text of an error of the Kubernetes API or the hub: such an error
+// goes to the log, and the caller learns which step failed.
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"k8s.io/utils/clock"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/prompt"
+	"github.com/bedag/vexplain/internal/agent/proposal"
+)
+
+// Forwarder serves the tools of the MCP servers that a profile allows.
+type Forwarder interface {
+	// Allowed returns the names <server>__<tool> that the profile may call, sorted, as the Kubernetes API alone says:
+	// no MCP server is asked, so a case and a call are served whatever state the servers are in.
+	Allowed(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]string, error)
+	// Tools returns the tools that the profiles allow together, each once and named <server>__<tool>, with their
+	// descriptions and schemas. It asks the MCP servers, and is for a list of the tools alone: a server that can't be
+	// asked offers nothing, and is no error.
+	Tools(ctx context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error)
+	// Call calls <server>__<tool>. fromCase says whether an address appears in an Evidence entry of the run.
+	Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(address string) bool) ([]byte, error)
+}
+
+// Options are what the server reads and writes through.
+type Options struct {
+	// Client reads the Kubernetes API: Playbooks, AgentProfiles, Investigations and the operator namespace's ConfigMaps.
+	Client client.Client
+	// Reader reads the Assessment of a call without a cache, so that a call is judged by the hand-out as it is now.
+	Reader client.Reader
+	// Hub reads the hub API server: the Results of a case, which give the case its counts.
+	Hub client.Reader
+	// Ledger keeps the runs' entries.
+	Ledger ledger.Ledger
+	// Evidence reads the hub's records and what its catalog says of their types.
+	Evidence evidence.Reader
+	// Forwarder serves the tools of MCP servers; nil for none.
+	Forwarder Forwarder
+	// Authorizer creates the SubjectAccessReviews with which the people's tools ask whether a caller may read what the
+	// tool reads. Without it, a caller that is no runner gets no tool: nobody could say what it may read.
+	Authorizer client.Client
+	// Disabled says whether the agent must do no work.
+	Disabled func(ctx context.Context) (bool, error)
+	// BuiltinRunner is the caller that vexplain's own runner is, as identity.ServiceAccountName gives it.
+	BuiltinRunner string
+	// OperatorNamespace holds the ConfigMaps of instructions.
+	OperatorNamespace string
+	// Clock gives every entry its time, and tells whether a run's deadline has passed.
+	Clock clock.PassiveClock
+}
+
+// Server serves the case tools.
+type Server struct {
+	o      Options
+	tools  []tool
+	people []personTool
+	runs   runLocks
+}
+
+// runLocks lets one call of a run's runner at a time through the gate and its tool, so that what the gate saw of the ledger
+// still holds when the tool writes: a case is written once, a record is one entry, a second rejected proposal is the
+// second, and a second submission finds the run ended.
+//
+// shortcut: the lock is this process's, so calls of one run that reach two replicas at once aren't serialised. A case
+// or a record can then be written twice, which makes the run's hash differ from the triage controller's, two
+// proposals can each come back as the first, and two submissions can each be answered as the one that ended the run,
+// of which the ledger counts the earlier. Run one replica, or take a lease per run in the Kubernetes API.
+type runLocks struct {
+	mu   sync.Mutex
+	held map[runKey]*runLock
+}
+
+// runKey names what a lock serialises: the calls of one caller for one handle. The caller is part of the key because
+// the lock is taken before the gate has said whose the case is. Keyed by the handle alone, a caller that names
+// another runner's case would wait behind that runner's calls, and learn from the wait that the case exists and is
+// being worked on, and its own calls would keep the runner waiting, up to the run's deadline. Every call that passes
+// the gate for a run has the same caller, the runner of the run's profile, so the calls that must not cross still
+// share a lock. What is left: two callers are both a run's runner only if the profile's runner is edited in the
+// middle of the run, and their calls then aren't serialised.
+type runKey struct{ caller, handle string }
+
+// runLock is the lock of one run: a token that a call takes, and the calls that hold or wait for it, so that the lock
+// goes with its last call and the locks of ended runs don't pile up.
+type runLock struct {
+	token chan struct{}
+	calls int
+}
+
+// lock waits until no other call of the key's caller for its handle is served, and returns what releases the run. It
+// gives up when the call's context ends, with an error that says nothing of any case.
+func (l *runLocks) lock(ctx context.Context, key runKey) (unlock func(), err error) {
+	l.mu.Lock()
+	if l.held == nil {
+		l.held = map[runKey]*runLock{}
+	}
+	run := l.held[key]
+	if run == nil {
+		run = &runLock{token: make(chan struct{}, 1)}
+		l.held[key] = run
+	}
+	run.calls++
+	l.mu.Unlock()
+
+	leave := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if run.calls--; run.calls == 0 {
+			delete(l.held, key)
+		}
+	}
+	select {
+	case run.token <- struct{}{}:
+		return func() { <-run.token; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, errors.New("the call ended while it waited for an earlier call of the caller's to be done")
+	}
+}
+
+// tool is one case tool: what tools/list says of it, the schema that its arguments must match, and what it does for a
+// call that passed the gate.
+type tool struct {
+	definition *mcp.Tool
+	schema     *jsonschema.Schema
+	run        func(ctx context.Context, r *run, arguments json.RawMessage) (any, error)
+}
+
+// The case tools.
+const (
+	toolGetCase         = "get_case"
+	toolQueryEvidence   = "query_evidence"
+	toolSearchEvidence  = "search_evidence"
+	toolReadEvidence    = "read_evidence"
+	toolSubmitProposal  = "submit_proposal"
+	toolSubmitNoVerdict = "submit_no_verdict"
+)
+
+// The schemas of the tools' own arguments; newTool adds the case to each.
+const (
+	schemaObject     = `{"type": "object", "additionalProperties": false}`
+	schemaType       = `{"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence that the case's playbook names, such as ch.bedag.vexplain.sbom.v1alpha1."}`
+	queryEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type"], "properties": {
+  "type": ` + schemaType + `,
+  "key": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "The name that the playbook's key gives for the type. It is never needed, and no other name is taken."}}}`
+	searchEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "query"], "properties": {
+  "type": ` + schemaType + `,
+  "query": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Text that a path or a value holds, ignoring case. Separate several terms with |: any of them matches."}}}`
+	readEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
+  "id": {"type": "string", "maxLength": 16, "pattern": "^ev-[1-9][0-9]*$", "description": "The entry's ID, such as ev-3."},
+  "offset": {"type": "integer", "minimum": 0, "description": "The byte to read from: the bytes that you have. Without it, 0."},
+  "limit": {"type": "integer", "minimum": 1, "description": "The most bytes to return. Without it, as many as a tool's result holds."}}}`
+)
+
+// The arguments that every tool, or a submission, takes beside its own, as the properties of a schema.
+const (
+	// caseArg names the case of a call. Its length is at most that of an Assessment's name, a dot, eight hex digits of
+	// its UID, a dot and an attempt.
+	caseArg = `{"case": {"type": "string", "minLength": 1, "maxLength": 273, "description": "The case's handle, as the message that handed the case out gave it."}}`
+	// runnerArgs are what a runner adds to a submission: what the run took of its model.
+	runnerArgs = `{
+  "usage": {"type": "object", "additionalProperties": false, "description": "What the run took of its model. The runner sets it.", "properties": {
+    "steps": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "inputTokens": {"type": "integer", "minimum": 0},
+    "outputTokens": {"type": "integer", "minimum": 0}}},
+  "model": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The model of the run. The runner sets it."}}`
+	// reasonArg is the argument with which vexplain's own runner names the limit that ended a run.
+	reasonArg = `{"reason": {"type": "string", "maxLength": 32, "description": "The limit that ended the run. vexplain's own runner sets it, and no other caller's counts."}}`
+)
+
+// New returns the server over o.
+func New(o Options) *Server {
+	s := &Server{o: o}
+	s.tools = []tool{
+		newTool(toolGetCase, "Read the case: its finding, the counts of its results, the records that it includes, "+
+			"the instructions and the limits. Call it first.", schemaObject, s.getCase),
+		newTool(toolQueryEvidence, "Read the hub's records of a type that the case's playbook names, about the case's "+
+			"subject or the subject that the playbook's key names. Each record is an entry of the ledger.", queryEvidenceArg, s.queryEvidence),
+		newTool(toolSearchEvidence, "Search the records of a type that the run holds. Returns the paths and values "+
+			"that match, at most 50, each with its record's entry.", searchEvidenceArg, s.searchEvidence),
+		newTool(toolReadEvidence, "Read on in an entry that was cut.", readEvidenceArg, s.readEvidence),
+		newTool(toolSubmitProposal, "End the run with a proposal. It is checked first: a proposal that the check "+
+			"refuses comes back once with what it lacks.", string(proposal.Schema()), s.submitProposal, runnerArgs),
+		newTool(toolSubmitNoVerdict, "End the run without a proposal, when the evidence can't settle the case.",
+			string(proposal.NoVerdictSchema()), s.submitNoVerdict, runnerArgs, reasonArg),
+	}
+	s.people = s.peopleTools()
+	return s
+}
+
+// newTool returns the tool, whose arguments are those of the schema, the case, and more: each a JSON object of
+// properties. A schema that isn't one is a mistake of this package, which every test of it finds.
+func newTool(name, description, schema string, run func(context.Context, *run, json.RawMessage) (any, error),
+	more ...string) tool {
+	raw, err := withCase([]byte(schema), more...)
+	if err != nil {
+		panic(fmt.Errorf("the schema of %s: %w", name, err))
+	}
+	return tool{
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		schema:     compile(name, raw),
+		run:        run,
+	}
+}
+
+// compile returns the schema that a tool's arguments must match. A schema that doesn't compile is a mistake of this
+// package, which every test of it finds.
+func compile(name string, raw json.RawMessage) *jsonschema.Schema {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		panic(fmt.Errorf("the schema of %s: %w", name, err))
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("urn:vexplain:"+name, doc); err != nil {
+		panic(fmt.Errorf("the schema of %s: %w", name, err))
+	}
+	return compiler.MustCompile("urn:vexplain:" + name)
+}
+
+// withCase returns the schema of a tool's arguments, a JSON object, with the case, and more, each a JSON object of
+// properties, added to its properties, and the case required before what the schema requires itself. A schema with
+// an argument named case of its own, in whatever letters' case, is refused: the name is the handle's.
+func withCase(schema []byte, more ...string) (json.RawMessage, error) {
+	object, properties := map[string]any{}, map[string]any{}
+	if err := json.Unmarshal(schema, &object); err != nil {
+		return nil, err
+	}
+	if own, isObject := object["properties"].(map[string]any); isObject {
+		properties = own
+	}
+	for name := range properties {
+		if strings.EqualFold(name, "case") {
+			return nil, fmt.Errorf("the schema has an argument %q of its own", name)
+		}
+	}
+	for _, added := range append([]string{caseArg}, more...) {
+		if err := json.Unmarshal([]byte(added), &properties); err != nil {
+			return nil, err
+		}
+	}
+	object["properties"] = properties
+	required, _ := object["required"].([]any)
+	object["required"] = append([]any{"case"}, required...)
+	// A map's keys are written in their order, in which case comes before every other argument of the case tools.
+	return json.Marshal(object)
+}
+
+// Handler serves /mcp, stateless: every request carries a token for identity.AudienceMCP, which verify reviews. A
+// TokenReview returns no expiry, so a token without one is taken, and every request is reviewed anew.
+func (s *Server) Handler(verify auth.TokenVerifier) http.Handler {
+	served := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{Stateless: true})
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(served))
+	return mux
+}
+
+// serverFor returns the MCP server of one request: the case tools and the tools of MCP servers for a caller that is a
+// runner, the people's view for any other caller, and no tool at all when who the caller is can't be told.
+func (s *Server) serverFor(request *http.Request) *mcp.Server {
+	// The capability is stated, so that a caller without tools gets an empty list and no error. A stateless server
+	// can't tell anybody that its list changed.
+	server := mcp.NewServer(&mcp.Implementation{Name: identity.AudienceMCP, Version: prompt.ContractVersion},
+		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
+	info := auth.TokenInfoFromContext(request.Context())
+	if info == nil || info.UserID == "" {
+		return server
+	}
+	isRunner, err := s.runner(request.Context(), info.UserID)
+	switch {
+	case err != nil:
+		// A runner could be taken for a person, who may be given tools that a runner never gets.
+		logf.FromContext(request.Context()).Error(err, "Could not list the AgentProfiles, so a caller gets no tools")
+		return server
+	case !isRunner:
+		s.addPeople(server, info)
+		return server
+	}
+	caller := info.UserID
+	for _, t := range s.tools {
+		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.call(ctx, caller, t, call.Params.Arguments), nil
+		})
+	}
+	if s.o.Forwarder != nil {
+		server.AddReceivingMiddleware(s.forwarding(caller))
+	}
+	return server
+}
+
+// runner says whether the caller is a runner: vexplain's own, or the agent of any AgentProfile. It is an error when the
+// profiles can't be read and the caller isn't vexplain's own: then nobody knows.
+func (s *Server) runner(ctx context.Context, caller string) (bool, error) {
+	if caller == "" {
+		return false, nil
+	}
+	if caller == s.o.BuiltinRunner {
+		return true, nil
+	}
+	var profiles configv1alpha1.AgentProfileList
+	if err := s.o.Client.List(ctx, &profiles); err != nil {
+		return false, err
+	}
+	for i := range profiles.Items {
+		if runnerOf(&profiles.Items[i], s.o.BuiltinRunner) == caller {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// errArguments refuses arguments that match their schema and that a tool still can't read: JSON Schema takes a number
+// as an integer that Go doesn't, such as 1.0 or one past 64 bits.
+var errArguments = errors.New("the arguments hold a number that is too large, or an integer written with a fraction")
+
+// maxErrorLength is the most of an error's text that a tool answers, in characters.
+const maxErrorLength = 4096
+
+// call answers one call of a case tool.
+func (s *Server) call(ctx context.Context, caller string, t tool, arguments json.RawMessage) *mcp.CallToolResult {
+	answer, err := s.answer(ctx, caller, t, arguments)
+	return s.result(ctx, answer, err)
+}
+
+// result returns what a call answers: the answer as JSON text, or a tool error that says why the call was refused.
+func (s *Server) result(ctx context.Context, answer any, err error) *mcp.CallToolResult {
+	var text []byte
+	if err == nil {
+		if text, err = json.Marshal(answer); err != nil {
+			err = s.unavailable(ctx, "write the result", err)
+		}
+	}
+	if err != nil {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{
+			Text: clip(err.Error(), maxErrorLength)}}}
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}
+}
+
+// checked returns the arguments of a call of the tool, which must match its schema; none are the empty object.
+func checked(schema *jsonschema.Schema, tool string, arguments json.RawMessage) (json.RawMessage, error) {
+	// A client may leave the arguments out, or send null, of a tool that takes none.
+	if trimmed := bytes.TrimSpace(arguments); len(trimmed) == 0 || string(trimmed) == "null" {
+		arguments = json.RawMessage(`{}`)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(arguments))
+	if err != nil {
+		return nil, errors.New("the arguments are not JSON")
+	}
+	if err := schema.Validate(doc); err != nil {
+		// The error quotes the caller's own arguments, and nothing else.
+		return nil, fmt.Errorf("the arguments of %s don't match its schema: %w", tool, err)
+	}
+	return arguments, nil
+}
+
+// answer checks the arguments against the tool's schema, then the call at the gate, and only then runs the tool. One
+// call of a run is at the gate or in its tool at a time.
+func (s *Server) answer(ctx context.Context, caller string, t tool, arguments json.RawMessage) (any, error) {
+	arguments, err := checked(t.schema, t.definition.Name, arguments)
+	if err != nil {
+		return nil, err
+	}
+	var named struct {
+		Case string `json:"case"`
+	}
+	if err := json.Unmarshal(arguments, &named); err != nil {
+		return nil, errArguments
+	}
+	r, unlock, err := s.gated(ctx, caller, named.Case)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return t.run(ctx, r, arguments)
+}
+
+// unavailable logs why a step failed and returns the error that the caller gets, which names the step alone: the text
+// of an error of the Kubernetes API, the hub or the ledger is not the caller's to read.
+func (s *Server) unavailable(ctx context.Context, step string, err error) error {
+	logf.FromContext(ctx).Error(err, "Could not serve a call of a case tool", "step", step)
+	return fmt.Errorf("vexplain-mcp could not %s: try again", step)
+}

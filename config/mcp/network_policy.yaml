@@ -1,0 +1,23 @@
+# vexplain-mcp serves /mcp on 8443 to whoever presents a token for its audience: vexplain's own runner beside it, a
+# foreign agent or a person's assistant from anywhere. Who a caller is, and what it gets, is decided by its token on
+# every call, so the port is open to all, and it is the only port of these pods that anything reaches.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+  name: allow-callers-to-mcp
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vexplain
+      app.kubernetes.io/component: mcp
+  policyTypes:
+  - Ingress
+  ingress:
+  - ports:
+    - port: 8443
+      protocol: TCP

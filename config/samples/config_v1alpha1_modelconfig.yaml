@@ -20,8 +20,13 @@ spec:
   apiKeySecretRef:
     name: llm-api-key
     key: api-key
+  # caBundle holds the PEM certificates, in base64, that the endpoint's certificate is checked against, and then they
+  # alone, in the runner's requests and in the probe. Without it, the system's roots check it. For an endpoint with a
+  # certificate of your own authority:
+  # caBundle: LS0t...
   # contextWindowTokens is the model's context window, in tokens, as its documentation states it.
-  # An AgentProfile that uses the model is Ready only when its limits fit in it.
+  # An AgentProfile that uses the model is Ready only when the window is stated. vexplain's runner compacts and stops by
+  # it: keep the profile's limits within it, since vexplain doesn't check that they fit.
   contextWindowTokens: 200000
   # The request settings, and how often the endpoint is probed, with their defaults:
   # requestTimeoutSeconds: 60

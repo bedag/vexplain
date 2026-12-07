@@ -102,6 +102,17 @@
             "maxLength": 64
           }
         },
+        "references": {
+          "description": "The pages that the vulnerability's sources name as their own, each an https URL, each once, sorted.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "pattern": "^https://",
+            "minLength": 9,
+            "maxLength": 2048
+          }
+        },
         "knownExploited": {
           "description": "True when the source lists the vulnerability as known to be exploited.",
           "type": "boolean"

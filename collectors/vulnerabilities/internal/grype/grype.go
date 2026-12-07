@@ -64,6 +64,9 @@ type Match struct {
 	// Aliases are the IDs of the related vulnerabilities, such as the GHSA ID of a CVE: each once, sorted, and
 	// never the match's own ID.
 	Aliases []string
+	// References are the source pages that Grype names for the vulnerability, as it writes them: the match's own
+	// first, then each related vulnerability's. A source without a page adds none.
+	References []string
 	// ConstraintFormats are the version schemes that the constraints of the match's details name, each once, in
 	// the order of the details. A constraint names the scheme that Grype compared the package's version in, such as
 	// semver for an npm package, which the package type alone doesn't tell. A scheme that Grype calls unknown is
@@ -214,7 +217,7 @@ func (h *head) String() string {
 
 // grypeOutput is what the vulnerabilities collector reads of the JSON that Grype prints for a match: the list of
 // matches, and of each match the vulnerability's ID, severity, fix, known exploitation and CVSS vectors, and the
-// package. Everything else, such as descriptions, URLs and the scores' values, is skipped.
+// package. Everything else, such as descriptions, other URLs and the scores' values, is skipped.
 type grypeOutput struct {
 	// Matches is a pointer, so that a missing list or a null can be told from an empty one.
 	Matches *[]grypeMatch `json:"matches"`
@@ -222,8 +225,9 @@ type grypeOutput struct {
 
 type grypeMatch struct {
 	Vulnerability struct {
-		ID       string `json:"id"`
-		Severity string `json:"severity"`
+		ID         string `json:"id"`
+		DataSource string `json:"dataSource"`
+		Severity   string `json:"severity"`
 		// KnownExploited is Grype's list of the CISA catalog's entries for the vulnerability, and
 		// null for a vulnerability that is on no list. Grype's database carries the catalog, so the
 		// collector fetches no feed of its own.
@@ -245,7 +249,8 @@ type grypeMatch struct {
 		} `json:"fix"`
 	} `json:"vulnerability"`
 	RelatedVulnerabilities []struct {
-		ID string `json:"id"`
+		ID         string `json:"id"`
+		DataSource string `json:"dataSource"`
 	} `json:"relatedVulnerabilities"`
 	MatchDetails []struct {
 		// Found is what was matched on. Its shape depends on the kind of match, so it is read leniently.
@@ -302,7 +307,13 @@ func (c *cli) Match(ctx context.Context, sbomPath string) ([]Match, error) {
 				match.CVSS = append(match.CVSS, vector)
 			}
 		}
+		if m.Vulnerability.DataSource != "" {
+			match.References = append(match.References, m.Vulnerability.DataSource)
+		}
 		for _, related := range m.RelatedVulnerabilities {
+			if related.DataSource != "" {
+				match.References = append(match.References, related.DataSource)
+			}
 			if related.ID != "" && related.ID != match.VulnerabilityID {
 				match.Aliases = append(match.Aliases, related.ID)
 			}

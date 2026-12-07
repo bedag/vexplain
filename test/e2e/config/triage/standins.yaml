@@ -1,0 +1,286 @@
+# The stand-ins of the triage specs, from the image that the suite builds from test/e2e/triage, each serving HTTPS on
+# 8443 with the suite's certificate, which the suite writes into the Secret e2e-triage-tls at run time: the scripted
+# model, the foreign agent and the advisories stand-in. The suite also writes the model's API key, the advisories
+# stand-in's header and the ConfigMap of the scripts, which the model and the foreign agent read through the API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: e2e-model
+  namespace: vexplain-system
+---
+# The foreign agent's own identity, which its AgentProfile names, and with which it calls vexplain-mcp.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: e2e-foreign-agent
+  namespace: vexplain-system
+---
+# The person whose read-only call of vexplain-mcp's people's view a spec makes.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: e2e-reviewer
+  namespace: vexplain-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: e2e-triage-scripts
+  namespace: vexplain-system
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [e2e-triage-scripts]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: e2e-triage-scripts
+  namespace: vexplain-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: e2e-triage-scripts
+subjects:
+- kind: ServiceAccount
+  name: e2e-model
+  namespace: vexplain-system
+- kind: ServiceAccount
+  name: e2e-foreign-agent
+  namespace: vexplain-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: e2e-triage-reviewer
+rules:
+- apiGroups: [triage.vexplain.bedag.ch]
+  resources: [assessments]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-triage-reviewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: e2e-triage-reviewer
+subjects:
+- kind: ServiceAccount
+  name: e2e-reviewer
+  namespace: vexplain-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-model
+  namespace: vexplain-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: e2e-model
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: e2e-model
+    spec:
+      serviceAccountName: e2e-model
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: main
+        image: example.com/vexplain-e2e-triage:e2e
+        args: [--serve=model]
+        env:
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: e2e-model-key
+              key: apiKey
+        ports:
+        - containerPort: 8443
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/e2e/tls
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          secretName: e2e-triage-tls
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-foreign-agent
+  namespace: vexplain-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: e2e-foreign-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: e2e-foreign-agent
+    spec:
+      serviceAccountName: e2e-foreign-agent
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: main
+        image: example.com/vexplain-e2e-triage:e2e
+        args: [--serve=agent]
+        env:
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        ports:
+        - containerPort: 8443
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/e2e/tls
+          readOnly: true
+        - name: token
+          mountPath: /var/run/secrets/e2e
+          readOnly: true
+        - name: ca
+          mountPath: /etc/vexplain/ca
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          secretName: e2e-triage-tls
+      # The agent's token for vexplain-mcp, of its audience.
+      - name: token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: vexplain-mcp
+              path: token
+              expirationSeconds: 3600
+      # vexplain's authority, which the manager publishes, checks vexplain-mcp's certificate.
+      - name: ca
+        configMap:
+          name: vexplain-ca
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-advisories
+  namespace: vexplain-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: e2e-advisories
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: e2e-advisories
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: main
+        image: example.com/vexplain-e2e-triage:e2e
+        args: [--serve=advisories]
+        env:
+        - name: AUTHORIZATION
+          valueFrom:
+            secretKeyRef:
+              name: e2e-advisories-header
+              key: value
+        ports:
+        - containerPort: 8443
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/e2e/tls
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          secretName: e2e-triage-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-model
+  namespace: vexplain-system
+spec:
+  selector:
+    app.kubernetes.io/component: e2e-model
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-foreign-agent
+  namespace: vexplain-system
+spec:
+  selector:
+    app.kubernetes.io/component: e2e-foreign-agent
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-advisories
+  namespace: vexplain-system
+spec:
+  selector:
+    app.kubernetes.io/component: e2e-advisories
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443

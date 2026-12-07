@@ -281,6 +281,195 @@ spec:
                 - message: 'subject is immutable: delete the playbook and create it
                     again'
                   rule: self == oldSelf
+              triage:
+                description: triage lets an agent investigate the findings that the
+                  rules leave open. Without it, the playbook has no cases.
+                properties:
+                  agentProfileRef:
+                    description: 'agentProfileRef names the AgentProfile that investigates
+                      the cases: the runner, its MCP servers and its limits.'
+                    properties:
+                      name:
+                        description: name is the name of the AgentProfile.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  evidence:
+                    description: evidence is all the evidence that the agent gets.
+                      Without it, the agent gets the finding alone.
+                    properties:
+                      include:
+                        description: include lists the types whose records are in
+                          the case from the start.
+                        items:
+                          description: TriageEvidenceType names the records of one
+                            type that the agent may read, as a rule's input names
+                            them.
+                          properties:
+                            key:
+                              description: |-
+                                key is CEL over case that gives the key of the records to read. Without it, the records are those about the
+                                case's subject.
+                              maxLength: 1024
+                              minLength: 1
+                              type: string
+                            type:
+                              description: type is the type of the evidence, named
+                                in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1alpha1.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
+                              type: string
+                          required:
+                          - type
+                          type: object
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: a type is named once across include and onDemand
+                          rule: self.all(x, self.exists_one(y, y.type == x.type))
+                      onDemand:
+                        description: onDemand lists the types whose records the agent
+                          may read when it wants them.
+                        items:
+                          description: TriageEvidenceType names the records of one
+                            type that the agent may read, as a rule's input names
+                            them.
+                          properties:
+                            key:
+                              description: |-
+                                key is CEL over case that gives the key of the records to read. Without it, the records are those about the
+                                case's subject.
+                              maxLength: 1024
+                              minLength: 1
+                              type: string
+                            type:
+                              description: type is the type of the evidence, named
+                                in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1alpha1.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+\.v[0-9]+((alpha|beta)[0-9]+)?$
+                              type: string
+                          required:
+                          - type
+                          type: object
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: a type is named once across include and onDemand
+                          rule: self.all(x, self.exists_one(y, y.type == x.type))
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a type is named once across include and onDemand
+                      rule: '!has(self.include) || !has(self.onDemand) || self.include.all(i,
+                        !self.onDemand.exists(o, o.type == i.type))'
+                  instructions:
+                    description: instructions are the use case's procedure.
+                    properties:
+                      configMapKeyRef:
+                        description: |-
+                          configMapKeyRef names the ConfigMap in the operator's namespace, and the key of its data, that hold the text. A
+                          ConfigMap that is missing, or holds no text under the key, is never replaced by other text.
+                        properties:
+                          key:
+                            description: key is the key of the ConfigMap's data that
+                              holds the text.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[-._a-zA-Z0-9]+$
+                            type: string
+                          name:
+                            description: name is the name of the ConfigMap.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      inline:
+                        description: inline is the text itself.
+                        maxLength: 16384
+                        minLength: 1
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: instructions are inline or from a ConfigMap, not both
+                      rule: '!(has(self.inline) && has(self.configMapKeyRef))'
+                  matchConditions:
+                    description: 'matchConditions narrow the playbook''s cases: a
+                      case is investigated only when every expression is true.'
+                    items:
+                      description: MatchCondition is a named CEL expression that a
+                        case must meet, as a ValidatingAdmissionPolicy's matchConditions.
+                      properties:
+                        expression:
+                          description: expression is the CEL, over case, that must
+                            be true.
+                          maxLength: 2048
+                          minLength: 1
+                          type: string
+                        name:
+                          description: name identifies the condition in the list.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - expression
+                      - name
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  validations:
+                    description: |-
+                      validations say what a pass or a skip that the agent proposes needs: each expression must be true. Without any,
+                      the agent proposes no pass and no skip, only fail and warn.
+                    items:
+                      description: |-
+                        TriageValidation is a named CEL expression that a proposed pass or skip must meet, with the message that a refused
+                        proposal gets, as a ValidatingAdmissionPolicy's validations.
+                      properties:
+                        expression:
+                          description: expression is the CEL that must be true.
+                          maxLength: 2048
+                          minLength: 1
+                          type: string
+                        message:
+                          description: message says why a proposal that fails the
+                            expression is refused.
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        name:
+                          description: name identifies the validation in the list.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - expression
+                      - message
+                      - name
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                required:
+                - agentProfileRef
+                type: object
             required:
             - report
             - rules

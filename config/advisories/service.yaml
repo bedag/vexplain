@@ -1,0 +1,20 @@
+# The manager issues the serving certificate for this Service's names, vexplain-advisories.<namespace>.svc and
+# .svc.cluster.local, so vexplain-mcp reaches the server under one of them: the MCPServer advisories names the first.
+apiVersion: v1
+kind: Service
+metadata:
+  name: advisories
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: advisories
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: advisories
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+    protocol: TCP

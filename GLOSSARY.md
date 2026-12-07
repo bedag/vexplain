@@ -55,3 +55,75 @@ _Avoid_: Registry, capabilities (one collector's part)
 The share of its **Subject** that a **Record**'s **Collector** could look at, in percent, as the **Evidence type**
 defines it.
 _Avoid_: Completeness, confidence
+
+## Data plane
+
+**Evidence**:
+**Records** as vexplain stores and serves them: one `Evidence` object per **Record**, a cluster's in its spoke API
+server and the fleet's in the hub API server.
+_Avoid_: Scan output, raw data
+
+**Rule**:
+A deterministic check over **Evidence** that settles a finding with an outcome, holds it open as a guard, or attaches properties as a note.
+_Avoid_: Policy check, filter
+
+**Playbook**:
+A use-case definition naming a **Subject** kind, report kinds, optional findings, and its **Rules**, which run in list order unless a priority says otherwise; it joins the data plane and the triage plane.
+_Avoid_: Pipeline, composition
+
+**Result**:
+The deterministic outcome (`pass`, `fail`, `warn`, `skip`, or `error`) of evaluating one **Playbook** on one finding of a **Subject** for one Kubernetes resource.
+_Avoid_: Finding status, sheet entry
+
+**Report**:
+The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster.
+_Avoid_: WorkloadReport, summary object
+
+## Triage plane
+
+**Investigation**:
+A person's request to have the open **Cases** of one **Playbook** investigated: which cases, how many, and when.
+_Avoid_: Scan job, query, alert rule
+
+**Case**:
+One finding of one **Playbook** on one **Subject**, judged once for every resource that shares the subject. It is open
+while one of its **Results** is warn.
+_Avoid_: Alert, ticket, workload finding
+
+**Agent**:
+A model that a **Runner** drives through one **Case**, with the evidence its playbook names and with tools.
+_Avoid_: Bot, worker
+
+**Runner**:
+The program that takes a **Case** over A2A and drives a model through it: vexplain's own, or a foreign one.
+_Avoid_: Worker, agent (the runner drives it)
+
+**Assessment**:
+The record of the **Agent**'s work on one **Case**: its **Proposal** with its claims, or why there is none. One per
+case, holding the latest run.
+_Avoid_: Agent run, job, verdict
+
+**Proposal**:
+What the **Agent** concluded about a **Case**: an outcome with a message and the claims it rests on. It settles
+nothing.
+_Avoid_: Verdict, decision
+
+**Verdict**:
+A person's decision: it selects **Assessments**, one or many, and states the outcome for them, confirming what the
+**Agent** proposed or overruling it. It replaces the VexStatement, and what it decides comes back into the data plane
+only as **Evidence**.
+_Avoid_: VexStatement, exception, suppression, review
+
+**In force**:
+Said of an **Assessment** that counts: made on the case's current evidence, and decided by a **Verdict**, or
+proposing a fail that no Verdict overruled.
+_Avoid_: Active, valid
+
+**Ledger**:
+Everything the **Agent** was given and everything it called during a run, in full, as entries (`ev-1`, `ev-2`, …)
+that are written once. Claims cite its entries.
+_Avoid_: Chat history, trace
+
+**MCPServer**:
+A tool server that the **Agent** may use through `vexplain-mcp`, registered by an administrator. Never a **Collector**.
+_Avoid_: ToolServer, MCP collector

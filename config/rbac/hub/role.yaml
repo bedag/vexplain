@@ -13,6 +13,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
   - clusterreports
@@ -34,7 +40,25 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
+  - agentprofiles
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - agentprofiles/status
+  - spokes/finalizers
+  - spokes/status
+  verbs:
+  - update
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
   - collectors
+  - modelconfigs
   - operatorconfigs
   - playbooks
   - rules
@@ -53,13 +77,6 @@ rules:
   - patch
   - update
 - apiGroups:
-  - config.vexplain.bedag.ch
-  resources:
-  - spokes/finalizers
-  - spokes/status
-  verbs:
-  - update
-- apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
   - evidences
@@ -71,6 +88,50 @@ rules:
   - list
   - update
   - watch
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - ledgerentries
+  verbs:
+  - delete
+  - list
+  - watch
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - assessments
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - assessments/status
+  - investigations/status
+  - verdicts/status
+  verbs:
+  - update
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - investigations
+  verbs:
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - verdicts
+  verbs:
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -81,8 +142,34 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - configmaps
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resourceNames:
+  - vexplain-ca
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - update
+- apiGroups:
+  - ""
+  resources:
   - secrets
   verbs:
   - create
   - get
   - update
+- apiGroups:
+  - ""
+  resourceNames:
+  - vexplain-controller-manager
+  resources:
+  - serviceaccounts/token
+  verbs:
+  - create

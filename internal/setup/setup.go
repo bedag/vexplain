@@ -23,6 +23,7 @@ package setup
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -36,6 +37,8 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -46,6 +49,12 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/a2a"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/identity"
+	ledgerapi "github.com/bedag/vexplain/internal/agent/ledger/api"
+	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
@@ -56,6 +65,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
@@ -64,6 +74,10 @@ import (
 
 // defaultCollectorResync is how often the Collector controller checks each collector when Options does not say.
 const defaultCollectorResync = 30 * time.Second
+
+// managerServiceAccount is the manager's own ServiceAccount, whose tokens the triage controller hands cases out with:
+// the name that the install gives it, and that the hub's role lets the manager issue tokens of.
+const managerServiceAccount = "vexplain-controller-manager"
 
 // eventSource is the name that the operator's events carry as their reporting controller.
 const eventSource = "vexplain"
@@ -74,6 +88,7 @@ var (
 		configv1alpha1.AddToScheme,
 		clusterv1alpha1.AddToScheme,
 		fleetv1alpha1.AddToScheme,
+		triagev1alpha1.AddToScheme,
 	)
 	// AddToScheme adds every API that the operator uses to a scheme: the built-in kinds and the
 	// operator's own groups. cmd/main.go and the envtest suites build their schemes with it, so a
@@ -87,7 +102,8 @@ var (
 //
 // It holds the Deployments, Services, service accounts and pods of operatorNamespace only, where the
 // deployer runs the collectors, so the operator needs no right on them elsewhere: the collectors
-// read the pods of the cluster, and the operator doesn't.
+// read the pods of the cluster, and the operator doesn't. It holds the ConfigMaps of operatorNamespace only too, which
+// are those of the AgentProfiles' instructions, and so it reads no ConfigMap elsewhere.
 //
 // It holds the ClusterRoles, ClusterRoleBindings, and the Roles and RoleBindings of
 // operatorNamespace, that carry the collector label: those through which the deployer grants the
@@ -108,6 +124,7 @@ func CacheOptions(operatorNamespace string) cache.Options {
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
 			&appsv1.Deployment{}:         inOperatorNamespace,
+			&corev1.ConfigMap{}:          inOperatorNamespace,
 			&corev1.Service{}:            inOperatorNamespace,
 			&corev1.ServiceAccount{}:     inOperatorNamespace,
 			&corev1.Pod{}:                inOperatorNamespace,
@@ -158,6 +175,12 @@ type Options struct {
 	// SpokeTokenLifetime is how long a token that the hub asks a spoke for lives; the hub renews it at half its
 	// lifetime. Zero means DefaultSpokeTokenLifetime.
 	SpokeTokenLifetime time.Duration
+	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
+	// It matters where the mode runs the hub role.
+	MCPURL string
+	// AgentURL is the address of vexplain-agent, which the hub's triage controller hands the cases of vexplain's own
+	// runner to. It matters where the mode runs the hub role.
+	AgentURL string
 }
 
 // The lifetime of the hub's tokens for its spokes: a day by default, and 10 minutes at least, the least that
@@ -172,9 +195,11 @@ const (
 // the engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile
 // them, the collectors' operations, which answer what the engine's runs miss, the copier of the hub's own cluster's
 // evidence into the hub API server, and the report builder, which writes each resource's report from the engine's
-// results. Those of the hub role are the code of internal/controller/hub and the packages below it, whose rights are
-// the role manager-hub, which only the installs that run the hub bind. It creates no Collector: the install does. It
-// runs no ModelConfig and no AgentProfile controller. It checks opts before it uses the manager.
+// results, the AgentProfile controller, and the triage controller, which selects the cases that an Investigation asks
+// the agent to judge. Those of the hub role are the code of internal/controller/hub, of internal/agent/profile and the
+// packages below them, whose rights are the role manager-hub, which only the installs that run the hub bind. It creates
+// no Collector: the install does. It runs no ModelConfig controller, which vexplain-agent runs. It checks opts before it
+// uses the manager.
 func Register(mgr ctrl.Manager, opts Options) error {
 	if opts.OperatorNamespace == "" {
 		// To a cache, "" means every namespace, so the Secrets would come from the whole cluster.
@@ -249,6 +274,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			Spoke: c, Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
 		})); err != nil {
 			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
+		}
+		if err := registerTriage(mgr, c, opts, authority); err != nil {
+			return err
 		}
 	}
 	if err := registerAPIServers(mgr, opts, authority); err != nil {
@@ -338,12 +366,63 @@ func registerReports(mgr ctrl.Manager, results client.WithWatch, provider cluste
 	return nil
 }
 
+// registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results and the
+// ledger through hubAPI, and the hub's evidence through an evidence.Hub of their own, which also tells the controller of
+// the records that changed. The triage controller hands a case out with a token of the manager's own ServiceAccount, and
+// checks vexplain-agent's certificate against authority's current bundle, and a foreign agent's against its profile's
+// caBundle or else the system's roots.
+func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, authority *certs.Authority) error {
+	if err := (&profile.AgentProfileReconciler{
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		OperatorNamespace: opts.OperatorNamespace,
+		Recorder:          mgr.GetEventRecorder(eventSource),
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the AgentProfile controller: %w", err)
+	}
+	core, err := corev1client.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("build the client of the manager's tokens: %w", err)
+	}
+	reviews, err := authenticationv1client.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("build the client of the manager's token reviews: %w", err)
+	}
+	tokens := identity.NewTokenSource(core.ServiceAccounts(opts.OperatorNamespace), reviews.TokenReviews(),
+		managerServiceAccount)
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return fmt.Errorf("read the system's roots: %w", err)
+	}
+	hubEvidence := evidence.NewHub(hubAPI, clock.RealClock{})
+	// Changed is asked for before the Hub starts, which watches the records only for it.
+	recordChanges := hubEvidence.Changed()
+	if err := mgr.Add(hubEvidence); err != nil {
+		return fmt.Errorf("add the reader of the hub's evidence: %w", err)
+	}
+	if err := triage.Register(mgr, triage.Options{
+		Hub: hubAPI, Evidence: hubEvidence, Ledger: ledgerapi.New(hubAPI), A2A: a2a.NewClient(tokens.Token, roots),
+		// The token that a hand-out would send is issued, and checked, before the case goes anywhere.
+		Audience: func(ctx context.Context, audience string) error {
+			_, err := tokens.Token(ctx, audience)
+			return err
+		},
+		OperatorNamespace: opts.OperatorNamespace, MCPURL: opts.MCPURL, AgentURL: opts.AgentURL,
+		AgentCABundle: authority.CABundle, Clock: clock.RealClock{}, RecordChanges: recordChanges,
+	}); err != nil {
+		return fmt.Errorf("set up the triage controller: %w", err)
+	}
+	return nil
+}
+
 // apiServerResync is how often the manager looks again at the API servers' certificates and APIServices.
 const apiServerResync = time.Minute
 
 // registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
-// caBundle, at once and every minute. It runs on the leader. Every cluster runs a spoke server, and the hub
-// install includes the default one; the hub server only where the mode runs the hub role.
+// caBundle, at once and every minute, and with them the certificates of the triage plane's servers, whose callers
+// trust the bundle that it publishes. It runs on the leader. Every cluster runs a spoke server, and the hub
+// install includes the default one; the hub server, and the triage plane's servers, only where the mode runs the hub
+// role.
 func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
 	servers := []APIServer{SpokeAPIServer}
 	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
@@ -353,6 +432,10 @@ func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authori
 		wait.UntilWithContext(ctx, func(ctx context.Context) {
 			if err := EnsureAPIServers(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, servers); err != nil {
 				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
+			}
+			if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
+				ServingOf(opts.Mode)); err != nil {
+				logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
 			}
 		}, apiServerResync)
 		return nil

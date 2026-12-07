@@ -6,10 +6,17 @@ resources:
 - config_v1alpha1_spoke.yaml
 - config_v1alpha1_rule.yaml
 - config_v1alpha1_playbook.yaml
+- config_v1alpha1_playbook_instructions.yaml
 - config_v1alpha1_modelconfig_secret.yaml
+# triage_v1alpha1_investigation.yaml is disabled, so applying it hands no case to the agent and spends no tokens. Its
+# status still counts what it matches, which previews the cost of enabling it. The file says how.
+- triage_v1alpha1_investigation.yaml
 # config_v1alpha1_agentprofile.yaml is not listed on purpose. It shows the profile named default, which the
 # operator creates at start, so applying it would change the operator's. The file stays as documentation of the
 # shape.
+# triage_v1alpha1_verdict.yaml is not listed on purpose. A Verdict counts at once for every Assessment that its selector
+# matches, so applied by accident it would make real Assessments count, a Pass included. The file stays as
+# documentation of the shape.
 # config_v1alpha1_collector.yaml and config_v1alpha1_collector_scanner.yaml are not listed on purpose. They
 # show the Collectors workloads and scanner, which the install ships under the same names, so applying
 # them would change the install's. The files stay as documentation of the shape and of the settings.

@@ -70,4 +70,26 @@ resources:
   kind: AgentProfile
   path: github.com/bedag/vexplain/api/config/v1alpha1
   version: v1alpha1
+- api:
+    crdVersion: v1
+  domain: vexplain.bedag.ch
+  group: triage
+  kind: Investigation
+  namespaced: true
+  path: github.com/bedag/vexplain/api/triage/v1alpha1
+  version: v1alpha1
+- api:
+    crdVersion: v1
+  domain: vexplain.bedag.ch
+  group: triage
+  kind: Assessment
+  path: github.com/bedag/vexplain/api/triage/v1alpha1
+  version: v1alpha1
+- api:
+    crdVersion: v1
+  domain: vexplain.bedag.ch
+  group: triage
+  kind: Verdict
+  path: github.com/bedag/vexplain/api/triage/v1alpha1
+  version: v1alpha1
 version: "3"

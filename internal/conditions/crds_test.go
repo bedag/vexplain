@@ -35,11 +35,15 @@ var crdDirectory = filepath.Join("..", "..", "config", "crd", "bases")
 var held = []string{
 	"agentprofiles.config.vexplain.bedag.ch",
 	"collectors.config.vexplain.bedag.ch",
+	"mcpservers.config.vexplain.bedag.ch",
 	"modelconfigs.config.vexplain.bedag.ch",
 	"operatorconfigs.config.vexplain.bedag.ch",
 	"playbooks.config.vexplain.bedag.ch",
 	"rules.config.vexplain.bedag.ch",
 	"spokes.config.vexplain.bedag.ch",
+	"assessments.triage.vexplain.bedag.ch",
+	"investigations.triage.vexplain.bedag.ch",
+	"verdicts.triage.vexplain.bedag.ch",
 }
 
 // leftOut lists the CRDs whose kind no controller reconciles, each with the reason. kstatus reads them as

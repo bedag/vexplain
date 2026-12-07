@@ -224,6 +224,7 @@
           }
         },
         "document": {
+          "x-vexplain-detail": true,
           "$ref": "#/$defs/document"
         }
       }

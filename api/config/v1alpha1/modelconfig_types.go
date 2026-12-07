@@ -59,6 +59,11 @@ type ModelConfigSpec struct {
 	// Unlabelled Secrets are treated as missing.
 	// +required
 	APIKeySecretRef SecretKeyRef `json:"apiKeySecretRef,omitzero"`
+	// caBundle holds the PEM certificates that the endpoint's certificate is checked against, and then they alone.
+	// Without it, the system's roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.
+	// +optional
+	// +kubebuilder:validation:MaxLength=87384
+	CABundle []byte `json:"caBundle,omitempty"`
 	// requestTimeoutSeconds bounds each request to the endpoint, in seconds. It defaults to 60.
 	// The probe of the endpoint has its own bound of 10 seconds.
 	// +optional
@@ -81,8 +86,8 @@ type ModelConfigSpec struct {
 	// +kubebuilder:validation:Maximum=2000
 	TemperatureMilli *int32 `json:"temperatureMilli,omitempty"`
 	// contextWindowTokens is the model's context window, in tokens: the most that one request, prompt and completion,
-	// may hold. An AgentProfile that uses the model is Ready only when it is stated and the profile's worst case fits
-	// in it.
+	// may hold. An AgentProfile of the builtin runner that uses the model is Ready only when it is stated; nothing
+	// checks that the profile's limits fit in it.
 	// +optional
 	// +kubebuilder:validation:Minimum=1024
 	// +kubebuilder:validation:Maximum=10000000
@@ -106,13 +111,13 @@ type ModelConfigStatus struct {
 	// endpoint rejected the key, ModelNotFound when the endpoint does not serve the model, and
 	// EndpointUnreachable when no usable answer came, with the reason in the message. It is False
 	// with reason UnknownValue when spec.provider is a provider that this version of the operator
-	// does not know.
+	// does not know, and Invalid when spec.caBundle holds no certificate.
 	// Reconciling and Stalled are present only while True, and give the reason and message of Ready,
 	// so that kstatus can tell a model in progress from one that is stuck. EndpointUnreachable comes
 	// with Reconciling while the endpoint has been unreachable for less than 2 minutes, since the
 	// operator probes it again, and with Stalled after that, so that a wrong endpoint never reads as
-	// in progress for ever. Stalled comes with SecretNotFound, Unauthorized, ModelNotFound and
-	// UnknownValue, which need a change of the Secret or of the spec. Available has neither.
+	// in progress for ever. Stalled comes with SecretNotFound, Unauthorized, ModelNotFound,
+	// UnknownValue and Invalid, which need a change of the Secret or of the spec. Available has neither.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

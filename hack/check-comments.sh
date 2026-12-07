@@ -28,9 +28,8 @@
 # and strings that only look like what it flags, because it reads comments and nothing else, and a
 # bare ledger, which is the product's own term for what the agent of the operator records as
 # evidence. It skips generated code (zz_generated.* and *.pb.go), bin/ at the root, where make
-# installs its tools, _parked/ at the root, which holds code that is not maintained until it is
-# restored, vendored code (vendor directories), and the hidden directories, such as .git and the
-# agent's own.
+# installs its tools, vendored code (vendor directories), and the hidden directories, such as .git and
+# the agent's own.
 #
 # Exit status: 0 when no comment cites such a decision, 1 when one does, and 2 when the script is
 # called wrongly. `make lint` runs it.
@@ -273,7 +272,7 @@ cd "$root"
 # of awk does, and also when anything is written: a passing check is silent, and so is awk's own
 # complaint about a file that it can't read.
 status=0
-report=$(find . \( -name '.?*' -o -path ./bin -o -path ./_parked -o -name vendor \) -prune -o \
+report=$(find . \( -name '.?*' -o -path ./bin -o -name vendor \) -prune -o \
     -type f -name '*.go' ! -name 'zz_generated.*' ! -name '*.pb.go' \
     -exec awk "$program" {} + 2>&1) || status=1
 if [[ -n $report ]]; then

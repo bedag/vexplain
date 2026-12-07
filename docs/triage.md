@@ -1,0 +1,600 @@
+# Running the triage plane
+
+The data plane's rules settle what evidence can prove and leave the rest open, as a warn. The triage plane takes those
+open findings, one case at a time. An agent investigates a case with the evidence that its playbook names and with
+tools, and its run ends in a proposal. A person decides with a verdict, for one case or for many. This guide is for
+whoever runs the triage plane and whoever uses it, in the order they meet it. [The design](design/triage-plane.md)
+gives the reasons, and the [data plane](design/data-plane.md) the playbooks that it builds on.
+
+```mermaid
+flowchart LR
+  PB[Playbook with a triage section] --> INV[Investigation]
+  INV -->|selects open cases| AS[Assessment: the agent's proposal]
+  AS -->|a person writes| V[Verdict]
+  V -->|decides| AS
+  AS -.-> LE[(Ledger: what the agent read and called)]
+```
+
+- **A case is one finding of one playbook on one subject:** one vulnerability in one image, however many workloads run
+  the image. It is open while one of its results is a warn.
+- **An Assessment is the record of the agent's work on one case.** vexplain creates it, never a person, and it holds the
+  case's latest run: the proposal, or why there is none.
+- **A proposal settles nothing.** A proposed fail counts at once. A proposed pass, skip or warn waits until a person
+  says so with a Verdict.
+- **The agent works through `vexplain-mcp` alone,** which gives it the case, reads evidence and calls tools for it,
+  writes the ledger and checks every proposal. Whatever the agent reads lands in the ledger first.
+- **It runs on the hub.** The default install and the hub's install deploy `vexplain-mcp`, `vexplain-agent` (vexplain's
+  own runner) and the advisories server beside the manager; a spoke's install doesn't. The triage plane never writes a
+  result or a report.
+
+| Kind | Scope | Written by | Is |
+|---|---|---|---|
+| `Playbook.spec.triage` | cluster | an admin | opts a playbook in, and says what a pass needs |
+| `ModelConfig`, `AgentProfile`, `MCPServer` | cluster | an admin | the model, who investigates within which limits, and the tools |
+| `Investigation` | namespace | whoever may spend tokens | selects the cases that the agent judges |
+| `Assessment` | cluster | vexplain | the agent's work on one case |
+| `Verdict` | cluster | a person | a decision for the Assessments that its selector matches |
+| `LedgerEntry` | cluster, `fleet` group | `vexplain-mcp` | one thing that a run was given or called |
+
+vexplain ships no Role for Investigations, Verdicts or Assessments: grant them as your organisation decides. Whoever
+may create Investigations in a namespace decides who spends tokens there, and whoever may create Verdicts decides what
+counts. The audit log of the API server says who did.
+
+## Enable a playbook
+
+A playbook sends its open findings to the agent only with a `triage` section. The sample
+[`container-cves`](../config/samples/config_v1alpha1_playbook.yaml) has one:
+
+```yaml
+spec:
+  triage:
+    agentProfileRef: {name: default}
+    instructions:
+      configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
+    evidence:
+      include:                                  # in the case from the start
+      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      onDemand:                                 # the agent may ask for it
+      - {type: ch.bedag.vexplain.presence.v1alpha1}
+    matchConditions:
+    - name: only-open
+      expression: case.results.warn > 0
+    validations:
+    - name: sbom-covers-the-image
+      expression: >-
+        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
+          e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)
+      message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
+```
+
+- **`agentProfileRef`** names the AgentProfile: the runner, its model, its MCP servers and its limits.
+- **`instructions`** are the use case's procedure, inline up to 16 KiB or from a ConfigMap in vexplain's namespace. The
+  sample's [instructions](../config/samples/config_v1alpha1_playbook_instructions.yaml) are a ConfigMap, and a profile's
+  take the same form. The agent reads vexplain's contract first, then the playbook's, then the profile's, and the
+  Investigation's note last: the later ones can't change the contract.
+- **`evidence` is all the evidence that the agent gets.** `include` lists the types that are in the case from the
+  start, and `onDemand` the types that the agent may read when it wants them. Both are records that the hub already
+  holds, and a type is named once across the two. An entry is `{type, key?}`, as a rule's input: without a key it means
+  the records about the case's subject. Without `evidence`, the agent gets the finding alone.
+- **A type needs a producer.** While no installed collector serves a type under `evidence`, an Investigation of the
+  playbook reports `Ready=False` with the reason `EvidenceTypeNotServed`, names the type and hands out nothing.
+- **`matchConditions`** narrow the playbook's cases for every Investigation. Every expression is CEL over `case`, which
+  holds the playbook, the subject, the `finding` (the finding's entry in the findings record) and `results`, the counts
+  of the case's results with the distinct values of each property.
+- **`validations`** say what a pass or a skip needs. Each is CEL over `case`, `proposal` (what was submitted, and
+  `cited`, the entries that its claims cite) and `ledger` (every entry of the run, with `id`, `kind`, `tool`, `ok`,
+  `stale` and, for a record, its envelope and `data`). Write them to ask for fresh records, with `!e.stale`: a stale
+  record supports no pass. An expression that is false, fails or runs past its cost limit rejects the proposal with the
+  validation's message. **A playbook without any gets no pass and no skip from the agent,** only fail and warn.
+
+The check of a proposal is code, and no model. It holds for every playbook that a claim cites entries of the run that
+exist and didn't fail, and that a pass or a skip cites at least one fresh record or one result of a tool, since
+context, a stale record and a failed call support nothing. Then the playbook's validations run. A rejected proposal
+goes back to the agent with everything it missed, once; a second rejection ends the run without a verdict, with the
+reason `ValidatorRejected`. A pass that gets through still waits for a Verdict.
+
+## Give the agent a model
+
+vexplain's runner drives a model that speaks the OpenAI API with tool calls. It needs a ModelConfig, and the API key in
+a Secret.
+
+```sh
+kubectl create secret generic llm-api-key -n vexplain-system --from-file=api-key=./api-key
+kubectl label secret llm-api-key -n vexplain-system vexplain.bedag.ch/llm-api-key=true
+kubectl apply -f config/samples/config_v1alpha1_modelconfig.yaml
+```
+
+- **The Secret** is in vexplain's namespace and carries the label `vexplain.bedag.ch/llm-api-key: "true"`. Only
+  `vexplain-agent` reads it, and the manager never does. A ModelConfig that names a Secret without the label reports
+  `SecretNotFound`.
+- **The ModelConfig** names the endpoint (HTTPS only), the model exactly as the endpoint's `/models` lists it, and the
+  model's `contextWindowTokens`, which compaction and the limits depend on. It reports `Ready` once the endpoint
+  answers with the key. `caBundle` holds the PEM certificates that check the endpoint's certificate, and then they
+  alone, in the runner's requests and in the probe; without it, the system's roots check it. The other reasons of a
+  ModelConfig that is not ready are `Unauthorized`, `ModelNotFound` and `EndpointUnreachable`.
+- **The AgentProfile named `default`** is created at start and never changed again. It runs vexplain's runner with the
+  ModelConfig named `default`, and the limits of the
+  [sample](../config/samples/config_v1alpha1_agentprofile.yaml). It is `Ready` once its instructions, if it names a
+  ConfigMap, and its ModelConfig exist and the ModelConfig states its context window, which the runner compacts and
+  stops by. The reasons of a profile that is not ready are `InstructionsMissing`, `ModelConfigMissing` and
+  `ContextWindowUnknown`. Keep the profile's limits within the window: vexplain doesn't check that they fit.
+- **The limits** bound the agent's work. `maxConcurrentCases` and `timeoutSeconds` are the hub's and hold for every
+  runner: at most so many cases of a profile run at a time, and the rest wait as `Queued`; a case's deadline starts
+  when it is handed out. The others are vexplain's runner's: model calls with tools (`maxSteps`), tokens in all
+  (`maxTokens`), the budget for the last call at a limit (`reservedTokens`), and how much of a tool result and of the
+  case the model sees. Above `compaction.triggerPercent` of the window, older tool results are replaced by one line
+  that names the entry, in the request alone. A run that hits a limit asks for no verdict, with the limit as the
+  reason, and never guesses.
+
+## Ask for an investigation
+
+An Investigation selects the open cases of one playbook and asks the agent to judge them. It is the only thing that
+spends tokens.
+
+```yaml
+apiVersion: triage.vexplain.bedag.ch/v1alpha1
+kind: Investigation
+metadata:
+  name: cve-2026-0001
+  namespace: team-a
+spec:
+  playbookRef: {name: container-cves}
+  matchConditions:
+  - name: this-cve
+    expression: case.finding.vulnerabilityID == "CVE-2026-0001"
+  trigger:
+    type: Once                                  # Once | Schedule | Continuous
+  state: Disabled                               # Enabled | Disabled
+  maxCases: 50
+  context: |
+    Only images that serve HTTP/2 are affected.
+```
+
+- **Count before you spend.** Create it with `state: Disabled`, as the
+  [sample](../config/samples/triage_v1alpha1_investigation.yaml) is. A disabled Investigation hands out nothing, and
+  still counts what it matches, which costs no tokens: `status.cases.matched`, and `status.impact`, the resources,
+  namespaces and clusters behind the matched cases. Enable it once you have read them:
+
+  ```sh
+  kubectl get investigation cve-2026-0001 -n team-a -o jsonpath='{.status.cases}{"\n"}{.status.impact}{"\n"}'
+  kubectl patch investigation cve-2026-0001 -n team-a --type merge -p '{"spec":{"state":"Enabled"}}'
+  ```
+
+- **`trigger`:** `Once` selects once. `Schedule` selects again at each time of a five-field cron expression, in UTC.
+  `Continuous` keeps selecting as cases open.
+- **`maxCases`** caps the cases that it hands out: in all for `Once` and `Continuous`, per run for `Schedule`. Each
+  case counts once, also one that ends with no verdict or with a failed runner. A case is handed out again after a
+  failed hand-out, up to five times in a run, so its tokens can reach five times what one run costs.
+- **`context`** is a note for the agent, at most 4096 characters, immutable. It directs the investigation and is never
+  proof. Everything else in the spec but `playbookRef`, which is immutable too, may change.
+- **A case is judged once for the fleet,** and again only when its evidence changed or its Assessment was deleted. An
+  Investigation hands out a case that has no Assessment on its current evidence.
+- **A case waits while its evidence isn't there:** while one of its `include` records is missing or stale it isn't
+  handed out, so a collector's outage costs no tokens. The Ready message counts the cases that it skipped, and why:
+  missing or stale evidence, a record too large for a case, or a key that fails.
+- **The order is fixed:** when it selects more cases than it may hand out, the cases with the most warn resources go
+  first, then those in the most clusters, then the oldest. An Investigation that wants certain cases first selects
+  them with its `matchConditions`.
+- **Stopping:** setting `state: Disabled`, or deleting the Investigation, stops its hand-outs and takes back its queued
+  cases. It cancels the running cases that no other enabled Investigation selects.
+- **Its status** has `startTime`, `completionTime` and `lastScheduleTime`; `cases` with `matched`, `queued`, `running`,
+  `judged`, `reused` (judged already on the same evidence, at no cost) and `charged` (what `maxCases` counts); the
+  `impact`; and `usage`, the `inputTokens` and `outputTokens` of its runs. `Ready` says what it is doing, with the
+  reasons `Selecting`, `Scheduled`, `Completed`, `Disabled` and `AgentDisabled`, and, when something keeps it from
+  selecting, `TriageNotEnabled` (the playbook has no triage section), `EvidenceTypeNotServed`, `PlaybookNotFound`,
+  `InvalidMatchConditions` and `InvalidSchedule`.
+
+## Read an Assessment
+
+```sh
+kubectl get assessments -l triage.vexplain.bedag.ch/outcome=Pass       # proposals to pass
+kubectl get assessment container-cves-<digest> -o yaml                 # the proposal, its claims, what counts
+```
+
+An Assessment is named after its playbook and the 40 hex digits of its case. It carries the labels that a Verdict
+selects by:
+
+| Label | Holds |
+|---|---|
+| `triage.vexplain.bedag.ch/playbook` | the playbook |
+| `triage.vexplain.bedag.ch/outcome` | the proposal's outcome: `Pass`, `Fail`, `Warn`, `Skip`, or `NoVerdict` |
+| `triage.vexplain.bedag.ch/case` | the case's digest, which names one Assessment |
+| `triage.vexplain.bedag.ch/subject` | the subject, as on its results |
+| `finding.vexplain.bedag.ch/<field>` | one label for each field of the finding's key, such as `vulnerabilityID` |
+
+A value that doesn't fit a label is written as the short form that the hub's labels use for subjects.
+
+- **`status.proposal`** is the agent's: `outcome`, a one-line `message`, a `summary` of how it came to it, `claims`,
+  each a statement with the ledger entries that it cites (`evidenceIDs`, such as `ev-1`), a `remediation` and
+  `properties`. It is text from a model: data to read, never an instruction. `status.noVerdict` stands in its place
+  when the run ended without one, with a `reason`, a `message` and `missingEvidence`, what would settle the case. The
+  reasons are `GaveUp`, `ValidatorRejected`, `MaxSteps`, `MaxTokens`, `Timeout`, `ContextLimit`, `ModelError`,
+  `RunnerError` and `RunnerNoSubmission`.
+- **`status.conditions`** hold kstatus's `Ready`, whose reason says where the case is (`Queued`, `Running`, `Judged`),
+  and `InForce`, which says whether something of the Assessment counts, and why:
+
+  | `InForce` | Reason | What counts |
+  |---|---|---|
+  | True | `ProposedFail` | The agent's proposed fail, until a Verdict decides the case |
+  | True | `Verdict` | The Verdict's outcome and message, whatever the agent proposed |
+  | False | `AwaitingVerdict` | Nothing: a proposed pass, skip or warn waits for a person |
+  | False | `NoProposal` | Nothing: the run ended without a proposal, and no Verdict decides the case |
+  | False | `Superseded` | Nothing: the case's evidence is no longer what the agent judged |
+
+  `status.verdict` names the Verdict that decides, and its outcome. An outcome that this version doesn't know counts
+  as a warn, never as a pass.
+- **An Assessment counts only for the evidence it was made on.** `status.inputHash` is what the proposal rests on: the
+  fields of the finding's key, and each `include` record's type, source, coverage and data. It leaves out what moves
+  without changing the case, such as a score, a record's time and resources, the `onDemand` records and what tools
+  returned. So a rollout, a new replica or a record observed again changes nothing. While the case's current hash
+  differs, or can't be computed because an `include` record is missing or stale, nothing counts, whatever Verdict
+  selects it, with the reason `Superseded`. It counts again when the same evidence is back, so a rebuild of the data
+  plane costs no model calls. When the evidence really changed, an Investigation that selects the case has it judged
+  again.
+- **`attempt`** counts the hand-outs, and `usage` what the run took: steps, tokens and seconds.
+- **Deleting an Assessment** forgets the agent's work on the case, its ledger with it, so the case can be judged again.
+
+### The ledger
+
+The ledger is the record of everything that the agent was given and called, in full: the finding first, then the
+included records, the Investigation's note, and each tool call in turn, ending with the submission. Claims cite its
+entries, the check of a proposal reads it, and you read it to see what a proposal rests on.
+
+```sh
+digest=$(kubectl get assessment container-cves-<digest> -o jsonpath='{.metadata.labels.triage\.vexplain\.bedag\.ch/case}')
+kubectl get ledgerentries.fleet.vexplain.bedag.ch \
+  -l fleet.vexplain.bedag.ch/assessment=$digest,fleet.vexplain.bedag.ch/attempt=1
+```
+
+- **An entry** holds its `id` in the run (`ev-1`, `ev-2`, …), its `entryKind` (`Evidence`, a record of the hub; `ToolResult`;
+  `Context`, which supports no pass; or `Submission`), the tool and its arguments, whether the call succeeded, how long
+  it took, and the whole output. For a record, it also holds the envelope: type, source, cluster, subject, time,
+  coverage, and when the record went stale.
+- **An entry's name is its Assessment's name, the attempt and the entry's number, zero-padded,** so
+  `kubectl get ledgerentries` lists a run in order. Past attempt 999 or entry 9999 the listing is off, so read a run's
+  order from the entries' `id`, as the `get_ledger` tool of the [people's view](#reach-vexplain-mcp-from-outside) gives it.
+- **The ledger shows what the model doesn't.** The model never sees the fields that a type withholds, such as the
+  labels and annotations that name a workload's owner. The ledger keeps them, so `kubectl` shows those fields to
+  whoever may read ledger entries, but the people's view leaves them out as well. Grant read access to ledger entries
+  only to whoever may read the evidence.
+- **A record's entry holds the record without its details.** A type's schema can mark a bulky field that rules and
+  matchers read as a detail, such as each platform's Syft document in an SBOM record. The hub keeps a detail and
+  `kubectl` shows it on the record, but the triage plane reads records without their details: the case, the tools, the
+  ledger, the people's view and the hash of the case's input leave them out. So a case's ledger holds the SBOM's
+  packages without its documents, and a change inside a detail alone doesn't make an Assessment `Superseded`.
+- **The model sees the counts of a case's results, not their properties' values,** since a rule's property may copy an
+  owner's value. The playbook's conditions, keys and validations still read `case.results.propertyValues`.
+- **Entries are written once** by `vexplain-mcp` alone, and nobody changes them. They are kept while their Assessment
+  exists, earlier attempts included, and go with it; nothing expires them. Copy a run's entries out before you delete
+  an Assessment that you want to keep a record of.
+
+## Decide with a Verdict
+
+A Verdict is a person's decision. It holds no case: it selects Assessments by their labels and states the outcome for
+them. One Verdict covers every Assessment that its selector matches, one or thousands, and also those that match later.
+That is how one decision about a vulnerability covers the fleet, and why a selector should be as narrow as the decision.
+
+**For one Assessment,** select its case label:
+
+```yaml
+apiVersion: triage.vexplain.bedag.ch/v1alpha1
+kind: Verdict
+metadata:
+  name: image-a-cve-2026-0001
+spec:
+  assessmentSelector:
+    matchLabels:
+      triage.vexplain.bedag.ch/case: <digest>
+  outcome: Pass
+  message: Checked against the distribution's advisory.
+```
+
+**For many,** select what they share. The [sample](../config/samples/triage_v1alpha1_verdict.yaml) decides every
+proposed pass of one vulnerability:
+
+```yaml
+spec:
+  assessmentSelector:
+    matchLabels:
+      triage.vexplain.bedag.ch/playbook: container-cves
+      triage.vexplain.bedag.ch/outcome: Pass
+      finding.vexplain.bedag.ch/vulnerabilityID: CVE-2026-0001
+  outcome: Pass
+  message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
+  properties: {vex.status: fixed}
+```
+
+- **Check what the selector matches before you write it,** with the same labels:
+
+  ```sh
+  kubectl get assessments \
+    -l triage.vexplain.bedag.ch/playbook=container-cves,triage.vexplain.bedag.ch/outcome=Pass,finding.vexplain.bedag.ch/vulnerabilityID=CVE-2026-0001
+  ```
+
+  Read some of what it lists, with their proposals and ledgers, before you decide a hundred.
+- **A selector names at least one label.** An empty one would select every Assessment, and is refused.
+- **What counts for an Assessment:**
+
+  | | What counts |
+  |---|---|
+  | No Verdict selects it | Its proposal, if that is a fail. A proposed pass, skip or warn waits |
+  | A Verdict selects it | The Verdict's outcome and message, whatever the agent proposed, also where it reached no verdict |
+
+- **A Verdict counts once the triage controller has seen it.** `kubectl get verdicts` shows how many Assessments each
+  selects (`Selected`), decides (`InForce`) and overrules (`Overruled`). An edit counts once it has been seen again.
+- **`properties`** are the decision's own facts, such as `vex.status`. Without any, an Assessment keeps its proposal's
+  where the Verdict confirms it.
+- **When two Verdicts disagree about an Assessment,** the more cautious outcome counts: fail, then warn, then skip, then
+  pass, and among equals the Verdict first by name. Both Verdicts report the conflict in `status.assessments.conflicting`.
+- **When the case's evidence changes,** the Assessment is superseded and the agent judges the case again. A Verdict that
+  still selects the new Assessment decides it too: it is a standing decision, not a review of one run. A Verdict that
+  selects on the outcome label stops deciding a case when the agent proposes something else.
+
+### Overruling
+
+A Verdict that states another outcome than the proposal overrules the agent, in either direction. `Pass` or `Skip` over
+a proposed fail rules the agent's finding out and closes it, and `Warn` over a proposed pass keeps the finding open.
+
+- **Confirming is stating the same outcome,** as the sample does: it selects the proposals to pass, and says `Pass`.
+  A Verdict that selects on the outcome label overrules nothing.
+- **An overruling is never silent.** The Verdict's status counts the Assessments whose proposal differs from its
+  outcome, as `overruled`, and each such Assessment says so in its `InForce` message: "The Verdict … decides Pass, which
+  overrules the agent's proposal of Fail". The agent's proposal stays in the Assessment beside the decision, so both
+  remain on record.
+- **A selector that is too wide can pass what the agent found to fail.** Look at `Overruled` after you apply a Verdict,
+  and at the Assessments that it counts.
+- **An overruled proposal isn't made again:** its Assessment stays, so the case is judged again only when its evidence
+  changes.
+
+### Taking a decision back
+
+Edit the Verdict, or delete it:
+
+```sh
+kubectl delete verdict cve-2026-0001-fixed-in-bookworm
+```
+
+The Assessments that it decided go back to what counts without it: a proposed fail counts, and any other proposal
+waits. The agent's work stays, and no case is judged again for it.
+
+### Reading what counts
+
+What comes back into the data plane from a decision is the Assessment's status: `InForce`, the proposal and the
+Verdict that decides. A consumer of it honours an Assessment's `InForce` only while `Ready` is `Judged` and the
+Assessment isn't being deleted: an Assessment that is queued or running again, or going, counts for nothing. Decisions
+don't yet show in reports (see [what is not there yet](#what-is-not-there-yet)).
+
+## Switch the agent off
+
+`OperatorConfig.spec.agent.state: Disabled` stops the agent on the whole:
+
+```sh
+kubectl patch operatorconfig default --type merge -p '{"spec":{"agent":{"state":"Disabled"}}}'
+```
+
+- Every hand-out stops, the running cases are cancelled, and `vexplain-mcp` refuses calls for cases.
+- Investigations report `Ready=False` with the reason `AgentDisabled`, and still count what they match.
+- A cancelled case is queued again, and counts as no failed hand-out. State `Enabled`, or removing the field, starts the
+  hand-outs again. A state that this version doesn't know stops the agent too.
+
+## Register an MCP server
+
+An MCPServer registers a tool server that the agent may use through `vexplain-mcp`. **Registering it is your decision
+that its tools' results may support a proposal:** a page that a tool fetched can be wrong or planted, and the review of
+a person is the gate.
+
+```yaml
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: MCPServer
+metadata:
+  name: tickets                                 # the agent sees its tools as tickets__lookup
+spec:
+  description: Looks up tickets in the issue tracker
+  url: https://tools.example/mcp
+  timeoutSeconds: 30
+  headersFrom:
+  - name: Authorization
+    valueFrom:
+      secretKeyRef: {name: tickets-token, key: token}
+  toolNames: [lookup]
+```
+
+The advisories server that vexplain ships is registered like this too, as the MCPServer `advisories`, without a header,
+since that server asks its callers for nothing.
+
+- **`toolNames` is the ceiling,** and a profile's `mcpServers` may narrow it, never widen it. An MCPServer is named with
+  a DNS label without dots, since the agent sees `<server>__<tool>`.
+- **HTTPS only,** no redirects, and an answer past 4 MiB is an error, never a cut answer. `caBundle` holds the PEM
+  certificates that check the server's certificate, and then they alone; without it, the system's roots and vexplain's
+  own authority check it.
+- **Header values** come from Secrets in vexplain's namespace that carry the label `vexplain.bedag.ch/mcp-headers:
+  "true"`; only `vexplain-mcp` reads them, and it removes them from every output and error. A server that needs none
+  names none.
+
+  ```sh
+  kubectl create secret generic tickets-token -n vexplain-system --from-file=token=./token
+  kubectl label secret tickets-token -n vexplain-system vexplain.bedag.ch/mcp-headers=true
+  ```
+
+- **Its status** lists the tools that the server offers. `Ready` is False with `HeaderSecretNotLabelled` when a header's
+  Secret doesn't exist, lacks the label or holds no value, `Unreachable` when the server doesn't answer, and
+  `ToolNotOffered` when it lacks a tool that the MCPServer allows. `kubectl get mcpservers` shows the state.
+- **A profile lets the agent use it:** `mcpServers: [{name: tickets, toolNames: [lookup]}]`. A person's assistant never
+  gets an MCP server's tools, whose credentials aren't the caller's.
+- **A fetched address must come from the case.** `addressArguments` names the arguments that hold an address, and
+  `vexplain-mcp` passes such a call on only when the same address, character for character, appears in an `Evidence`
+  entry of the run: the finding, or a record that the agent was given or read. A model can't send the tool to an
+  address of its own, or to one that it read on a fetched page. The check reads the entry as the model sees it, without
+  the fields that its type withholds.
+
+### The advisories server
+
+vexplain ships an MCP server with one tool, `fetch`, in the default and the hub install, registered as the MCPServer
+`advisories`. `fetch` takes a `url` and returns the page's text, cut where it passes `--max-bytes` (1 MiB by default,
+2 MiB at most), and says when it cut.
+
+- **It reads only the hosts of its allowlist,** `--allowed-domains`, which defaults to the advisory hosts that the
+  vulnerability databases cite: a host name matches that host alone, and a name that starts with a dot, such as
+  `.debian.org`, matches its subdomains. It reads HTTPS pages, and refuses a name that resolves to an address inside.
+- **It connects directly, without a proxy,** because the check of the address is on the address that it connects to: a
+  proxy would resolve the name, and the check would be the proxy's to make. A cluster whose pods reach the internet
+  through a proxy alone can't use it as it is. Its NetworkPolicy lets out only name lookups and HTTPS to public
+  addresses.
+- **Only `vexplain-mcp` may reach it,** by the same NetworkPolicy; the server asks its callers for nothing and holds no
+  secret and no right in the cluster.
+- **A page explains and proves nothing by itself.** It is external evidence, and the playbook's validations decide
+  whether a pass may rest on it.
+
+**The container CVE example.** A finding of the vulnerabilities collector holds `references`: the pages of the
+vulnerability's sources, such as the distribution's security tracker and the NVD entry. The address check passes a fetch
+for an address that appears in the finding or in a record, so the agent may fetch one of them when the advisories
+server's allowlist names its host. A page whose host isn't on the list is refused. A page that the agent fetched is
+what the sample's second validation asks for before a pass. A match whose sources name no page has no `references`, and
+its case has no advisory page: the agent can propose a fail or a warn, or no verdict, but not a pass.
+
+## Point a profile at a foreign agent
+
+A profile whose runner is `External` hands its cases to an agent that someone else runs, over A2A 1.0, such as one that
+kagent hosts. The agent takes the same message and uses the same `vexplain-mcp`, so its proposals face the same
+checks.
+
+```yaml
+spec:
+  runner:
+    type: External
+    external:
+      url: https://agent.example/a2a
+      audience: agent-a                         # of the token that vexplain sends
+      serviceAccountRef: {namespace: team-a, name: triage}   # who may call vexplain-mcp for its cases
+      caBundle: LS0t…                           # PEM certificates in base64, else the system's roots
+```
+
+- **The message names the case and nothing more:** a text that any agent can read, and a data part with the same facts.
+  The case's handle is `<the Assessment's name>.<the first eight hex digits of its UID>.<the attempt>`, so a runner of
+  an Assessment that was deleted and created again can't work on the new one.
+  The case itself, its instructions and its limits come from the tool `get_case` of `vexplain-mcp`. No credential
+  travels in a message.
+- **vexplain authenticates to the agent** with its own ServiceAccount token, issued for the `audience` that you name.
+  An audience whose token would act as the manager elsewhere is refused, and the profile's cases wait with the reason
+  in their `Ready` message: `vexplain-mcp` and `vexplain-agent`, and any audience that the API server itself takes,
+  which the manager checks with a TokenReview before the token is first sent. The
+  agent authenticates to `vexplain-mcp` at `/mcp` with a token of the ServiceAccount in `serviceAccountRef`, issued for
+  the audience `vexplain-mcp`, which is the only identity that may work on the profile's cases.
+- **`vexplain-mcp` takes a call only when** the case is running, the call belongs to its current hand-out, the deadline
+  hasn't passed and the caller is that case's runner. A case handed out again is a new attempt, so a runner that was
+  given up on can no longer submit.
+- **A run ends with its submission in the ledger,** not with the A2A task's state:
+
+  | What happens | vexplain |
+  |---|---|
+  | A submission is in the ledger | Records it in the Assessment |
+  | The task ends without a submission | Records no verdict, reason `RunnerNoSubmission` |
+  | The task fails, or the deadline passes | Cancels the task and hands the case out again, five times at most; then no verdict, reason `RunnerError` |
+  | The hub's manager restarts | Reads the ledger of each running case, asks for the task where it knows the ID, and otherwise waits for the deadline |
+
+- **A foreign agent is tested against a stand-in only.** Two things are settled by a run against a real one: which
+  identity such an agent presents to `vexplain-mcp`, and whether its model names its case reliably, since there the
+  model fills in the case's name. `vexplain-mcp` holds either way: a proposal can cite only its own case's ledger.
+
+## Reach `vexplain-mcp` from outside
+
+`vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `list_open_findings`,
+`get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `query_evidence`. A call carries a token issued
+for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`, and each tool
+asks the API server whether the caller may read what the tool reads: a caller gets what its own rights allow with
+kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from the model,
+the same as the agent sees them, since a person's client may be an assistant on a model of its own; `kubectl` shows
+them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output, and says why.
+
+The Service `vexplain-mcp` serves HTTPS on port 443. To reach it from outside the cluster, add an Ingress. The commented
+example in [`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml), left out of `config/mcp/kustomization.yaml`, is
+one:
+
+- **The controller must speak HTTPS to the Service,** since `vexplain-mcp` serves nothing else, and must be told so: the
+  example's annotation is ingress-nginx's. The serving certificate is issued by vexplain's own authority, whose
+  certificate is in the ConfigMap `vexplain-ca`.
+- **Use your own host name, TLS Secret and ingress class,** and the path `/mcp`, exactly.
+- **The NetworkPolicy [`allow-callers-to-mcp`](../config/mcp/network_policy.yaml)** opens port 8443 of the pods to every
+  source, since a token decides who a caller is and what it gets on every call; it is the one port of these pods that
+  anything reaches. Narrow it if your network can say who may reach it.
+
+## What to back up
+
+The hub API server keeps two SQLite files on its volume claim, `vexplain-hub-apiserver` in the default install:
+
+| File | Holds | Needs a backup |
+|---|---|---|
+| `store.db` | Evidence, results and reports | No: it is rebuilt from the collectors and the playbooks |
+| `kept.db` | The ledger | **Yes: it can't be rebuilt** |
+
+A wipe of the data plane, deleting `store.db`, leaves `kept.db` alone. The files run in write-ahead logging, so a plain
+copy of `kept.db` from a running server can miss what the log still holds: take a snapshot of the volume, or stop the hub
+API server and copy `kept.db` with its `-wal` file. Assessments, Verdicts, Investigations and the configuration are
+CRDs, which a backup of the cluster's etcd or of Git covers. An Assessment whose ledger is lost keeps its proposal, and
+its claims cite entries that nobody can read.
+
+## What each part can reach
+
+- **The model's key** is in a Secret that carries `vexplain.bedag.ch/llm-api-key: "true"`, and only `vexplain-agent`
+  reads it. The MCP servers' header values are in Secrets that carry `vexplain.bedag.ch/mcp-headers: "true"`, and only
+  `vexplain-mcp` reads them. No part of the triage plane holds a collector's credentials.
+- **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of
+  vexplain's namespace, while the processes load only the labelled ones. Narrowing the reach is left for later: a
+  namespace of their own for the triage plane, or Secrets named in the Roles. Until then, treat vexplain's namespace as
+  the place for what the triage plane may read, and nothing else.
+- **The manager's role reaches the Secrets of vexplain's namespace too:** it gets, creates, updates and deletes them,
+  for its authority's key and the certificates that it issues. So it could read the model's key and the MCP servers'
+  headers, though it holds no cache of Secrets and loads neither.
+- **Secret values and environment-variable values** never reach the model, the ledger, a status or a log: collectors
+  keep them out of evidence.
+- **Tokens are ServiceAccount tokens** bound to an audience and checked with a TokenReview, for the runner's A2A
+  endpoint and for `vexplain-mcp`. Every connection is HTTPS with the server's certificate checked, and plain HTTP is
+  allowed towards the loopback address alone.
+
+## When a case doesn't run
+
+- **Nothing is handed out:** read the Investigation's `Ready` message (see above), the AgentProfile's `Ready` and the
+  ModelConfig's. A case isn't handed out while the agent is disabled, while its profile is not ready, while one of its
+  `include` records is missing or stale, and while `maxCases` is spent.
+- **A run ended without a verdict:** `status.noVerdict` says why. `MaxSteps`, `MaxTokens`, `Timeout` and `ContextLimit` are
+  limits of the profile; `ValidatorRejected` is a proposal that the playbook's validations refused twice, so read their
+  messages and the ledger; `ModelError` is the model's endpoint.
+- **A case ended `RunnerError`:** the runner failed five hand-outs in a row. To try it again, delete its Assessment. Such
+  a case isn't handed out again until its evidence changes, so an Investigation that selects it leaves it as it is until
+  then.
+- **A case that is too large isn't triaged:** a case whose included record is larger than 4 MiB without its details
+  can't be given to the agent, since a ledger entry holds 4 MiB. The Investigation's `Ready` message counts it as
+  skipped for a record too large for a case.
+
+## Limits as built
+
+- A case whose included record is larger than 4 MiB without its details isn't triaged, and a tool's answer past 4 MiB
+  is an error.
+- `vexplain-mcp` and `vexplain-agent` run one replica each, without leader election, recreated when they update. While
+  `vexplain-mcp` restarts, its calls fail for the seconds between two pods, and runners make them again after a pause
+  that doubles from a second to 30 seconds, until their run's deadline. A restart of `vexplain-agent` drops its running
+  runs: the manager hands those cases out again after the pause for a failed hand-out, and their tokens are paid
+  again. `vexplain-mcp` lets one call of a run at a time through with a lock of its process, so more replicas could
+  write an entry twice. More come when the calls of a run are serialised across replicas.
+- Its memory limit of 512 MiB is an estimate, not a measurement. A call holds the record it reads, up to 64 MiB, and
+  while it leaves the record's details out, for a moment up to about twice the largest detail besides: about 180 MiB
+  for a record of 64 MiB that is one detail, so three such calls at once pass the limit. What a call hands over, up to
+  4 MiB, it holds a few times over.
+- The ledger's retention is the Assessment's: nothing expires an entry.
+
+## What is not there yet
+
+- **Decisions in reports.** What the triage plane decided shows on the Assessment and in no report. A collector will
+  bring the Assessment's status back into the data plane as evidence, which the playbook's rules read like any other.
+  It is designed once the rest has run.
+- **Learning from earlier decisions,** such as the verdicts on the same finding elsewhere. The agent judges each case
+  on its own evidence.
+- **A real model and a real foreign agent:** the build is tested with a scripted model and a stand-in agent. A run
+  against a model, and against an agent that kagent hosts, comes after, on the owner's word.
+- **Asking a collector for a record that isn't there.** No built-in collector answers on request, so `onDemand` types
+  are records that the hub already holds.
+- **Reading one part of a detail on demand.** The agent reads records without their details. A tool that takes the
+  type, the subject's key, a JSON pointer into a detail and, for a list, the value of one member that picks its
+  elements, and writes that part as an entry of its own, comes when a use case asks for it.
+- **Expiring verdicts, budgets across Investigations, tool search, a sandbox, and replaying a case against another model.**
+  Metrics come with phase 8.

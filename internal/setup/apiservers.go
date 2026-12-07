@@ -29,7 +29,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
+	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 )
 
 // APIServer is an aggregated API server of vexplain: the Service in front of it, and the APIService that the
@@ -94,4 +96,43 @@ func ensureAPIServer(ctx context.Context, c client.Client, reader client.Reader,
 		return fmt.Errorf("set the caBundle of the APIService %s: %w", s.APIService, err)
 	}
 	return nil
+}
+
+// Serving is a Service whose serving certificate the manager issues from vexplain's authority, into the Secret
+// <service>-tls.
+type Serving struct{ Service string }
+
+// TriageServing are the servers of the triage plane, which runs beside the hub: vexplain-mcp, vexplain's own runner
+// and the advisories server. Each serves HTTPS alone, and its callers check its certificate.
+var TriageServing = []Serving{{"vexplain-mcp"}, {"vexplain-agent"}, {"vexplain-advisories"}}
+
+// ServingOf returns the servers whose certificates a manager of the mode issues: the triage plane's where it runs the
+// hub role, and none on a spoke.
+func ServingOf(mode Mode) []Serving {
+	if mode.Runs(configv1alpha1.CollectorRoleHub) {
+		return TriageServing
+	}
+	return nil
+}
+
+// EnsureServing issues each server's certificate, for the names of its Service in namespace, the authority's own, and
+// publishes the authority's certificate there for the servers' callers (cabundle.Publish). reader reads the bundle's
+// ConfigMap, without a cache; c writes it. Without servings it writes nothing, and creates no authority. Its rights
+// on the ConfigMap are the hub's, so it is for a manager that runs the hub role alone.
+func EnsureServing(ctx context.Context, c client.Client, reader client.Reader, authority *certs.Authority,
+	namespace string, servings []Serving) error {
+	if len(servings) == 0 {
+		return nil
+	}
+	var errs []error
+	for _, s := range servings {
+		if _, err := authority.EnsureAPIServer(ctx, s.Service); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", s.Service, err))
+		}
+	}
+	bundle, err := authority.CABundle(ctx)
+	if err == nil {
+		err = cabundle.Publish(ctx, c, reader, namespace, bundle)
+	}
+	return errors.Join(append(errs, err)...)
 }

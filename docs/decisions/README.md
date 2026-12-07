@@ -22,6 +22,10 @@ One short file per decision, numbered in order.
 | [0012](0012-hub-and-spoke.md) | Hub and spoke are separate everywhere; the hub connects to each spoke |
 | [0013](0013-what-stays-a-crd.md) | CRDs hold configuration and what can't be rebuilt |
 | [0014](0014-plain-evidence-in-rules.md) | Rules read plain evidence, and reach other kinds by key |
+| [0015](0015-mcp-deployment-and-collector-boundary.md) | One MCP server, `vexplain-mcp`, is the agent's only way to evidence and tools |
+| [0016](0016-a2a-dispatch-for-triage.md) | Cases are handed to runners over A2A |
+| [0017](0017-generic-verdicts.md) | The agent proposes in an Assessment; a person's Verdict decides, for one Assessment or for many |
+| [0018](0018-two-stage-validator.md) | A deterministic validator checks every proposal; a playbook says what a pass needs |
 | [0019](0019-vexplain-writes-every-record.md) | vexplain writes every record; collectors deliver over gRPC and offer no tools |
 | [0020](0020-records-keep-cloudevents-names.md) | A record keeps CloudEvents' names, and a collector's stream works like a Kubernetes watch |
 | [0021](0021-no-is-an-answer.md) | An operation answers "no" with a record; a failure is a gRPC status |

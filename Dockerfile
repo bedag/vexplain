@@ -1,14 +1,14 @@
 # The stage builder holds the modules and the source, and builds nothing. Each binary has a build stage of its own,
-# and a final stage that holds it alone: make docker-build builds the targets manager and apiserver, and the end-to-end
-# suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs.
+# and a final stage that holds it alone: make docker-build builds the targets manager, apiserver, mcp and agent, and
+# the end-to-end suite the target aggregation-apiserver too. BuildKit builds only the stages that a target needs.
 FROM golang:1.26 AS builder
 
 WORKDIR /workspace
 # The binaries build in the workspace of go.work, as they build and are tested in development: the workspace holds the
-# operator, the SDK and every collector, and picks one version of each module that they share. So the manifests of the
-# workspace come first, with those of each module that it uses, and go mod download caches what the workspace needs
-# before the source is copied, so that a change to the source doesn't download it again. A module that go.work lists
-# and this doesn't copy fails the download.
+# operator, the SDK, every collector and the advisories server, and picks one version of each module that they share.
+# So the manifests of the workspace come first, with those of each module that it uses, and go mod download caches
+# what the workspace needs before the source is copied, so that a change to the source doesn't download it again. A
+# module that go.work lists and this doesn't copy fails the download.
 COPY go.work go.work.sum go.mod go.sum ./
 COPY sdk/go.mod sdk/go.sum sdk/
 COPY collectors/config-secrets/go.mod collectors/config-secrets/go.sum collectors/config-secrets/
@@ -16,6 +16,7 @@ COPY collectors/network-reach/go.mod collectors/network-reach/go.sum collectors/
 COPY collectors/vulnerabilities/go.mod collectors/vulnerabilities/go.sum collectors/vulnerabilities/
 COPY collectors/scanner/go.mod collectors/scanner/go.sum collectors/scanner/
 COPY collectors/workloads/go.mod collectors/workloads/go.sum collectors/workloads/
+COPY mcpservers/advisories/go.mod mcpservers/advisories/go.sum mcpservers/advisories/
 COPY templates/collector/go.mod templates/collector/go.sum templates/collector/
 RUN go mod download
 
@@ -58,6 +59,32 @@ COPY --from=apiserver-build /workspace/apiserver .
 USER 65532:65532
 
 ENTRYPOINT ["/apiserver"]
+
+FROM builder AS mcp-build
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o mcp ./cmd/mcp
+
+# vexplain-mcp, the MCP server of the triage plane.
+FROM gcr.io/distroless/static:nonroot AS mcp
+WORKDIR /
+COPY --from=mcp-build /workspace/mcp .
+USER 65532:65532
+
+ENTRYPOINT ["/mcp"]
+
+FROM builder AS agent-build
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o agent ./cmd/agent
+
+# vexplain-agent, vexplain's runner of the triage plane.
+FROM gcr.io/distroless/static:nonroot AS agent
+WORKDIR /
+COPY --from=agent-build /workspace/agent .
+USER 65532:65532
+
+ENTRYPOINT ["/agent"]
 
 # Use distroless as minimal base image to package the binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details

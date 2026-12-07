@@ -1,0 +1,14 @@
+# vexplain-mcp, the MCP server of the triage plane, with the names before the install's prefix: its Deployment, its
+# Service, its ServiceAccount and its roles are all vexplain-mcp once an install has given them its prefix vexplain-.
+# controller-gen generates role.yaml from the markers of cmd/mcp, internal/agent/mcpserver and internal/agent/gateway,
+# and markers generate no bindings, so those are YAML. make deploy's set-images sets the image, as it does the
+# manager's.
+resources:
+- role.yaml
+- role_binding.yaml
+- cluster_role_binding.yaml
+- service_account.yaml
+- service.yaml
+- deployment.yaml
+- network_policy.yaml
+# - ingress.yaml, once its example is yours: a person's assistant from outside the cluster

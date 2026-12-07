@@ -148,7 +148,7 @@ func (j *judgement) list(ctx context.Context) (Verdict, []*listed, error) {
 			continue
 		}
 		for i, entry := range entries {
-			key, lacking := keyOf(entry, f.Key)
+			key, lacking := KeyOf(entry, f.Key)
 			if lacking != "" {
 				unkeyed = cmp.Or(unkeyed, fmt.Sprintf("%s[%d] in the record %s of %s, from %s, lacks a value for the key field %s",
 					f.Each, i, r.Name, f.Type, origin(r), lacking))
@@ -236,8 +236,9 @@ func ownError(message string) Verdict {
 	return Verdict{Outcome: fleetv1alpha1.OutcomeError, Message: message}
 }
 
-// keyOf returns the key of an entry, each field of key with its value's text; or the first field without a value.
-func keyOf(entry any, fields []string) (key map[string]string, lacking string) {
+// KeyOf returns the key of an entry of a findings record, each field of key with its value's text; or, when a field has
+// no value, nil and the first such field.
+func KeyOf(entry any, fields []string) (key map[string]string, lacking string) {
 	object, _ := entry.(map[string]any)
 	key = make(map[string]string, len(fields))
 	for _, field := range fields {

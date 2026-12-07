@@ -24,6 +24,33 @@ spec:
   - rule: exposed-to-internet                           # a note: always runs
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
+  # triage lets the agent investigate the findings that the rules leave open, one case at a time. It spends nothing by
+  # itself: an Investigation selects the cases (see triage_v1alpha1_investigation.yaml), and a person decides with a
+  # Verdict. Without a triage section, none of the playbook's findings reach the agent.
+  triage:
+    agentProfileRef: {name: default}                    # who investigates, and within which limits
+    instructions:                                       # the procedure of this use case
+      configMapKeyRef: {name: container-cves-instructions, key: instructions.md}
+    evidence:                                           # all the evidence that the agent gets
+      include:                                          # in the case from the start
+      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      onDemand:                                         # the agent may ask for it
+      - {type: ch.bedag.vexplain.presence.v1alpha1}
+    matchConditions:                                    # narrow the playbook's cases for every Investigation
+    - name: only-open
+      expression: case.results.warn > 0
+    validations:                                        # what a proposed pass or skip needs; a fail or a warn needs none
+    - name: sbom-covers-the-image
+      expression: >-
+        ledger.exists(e, e.kind == "Evidence" && !e.stale &&
+          e.type == "ch.bedag.vexplain.sbom.v1alpha1" && e.coveragePercent >= 90)
+      message: The SBOM covers less than 90% of the image, so a pass or a skip can't be proposed.
+    - name: pass-cites-the-sbom-and-an-advisory
+      expression: >-
+        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale &&
+          e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
+        proposal.cited.exists(e, e.kind == "ToolResult" && e.ok && e.tool == "advisories__fetch")
+      message: A pass must cite a fresh SBOM and an advisory page.
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Playbook

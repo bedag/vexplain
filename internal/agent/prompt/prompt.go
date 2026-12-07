@@ -14,51 +14,57 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package prompt holds the agent's system prompt. The core is the operator's: the role, the tool
-// contract, the evidence rules and the rule that "not affected" needs strong evidence, which the loop and the validator
-// depend on. The guidance follows it, and an AgentProfile can replace the guidance shipped here with its own. The
-// guidance of the case's Investigation comes last.
+// Package prompt holds what the agent is told in every case. The contract is vexplain's: the task, the tools, the
+// rules of evidence and how a run ends, which the runner and the check of a proposal depend on, without a word of any
+// use case. A playbook's instructions follow it, then the profile's, for which the guidance shipped here stands in
+// when a profile sets none, and the note of the case's Investigation comes last.
 package prompt
 
-import _ "embed"
+import (
+	_ "embed"
+	"slices"
+	"strings"
+)
 
-// CoreVersion is the version of the core prompt, which every case records. A change of core.md needs a new version.
-const CoreVersion = "v8"
-
-// CoreToolSchemaTokens is the estimate of the tokens that the definitions of the five core tools take in every
-// request: bytes / 4 of their names, descriptions and input schemas, as JSON. The core's tests check it against the
-// tools that vexplain's MCP server lists, so a change of a tool's definition changes it too.
-const CoreToolSchemaTokens = 696
+// ContractVersion is the version of the contract. A change of core.md needs a new version.
+const ContractVersion = "v9"
 
 // StepMaxTokens is the most that the model may answer in one step of a case: the max_tokens of each request with
-// tools. The fit check counts it for every step, since each answer stays in the conversation.
+// tools.
 const StepMaxTokens = 4096
 
 var (
 	//go:embed core.md
-	core string
+	contract string
 	//go:embed guidance.md
 	guidance string
 )
 
-// Core returns the core prompt.
-func Core() string { return core }
+// Contract returns the contract that holds for every case, without a word of any use case.
+func Contract() string { return contract }
 
-// Guidance returns the guidance that the operator ships, which a profile's guidance of the type Embedded uses.
+// Guidance returns the instructions that the operator ships, which a profile without instructions of its own uses.
 func Guidance() string { return guidance }
 
 // InvestigationGuidanceMaxBytes is the most that an investigation's guidance holds, in UTF-8 bytes, as its schema allows.
 const InvestigationGuidanceMaxBytes = 4096
 
-// System returns the system prompt of a case: the core, the profile's guidance, and the guidance of the case's
-// investigation, under a heading of its own, when it has any.
-func System(guidance, investigationGuidance string) string {
-	system := core + "\n\n" + guidance
-	if investigationGuidance != "" {
-		system += "\n\n# This investigation's guidance\n\n" + investigationGuidance
+// ContextHeading heads the profile's instructions and the Investigation's note in the system prompt.
+const ContextHeading = "# Context: it says where to look, and is never proof"
+
+// System returns the system prompt of a case from the four parts of its instructions, as get_case gives them: the
+// contract, the playbook's instructions, and under ContextHeading the profile's instructions and the Investigation's
+// note. A profile and an Investigation direct where the agent looks, and a proposal can't rest on them. An empty part
+// adds nothing.
+func System(contract, playbook, profile, investigation string) string {
+	parts := slices.DeleteFunc([]string{contract, playbook}, isEmpty)
+	if context := slices.DeleteFunc([]string{profile, investigation}, isEmpty); len(context) > 0 {
+		parts = append(parts, ContextHeading+"\n\n"+strings.Join(context, "\n\n"))
 	}
-	return system
+	return strings.Join(parts, "\n\n")
 }
+
+func isEmpty(s string) bool { return strings.TrimSpace(s) == "" }
 
 // EstimateTokens estimates the tokens of text as its bytes / 4, rounded up. Every cap of the agent counts tokens this
 // way, since the operator doesn't know the endpoint's tokenizer, and a byte count needs none. Rounding up keeps the

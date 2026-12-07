@@ -33,16 +33,16 @@ import (
 )
 
 const (
-	fKind, fName, fSource, fSubject = "kind", "name", "source", "subject"
-	clusterPkg                      = "ch.bedag.vexplain.cluster.v1alpha1."
-	fleetPkg                        = "ch.bedag.vexplain.fleet.v1alpha1."
+	fKind, fName, fSource, fSubject, fTime = "kind", "name", "source", "subject", "time"
+	clusterPkg                             = "ch.bedag.vexplain.cluster.v1alpha1."
+	fleetPkg                               = "ch.bedag.vexplain.fleet.v1alpha1."
 )
 
 func definitions() map[string]common.OpenAPIDefinition {
 	return openapi.GetOpenAPIDefinitions(func(path string) spec.Ref { return spec.MustCreateRef(path) })
 }
 
-var evidenceRequired = []string{"type", fSource, "time", fSubject}
+var evidenceRequired = []string{"type", fSource, fTime, fSubject}
 
 // requiredFields are the fields that each kind's schema requires; the API servers' strategies enforce the rest of the bounds.
 var requiredFields = map[string][]string{
@@ -55,7 +55,9 @@ var requiredFields = map[string][]string{
 	clusterPkg + "ClusterReport": {"scope", "summary"},
 	fleetPkg + "ObjectRef":       {fKind, fName},
 	fleetPkg + "Evidence":        evidenceRequired,
-	fleetPkg + "Result":          {"playbook", fSubject, "resource", "outcome", "time"},
+	fleetPkg + "Result":          {"playbook", fSubject, "resource", "outcome", fTime},
+	fleetPkg + "LedgerEntry":     {"assessment", "attempt", "id", "entryKind", "callResult", fTime},
+	fleetPkg + "LedgerRecord":    evidenceRequired,
 }
 
 func TestEveryKindHasADefinition(t *testing.T) {
@@ -63,7 +65,7 @@ func TestEveryKindHasADefinition(t *testing.T) {
 	for _, k := range []string{"Evidence", "EvidenceList", "Report", "ReportList", "ClusterReport", "ClusterReportList"} {
 		require.Contains(t, defs, clusterPkg+k)
 	}
-	for _, k := range []string{"Evidence", "EvidenceList", "Result", "ResultList"} {
+	for _, k := range []string{"Evidence", "EvidenceList", "Result", "ResultList", "LedgerEntry", "LedgerEntryList"} {
 		require.Contains(t, defs, fleetPkg+k)
 	}
 }
@@ -90,6 +92,7 @@ func TestTheTypeOfEvidenceFollowsTheSDKsPattern(t *testing.T) {
 	for _, pkg := range []string{clusterPkg, fleetPkg} {
 		require.Equal(t, evidence.TypePattern, defs[pkg+"Evidence"].Schema.Properties["type"].Pattern, pkg)
 	}
+	require.Equal(t, evidence.TypePattern, defs[fleetPkg+"LedgerRecord"].Schema.Properties["type"].Pattern)
 }
 
 func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
@@ -103,6 +106,8 @@ func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 			case hasMeta && (prop == "apiVersion" || prop == "kind"), strings.HasSuffix(name, "List") && prop == "items":
 			case prop == "binaryData":
 				// The request limit bounds it: no schema bound could stop a request before the body is read.
+			case name == fleetPkg+"LedgerEntry" && prop == "output":
+				// The kind's invariants bound it, by its bytes, where a schema would count its characters in base64.
 			case s.Type.Contains("string"):
 				require.True(t, s.MaxLength != nil || len(s.Enum) > 0, "%s.%s needs maxLength or enum", name, prop)
 			case s.Type.Contains("array"):

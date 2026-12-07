@@ -70,8 +70,8 @@ type Kind struct {
 	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
 	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data:
 	// the field manager skips an update or a patch of an object without them, where it would walk all of the data, and
-	// a create walks it once. The handler chain refuses a server-side apply of Evidence, the one such kind, since the
-	// field manager would first give the fields that it finds to a manager of its own.
+	// a create walks it once. The handler chain refuses a server-side apply of Evidence, since the field manager would
+	// first give the fields that it finds to a manager of its own; a kind that is written once refuses every such update.
 	KeepsNoManagedFields bool
 	// Fields returns the fields of an object of the kind that a list or a watch may select by, besides metadata.name and
 	// metadata.namespace, by their names, such as scope.kind. It returns the same names for every object, an empty one
@@ -79,6 +79,12 @@ type Kind struct {
 	Fields func(obj runtime.Object) fields.Set
 	// Columns are the columns of the kind's table that kubectl get shows after the name; nil keeps the default table.
 	Columns []Column
+	// CreateOnly says that an object of the kind is written once: the strategy refuses every update, whatever path it
+	// comes by, and the object may still be deleted. Since removing a finalizer or an owner reference is an update,
+	// such an object takes none, and a delete adds no finalizer, so that it always finishes deleting.
+	CreateOnly bool
+	// Kept says that the kind's objects live in the server's kept store, which a wipe of its other store leaves alone.
+	Kept bool
 }
 
 // Validate returns what is wrong with obj, an object of k: against k's OpenAPI definition, its name as a DNS
@@ -237,10 +243,9 @@ func (w withoutProtobuf) SupportedMediaTypes() []runtime.SerializerInfo {
 	})
 }
 
-// strategy is the strategy of every kind: it validates by Validate and warns of nothing. It clears the managed fields
-// of a kind that keeps none, as Evidence does, on every create, update and patch: writers create or update such
-// objects, and the server refuses a server-side apply of one. It changes nothing else. An update needs no resource
-// version, and never creates.
+// strategy is the strategy of every kind: it validates by Validate, refuses every update of a kind that is written
+// once, and finalizers and owner references on its create, and warns of nothing. It clears the managed fields of a kind
+// that keeps none, as Evidence and LedgerEntry do, on every create, update and patch. It changes nothing else. An update needs no resource version, and never creates.
 type strategy struct {
 	runtime.ObjectTyper
 	names.NameGenerator
@@ -263,10 +268,28 @@ func (s strategy) clearManagedFields(obj runtime.Object) {
 }
 
 func (s strategy) Validate(_ context.Context, obj runtime.Object) field.ErrorList {
-	return Validate(s.kind, obj)
+	errs := Validate(s.kind, obj)
+	m, err := meta.Accessor(obj)
+	if err != nil || !s.kind.CreateOnly {
+		return errs
+	}
+	if len(m.GetFinalizers()) > 0 {
+		errs = append(errs, field.Forbidden(field.NewPath("metadata", "finalizers"),
+			"a write-once object takes no finalizers: removing one would be an update"))
+	}
+	// The garbage collector patches an orphaned owner's reference out of each dependent, and the owner hangs in its
+	// deletion while a dependent refuses that patch.
+	if len(m.GetOwnerReferences()) > 0 {
+		errs = append(errs, field.Forbidden(field.NewPath("metadata", "ownerReferences"),
+			"a write-once object takes no owner references: the garbage collector would remove them by an update"))
+	}
+	return errs
 }
 
 func (s strategy) ValidateUpdate(_ context.Context, obj, _ runtime.Object) field.ErrorList {
+	if s.kind.CreateOnly {
+		return field.ErrorList{field.Forbidden(nil, "is written once")}
+	}
 	return Validate(s.kind, obj)
 }
 
@@ -279,5 +302,14 @@ func (strategy) WarningsOnUpdate(context.Context, runtime.Object, runtime.Object
 func (strategy) Canonicalize(runtime.Object) {}
 
 func (strategy) AllowCreateOnUpdate(context.Context) bool { return false }
+
+// DefaultGarbageCollectionPolicy keeps a delete of a write-once object from adding the garbage collector's finalizers,
+// whatever propagation it asks for. Every other kind keeps the generic registry's default.
+func (s strategy) DefaultGarbageCollectionPolicy(context.Context) rest.GarbageCollectionPolicy {
+	if s.kind.CreateOnly {
+		return rest.Unsupported
+	}
+	return rest.DeleteDependents
+}
 
 func (strategy) AllowUnconditionalUpdate(context.Context) bool { return true }

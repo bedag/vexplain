@@ -1,0 +1,29 @@
+# A Verdict is a person's decision, and it counts at once for every Assessment that its selector matches, now and later.
+# So this sample is not listed in kustomization.yaml: applied by accident, it would make real Assessments count, a Pass
+# included. Before you write one, see what its selector matches:
+#   kubectl get assessments -l triage.vexplain.bedag.ch/playbook=container-cves,triage.vexplain.bedag.ch/outcome=Pass,finding.vexplain.bedag.ch/vulnerabilityID=CVE-2026-0001
+apiVersion: triage.vexplain.bedag.ch/v1alpha1
+kind: Verdict
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: cve-2026-0001-fixed-in-bookworm
+spec:
+  # assessmentSelector is a Kubernetes label selector over Assessments. It names at least one label, and should be as
+  # narrow as the decision. Selecting on the outcome label as well makes this Verdict confirm the proposals to pass:
+  # where the agent proposes something else, it decides nothing.
+  assessmentSelector:
+    matchLabels:
+      triage.vexplain.bedag.ch/playbook: container-cves
+      triage.vexplain.bedag.ch/outcome: Pass
+      finding.vexplain.bedag.ch/vulnerabilityID: CVE-2026-0001
+  # outcome is what counts for the selected Assessments, whatever the agent proposed: Pass, Fail, Warn or Skip. It is
+  # the outcome that the selector names, so this Verdict confirms and overrules nothing. Another outcome overrules, and
+  # the Verdict's status and each Assessment's then say so.
+  outcome: Pass
+  # message says why, for whoever reads the decision.
+  message: "Checked against the distribution's advisory: 1.0.9-2+deb12u2 holds the fix."
+  # properties are the decision's own facts. Without any, an Assessment keeps its proposal's where this confirms it.
+  properties:
+    vex.status: fixed

@@ -1,8 +1,8 @@
 go 1.26.8
 
-// The operator, the SDK, the template of a collector and, from the first built-in collector on, each
-// collectors/<name>. The workspace serves development and the image builds: .dockerignore lets it into their
-// context.
+// The operator, the SDK, the template of a collector, from the first built-in collector on, each
+// collectors/<name>, and each mcpservers/<name>. The workspace serves development and the image builds: .dockerignore
+// lets it into their context.
 use (
 	.
 	./collectors/config-secrets
@@ -10,6 +10,7 @@ use (
 	./collectors/scanner
 	./collectors/vulnerabilities
 	./collectors/workloads
+	./mcpservers/advisories
 	./sdk
 	./templates/collector
 )

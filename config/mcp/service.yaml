@@ -1,0 +1,20 @@
+# The manager issues the serving certificate for this Service's names, vexplain-mcp.<namespace>.svc and
+# .svc.cluster.local, so a caller reaches vexplain-mcp under one of them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp
+  namespace: system
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  selector:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
+    protocol: TCP

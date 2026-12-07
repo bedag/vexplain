@@ -51,9 +51,20 @@ func Options(t *testing.T) *server.Options {
 }
 
 // Start runs an API server of mode over s in the process until the test ends, with Options once configure has changed
-// them, and returns its loopback client's config once /readyz answers. The test's cleanup waits for the server to stop
-// before it closes s, which was opened first.
+// them, and returns its loopback client's config once /readyz answers. The hub keeps its kept kinds in a memory store of
+// its own, which ends with the test. The test's cleanup waits for the server to stop before it closes s, which was
+// opened first.
 func Start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*server.Options)) *rest.Config {
+	t.Helper()
+	var kept store.Store
+	if mode == server.ModeHub {
+		kept = store.NewMemory(server.StoreOptions)
+	}
+	return StartWithKept(t, mode, s, kept, configure...)
+}
+
+// StartWithKept runs a server as Start does, over kept too for the kinds that are kept.
+func StartWithKept(t *testing.T, mode server.Mode, s, kept store.Store, configure ...func(*server.Options)) *rest.Config {
 	t.Helper()
 	o := Options(t)
 	for _, f := range configure {
@@ -61,7 +72,7 @@ func Start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*ser
 	}
 	config, err := o.Config()
 	require.NoError(t, err)
-	srv, err := server.New(mode, config, s)
+	srv, err := server.New(mode, config, s, kept)
 	require.NoError(t, err)
 	stopped := make(chan error, 1)
 	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()

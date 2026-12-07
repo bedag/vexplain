@@ -114,7 +114,8 @@ func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 
 func TestTheHubServesTheFleetGroup(t *testing.T) {
 	_, config := start(t, server.ModeHub, newSQLite(t))
-	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion, map[string]bool{evidences: false, "results": false},
+	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion,
+		map[string]bool{evidences: false, "results": false, "ledgerentries": false},
 		clusterv1alpha1.SchemeGroupVersion.Group)
 }
 
@@ -307,16 +308,167 @@ func TestEvidenceRefusesServerSideApply(t *testing.T) {
 		spoke, _ := start(t, server.ModeSpoke, newSQLite(t))
 		require.NoError(t, spoke.Apply(t.Context(), applyConfiguration(t, report(teamA, shop)), fieldOwner))
 		hub, _ := start(t, server.ModeHub, newSQLite(t))
-		subject := fleetv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop}
-		resource := subject
-		resource.Cluster = ptr.To(clusterA)
-		r := &fleetv1alpha1.Result{
-			Playbook: "cves", Subject: subject, Resource: resource, Outcome: fleetv1alpha1.Outcome("pass"),
-			Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
-		}
-		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
-		require.NoError(t, hub.Apply(t.Context(), applyConfiguration(t, r), fieldOwner))
+		require.NoError(t, hub.Apply(t.Context(), applyConfiguration(t, result()), fieldOwner))
 	})
+}
+
+// The ledger can't be rebuilt, so it lives in the kept store, and a wipe of the server's store, the data plane's,
+// leaves it.
+func TestAWipeOfTheStoreLeavesTheLedger(t *testing.T) {
+	dir := t.TempDir()
+	storePath, keptPath := filepath.Join(dir, "store.db"), filepath.Join(dir, "kept.db")
+	serve := func(t *testing.T) client.WithWatch {
+		t.Helper()
+		config := servertest.StartWithKept(t, server.ModeHub, openSQLite(t, storePath), openSQLite(t, keptPath))
+		c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
+		require.NoError(t, err)
+		return c
+	}
+	e := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 1)
+	t.Run("before the wipe", func(t *testing.T) {
+		c := serve(t)
+		require.NoError(t, c.Create(t.Context(), fleetEvidence("shop-sbom", []byte(`{"packages":[]}`))))
+		require.NoError(t, c.Create(t.Context(), e.DeepCopy()))
+	})
+	files, err := filepath.Glob(storePath + "*") // the database, and its write-ahead log and shared memory
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	for _, f := range files {
+		require.NoError(t, os.Remove(f))
+	}
+	t.Run("after the wipe", func(t *testing.T) {
+		c := serve(t)
+		var entries fleetv1alpha1.LedgerEntryList
+		require.NoError(t, c.List(t.Context(), &entries))
+		require.Len(t, entries.Items, 1)
+		require.Equal(t, e.Name, entries.Items[0].Name)
+		var records fleetv1alpha1.EvidenceList
+		require.NoError(t, c.List(t.Context(), &records))
+		require.Empty(t, records.Items)
+	})
+}
+
+// The hub keeps the ledger, so it doesn't start without the kept store.
+func TestTheHubNeedsAKeptStore(t *testing.T) {
+	config, err := servertest.Options(t).Config()
+	require.NoError(t, err)
+	_, err = server.New(server.ModeHub, config, newSQLite(t), nil)
+	require.ErrorContains(t, err, "--kept-sqlite-path")
+}
+
+// The spoke keeps nothing that can't be rebuilt, so it takes no kept store.
+func TestASpokeTakesNoKeptStore(t *testing.T) {
+	require.ErrorContains(t, errors.Join(validate(t, argSpoke, argStore, "--kept-sqlite-path=x")...), "--kept-sqlite-path")
+	require.Empty(t, validate(t, "--mode=hub", argStore, "--kept-sqlite-path=kept.db"))
+	config, err := servertest.Options(t).Config()
+	require.NoError(t, err)
+	_, err = server.New(server.ModeSpoke, config, newSQLite(t), store.NewMemory(opts))
+	require.ErrorContains(t, err, "--kept-sqlite-path")
+}
+
+// An entry is written once: a second create, an update, a patch and a server-side apply are refused, and it takes no
+// finalizer and no owner reference, which only an update could take away again. A delete still works, whatever its
+// propagation. Its output reaches the cap, 4 MiB, within the server's default limits.
+func TestALedgerEntryIsWrittenOnce(t *testing.T) {
+	c, _ := start(t, server.ModeHub, newSQLite(t))
+	e := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 1)
+	e.Output = make([]byte, 4<<20)
+	_, _ = rand.NewChaCha8([32]byte{}).Read(e.Output) // incompressible, as gzipped output is; never fails
+	require.NoError(t, c.Create(t.Context(), e.DeepCopy()))
+	var got fleetv1alpha1.LedgerEntry
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(e), &got))
+	require.True(t, bytes.Equal(e.Output, got.Output), "the output that Get returns differs")
+	require.Empty(t, got.ManagedFields)
+	require.True(t, apierrors.IsAlreadyExists(c.Create(t.Context(), e.DeepCopy())))
+	past := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 2)
+	past.Output = append(slices.Clone(e.Output), 0)
+	requireInvalid(t, c.Create(t.Context(), past), "output")
+
+	small := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 3)
+	require.NoError(t, c.Create(t.Context(), small))
+	labelled := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 3)
+	labelled.Labels["patched"] = "yes"
+	updated := small.DeepCopy()
+	updated.Labels = labelled.Labels
+	for path, err := range map[string]error{
+		"update": c.Update(t.Context(), updated),
+		"patch": c.Patch(t.Context(), small.DeepCopy(),
+			client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"patched":"yes"}}}`))),
+		"apply": c.Apply(t.Context(), applyConfiguration(t, labelled), fieldOwner),
+	} {
+		require.True(t, apierrors.IsInvalid(err), "%s: %v", path, err)
+		require.ErrorContains(t, err, "is written once", path)
+	}
+
+	held := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 4)
+	held.Finalizers = []string{"example.com/hold"}
+	requireInvalid(t, c.Create(t.Context(), held), "metadata.finalizers")
+	owned := ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 5)
+	owned.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: "triage.vexplain.bedag.ch/v1alpha1", Kind: "Assessment", Name: owned.Assessment, UID: "uid-1",
+	}}
+	requireInvalid(t, c.Create(t.Context(), owned), "metadata.ownerReferences")
+
+	for _, policy := range []client.PropagationPolicy{
+		client.PropagationPolicy(metav1.DeletePropagationOrphan), client.PropagationPolicy(metav1.DeletePropagationForeground),
+	} {
+		require.NoError(t, c.Delete(t.Context(), small, policy))
+		require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(small), &fleetv1alpha1.LedgerEntry{})))
+		small = ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 3)
+		require.NoError(t, c.Create(t.Context(), small))
+	}
+	require.NoError(t, c.Delete(t.Context(), small))
+}
+
+// A run's last entry is its submission, and the triage controller learns that a run ended by a watch of the submission
+// label.
+func TestSubmissionsAreWatchedByTheirLabel(t *testing.T) {
+	c, _ := start(t, server.ModeHub, newSQLite(t))
+	w, err := c.Watch(t.Context(), &fleetv1alpha1.LedgerEntryList{},
+		client.MatchingLabels{fleetv1alpha1.LabelSubmission: "true"})
+	require.NoError(t, err)
+	defer w.Stop()
+	run := []*fleetv1alpha1.LedgerEntry{
+		ledgerEntry(fleetv1alpha1.LedgerEntryContext, 1), ledgerEntry(fleetv1alpha1.LedgerEntryEvidence, 2),
+		ledgerEntry(fleetv1alpha1.LedgerEntryToolResult, 3), ledgerEntry(fleetv1alpha1.LedgerEntrySubmission, 4),
+	}
+	for _, e := range run {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	// The submission, created last, is the watch's first event: none of the run's other entries came before it.
+	e := next(t, w)
+	require.Equal(t, watch.Added, e.Type)
+	require.Equal(t, run[3].Name, e.Object.(client.Object).GetName())
+
+	var entries fleetv1alpha1.LedgerEntryList
+	require.NoError(t, c.List(t.Context(), &entries, client.MatchingLabels{
+		fleetv1alpha1.LabelAssessment: strings.Repeat("ab", 20), fleetv1alpha1.LabelAttempt: "1",
+	}))
+	require.Len(t, entries.Items, len(run))
+}
+
+// ledgerEntry returns a valid ledger entry of kind, the nth of the first attempt of a case of container-cves.
+func ledgerEntry(kind fleetv1alpha1.LedgerEntryKind, n int) *fleetv1alpha1.LedgerEntry {
+	e := &fleetv1alpha1.LedgerEntry{
+		Assessment: "container-cves-" + strings.Repeat("ab", 20), Attempt: 1, ID: fmt.Sprintf("ev-%d", n), EntryKind: kind,
+		CallResult: fleetv1alpha1.CallSucceeded, Output: []byte(`{}`),
+		Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+	}
+	e.Identify()
+	return e
+}
+
+// result returns a valid Result about the Deployment shop in team-a of cluster-a.
+func result() *fleetv1alpha1.Result {
+	subject := fleetv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: deployment, Namespace: ptr.To(teamA), Name: shop}
+	resource := subject
+	resource.Cluster = ptr.To(clusterA)
+	r := &fleetv1alpha1.Result{
+		Playbook: "cves", Subject: subject, Resource: resource, Outcome: fleetv1alpha1.Outcome("pass"),
+		Time: metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
+	}
+	r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+	return r
 }
 
 // Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
@@ -422,6 +574,7 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 	}{
 		{[]string{"--mode=both", argStore}, "--mode"},
 		{[]string{argSpoke}, "--sqlite-path"},
+		{[]string{"--mode=hub", argStore, "--kept-sqlite-path=store.db"}, "--kept-sqlite-path"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
@@ -487,7 +640,13 @@ func validate(t *testing.T, args ...string) []error {
 
 // newSQLite returns a store in a new SQLite file.
 func newSQLite(t *testing.T) store.Store {
-	s, err := sqlstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "store.db"), opts)
+	return openSQLite(t, filepath.Join(t.TempDir(), "store.db"))
+}
+
+// openSQLite returns the store in the SQLite file at path, which it creates when it is missing, and closes it when t
+// ends.
+func openSQLite(t *testing.T, path string) store.Store {
+	s, err := sqlstore.OpenSQLite(t.Context(), path, opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	return s

@@ -31,24 +31,27 @@ import (
 	"github.com/bedag/vexplain/internal/agent/profile"
 )
 
-// agentProfile returns an AgentProfile named name that uses the ModelConfig named default, with spec as it is otherwise.
+// agentProfile returns an AgentProfile named name that runs on vexplain's runner with the ModelConfig named default,
+// with spec as it is otherwise.
 func agentProfile(name string, spec configv1alpha1.AgentProfileSpec) *configv1alpha1.AgentProfile {
-	spec.ModelRef = configv1alpha1.ModelConfigReference{Name: profile.DefaultName}
+	spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerBuiltin,
+		Builtin: &configv1alpha1.BuiltinRunner{ModelRef: configv1alpha1.ModelConfigReference{Name: profile.DefaultName}}}
 	return &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
 }
 
-// These specs check the schema of the AgentProfile, and the fields that the ModelConfig and the OperatorConfig gain
-// with it: the model's context window and the agent's switch.
+// These specs check the schema of the AgentProfile, and the field that the ModelConfig gains with it: the model's
+// context window.
 var _ = Describe("AgentProfile API", func() {
 	Describe("the limits", func() {
-		It("default to the plan's values, and the guidance to the embedded text", func() {
+		It("default to the plan's values, and leave the instructions absent, which is the embedded text", func() {
 			obj := agentProfile(apiName("defaults"), configv1alpha1.AgentProfileSpec{})
 			createObject(obj)
 
 			var got configv1alpha1.AgentProfile
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
-			Expect(got.Spec.Guidance).To(Equal(&configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceEmbedded}))
+			Expect(got.Spec.Instructions).To(BeNil())
 			Expect(got.Spec.Limits).To(Equal(&configv1alpha1.AgentLimits{
+				MaxConcurrentCases:  ptr.To[int32](2),
 				MaxSteps:            ptr.To[int32](15),
 				MaxTokens:           ptr.To[int32](300000),
 				TimeoutSeconds:      ptr.To[int32](900),
@@ -56,6 +59,8 @@ var _ = Describe("AgentProfile API", func() {
 				ReservedTokens:      ptr.To[int32](4000),
 				ToolResultMaxTokens: ptr.To[int32](4000),
 				CaseFileMaxTokens:   ptr.To[int32](16000),
+				Compaction: &configv1alpha1.AgentCompaction{
+					TriggerPercent: ptr.To[int32](60), KeepRecentToolResults: ptr.To[int32](3)},
 			}))
 		})
 
@@ -68,6 +73,7 @@ var _ = Describe("AgentProfile API", func() {
 				return ptr.To(high)
 			}
 			return &configv1alpha1.AgentLimits{
+				MaxConcurrentCases:  pick(1, 64),
 				MaxSteps:            pick(1, 50),
 				MaxTokens:           pick(1000, 10000000),
 				TimeoutSeconds:      pick(30, 7200),
@@ -75,6 +81,8 @@ var _ = Describe("AgentProfile API", func() {
 				ReservedTokens:      pick(0, 32768),
 				ToolResultMaxTokens: pick(256, 32768),
 				CaseFileMaxTokens:   pick(1000, 131072),
+				Compaction: &configv1alpha1.AgentCompaction{
+					TriggerPercent: pick(0, 90), KeepRecentToolResults: pick(1, 10)},
 			}
 		}
 
@@ -93,6 +101,16 @@ var _ = Describe("AgentProfile API", func() {
 				obj := agentProfile(apiName("outside"), configv1alpha1.AgentProfileSpec{Limits: l})
 				Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.limits." + field))
 			},
+			Entry("maxConcurrentCases below", "maxConcurrentCases",
+				func(l *configv1alpha1.AgentLimits) { l.MaxConcurrentCases = ptr.To[int32](0) }),
+			Entry("maxConcurrentCases above", "maxConcurrentCases",
+				func(l *configv1alpha1.AgentLimits) { l.MaxConcurrentCases = ptr.To[int32](65) }),
+			Entry("triggerPercent above", "compaction.triggerPercent",
+				func(l *configv1alpha1.AgentLimits) { l.Compaction.TriggerPercent = ptr.To[int32](91) }),
+			Entry("keepRecentToolResults below", "compaction.keepRecentToolResults",
+				func(l *configv1alpha1.AgentLimits) { l.Compaction.KeepRecentToolResults = ptr.To[int32](0) }),
+			Entry("keepRecentToolResults above", "compaction.keepRecentToolResults",
+				func(l *configv1alpha1.AgentLimits) { l.Compaction.KeepRecentToolResults = ptr.To[int32](11) }),
 			Entry("maxSteps below", "maxSteps", func(l *configv1alpha1.AgentLimits) { l.MaxSteps = ptr.To[int32](0) }),
 			Entry("maxSteps above", "maxSteps", func(l *configv1alpha1.AgentLimits) { l.MaxSteps = ptr.To[int32](51) }),
 			Entry("maxTokens below", "maxTokens", func(l *configv1alpha1.AgentLimits) { l.MaxTokens = ptr.To[int32](999) }),
@@ -117,51 +135,42 @@ var _ = Describe("AgentProfile API", func() {
 		)
 	})
 
-	Describe("the guidance", func() {
-		ref := &configv1alpha1.ConfigMapKeyRef{Name: "agent-guidance", Key: "guidance.md"}
-
-		It("takes a ConfigMap with its reference", func() {
+	Describe("the instructions", func() {
+		It("take a ConfigMap with its reference, or inline text", func() {
 			createObject(agentProfile(apiName("configmap"), configv1alpha1.AgentProfileSpec{
-				Guidance: &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceConfigMap, ConfigMapRef: ref}}))
+				Instructions: &configv1alpha1.Instructions{
+					ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "agent-instructions", Key: "instructions.md"}}}))
+			createObject(agentProfile(apiName("inline"), configv1alpha1.AgentProfileSpec{
+				Instructions: &configv1alpha1.Instructions{Inline: ptr.To("Name the advisory that you rely on.")}}))
 		})
-
-		DescribeTable("refuses a reference that doesn't go with the type",
-			func(guidance *configv1alpha1.AgentGuidance) {
-				obj := agentProfile(apiName("union"), configv1alpha1.AgentProfileSpec{Guidance: guidance})
-				Expect(k8sClient.Create(ctx, obj)).To(refusedWith("configMapRef is set exactly when type is ConfigMap"))
-			},
-			Entry("a ConfigMap without a reference", &configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceConfigMap}),
-			Entry("the embedded text with a reference",
-				&configv1alpha1.AgentGuidance{Type: configv1alpha1.AgentGuidanceEmbedded, ConfigMapRef: ref}),
-		)
 	})
 
-	Describe("the tools", func() {
-		It("keeps the grants, with and without operations", func() {
-			tools := []configv1alpha1.AgentToolGrant{
-				{Collector: "vulnerabilities", Operations: []string{"describe"}},
-				{Collector: networkReachName},
+	Describe("the MCP servers", func() {
+		It("keeps the entries, with and without toolNames", func() {
+			servers := []configv1alpha1.AgentMCPServer{
+				{Name: advisoriesName, ToolNames: []string{"fetch"}},
+				{Name: "docs"},
 			}
-			obj := agentProfile(apiName("tools"), configv1alpha1.AgentProfileSpec{Tools: tools})
+			obj := agentProfile(apiName("servers"), configv1alpha1.AgentProfileSpec{MCPServers: servers})
 			createObject(obj)
 
 			var got configv1alpha1.AgentProfile
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
-			Expect(got.Spec.Tools).To(Equal(tools))
+			Expect(got.Spec.MCPServers).To(Equal(servers))
 		})
 
-		It("refuses a grant without a collector", func() {
-			obj := rawObject("AgentProfile", apiName("grant"), map[string]any{
-				"modelRef": map[string]any{nameField: profile.DefaultName},
-				"tools":    []any{map[string]any{}},
+		It("refuses an entry without a name", func() {
+			obj := rawObject("AgentProfile", apiName("server"), map[string]any{
+				"runner":     map[string]any{typeField: "Builtin", "builtin": map[string]any{"modelRef": map[string]any{nameField: profile.DefaultName}}},
+				"mcpServers": []any{map[string]any{}},
 			})
-			Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.tools[0].collector"))
+			Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.mcpServers[0].name"))
 		})
 	})
 
-	It("refuses a profile without a model", func() {
-		obj := rawObject("AgentProfile", apiName("model"), map[string]any{})
-		Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.modelRef"))
+	It("refuses a profile without a runner", func() {
+		obj := rawObject("AgentProfile", apiName("runner"), map[string]any{})
+		Expect(k8sClient.Create(ctx, obj)).To(refusedWith("spec.runner"))
 	})
 
 	// The sample is what an admin copies, and it shows the profile that the operator creates.
@@ -171,7 +180,7 @@ var _ = Describe("AgentProfile API", func() {
 		sample := &configv1alpha1.AgentProfile{}
 		Expect(yaml.UnmarshalStrict(data, sample)).To(Succeed())
 		Expect(sample.Name).To(Equal(profile.DefaultName))
-		Expect(sample.Spec.ModelRef.Name).To(Equal(profile.DefaultName))
+		Expect(sample.Spec.Runner.Builtin.ModelRef.Name).To(Equal(profile.DefaultName))
 
 		sample.Name = apiName("sample")
 		Expect(k8sClient.Create(ctx, sample, client.DryRunAll)).To(Succeed())

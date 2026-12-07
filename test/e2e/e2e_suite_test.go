@@ -23,9 +23,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/test/internal/localcluster"
 	"github.com/bedag/vexplain/test/utils"
@@ -60,11 +63,14 @@ const (
 )
 
 // loadedImages are the images that make docker-build builds and kind loads, by the variable of make that names each:
-// the manager's, the API servers', and those of the built-in collectors but the scanner, which the install's Collectors
-// name as their packages. test/e2e/config names them all.
+// the manager's, the API servers', vexplain-mcp's, vexplain-agent's, the advisories server's, and those of the built-in
+// collectors but the scanner, which the install's Collectors name as their packages. test/e2e/config names them all.
 var loadedImages = map[string]string{
 	"IMG":                 managerImage,
 	"APISERVER_IMG":       apiServerImage,
+	"MCP_IMG":             "example.com/vexplain-mcp:e2e",
+	"AGENT_IMG":           "example.com/vexplain-agent:e2e",
+	"ADVISORIES_IMG":      "example.com/vexplain-advisories:e2e",
 	"WORKLOADS_IMG":       "example.com/vexplain-workloads:e2e",
 	"VULNERABILITIES_IMG": "example.com/vexplain-vulnerabilities:e2e",
 	"NETWORK_REACH_IMG":   "example.com/vexplain-network-reach:e2e",
@@ -94,12 +100,13 @@ var _ = BeforeSuite(func() {
 	Expect(configv1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(clusterv1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(fleetv1alpha1.AddToScheme(scheme)).To(Succeed())
+	Expect(triagev1alpha1.AddToScheme(scheme)).To(Succeed())
 	var err error
 	k8s, err = localcluster.Connect(scheme)
 	Expect(err).NotTo(HaveOccurred(), "the suite runs only on a local kind cluster with its own kubeconfig")
 
-	By("building the images of the manager, the API servers and the built-in collectors, the vulnerabilities " +
-		"collector's with its database")
+	By("building the images of the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories server and " +
+		"the built-in collectors, the vulnerabilities collector's with its database")
 	build := make([]string, 0, 3+len(loadedImages))
 	build = append(build, "docker-build", "VULNERABILITIES_DB=true", "SCANNER_IMG="+scannerImage)
 	for variable, image := range loadedImages {
@@ -107,7 +114,10 @@ var _ = BeforeSuite(func() {
 	}
 	_, err = utils.Run(exec.Command("make", build...))
 	Expect(err).NotTo(HaveOccurred())
-	for _, image := range loadedImages {
+	By("building the image of the triage specs' stand-ins")
+	_, err = utils.Run(exec.Command("docker", "build", "-f", "test/e2e/triage/Dockerfile", "-t", triageImage, "."))
+	Expect(err).NotTo(HaveOccurred())
+	for _, image := range append(slices.Collect(maps.Values(loadedImages)), triageImage) {
 		By("loading " + image)
 		Expect(utils.LoadImageToKindClusterWithName(image)).To(Succeed())
 	}
@@ -123,7 +133,8 @@ var _ = BeforeSuite(func() {
 	linkedDigest = pushImage(linked)
 
 	// The install holds Collectors and an OperatorConfig, which kubectl can apply only once their CRDs are there.
-	By("installing the CRDs, and then the manager, the API servers and the built-in collectors")
+	By("installing the CRDs, and then the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories " +
+		"server and the built-in collectors")
 	apply("config/crd")
 	_, err = utils.Run(exec.Command("kubectl", "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s"))
 	Expect(err).NotTo(HaveOccurred())
@@ -184,14 +195,14 @@ func pushImage(reference string) string {
 	return found[1]
 }
 
-// AfterSuite checks the pods of the manager, the API servers and the built-in collectors once every spec has run, in
-// whatever order Ginkgo ran the containers.
+// AfterSuite checks the pods of the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories server and
+// the built-in collectors once every spec has run, in whatever order Ginkgo ran the containers.
 var _ = AfterSuite(func() {
 	if k8s == nil {
 		return // BeforeSuite refused the cluster, which is never touched
 	}
 	stopStandIns()
-	pods := []client.MatchingLabels{managerPods, spokeServer.pods, hubServer.pods}
+	pods := []client.MatchingLabels{managerPods, spokeServer.pods, hubServer.pods, mcpPods, agentPods, advisoriesPods}
 	for _, c := range builtInCollectors {
 		pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c.Source})
 	}

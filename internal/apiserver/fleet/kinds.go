@@ -36,10 +36,14 @@ import (
 // maxKeyLength is the longest key of a result's properties or finding.
 const maxKeyLength = 63
 
+// maxOutputBytes is the most bytes that a ledger entry's output may hold, as stored.
+const maxOutputBytes = 4 << 20
+
 // digest matches what follows the playbook's name and its dash in a result's name.
 var digest = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Kinds returns the kinds of the group, evidences and results, both cluster-scoped.
+// Kinds returns the kinds of the group, evidences, results and ledgerentries, all cluster-scoped. The ledger's entries
+// are written once, and kept: they can't be rebuilt.
 func Kinds() []registry.Kind {
 	group := v1alpha1.SchemeGroupVersion.Group
 	return []registry.Kind{{
@@ -145,6 +149,67 @@ func Kinds() []registry.Kind {
 				}
 			}
 			return errs
+		},
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "ledgerentries"},
+		Singular:   "ledgerentry",
+		New:        func() runtime.Object { return &v1alpha1.LedgerEntry{} },
+		NewList:    func() runtime.Object { return &v1alpha1.LedgerEntryList{} },
+		Definition: v1alpha1.LedgerEntry{}.OpenAPIModelName(),
+		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
+			e := *obj.(*v1alpha1.LedgerEntry)
+			e.Output = nil // the invariants bound it, and the server never decodes it
+			return &e, nil
+		},
+		KeepsNoManagedFields: true,
+		CreateOnly:           true,
+		Kept:                 true,
+		Invariants: func(obj runtime.Object) field.ErrorList {
+			e := obj.(*v1alpha1.LedgerEntry)
+			var errs field.ErrorList
+			if len(e.Output) > maxOutputBytes {
+				errs = append(errs, field.TooLong(field.NewPath("output"), field.OmitValueType{}, maxOutputBytes))
+			}
+			if e.OutputContentEncoding != nil && len(e.Output) == 0 {
+				errs = append(errs, field.Forbidden(field.NewPath("outputContentEncoding"), "only an output is encoded"))
+			}
+			// A reader lists a run by its labels, and the triage controller learns from the submission label that a
+			// run ended, so an entry whose name or labels disagreed with its fields would hide, twin another, or end a
+			// run that hasn't ended.
+			named := v1alpha1.LedgerEntry{Assessment: e.Assessment, Attempt: e.Attempt, ID: e.ID}
+			named.Identify()
+			if e.Name != named.Name {
+				errs = append(errs, field.Invalid(field.NewPath("metadata", "name"), e.Name,
+					"must be "+named.Name+", as the entry's assessment, attempt and id give it"))
+			}
+			derived := e.DerivedLabels()
+			errs = append(errs, registry.DerivedLabels(e.Labels, derived, "entry")...)
+			if _, ok := derived[v1alpha1.LabelSubmission]; !ok {
+				if _, ok := e.Labels[v1alpha1.LabelSubmission]; ok {
+					errs = append(errs, field.Forbidden(field.NewPath("metadata", "labels").Key(v1alpha1.LabelSubmission),
+						"only a Submission carries it"))
+				}
+			}
+			return errs
+		},
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("ID", "The entry's ID in its run."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.LedgerEntry).ID }},
+			{Definition: registry.StringColumn("Kind", "What the entry records."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1alpha1.LedgerEntry).EntryKind) }},
+			{Definition: registry.StringColumn("Tool", "The tool that the agent called."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					if t := obj.(*v1alpha1.LedgerEntry).Tool; t != nil {
+						return *t
+					}
+					return nil
+				}},
+			{Definition: registry.StringColumn("Result", "Whether the call succeeded."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1alpha1.LedgerEntry).CallResult) }},
+			{Definition: registry.StringColumn("Age", "How long ago the entry was made."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					return registry.AgeCell(obj.(*v1alpha1.LedgerEntry).Time.Time, now)
+				}},
 		},
 	}}
 }

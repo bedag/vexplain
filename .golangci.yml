@@ -106,6 +106,12 @@ linters:
             - "**/internal/playbook/**"
             - "**/internal/engine/**"
             - "**/internal/catalog/**"
+            - "**/internal/agent/cases/**"
+            - "**/internal/agent/proposal/**"
+            - "**/internal/agent/check/**"
+            - "**/internal/agent/ledger/**"
+            # The ledger in the hub API server holds the client, so that the rest of the ledger needs none.
+            - "!**/internal/agent/ledger/api/**"
           deny:
             - pkg: sigs.k8s.io/controller-runtime
               desc: the engine reaches Kubernetes only through its interfaces
@@ -166,7 +172,7 @@ linters:
       # field of the root kinds. When you add a root kind, add it to the list here.
       - linters:
           - kubeapilinter
-        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke)\\.(Spec|Status) "
+        text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|MCPServer|Investigation|Assessment|Verdict)\\.(Spec|Status) "
       # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
       - linters:
           - kubeapilinter
@@ -186,14 +192,15 @@ linters:
         path: ^api/(cluster|fleet)/
         text: "optionalfields: field Evidence\\.Data "
       # Nor can it see that the servers refuse the zero value of these required fields: a minimum
-      # length, a pattern or an enum refuses an empty string, and the required list a zero time,
-      # which omitzero drops before the servers validate an object.
-      # TestValidateRefusesWhatTheOpenAPIRefuses shows both. A required field joins the list only if
-      # the servers refuse its zero value; every other field stays under requiredfields.
+      # length, a pattern or an enum refuses an empty string, and the required list a zero time or
+      # a zero attempt, which omitzero and omitempty drop before the servers validate an object.
+      # TestValidateRefusesWhatTheOpenAPIRefuses and TestALedgerEntryRefusesEachZeroRequiredValue show
+      # it. A required field joins the list only if the servers refuse its zero value; every other
+      # field stays under requiredfields.
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
-        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)) '
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)) '
       # In the config group's status the empty value is the same as the absent one: the empty group of an introduced
       # kind is the core group, and a refused type has a count of one or more and a time, which omitempty and omitzero
       # drop when they are empty, and the required list then refuses.
@@ -201,9 +208,25 @@ linters:
           - kubeapilinter
         path: ^api/config/
         text: '(optionalfields: field IntroducedKind\.Group |requiredfields: field RefusedType\.(Count|LastTime) )'
+      # A case's subject is the core group's when its group is empty, the same as absent, and its digest has one form for
+      # both, which omitempty gives.
+      - linters:
+          - kubeapilinter
+        path: ^api/triage/
+        text: 'optionalfields: field Subject\.Group '
+      # A Verdict's selector is refused when it names no label, by a CEL rule that kube-api-linter can't read: the zero
+      # selector is no valid value, so the field needs no pointer.
+      - linters:
+          - kubeapilinter
+        path: ^api/triage/
+        text: 'requiredfields: field VerdictSpec\.AssessmentSelector '
       - linters:
           - lll
         path: api/*
+      # A marker is one line, which nothing can wrap.
+      - linters:
+          - lll
+        source: '^\s*// \+kubebuilder:'
       - linters:
           - dupl
           - lll

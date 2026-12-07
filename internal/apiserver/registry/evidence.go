@@ -55,9 +55,16 @@ func EvidenceIdentity(name, want string, labels, derived map[string]string) fiel
 		errs = append(errs, field.Invalid(field.NewPath("metadata", "name"), name,
 			"must be "+want+", as the record's type, subject, source and cluster give it"))
 	}
+	return append(errs, DerivedLabels(labels, derived, "record")...)
+}
+
+// DerivedLabels returns what is wrong with the labels of an object, which its kind calls what: each derived label is
+// present with its value, where other labels are free.
+func DerivedLabels(labels, derived map[string]string, what string) field.ErrorList {
+	var errs field.ErrorList
 	path := field.NewPath("metadata", "labels")
 	for _, key := range slices.Sorted(maps.Keys(derived)) {
-		detail := "must be " + derived[key] + ", as the record's fields give it"
+		detail := "must be " + derived[key] + ", as the " + what + "'s fields give it"
 		switch value, ok := labels[key]; {
 		case !ok:
 			errs = append(errs, field.Required(path.Key(key), detail))

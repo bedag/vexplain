@@ -274,3 +274,30 @@ func TestLoadDoesNotShareTheDefaultDenyList(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"list", "watch"}, second.DeniedPermissions[0].Verbs)
 }
+
+// An unknown state never means "go": only an absent state, or Enabled, leaves the agent enabled.
+func TestTheAgentIsEnabledUnlessTheConfigDisablesIt(t *testing.T) {
+	state := func(s configv1alpha1.AgentState) *configv1alpha1.AgentSettings {
+		return &configv1alpha1.AgentSettings{State: ptr.To(s)}
+	}
+	for name, tt := range map[string]struct {
+		objs     []client.Object
+		disabled bool
+	}{
+		"no OperatorConfig": {},
+		"without agent":     {objs: []client.Object{operatorConfig("default", configv1alpha1.OperatorConfigSpec{})}},
+		"Enabled": {objs: []client.Object{operatorConfig("default",
+			configv1alpha1.OperatorConfigSpec{Agent: state(configv1alpha1.AgentStateEnabled)})}},
+		"Disabled": {objs: []client.Object{operatorConfig("default",
+			configv1alpha1.OperatorConfigSpec{Agent: state(configv1alpha1.AgentStateDisabled)})}, disabled: true},
+		"an unknown state": {objs: []client.Object{operatorConfig("default",
+			configv1alpha1.OperatorConfigSpec{Agent: state("Paused")})}, disabled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eff, err := settings.Load(t.Context(), newClient(t, tt.objs...))
+
+			require.NoError(t, err)
+			require.Equal(t, tt.disabled, eff.AgentDisabled)
+		})
+	}
+}

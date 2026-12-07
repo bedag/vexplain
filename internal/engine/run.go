@@ -124,12 +124,12 @@ func (ev *evidence) Keyed(ctx context.Context, evidenceType string, kind schema.
 	return records, err
 }
 
-// fresh says whether r is current at the run's time, as the judgement reads it: while its collector has a fresh
-// heartbeat from its cluster, for its maximum age, when that isn't 0.
+// fresh says whether r is current at the run's time, as the judgement reads it.
 func (ev *evidence) fresh(r playbook.Record) bool {
 	catalog := ev.e.opts.Catalog
-	maxAge := catalog.MaxAge(r.Type, r.Source)
-	return catalog.Fresh(r.Source, r.Cluster, ev.now) && (maxAge == 0 || r.Time.Add(maxAge).After(ev.now))
+	current, _ := playbook.Current(r.Type, r, ev.now, catalog.MaxAge,
+		func(source, cluster string) bool { return catalog.Fresh(source, cluster, ev.now) })
+	return current
 }
 
 // find returns the records that rd matches and that about accepts, as the hub holds them now, and reads no other

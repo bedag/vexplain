@@ -39,7 +39,13 @@ func TestTheSchemeKnowsNoGroupOfTheOldPlanes(t *testing.T) {
 	require.NoError(t, setup.AddToScheme(scheme))
 	require.True(t, scheme.IsGroupRegistered("config.vexplain.bedag.ch"))
 	require.False(t, scheme.IsGroupRegistered("inventory.vexplain.bedag.ch"))
-	require.False(t, scheme.IsGroupRegistered("triage.vexplain.bedag.ch"))
+}
+
+// The triage plane's records are the triage group's, which the triage controller reads and writes.
+func TestTheSchemeKnowsTheTriageGroup(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, setup.AddToScheme(scheme))
+	require.True(t, scheme.IsGroupRegistered("triage.vexplain.bedag.ch"))
 }
 
 // The engine reads the hub's evidence and writes its results, of the fleet group, and the collectors' streams write their
