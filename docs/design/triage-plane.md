@@ -554,8 +554,9 @@ the check of a proposal reads it, and a reviewer reads it to see what a proposal
 - **An entry is an object of the hub API server:** `LedgerEntry` in `fleet.vexplain.bedag.ch`, never a CRD
   **[call]**. The group is the one that the hub API server already serves.
 - **An entry holds** its ID in the run (`ev-1`, `ev-2`, …), its kind, the tool and its arguments, whether the call
-  succeeded and how long it took, the whole output, and for a record its envelope. Labels name the Assessment and the
-  attempt, so one query lists a run in order.
+  succeeded and how long it took, the whole output, and for a record its envelope. Its name is the Assessment's name,
+  the attempt in at least three digits and the entry's number in at least four, so `kubectl get ledgerentries` lists a
+  run in order and shows the playbook. Labels name the case and the attempt, so one query lists a run.
 - **Entries are written once.** `vexplain-mcp` alone may create them, and nobody may change them. RBAC decides who
   reads them.
 - **A run's last entry is its submission,** and that is how vexplain knows that a runner is done. The triage

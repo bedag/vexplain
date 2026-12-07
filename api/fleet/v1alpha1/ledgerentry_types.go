@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -37,10 +38,14 @@ const (
 // caseDigestLength is the length of the case's digest that ends an Assessment's name.
 const caseDigestLength = 40
 
-// LedgerEntryName returns the name of the entry numbered n of attempt of the Assessment named assessment: the case's
-// digest, the attempt and n, joined by dashes.
+// LedgerEntryName returns the name of the entry numbered n of attempt of the Assessment named assessment: the
+// Assessment's whole name, the attempt in at least 3 digits and n in at least 4, joined by dashes, so that the names
+// of a run sort in its order.
+//
+// shortcut: past attempt 999 or entry 9999 the names stop sorting by number, which only changes how kubectl lists a
+// run, since every reader orders a run by its ID; widen the padding if a run ever needs a sorted listing that long.
 func LedgerEntryName(assessment string, attempt, n int32) string {
-	return caseDigest(assessment) + "-" + strconv.Itoa(int(attempt)) + "-" + strconv.Itoa(int(n))
+	return fmt.Sprintf("%s-%03d-%04d", assessment, attempt, n)
 }
 
 // caseDigest returns the last 40 characters of an Assessment's name, the case's digest; the whole name when it is
@@ -145,9 +150,9 @@ type LedgerRecord struct {
 // once: the server refuses every update, and an entry takes no finalizer and no owner reference. It lives in the hub's
 // kept store, which a wipe of the data plane leaves alone, since the ledger can't be rebuilt.
 //
-// Its name is the case's digest, the last 40 characters of the Assessment's name, the attempt and the number of its ID,
-// joined by dashes. fleet.vexplain.bedag.ch/assessment holds the case's digest, fleet.vexplain.bedag.ch/attempt the
-// attempt, and fleet.vexplain.bedag.ch/submission is "true" on a Submission and absent otherwise. The hub refuses an
+// Its name is the Assessment's whole name, the attempt in at least 3 digits and the number of its ID in at least 4,
+// joined by dashes, so that a run's names sort in its order. fleet.vexplain.bedag.ch/assessment holds the case's
+// digest, the last 40 characters of the Assessment's name, fleet.vexplain.bedag.ch/attempt the attempt, and fleet.vexplain.bedag.ch/submission is "true" on a Submission and absent otherwise. The hub refuses an
 // entry whose name or labels disagree with its fields. An entry keeps no managed fields, since its output can be large.
 // +kubebuilder:object:root=true
 type LedgerEntry struct {

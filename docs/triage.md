@@ -250,8 +250,9 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
   `Context`, which supports no pass; or `Submission`), the tool and its arguments, whether the call succeeded, how long
   it took, and the whole output. For a record, it also holds the envelope: type, source, cluster, subject, time,
   coverage, and when the record went stale.
-- **`kubectl get ledgerentries` sorts by name, so `ev-10` comes before `ev-2`.** A run's order is the entries' `id`, as
-  the `get_ledger` tool of the [people's view](#reach-vexplain-mcp-from-outside) gives it.
+- **An entry's name is its Assessment's name, the attempt and the entry's number, zero-padded,** so
+  `kubectl get ledgerentries` lists a run in order. Past attempt 999 or entry 9999 the listing is off, so read a run's
+  order from the entries' `id`, as the `get_ledger` tool of the [people's view](#reach-vexplain-mcp-from-outside) gives it.
 - **The ledger shows what the model doesn't.** The model never sees the fields that a type withholds, such as the
   labels and annotations that name a workload's owner, but the ledger keeps the record whole, for people. Grant read
   access to ledger entries only to whoever may read the evidence.

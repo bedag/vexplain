@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func TestALedgerEntryKeepsItsShape(t *testing.T) {
 apiVersion: fleet.vexplain.bedag.ch/v1alpha1
 kind: LedgerEntry
 metadata:
-  name: 0123456789abcdef0123456789abcdef01234567-1-1
+  name: container-cves-0123456789abcdef0123456789abcdef01234567-001-0001
 assessment: container-cves-0123456789abcdef0123456789abcdef01234567
 attempt: 1
 id: ev-1
@@ -206,16 +207,16 @@ func TestTheHubsLabelsNameSourceClusterSubjectAndType(t *testing.T) {
 	require.NotContains(t, e.DerivedLabels(), v1alpha1.LabelCluster)
 }
 
-// An entry's name and labels follow its case, its attempt and its number, so that one query lists a run, and a watch
-// of the submission label sees how each run ended.
-func TestALedgerEntrysNameIsItsCaseAttemptAndNumber(t *testing.T) {
+// An entry's name follows its Assessment, its attempt and its number, and its labels its case, so that one query
+// lists a run, and a watch of the submission label sees how each run ended.
+func TestALedgerEntrysNameIsItsAssessmentAttemptAndNumber(t *testing.T) {
 	const digest = "0123456789abcdef0123456789abcdef01234567"
 	e := v1alpha1.LedgerEntry{
 		Assessment: "container-cves-" + digest, Attempt: 2, ID: "ev-3", EntryKind: v1alpha1.LedgerEntryToolResult,
 	}
-	require.Equal(t, digest+"-2-3", v1alpha1.LedgerEntryName(e.Assessment, 2, 3))
+	require.Equal(t, "container-cves-"+digest+"-002-0003", v1alpha1.LedgerEntryName(e.Assessment, 2, 3))
 	e.Identify()
-	require.Equal(t, digest+"-2-3", e.Name)
+	require.Equal(t, "container-cves-"+digest+"-002-0003", e.Name)
 	require.Equal(t, map[string]string{
 		"fleet.vexplain.bedag.ch/assessment": digest,
 		"fleet.vexplain.bedag.ch/attempt":    "2",
@@ -224,4 +225,18 @@ func TestALedgerEntrysNameIsItsCaseAttemptAndNumber(t *testing.T) {
 	e.EntryKind = v1alpha1.LedgerEntrySubmission
 	e.Identify()
 	require.Equal(t, "true", e.Labels["fleet.vexplain.bedag.ch/submission"])
+}
+
+// Names sort as strings in the order of the run, so that kubectl lists a run in order.
+func TestLedgerEntryNamesSortInTheOrderOfTheRun(t *testing.T) {
+	const assessment = "container-cves-0123456789abcdef0123456789abcdef01234567"
+	entries, attempts := make([]string, 0, 12), make([]string, 0, 3)
+	for n := range int32(12) {
+		entries = append(entries, v1alpha1.LedgerEntryName(assessment, 1, n+1))
+	}
+	for _, attempt := range []int32{2, 3, 10} {
+		attempts = append(attempts, v1alpha1.LedgerEntryName(assessment, attempt, 1))
+	}
+	require.True(t, slices.IsSorted(entries))
+	require.True(t, slices.IsSorted(attempts))
 }
