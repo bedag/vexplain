@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http/httpproxy"
 
 	"github.com/bedag/vexplain/mcpservers/advisories/internal/fetch"
 	"github.com/bedag/vexplain/sdk/hosts"
@@ -375,7 +376,8 @@ func TestAFailureNamesItsCause(t *testing.T) {
 // leads into the cluster, whatever answers for it. The fetcher's own transport is used here, and nothing listens:
 // localhost resolves without a network.
 func TestFetchRefusesAHostThatResolvesInside(t *testing.T) {
-	f := fetch.New(fetch.Options{Domains: []string{"localhost"}, MaxBytes: fetch.DefaultMaxBytes, Timeout: 5 * time.Second})
+	f := fetch.New(fetch.Options{Domains: []string{"localhost"}, MaxBytes: fetch.DefaultMaxBytes, Timeout: 5 * time.Second,
+		Proxy: &httpproxy.Config{}})
 
 	p, err := f.Fetch(t.Context(), "https://localhost/a")
 
@@ -426,4 +428,66 @@ func TestOnlyAPublicAddressIsConnectedTo(t *testing.T) {
 		require.Equal(t, want, fetch.Public(netip.MustParseAddr(address)), address)
 	}
 	require.False(t, fetch.Public(netip.Addr{}))
+}
+
+// proxy is a test proxy that refuses every CONNECT with 403, and what it was asked.
+type proxy struct {
+	mu    sync.Mutex
+	asked []string
+	url   string
+}
+
+func newProxy(t *testing.T) *proxy {
+	p := &proxy{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.asked = append(p.asked, r.Method+" "+r.Host)
+		p.mu.Unlock()
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(server.Close)
+	p.url = server.URL
+	return p
+}
+
+func (p *proxy) requests() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.asked...)
+}
+
+// Behind a proxy, a page goes through it, so its refusal is the answer, in fixed words that don't name the proxy.
+func TestFetchGoesThroughTheProxy(t *testing.T) {
+	p := newProxy(t)
+	f := fetch.New(fetch.Options{Domains: []string{allowed}, MaxBytes: fetch.DefaultMaxBytes, Timeout: 5 * time.Second,
+		Proxy: &httpproxy.Config{HTTPSProxy: p.url}})
+
+	_, err := f.Fetch(t.Context(), "https://"+allowed+"/a")
+
+	require.EqualError(t, err, "the proxy refused the host, with HTTP status 403")
+	require.Equal(t, []string{"CONNECT " + allowed + ":443"}, p.requests())
+}
+
+// A host that NO_PROXY leaves out would be reached without the check of its address, so it isn't reached at all.
+func TestFetchRefusesAHostLeftOutOfTheProxy(t *testing.T) {
+	p := newProxy(t)
+	f := fetch.New(fetch.Options{Domains: []string{allowed}, MaxBytes: fetch.DefaultMaxBytes, Timeout: 5 * time.Second,
+		Proxy: &httpproxy.Config{HTTPSProxy: p.url, NoProxy: ".example.com"}})
+
+	_, err := f.Fetch(t.Context(), "https://"+allowed+"/a")
+
+	require.EqualError(t, err, "the host is left out of the proxy, through which every page must go")
+	require.Empty(t, p.requests())
+}
+
+// The list of the hosts is checked before the proxy is asked: a host off the list never reaches it.
+func TestFetchAsksTheProxyForListedHostsAlone(t *testing.T) {
+	p := newProxy(t)
+	f := fetch.New(fetch.Options{Domains: []string{allowed}, MaxBytes: fetch.DefaultMaxBytes, Timeout: 5 * time.Second,
+		Proxy: &httpproxy.Config{HTTPSProxy: p.url}})
+
+	_, err := f.Fetch(t.Context(), "https://"+unlisted+"/a")
+
+	require.Error(t, err)
+	require.Empty(t, p.requests())
 }
