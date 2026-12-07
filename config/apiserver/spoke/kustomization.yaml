@@ -14,8 +14,9 @@ labels:
 patches:
 # The spoke's limits follow its memory (see the base): requests of up to 44 MiB, so that the largest record that a spoke
 # takes, 32 MiB after compression, fits once its gzipped data is base64 in JSON, a third larger. Two writes and eight
-# reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a bound that
-# fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
+# reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once. The bytes of
+# the large writes in flight are bound to one request of the limit's size: one such write takes the memory to its
+# limit (see the base).
 - patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
@@ -29,6 +30,9 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --max-requests-inflight=8
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-mutating-bytes-inflight=46137344
     - op: replace
       path: /spec/template/spec/volumes/1/secret/secretName
       value: vexplain-spoke-apiserver-tls
