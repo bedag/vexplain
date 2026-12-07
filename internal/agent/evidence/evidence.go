@@ -20,9 +20,11 @@ limitations under the License.
 package evidence
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -128,18 +130,154 @@ func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 	return out
 }
 
-// withoutDetails returns data without the details that the pointers name. Data of which Withhold can't leave them out
-// for sure stays whole: a detail is left out for its size alone, and what withholds data whole, such as data that holds
-// a key twice, must still see it as it is.
+// withoutDetails returns data without the details that the pointers name, in a copy that decodes only what leads to a
+// detail, so that reading a large record doesn't hold it several times over. A detail is left out for its size alone,
+// so data stays whole where its details can't be left out for sure, as Withhold would withhold it whole: data that
+// isn't one JSON value, a pointer that doesn't parse, and one that ends in an element of an array. A key held twice
+// outside the details stays in the copy, for what withholds data whole to see.
 func withoutDetails(data json.RawMessage, details []string) json.RawMessage {
 	if len(details) == 0 {
 		return data
 	}
-	if out := Withhold(data, details); out != nil {
-		return out
+	pointers := make([][]string, 0, len(details))
+	for _, p := range details {
+		if p == "" || !strings.HasPrefix(p, "/") || badEscape.MatchString(p) {
+			return data // the whole document, or one that doesn't parse
+		}
+		keys := strings.Split(p[1:], "/")
+		for i := range keys {
+			keys[i] = unescape.Replace(keys[i])
+		}
+		pointers = append(pointers, keys)
 	}
-	return data
+	out, changed, err := leaveOut(data, pointers)
+	if err != nil || !changed {
+		return data
+	}
+	return out
 }
+
+// leaveOut returns data without what the pointers name, each split into the keys that its segments name, and says
+// whether it left anything out. The pointers apply together: nothing is looked for in what one of them leaves out. It
+// reads tokens only through the objects and arrays that a pointer passes through, and copies every other value as its
+// bytes, so besides what it returns it holds the decoder's buffer, which grows to the largest value that it steps over.
+// Its error is for data that isn't one JSON value, and for a pointer that ends in an element of an array that the copy
+// reaches, as without's is.
+func leaveOut(data []byte, pointers [][]string) ([]byte, bool, error) {
+	c := &copier{dec: json.NewDecoder(bytes.NewReader(data)), data: data}
+	c.dec.UseNumber() // a number on a pointer's way is read as text, so one past a float64's range is no error
+	if err := c.value(pointers); err != nil {
+		return nil, false, err
+	}
+	if _, err := c.dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, false, errors.New("the data holds more than one value")
+	}
+	return c.out, c.changed, nil
+}
+
+// copier copies values from data, which its decoder reads, to out.
+type copier struct {
+	dec     *json.Decoder
+	data    []byte
+	out     []byte
+	changed bool // whether a pointer left anything out
+}
+
+// value copies the next value without what the pointers, relative to it, name in it.
+func (c *copier) value(pointers [][]string) error {
+	from := c.dec.InputOffset()
+	if len(pointers) == 0 {
+		if err := c.dec.Decode(&skipped{}); err != nil {
+			return err
+		}
+	} else {
+		token, err := c.dec.Token()
+		if err != nil {
+			return err
+		}
+		if open, ok := token.(json.Delim); ok {
+			return c.within(open, pointers)
+		}
+	}
+	c.out = append(c.out, c.since(from)...)
+	return nil
+}
+
+// within copies the object or the array that the decoder has just opened, up to its close, without what the pointers
+// name in it: a member or an element that a pointer ends at is left out, and one that a pointer passes through is
+// copied without what the rest of the pointer names.
+func (c *copier) within(open json.Delim, pointers [][]string) error {
+	array, closing := open == '[', byte('}')
+	if array {
+		closing = ']'
+		for _, p := range pointers {
+			n, err := strconv.Atoi(p[0])
+			if len(p) == 1 && (p[0] == "-" || err == nil && n >= 0 && strconv.Itoa(n) == p[0]) {
+				return errElement
+			}
+		}
+	}
+	c.out = append(c.out, byte(open))
+	written := false
+	for i := 0; c.dec.More(); i++ {
+		from := c.dec.InputOffset()
+		var key string
+		if array {
+			key = strconv.Itoa(i)
+		} else {
+			token, err := c.dec.Token()
+			if err != nil {
+				return err
+			}
+			key, _ = token.(string)
+		}
+		var rest [][]string
+		ends := false
+		for _, p := range pointers {
+			switch {
+			case p[0] != "*" && p[0] != key:
+			case len(p) == 1:
+				ends = true
+			default:
+				rest = append(rest, p[1:])
+			}
+		}
+		if ends {
+			if err := c.dec.Decode(&skipped{}); err != nil {
+				return err
+			}
+			c.changed = true
+			continue
+		}
+		if written {
+			c.out = append(c.out, ',')
+		}
+		written = true
+		if !array {
+			c.out = append(append(c.out, c.since(from)...), ':')
+		}
+		if err := c.value(rest); err != nil {
+			return err
+		}
+	}
+	if _, err := c.dec.Token(); err != nil {
+		return err
+	}
+	c.out = append(c.out, closing)
+	return nil
+}
+
+// since returns data from offset up to the decoder's position, without the comma, the colon and the spaces that lead
+// to the key or the value there.
+func (c *copier) since(offset int64) []byte {
+	return bytes.TrimLeft(c.data[offset:c.dec.InputOffset()], ",: \t\r\n")
+}
+
+// skipped is what the copy decodes a value into to step over it: it keeps none of the value, which a json.RawMessage
+// would copy.
+type skipped struct{}
+
+func (*skipped) UnmarshalJSON([]byte) error { return nil }
 
 // unescape turns a JSON pointer's segment into the key it names.
 var unescape = strings.NewReplacer("~1", "/", "~0", "~")

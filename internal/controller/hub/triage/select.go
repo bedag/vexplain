@@ -182,10 +182,10 @@ func included(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 }
 
 // current returns the hash of what a run on the case would be given: the finding's key and the records of each included
-// type, as vexplain-mcp hashes them when it hands the case over, over the data as the hub gives it, before any
-// withholding. It sets the finding of c when the playbook has a findings line. It is cases.ErrIncomplete while the
-// finding's record or an included record is missing or stale, or its type can't be read for the case, which are the
-// cases that vexplain-mcp refuses to hand over.
+// type, as vexplain-mcp hashes them when it hands the case over, over the data as the evidence reader gives it, without
+// its details and before any withholding. It sets the finding of c when the playbook has a findings line. It is
+// cases.ErrIncomplete while the finding's record or an included record is missing or stale, or its type can't be read
+// for the case, which are the cases that vexplain-mcp refuses to hand over.
 func current(ctx context.Context, reader evidence.Reader, pb *configv1alpha1.Playbook, c *cases.Case) (string, error) {
 	if findings := pb.Spec.Findings; findings != nil {
 		found, err := withFinding(ctx, reader, findings, c)

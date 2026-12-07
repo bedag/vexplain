@@ -482,6 +482,30 @@ func TestAPersonsEvidenceHoldsNoOwnerValues(t *testing.T) {
 	require.Empty(t, entries(t, s))
 }
 
+// A person reads a record as a run does, without the details of its type.
+func TestAPersonsEvidenceHoldsNoDetails(t *testing.T) {
+	const withDocument = `{"packages":[{"name":"libc6","version":"2.36-9"}],` +
+		`"platforms":[{"platform":"linux/amd64","document":{"format":"syft-json","content":{}}}]}`
+	s := persons(t, func(c *mcpservertest.Setup) {
+		served := c.Types[mcpservertest.SBOMType]
+		served.Details = []string{"/platforms/*/document"}
+		c.Types[mcpservertest.SBOMType] = served
+		for i := range c.Records {
+			if c.Records[i].Type == mcpservertest.SBOMType {
+				c.Records[i].Data = json.RawMessage(withDocument)
+			}
+		}
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+
+	text, isError := call(t, s.Session(t, userOf(t)), queryEvidence,
+		map[string]any{argType: mcpservertest.SBOMType, argSubject: image("sha256:aa11")})
+	require.False(t, isError, text)
+	require.NotContains(t, text, "syft-json")
+	require.Contains(t, text,
+		`{"packages":[{"name":"libc6","version":"2.36-9"}],"platforms":[{"platform":"linux/amd64"}]}`)
+}
+
 func TestAPersonsLedgerHoldsNoOwnerValuesAndNoOutputThatCantBeShown(t *testing.T) {
 	s := persons(t, withOwnerFields)
 	grant(t, user(t), right{verbList, fleetGroup, resLedgerEntries})

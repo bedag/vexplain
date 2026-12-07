@@ -255,9 +255,10 @@ func included(p *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
 }
 
 // inputHash returns the hash of what the run was given: the finding's key and the included records, as get_case wrote
-// them into the ledger, whose outputs are the records' data as the hub gave it. The triage controller hashes the hub's
-// records the same way, so the two agree while the evidence is what the run read. It is errPartial for a case that was
-// written in part or more than once, and cases.ErrIncomplete for a run that wasn't given a record of every included type.
+// them into the ledger, whose outputs are the records' data as the evidence reader gave it, without their details. The
+// triage controller hashes the hub's records the same way, so the two agree while the evidence is what the run read. It
+// is errPartial for a case that was written in part or more than once, and cases.ErrIncomplete for a run that wasn't
+// given a record of every included type.
 func inputHash(r *run) (string, error) {
 	include := map[string][]evidence.Record{}
 	for _, t := range included(r.playbook) {

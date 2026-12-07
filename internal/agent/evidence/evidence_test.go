@@ -18,6 +18,9 @@ package evidence_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +38,8 @@ const (
 	vulnerabilityID    = "vulnerabilityID"
 	packageID          = "packageID"
 	everyLabels        = "/workloads/*/labels"
+	everyDocument      = "/platforms/*/document"
+	topDocument        = "/document"
 )
 
 var (
@@ -126,25 +131,128 @@ func TestTheFakeServesItsRecordsAndTypes(t *testing.T) {
 }
 
 // The Fake reads records as the Hub does: without the details of their type, and with the fields that the type
-// withholds, which its callers withhold from what is left. Data of which the details can't be left out for sure stays
-// whole, so that what withholds it whole still sees all of it, such as a key held twice.
+// withholds, which its callers withhold from what is left. Data that is no JSON stays whole. A key held twice outside
+// the details stays, so what withholds data whole for it still does, and one inside a detail goes out with it, as does
+// a key held twice whose every copy is a detail.
 func TestTheFakeLeavesOutTheDetailsOfItsType(t *testing.T) {
 	var f evidence.Fake
 	withheld := []string{"/contact", "/team"}
 	f.Serve(vulnerablePackages, evidence.Type{Withheld: withheld, Details: []string{"/blob", "/contact"}})
-	const twice, broken = `{"blob": "bulky", "team": "team-a", "team": "team-b"}`, `{"blob": `
+	const broken = `{"blob": `
 	f.Put(record("cluster-a", `{"blob": "bulky", "contact": "team-a", "team": "team-a", "name": "web"}`))
-	f.Put(record("cluster-b", twice))
-	f.Put(record("cluster-c", broken))
+	f.Put(record("cluster-b", `{"blob": "bulky", "team": "team-a", "team": "team-b"}`))
+	f.Put(record("cluster-c", `{"blob": {"team": "team-a", "team": "team-b"}, "blob": "bulky", "name": "web"}`))
+	f.Put(record("cluster-d", broken))
 
 	got, err := f.Records(t.Context(), vulnerablePackages, image)
 	require.NoError(t, err)
-	require.Len(t, got, 3)
+	require.Len(t, got, 4)
 	require.JSONEq(t, `{"team": "team-a", "name": "web"}`, string(got[0].Data), "a field that both mark is left out")
 	require.JSONEq(t, `{"name": "web"}`, string(evidence.Withhold(got[0].Data, withheld)))
-	require.Equal(t, twice, string(got[1].Data))
-	require.Nil(t, evidence.Withhold(got[1].Data, withheld), "a key held twice is still withheld whole")
-	require.Equal(t, broken, string(got[2].Data), "data that is no JSON")
+	require.Equal(t, `{"team":"team-a","team":"team-b"}`, string(got[1].Data), "a key held twice outside the details")
+	require.Nil(t, evidence.Withhold(got[1].Data, withheld), "is still withheld whole")
+	require.JSONEq(t, `{"name": "web"}`, string(evidence.Withhold(got[2].Data, withheld)), "a key held twice in details")
+	require.Equal(t, broken, string(got[3].Data), "data that is no JSON")
+}
+
+// A withheld field inside a detail goes out with the detail, and a detail inside a withheld field leaves the rest of
+// that field to be withheld: neither shows what is withheld.
+func TestDetailsAndWithheldFieldsInsideEachOther(t *testing.T) {
+	var f evidence.Fake
+	withheld := []string{"/blob/owner", "/labels"}
+	f.Serve(vulnerablePackages, evidence.Type{Withheld: withheld, Details: []string{"/blob", "/labels/document"}})
+	f.Put(record("cluster-a", `{"blob": {"owner": "team-a", "size": 1},
+		"labels": {"team": "team-b", "document": "bulky"}, "name": "web"}`))
+
+	got, err := f.Records(t.Context(), vulnerablePackages, image)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.JSONEq(t, `{"labels": {"team": "team-b"}, "name": "web"}`, string(got[0].Data))
+	require.JSONEq(t, `{"name": "web"}`, string(evidence.Withhold(got[0].Data, withheld)))
+}
+
+// The details are left out in a copy that keeps every other value as its bytes. It gives what withholding them gives,
+// up to the form of the JSON, for every shape of data and pointer, and the data whole, byte for byte, where nothing is
+// left out or withholding them would withhold all of it.
+func TestLeavingOutTheDetailsGivesWhatWithholdingThemGives(t *testing.T) {
+	for name, c := range map[string]struct {
+		data    string
+		details []string
+	}{
+		"every element of an array": {`{"platforms": [{"platform": "a", "document": {"x": [1, 2]}}, {"platform": "b"}, 3]}`,
+			[]string{everyDocument}},
+		"every member of an object": {`{"byPlatform": {"a": {"document": 1, "digest": "x"}, "b": {"digest": "y"}}}`,
+			[]string{"/byPlatform/*/document"}},
+		"every element":           {`{"list": [1, {"a": 2}], "n": 1}`, []string{"/list/*"}},
+		"every member":            {`{"map": {"a": 1, "b": [2]}, "n": 1}`, []string{"/map/*"}},
+		"every member of the top": {`{"a": 1, "b": {"c": 2}}`, []string{"/*"}},
+		"an array at the top":     {`[{"document": 1, "platform": "a"}, {}]`, []string{"/*/document"}},
+		"a missing member": {`{"platforms": [{"platform": "a", "document": 1}]}`,
+			[]string{"/nope/x", everyDocument}},
+		"a scalar for an object": {`{"platforms": "none", "list": [1, "x", null, true, {"document": 2}]}`,
+			[]string{everyDocument, "/list/*/document"}},
+		"a scalar at the top": {`"text"`, []string{topDocument}},
+		"an element by its index": {`{"platforms": [{"document": 1}, {"document": 2, "platform": "b"}]}`,
+			[]string{"/platforms/1/document", "/platforms/7/document"}},
+		"a member named as an index": {`{"labels": {"0": "a", "1": "b"}}`, []string{"/labels/0"}},
+		"escaped keys":               {`{"a/b": 1, "c~d": 2, "e": 3}`, []string{"/a~1b", "/c~0d"}},
+		"arrays in arrays":           {`{"m": [[{"x": 1, "y": 2}], [], [3]]}`, []string{"/m/*/*/x"}},
+		"pointers into what one leaves out": {`{"a": [{"x": 1}], "b": {"c": 2, "d": 3}}`,
+			[]string{"/a", "/a/0", "/b/c", "/b/c/x"}},
+		"spaces, escapes and numbers": {"{ \"s\" : \"<a href=\\\"x\\\">\\u00e9</a>\" ,\n\t\"document\" : [ 1 ] , " +
+			"\"n\" : -1.5e3 , \"i\" : 12345678901234567890 , \"b\": [ true , false , null ] }", []string{topDocument}},
+		"nothing to leave out": {"{\"platforms\": [ {\"platform\": \"a\"} ], \"n\": 1.0}",
+			[]string{everyDocument}},
+		"an element":                     {`{"platforms": [{"document": 1}], "n": 1}`, []string{"/n", "/platforms/0"}},
+		"the element past the last":      {`{"platforms": [], "n": 1}`, []string{"/n", "/platforms/-"}},
+		"no JSON":                        {`{"document": 1, "n": `, []string{topDocument}},
+		"more than one value":            {`{"document": 1} {"document": 2}`, []string{topDocument}},
+		"a pointer that doesn't parse":   {`{"document": 1}`, []string{topDocument, "/a~2"}},
+		"a pointer to the whole of data": {`{"document": 1}`, []string{topDocument, ""}},
+	} {
+		var f evidence.Fake
+		f.Serve(vulnerablePackages, evidence.Type{Details: c.details})
+		f.Put(record("cluster-a", c.data))
+		got, err := f.Records(t.Context(), vulnerablePackages, image)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+
+		want := evidence.Withhold(json.RawMessage(c.data), c.details)
+		if want == nil || string(want) == c.data {
+			require.Equal(t, c.data, string(got[0].Data), name)
+			continue
+		}
+		require.True(t, json.Valid(got[0].Data), name)
+		require.JSONEq(t, string(want), string(got[0].Data), name)
+	}
+}
+
+// The details are left out in a copy that decodes only what leads to them, so reading a record with large details
+// takes less memory than the record, where decoding it whole would take several times its size.
+func TestLeavingOutLargeDetailsTakesLessThanTheRecord(t *testing.T) {
+	document := `{"format": "syft-json", "content": {"artifacts": [` + strings.Repeat(
+		`{"name": "libbrotli1", "version": "1.0.9-2+deb12u2", "purl": "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u2"},`,
+		4000) + `{}]}}`
+	platforms, without := make([]string, 0, 8), make([]string, 0, 8)
+	for i := range 8 {
+		platforms = append(platforms, fmt.Sprintf(`{"platform": "linux/arch%d", "document": %s}`, i, document))
+		without = append(without, fmt.Sprintf(`{"platform": "linux/arch%d"}`, i))
+	}
+	data := `{"packages": [{"name": "libbrotli1"}], "platforms": [` + strings.Join(platforms, ", ") + `]}`
+	var f evidence.Fake
+	f.Serve(vulnerablePackages, evidence.Type{Details: []string{everyDocument}})
+	f.Put(record("cluster-a", data))
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := f.Records(t.Context(), vulnerablePackages, image)
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.JSONEq(t, `{"packages": [{"name": "libbrotli1"}], "platforms": [`+strings.Join(without, ", ")+`]}`,
+		string(got[0].Data))
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(len(data)), "allocated for a record of %d bytes",
+		len(data))
 }
 
 // What a pointer names can't be told when it doesn't parse, nor when it names an element of an array, whose removal

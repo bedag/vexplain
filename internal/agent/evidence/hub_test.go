@@ -778,7 +778,7 @@ func TestAnSBOMIsReadWithoutItsDocuments(t *testing.T) {
 	served, ok, err := h.Type(sdkevidence.TypeSBOM)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, []string{"/platforms/*/document"}, served.Details, "the SDK's schema marks them")
+	require.Equal(t, []string{everyDocument}, served.Details, "the SDK's schema marks them")
 	require.Empty(t, served.Withheld)
 	got, err := h.Records(t.Context(), sdkevidence.TypeSBOM, image)
 	require.NoError(t, err)
