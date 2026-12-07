@@ -160,7 +160,8 @@ func withoutDetails(data json.RawMessage, details []string) json.RawMessage {
 // leaveOut returns data without what the pointers name, each split into the keys that its segments name, and says
 // whether it left anything out. The pointers apply together: nothing is looked for in what one of them leaves out. It
 // reads tokens only through the objects and arrays that a pointer passes through, and copies every other value as its
-// bytes, so besides what it returns it holds the decoder's buffer, which grows to the largest value that it steps over.
+// bytes, so besides what it returns it holds the decoder's buffer, which grows by doubling to up to twice the largest
+// value that it steps over.
 // Its error is for data that isn't one JSON value, and for a pointer that ends in an element of an array that the copy
 // reaches, as without's is.
 func leaveOut(data []byte, pointers [][]string) ([]byte, bool, error) {

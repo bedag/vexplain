@@ -576,8 +576,10 @@ its claims cite entries that nobody can read.
   runs: the manager hands those cases out again after the pause for a failed hand-out, and their tokens are paid
   again. `vexplain-mcp` lets one call of a run at a time through with a lock of its process, so more replicas could
   write an entry twice. More come when the calls of a run are serialised across replicas.
-- Its memory limit of 512 MiB is an estimate, not a measurement: a call reads a record of up to 64 MiB once, and holds
-  what it hands over, up to 4 MiB, a few times over.
+- Its memory limit of 512 MiB is an estimate, not a measurement. A call holds the record it reads, up to 64 MiB, and
+  while it leaves the record's details out, for a moment up to about twice the largest detail besides: about 180 MiB
+  for a record of 64 MiB that is one detail, so three such calls at once pass the limit. What a call hands over, up to
+  4 MiB, it holds a few times over.
 - The ledger's retention is the Assessment's: nothing expires an entry.
 
 ## What is not there yet

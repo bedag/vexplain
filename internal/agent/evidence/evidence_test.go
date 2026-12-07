@@ -172,8 +172,8 @@ func TestDetailsAndWithheldFieldsInsideEachOther(t *testing.T) {
 }
 
 // The details are left out in a copy that keeps every other value as its bytes. It gives what withholding them gives,
-// up to the form of the JSON, for every shape of data and pointer, and the data whole, byte for byte, where nothing is
-// left out or withholding them would withhold all of it.
+// up to the form of the JSON, for each shape of data and pointer below, and the data whole, byte for byte, where
+// nothing is left out or withholding them would withhold all of it.
 func TestLeavingOutTheDetailsGivesWhatWithholdingThemGives(t *testing.T) {
 	for name, c := range map[string]struct {
 		data    string

@@ -166,8 +166,8 @@ func (s *Server) peopleTools() []personTool {
 		personal(s, toolGetLedger, "Read a run's ledger: everything the agent was given, called and submitted, in order. "+
 			"An output is cut at 4000 bytes, which the entry says.", getLedgerArg,
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
-		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without the fields that the "+
-			"type withholds.", peopleQueryEvidenceArg,
+		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without their details, such "+
+			"as an SBOM's documents, and without the fields that the type withholds.", peopleQueryEvidenceArg,
 			right{verbList, fleetGroup, "evidences"}, nil, s.peopleQueryEvidence),
 	}
 }
@@ -368,9 +368,9 @@ type evidenceArgs struct {
 	Subject fleetv1alpha1.ObjectRef `json:"subject"`
 }
 
-// peopleRecord is a record of the hub as a person reads it: every resource, and its data without the fields that its
-// type withholds, since a person's client may be an assistant on a model of its own. kubectl shows them, with the
-// caller's own rights.
+// peopleRecord is a record of the hub as a person reads it: every resource, and its data without its details and
+// without the fields that its type withholds, since a person's client may be an assistant on a model of its own.
+// kubectl shows the whole record, with the caller's own rights.
 type peopleRecord struct {
 	envelope
 	Data json.RawMessage `json:"data"`

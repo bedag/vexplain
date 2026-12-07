@@ -83,9 +83,10 @@ spec:
             scheme: HTTPS
           initialDelaySeconds: 5
           periodSeconds: 10
-        # A call reads a record of up to 64 MiB once, and holds what it hands over, a record or a tool's answer of up
-        # to 4 MiB, which a ledger entry takes, a few times over while it is decoded, shown and written. The cache
-        # holds only what admins write.
+        # A call holds the record it reads, up to 64 MiB, and while it leaves the record's details out, for a moment up
+        # to about twice the largest detail besides: about 180 MiB for a record of 64 MiB that is one detail. It holds
+        # what it hands over, a record or a tool's answer of up to 4 MiB, which a ledger entry takes, a few times over
+        # while it is decoded, shown and written. The cache holds only what admins write.
         # shortcut: the limit is an estimate and not measured; measure it with the end-to-end scenario of a whole
         # case, and set it from that.
         # There is no CPU limit: the runtime sets GOMAXPROCS from it, and a throttled process answers late.
