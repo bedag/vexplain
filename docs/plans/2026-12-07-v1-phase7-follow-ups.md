@@ -12,6 +12,10 @@ names each match's source page (`dataSource`), and the vulnerabilities collector
 agent never has to guess one. Nothing in the triage plane changes: the address check already takes every string of the
 finding.
 
+Task 2: a ledger entry's name is the case's digest, the attempt and the entry's number, so `kubectl get ledgerentries`
+lists `ev-10` before `ev-2`, and the name doesn't say which playbook the case is of. The owner decided on 2026-12-07 to
+keep the names readable: the Assessment's name, the attempt and the entry's number, zero-padded, with no UID.
+
 **Tech Stack:** Go, Grype's JSON output, JSON Schema 2020-12.
 
 **Spec:** `docs/design/triage-plane.md` (sections 11, 15 and 22) and `docs/triage.md` (the advisories server), as this
@@ -90,4 +94,43 @@ plan's task amends them.
 git add collectors/vulnerabilities sdk/evidence docs/design/triage-plane.md docs/triage.md \
   config/samples/config_v1alpha1_playbook_instructions.yaml
 git commit -m "feat: give each vulnerable package's match the pages of its sources"
+```
+
+---
+
+### Task 2: ledger entries named by their Assessment, in the order of the run
+
+**Files:**
+- Modify: `api/fleet/v1alpha1/ledgerentry_types.go`, and what `make manifests generate` rewrites from its comments
+- Test: `api/fleet/v1alpha1/types_test.go`
+- Docs: `docs/design/triage-plane.md` (section 13), `docs/triage.md` (the bullet on `kubectl get ledgerentries`)
+
+**Interfaces:**
+- Produces: `LedgerEntryName(assessment string, attempt, n int32) string`, now `fmt.Sprintf("%s-%03d-%04d", assessment,
+  attempt, n)`: the Assessment's whole name, the attempt in at least 3 digits and the entry's number in at least 4. The
+  signature stays, so every caller and the hub's check that a name agrees with its fields follow.
+- The labels stay: `fleet.vexplain.bedag.ch/assessment` keeps the case's digest, since a label value takes at most 63
+  characters and an Assessment's name up to 104.
+- No cap on attempts or entries: past attempt 999 or entry 9,999 only `kubectl`'s listing order is off, since every
+  reader orders a run by `id`. The function says so in a `shortcut:` comment.
+
+- [ ] **Step 1: Amend the docs.** Section 13 of the design and `docs/triage.md` say that an entry's name is its
+  Assessment's name, the attempt and the entry's number, zero-padded, so `kubectl get ledgerentries` lists a run in
+  order; the bullet that says `ev-10` comes before `ev-2` goes. The comment of the type `LedgerEntry` says the same.
+
+- [ ] **Step 2: Write the failing tests** in `types_test.go`: `LedgerEntryName("container-cves-"+digest, 2, 3)` is
+  `"container-cves-"+digest+"-002-0003"`, and `Identify` sets that name with the labels unchanged; the names of entries
+  1 to 12 of one attempt, sorted as strings, are in the order of their numbers, and so are those of attempts 2 and 10.
+
+- [ ] **Step 3: Run them and see them fail.** `go test ./api/fleet/v1alpha1/` fails on the old names.
+
+- [ ] **Step 4: Implement** `LedgerEntryName`, and the comments of the function and of `LedgerEntry`.
+
+- [ ] **Step 5: Run the gate and see it pass.** Any other test that writes an entry's name by hand follows the new form.
+
+- [ ] **Step 6: Commit.**
+
+```bash
+git add api/fleet/v1alpha1 internal/apiserver/openapi docs/design/triage-plane.md docs/triage.md
+git commit -m "feat: name ledger entries by their Assessment, in the order of the run"
 ```
