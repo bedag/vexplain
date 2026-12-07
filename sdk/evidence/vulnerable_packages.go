@@ -70,6 +70,10 @@ type Match struct {
 	// Aliases are the IDs of the related vulnerabilities, such as the GHSA ID of a CVE: at most 8, sorted, and never
 	// the match's own ID.
 	Aliases []string `json:"aliases,omitempty"`
+	// References are the pages that the vulnerability's sources name as their own, such as the page of the
+	// distribution's security tracker: each an https URL of at most 2048 bytes, each once, at most 4, sorted. With
+	// more, the match's own source's page stays.
+	References []string `json:"references,omitempty"`
 	// KnownExploited is true when the source lists the vulnerability as known to be exploited.
 	KnownExploited bool `json:"knownExploited"`
 	// EPSSPermille is the source's EPSS score of the vulnerability, the probability that it is exploited in the

@@ -689,6 +689,10 @@ server asks its callers for nothing, and with `addressArguments: [{tool: fetch, 
 - **The advisories server** takes over what the advisories collector did: it fetches advisory pages from an allowlist
   of domains and returns their text. vexplain ships it as a small Deployment and registers it like any other
   **[call]**.
+- **The addresses it reads come from the finding.** Since 2026-12-07 the vulnerabilities collector gives each match
+  its sources' pages, as `references`: the page of the vulnerability database's entry and those of its related
+  entries, `https://` only, at most 4. A CVE case so holds addresses that the address check of section 11 accepts, and
+  the agent never builds one.
 
 ## 16. Secrets and transport
 
@@ -834,5 +838,3 @@ owner's last word on their questions. This design departs from them here:
 - Which authority signs the serving certificates of `vexplain-mcp`, the runner and the advisories server.
 - The contract's text, the default instructions, and the advisories server's allowlist of domains.
 - The keyword that marks a field with owner values in a type's schema.
-- Whether the addresses that V1's findings name are enough for the advisories server, and what the vulnerabilities
-  collector adds to its findings if they aren't.

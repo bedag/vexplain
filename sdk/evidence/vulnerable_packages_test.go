@@ -34,6 +34,7 @@ func TestVulnerablePackagesPassTheirSchema(t *testing.T) {
 		PackageName: "libc", PackageVersion: "2.36", PackageType: "deb", Severity: "High", FixState: "fixed",
 		FixedVersions: []string{fixedVersion}, FixTarget: fixedVersion, UpdateTarget: fixedVersion,
 		Aliases:        []string{"GHSA-aaaa"},
+		References:     []string{"https://advisories.example/CVE-2026-1"},
 		KnownExploited: true, EPSSPermille: &epss, EPSSDate: "2026-12-01",
 		CVSS: []evidence.CVSS{{Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 	}}}
@@ -51,12 +52,28 @@ func TestNoVulnerabilityIsAnEmptyArray(t *testing.T) {
 	require.NoError(t, valid(t, compiled(t, evidence.TypeVulnerablePackages), raw))
 }
 
+func TestAMatchWithoutReferencesMarshalsNone(t *testing.T) {
+	raw, err := json.Marshal(evidence.Match{})
+
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "references")
+}
+
 func TestVulnerablePackagesThatBreakTheSchemaAreRefused(t *testing.T) {
 	schema := compiled(t, evidence.TypeVulnerablePackages)
 
+	refs := func(list string) string {
+		return `{"vulnerabilities": [{"vulnerabilityID": "CVE-1", "packageID": "p", "packageName": "n",
+			"packageType": "deb", "severity": "High", "fixState": "", "knownExploited": false,
+			"references": [` + list + `]}]}`
+	}
 	for name, data := range map[string]string{
 		"null instead of a list": `{"vulnerabilities": null}`,
 		"no list":                `{}`,
+		"an http reference":      refs(`"http://advisories.example/1"`),
+		"five references": refs(`"https://a.example/1","https://a.example/2","https://a.example/3",` +
+			`"https://a.example/4","https://a.example/5"`),
+		"an empty reference": refs(`""`),
 		"a match without a package": `{"vulnerabilities": [{"vulnerabilityID": "CVE-1", "packageName": "n",
 			"packageType": "deb", "severity": "High", "fixState": "", "knownExploited": false}]}`,
 	} {

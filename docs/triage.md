@@ -438,14 +438,12 @@ vexplain ships an MCP server with one tool, `fetch`, in the default and the hub 
 - **A page explains and proves nothing by itself.** It is external evidence, and the playbook's validations decide
   whether a pass may rest on it.
 
-**The container CVE example.** A finding of the vulnerabilities collector names no advisory address, and the address
-check passes a fetch only for an address that appears in the finding or in a record. So, as built, a case of the sample
-playbook holds no address that `advisories__fetch` accepts, and the agent can't fetch an advisory page for it. It can
-propose a fail or a warn, or no verdict, but not a pass, since the sample's second validation asks for a fetched page.
-A rule that adds the advisory's address as a result property doesn't change it: a result's properties reach the agent
-only as counts and distinct values in `case.results`, and the check reads `Evidence` entries alone. A collector whose
-record holds the address as a string, named under the playbook's `evidence`, would. What the vulnerabilities collector
-adds to its findings is left open.
+**The container CVE example.** A finding of the vulnerabilities collector holds `references`: the pages of the
+vulnerability's sources, such as the distribution's security tracker and the NVD entry. The address check passes a fetch
+for an address that appears in the finding or in a record, so the agent may fetch one of them when the advisories
+server's allowlist names its host. A page whose host isn't on the list is refused. A page that the agent fetched is
+what the sample's second validation asks for before a pass. A match whose sources name no page has no `references`, and
+its case has no advisory page: the agent can propose a fail or a warn, or no verdict, but not a pass.
 
 ## Point a profile at a foreign agent
 
@@ -582,6 +580,5 @@ its claims cite entries that nobody can read.
   against a model, and against an agent that kagent hosts, comes after, on the owner's word.
 - **Asking a collector for a record that isn't there.** No built-in collector answers on request, so `onDemand` types
   are records that the hub already holds.
-- **An advisory address in a finding** (see [the advisories server](#the-advisories-server)).
 - **Expiring verdicts, budgets across Investigations, tool search, a sandbox, and replaying a case against another model.**
   Metrics come with phase 8.

@@ -27,9 +27,10 @@ data:
 
     ## Which address to fetch
 
-    Pass the tool an address that the finding or a record of the case holds, copied exactly. vexplain refuses any other,
-    and so it refuses an address that you built or that a fetched page named. If the case holds no advisory address, you
-    have no advisory page: say so, and don't propose a pass.
+    Pass the tool an address from the finding's `references`, or one that a record of the case holds, copied exactly.
+    vexplain refuses any other, and so it refuses an address that you built or that a fetched page named. If the
+    finding has no `references` and the case holds no advisory address, you have no advisory page: say so, and don't
+    propose a pass.
 
     ## What each outcome needs
 

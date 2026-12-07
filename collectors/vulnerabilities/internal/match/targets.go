@@ -39,6 +39,9 @@ const (
 	maxAliasLength  = 64
 	maxAliases      = 8
 	maxTargetLength = 128
+	// maxReferenceLength is in bytes, which are never fewer than the characters that the schema counts.
+	maxReferenceLength = 2048
+	maxReferences      = 4
 )
 
 // formatOf returns the version scheme that a match's versions are compared in, or the unknown scheme where there is
@@ -155,6 +158,7 @@ func matchOf(g grype.Match) (evidence.Match, grypeversion.Format) {
 		FixedVersions:   g.FixedVersions,
 		FixTarget:       fixTarget(format, g.PackageVersion, g.FixedVersions),
 		Aliases:         aliasesOf(g),
+		References:      referencesOf(g),
 		KnownExploited:  g.KnownExploited,
 		EPSSPermille:    g.EPSSPermille,
 		EPSSDate:        g.EPSSDate,
@@ -184,6 +188,35 @@ func aliasesOf(g grype.Match) []string {
 	slices.Sort(aliases)
 	aliases = slices.Compact(aliases)
 	return aliases[:min(len(aliases), maxAliases)]
+}
+
+// referencesOf returns a match's source pages, sorted, each once, and without a page that is not an https URL of the
+// length that the schema allows. Of more than 4 the page of the match's own source, the first of Grype's, stays, with
+// the first 3 of the others.
+func referencesOf(g grype.Match) []string {
+	var own string
+	var refs []string
+	for i, r := range g.References {
+		if !strings.HasPrefix(r, "https://") || len(r) <= len("https://") || len(r) > maxReferenceLength {
+			continue
+		}
+		if i == 0 {
+			own = r
+		}
+		refs = append(refs, r)
+	}
+	slices.Sort(refs)
+	refs = slices.Compact(refs)
+	if len(refs) > maxReferences {
+		others := slices.DeleteFunc(slices.Clone(refs), func(r string) bool { return r == own })
+		if own == "" {
+			refs = others[:maxReferences]
+		} else {
+			refs = append(others[:maxReferences-1], own)
+			slices.Sort(refs)
+		}
+	}
+	return refs
 }
 
 // severityRank orders Grype's severities, the most severe highest. A severity that is none of them ranks below all.
@@ -217,7 +250,7 @@ func more(ranks map[string]int, unranked int, a, b string) string {
 
 // mergeMatches merges two matches of one vulnerability and package into one, so that the result is the same whichever
 // comes first, and never less cautious than either: the highest severity; known exploitation if either says so; the
-// union of the fixed versions, the CVSS vectors, the aliases and the version schemes; the highest EPSS score, with its
+// union of the fixed versions, the CVSS vectors, the aliases, the source pages and the version schemes; the highest EPSS score, with its
 // date; and the fix state that promises least (fixStateRank).
 func mergeMatches(a, b grype.Match) grype.Match {
 	m := a
@@ -229,6 +262,7 @@ func mergeMatches(a, b grype.Match) grype.Match {
 	m.CVSS = unionOf(a.CVSS, b.CVSS, func(x, y grype.CVSS) int {
 		return cmp.Or(cmp.Compare(x.Version, y.Version), cmp.Compare(x.Vector, y.Vector))
 	})
+	m.References = mergeReferences(a.References, b.References)
 	m.ConstraintFormats = unionOf(a.ConstraintFormats, b.ConstraintFormats, cmp.Compare[grypeversion.Format])
 	switch {
 	case a.EPSSPermille == nil:
@@ -249,4 +283,20 @@ func unionOf[T comparable](a, b []T, compare func(x, y T) int) []T {
 		return nil
 	}
 	return out
+}
+
+// mergeReferences returns the union of two lists of source pages with the lesser of their first pages, the own source's,
+// first, so that the result doesn't depend on which list comes first.
+func mergeReferences(a, b []string) []string {
+	all := unionOf(a, b, cmp.Compare[string])
+	if len(all) == 0 {
+		return nil
+	}
+	var own string
+	for _, list := range [][]string{a, b} {
+		if len(list) > 0 && (own == "" || list[0] < own) {
+			own = list[0]
+		}
+	}
+	return append([]string{own}, slices.DeleteFunc(all, func(r string) bool { return r == own })...)
 }
