@@ -436,10 +436,11 @@ vexplain ships an MCP server with one tool, `fetch`, in the default and the hub 
 - **It reads only the hosts of its allowlist,** `--allowed-domains`, which defaults to the advisory hosts that the
   vulnerability databases cite: a host name matches that host alone, and a name that starts with a dot, such as
   `.debian.org`, matches its subdomains. It reads HTTPS pages, and refuses a name that resolves to an address inside.
-- **It connects directly, without a proxy,** because the check of the address is on the address that it connects to: a
-  proxy would resolve the name, and the check would be the proxy's to make. A cluster whose pods reach the internet
-  through a proxy alone can't use it as it is. Its NetworkPolicy lets out only name lookups and HTTPS to public
-  addresses.
+- **It connects directly, unless its pod has a proxy.** Without `HTTPS_PROXY`, it connects to the host itself and
+  checks the address that it connects to. With `HTTPS_PROXY`, every page goes through the proxy, which resolves the
+  names, so the check of the address is the proxy's; a host that `NO_PROXY` leaves out is refused rather than reached
+  directly. The allowlist decides which hosts are asked for either way. Its NetworkPolicy lets out only name lookups and
+  HTTPS to public addresses: an install behind a proxy adds a policy that lets the pod reach the proxy.
 - **Only `vexplain-mcp` may reach it,** by the same NetworkPolicy; the server asks its callers for nothing and holds no
   secret and no right in the cluster.
 - **A page explains and proves nothing by itself.** It is external evidence, and the playbook's validations decide

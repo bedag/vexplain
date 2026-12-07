@@ -20,7 +20,8 @@ limitations under the License.
 // it connects: https only, a host on the allowlist, no IP address, no user, port 443. It connects to a public address
 // alone, whatever a name resolves to, so that no name leads into the cluster. It sends no credential, reads at most
 // MaxBytes and gives up after Timeout. Anyone can write a page, so a page is external evidence, and every error is in
-// fixed words that repeat nothing of a URL or a page.
+// fixed words that repeat nothing of a URL or a page. Behind a proxy, every page goes through it, and the check of the
+// address is the proxy's: the proxy resolves the names.
 package fetch
 
 import (
@@ -42,6 +43,7 @@ import (
 	"time"
 
 	"golang.org/x/net/html/charset"
+	"golang.org/x/net/http/httpproxy"
 
 	"github.com/bedag/vexplain/sdk/hosts"
 )
@@ -64,8 +66,10 @@ type Options struct {
 	Timeout time.Duration
 	// Version is the server's version, which the requests name as their agent.
 	Version string
-	// Transport makes the requests. Nil means one that uses no proxy and connects to public addresses alone. A test
-	// passes its own.
+	// Proxy is the proxy that the requests go through. Nil means the environment's: HTTPS_PROXY and NO_PROXY. Without
+	// an HTTPS proxy, a fetch connects directly, to public addresses alone.
+	Proxy *httpproxy.Config
+	// Transport makes the requests. Nil means one made from Proxy. A test passes its own.
 	Transport *http.Transport
 }
 
@@ -96,6 +100,10 @@ func (f failure) Error() string { return string(f) }
 
 // errInside is the error of a connection to an address that is not public.
 const errInside failure = "the host's name resolves to an address that is not public"
+
+// errNotProxied is the error of a host that NO_PROXY leaves out while a proxy is set: it would be reached directly,
+// without the check of its address.
+const errNotProxied failure = "the host is left out of the proxy, through which every page must go"
 
 // inside are the ranges that the internet doesn't route and that the standard library doesn't name: the space that
 // carriers share, which some clusters give their pods, "this network", the benchmarking networks, the reserved class E,
@@ -136,13 +144,11 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 // New returns a fetcher. It trusts its options: the server checks its flags before it makes one.
 func New(opts Options) *Fetcher {
 	if opts.Transport == nil {
-		opts.Transport = http.DefaultTransport.(*http.Transport).Clone()
-		// shortcut: no proxy is used, since a proxy resolves the names and the check of the address would be its to
-		// make; take the proxy from the environment, and leave the check to it, when an install reaches the internet
-		// through one alone.
-		opts.Transport.Proxy = nil
-		opts.Transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second,
-			Control: publicOnly}).DialContext
+		proxy := opts.Proxy
+		if proxy == nil {
+			proxy = httpproxy.FromEnvironment()
+		}
+		opts.Transport = transport(proxy)
 	}
 	f := &Fetcher{opts: opts}
 	// The client holds no cookie jar, and a request carries no credential.
@@ -153,6 +159,35 @@ func New(opts Options) *Fetcher {
 		return hosts.Check(opts.Domains, req.URL)
 	}}
 	return f
+}
+
+// transport connects directly, to public addresses alone, unless the proxy has an HTTPS proxy: then every request
+// goes through that proxy, which resolves the names and so makes the check of the address its own. The allowlist
+// still decides which hosts are asked for, either way.
+func transport(proxy *httpproxy.Config) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	if proxy.HTTPSProxy == "" {
+		t.Proxy = nil
+		dialer.Control = publicOnly
+	} else {
+		through := proxy.ProxyFunc()
+		t.Proxy = func(req *http.Request) (*url.URL, error) {
+			u, err := through(req.URL)
+			if err == nil && u == nil {
+				return nil, errNotProxied
+			}
+			return u, err
+		}
+		t.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+			if resp.StatusCode < 200 || resp.StatusCode > 299 {
+				return failure(fmt.Sprintf("the proxy refused the host, with HTTP status %d", resp.StatusCode))
+			}
+			return nil
+		}
+	}
+	t.DialContext = dialer.DialContext
+	return t
 }
 
 // Fetch returns the page of the URL: its text, at most MaxBytes, which says whether it was cut. A URL that the check
