@@ -177,3 +177,68 @@ where kubectl reads them with the person's own rights.
 git add internal/agent/mcpserver docs/design/triage-plane.md docs/triage.md
 git commit -m "fix: keep owner values out of the people's view, as out of the agent's"
 ```
+
+---
+
+### Task 4: the details of a record stay out of triage
+
+The owner decided on 2026-12-07 to fix large SBOMs before V1. An image's SBOM record holds a compact list of its
+packages, and the whole Syft document of each platform, which only the vulnerabilities collector's matcher reads. A
+large image's record passes the ledger's 4 MiB per entry, so its cases aren't triaged at all, and each case's ledger
+would keep its own copy of the record. A field that its type's schema marks `"x-vexplain-detail": true` is a detail: the
+hub keeps it, rules and matchers read it and kubectl shows it, but the triage plane leaves it out of what it reads. It is
+named for what a later version brings, a tool that reads one part of a detail on demand (designed now, built when a use
+case asks for it).
+
+**Files:**
+- Modify: `internal/agent/evidence/hub.go`, `internal/agent/evidence/evidence.go`, `internal/agent/evidence/fake.go`,
+  `sdk/evidence/schemas/ch.bedag.vexplain.sbom.v1alpha1.json`
+- Test: `internal/agent/evidence/*_test.go`, `internal/agent/cases/*_test.go`, `internal/agent/mcpserver/*_test.go`,
+  `sdk/evidence/sbom_test.go`
+- Docs: `docs/design/triage-plane.md` (sections 11 and 13, and what comes later), `docs/triage.md` (the ledger, the
+  limits as built, and what comes later), `docs/collectors.md` (where it says how a type marks the fields that an agent
+  must not see)
+
+**Interfaces:**
+- `evidence.DetailKeyword = "x-vexplain-detail"`, beside `WithheldKeyword`. `evidence.Type` gains `Details []string`:
+  the JSON pointers of the fields that a schema marks as details, found as the withheld marks are found, by the same
+  walker, from the SDK's schema of the type and from every declaration's. A detail mark that the walker can't place
+  marks nothing, and leaves the record whole: details are about size, never about secrecy. The withheld marks behave
+  exactly as before.
+- `(*Hub).Records` and the `Fake`'s return each record's data without its type's details (`Withhold` on `Details`).
+  Everything in the triage plane reads records through them, so the case's hand-over, `query_evidence`, the people's
+  `query_evidence`, the ledger's entries, `holds`, the size check of `cases.Included` and `cases.InputHash` all see the
+  data without its details, alike in vexplain-mcp and in the triage controller. A change inside a detail alone doesn't
+  make an Assessment Superseded.
+- The SBOM schema marks each platform's `document` (`/platforms/*/document`) as a detail.
+
+- [ ] **Step 1: Amend the docs.**
+  - The design and `docs/triage.md` say what a detail is, that the ledger keeps a record without its details, and that
+    the 4 MiB limit is on the record without them.
+  - Both list "reading one part of a detail on demand" among what comes later: a tool that takes the type, the
+    subject's key, a JSON pointer into a detail and, for a list, the value of one member that picks its elements, and
+    writes that part as an entry of its own.
+  - `docs/collectors.md` says when to mark a field as a detail.
+
+- [ ] **Step 2: Write the failing tests.**
+  - A schema with a detail mark, also behind a `$ref`, gives its pointer in `Type.Details`. One that the walker can't
+    place gives none.
+  - The withheld marks' existing tests pass unchanged.
+  - `Records` returns an SBOM record without its platforms' documents, with every other field.
+  - `cases.Included` hands over a record whose whole data passes 4 MiB and whose data without details fits.
+  - Two records that differ only inside a detail give the same `InputHash`.
+  - get_case's hand-over and `query_evidence` write the record without its details into the ledger.
+  - The SBOM schema marks `/platforms/*/document`.
+
+- [ ] **Step 3: Run them and see them fail.**
+
+- [ ] **Step 4: Implement.**
+
+- [ ] **Step 5: Run the gate and see it pass.**
+
+- [ ] **Step 6: Commit.**
+
+```bash
+git add internal/agent sdk/evidence docs/design/triage-plane.md docs/triage.md docs/collectors.md
+git commit -m "feat: leave the details of a record, such as an SBOM's documents, out of triage"
+```
