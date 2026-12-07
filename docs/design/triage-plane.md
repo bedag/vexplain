@@ -563,7 +563,8 @@ the check of a proposal reads it, and a reviewer reads it to see what a proposal
   the ledger is the one source for how a run ended, whatever the runner reports.
 - **The ledger can't be rebuilt.** It lives in a store of its own, a second file beside the hub's database, which a
   wipe of the data plane leaves alone. The hub's database holds only what can be rebuilt; the ledger's store needs a
-  backup.
+  backup. The owner confirmed this on 2026-12-07. With PostgreSQL, which comes later, the ledger's store is a schema of
+  its own beside the hub's, since both stores create the same tables.
 - **Entries are kept** while their Assessment exists, earlier runs included, up to a retention that the operator sets
   **[call]**.
 
