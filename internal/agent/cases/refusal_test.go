@@ -61,6 +61,18 @@ func TestARecordTooLargeForTheLedgerIsRefused(t *testing.T) {
 	require.Len(t, got, 2)
 }
 
+// A case is given a record without its details, and the ledger takes it so: a record whose details alone pass what an
+// entry holds is handed over.
+func TestARecordThatFitsWithoutItsDetailsIsHandedOver(t *testing.T) {
+	f := detailed(`{"packages": [], "platforms": [{"platform": "linux/amd64", "document": "` +
+		strings.Repeat("x", ledger.MaxOutputBytes) + `"}]}`)
+
+	got, err := cases.Included(t.Context(), f, []configv1alpha1.TriageEvidenceType{{Type: sbom}}, caseOfImage())
+	require.NoError(t, err)
+	require.Len(t, got[sbom], 1)
+	require.JSONEq(t, `{"packages": [], "platforms": [{"platform": "linux/amd64"}]}`, string(got[sbom][0].Data))
+}
+
 func TestEachRefusalHasItsReason(t *testing.T) {
 	two := &evidence.Fake{}
 	two.Serve(advisory, evidence.Type{Subjects: []schema.GroupKind{{Kind: "A"}, {Kind: "B"}}})

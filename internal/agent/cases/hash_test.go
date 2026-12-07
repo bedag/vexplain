@@ -19,12 +19,14 @@ package cases_test
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -79,6 +81,20 @@ func TestTheHashFollowsDataCoverageAndSource(t *testing.T) {
 	require.NotEqual(t, base, hash(t, other, map[string][]evidence.Record{sbom: {r}}), "the finding's key")
 	require.NotEqual(t, base, hash(t, key, map[string][]evidence.Record{sbom: {r, sbomOf("cluster-b", `{}`)}}),
 		"another record")
+}
+
+// A case is given its records without their details, so a change inside a detail alone changes nothing of its input.
+func TestTheHashIgnoresAChangeInsideADetail(t *testing.T) {
+	const was = `{"packages": ["libbrotli1"], "platforms": [{"platform": "linux/amd64", "document": {"content": 1}}]}`
+	hashOf := func(data string) string {
+		include, err := cases.Included(t.Context(), detailed(data), []configv1alpha1.TriageEvidenceType{{Type: sbom}},
+			caseOfImage())
+		require.NoError(t, err)
+		return hash(t, key, include)
+	}
+
+	require.Equal(t, hashOf(was), hashOf(strings.Replace(was, `"content": 1`, `"content": 2`, 1)), "inside a detail")
+	require.NotEqual(t, hashOf(was), hashOf(strings.Replace(was, "libbrotli1", "zlib", 1)), "outside one")
 }
 
 func TestTheHashIgnoresTheOrderOfRecords(t *testing.T) {

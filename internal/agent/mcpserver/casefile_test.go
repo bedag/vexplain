@@ -544,6 +544,43 @@ func TestGetCaseWithARecordTheLedgerCantTakeWritesNothing(t *testing.T) {
 	require.Empty(t, entries(t, s))
 }
 
+// A run reads records without their details: get_case and query_evidence write them so into the ledger, and a record
+// whose details alone pass what the ledger takes is handed over.
+func TestTheLedgerHoldsRecordsWithoutTheirDetails(t *testing.T) {
+	sbomWith := func(document string) json.RawMessage {
+		return json.RawMessage(`{"packages":[{"name":"libbrotli1","version":"1.0.9-2+deb12u2"}],"platforms":[` +
+			`{"platform":"linux/amd64","coveragePercent":100,"document":{"format":"syft-json","content":{"blob":"` +
+			document + `"}}}]}`)
+	}
+	const without = `{"packages":[{"name":"libbrotli1","version":"1.0.9-2+deb12u2"}],` +
+		`"platforms":[{"platform":"linux/amd64","coveragePercent":100}]}`
+	s := mcpservertest.Serve(t, withData(mcpservertest.SBOMType, sbomWith(strings.Repeat("a", ledger.MaxOutputBytes))),
+		func(c *mcpservertest.Setup) {
+			served := c.Types[mcpservertest.SBOMType]
+			served.Details = []string{"/platforms/*/document"}
+			c.Types[mcpservertest.SBOMType] = served
+		})
+	session := s.Session(t, mcpservertest.BuiltinRunner)
+
+	file := readCase(t, s, session)
+	require.Len(t, file.Records, 1)
+	require.NotContains(t, file.Records[0].Excerpt, "syft-json")
+	require.JSONEq(t, without, string(entries(t, s)[1].Output))
+
+	// Another cluster's record of the type, which the agent asks for with the one that the case holds already.
+	other := record(t, mcpservertest.SBOMType)
+	other.Cluster, other.Data = ptr.To("cluster-b"), sbomWith("another")
+	s.Evidence.Put(other)
+	got := records(t, session, map[string]any{argCase: s.Handle, argType: mcpservertest.SBOMType})
+	stored := entries(t, s)
+	require.Len(t, got, 2)
+	require.Len(t, stored, 4)
+	require.Equal(t, []string{ev2, stored[3].ID}, []string{got[0].ID, got[1].ID},
+		"the record that the case holds is its entry, and the other one is written")
+	require.Equal(t, queryEvidence, stored[3].Tool)
+	require.JSONEq(t, without, string(stored[3].Output))
+}
+
 // A get_case whose writes failed midway leaves a part of the case. Every later call that needs the case names that,
 // and the run can only end without a verdict.
 func TestACaseThatWasWrittenInPartIsNamedAsSuch(t *testing.T) {

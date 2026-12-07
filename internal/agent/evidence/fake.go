@@ -54,13 +54,15 @@ func (f *Fake) Serve(evidenceType string, t Type) {
 	f.types[evidenceType] = t
 }
 
-// Records returns the records put of the type about the subject, sorted by cluster.
+// Records returns the records put of the type about the subject, sorted by cluster, each without the details that
+// Serve said of the type.
 func (f *Fake) Records(_ context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var found []Record
 	for _, r := range f.records {
 		if r.Type == evidenceType && r.Subject.LabelValue() == subject.LabelValue() {
+			r.Data = withoutDetails(r.Data, f.types[evidenceType].Details)
 			found = append(found, r)
 		}
 	}

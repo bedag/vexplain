@@ -106,7 +106,7 @@ func stale(e ledger.Entry) bool {
 
 // text returns what a tool may show of e, which every tool that shows an entry reads: a record's data without the
 // fields that its type withholds, one field to a line, and any other entry's output as it is. The ledger keeps a
-// record whole, for people, so nothing of a record reaches a caller but through here.
+// record with the fields that its type withholds, so nothing of a record reaches a caller but through here.
 //
 // What is withheld is decided by the entry and by the catalog's word on the entry's type, and never by the playbook,
 // which can change during a run. Where that can't be decided, nothing of the entry is shown, and the error says why:

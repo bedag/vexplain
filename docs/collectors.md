@@ -421,7 +421,7 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
 The triage plane shows an agent the records of a case, and some of what a record holds is no business of a model: the
 labels and annotations that name a workload's owner, for one. A type marks such fields in its schema with
 `x-vexplain-withheld: true`, a keyword of its own that JSON Schema ignores. `vexplain-mcp` leaves a marked field out of
-everything that it shows the model, whatever the playbook asks for. The ledger keeps the record whole, for people.
+everything that it shows the model, whatever the playbook asks for. The ledger keeps the marked fields, for people.
 
 The built-in presence schema is the example. Its workloads list the labels that the owner attribution allows, and
 marks the three fields that hold them:
@@ -476,6 +476,18 @@ and pods, and sees no `labels` in them.
   declares the type without a schema doesn't lift the mark.
 - **Mark every field that holds an owner's value, in your own types too.** A field that you forget to mark is shown to
   the model.
+
+A bulky field that only rules and matchers read can be marked as a detail, with `x-vexplain-detail: true`. The
+built-in SBOM schema marks each platform's Syft document so, which the vulnerabilities collector's matcher reads. The
+hub keeps a detail, rules read it and `kubectl` shows it, but the triage plane reads the record without it: the agent
+and the ledger get the SBOM's packages, and not its documents.
+
+- **Mark a field as a detail** when it is large, when an agent needs it to judge no case, and when other fields of the
+  record say what an agent needs of it, as the SBOM's packages do. A record that a case includes must fit the 4 MiB
+  of a ledger entry without its details.
+- **A detail is about size, never about secrecy.** The walk above finds the details too, but a detail mark that it
+  can't place marks nothing, and the record stays whole. Mark an owner's value withheld, never as a detail.
+- **A change inside a detail alone** changes nothing that a case reads, so it doesn't make an Assessment `Superseded`.
 
 ### The catalog
 

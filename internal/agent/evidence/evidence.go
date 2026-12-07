@@ -14,8 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package evidence is how the triage plane reads the hub's evidence: the records about a case's subject, the finding's
-// entry in a playbook's findings record, and a record's data without the fields that its type withholds.
+// Package evidence is how the triage plane reads the hub's evidence: the records about a case's subject, without their
+// details, the finding's entry in a playbook's findings record, and a record's data without the fields that its type
+// withholds.
 package evidence
 
 import (
@@ -52,7 +53,8 @@ type Record struct {
 // Type is what the catalog says of a type.
 type Type struct {
 	Subjects []schema.GroupKind
-	Withheld []string // JSON pointers of the fields that the schema marks
+	Withheld []string // JSON pointers of the fields that the schema marks withheld
+	Details  []string // JSON pointers of the fields that the schema marks as details, which a Reader's records lack
 }
 
 // ErrNotSynced is a Reader's error until it has read the hub: it can say nothing of a type or its records yet, and a
@@ -62,7 +64,7 @@ var ErrNotSynced = errors.New("the hub's evidence isn't read yet: try again")
 // Reader reads the hub's records and what its catalog says of their types.
 type Reader interface {
 	// Records returns the hub's records of the type about the subject, one per cluster of its collector, sorted by
-	// cluster.
+	// cluster, each without the details of its type.
 	Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error)
 	// Type returns what the catalog says of the type; false while nothing produces it. Its error is ErrNotSynced while
 	// the reader can't tell yet.
@@ -124,6 +126,19 @@ func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 		return nil
 	}
 	return out
+}
+
+// withoutDetails returns data without the details that the pointers name. Data of which Withhold can't leave them out
+// for sure stays whole: a detail is left out for its size alone, and what withholds data whole, such as data that holds
+// a key twice, must still see it as it is.
+func withoutDetails(data json.RawMessage, details []string) json.RawMessage {
+	if len(details) == 0 {
+		return data
+	}
+	if out := Withhold(data, details); out != nil {
+		return out
+	}
+	return data
 }
 
 // unescape turns a JSON pointer's segment into the key it names.

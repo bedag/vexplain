@@ -254,9 +254,14 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
   `kubectl get ledgerentries` lists a run in order. Past attempt 999 or entry 9999 the listing is off, so read a run's
   order from the entries' `id`, as the `get_ledger` tool of the [people's view](#reach-vexplain-mcp-from-outside) gives it.
 - **The ledger shows what the model doesn't.** The model never sees the fields that a type withholds, such as the
-  labels and annotations that name a workload's owner. The ledger keeps the record whole, so `kubectl` shows those
-  fields to whoever may read ledger entries, but the people's view leaves them out as well. Grant read access to ledger
-  entries only to whoever may read the evidence.
+  labels and annotations that name a workload's owner. The ledger keeps them, so `kubectl` shows those fields to
+  whoever may read ledger entries, but the people's view leaves them out as well. Grant read access to ledger entries
+  only to whoever may read the evidence.
+- **A record's entry holds the record without its details.** A type's schema can mark a bulky field that rules and
+  matchers read as a detail, such as each platform's Syft document in an SBOM record. The hub keeps a detail and
+  `kubectl` shows it on the record, but the triage plane reads records without their details: the case, the tools, the
+  ledger, the people's view and the hash of the case's input leave them out. So a case's ledger holds the SBOM's
+  packages without its documents, and a change inside a detail alone doesn't make an Assessment `Superseded`.
 - **The model sees the counts of a case's results, not their properties' values,** since a rule's property may copy an
   owner's value. The playbook's conditions, keys and validations still read `case.results.propertyValues`.
 - **Entries are written once** by `vexplain-mcp` alone, and nobody changes them. They are kept while their Assessment
@@ -557,13 +562,14 @@ its claims cite entries that nobody can read.
 - **A case ended `RunnerError`:** the runner failed five hand-outs in a row. To try it again, delete its Assessment. Such
   a case isn't handed out again until its evidence changes, so an Investigation that selects it leaves it as it is until
   then.
-- **A case that is too large isn't triaged:** a case whose included record is larger than 4 MiB can't be given to the
-  agent, since a ledger entry holds 4 MiB. The Investigation's `Ready` message counts it as skipped for a record too large
-  for a case.
+- **A case that is too large isn't triaged:** a case whose included record is larger than 4 MiB without its details
+  can't be given to the agent, since a ledger entry holds 4 MiB. The Investigation's `Ready` message counts it as
+  skipped for a record too large for a case.
 
 ## Limits as built
 
-- A case whose included record is larger than 4 MiB isn't triaged, and a tool's answer past 4 MiB is an error.
+- A case whose included record is larger than 4 MiB without its details isn't triaged, and a tool's answer past 4 MiB
+  is an error.
 - `vexplain-mcp` and `vexplain-agent` run one replica each, without leader election, recreated when they update. While
   `vexplain-mcp` restarts, its calls fail for the seconds between two pods, and runners make them again after a pause
   that doubles from a second to 30 seconds, until their run's deadline. A restart of `vexplain-agent` drops its running
@@ -584,5 +590,8 @@ its claims cite entries that nobody can read.
   against a model, and against an agent that kagent hosts, comes after, on the owner's word.
 - **Asking a collector for a record that isn't there.** No built-in collector answers on request, so `onDemand` types
   are records that the hub already holds.
+- **Reading one part of a detail on demand.** The agent reads records without their details. A tool that takes the
+  type, the subject's key, a JSON pointer into a detail and, for a list, the value of one member that picks its
+  elements, and writes that part as an entry of its own, comes when a use case asks for it.
 - **Expiring verdicts, budgets across Investigations, tool search, a sandbox, and replaying a case against another model.**
   Metrics come with phase 8.

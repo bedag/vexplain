@@ -54,6 +54,11 @@ import (
 // model, such as the labels and annotations that name a workload's owner.
 const WithheldKeyword = "x-vexplain-withheld"
 
+// DetailKeyword is the keyword of a type's schema that marks a field, with true, as a detail: a bulky field that rules
+// and matchers read and a model doesn't need, such as the documents of an SBOM. The hub keeps it, and the triage plane
+// reads records without it.
+const DetailKeyword = "x-vexplain-detail"
+
 // Hub reads the hub API server's Evidence, and keeps a catalog of its own from the heartbeats there, as the engine does.
 // It is a Reader once it has synced.
 type Hub struct {
@@ -63,20 +68,23 @@ type Hub struct {
 	synced  atomic.Bool
 
 	mu sync.Mutex
-	// withheld holds, by heartbeat and type, the pointers that the declaration's schema of the type marks.
-	withheld map[string]map[string][]string
-	// builtIn holds, by type, the pointers that the SDK's schema of the type marks, once read.
-	builtIn map[string][]string
+	// marks holds, by heartbeat and type, what the declaration's schema of the type marks.
+	marks map[string]map[string]marked
+	// builtIn holds, by type, what the SDK's schema of the type marks, once read.
+	builtIn map[string]marked
 	// changes is Changed's channel; nil while nobody asked for it, and the records aren't watched.
 	changes chan string
 }
+
+// marked holds the pointers of the fields that a schema marks withheld, and of those that it marks as details.
+type marked struct{ withheld, details []string }
 
 var _ Reader = (*Hub)(nil)
 
 // NewHub returns a Hub that reads the hub API server through hub, and tells a record's freshness by clk.
 func NewHub(hub client.WithWatch, clk clock.PassiveClock) *Hub {
-	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), withheld: map[string]map[string][]string{},
-		builtIn: map[string][]string{}}
+	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), marks: map[string]map[string]marked{},
+		builtIn: map[string]marked{}}
 }
 
 // NeedLeaderElection says that a Hub runs on every replica, since every replica of vexplain-mcp serves, unless it tells
@@ -182,16 +190,16 @@ func (h *Hub) beat(ctx context.Context, obj any) {
 		h.forget(e.Name)
 		return
 	}
-	withheld := make(map[string][]string, len(d.Types))
+	byType := make(map[string]marked, len(d.Types))
 	for _, t := range d.Types {
 		if len(t.Schema) > 0 {
-			withheld[t.Type] = markedIn(t.Schema)
+			byType[t.Type] = marksIn(t.Schema)
 		}
 	}
 	// The marks and the catalog change under one lock, so that Type never sees a type served without its marks.
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.withheld[e.Name] = withheld
+	h.marks[e.Name] = byType
 	h.catalog.Put(catalog.Heartbeat{
 		Name: e.Name, Collector: catalog.Collector{Source: e.Source, Cluster: ptr.Deref(e.Cluster, "")}, Time: e.Time.Time,
 		Declaration: d,
@@ -202,7 +210,7 @@ func (h *Hub) beat(ctx context.Context, obj any) {
 func (h *Hub) forget(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.withheld, name)
+	delete(h.marks, name)
 	h.catalog.Delete(name, h.clock.Now())
 }
 
@@ -270,9 +278,9 @@ func nameOf(obj any) string {
 	return name
 }
 
-// Records returns the hub's records of the type about the subject, sorted by cluster, each with its data decoded and,
-// when it is stale, when it went stale: exactly when the engine counts it as missing. Its error is ErrNotSynced until
-// the Hub holds every heartbeat.
+// Records returns the hub's records of the type about the subject, sorted by cluster, each with its data decoded and
+// without the details that the type's schemas mark, and, when it is stale, when it went stale: exactly when the engine
+// counts it as missing. Its error is ErrNotSynced until the Hub holds every heartbeat.
 func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1alpha1.ObjectRef) ([]Record, error) {
 	if !h.synced.Load() {
 		return nil, ErrNotSynced
@@ -285,6 +293,9 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 	}
 	now := h.clock.Now()
 	h.catalog.Tick(now)
+	h.mu.Lock()
+	details := h.marksOf(evidenceType).details
+	h.mu.Unlock()
 	out := make([]Record, 0, len(list.Items))
 	for _, e := range list.Items {
 		// The labels hold digests, which two types or subjects could share.
@@ -297,7 +308,7 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 		}
 		out = append(out, Record{
 			Name: e.Name, Type: e.Type, Source: e.Source, Cluster: e.Cluster, Subject: e.Subject, Resources: e.Resources,
-			Time: e.Time.Time, CoveragePercent: e.CoveragePercent, Data: data,
+			Time: e.Time.Time, CoveragePercent: e.CoveragePercent, Data: withoutDetails(data, details),
 			StaleSince: h.staleSince(evidenceType, e.Source, ptr.Deref(e.Cluster, ""), e.Time.Time, now),
 		})
 	}
@@ -329,8 +340,8 @@ func (h *Hub) staleSince(evidenceType, source, cluster string, made time.Time, n
 
 // Type returns the catalog's subject kinds of the type, and the pointers of the fields that are marked by the schema of
 // any declaration of it that the Hub holds, fresh or stale, and, for a type that the SDK defines, by the SDK's schema:
-// a field stays withheld while one of them marks it, even from a producer that declares the type without a schema.
-// Its error is ErrNotSynced until the Hub holds every heartbeat.
+// a field stays withheld while one of them marks it, even from a producer that declares the type without a schema, and
+// is a detail while one of them marks it so. Its error is ErrNotSynced until the Hub holds every heartbeat.
 func (h *Hub) Type(evidenceType string) (Type, bool, error) {
 	if !h.synced.Load() {
 		return Type{}, false, ErrNotSynced
@@ -343,46 +354,71 @@ func (h *Hub) Type(evidenceType string) (Type, bool, error) {
 	if !ok {
 		return Type{}, false, nil
 	}
-	withheld := slices.Clone(h.builtInMarks(evidenceType))
-	for _, byType := range h.withheld {
-		withheld = append(withheld, byType[evidenceType]...)
+	m := h.marksOf(evidenceType)
+	return Type{Subjects: t.Subjects, Withheld: m.withheld, Details: m.details}, true, nil
+}
+
+// marksOf returns what the SDK's schema of evidenceType marks and what the schema of each declaration of it that the
+// Hub holds marks, each pointer once, sorted. h.mu is held.
+func (h *Hub) marksOf(evidenceType string) marked {
+	m := h.builtInMarks(evidenceType)
+	withheld, details := slices.Clone(m.withheld), slices.Clone(m.details)
+	for _, byType := range h.marks {
+		withheld = append(withheld, byType[evidenceType].withheld...)
+		details = append(details, byType[evidenceType].details...)
 	}
 	slices.Sort(withheld)
-	return Type{Subjects: t.Subjects, Withheld: slices.Compact(withheld)}, true, nil
+	slices.Sort(details)
+	return marked{withheld: slices.Compact(withheld), details: slices.Compact(details)}
 }
 
-// builtInMarks returns the pointers that the SDK's schema of evidenceType marks; none for a type it doesn't define.
-// h.mu is held.
-func (h *Hub) builtInMarks(evidenceType string) []string {
-	if marks, ok := h.builtIn[evidenceType]; ok {
-		return marks
+// builtInMarks returns what the SDK's schema of evidenceType marks; nothing for a type it doesn't define. h.mu is held.
+func (h *Hub) builtInMarks(evidenceType string) marked {
+	if m, ok := h.builtIn[evidenceType]; ok {
+		return m
 	}
-	var marks []string
+	var m marked
 	if raw, ok := sdkevidence.Schema(evidenceType); ok {
-		marks = markedIn(raw)
+		m = marksIn(raw)
 	}
-	h.builtIn[evidenceType] = marks
-	return marks
+	h.builtIn[evidenceType] = m
+	return m
 }
 
-// maxPointers bounds the pointers that one schema marks: references that fan out beyond it withhold the whole data.
+// marksIn returns what the JSON Schema raw marks.
+func marksIn(raw []byte) marked {
+	return marked{withheld: markedIn(raw, WithheldKeyword), details: detailsIn(raw)}
+}
+
+// detailsIn returns the pointers of the fields that the JSON Schema raw marks with DetailKeyword, found as the withheld
+// ones are. A detail mark that can't be placed marks nothing, where a withheld one withholds all: a detail is left out
+// for its size alone, and a record that keeps it is only larger.
+func detailsIn(raw []byte) []string {
+	details := markedIn(raw, DetailKeyword)
+	if slices.Contains(details, "") {
+		return nil
+	}
+	return details
+}
+
+// maxPointers bounds the pointers that one schema marks: marks that references fan out beyond it can't be placed.
 const maxPointers = 1024
 
 // errUnfollowed is the walk's error for a part of a schema that it can't follow for sure.
 var errUnfollowed = errors.New("the walk can't follow this part of the schema")
 
-// markedIn returns the pointers of the fields that the JSON Schema raw, as its producer declared it, marks with
-// WithheldKeyword, with * for every element of an array and every member of an object. It returns "", the whole data,
-// when raw doesn't read or holds a key twice in an object, when the walk meets what it can't follow for sure, and when
-// a mark is one the walk didn't reach: a mark that can't be placed withholds all. A schema without any mark gives none.
+// markedIn returns the pointers of the fields that the JSON Schema raw, as its producer declared it, marks with the
+// keyword, with * for every element of an array and every member of an object. It returns "", the whole data, when raw
+// doesn't read or holds a key twice in an object, when the walk meets what it can't follow for sure, and when a mark is
+// one the walk didn't reach: a withheld mark that can't be placed withholds all. A schema without any mark gives none.
 // The walk resolves references as 2020-12 does, so a schema that marks a field and that its root doesn't declare in
-// exactly that dialect, or that holds $schema or an id below its root, is withheld whole too.
-func markedIn(raw []byte) []string {
+// exactly that dialect, or that holds $schema or an id below its root, gives "" too.
+func markedIn(raw []byte, keyword string) []string {
 	var doc any
 	if keyTwice(raw) || json.Unmarshal(raw, &doc) != nil {
 		return []string{""}
 	}
-	marks := countMarks(doc)
+	marks := countMarks(doc, keyword)
 	if marks == 0 {
 		return nil
 	}
@@ -391,7 +427,8 @@ func markedIn(raw []byte) []string {
 		return []string{""}
 	}
 	defs, _ := root["$defs"].(map[string]any)
-	w := &walker{defs: defs, done: map[string][]string{}, open: map[string]bool{}, reached: map[string]bool{}}
+	w := &walker{keyword: keyword, defs: defs, done: map[string][]string{}, open: map[string]bool{},
+		reached: map[string]bool{}}
 	out, err := w.schema(doc, "")
 	if err != nil || len(w.reached) < marks || slices.Contains(out, "") {
 		return []string{""}
@@ -399,9 +436,11 @@ func markedIn(raw []byte) []string {
 	return out
 }
 
-// walker walks a declared schema from its root, and follows its references into the root's $defs alone.
+// walker walks a declared schema from its root for the marks of its keyword, and follows its references into the
+// root's $defs alone.
 type walker struct {
-	defs map[string]any
+	keyword string
+	defs    map[string]any
 	// done holds a definition's pointers, relative to where it is referenced, once walked: a definition is walked once.
 	done map[string][]string
 	// open holds the definitions being walked, which a reference that comes round names again.
@@ -434,7 +473,7 @@ type sub struct {
 func (w *walker) schema(v any, at string) ([]string, error) {
 	node, ok := v.(map[string]any)
 	if !ok {
-		if holds(v) {
+		if holds(v, w.keyword) {
 			return nil, errUnfollowed // neither a schema object nor a boolean, yet it holds a mark or a reference
 		}
 		return nil, nil
@@ -444,7 +483,7 @@ func (w *walker) schema(v any, at string) ([]string, error) {
 	for key, value := range node {
 		applied, isApplicator := subsOf(key, value, at)
 		switch {
-		case key == WithheldKeyword:
+		case key == w.keyword:
 			if value != true {
 				return nil, errUnfollowed
 			}
@@ -458,8 +497,8 @@ func (w *walker) schema(v any, at string) ([]string, error) {
 		case isApplicator:
 			subs = append(subs, applied...)
 		case key == "$defs" || key == "definitions":
-			// Definitions apply only where a reference names them; a mark that none reaches withholds all.
-		case key == "$id" && at != "", key == "$dynamicRef", key == "$recursiveRef", holds(value):
+			// Definitions apply only where a reference names them; a mark that none reaches can't be placed.
+		case key == "$id" && at != "", key == "$dynamicRef", key == "$recursiveRef", holds(value, w.keyword):
 			// An $id below the root changes what a local reference names, a dynamic reference is told at run time, and
 			// another keyword's schemas are ones the walk doesn't apply.
 			return nil, errUnfollowed
@@ -514,7 +553,7 @@ func subsOf(key string, value any, at string) ([]sub, bool) {
 }
 
 // ref returns the pointers that the definition that the reference value names marks, relative to where it applies.
-// The reference must name an entry of the root's $defs by one reference token: any other form withholds all.
+// The reference must name an entry of the root's $defs by one reference token: any other form fails the walk.
 func (w *walker) ref(value any) ([]string, error) {
 	ref, _ := value.(string)
 	token, ok := strings.CutPrefix(ref, "#/$defs/")
@@ -540,21 +579,21 @@ func (w *walker) ref(value any) ([]string, error) {
 // no /, no percent-escape, and nothing that a reader of the URI could take for something else, such as # or a space.
 var referenceToken = regexp.MustCompile(`^(?:[A-Za-z0-9\-._!$&'()*+,;=:@?]|~[01])*$`)
 
-// holds says whether v holds, at any depth, a mark or a reference, as a key of an object.
-func holds(v any) bool {
+// holds says whether v holds, at any depth, a mark of the keyword or a reference, as a key of an object.
+func holds(v any, keyword string) bool {
 	switch v := v.(type) {
 	case map[string]any:
 		for key, value := range v {
 			switch key {
-			case WithheldKeyword, "$ref", "$dynamicRef", "$recursiveRef":
+			case keyword, "$ref", "$dynamicRef", "$recursiveRef":
 				return true
 			}
-			if holds(value) {
+			if holds(value, keyword) {
 				return true
 			}
 		}
 	case []any:
-		return slices.ContainsFunc(v, holds)
+		return slices.ContainsFunc(v, func(element any) bool { return holds(element, keyword) })
 	}
 	return false
 }
@@ -617,20 +656,20 @@ func rebases(v any) bool {
 	return false
 }
 
-// countMarks returns how many keys of objects in v are WithheldKeyword.
-func countMarks(v any) int {
+// countMarks returns how many keys of objects in v are the keyword.
+func countMarks(v any, keyword string) int {
 	marks := 0
 	switch v := v.(type) {
 	case map[string]any:
 		for key, value := range v {
-			if key == WithheldKeyword {
+			if key == keyword {
 				marks++
 			}
-			marks += countMarks(value)
+			marks += countMarks(value, keyword)
 		}
 	case []any:
 		for _, value := range v {
-			marks += countMarks(value)
+			marks += countMarks(value, keyword)
 		}
 	}
 	return marks

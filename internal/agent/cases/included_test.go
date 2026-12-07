@@ -49,6 +49,16 @@ func served() *evidence.Fake {
 	return f
 }
 
+// detailed is a catalog that serves sbom with each platform's document as a detail, and holds one record of it, of
+// data.
+func detailed(data string) *evidence.Fake {
+	f := &evidence.Fake{}
+	f.Serve(sbom, evidence.Type{Subjects: []schema.GroupKind{{Group: group, Kind: kindImage}},
+		Details: []string{"/platforms/*/document"}})
+	f.Put(sbomOf("cluster-a", data))
+	return f
+}
+
 // caseOfImage is the design's case, about the image and a finding, with its finding set.
 func caseOfImage() cases.Case {
 	c := cases.Group(playbook, designs(map[string]string{"vulnerabilityID": cve}))[0]

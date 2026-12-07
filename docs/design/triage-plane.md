@@ -45,6 +45,9 @@ after the rest is built. The triage plane never writes a result or a report. It 
   to see the rest at work first.
 - Running vexplain's own runner on Agent Substrate. V1 calls an agent there; it doesn't host one.
 - Asking a collector for a new record at the agent's request. No built-in collector answers on request (section 6).
+- Reading one part of a detail on demand (section 11): a tool that takes the type, the subject's key, a JSON pointer
+  into a detail and, for a list, the value of one member that picks its elements, and writes that part as an entry of
+  its own. It is designed now, and built when a use case asks for it.
 - An order of cases that a playbook sets. V1 has one fixed order (section 7) **[call]**.
 - Cases or verdicts per resource. A verdict holds for its subject; what differs per resource stays in rules.
 - A verdict that expires by time, as RHACS's deferrals do **[call]**.
@@ -495,7 +498,15 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
   the catalog, when it reads the record. The agent may follow a stale record as a lead; it supports no pass.
 - **Owner values stay out of the model** **[call]**. Presence records carry the labels and annotations that name a
   workload's owner. The type's schema marks such fields, and `vexplain-mcp` leaves marked fields out of what the model
-  sees; the ledger keeps the record whole, for people.
+  sees; the ledger keeps them, for people.
+- **A record's details stay out of the triage plane.** A type's schema can mark a bulky field that rules and matchers
+  read as a detail, with `x-vexplain-detail`, such as each platform's Syft document in an SBOM record, which only the
+  vulnerabilities collector's matcher reads. The hub keeps a detail and kubectl shows it, but the triage plane reads
+  every record without its details: the case, the tools, the ledger, the people's view and the hash of the case's
+  input leave them out. No case's ledger keeps a copy of an SBOM's documents, and a change inside a detail alone
+  doesn't make an Assessment `Superseded`. A detail mark that can't be placed marks nothing, since a detail is about
+  size and never about secrecy. The owner decided this on 2026-12-07, since a large image's SBOM passed what a ledger
+  entry takes.
 - **The same call twice** returns the first entry again, without running the tool a second time.
 - **A fetched address must come from the case** **[call]**: an MCPServer can name tool arguments that hold an address,
   and `vexplain-mcp` passes such a call on only when the same address, character for character, appears in an
@@ -557,6 +568,8 @@ the check of a proposal reads it, and a reviewer reads it to see what a proposal
   succeeded and how long it took, the whole output, and for a record its envelope. Its name is the Assessment's name,
   the attempt in at least three digits and the entry's number in at least four, so `kubectl get ledgerentries` lists a
   run in order and shows the playbook. Labels name the case and the attempt, so one query lists a run.
+- **A record's entry holds the record without its details** (section 11). An entry's output takes at most 4 MiB, so a
+  record that is larger without its details can't be given to a case, and a tool's answer that is larger is an error.
 - **Entries are written once.** `vexplain-mcp` alone may create them, and nobody may change them. RBAC decides who
   reads them.
 - **A run's last entry is its submission,** and that is how vexplain knows that a runner is done. The triage

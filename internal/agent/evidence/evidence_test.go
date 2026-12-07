@@ -125,6 +125,28 @@ func TestTheFakeServesItsRecordsAndTypes(t *testing.T) {
 	require.False(t, served)
 }
 
+// The Fake reads records as the Hub does: without the details of their type, and with the fields that the type
+// withholds, which its callers withhold from what is left. Data of which the details can't be left out for sure stays
+// whole, so that what withholds it whole still sees all of it, such as a key held twice.
+func TestTheFakeLeavesOutTheDetailsOfItsType(t *testing.T) {
+	var f evidence.Fake
+	withheld := []string{"/contact", "/team"}
+	f.Serve(vulnerablePackages, evidence.Type{Withheld: withheld, Details: []string{"/blob", "/contact"}})
+	const twice, broken = `{"blob": "bulky", "team": "team-a", "team": "team-b"}`, `{"blob": `
+	f.Put(record("cluster-a", `{"blob": "bulky", "contact": "team-a", "team": "team-a", "name": "web"}`))
+	f.Put(record("cluster-b", twice))
+	f.Put(record("cluster-c", broken))
+
+	got, err := f.Records(t.Context(), vulnerablePackages, image)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.JSONEq(t, `{"team": "team-a", "name": "web"}`, string(got[0].Data), "a field that both mark is left out")
+	require.JSONEq(t, `{"name": "web"}`, string(evidence.Withhold(got[0].Data, withheld)))
+	require.Equal(t, twice, string(got[1].Data))
+	require.Nil(t, evidence.Withhold(got[1].Data, withheld), "a key held twice is still withheld whole")
+	require.Equal(t, broken, string(got[2].Data), "data that is no JSON")
+}
+
 // What a pointer names can't be told when it doesn't parse, nor when it names an element of an array, whose removal
 // would shift the elements after it: either withholds the whole data.
 func TestAPointerThatNamesNothingSureWithholdsAll(t *testing.T) {

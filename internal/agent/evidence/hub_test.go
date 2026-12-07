@@ -704,6 +704,93 @@ func fanout(n int, referenced bool) string {
 		`"properties": {"owner": {"x-vexplain-withheld": true}}}`
 }
 
+// A detail is marked as a withheld field is, and found by the same walk, behind a reference too. A detail mark that the
+// walk can't place marks nothing, where a withheld one withholds all: a detail is left out for its size alone. Each
+// keyword is walked apart, so a field that both mark is in both lists, and the marks of one that can't be placed change
+// nothing of the other's.
+func TestTheDetailsAreFoundByTheSameWalk(t *testing.T) {
+	c := hubAPI(t)
+	const detail, withheld = `{"x-vexplain-detail": true}`, `{"x-vexplain-withheld": true}`
+	const blob, label = "/blob", "/label"
+	document := `"document": {"properties": {"content": ` + detail + `, "format": {"type": "string"}}}`
+	for evidenceType, s := range map[string]string{
+		"example.detailed.v1alpha1": `{"properties": {"blob": ` + detail + `, "name": {"type": "string"}}}`,
+		"example.byref.v1alpha1": `{"$defs": {` + document + `},
+			"properties": {"platforms": {"items": {"$ref": "#/$defs/document"}}}}`,
+		"example.unreached.v1alpha1": `{"$defs": {` + document + `}, "properties": {"blob": ` + detail + `}}`,
+		"example.external.v1alpha1": `{"properties": {"blob": ` + detail + `,
+			"a": {"$ref": "https://schemas.example/elsewhere"}}}`,
+		"example.text.v1alpha1": `{"properties": {"blob": {"x-vexplain-detail": "true"}}}`,
+		"example.root.v1alpha1": `{"x-vexplain-detail": true, "properties": {"name": {"type": "string"}}}`,
+		"example.both.v1alpha1": `{"properties": {"label": {"x-vexplain-withheld": true, "x-vexplain-detail": true},
+			"blob": ` + detail + `}}`,
+		"example.unwithheld.v1alpha1": `{"$defs": {"cell": ` + withheld + `}, "properties": {"blob": ` + detail + `}}`,
+		"example.undetailed.v1alpha1": `{"$defs": {"cell": ` + detail + `}, "properties": {"label": ` + withheld + `}}`,
+	} {
+		heartbeat(t, c, strings.Split(evidenceType, ".")[1], "", now,
+			collector.EvidenceType{Type: evidenceType, Subjects: []schema.GroupKind{imageKind}, Schema: []byte(in2020(s))})
+	}
+	h := started(t, c)
+
+	for evidenceType, want := range map[string]evidence.Type{
+		"example.detailed.v1alpha1":   {Details: []string{blob}},
+		"example.byref.v1alpha1":      {Details: []string{"/platforms/*/content"}},
+		"example.unreached.v1alpha1":  {},
+		"example.external.v1alpha1":   {},
+		"example.text.v1alpha1":       {},
+		"example.root.v1alpha1":       {},
+		"example.both.v1alpha1":       {Withheld: []string{label}, Details: []string{blob, label}},
+		"example.unwithheld.v1alpha1": {Withheld: []string{""}, Details: []string{blob}},
+		"example.undetailed.v1alpha1": {Withheld: []string{label}},
+	} {
+		got, ok, err := h.Type(evidenceType)
+		require.NoError(t, err)
+		require.True(t, ok, evidenceType)
+		require.Equal(t, want.Withheld, got.Withheld, evidenceType)
+		require.Equal(t, want.Details, got.Details, evidenceType)
+	}
+}
+
+// Each platform's document in an SBOM is a detail, which only a matcher reads: the triage plane reads the record
+// without the documents, with every other field.
+func TestAnSBOMIsReadWithoutItsDocuments(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, "", now, typeOf(sdkevidence.TypeSBOM, 0))
+	digest := "sha256:" + strings.Repeat("a1", 32)
+	data, err := json.Marshal(sdkevidence.SBOM{
+		Packages: []sdkevidence.SBOMPackage{
+			{ID: "p1", Name: "libbrotli1", Version: "1.0.9-2+deb12u2", Type: "deb", Platforms: []string{"linux/amd64"}},
+		},
+		Platforms: []sdkevidence.SBOMPlatform{
+			{
+				Platform: "linux/amd64", Digest: digest, CoveragePercent: 95,
+				Distro: &sdkevidence.Distro{ID: "debian", Version: "12"}, Producer: &sdkevidence.Producer{Name: "syft"},
+				Document: &sdkevidence.SBOMDocument{Format: sdkevidence.SBOMFormatSyftJSON,
+					Content: json.RawMessage(`{"artifacts": [{"name": "libbrotli1"}]}`)},
+			},
+			{Platform: "linux/s390x", Failure: "NoMatchingPlatform"},
+		},
+	})
+	require.NoError(t, err)
+	write(t, c, about(sdkevidence.TypeSBOM, firstImage, now, string(data)), scanner, "")
+	h := started(t, c)
+
+	served, ok, err := h.Type(sdkevidence.TypeSBOM)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []string{"/platforms/*/document"}, served.Details, "the SDK's schema marks them")
+	require.Empty(t, served.Withheld)
+	got, err := h.Records(t.Context(), sdkevidence.TypeSBOM, image)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.JSONEq(t, `{"packages": [{"id": "p1", "name": "libbrotli1", "version": "1.0.9-2+deb12u2", "type": "deb",
+		"platforms": ["linux/amd64"]}], "platforms": [
+		{"platform": "linux/amd64", "digest": "`+digest+`", "coveragePercent": 95,
+		 "distro": {"id": "debian", "version": "12"}, "producer": {"name": "syft"}},
+		{"platform": "linux/s390x", "coveragePercent": 0, "failure": "NoMatchingPlatform"}
+	]}`, string(got[0].Data))
+}
+
 // A change is told by the label value of its record's subject, read from the record's labels: the Hub reads no record for
 // it, and its reader may get none.
 func TestAChangedRecordNamesItsSubject(t *testing.T) {
