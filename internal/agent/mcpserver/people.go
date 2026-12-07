@@ -166,7 +166,8 @@ func (s *Server) peopleTools() []personTool {
 		personal(s, toolGetLedger, "Read a run's ledger: everything the agent was given, called and submitted, in order. "+
 			"An output is cut at 4000 bytes, which the entry says.", getLedgerArg,
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
-		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without the fields that the type withholds.", peopleQueryEvidenceArg,
+		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without the fields that the "+
+			"type withholds.", peopleQueryEvidenceArg,
 			right{verbList, fleetGroup, "evidences"}, nil, s.peopleQueryEvidence),
 	}
 }
@@ -307,8 +308,9 @@ type ledgerArgs struct {
 }
 
 // ledgerEntry is an entry of a run's ledger as get_ledger shows it: an output of more than maxLedgerOutput bytes is
-// cut at the last character that fits, and Cut says so, with OutputBytes the whole output's size. A record's output is
-// shown as the case tools show it, without the fields that its type withholds, and Note says why an entry shows none.
+// cut at the last character that fits, and Cut says so, with OutputBytes the size of the whole shown output. A record's
+// output is shown as the case tools show it, without the fields that its type withholds, and Note says why an entry
+// shows none.
 type ledgerEntry struct {
 	ID             string          `json:"id"`
 	Kind           string          `json:"kind"`
