@@ -134,3 +134,46 @@ git commit -m "feat: give each vulnerable package's match the pages of its sourc
 git add api/fleet/v1alpha1 internal/apiserver/openapi docs/design/triage-plane.md docs/triage.md
 git commit -m "feat: name ledger entries by their Assessment, in the order of the run"
 ```
+
+---
+
+### Task 3: a person's client gets no owner values either
+
+The owner decided on 2026-12-07 that the fields a type withholds from the model (the owner labels and annotations of
+presence records) stay out of the people's view too. A person's MCP client may be an assistant on a model of its own,
+and the OperatorConfig's API promises that owner annotations never reach a language model. The fields stay in the hub,
+where kubectl reads them with the person's own rights.
+
+**Files:**
+- Modify: `internal/agent/mcpserver/people.go`
+- Test: `internal/agent/mcpserver/people_test.go` (or the file that tests the people's tools now)
+- Docs: `docs/design/triage-plane.md` (section 11, the people's row), `docs/triage.md` (the people's view, and the bullet
+  "The ledger shows what the model doesn't")
+
+**Interfaces:**
+- The people's `query_evidence` returns each record's data through `evidence.Withhold` with the withheld pointers of its
+  type, as the catalog gives them (`s.o.Evidence.Type`), as the agent's tools do in `shown.go`.
+- The people's `get_ledger` shows an `Evidence` entry's output as the agent's tools show it, through `(*Server).text`,
+  then cut at `maxLedgerOutput` as now. An entry of which `text` can show nothing shows no output, with `text`'s reason.
+  Other entries show their output as now.
+
+- [ ] **Step 1: Amend the docs.** The people's view returns records and ledger entries without the fields that a type
+  withholds, the same as the agent sees them; kubectl shows them whole, with the caller's own rights.
+
+- [ ] **Step 2: Write the failing tests.** For a presence record whose workload holds `labels`, `namespaceLabels` and
+  `namespaceAnnotations`: the people's `query_evidence` returns it without those three fields, and with every other
+  field. `get_ledger` shows that record's entry without them. A record of a type that withholds nothing is returned
+  byte for byte as the hub holds it.
+
+- [ ] **Step 3: Run them and see them fail.**
+
+- [ ] **Step 4: Implement,** and rewrite the comment of `peopleRecord`, which says a person gets the withheld fields.
+
+- [ ] **Step 5: Run the gate and see it pass.**
+
+- [ ] **Step 6: Commit.**
+
+```bash
+git add internal/agent/mcpserver docs/design/triage-plane.md docs/triage.md
+git commit -m "fix: keep owner values out of the people's view, as out of the agent's"
+```
