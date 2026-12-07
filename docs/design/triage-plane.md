@@ -452,7 +452,9 @@ the whole subject.
 ## 11. `vexplain-mcp`
 
 `vexplain-mcp` speaks MCP over HTTPS, in the protocol's stateless form, and keeps no state of its own: everything it
-knows is in the Kubernetes API and the hub API server, so any replica answers any call.
+knows is in the Kubernetes API and the hub API server. V1 runs one replica, as the owner accepted on 2026-12-07: it
+lets one call of a run through at a time with a lock in its process. More replicas, for availability, come once the
+calls of a run are serialised across replicas, by a lease per run or by sending each run's calls to one replica.
 
 It has one endpoint, `/mcp`, as MCP servers usually do. Every call carries a token issued for the audience
 `vexplain-mcp`, and the tools a caller gets follow from who it is, which MCP allows:
