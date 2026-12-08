@@ -15,8 +15,9 @@ patches:
 # The kept store holds what can't be rebuilt, beside store.db on the same volume, so a wipe of store.db leaves it alone.
 # The hub's limits follow its memory (see the base): requests of up to 68 MiB, so that the largest record that the hub
 # takes, 50 MiB after compression, fits once its gzipped data is base64 in JSON, a third larger. Four writes and sixteen
-# reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once; a bound that
-# fits concurrent large writes waits for the collectors and the decision on compressing bulky evidence.
+# reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once. The bytes of
+# the large writes in flight are bound to one request of the limit's size: one such write already takes the memory
+# near its limit (below), and two at once took the server past it on kind.
 - patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
@@ -33,6 +34,9 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --max-requests-inflight=16
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --max-mutating-bytes-inflight=71303168
     - op: replace
       path: /spec/template/spec/volumes/1/secret/secretName
       value: vexplain-hub-apiserver-tls
@@ -52,7 +56,8 @@ patches:
 # The rest is file cache, which the kernel reclaims. A create of plain data of about 48 MiB took it to 941 MiB, 731 MiB
 # of it anonymous, as an earlier measurement, with the engine running, found 969 MiB, 701 to 847 MiB of it anonymous.
 # shortcut: requests of 68 MiB admit plain data of about 66 MiB, which no measurement covered; only an admin writes
-# plain data above 64 KiB, so measure such a write before anyone does.
+# plain data above 64 KiB, so measure such a write before anyone does. The limit leaves 256 MiB above that peak, and the
+# runtime's soft limit rises with it.
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment
@@ -65,12 +70,12 @@ patches:
           - name: apiserver
             env:
             - name: GOMEMLIMIT
-              value: 800MiB
+              value: 1000MiB
             resources:
               limits:
-                memory: 1Gi
+                memory: 1280Mi
               requests:
-                memory: 1Gi
+                memory: 1280Mi
   target:
     kind: Deployment
     name: apiserver

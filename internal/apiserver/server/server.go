@@ -108,6 +108,9 @@ type Options struct {
 	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
 	// server serves at once, watches aside; 0 sets no bound.
 	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
+	// MaxMutatingBytesInFlight is the most bytes of body that the large writes in flight carry together; 0 sets no
+	// bound. The count of writes in flight bounds memory only for writes of one size.
+	MaxMutatingBytesInFlight int64
 	// Recommended are the generic server's options.
 	Recommended *genericoptions.RecommendedOptions
 }
@@ -133,7 +136,7 @@ func NewOptions() *Options {
 }
 
 // AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --max-request-bytes,
-// --max-requests-inflight, --max-mutating-requests-inflight, and the generic server's.
+// --max-requests-inflight, --max-mutating-requests-inflight, --max-mutating-bytes-inflight, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
 		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
@@ -148,6 +151,9 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 		"The most requests that read, watches aside, that the server serves at once; 0 for no bound.")
 	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
 		"The most requests that write that the server serves at once; 0 for no bound.")
+	fs.Int64Var(&o.MaxMutatingBytesInFlight, "max-mutating-bytes-inflight", o.MaxMutatingBytesInFlight,
+		"The most bytes of body that the writes above 1 MiB that the server serves at once carry together; a write "+
+			"that finds no room within 5 seconds gets 429. 0 for no bound.")
 	o.Recommended.AddFlags(fs)
 }
 
@@ -178,6 +184,9 @@ func (o *Options) Validate() []error {
 	if o.MaxMutatingRequestsInFlight < 0 {
 		errs = append(errs, fmt.Errorf("--max-mutating-requests-inflight must be 0 or more, not %d", o.MaxMutatingRequestsInFlight))
 	}
+	if o.MaxMutatingBytesInFlight < 0 {
+		errs = append(errs, fmt.Errorf("--max-mutating-bytes-inflight must be 0 or more, not %d", o.MaxMutatingBytesInFlight))
+	}
 	return append(errs, o.Recommended.Validate()...)
 }
 
@@ -199,6 +208,10 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 	// With priority and fairness off, the generic server bounds the requests in flight by these.
 	config.MaxRequestsInFlight = o.MaxRequestsInFlight
 	config.MaxMutatingRequestsInFlight = o.MaxMutatingRequestsInFlight
+	// The budget runs after authentication and the bounds on requests, and before any body is read.
+	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
+		return genericapiserver.DefaultBuildHandlerChain(writeBudget(h, o.MaxMutatingBytesInFlight), c)
+	}
 	return config, nil
 }
 
@@ -241,8 +254,10 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 			config.AddHealthChecks(healthz.NamedCheck(name, func(*http.Request) error { return e.Err() }))
 		}
 	}
+	// The chain of the config, the options' with their write budget or the generic server's, takes the refusal inside.
+	chain := config.BuildHandlerChainFunc
 	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
-		return genericapiserver.DefaultBuildHandlerChain(refuseEvidenceApply(h, gv.Group), c)
+		return chain(refuseEvidenceApply(h, gv.Group), c)
 	}
 	srv, err := config.Complete().New("vexplain-apiserver", genericapiserver.NewEmptyDelegate())
 	if err != nil {

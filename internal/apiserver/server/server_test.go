@@ -143,6 +143,21 @@ func TestA5MiBEvidenceRoundTrips(t *testing.T) {
 	}
 }
 
+// Large writes that don't fit the write budget together still all succeed, one after the other: the budget sits in the
+// server's handler chain, beside the refusal of server-side apply on Evidence.
+func TestLargeWritesBeyondTheBudgetAllSucceed(t *testing.T) {
+	c, _ := start(t, server.ModeHub, newSQLite(t), func(o *server.Options) { o.MaxMutatingBytesInFlight = 6 << 20 })
+	errs := make(chan error, 3)
+	for i := range 3 {
+		go func() {
+			errs <- c.Create(t.Context(), modes[1].evidence(fmt.Sprintf("big-%d", i), sbom(5<<20)))
+		}()
+	}
+	for range 3 {
+		require.NoError(t, <-errs)
+	}
+}
+
 func TestAnObjectAboveTheRequestLimitIsRefusedWhole(t *testing.T) {
 	// A limit of 1 MiB keeps the test cheap; TestTheLimitsComeFromTheirFlags pins the default.
 	c, _ := start(t, server.ModeSpoke, newSQLite(t), func(o *server.Options) { o.MaxRequestBytes = 1 << 20 })
@@ -579,6 +594,7 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
 		{[]string{argSpoke, argStore, "--max-mutating-requests-inflight=-1"}, "--max-mutating-requests-inflight"},
+		{[]string{argSpoke, argStore, "--max-mutating-bytes-inflight=-1"}, "--max-mutating-bytes-inflight"},
 	} {
 		require.ErrorContains(t, errors.Join(validate(t, tc.args...)...), tc.flag, tc.args)
 	}

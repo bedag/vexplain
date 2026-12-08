@@ -1075,9 +1075,11 @@ func TestEachAPIServerHasTheLimitsOfItsMode(t *testing.T) {
 		args               []string
 	}{
 		spokeServer: {"768Mi", "600MiB",
-			[]string{"--max-request-bytes=46137344", "--max-mutating-requests-inflight=2", "--max-requests-inflight=8"}},
-		hubServer: {"1Gi", "800MiB",
-			[]string{"--max-request-bytes=71303168", "--max-mutating-requests-inflight=4", "--max-requests-inflight=16"}},
+			[]string{"--max-request-bytes=46137344", "--max-mutating-requests-inflight=2", "--max-requests-inflight=8",
+				"--max-mutating-bytes-inflight=46137344"}},
+		hubServer: {"1280Mi", "1000MiB",
+			[]string{"--max-request-bytes=71303168", "--max-mutating-requests-inflight=4", "--max-requests-inflight=16",
+				"--max-mutating-bytes-inflight=71303168"}},
 	} {
 		_, container := serverOf(t, objects, name)
 		require.Equal(t, want.memory, container.Resources.Limits.Memory().String(), name)

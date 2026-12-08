@@ -228,8 +228,8 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		// request that it admits: the largest record that vexplain writes there, of the server's record limit after
 		// gzip, whose request carries the gzipped data in base64, a third larger; and plain data of the size that a
 		// request took before records were gzipped, which only an admin writes now. The suite's end checks that neither
-		// server restarted, out of memory or otherwise. The hub's records come first: the copier brings each spoke record
-		// into the hub, which takes one large write at a time.
+		// server restarted, out of memory or otherwise. The spoke's records come first, so that the copier brings them into
+		// the hub while the hub's own large records are written: the hub's budget of write bytes takes them in turn.
 		for _, r := range []struct {
 			server   apiServer
 			name     string
@@ -237,10 +237,10 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			gzipped  bool
 			evidence client.Object
 		}{
-			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1alpha1.Evidence{}},
-			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1alpha1.Evidence{}},
 			{spokeServer, "sbom-30mib", 30 << 20, false, &clusterv1alpha1.Evidence{}},
 			{spokeServer, "sbom-32mib-gzipped", 32 << 20, true, &clusterv1alpha1.Evidence{}},
+			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1alpha1.Evidence{}},
+			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1alpha1.Evidence{}},
 		} {
 			By("storing " + r.name + " in " + r.server.deployment)
 			name := nameOf(r.server, r.name)
