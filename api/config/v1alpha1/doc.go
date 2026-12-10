@@ -14,8 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// The openapi-gen markers are here, since it reads a package's markers from doc.go alone: the hub's API server serves
-// definitions of the config types that its kinds hold, such as a heartbeat's declaration.
-// +k8s:openapi-gen=true
+// The model package for openapi-gen is here, since it reads a package's markers from doc.go alone. Only the types that
+// the hub's API server kinds hold, such as a heartbeat's declaration, carry +k8s:openapi-gen=true; the CRD kinds don't.
 // +k8s:openapi-model-package=ch.bedag.vexplain.config.v1alpha1
 package v1alpha1

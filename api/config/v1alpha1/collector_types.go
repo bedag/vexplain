@@ -188,6 +188,7 @@ const (
 )
 
 // IntroducedKind is a kind of subject that is not a Kubernetes object, which a collector introduces.
+// +k8s:openapi-gen=true
 type IntroducedKind struct {
 	// group is the API group of the kind. It may be empty.
 	// +optional
@@ -210,6 +211,7 @@ type IntroducedKind struct {
 }
 
 // ConsumedType is a type that an operation reads as an input.
+// +k8s:openapi-gen=true
 type ConsumedType struct {
 	// type is the type of the evidence.
 	// +required
@@ -223,6 +225,7 @@ type ConsumedType struct {
 }
 
 // ProducedType is a type of evidence that a collector produces.
+// +k8s:openapi-gen=true
 type ProducedType struct {
 	// type is the type of the evidence, named in reverse-DNS with a version, such as
 	// ch.bedag.vexplain.presence.v1alpha1.
@@ -259,6 +262,7 @@ type ProducedType struct {
 }
 
 // CollectorOperation is work that a collector does on demand, for one subject.
+// +k8s:openapi-gen=true
 type CollectorOperation struct {
 	// name is the name of the operation, which is unique in the collector.
 	// +required
@@ -294,6 +298,7 @@ type CollectorOperation struct {
 }
 
 // CollectorSchedule is work that vexplain asks a collector to do on a schedule.
+// +k8s:openapi-gen=true
 type CollectorSchedule struct {
 	// name is the name of the schedule, which is unique in the collector.
 	// +required
@@ -308,6 +313,7 @@ type CollectorSchedule struct {
 }
 
 // CollectorFeed is a feed of a collector's own, such as a vulnerability database, as its GetInfo reported it.
+// +k8s:openapi-gen=true
 type CollectorFeed struct {
 	// name is the name of the feed, which is unique in the collector.
 	// +required
@@ -353,6 +359,7 @@ type ScheduleStatus struct {
 // each type of evidence, so that each cluster's Collector answers what the collector declares. What stays with the
 // collector is the schema of its settings, the schema of each operation's parameters and the Kubernetes permissions
 // that it needs.
+// +k8s:openapi-gen=true
 type CollectorCapabilities struct {
 	// roles are where the collector runs: in a cluster next to its workloads, in the hub's cluster,
 	// or both. More values may follow.
@@ -433,6 +440,7 @@ const (
 )
 
 // CollectorStream is the state of the stream that one role of a collector runs.
+// +k8s:openapi-gen=true
 type CollectorStream struct {
 	// role is the role of the stream.
 	// +required
