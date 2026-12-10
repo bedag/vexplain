@@ -1896,3 +1896,27 @@ func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
 	after.Streams = before.Streams
 	require.Equal(t, before, after, "nothing else of the status moves")
 }
+
+// A manager that doesn't run a role, as after a change of its mode, drops the collector's entry of that role, which no
+// worker of it renews and which would age into an unavailable stream. The entry of a role that it runs stays until its
+// worker renews it.
+func TestDeployerDropsTheEntryOfARoleThatItDoesntRun(t *testing.T) {
+	e := newGraceEnv(t)
+	spoke := liveSpoke(e.now)
+	hub := liveSpoke(e.now)
+	hub.Role = configv1alpha1.CollectorRoleHub
+	reporting := &recordingRuntime{}
+	reporting.report(hub, spoke)
+	both := e.start()
+	both.Runtimes = []configcontroller.CollectorRuntime{reporting}
+	e.healthy(both)
+	requireStreams(t, []configv1alpha1.CollectorStream{hub, spoke}, e.collectorObject().Status.Streams)
+
+	spokeOnly := e.start()
+	spokeOnly.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleSpoke }
+	spokeOnly.Runtimes = []configcontroller.CollectorRuntime{&recordingRuntime{}}
+	e.now = e.now.Add(time.Minute)
+	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(spokeOnly).Reason)
+
+	requireStreams(t, []configv1alpha1.CollectorStream{spoke}, e.collectorObject().Status.Streams)
+}

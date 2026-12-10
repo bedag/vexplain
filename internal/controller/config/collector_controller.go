@@ -660,10 +660,11 @@ func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.Refuse
 	return list[:min(len(list), streams.MaxRefusedTypes)]
 }
 
-// streams returns the streams of the collector of obj, one for each role that the capabilities of its status list: as
-// a runtime reports it, or else as the status holds it, so that a manager that restarted keeps the last renewal until
-// its worker renews again. The times are whole seconds, as the API keeps them, so that a report that doesn't change
-// leaves the status as it is.
+// streams returns the streams of the collector of obj, one for each role that the capabilities of its status list and
+// that the manager runs: as a runtime reports it, or else as the status holds it, so that a manager that restarted
+// keeps the last renewal until its worker renews again. An entry of a role that the manager doesn't run, as after a
+// change of its mode, goes: nothing here renews it, and it would age into an unavailable stream. The times are whole
+// seconds, as the API keeps them, so that a report that doesn't change leaves the status as it is.
 func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1alpha1.CollectorStream {
 	if obj.Status.Capabilities == nil {
 		return nil
@@ -681,7 +682,7 @@ func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1a
 	}
 	var list []configv1alpha1.CollectorStream
 	for _, role := range obj.Status.Capabilities.Roles {
-		if s, ok := byRole[role]; ok {
+		if s, ok := byRole[role]; ok && (r.Runs == nil || r.Runs(role)) {
 			list = append(list, s)
 		}
 	}
