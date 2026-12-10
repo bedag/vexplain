@@ -113,7 +113,7 @@ generate: controller-gen openapi-gen ## Generate the DeepCopy methods and the Op
 		--output-file zz_generated.openapi.go --output-model-name-file zz_generated.model_name.go \
 		--readonly-pkg k8s.io/apimachinery/pkg/apis/meta/v1 --readonly-pkg k8s.io/apimachinery/pkg/runtime --readonly-pkg k8s.io/apimachinery/pkg/version --go-header-file hack/boilerplate.go.txt --report-filename /dev/null \
 		k8s.io/apimachinery/pkg/apis/meta/v1 k8s.io/apimachinery/pkg/runtime k8s.io/apimachinery/pkg/version \
-		$(ROOT_MODULE)/api/cluster/v1alpha1 $(ROOT_MODULE)/api/fleet/v1alpha1
+		$(ROOT_MODULE)/api/cluster/v1alpha1 $(ROOT_MODULE)/api/config/v1alpha1 $(ROOT_MODULE)/api/fleet/v1alpha1
 
 .PHONY: fmt
 fmt: ## Run go fmt against the code of every module.

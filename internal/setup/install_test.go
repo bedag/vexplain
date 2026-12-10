@@ -979,6 +979,7 @@ const (
 	spokeEvidences = "spokeevidences"
 	hubEvidences   = "hubevidences"
 	ledgerEntries  = "ledgerentries"
+	heartbeats     = "collectorheartbeats"
 )
 
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
@@ -1208,12 +1209,13 @@ var recordWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbUpdat
 // evidence and keeps its results there, the streams of the hub's collectors keep their records there, and the report
 // builder reads the results and keeps the reports of the hub's own cluster through its spoke API server, the copier
 // reads the hub's own cluster's evidence there, and the triage controller watches the runs' submissions in the ledger
-// and deletes the entries of a deleted Assessment.
+// and deletes the entries of a deleted Assessment, and the heartbeat writer keeps a heartbeat of each of the hub's Collectors.
 var managerGrants = map[string][]string{
 	groupSpoke + "/" + spokeEvidences: readVerbs,
 	groupHub + "/" + hubEvidences:     recordWrites,
 	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
 	groupHub + "/" + ledgerEntries:    {verbDelete, verbList, verbWatch},
+	groupHub + "/" + heartbeats:       recordWrites,
 	groupSpoke + "/" + reports:        reportWrites,
 	groupSpoke + "/" + clusterReports: reportWrites,
 }
@@ -1316,7 +1318,7 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 // of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a
 // verb on them. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
-	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries}
+	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries, heartbeats}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		require.Equal(t, streamGrants,
@@ -1354,7 +1356,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 		}
 	}
 	hub, spoke := render(t, installHub), render(t, installSpoke)
-	for _, resource := range []string{hubEvidences, "results", ledgerEntries} {
+	for _, resource := range []string{hubEvidences, "results", ledgerEntries, heartbeats} {
 		require.Equal(t, readVerbs,
 			verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, resource), resource)
 	}

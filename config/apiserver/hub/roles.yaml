@@ -12,6 +12,7 @@ rules:
   - hubevidences
   - results
   - ledgerentries
+  - collectorheartbeats
   verbs:
   - get
   - list

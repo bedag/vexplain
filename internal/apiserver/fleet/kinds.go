@@ -42,7 +42,7 @@ const maxOutputBytes = 4 << 20
 // digest matches what follows the playbook's name and its dash in a result's name.
 var digest = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Kinds returns the kinds of the group, hubevidences, results and ledgerentries, all cluster-scoped. The ledger's entries
+// Kinds returns the kinds of the group, hubevidences, results, ledgerentries and collectorheartbeats, all cluster-scoped. The ledger's entries
 // are written once, and kept: they can't be rebuilt.
 func Kinds() []registry.Kind {
 	group := v1alpha1.SchemeGroupVersion.Group
@@ -210,6 +210,44 @@ func Kinds() []registry.Kind {
 			{Definition: registry.StringColumn("Age", "How long ago the entry was made."),
 				Cell: func(obj runtime.Object, now time.Time) any {
 					return registry.AgeCell(obj.(*v1alpha1.LedgerEntry).Time.Time, now)
+				}},
+		},
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "collectorheartbeats"},
+		Singular:   "collectorheartbeat",
+		New:        func() runtime.Object { return &v1alpha1.CollectorHeartbeat{} },
+		NewList:    func() runtime.Object { return &v1alpha1.CollectorHeartbeatList{} },
+		Definition: v1alpha1.CollectorHeartbeat{}.OpenAPIModelName(),
+		// The hub writes each heartbeat again with every renewal of its streams, so tracking its fields would be work
+		// for nothing.
+		KeepsNoManagedFields: true,
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("Cluster", "The cluster that the Collector runs in."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.CollectorHeartbeat).Cluster }},
+			{Definition: registry.StringColumn("Collector", "The Collector's name."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.CollectorHeartbeat).Collector }},
+			{Definition: registry.StringColumn("Version", "The version that the collector reported."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					if v := obj.(*v1alpha1.CollectorHeartbeat).Version; v != nil {
+						return *v
+					}
+					return nil
+				}},
+			{Definition: registry.StringColumn("Stream", "The state of each stream."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					if s := obj.(*v1alpha1.CollectorHeartbeat).StreamStates(); s != "" {
+						return s
+					}
+					return nil
+				}},
+			{Definition: registry.StringColumn("Available", "Whether every stream renewed within the grace."),
+				Cell: func(obj runtime.Object, now time.Time) any { return obj.(*v1alpha1.CollectorHeartbeat).Available(now) }},
+			{Definition: registry.StringColumn("Renewed", "How long ago the oldest stream renewed."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					if t, ok := obj.(*v1alpha1.CollectorHeartbeat).OldestRenewal(); ok {
+						return registry.AgeCell(t, now)
+					}
+					return nil
 				}},
 		},
 	}}

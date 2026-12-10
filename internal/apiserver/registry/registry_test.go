@@ -65,7 +65,7 @@ var groups = []struct {
 	{clusterv1alpha1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
 		map[string]bool{"spokeevidences": false, "resourcereports": true, "clusterresourcereports": false}},
 	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(),
-		map[string]bool{"hubevidences": false, "results": false, "ledgerentries": false}},
+		map[string]bool{"hubevidences": false, "results": false, "ledgerentries": false, "collectorheartbeats": false}},
 }
 
 // kindOf returns the kind, of either group, that obj is.

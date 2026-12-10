@@ -32,8 +32,10 @@ import (
 	"github.com/bedag/vexplain/sdk/evidence"
 )
 
+// DefaultGraceSeconds is the grace of a Collector whose spec sets none.
+const DefaultGraceSeconds = 300
+
 const (
-	defaultGraceSeconds   = 300
 	defaultTimeoutSeconds = 600
 )
 
@@ -139,7 +141,7 @@ func deref(s *string) string {
 // type has the maximum age of spec.produces where that sets one, and the grace is spec.graceSeconds, else 300.
 func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declaration {
 	out := Declaration{
-		Version: d.Version, GraceSeconds: defaultGraceSeconds, Stream: s,
+		Version: d.Version, GraceSeconds: DefaultGraceSeconds, Stream: s,
 		Kinds: []DeclaredKind{}, Types: []DeclaredType{}, Operations: []DeclaredOperation{}, Feeds: []DeclaredFeed{},
 	}
 	if c.Spec.GraceSeconds != nil {

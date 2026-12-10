@@ -79,6 +79,7 @@ rules:
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
+  - collectorheartbeats
   - hubevidences
   - results
   verbs:

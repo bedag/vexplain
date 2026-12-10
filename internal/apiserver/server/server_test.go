@@ -119,7 +119,7 @@ func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 func TestTheHubServesTheFleetGroup(t *testing.T) {
 	_, config := start(t, server.ModeHub, newSQLite(t))
 	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion,
-		map[string]bool{hubEvidences: false, results: false, "ledgerentries": false},
+		map[string]bool{hubEvidences: false, results: false, "ledgerentries": false, "collectorheartbeats": false},
 		clusterv1alpha1.SchemeGroupVersion.Group)
 }
 

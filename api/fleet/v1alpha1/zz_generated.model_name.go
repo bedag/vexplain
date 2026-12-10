@@ -21,6 +21,16 @@ limitations under the License.
 package v1alpha1
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in CollectorHeartbeat) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.CollectorHeartbeat"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in CollectorHeartbeatList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.CollectorHeartbeatList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in HubEvidence) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.fleet.v1alpha1.HubEvidence"
 }

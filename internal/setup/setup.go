@@ -63,6 +63,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
+	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
@@ -274,6 +275,11 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			Spoke: c, Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
 		})); err != nil {
 			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
+		}
+		if err := (&heartbeats.Reconciler{
+			Collectors: mgr.GetClient(), Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up the heartbeats of the hub's own cluster: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {
 			return err

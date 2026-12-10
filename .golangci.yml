@@ -200,7 +200,7 @@ linters:
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
-        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|(Spoke|Hub)Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)) '
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|(Spoke|Hub)Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)|CollectorHeartbeat\.(Cluster|Collector|GraceSeconds)) '
       # In the config group's status the empty value is the same as the absent one: the empty group of an introduced
       # kind is the core group, and a refused type has a count of one or more and a time, and a stream a time of its state and
       # of its renewal, which omitempty and omitzero drop when they are empty, and the required list then refuses.

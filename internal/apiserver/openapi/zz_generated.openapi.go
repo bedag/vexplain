@@ -22,6 +22,7 @@ package openapi
 
 import (
 	v1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
@@ -33,78 +34,162 @@ import (
 
 func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPIDefinition {
 	return map[string]common.OpenAPIDefinition{
-		v1alpha1.ClusterResourceReport{}.OpenAPIModelName():     schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref),
-		v1alpha1.ClusterResourceReportList{}.OpenAPIModelName(): schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref),
-		v1alpha1.ObjectRef{}.OpenAPIModelName():                 schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
-		v1alpha1.ReportResult{}.OpenAPIModelName():              schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
-		v1alpha1.ReportScope{}.OpenAPIModelName():               schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
-		v1alpha1.ReportSummary{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
-		v1alpha1.ResourceReport{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref),
-		v1alpha1.ResourceReportList{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref),
-		v1alpha1.SpokeEvidence{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_SpokeEvidence(ref),
-		v1alpha1.SpokeEvidenceList{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_SpokeEvidenceList(ref),
-		fleetv1alpha1.HubEvidence{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref),
-		fleetv1alpha1.HubEvidenceList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_HubEvidenceList(ref),
-		fleetv1alpha1.LedgerEntry{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref),
-		fleetv1alpha1.LedgerEntryList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_LedgerEntryList(ref),
-		fleetv1alpha1.LedgerRecord{}.OpenAPIModelName():         schema_vexplain_api_fleet_v1alpha1_LedgerRecord(ref),
-		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
-		fleetv1alpha1.Result{}.OpenAPIModelName():               schema_vexplain_api_fleet_v1alpha1_Result(ref),
-		fleetv1alpha1.ResultList{}.OpenAPIModelName():           schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
-		v1.APIGroup{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_APIGroup(ref),
-		v1.APIGroupList{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_APIGroupList(ref),
-		v1.APIResource{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_APIResource(ref),
-		v1.APIResourceList{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_APIResourceList(ref),
-		v1.APIVersions{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_APIVersions(ref),
-		v1.ApplyOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_ApplyOptions(ref),
-		v1.Condition{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Condition(ref),
-		v1.CreateOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_CreateOptions(ref),
-		v1.DeleteOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_DeleteOptions(ref),
-		v1.Duration{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_Duration(ref),
-		v1.FieldSelectorRequirement{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
-		v1.FieldsV1{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_FieldsV1(ref),
-		v1.GetOptions{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_GetOptions(ref),
-		v1.GroupKind{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_GroupKind(ref),
-		v1.GroupResource{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_GroupResource(ref),
-		v1.GroupVersion{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_GroupVersion(ref),
-		v1.GroupVersionForDiscovery{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
-		v1.GroupVersionKind{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_GroupVersionKind(ref),
-		v1.GroupVersionResource{}.OpenAPIModelName():            schema_pkg_apis_meta_v1_GroupVersionResource(ref),
-		v1.InternalEvent{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_InternalEvent(ref),
-		v1.LabelSelector{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_LabelSelector(ref),
-		v1.LabelSelectorRequirement{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
-		v1.List{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_List(ref),
-		v1.ListMeta{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_ListMeta(ref),
-		v1.ListOptions{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_ListOptions(ref),
-		v1.ManagedFieldsEntry{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
-		v1.MicroTime{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_MicroTime(ref),
-		v1.ObjectMeta{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_ObjectMeta(ref),
-		v1.OwnerReference{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_OwnerReference(ref),
-		v1.PartialObjectMetadata{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
-		v1.PartialObjectMetadataList{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
-		v1.Patch{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_Patch(ref),
-		v1.PatchOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_PatchOptions(ref),
-		v1.Preconditions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_Preconditions(ref),
-		v1.RootPaths{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_RootPaths(ref),
-		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
-		v1.ShardInfo{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_ShardInfo(ref),
-		v1.Status{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_Status(ref),
-		v1.StatusCause{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_StatusCause(ref),
-		v1.StatusDetails{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_StatusDetails(ref),
-		v1.Table{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_Table(ref),
-		v1.TableColumnDefinition{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
-		v1.TableOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_TableOptions(ref),
-		v1.TableRow{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_TableRow(ref),
-		v1.TableRowCondition{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_TableRowCondition(ref),
-		v1.Time{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_Time(ref),
-		v1.Timestamp{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Timestamp(ref),
-		v1.TypeMeta{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_TypeMeta(ref),
-		v1.UpdateOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_UpdateOptions(ref),
-		v1.WatchEvent{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_WatchEvent(ref),
-		runtime.RawExtension{}.OpenAPIModelName():               schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
-		runtime.TypeMeta{}.OpenAPIModelName():                   schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
-		runtime.Unknown{}.OpenAPIModelName():                    schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
-		version.Info{}.OpenAPIModelName():                       schema_k8sio_apimachinery_pkg_version_Info(ref),
+		v1alpha1.ClusterResourceReport{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref),
+		v1alpha1.ClusterResourceReportList{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref),
+		v1alpha1.ObjectRef{}.OpenAPIModelName():                        schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
+		v1alpha1.ReportResult{}.OpenAPIModelName():                     schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
+		v1alpha1.ReportScope{}.OpenAPIModelName():                      schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
+		v1alpha1.ReportSummary{}.OpenAPIModelName():                    schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
+		v1alpha1.ResourceReport{}.OpenAPIModelName():                   schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref),
+		v1alpha1.ResourceReportList{}.OpenAPIModelName():               schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref),
+		v1alpha1.SpokeEvidence{}.OpenAPIModelName():                    schema_vexplain_api_cluster_v1alpha1_SpokeEvidence(ref),
+		v1alpha1.SpokeEvidenceList{}.OpenAPIModelName():                schema_vexplain_api_cluster_v1alpha1_SpokeEvidenceList(ref),
+		configv1alpha1.AddressArgument{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_AddressArgument(ref),
+		configv1alpha1.AgentCompaction{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_AgentCompaction(ref),
+		configv1alpha1.AgentLimits{}.OpenAPIModelName():                schema_vexplain_api_config_v1alpha1_AgentLimits(ref),
+		configv1alpha1.AgentMCPServer{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_AgentMCPServer(ref),
+		configv1alpha1.AgentProfile{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_AgentProfile(ref),
+		configv1alpha1.AgentProfileList{}.OpenAPIModelName():           schema_vexplain_api_config_v1alpha1_AgentProfileList(ref),
+		configv1alpha1.AgentProfileReference{}.OpenAPIModelName():      schema_vexplain_api_config_v1alpha1_AgentProfileReference(ref),
+		configv1alpha1.AgentProfileSpec{}.OpenAPIModelName():           schema_vexplain_api_config_v1alpha1_AgentProfileSpec(ref),
+		configv1alpha1.AgentProfileStatus{}.OpenAPIModelName():         schema_vexplain_api_config_v1alpha1_AgentProfileStatus(ref),
+		configv1alpha1.AgentRunner{}.OpenAPIModelName():                schema_vexplain_api_config_v1alpha1_AgentRunner(ref),
+		configv1alpha1.AgentSettings{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_AgentSettings(ref),
+		configv1alpha1.BuiltinRunner{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_BuiltinRunner(ref),
+		configv1alpha1.Collector{}.OpenAPIModelName():                  schema_vexplain_api_config_v1alpha1_Collector(ref),
+		configv1alpha1.CollectorCapabilities{}.OpenAPIModelName():      schema_vexplain_api_config_v1alpha1_CollectorCapabilities(ref),
+		configv1alpha1.CollectorFeed{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_CollectorFeed(ref),
+		configv1alpha1.CollectorList{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_CollectorList(ref),
+		configv1alpha1.CollectorOperation{}.OpenAPIModelName():         schema_vexplain_api_config_v1alpha1_CollectorOperation(ref),
+		configv1alpha1.CollectorPolicy{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_CollectorPolicy(ref),
+		configv1alpha1.CollectorRuntimeConfig{}.OpenAPIModelName():     schema_vexplain_api_config_v1alpha1_CollectorRuntimeConfig(ref),
+		configv1alpha1.CollectorRuntimeConfigList{}.OpenAPIModelName(): schema_vexplain_api_config_v1alpha1_CollectorRuntimeConfigList(ref),
+		configv1alpha1.CollectorRuntimeConfigSpec{}.OpenAPIModelName(): schema_vexplain_api_config_v1alpha1_CollectorRuntimeConfigSpec(ref),
+		configv1alpha1.CollectorSchedule{}.OpenAPIModelName():          schema_vexplain_api_config_v1alpha1_CollectorSchedule(ref),
+		configv1alpha1.CollectorSpec{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_CollectorSpec(ref),
+		configv1alpha1.CollectorStatus{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_CollectorStatus(ref),
+		configv1alpha1.CollectorStream{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_CollectorStream(ref),
+		configv1alpha1.CollectorTrigger{}.OpenAPIModelName():           schema_vexplain_api_config_v1alpha1_CollectorTrigger(ref),
+		configv1alpha1.ConfigMapKeyRef{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_ConfigMapKeyRef(ref),
+		configv1alpha1.ConsumedType{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_ConsumedType(ref),
+		configv1alpha1.ExternalRunner{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_ExternalRunner(ref),
+		configv1alpha1.GroupKind{}.OpenAPIModelName():                  schema_vexplain_api_config_v1alpha1_GroupKind(ref),
+		configv1alpha1.HeaderFrom{}.OpenAPIModelName():                 schema_vexplain_api_config_v1alpha1_HeaderFrom(ref),
+		configv1alpha1.HeaderValueSource{}.OpenAPIModelName():          schema_vexplain_api_config_v1alpha1_HeaderValueSource(ref),
+		configv1alpha1.Instructions{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_Instructions(ref),
+		configv1alpha1.IntroducedKind{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_IntroducedKind(ref),
+		configv1alpha1.MCPServer{}.OpenAPIModelName():                  schema_vexplain_api_config_v1alpha1_MCPServer(ref),
+		configv1alpha1.MCPServerList{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_MCPServerList(ref),
+		configv1alpha1.MCPServerSpec{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_MCPServerSpec(ref),
+		configv1alpha1.MCPServerStatus{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_MCPServerStatus(ref),
+		configv1alpha1.MCPServerTool{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_MCPServerTool(ref),
+		configv1alpha1.MatchCondition{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_MatchCondition(ref),
+		configv1alpha1.ModelConfig{}.OpenAPIModelName():                schema_vexplain_api_config_v1alpha1_ModelConfig(ref),
+		configv1alpha1.ModelConfigList{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_ModelConfigList(ref),
+		configv1alpha1.ModelConfigReference{}.OpenAPIModelName():       schema_vexplain_api_config_v1alpha1_ModelConfigReference(ref),
+		configv1alpha1.ModelConfigSpec{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_ModelConfigSpec(ref),
+		configv1alpha1.ModelConfigStatus{}.OpenAPIModelName():          schema_vexplain_api_config_v1alpha1_ModelConfigStatus(ref),
+		configv1alpha1.OperatorConfig{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_OperatorConfig(ref),
+		configv1alpha1.OperatorConfigList{}.OpenAPIModelName():         schema_vexplain_api_config_v1alpha1_OperatorConfigList(ref),
+		configv1alpha1.OperatorConfigSpec{}.OpenAPIModelName():         schema_vexplain_api_config_v1alpha1_OperatorConfigSpec(ref),
+		configv1alpha1.OperatorConfigStatus{}.OpenAPIModelName():       schema_vexplain_api_config_v1alpha1_OperatorConfigStatus(ref),
+		configv1alpha1.OwnerAttribution{}.OpenAPIModelName():           schema_vexplain_api_config_v1alpha1_OwnerAttribution(ref),
+		configv1alpha1.PermissionRule{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_PermissionRule(ref),
+		configv1alpha1.Playbook{}.OpenAPIModelName():                   schema_vexplain_api_config_v1alpha1_Playbook(ref),
+		configv1alpha1.PlaybookFindings{}.OpenAPIModelName():           schema_vexplain_api_config_v1alpha1_PlaybookFindings(ref),
+		configv1alpha1.PlaybookList{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_PlaybookList(ref),
+		configv1alpha1.PlaybookMatch{}.OpenAPIModelName():              schema_vexplain_api_config_v1alpha1_PlaybookMatch(ref),
+		configv1alpha1.PlaybookRule{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_PlaybookRule(ref),
+		configv1alpha1.PlaybookSpec{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_PlaybookSpec(ref),
+		configv1alpha1.PlaybookStatus{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_PlaybookStatus(ref),
+		configv1alpha1.PlaybookTriage{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_PlaybookTriage(ref),
+		configv1alpha1.ProducedType{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_ProducedType(ref),
+		configv1alpha1.ProducedTypeOverride{}.OpenAPIModelName():       schema_vexplain_api_config_v1alpha1_ProducedTypeOverride(ref),
+		configv1alpha1.RefusedType{}.OpenAPIModelName():                schema_vexplain_api_config_v1alpha1_RefusedType(ref),
+		configv1alpha1.Rule{}.OpenAPIModelName():                       schema_vexplain_api_config_v1alpha1_Rule(ref),
+		configv1alpha1.RuleInput{}.OpenAPIModelName():                  schema_vexplain_api_config_v1alpha1_RuleInput(ref),
+		configv1alpha1.RuleList{}.OpenAPIModelName():                   schema_vexplain_api_config_v1alpha1_RuleList(ref),
+		configv1alpha1.RuleProperty{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_RuleProperty(ref),
+		configv1alpha1.RuleSpec{}.OpenAPIModelName():                   schema_vexplain_api_config_v1alpha1_RuleSpec(ref),
+		configv1alpha1.RuleStatus{}.OpenAPIModelName():                 schema_vexplain_api_config_v1alpha1_RuleStatus(ref),
+		configv1alpha1.RuleVariable{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_RuleVariable(ref),
+		configv1alpha1.RuntimeConfigReference{}.OpenAPIModelName():     schema_vexplain_api_config_v1alpha1_RuntimeConfigReference(ref),
+		configv1alpha1.ScheduleStatus{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_ScheduleStatus(ref),
+		configv1alpha1.Scope{}.OpenAPIModelName():                      schema_vexplain_api_config_v1alpha1_Scope(ref),
+		configv1alpha1.SecretKeyRef{}.OpenAPIModelName():               schema_vexplain_api_config_v1alpha1_SecretKeyRef(ref),
+		configv1alpha1.SecretReference{}.OpenAPIModelName():            schema_vexplain_api_config_v1alpha1_SecretReference(ref),
+		configv1alpha1.ServiceAccountReference{}.OpenAPIModelName():    schema_vexplain_api_config_v1alpha1_ServiceAccountReference(ref),
+		configv1alpha1.Spoke{}.OpenAPIModelName():                      schema_vexplain_api_config_v1alpha1_Spoke(ref),
+		configv1alpha1.SpokeList{}.OpenAPIModelName():                  schema_vexplain_api_config_v1alpha1_SpokeList(ref),
+		configv1alpha1.SpokeSpec{}.OpenAPIModelName():                  schema_vexplain_api_config_v1alpha1_SpokeSpec(ref),
+		configv1alpha1.SpokeStatus{}.OpenAPIModelName():                schema_vexplain_api_config_v1alpha1_SpokeStatus(ref),
+		configv1alpha1.TriageEvidence{}.OpenAPIModelName():             schema_vexplain_api_config_v1alpha1_TriageEvidence(ref),
+		configv1alpha1.TriageEvidenceType{}.OpenAPIModelName():         schema_vexplain_api_config_v1alpha1_TriageEvidenceType(ref),
+		configv1alpha1.TriageValidation{}.OpenAPIModelName():           schema_vexplain_api_config_v1alpha1_TriageValidation(ref),
+		fleetv1alpha1.CollectorHeartbeat{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeat(ref),
+		fleetv1alpha1.CollectorHeartbeatList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeatList(ref),
+		fleetv1alpha1.HubEvidence{}.OpenAPIModelName():                 schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref),
+		fleetv1alpha1.HubEvidenceList{}.OpenAPIModelName():             schema_vexplain_api_fleet_v1alpha1_HubEvidenceList(ref),
+		fleetv1alpha1.LedgerEntry{}.OpenAPIModelName():                 schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref),
+		fleetv1alpha1.LedgerEntryList{}.OpenAPIModelName():             schema_vexplain_api_fleet_v1alpha1_LedgerEntryList(ref),
+		fleetv1alpha1.LedgerRecord{}.OpenAPIModelName():                schema_vexplain_api_fleet_v1alpha1_LedgerRecord(ref),
+		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():                   schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
+		fleetv1alpha1.Result{}.OpenAPIModelName():                      schema_vexplain_api_fleet_v1alpha1_Result(ref),
+		fleetv1alpha1.ResultList{}.OpenAPIModelName():                  schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
+		v1.APIGroup{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_APIGroup(ref),
+		v1.APIGroupList{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_APIGroupList(ref),
+		v1.APIResource{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_APIResource(ref),
+		v1.APIResourceList{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_APIResourceList(ref),
+		v1.APIVersions{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_APIVersions(ref),
+		v1.ApplyOptions{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_ApplyOptions(ref),
+		v1.Condition{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_Condition(ref),
+		v1.CreateOptions{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_CreateOptions(ref),
+		v1.DeleteOptions{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_DeleteOptions(ref),
+		v1.Duration{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_Duration(ref),
+		v1.FieldSelectorRequirement{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
+		v1.FieldsV1{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_FieldsV1(ref),
+		v1.GetOptions{}.OpenAPIModelName():                             schema_pkg_apis_meta_v1_GetOptions(ref),
+		v1.GroupKind{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_GroupKind(ref),
+		v1.GroupResource{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_GroupResource(ref),
+		v1.GroupVersion{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_GroupVersion(ref),
+		v1.GroupVersionForDiscovery{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
+		v1.GroupVersionKind{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_GroupVersionKind(ref),
+		v1.GroupVersionResource{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_GroupVersionResource(ref),
+		v1.InternalEvent{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_InternalEvent(ref),
+		v1.LabelSelector{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_LabelSelector(ref),
+		v1.LabelSelectorRequirement{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
+		v1.List{}.OpenAPIModelName():                                   schema_pkg_apis_meta_v1_List(ref),
+		v1.ListMeta{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_ListMeta(ref),
+		v1.ListOptions{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_ListOptions(ref),
+		v1.ManagedFieldsEntry{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
+		v1.MicroTime{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_MicroTime(ref),
+		v1.ObjectMeta{}.OpenAPIModelName():                             schema_pkg_apis_meta_v1_ObjectMeta(ref),
+		v1.OwnerReference{}.OpenAPIModelName():                         schema_pkg_apis_meta_v1_OwnerReference(ref),
+		v1.PartialObjectMetadata{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
+		v1.PartialObjectMetadataList{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
+		v1.Patch{}.OpenAPIModelName():                                  schema_pkg_apis_meta_v1_Patch(ref),
+		v1.PatchOptions{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_PatchOptions(ref),
+		v1.Preconditions{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_Preconditions(ref),
+		v1.RootPaths{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_RootPaths(ref),
+		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
+		v1.ShardInfo{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_ShardInfo(ref),
+		v1.Status{}.OpenAPIModelName():                                 schema_pkg_apis_meta_v1_Status(ref),
+		v1.StatusCause{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_StatusCause(ref),
+		v1.StatusDetails{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_StatusDetails(ref),
+		v1.Table{}.OpenAPIModelName():                                  schema_pkg_apis_meta_v1_Table(ref),
+		v1.TableColumnDefinition{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
+		v1.TableOptions{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_TableOptions(ref),
+		v1.TableRow{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_TableRow(ref),
+		v1.TableRowCondition{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_TableRowCondition(ref),
+		v1.Time{}.OpenAPIModelName():                                   schema_pkg_apis_meta_v1_Time(ref),
+		v1.Timestamp{}.OpenAPIModelName():                              schema_pkg_apis_meta_v1_Timestamp(ref),
+		v1.TypeMeta{}.OpenAPIModelName():                               schema_pkg_apis_meta_v1_TypeMeta(ref),
+		v1.UpdateOptions{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_UpdateOptions(ref),
+		v1.WatchEvent{}.OpenAPIModelName():                             schema_pkg_apis_meta_v1_WatchEvent(ref),
+		runtime.RawExtension{}.OpenAPIModelName():                      schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
+		runtime.TypeMeta{}.OpenAPIModelName():                          schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
+		runtime.Unknown{}.OpenAPIModelName():                           schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
+		version.Info{}.OpenAPIModelName():                              schema_k8sio_apimachinery_pkg_version_Info(ref),
 	}
 }
 
@@ -762,6 +847,4072 @@ func schema_vexplain_api_cluster_v1alpha1_SpokeEvidenceList(ref common.Reference
 		},
 		Dependencies: []string{
 			v1alpha1.SpokeEvidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AddressArgument(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AddressArgument names an argument of a tool that holds an address, which vexplain-mcp checks before it calls the tool.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"tool": {
+						SchemaProps: spec.SchemaProps{
+							Description: "tool is the name of the tool, one of the MCPServer's toolNames.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"argument": {
+						SchemaProps: spec.SchemaProps{
+							Description: "argument is the name of the argument.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"tool", "argument"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentCompaction(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentCompaction says when vexplain's runner keeps a case's context small: above triggerPercent of the model's context window, it replaces the tool results older than the last keepRecentToolResults, in the request alone, with one line that names the entry.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"triggerPercent": {
+						SchemaProps: spec.SchemaProps{
+							Description: "triggerPercent is the share of the model's context window, in percent, above which the runner compacts. 0 turns compaction off. It defaults to 60.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"keepRecentToolResults": {
+						SchemaProps: spec.SchemaProps{
+							Description: "keepRecentToolResults is how many of the latest tool results a compaction keeps. It defaults to 3.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentLimits(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentLimits bound the agent's work. maxConcurrentCases and timeoutSeconds are the hub's, and hold for every runner; the others are vexplain's runner's. Tokens are estimated as bytes / 4.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"maxConcurrentCases": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxConcurrentCases is the most cases of the profile that run at a time; the others wait. It defaults to 2.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"maxSteps": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxSteps is the most model calls with tools that a case takes. It defaults to 15.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"maxTokens": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxTokens is the most tokens that a case spends, prompt and completion of every request together, as the endpoint reports them. It defaults to 300000.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"timeoutSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "timeoutSeconds bounds a whole case, in seconds, from its hand-out. It defaults to 900.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"toolTimeoutSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "toolTimeoutSeconds bounds each tool call, in seconds. It defaults to 120.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"reservedTokens": {
+						SchemaProps: spec.SchemaProps{
+							Description: "reservedTokens is the budget kept for the one call without tools that asks for the summary of a case that hit a limit. It defaults to 4000.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"toolResultMaxTokens": {
+						SchemaProps: spec.SchemaProps{
+							Description: "toolResultMaxTokens is the most of a tool result that the model sees. The whole result goes into the ledger, and the model reads on through read_evidence. It defaults to 4000.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"caseFileMaxTokens": {
+						SchemaProps: spec.SchemaProps{
+							Description: "caseFileMaxTokens is the most of the case file that the first request carries. It defaults to 16000.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"compaction": {
+						SchemaProps: spec.SchemaProps{
+							Description: "compaction says when vexplain's runner keeps a case's context small. Each field that is absent takes its default.",
+							Ref:         ref(configv1alpha1.AgentCompaction{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AgentCompaction{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentMCPServer(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentMCPServer lets the agent use tools of one MCPServer.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the MCPServer.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"toolNames": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "toolNames narrow the MCPServer's toolNames, and never widen them. When it is absent, the agent may use every tool that the MCPServer allows.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentProfile(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentProfile says who investigates a playbook's cases and within which limits: the runner, the instructions that every case of the profile gets, the MCP servers whose tools the agent may use, and the limits. It is cluster-scoped and lives on the hub. The operator creates the profile named default at start when it is missing, and never changes one that exists.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines who investigates and within which limits",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.AgentProfileSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of AgentProfile",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.AgentProfileStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AgentProfileSpec{}.OpenAPIModelName(), configv1alpha1.AgentProfileStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentProfileList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentProfileList contains a list of AgentProfile",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.AgentProfile{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AgentProfile{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentProfileReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentProfileReference names an AgentProfile.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the AgentProfile.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentProfileSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentProfileSpec holds who investigates and within which limits: the runner, the instructions, the MCP servers and the limits.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"runner": {
+						SchemaProps: spec.SchemaProps{
+							Description: "runner says who investigates a case: vexplain's runner with a model, or an agent that vexplain reaches over A2A.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.AgentRunner{}.OpenAPIModelName()),
+						},
+					},
+					"instructions": {
+						SchemaProps: spec.SchemaProps{
+							Description: "instructions follow vexplain's contract and a playbook's instructions in every case of the profile. When it is absent, the agent gets the instructions that vexplain ships.",
+							Ref:         ref(configv1alpha1.Instructions{}.OpenAPIModelName()),
+						},
+					},
+					"mcpServers": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "mcpServers are the MCPServers whose tools the agent may use, each named once, besides vexplain's own tools, which it always has. When it is absent, the agent has vexplain's tools only.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.AgentMCPServer{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"limits": {
+						SchemaProps: spec.SchemaProps{
+							Description: "limits bound the agent's work. Each limit that is absent takes its default.",
+							Ref:         ref(configv1alpha1.AgentLimits{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"runner"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AgentLimits{}.OpenAPIModelName(), configv1alpha1.AgentMCPServer{}.OpenAPIModelName(), configv1alpha1.AgentRunner{}.OpenAPIModelName(), configv1alpha1.Instructions{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentProfileStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentProfileStatus says whether the profile can be used.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the AgentProfile. The Ready condition says whether a case can run with the profile. It is True with reason Valid. It is False with reason InstructionsMissing when the ConfigMap of the instructions doesn't exist in the operator's namespace or holds no text under the key, ModelConfigMissing when the ModelConfig that a Builtin runner names doesn't exist, ContextWindowUnknown when that ModelConfig states no contextWindowTokens, Invalid when the runner lacks the member that its type names, and UnknownValue when the runner's type is one that this version of the operator doesn't know. Whether the model's endpoint answers is the ModelConfig's own Ready condition, and whether an External runner answers shows in its cases. Reconciling and Stalled are present only while True, and give the reason and message of Ready, so that kstatus can tell a profile in progress from one that is stuck. Every reason of Ready False comes with Stalled: each needs a change of the profile, of its ModelConfig or of its ConfigMap.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the AgentProfile that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.Condition{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentRunner(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentRunner says who investigates a case. It sets the member that its type names, and no other.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is who runs the agent: Builtin, vexplain's runner, or External, an agent that vexplain reaches over A2A. More values may follow.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"builtin": {
+						SchemaProps: spec.SchemaProps{
+							Description: "builtin configures vexplain's runner. It is set exactly when type is Builtin.",
+							Ref:         ref(configv1alpha1.BuiltinRunner{}.OpenAPIModelName()),
+						},
+					},
+					"external": {
+						SchemaProps: spec.SchemaProps{
+							Description: "external names the agent that runs the cases. It is set exactly when type is External.",
+							Ref:         ref(configv1alpha1.ExternalRunner{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"type"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.BuiltinRunner{}.OpenAPIModelName(), configv1alpha1.ExternalRunner{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_AgentSettings(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "AgentSettings hold what an admin decides about the agent on the whole.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"state": {
+						SchemaProps: spec.SchemaProps{
+							Description: "state is Enabled, the default, or Disabled, which stops the agent's work on every case. More values may follow; one that the operator doesn't know stops the agent too.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_BuiltinRunner(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "BuiltinRunner configures vexplain's runner.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"modelRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "modelRef names the ModelConfig of the model that the runner drives.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.ModelConfigReference{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"modelRef"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.ModelConfigReference{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_Collector(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "Collector installs one collector, a source of evidence, from its package. It is cluster-scoped, and installed means enabled: deleting the Collector removes the collector, and the evidence that it delivered.\n\nA Collector is named with a DNS-1123 label, because playbooks name the collectors that they read, and with at most 44 characters, because the operator names the Service of the collector vexplain-collector-<name>. That name is a DNS-1035 label, and so is the first label of the collector's TLS server name, and a label has 63 characters at most, which leaves 44 for the name. It isn't defaults, namespaced or namespaced-defaults: the operator grants the collector the permissions that it declares through objects named vexplain-collector-<name> too, and the install's ceilings and their defaults take those names. Nor is it named like an entry of the agent's ledger, such as ev-3: the outputs of the agent's tool calls are stored with their entry as their source. The status shows the digest that runs, what the collector describes itself as, and whether it works.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines which package the Collector installs, and its settings",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.CollectorSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of Collector",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.CollectorStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorSpec{}.OpenAPIModelName(), configv1alpha1.CollectorStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorCapabilities(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorCapabilities is what a collector answered to GetCapabilities, in a bounded form. It holds the schema of each type of evidence, so that each cluster's Collector answers what the collector declares. What stays with the collector is the schema of its settings, the schema of each operation's parameters and the Kubernetes permissions that it needs.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"roles": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "roles are where the collector runs: in a cluster next to its workloads, in the hub's cluster, or both. More values may follow.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"kinds": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"group",
+									"kind",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "kinds are the kinds of subject that the collector introduces.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.IntroducedKind{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"produces": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "produces are the types of evidence that the collector produces, each with its subjects and resources.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.ProducedType{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"watch": {
+						SchemaProps: spec.SchemaProps{
+							Description: "watch says whether the collector streams its evidence. More values may follow.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"operations": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "operations are the work that the collector does on demand.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorOperation{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"schedules": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "schedules are the work that the operator asks the collector to do on a schedule.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorSchedule{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"watch"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorOperation{}.OpenAPIModelName(), configv1alpha1.CollectorSchedule{}.OpenAPIModelName(), configv1alpha1.IntroducedKind{}.OpenAPIModelName(), configv1alpha1.ProducedType{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorFeed(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorFeed is a feed of a collector's own, such as a vulnerability database, as its GetInfo reported it.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the feed, which is unique in the collector.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"version": {
+						SchemaProps: spec.SchemaProps{
+							Description: "version is the version of the feed's data.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"builtTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "builtTime is when the feed's data was built, when the collector says.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"name", "version"},
+			},
+		},
+		Dependencies: []string{
+			v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorList contains a list of Collector",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.Collector{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.Collector{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorOperation(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorOperation is work that a collector does on demand, for one subject.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the operation, which is unique in the collector.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"subject": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subject is the kind of subject that the operation is asked for.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.GroupKind{}.OpenAPIModelName()),
+						},
+					},
+					"produces": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "produces are the types of evidence that the operation returns.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"consumes": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "consumes are the types of evidence that the operation takes as input, each with what vexplain does with the answer when it changes. vexplain gets the evidence of these types for the subject before it runs the operation.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.ConsumedType{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"when": {
+						SchemaProps: spec.SchemaProps{
+							Description: "when says when vexplain asks the operation.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"timeoutSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "timeoutSeconds is how long a call of the operation may take, in seconds.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+				Required: []string{"name", "subject", "when", "timeoutSeconds"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.ConsumedType{}.OpenAPIModelName(), configv1alpha1.GroupKind{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorPolicy(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorPolicy holds what an admin decides about the collectors' permissions.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"permissions": {
+						SchemaProps: spec.SchemaProps{
+							Description: "permissions says what the operator does with the permissions that a collector declares: Grant, the default, grants them within the ceiling and outside the deny list, and Check grants nothing and only checks. More values may follow.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"deniedPermissions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "deniedPermissions are the permissions that no collector gets, whatever it declares. When it is absent, the operator denies listing and watching secrets. An empty list denies nothing.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.PermissionRule{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.PermissionRule{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorRuntimeConfig(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorRuntimeConfig shapes the Deployment that a collector runs in, and the metadata of its service account, as Crossplane's DeploymentRuntimeConfig does for a function. A Collector names one in spec.runtimeConfigRef, and the config named default applies when it names none. The operator creates default empty, and never overwrites it. It is cluster-scoped and has no status.\n\nWriting a Collector or a CollectorRuntimeConfig amounts to creating pods in the operator's namespace, which Kubernetes' RBAC good practices treat as access to every Secret and service account there. So write access to both is only for people who are trusted with that namespace.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines the templates that shape a collector's Deployment and service account",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.CollectorRuntimeConfigSpec{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorRuntimeConfigSpec{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorRuntimeConfigList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorRuntimeConfigList contains a list of CollectorRuntimeConfig",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorRuntimeConfig{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorRuntimeConfig{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorRuntimeConfigSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorRuntimeConfigSpec holds the templates that shape what the operator creates for a collector. Each is a patch for an object whose schema Kubernetes owns, so the schema keeps it as it is, and the operator checks that it decodes when it applies it.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"deploymentTemplate": {
+						SchemaProps: spec.SchemaProps{
+							Description: "deploymentTemplate shapes the collector's Deployment. The operator merges it onto its own defaults as a strategic merge patch, and then sets the fields that the collector's contract needs: the image, the certificates, the ports and the environment variables of the contract. The collector's container is named collector. The defaults are hardened: the pod runs as non-root with the RuntimeDefault seccomp profile, the container may not escalate its privileges, has a read-only root filesystem and drops all capabilities, and the image pull policy is IfNotPresent. A template may change any of that.",
+							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
+						},
+					},
+					"serviceAccountTemplate": {
+						SchemaProps: spec.SchemaProps{
+							Description: "serviceAccountTemplate shapes the metadata of the collector's service account, such as an annotation for a cloud identity.",
+							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			runtime.RawExtension{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorSchedule(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorSchedule is work that vexplain asks a collector to do on a schedule.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the schedule, which is unique in the collector.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"cron": {
+						SchemaProps: spec.SchemaProps{
+							Description: "cron is a five-field cron expression, in UTC.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "cron"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorSpec says which package a Collector installs, how its Deployment is shaped and what its settings are.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"package": {
+						SchemaProps: spec.SchemaProps{
+							Description: "package is the OCI image that holds the collector, referenced by tag or by digest, such as artifacts.example/collectors/hello:0.1.0. Upgrading the collector means changing it, and changing it back is the rollback. The digest that actually runs is in status.packageDigest.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"graceSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "graceSeconds is how long the records that the collector delivered stay current after it stops being Ready, in seconds, from 120 to 3600. Absent, it is 300.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"maxConcurrentOperations": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxConcurrentOperations is how many operations vexplain asks the collector to run at once, from 1 to 64. Absent, it is 4.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"runtimeConfigRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "runtimeConfigRef names the CollectorRuntimeConfig that shapes the collector's Deployment. When it is absent, the config named default applies.",
+							Ref:         ref(configv1alpha1.RuntimeConfigReference{}.OpenAPIModelName()),
+						},
+					},
+					"settings": {
+						SchemaProps: spec.SchemaProps{
+							Description: "settings are the collector's own settings, an object of any shape: vexplain can't know the settings of a collector that someone else wrote, so the schema keeps them as they are. The operator checks them against the settings schema that the collector declares and with the collector's own check, and reports SettingsInvalid when they fail.",
+							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
+						},
+					},
+					"triggers": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "triggers change the triggers that the collector declares, each named after one of them. In this version a collector's triggers are its schedules, and a trigger replaces the cron expression of the schedule of its name. A trigger that names no schedule of the collector, or a cron expression that the operator can't run, makes the Collector TriggersInvalid.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorTrigger{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"produces": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "produces override the maxAge that the collector declares for a type that it produces, each named after the type. Evidence of the type that is older than its maxAge is missing for the rules, and vexplain asks the collector for it again. A maxAge applies to the evidence that operations return: a stream can't be asked again, and its records are written only when they change. An override of a type that the collector doesn't declare as produced, or that no operation of the collector returns, makes the Collector ProducesInvalid.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.ProducedTypeOverride{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"package"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorTrigger{}.OpenAPIModelName(), configv1alpha1.ProducedTypeOverride{}.OpenAPIModelName(), configv1alpha1.RuntimeConfigReference{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorStatus is what the operator knows about the collector that a Collector installs.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the Collector. The Ready condition says whether the collector works. It is True with reason Healthy when the collector answers its health check with SERVING. It is Unknown with reason Progressing while its Deployment rolls out, and with reason NoData while a check fails within the grace after the operator's start, or after the operator issued the collector's certificate. It is False with reason CollectorFailing, and the error as its message, when the collector can't be reached after that grace: a call of it fails, its Deployment has no available replica after its rollout or exceeded its progress deadline, or an error keeps the operator from checking. The other reasons of False say why the collector can't be used: PackageInvalid when its answer to GetInfo or GetCapabilities is malformed, UnsupportedAPIVersion when it speaks no version of the collector API that the operator knows, TriggersInvalid when spec.triggers names a trigger that it doesn't declare or a schedule has a cron expression that the operator can't run, ProducesInvalid when spec.produces names a type that it doesn't produce or that no operation of it returns, SettingsInvalid when spec.settings fail the collector's check, PermissionsNotAllowed when, in the Grant mode, the operator may not grant a permission that it declares, MissingPermissions when its service account lacks permissions that it declares, and RuntimeConfigInvalid when what its runtime config shapes can't be written. The message says what. Reconciling and Stalled are present only while True, and give the reason and message of Ready, so that kstatus can tell a collector in progress from one that is stuck. Reconciling comes with Progressing and NoData: the operator waits on the rollout, or on the grace for health. Stalled comes with every reason of False: PackageInvalid, UnsupportedAPIVersion, TriggersInvalid, ProducesInvalid, SettingsInvalid, PermissionsNotAllowed, MissingPermissions and RuntimeConfigInvalid need a change of the package, the spec, the permissions or the runtime config, and CollectorFailing is reported only once the rollout and the grace are over. Healthy has neither. Conflicted is True with TypeConflict while a type that the collector declares is declared by a Collector of another name too, and False with NoConflict otherwise; it is absent where the operator doesn't check.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the Collector that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"packageDigest": {
+						SchemaProps: spec.SchemaProps{
+							Description: "packageDigest is the digest of the image that runs, as the collector's pod reports it. It differs from spec.package when that names a tag.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"version": {
+						SchemaProps: spec.SchemaProps{
+							Description: "version is the version that the collector's GetInfo answered. A new version opens a new stream, and asks no operation again by itself.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"capabilities": {
+						SchemaProps: spec.SchemaProps{
+							Description: "capabilities are what the collector's GetCapabilities answered, bounded in size.",
+							Ref:         ref(configv1alpha1.CollectorCapabilities{}.OpenAPIModelName()),
+						},
+					},
+					"feeds": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "feeds are the versions of the collector's own feeds, as its GetInfo reported them at the last check. The operator writes them only when they change.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorFeed{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"refusals": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "refusals are the types of records that vexplain refused from the collector since the manager started, each with how many and the last reason. The runtimes that read the collector's records report them.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.RefusedType{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"streams": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"role",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "streams are the states of the collector's streams, one for each role that it takes and that the manager runs.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorStream{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"schedules": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "schedules are the schedules that the operator runs for the collector: those that it declares, each with the cron expression that spec.triggers sets for it, if it sets one, and with what came of its last fire. The operator fires a schedule only while the Collector is Ready, at the times of its cron expression from when it started to run it, without catching up on times that passed before. A restart of the operator leaves the last fires as they were.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.ScheduleStatus{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"lastHandledRunNow": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastHandledRunNow is the value of the annotation vexplain.bedag.ch/run-now that the operator handled last, as its first 128 characters: it fired every schedule once for it, and each fire succeeded. A value that differs from it asks for a run now, which waits until the Collector is Ready.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"lastSuccessTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastSuccessTime is when the collector last passed its health check. While the collector stays healthy, the operator writes a later time once this one is 5 minutes old, so it lags by up to that. A later failure leaves it as it was, and so does a restart of the operator.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorCapabilities{}.OpenAPIModelName(), configv1alpha1.CollectorFeed{}.OpenAPIModelName(), configv1alpha1.CollectorStream{}.OpenAPIModelName(), configv1alpha1.RefusedType{}.OpenAPIModelName(), configv1alpha1.ScheduleStatus{}.OpenAPIModelName(), v1.Condition{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorStream(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorStream is the state of the stream that one role of a collector runs.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"role": {
+						SchemaProps: spec.SchemaProps{
+							Description: "role is the role of the stream.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"state": {
+						SchemaProps: spec.SchemaProps{
+							Description: "state is the state of the stream: None when the collector doesn't watch, Starting while a stream opens and hasn't ended its initial events, Live once it ended them, and Down when it broke and opens again. More values may follow.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"since": {
+						SchemaProps: spec.SchemaProps{
+							Description: "since is when the stream entered its state.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"renewTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "renewTime is when the stream's worker last renewed this entry. An entry exists only once its worker renewed it, so a time long past says that the worker is gone.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"role", "state", "since", "renewTime"},
+			},
+		},
+		Dependencies: []string{
+			v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_CollectorTrigger(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorTrigger is what an admin changes of a trigger that a collector declares.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the trigger: in this version, of a schedule that the collector declares, as status.capabilities.schedules lists them.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"schedule": {
+						SchemaProps: spec.SchemaProps{
+							Description: "schedule is a five-field cron expression, in UTC and without a time zone, that the operator runs in place of the one that the collector declares. When it is absent, the declared one runs. An expression that never comes due, such as one for the 30th of February, leaves the schedule to run now alone.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ConfigMapKeyRef(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ConfigMapKeyRef points to one key of a ConfigMap in the operator's namespace. The config kinds are cluster-scoped, so the namespace is not part of the reference: it is always the operator's.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the ConfigMap.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Description: "key is the key of the ConfigMap's data that holds the text.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "key"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ConsumedType(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ConsumedType is a type that an operation reads as an input.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"onChange": {
+						SchemaProps: spec.SchemaProps{
+							Description: "onChange says what vexplain does with the operation's answer when an input of the type changes.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"type", "onChange"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ExternalRunner(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ExternalRunner names an agent that vexplain hands cases to over A2A, and the identity that the agent calls vexplain-mcp with.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"url": {
+						SchemaProps: spec.SchemaProps{
+							Description: "url is the agent's A2A endpoint. HTTPS only.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"audience": {
+						SchemaProps: spec.SchemaProps{
+							Description: "audience is the audience of the ServiceAccount token that vexplain sends the agent.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"serviceAccountRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "serviceAccountRef names the ServiceAccount that the agent calls vexplain-mcp with, the only one that may work on the profile's cases.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.ServiceAccountReference{}.OpenAPIModelName()),
+						},
+					},
+					"caBundle": {
+						SchemaProps: spec.SchemaProps{
+							Description: "caBundle holds the PEM certificates that the agent's certificate is checked against. Without it, the system's roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
+				},
+				Required: []string{"url", "audience", "serviceAccountRef"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.ServiceAccountReference{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_GroupKind(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "GroupKind names a kind by its API group and its name: a Kubernetes kind, or, for a subject, a kind that a collector introduces.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"group": {
+						SchemaProps: spec.SchemaProps{
+							Description: "group is the API group of the kind. Absent, it is the core group.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "kind is the kind, in CamelCase.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"kind"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_HeaderFrom(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "HeaderFrom is a header that every request to the MCP server carries.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the header, such as Authorization.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"valueFrom": {
+						SchemaProps: spec.SchemaProps{
+							Description: "valueFrom says where the header's value comes from.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.HeaderValueSource{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"name", "valueFrom"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.HeaderValueSource{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_HeaderValueSource(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "HeaderValueSource says where a header's value comes from. It names a source, and more kinds of source may follow, as in a container's env.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"secretKeyRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "secretKeyRef names the Secret in the operator's namespace, and the key of its data, that hold the value. The Secret must carry the label vexplain.bedag.ch/mcp-headers: \"true\".",
+							Ref:         ref(configv1alpha1.SecretKeyRef{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.SecretKeyRef{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_Instructions(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "Instructions hold text for the agent: inline, or from a ConfigMap in the operator's namespace. At most one is set.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"inline": {
+						SchemaProps: spec.SchemaProps{
+							Description: "inline is the text itself.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"configMapKeyRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "configMapKeyRef names the ConfigMap in the operator's namespace, and the key of its data, that hold the text. A ConfigMap that is missing, or holds no text under the key, is never replaced by other text.",
+							Ref:         ref(configv1alpha1.ConfigMapKeyRef{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.ConfigMapKeyRef{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_IntroducedKind(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "IntroducedKind is a kind of subject that is not a Kubernetes object, which a collector introduces.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"group": {
+						SchemaProps: spec.SchemaProps{
+							Description: "group is the API group of the kind. It may be empty.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "kind is the kind, in CamelCase.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Description: "key says what names a subject of the kind, such as the digest of the image that runs.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"scope": {
+						SchemaProps: spec.SchemaProps{
+							Description: "scope says where the subjects of the kind are known.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"kind", "key", "scope"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_MCPServer(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "MCPServer registers a tool server that the agent may use through vexplain-mcp. Registering it is the admin's decision that its tools' results may support a proposal. It is cluster-scoped and lives on the hub.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines the server and the tools that the agent may use",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.MCPServerSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of MCPServer",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.MCPServerStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.MCPServerSpec{}.OpenAPIModelName(), configv1alpha1.MCPServerStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_MCPServerList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "MCPServerList contains a list of MCPServer",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.MCPServer{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.MCPServer{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_MCPServerSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "MCPServerSpec registers a tool server that the agent may use through vexplain-mcp.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"description": {
+						SchemaProps: spec.SchemaProps{
+							Description: "description says what the server's tools do, for the people who read the MCPServer.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"url": {
+						SchemaProps: spec.SchemaProps{
+							Description: "url is the server's endpoint, which speaks MCP over streamable HTTP. HTTPS only, and redirects are refused. It holds no query and no user: a credential belongs in headersFrom, whose values come from Secrets and show nowhere.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"timeoutSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "timeoutSeconds bounds each request to the server, in seconds. It defaults to 30.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"headersFrom": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "headersFrom are the headers that every request to the server carries, each named once. Their values come from Secrets, and never show in an output, an error, the ledger or a status.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.HeaderFrom{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"caBundle": {
+						SchemaProps: spec.SchemaProps{
+							Description: "caBundle holds the PEM certificates that the server's certificate is checked against, and then they alone. Without it, the system's roots and vexplain's own authority check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
+					"toolNames": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "toolNames are the tools of the server that the agent may use: the ceiling, which a profile may narrow and never widen.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"addressArguments": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "addressArguments name the arguments of the tools that hold an address.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.AddressArgument{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"url", "toolNames"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AddressArgument{}.OpenAPIModelName(), configv1alpha1.HeaderFrom{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_MCPServerStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "MCPServerStatus is what the operator found when it listed the server's tools.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the MCPServer.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the MCPServer that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"tools": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "tools are the tools that the server offers.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.MCPServerTool{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.MCPServerTool{}.OpenAPIModelName(), v1.Condition{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_MCPServerTool(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "MCPServerTool is a tool that the server offers.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the tool.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"description": {
+						SchemaProps: spec.SchemaProps{
+							Description: "description is the start of the tool's description, cut at 256 characters.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_MatchCondition(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "MatchCondition is a named CEL expression that a case must meet, as a ValidatingAdmissionPolicy's matchConditions.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name identifies the condition in the list.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"expression": {
+						SchemaProps: spec.SchemaProps{
+							Description: "expression is the CEL, over case, that must be true.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "expression"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ModelConfig(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ModelConfig describes the connection to a language model: the endpoint, the model, the Secret with the API key and the request settings. It is cluster-scoped and lives on the hub.\n\nThe operator probes the endpoint, at the interval of the spec and whenever the spec or the Secret changes, and reports in the status whether the model can be used.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines how to reach the model",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.ModelConfigSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of ModelConfig",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.ModelConfigStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.ModelConfigSpec{}.OpenAPIModelName(), configv1alpha1.ModelConfigStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ModelConfigList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ModelConfigList contains a list of ModelConfig",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.ModelConfig{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.ModelConfig{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ModelConfigReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ModelConfigReference names a ModelConfig.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the ModelConfig.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ModelConfigSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ModelConfigSpec says how the operator reaches a language model.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"provider": {
+						SchemaProps: spec.SchemaProps{
+							Description: "provider says which API the endpoint speaks. It defaults to OpenAICompatible, the only value so far. More values may follow.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"endpoint": {
+						SchemaProps: spec.SchemaProps{
+							Description: "endpoint is the base URL of the API, such as https://llm.example/v1. HTTPS only, because the API key travels with every request.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"model": {
+						SchemaProps: spec.SchemaProps{
+							Description: "model is the name of the model, as the endpoint knows it.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiKeySecretRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "apiKeySecretRef names a Secret in the operator namespace that carries the label vexplain.bedag.ch/llm-api-key: \"true\", and the key of the Secret that holds the API key. Unlabelled Secrets are treated as missing.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.SecretKeyRef{}.OpenAPIModelName()),
+						},
+					},
+					"caBundle": {
+						SchemaProps: spec.SchemaProps{
+							Description: "caBundle holds the PEM certificates that the endpoint's certificate is checked against, and then they alone. Without it, the system's roots check it. It holds at most 65536 bytes, which base64 writes in 87384 characters.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
+					"requestTimeoutSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "requestTimeoutSeconds bounds each request to the endpoint, in seconds. It defaults to 60. The probe of the endpoint has its own bound of 10 seconds.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"maxConcurrentRequests": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxConcurrentRequests is the number of requests that the operator has in flight to the endpoint at once. It defaults to 2.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"temperatureMilli": {
+						SchemaProps: spec.SchemaProps{
+							Description: "temperatureMilli is the sampling temperature in thousandths, so 200 is 0.2. It defaults to 200.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"contextWindowTokens": {
+						SchemaProps: spec.SchemaProps{
+							Description: "contextWindowTokens is the model's context window, in tokens: the most that one request, prompt and completion, may hold. An AgentProfile of the builtin runner that uses the model is Ready only when it is stated; nothing checks that the profile's limits fit in it.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"probeIntervalSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "probeIntervalSeconds is how often the operator probes the endpoint, in seconds. It defaults to 300. A change of the Secret is probed at once.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+				},
+				Required: []string{"endpoint", "model", "apiKeySecretRef"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.SecretKeyRef{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ModelConfigStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ModelConfigStatus is what the last probe of the endpoint found.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the ModelConfig. The Ready condition says whether the model can be used. It is True with reason Available when the last probe succeeded. It is False with reason SecretNotFound when the Secret with the API key is missing, does not carry the label vexplain.bedag.ch/llm-api-key: \"true\", or holds no value under the key; no probe runs then. It is False with reason Unauthorized when the endpoint rejected the key, ModelNotFound when the endpoint does not serve the model, and EndpointUnreachable when no usable answer came, with the reason in the message. It is False with reason UnknownValue when spec.provider is a provider that this version of the operator does not know, and Invalid when spec.caBundle holds no certificate. Reconciling and Stalled are present only while True, and give the reason and message of Ready, so that kstatus can tell a model in progress from one that is stuck. EndpointUnreachable comes with Reconciling while the endpoint has been unreachable for less than 2 minutes, since the operator probes it again, and with Stalled after that, so that a wrong endpoint never reads as in progress for ever. Stalled comes with SecretNotFound, Unauthorized, ModelNotFound, UnknownValue and Invalid, which need a change of the Secret or of the spec. Available has neither.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the ModelConfig that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"lastProbeTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastProbeTime is when the operator last probed the endpoint. It is not set when no probe could run, for example when the Secret is missing.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"lastProbeLatencyMilliseconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastProbeLatencyMilliseconds is how long the last probe took, in milliseconds. It is set only while Ready is True, so a latency never stands next to a failure.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.Condition{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_OperatorConfig(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OperatorConfig configures the operator. It is a cluster-scoped singleton named default. When it is absent, the operator uses the same defaults as for an empty spec.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines the desired state of OperatorConfig",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.OperatorConfigSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of OperatorConfig",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.OperatorConfigStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.OperatorConfigSpec{}.OpenAPIModelName(), configv1alpha1.OperatorConfigStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_OperatorConfigList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OperatorConfigList contains a list of OperatorConfig",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.OperatorConfig{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.OperatorConfig{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_OperatorConfigSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OperatorConfigSpec defines the desired state of OperatorConfig. Every field is optional, so an empty spec gives a working base setup.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"clusterName": {
+						SchemaProps: spec.SchemaProps{
+							Description: "clusterName names this cluster in metrics and to its collectors. It defaults to local.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"scope": {
+						SchemaProps: spec.SchemaProps{
+							Description: "scope limits which pods are analysed. When it is absent, every pod is analysed.",
+							Ref:         ref(configv1alpha1.Scope{}.OpenAPIModelName()),
+						},
+					},
+					"ownerAttribution": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ownerAttribution holds the allowlists of the labels and annotations that the operator copies to say whom to inform about a workload. When it is absent, nothing is copied.",
+							Ref:         ref(configv1alpha1.OwnerAttribution{}.OpenAPIModelName()),
+						},
+					},
+					"collectors": {
+						SchemaProps: spec.SchemaProps{
+							Description: "collectors holds the admin's policy for the collectors' permissions. When it is absent, the operator grants declared permissions and applies the default deny list.",
+							Ref:         ref(configv1alpha1.CollectorPolicy{}.OpenAPIModelName()),
+						},
+					},
+					"agent": {
+						SchemaProps: spec.SchemaProps{
+							Description: "agent holds the switch of the agent. When it is absent, the agent is enabled.",
+							Ref:         ref(configv1alpha1.AgentSettings{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AgentSettings{}.OpenAPIModelName(), configv1alpha1.CollectorPolicy{}.OpenAPIModelName(), configv1alpha1.OwnerAttribution{}.OpenAPIModelName(), configv1alpha1.Scope{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_OperatorConfigStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OperatorConfigStatus defines the observed state of OperatorConfig.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the OperatorConfig. The Ready condition says whether the operator accepted the configuration. It is True with reason Valid, or False with reason Invalid and a message that names the field at fault. Reconciling and Stalled are present only while True, and give the reason and message of Ready, so that kstatus can tell a configuration in progress from one that is stuck. Stalled comes with Invalid, which needs a change of the spec. Valid has neither, and no reason has Reconciling.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the OperatorConfig that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.Condition{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_OwnerAttribution(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OwnerAttribution holds the allowlists of owner attribution: the keys of the labels and annotations that the operator copies from namespaces and workloads, so that whoever acts on a finding knows whom to inform. The allowlists are empty by default, so nothing is copied unless an admin names a key. Owner data is copied and never interpreted. Annotations can hold contact data such as e-mail addresses: they are copied only when allowlisted, and they never reach the language model.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"namespaceLabels": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "namespaceLabels are the keys of the namespace labels to copy.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"namespaceAnnotations": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "namespaceAnnotations are the keys of the namespace annotations to copy.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"workloadLabels": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "workloadLabels are the keys of the workload labels to copy. A workload's labels are those of its own object for a Deployment, a StatefulSet, a DaemonSet or a CronJob, which Kubernetes doesn't copy to their pods. For any other workload, such as a bare pod or one of a custom controller, they are the labels of its pods.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PermissionRule(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PermissionRule names Kubernetes API permissions: every combination of its groups, resources and verbs. A star in a list stands for all of its values.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"apiGroups": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "apiGroups are the API groups of the rule. The core group is the empty string.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"resources": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "resources are the resources of the rule, such as pods or secrets.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"verbs": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "verbs are the verbs of the rule, such as get, list or watch.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"apiGroups", "resources", "verbs"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_Playbook(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "Playbook is a use case: it names what is judged, where the results are reported, and the rules in order. It is cluster-scoped, and named with a DNS-1123 label of at most 63 characters.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines the use case",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.PlaybookSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of Playbook",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.PlaybookStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.PlaybookSpec{}.OpenAPIModelName(), configv1alpha1.PlaybookStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookFindings(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookFindings says where the findings of a playbook come from: each entry of the list that each names, in the data of the evidence of the type, is a finding, which the fields of key identify.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence that holds the findings, named in reverse-DNS with a version, such as ch.bedag.vexplain.vulnerable-packages.v1alpha1.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"each": {
+						SchemaProps: spec.SchemaProps{
+							Description: "each is the name of the list, in the data of the evidence, whose entries are the findings.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"key": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "key lists the fields of a finding that identify it.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"minCoveragePercent": {
+						SchemaProps: spec.SchemaProps{
+							Description: "minCoveragePercent is the coverage, from 0 to 100, below which the subject reads as partly checked. Absent, it is 100: the subject reads as checked only when its findings source covers all of it.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+				},
+				Required: []string{"type", "each", "key"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookList contains a list of Playbook",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.Playbook{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.Playbook{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookMatch(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookMatch says where a playbook applies: in the clusters and the namespaces whose labels its selectors select. An absent selector selects everything.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"clusters": {
+						SchemaProps: spec.SchemaProps{
+							Description: "clusters selects clusters by the labels of their Spokes. The hub's own cluster has no labels, so only an empty selector, or one whose requirements a cluster without labels meets, selects it.",
+							Ref:         ref(v1.LabelSelector{}.OpenAPIModelName()),
+						},
+					},
+					"namespaces": {
+						SchemaProps: spec.SchemaProps{
+							Description: "namespaces selects namespaces by their labels.",
+							Ref:         ref(v1.LabelSelector{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.LabelSelector{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookRule(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookRule names a Rule that the playbook runs, and ranks it.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"rule": {
+						SchemaProps: spec.SchemaProps{
+							Description: "rule is the name of the Rule.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"priority": {
+						SchemaProps: spec.SchemaProps{
+							Description: "priority orders the rules: a higher one runs first, and equal ones keep their list order.",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+				},
+				Required: []string{"rule"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookSpec is a use case: what is judged, where the results are reported, and the rules in order.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"subject": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subject is the kind of thing that a finding belongs to, and that is judged once: a Kubernetes kind, or a kind that a collector introduces. It is immutable: to change it, delete the playbook and create it again.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.GroupKind{}.OpenAPIModelName()),
+						},
+					},
+					"report": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "report lists the Kubernetes kinds whose objects get a report.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.GroupKind{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"findings": {
+						SchemaProps: spec.SchemaProps{
+							Description: "findings says where the findings come from. Without it, the subject itself is the one finding.",
+							Ref:         ref(configv1alpha1.PlaybookFindings{}.OpenAPIModelName()),
+						},
+					},
+					"rules": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "rules are the rules that the playbook runs, in order unless a priority says otherwise.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.PlaybookRule{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"match": {
+						SchemaProps: spec.SchemaProps{
+							Description: "match narrows the clusters and namespaces whose resources the playbook covers.",
+							Ref:         ref(configv1alpha1.PlaybookMatch{}.OpenAPIModelName()),
+						},
+					},
+					"triage": {
+						SchemaProps: spec.SchemaProps{
+							Description: "triage lets an agent investigate the findings that the rules leave open. Without it, the playbook has no cases.",
+							Ref:         ref(configv1alpha1.PlaybookTriage{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"subject", "report", "rules"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.GroupKind{}.OpenAPIModelName(), configv1alpha1.PlaybookFindings{}.OpenAPIModelName(), configv1alpha1.PlaybookMatch{}.OpenAPIModelName(), configv1alpha1.PlaybookRule{}.OpenAPIModelName(), configv1alpha1.PlaybookTriage{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookStatus is what the operator found when it checked the playbook.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the Playbook.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the Playbook that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"unfedRules": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "set",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "unfedRules are the rules that no installed collector feeds: a type of their inputs has no producer, so they never settle a finding. The playbook stays Ready.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.Condition{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_PlaybookTriage(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PlaybookTriage is what the agent gets for a case of the playbook, and what a pass or a skip that it proposes needs.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"agentProfileRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "agentProfileRef names the AgentProfile that investigates the cases: the runner, its MCP servers and its limits.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.AgentProfileReference{}.OpenAPIModelName()),
+						},
+					},
+					"instructions": {
+						SchemaProps: spec.SchemaProps{
+							Description: "instructions are the use case's procedure.",
+							Ref:         ref(configv1alpha1.Instructions{}.OpenAPIModelName()),
+						},
+					},
+					"evidence": {
+						SchemaProps: spec.SchemaProps{
+							Description: "evidence is all the evidence that the agent gets. Without it, the agent gets the finding alone.",
+							Ref:         ref(configv1alpha1.TriageEvidence{}.OpenAPIModelName()),
+						},
+					},
+					"matchConditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "matchConditions narrow the playbook's cases: a case is investigated only when every expression is true.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.MatchCondition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"validations": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "validations say what a pass or a skip that the agent proposes needs: each expression must be true. Without any, the agent proposes no pass and no skip, only fail and warn.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.TriageValidation{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"agentProfileRef"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.AgentProfileReference{}.OpenAPIModelName(), configv1alpha1.Instructions{}.OpenAPIModelName(), configv1alpha1.MatchCondition{}.OpenAPIModelName(), configv1alpha1.TriageEvidence{}.OpenAPIModelName(), configv1alpha1.TriageValidation{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ProducedType(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ProducedType is a type of evidence that a collector produces.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.presence.v1alpha1.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"subjects": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "subjects are the kinds that the records of the type are about.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.GroupKind{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"resources": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "resources are the kinds of Kubernetes objects that the records of the type name.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.GroupKind{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"maxAgeSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxAgeSeconds is how long evidence of the type stays current, in seconds, as the collector declares it: past it, the evidence is missing for the rules, and vexplain asks the collector again. It is absent when the collector declares none. spec.produces overrides it.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"schema": {
+						SchemaProps: spec.SchemaProps{
+							Description: "schema is the JSON text of the type's JSON Schema 2020-12, as the collector declared it. It is absent when the collector declares none. A schema of more than 65536 bytes is refused, so that a Collector's status stays well under the size that an object may have.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"type", "subjects"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.GroupKind{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ProducedTypeOverride(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ProducedTypeOverride is what an admin changes of a type that a collector produces.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.presence.v1alpha1.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"maxAgeSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "maxAgeSeconds is how long evidence of the type stays current, in seconds, in place of the maxAge that the collector declares. From 60 seconds to 30 days.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+				Required: []string{"type", "maxAgeSeconds"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RefusedType(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RefusedType is a type of records that vexplain refused from a collector.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the refused records.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"count": {
+						SchemaProps: spec.SchemaProps{
+							Description: "count is how many records of the type were refused since the manager started.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"lastReason": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastReason is why the last record was refused, as a collector.Reason names it.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"lastMessage": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastMessage says why, and can hold the collector's own text.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"lastTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastTime is when the last record was refused.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"type", "count", "lastReason", "lastMessage", "lastTime"},
+			},
+		},
+		Dependencies: []string{
+			v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_Rule(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "Rule is a reusable question about evidence, in CEL. Playbooks name rules, so one rule can serve several playbooks. It is cluster-scoped, and named with a DNS-1123 label, because a playbook names the rules that it runs.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines the question that the rule answers",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.RuleSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of Rule",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.RuleStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.RuleSpec{}.OpenAPIModelName(), configv1alpha1.RuleStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuleInput(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuleInput is evidence that a rule needs. The CEL reads it by its name, as its record's data, and meta.<name> holds the record's envelope.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is what the CEL calls the input. It is a CEL identifier, and not one that the CEL already sees: finding, meta or variables.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.scanner.image-contents.v1alpha1.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Description: "key is CEL that gives the key of the one record to read. It reads the finding, when the playbook has a findings line, and the inputs bound before this one. Without key and keys, the record follows from the subject kind of the type.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"keys": {
+						SchemaProps: spec.SchemaProps{
+							Description: "keys is CEL that gives the list of keys of the records to read. It reads the finding, when the playbook has a findings line, and the inputs bound before this one.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "type"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuleList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuleList contains a list of Rule",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.Rule{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.Rule{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuleProperty(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuleProperty adds one key to the result of the rule. The core checks no value.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Description: "key is the name of the property.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"valueExpression": {
+						SchemaProps: spec.SchemaProps{
+							Description: "valueExpression is the CEL that gives the property's value, a string.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"key", "valueExpression"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuleSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuleSpec answers one question about evidence, in CEL in the style of a ValidatingAdmissionPolicy: a condition, a message expression and properties.\n\nThe CEL sees each input by its name, meta.<input> for the record's envelope, finding, variables.<name> and the standard CEL and Kubernetes libraries, and nothing else.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"description": {
+						SchemaProps: spec.SchemaProps{
+							Description: "description says what the rule decides.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"inputs": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "inputs are the evidence that the rule needs.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.RuleInput{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"variables": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "variables are named expressions that the other expressions of the rule read.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.RuleVariable{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"condition": {
+						SchemaProps: spec.SchemaProps{
+							Description: "condition is CEL that gives true when the rule applies.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"outcome": {
+						SchemaProps: spec.SchemaProps{
+							Description: "outcome is what the rule concludes when its condition holds. A rule without one is a note: it settles nothing and only adds properties.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"messageExpression": {
+						SchemaProps: spec.SchemaProps{
+							Description: "messageExpression is CEL that gives the message of the result. A rule with an outcome needs it.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"properties": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"key",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "properties add keys to the result, each with a CEL value.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.RuleProperty{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"condition"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.RuleInput{}.OpenAPIModelName(), configv1alpha1.RuleProperty{}.OpenAPIModelName(), configv1alpha1.RuleVariable{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuleStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuleStatus is what the operator found when it checked the rule.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the Rule.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the Rule that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.Condition{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuleVariable(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuleVariable is a named CEL expression that the rule's other expressions read as variables.<name>.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is what the CEL calls the variable.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"expression": {
+						SchemaProps: spec.SchemaProps{
+							Description: "expression is the CEL that gives the variable's value.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "expression"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_RuntimeConfigReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "RuntimeConfigReference names a CollectorRuntimeConfig.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the CollectorRuntimeConfig.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ScheduleStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ScheduleStatus is a schedule that the operator runs for a collector, and what came of its last fire.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the schedule, which the collector declares.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"schedule": {
+						SchemaProps: spec.SchemaProps{
+							Description: "schedule is the cron expression that the operator runs, in UTC: the one that spec.triggers sets for the schedule, or else the one that the collector declares.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"lastFireTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastFireTime is when the operator last fired the schedule, at its time or for run now, whether the collector took the fire or not.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"lastFailure": {
+						SchemaProps: spec.SchemaProps{
+							Description: "lastFailure says why the last fire failed: the error of the call of the collector's Fire, which can hold the collector's own text. It is absent when the last fire succeeded.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "schedule"},
+			},
+		},
+		Dependencies: []string{
+			v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_Scope(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "Scope selects which pods are analysed. An include selector that is absent or empty matches everything. Exclude selectors must not be empty: an empty selector would match everything and silently exclude the whole cluster.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"includeNamespaces": {
+						SchemaProps: spec.SchemaProps{
+							Description: "includeNamespaces limits the analysis to the namespaces whose labels match. When it is absent or empty, every namespace is included.",
+							Ref:         ref(v1.LabelSelector{}.OpenAPIModelName()),
+						},
+					},
+					"excludeNamespaces": {
+						SchemaProps: spec.SchemaProps{
+							Description: "excludeNamespaces removes the namespaces whose labels match, even when includeNamespaces selects them. It must not be empty: an empty selector would match every namespace and so exclude the whole cluster.",
+							Ref:         ref(v1.LabelSelector{}.OpenAPIModelName()),
+						},
+					},
+					"includePods": {
+						SchemaProps: spec.SchemaProps{
+							Description: "includePods limits the analysis to the pods whose labels match. When it is absent or empty, every pod is included.",
+							Ref:         ref(v1.LabelSelector{}.OpenAPIModelName()),
+						},
+					},
+					"excludePods": {
+						SchemaProps: spec.SchemaProps{
+							Description: "excludePods removes the pods whose labels match, even when includePods selects them. It must not be empty: an empty selector would match every pod and so exclude the whole cluster.",
+							Ref:         ref(v1.LabelSelector{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.LabelSelector{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_SecretKeyRef(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SecretKeyRef points to one key of a Secret in the operator's namespace. The config kinds are cluster-scoped, so the namespace is not part of the reference: it is always the operator's.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the Secret.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Description: "key is the key of the Secret's data that holds the value.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "key"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_SecretReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SecretReference names a Secret in the operator's namespace. The config kinds are cluster-scoped, so the namespace is not part of the reference: it is always the operator's.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the Secret.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_ServiceAccountReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ServiceAccountReference names a ServiceAccount.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"namespace": {
+						SchemaProps: spec.SchemaProps{
+							Description: "namespace is the namespace of the ServiceAccount.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the ServiceAccount.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"namespace", "name"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_Spoke(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "Spoke records a remote cluster that the hub serves: how to reach it and how to label it. It is cluster-scoped and lives on the hub, and its name is the cluster's name.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is a standard object metadata",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"spec": {
+						SchemaProps: spec.SchemaProps{
+							Description: "spec defines how to reach the cluster",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.SpokeSpec{}.OpenAPIModelName()),
+						},
+					},
+					"status": {
+						SchemaProps: spec.SchemaProps{
+							Description: "status defines the observed state of Spoke",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.SpokeStatus{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"spec"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.SpokeSpec{}.OpenAPIModelName(), configv1alpha1.SpokeStatus{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_SpokeList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SpokeList contains a list of Spoke",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Type: []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.Spoke{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"metadata", "items"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.Spoke{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_SpokeSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SpokeSpec records a remote cluster that the hub serves. The Spoke's name is the cluster's name.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"labels": {
+						SchemaProps: spec.SchemaProps{
+							Description: "labels describe the cluster, for the playbooks that apply to clusters with certain labels. Keys are Kubernetes label keys and values are label values.",
+							Type:        []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"string"},
+										Format: "",
+									},
+								},
+							},
+						},
+					},
+					"credentialsSecretRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "credentialsSecretRef names the Secret, in the operator's namespace, that holds the credentials for the spoke.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(configv1alpha1.SecretReference{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"credentialsSecretRef"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.SecretReference{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_SpokeStatus(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SpokeStatus is what the hub observed of the spoke.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"conditions": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"type",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "conditions represent the current state of the Spoke. Connected says whether the hub reaches the spoke with working credentials, and Ready follows Connected.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1.Condition{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "observedGeneration is the generation of the Spoke that the operator last acted on.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"clusterID": {
+						SchemaProps: spec.SchemaProps{
+							Description: "clusterID is the identity that the cluster reported when the hub first connected. It may be cleared, but not changed to another value, so that a spoke's endpoint can't silently come to point at another cluster.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"tokenExpirationTime": {
+						SchemaProps: spec.SchemaProps{
+							Description: "tokenExpirationTime is when the token in the credentials expires, when it says so.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1.Condition{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_TriageEvidence(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "TriageEvidence lists the types of the records, which the hub already holds, that the agent may read. A type is named once across both lists.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"include": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "include lists the types whose records are in the case from the start.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.TriageEvidenceType{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"onDemand": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "onDemand lists the types whose records the agent may read when it wants them.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.TriageEvidenceType{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.TriageEvidenceType{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_TriageEvidenceType(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "TriageEvidenceType names the records of one type that the agent may read, as a rule's input names them.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence, named in reverse-DNS with a version, such as ch.bedag.vexplain.sbom.v1alpha1.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"key": {
+						SchemaProps: spec.SchemaProps{
+							Description: "key is CEL over case that gives the key of the records to read. Without it, the records are those about the case's subject.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"type"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_config_v1alpha1_TriageValidation(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "TriageValidation is a named CEL expression that a proposed pass or skip must meet, with the message that a refused proposal gets, as a ValidatingAdmissionPolicy's validations.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name identifies the validation in the list.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"expression": {
+						SchemaProps: spec.SchemaProps{
+							Description: "expression is the CEL that must be true.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"message": {
+						SchemaProps: spec.SchemaProps{
+							Description: "message says why a proposal that fails the expression is refused.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name", "expression", "message"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeat(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorHeartbeat is what the hub keeps of one Collector of one cluster: its declaration and its streams, as the cluster's Collector holds them in its status. Only the hub writes it, so that a reader on the hub needs no reach into any cluster. It is cluster-scoped, named by HeartbeatName, and keeps no managed fields, since the hub writes it again with every renewal.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard object metadata.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"cluster": {
+						SchemaProps: spec.SchemaProps{
+							Description: "cluster is the cluster that the Collector runs in: a DNS label, of 1-63 characters, so that it is a label value.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"collector": {
+						SchemaProps: spec.SchemaProps{
+							Description: "collector is the name of the Collector in that cluster: a DNS label, of 1-63 characters.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"version": {
+						SchemaProps: spec.SchemaProps{
+							Description: "version is the version that the collector's GetInfo answered, absent until it did.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](128),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"graceSeconds": {
+						SchemaProps: spec.SchemaProps{
+							Description: "graceSeconds is how long after its renewTime a stream stays available: the Collector's spec.graceSeconds, or the default.",
+							Default:     0,
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"declaration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "declaration is the Collector's status.capabilities, each produced type with the maximum age that the Collector's spec.produces gives it; absent until the collector answered GetCapabilities.",
+							Ref:         ref(configv1alpha1.CollectorCapabilities{}.OpenAPIModelName()),
+						},
+					},
+					"feeds": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"name",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "feeds are the versions of the collector's own feeds.",
+							MaxItems:    ptr.To[int64](8),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorFeed{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"streams": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-map-keys": []interface{}{
+									"role",
+								},
+								"x-kubernetes-list-type": "map",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "streams are the states of the collector's streams, each with the renewTime of its worker.",
+							MaxItems:    ptr.To[int64](2),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(configv1alpha1.CollectorStream{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"cluster", "collector", "graceSeconds"},
+			},
+		},
+		Dependencies: []string{
+			configv1alpha1.CollectorCapabilities{}.OpenAPIModelName(), configv1alpha1.CollectorFeed{}.OpenAPIModelName(), configv1alpha1.CollectorStream{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeatList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "CollectorHeartbeatList is a list of CollectorHeartbeats.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Description: "items are the heartbeats.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.CollectorHeartbeat{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.CollectorHeartbeat{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 

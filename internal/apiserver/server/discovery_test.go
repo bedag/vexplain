@@ -48,9 +48,10 @@ func TestDiscoveryNamesEachKindOnce(t *testing.T) {
 			clusterResourceReports: {"clusterresourcereport", []string{"crr"}, "ClusterResourceReport"},
 		}},
 		{server.ModeHub, fleetv1alpha1.SchemeGroupVersion.String(), map[string]served{
-			"hubevidences":  {"hubevidence", []string{"hev"}, "HubEvidence"},
-			results:         {"result", nil, "Result"},
-			"ledgerentries": {"ledgerentry", nil, "LedgerEntry"},
+			"hubevidences":        {"hubevidence", []string{"hev"}, "HubEvidence"},
+			results:               {"result", nil, "Result"},
+			"ledgerentries":       {"ledgerentry", nil, "LedgerEntry"},
+			"collectorheartbeats": {"collectorheartbeat", nil, "CollectorHeartbeat"},
 		}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
