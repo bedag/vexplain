@@ -35,9 +35,8 @@ import (
 // DefaultGraceSeconds is the grace of a Collector whose spec sets none.
 const DefaultGraceSeconds = 300
 
-const (
-	defaultTimeoutSeconds = 600
-)
+// DefaultTimeoutSeconds is the timeout of an operation that declares none.
+const DefaultTimeoutSeconds = 600
 
 //go:embed schema/ch.bedag.vexplain.collector.v1alpha1.json
 var declarationSchema []byte
@@ -168,7 +167,7 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 	for _, op := range d.Capabilities.Operations {
 		timeout := op.Timeout
 		if timeout == 0 {
-			timeout = defaultTimeoutSeconds * time.Second
+			timeout = DefaultTimeoutSeconds * time.Second
 		}
 		o := DeclaredOperation{
 			Name: op.Name, Subject: groupKinds([]schema.GroupKind{op.Subject})[0], Produces: slices.Sorted(slices.Values(op.Produces)),

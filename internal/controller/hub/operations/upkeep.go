@@ -130,18 +130,18 @@ func (r *Runtime) noteHeld(before playbook.Record, held bool, rec playbook.Recor
 	}
 }
 
-// beat takes note of rec, a collector's heartbeat: the latest renewal of its heartbeat on the hub tells that the catalog
-// holds the collector's feeds as this manager learnt them since. A renewal after a gap longer than the collector's
-// grace has its answers compared: while its heartbeat was stale, the catalog left its operations out, so that the
-// runtime heard of no change of their inputs, and no feed change. r.mu is held.
-func (r *Runtime) beat(rec playbook.Record) {
-	last := r.beats[rec.Source]
-	if rec.Cluster != "" || !rec.Time.After(last) {
+// beat takes note of a renewal at at of the stream on the hub of the collector name: its latest renewal tells that the
+// catalog holds the collector's feeds as this manager learnt them since. A renewal after a gap longer than the
+// collector's grace has its answers compared: while its heartbeat was stale, the catalog left its operations out, so
+// that the runtime heard of no change of their inputs, and no feed change. r.mu is held.
+func (r *Runtime) beat(name string, at time.Time) {
+	last := r.beats[name]
+	if !at.After(last) {
 		return
 	}
-	r.beats[rec.Source] = rec.Time
-	if c := r.collectors[rec.Source]; c != nil && c.grace > 0 && !last.IsZero() && rec.Time.Sub(last) > c.grace {
-		r.compareAfter(rec.Source, rec.Time)
+	r.beats[name] = at
+	if c := r.collectors[name]; c != nil && c.grace > 0 && !last.IsZero() && at.Sub(last) > c.grace {
+		r.compareAfter(name, at)
 	}
 	r.wake()
 }

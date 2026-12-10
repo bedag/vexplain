@@ -28,7 +28,6 @@ import (
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/rules"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // The heartbeat's own schema keeps its types and operations under $defs, which a rule reads through the refs.
@@ -37,7 +36,7 @@ func TestASchemaWithDefsTypesARule(t *testing.T) {
 	require.NotNil(t, s)
 	compile := func(condition string) error {
 		_, err := rules.Compile(configv1alpha1.RuleSpec{
-			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: evidence.TypeCollector}},
+			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: "example.declaration.v1alpha1"}},
 			Condition: condition,
 		}, rules.Declarations{Schemas: map[string]common.Schema{"d": s}})
 		return err

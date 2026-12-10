@@ -272,7 +272,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return err
 		}
 		if err := mgr.Add(copier.New(copier.Options{
-			Spoke: c, Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
+			Spoke: c, Hub: mgr.GetClient(), HubReader: c, Cluster: local.Name,
 		})); err != nil {
 			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
 		}
@@ -330,6 +330,7 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collecto
 	var ops *operations.Runtime
 	engine := hub.New(mgr, hub.Options{
 		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Beat:    func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
 		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
 		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
 	})

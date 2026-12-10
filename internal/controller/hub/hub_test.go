@@ -43,6 +43,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/clock"
@@ -67,7 +68,6 @@ import (
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // The grants of the role review's Roles, every field present, since a field that untyped data lacks fails a rule.
@@ -80,6 +80,9 @@ const (
 
 // The Roles of the role review, in team-a of cluster-a.
 const viewer, platformView, broad, retired = "viewer", "platform-view", "broad", "retired"
+
+// rbac is the collector of the role review's records.
+const rbac = "rbac"
 
 // The namespaces of cluster-a.
 const teamA, teamB = "team-a", "team-b"
@@ -182,8 +185,8 @@ func TestAPassExpiresWithItsRecord(t *testing.T) {
 	// The record keeps whole seconds, so it can be a second older.
 	expiring := declared(playbooktest.Grants, playbooktest.Role)
 	expiring.MaxAgeSeconds = ptr.To[int64](5)
-	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "rbac", records.Declaration{
-		GraceSeconds: 3600, Types: []records.DeclaredType{expiring}})))
+	require.NoError(t, c.Create(t.Context(), heartbeatOf(rbac, 3600,
+		configv1alpha1.CollectorCapabilities{Produces: []configv1alpha1.ProducedType{expiring}})))
 	grants := grantsOf(viewer, viewerGrants)
 	grants.Time = metav1.Now()
 	require.NoError(t, c.Create(t.Context(), grants))
@@ -334,8 +337,9 @@ func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
 // and one whose collector's heartbeat goes past its grace leaves it. The playbooks that read the type compile again.
 func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 	config, c := serveHub(t)
-	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "workloads", records.Declaration{GraceSeconds: 3600,
-		Kinds: []records.DeclaredKind{imageKind}, Types: []records.DeclaredType{declared(playbooktest.Presence, playbooktest.Image)}})))
+	require.NoError(t, c.Create(t.Context(), heartbeatOf("workloads", 3600, configv1alpha1.CollectorCapabilities{
+		Kinds:    []configv1alpha1.IntroducedKind{imageKind},
+		Produces: []configv1alpha1.ProducedType{declared(playbooktest.Presence, playbooktest.Image)}})))
 	h, _ := startHub(t, config, Options{Tick: 50 * time.Millisecond})
 	require.Eventually(t, h.Catalog().Synced, 10*time.Second, 10*time.Millisecond)
 	readiness := func() playbook.Readiness {
@@ -347,9 +351,9 @@ func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 	}
 	require.Equal(t, configv1alpha1.ReasonFindingsNotProduced, readiness().Reason)
 
-	// The record keeps whole seconds, so the heartbeat is four seconds fresh at least.
-	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "scanner", records.Declaration{GraceSeconds: 5,
-		Types: []records.DeclaredType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}})))
+	// The renewal keeps whole seconds, so the heartbeat is four seconds fresh at least.
+	require.NoError(t, c.Create(t.Context(), heartbeatOf("scanner", 5, configv1alpha1.CollectorCapabilities{
+		Produces: []configv1alpha1.ProducedType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}})))
 	requireChange(t, h, cves, "a heartbeat that declares the findings type")
 	require.True(t, readiness().Ready)
 
@@ -372,9 +376,9 @@ func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
 	runs := settledRuns(t, h)
 
 	// The stream went down, and the heartbeat keeps the time of its last renewal, two hours ago.
-	var beat fleetv1alpha1.HubEvidence
-	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat(t).Name}, &beat))
-	beat.Time = metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	var beat fleetv1alpha1.CollectorHeartbeat
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat().Name}, &beat))
+	beat.Streams[0].RenewTime = metav1.NewTime(time.Now().Add(-2 * time.Hour))
 	require.NoError(t, c.Update(t.Context(), &beat))
 	require.Eventually(t, func() bool { return h.RunsStarted() >= runs+3 }, 10*time.Second, 10*time.Millisecond)
 	require.Equal(t, runs+3, settledRuns(t, h), "the runs of the three Roles, and no other")
@@ -395,26 +399,98 @@ func TestRecordsOfACollectorWithoutAFreshHeartbeatDontSettle(t *testing.T) {
 	settledRuns(t, h)
 	requireVerdicts(t, c, map[string]verdict{viewer: unsettled}) // never a pass, tick after tick
 
-	require.NoError(t, c.Create(t.Context(), heartbeatOf(t, "e2e", records.Declaration{GraceSeconds: 3600,
-		Types: []records.DeclaredType{declared(playbooktest.Grants, playbooktest.Role)}})))
+	require.NoError(t, c.Create(t.Context(), heartbeatOf("e2e", 3600, configv1alpha1.CollectorCapabilities{
+		Produces: []configv1alpha1.ProducedType{declared(playbooktest.Grants, playbooktest.Role)}})))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
 }
 
-// A heartbeat whose declaration doesn't read declares nothing: its collector's records stay stale, and the hub loads
-// the rest.
-func TestAHeartbeatThatDoesntReadLeavesItsCollectorOut(t *testing.T) {
-	config, c := serveHub(t)
-	collectorRef := playbook.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: "rbac"}
-	for _, e := range []*fleetv1alpha1.HubEvidence{
-		recordOf(evidence.TypeCollector, collectorRef, `{"graceSeconds": "a while"}`), grantsOf(viewer, viewerGrants),
-	} {
+// No record is a heartbeat: one of any type, also one about a Collector that carries a declaration, as the heartbeats
+// once were, is evidence that the index holds and the operations hear of, and declares nothing. The catalog takes the
+// collectors' declarations from their CollectorHeartbeats alone.
+func TestHubWorkersHoldNoHeartbeat(t *testing.T) {
+	config, c := serveBeating(t)
+	const declaredType = "example.declared.v1alpha1"
+	declaration := recordOf("example.declaration.v1alpha1",
+		playbook.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: rbac},
+		`{"graceSeconds": 3600, "types": [{"type": "`+declaredType+`", "subjects": [{"kind": "Pod"}]}]}`)
+	held := []*fleetv1alpha1.HubEvidence{declaration, grantsOf(viewer, viewerGrants)}
+	for _, e := range held {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
-	from := len(logs.String())
-	h, _ := startHub(t, config, Options{})
-	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
-	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
-	require.Contains(t, logs.String()[from:], "The heartbeat doesn't read")
+	var observed sync.Map
+	h, _ := startHub(t, config, Options{Observe: func(name string, r *playbook.Record) { observed.Store(name, r != nil) }})
+	require.Eventually(t, h.Catalog().Synced, 10*time.Second, 10*time.Millisecond)
+
+	for _, e := range held {
+		_, indexed := h.engine.Version(e.Name)
+		require.True(t, indexed, "the index holds the record of %s", e.Type)
+		heard, _ := observed.Load(e.Name)
+		require.Equal(t, true, heard, "the operations hear of the record of %s", e.Type)
+	}
+	_, declared := h.Catalog().Type(declaredType)
+	require.False(t, declared, "a record declares nothing")
+	_, typed := h.Catalog().Type(playbooktest.Grants)
+	require.True(t, typed, "the heartbeat declares the grants")
+	require.True(t, h.Catalog().Fresh(rbac, clusterA, time.Now()), "its Spoke stream renews the records of its cluster")
+}
+
+// A heartbeat gives the catalog an entry per stream, and the operations hear of each renewal: a Spoke stream renews its
+// collector's records from the heartbeat's cluster, and a Hub stream the hub's own. A role that the heartbeat no longer
+// has leaves the catalog, and the heartbeat's last role goes with it.
+func TestTheCatalogFollowsAHeartbeatsRoles(t *testing.T) {
+	config, _ := serveHub(t)
+	type renewal struct {
+		source, cluster string
+		at              time.Time
+	}
+	var heard []renewal
+	h := idleHub(t, config, Options{Beat: func(source, cluster string, at time.Time) {
+		heard = append(heard, renewal{source, cluster, at})
+	}})
+	fresh := func(cluster string) bool { return h.Catalog().Fresh(rbac, cluster, time.Now()) }
+	both := rbacHeartbeat()
+	renewed := both.Streams[0].RenewTime
+	both.Streams = append(both.Streams, configv1alpha1.CollectorStream{Role: configv1alpha1.CollectorRoleHub,
+		State: configv1alpha1.CollectorStreamNone, Since: renewed, RenewTime: renewed})
+	events := h.heartbeatEvents(t.Context())
+
+	events.OnAdd(both, false)
+	require.True(t, fresh(clusterA), "the Spoke stream's records come from the heartbeat's cluster")
+	require.True(t, fresh(""), "the Hub stream's are the hub's own")
+	require.Equal(t, []renewal{{rbac, clusterA, renewed.Time}, {rbac, "", renewed.Time}}, heard)
+
+	spokeOnly := both.DeepCopy()
+	spokeOnly.Streams = spokeOnly.Streams[:1]
+	events.OnUpdate(both, spokeOnly)
+	require.True(t, fresh(clusterA))
+	require.False(t, fresh(""), "the role that the heartbeat no longer has")
+
+	events.OnDelete(toolscache.DeletedFinalStateUnknown{Key: spokeOnly.Name, Obj: spokeOnly})
+	require.False(t, fresh(clusterA), "the heartbeat went")
+	_, typed := h.Catalog().Type(playbooktest.Grants)
+	require.False(t, typed)
+}
+
+// The load waits for each heartbeat that the hub lists, at its listed version, also while the informer hasn't handed it
+// over: on a watch-list, a heartbeat renewed while the state was sent arrives after the bookmark.
+func TestTheLoadWaitsForEveryListedHeartbeat(t *testing.T) {
+	config, c := serveHub(t)
+	beat := rbacHeartbeat()
+	require.NoError(t, c.Create(t.Context(), beat))
+	earlier := beat.DeepCopy()
+	beat.GraceSeconds = 7200
+	require.NoError(t, c.Update(t.Context(), beat))
+	h := idleHub(t, config, Options{})
+	loads := func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		return h.load(ctx)
+	}
+	require.False(t, loads(), "the catalog lacks the heartbeat")
+	h.beat(t.Context(), earlier)
+	require.False(t, loads(), "the catalog holds an earlier version than the listed one")
+	h.beat(t.Context(), beat)
+	require.True(t, loads())
 }
 
 // A run whose keyed lookup finds no record asks the operation that answers the key, and the answer runs it again: the
@@ -485,23 +561,30 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 	}}
 	kev := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
 		Spec: configv1alpha1.CollectorSpec{GraceSeconds: ptr.To[int32](3600)}}
-	beat, err := records.Heartbeat(knownExploited, records.DeclarationOf(kev, declared, records.Stream{State: "None"}),
-		time.Now())
-	require.NoError(t, err)
-	hubsOwn, err := records.FleetEvidence(beat, knownExploited, "")
-	require.NoError(t, err)
+	// The heartbeat of the hub's collector declares as declared does, with its stream of the hub.
+	vulnerability := playbooktest.APIKind(playbooktest.Vulnerability)
+	hubsOwn := heartbeatOf(knownExploited, 3600, configv1alpha1.CollectorCapabilities{
+		Produces: []configv1alpha1.ProducedType{{Type: playbooktest.KnownExploited,
+			Subjects: []configv1alpha1.GroupKind{vulnerability}, MaxAgeSeconds: ptr.To[int64](3600)}},
+		Operations: []configv1alpha1.CollectorOperation{{Name: "look-up", Subject: vulnerability,
+			Produces: []string{playbooktest.KnownExploited}, When: configv1alpha1.OperationWhenOnRequest,
+			TimeoutSeconds: 600}},
+	})
+	hubsOwn.Streams[0].Role, hubsOwn.Streams[0].State = configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorStreamNone
+	require.NoError(t, c.Create(t.Context(), hubsOwn))
 	presence := recordOf(playbooktest.Presence, image, `{}`)
 	presence.Resources = []fleetv1alpha1.ObjectRef{shop.ObjectRef()}
 	findings := recordOf(playbooktest.VulnerablePackages, image,
 		`{"vulnerabilities": [{"vulnerabilityID": "`+cve1+`", "packageID": "pkg-a"}]}`)
 	findings.CoveragePercent = ptr.To[int32](100)
 	mitigated := recordOf(playbooktest.WorkloadConfig, shop, `{"featureDisabled": true}`)
-	for _, e := range []*fleetv1alpha1.HubEvidence{hubsOwn, presence, findings, mitigated} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{presence, findings, mitigated} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	var ops *operations.Runtime
 	h, _ := startHub(t, config, Options{
 		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Beat:    func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
 		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
 		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
 	}, func(h *Hub) {
@@ -873,13 +956,13 @@ func TestTheIndexTakesTheVersionThatTheHubHolds(t *testing.T) {
 // once. Any other change queues the runs, a renewal of a record that is stale too, which a run reads as missing until
 // then.
 func TestARenewalQueuesNoRun(t *testing.T) {
-	config, c := serveHub(t)
+	config, _ := serveHub(t)
 	// The grants' collector declares them current for an hour.
 	hourly := declared(playbooktest.Grants, playbooktest.Role)
 	hourly.MaxAgeSeconds = ptr.To[int64](3600)
 	grants := grantsOf(viewer, viewerGrants)
-	beat := heartbeatOf(t, grants.Source, records.Declaration{GraceSeconds: 3600, Types: []records.DeclaredType{hourly}})
-	require.NoError(t, c.Create(t.Context(), beat))
+	beat := heartbeatOf(grants.Source, 3600, configv1alpha1.CollectorCapabilities{
+		Produces: []configv1alpha1.ProducedType{hourly}})
 	now := time.Now()
 	held := playbook.Record{Name: grants.Name, Source: grants.Source, Type: grants.Type, Cluster: clusterA,
 		ResourceVersion: "7", Time: now.Add(-10 * time.Minute), Subject: role(viewer),
@@ -925,7 +1008,7 @@ func TestARenewalQueuesNoRun(t *testing.T) {
 			after.ResourceVersion, after.Annotations = "8", maps.Clone(before.Annotations)
 			tc.change(&after)
 			h := idleHub(t, config, Options{Bodies: envelopeOf{after}})
-			require.NoError(t, h.beat(t.Context(), beat.Name))
+			h.beat(t.Context(), beat)
 			h.cache = cachedAt{version: after.ResourceVersion}
 			h.engine.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 			h.engine.Put(before)
@@ -1240,40 +1323,44 @@ func guarded() *configv1alpha1.Playbook {
 }
 
 // imageKind is how the collector workloads introduces the images: by their digest, fleet-wide.
-var imageKind = records.DeclaredKind{Group: playbooktest.Image.Group, Kind: playbooktest.Image.Kind, Key: "digest",
-	Scope: configv1alpha1.KindScopeFleet}
+var imageKind = configv1alpha1.IntroducedKind{Group: playbooktest.Image.Group, Kind: playbooktest.Image.Kind,
+	Key: "digest", Scope: configv1alpha1.KindScopeFleet}
 
 // rbacTypes are the types that the collector rbac declares, which the fixtures' records are of.
-var rbacTypes = []records.DeclaredType{
+var rbacTypes = []configv1alpha1.ProducedType{
 	declared(playbooktest.Grants, playbooktest.Role), declared(playbooktest.Attest, playbooktest.Role),
 }
 
 // declared declares evidenceType about kind, untyped, current until replaced.
-func declared(evidenceType string, kind schema.GroupKind) records.DeclaredType {
-	return records.DeclaredType{Type: evidenceType, Subjects: []configv1alpha1.GroupKind{playbooktest.APIKind(kind)}}
+func declared(evidenceType string, kind schema.GroupKind) configv1alpha1.ProducedType {
+	return configv1alpha1.ProducedType{Type: evidenceType, Subjects: []configv1alpha1.GroupKind{playbooktest.APIKind(kind)}}
 }
 
-// heartbeatOf returns the heartbeat of the collector source from cluster-a, renewed now, which declares d.
-func heartbeatOf(t *testing.T, source string, d records.Declaration) *fleetv1alpha1.HubEvidence {
-	t.Helper()
-	r, err := records.Heartbeat(source, d, time.Now())
-	require.NoError(t, err)
-	e, err := records.FleetEvidence(r, source, clusterA)
-	require.NoError(t, err)
-	return e
+// heartbeatOf returns the heartbeat of the collector source of cluster-a, which declares d, and whose Spoke stream,
+// renewed now, stays available for grace seconds. It is unlabelled, as a test's stand-in, which the hub's own writer
+// leaves alone.
+func heartbeatOf(source string, grace int32, d configv1alpha1.CollectorCapabilities) *fleetv1alpha1.CollectorHeartbeat {
+	now := metav1.Now()
+	d.Watch = configv1alpha1.CollectorWatchSupported
+	return &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(clusterA, source)},
+		Cluster:    clusterA, Collector: source, GraceSeconds: grace, Declaration: &d,
+		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+			State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}},
+	}
 }
 
-// rbacHeartbeat returns the heartbeat of rbac, the source of the fixtures' records, renewed now and fresh for an hour.
-func rbacHeartbeat(t *testing.T) *fleetv1alpha1.HubEvidence {
-	t.Helper()
-	return heartbeatOf(t, "rbac", records.Declaration{GraceSeconds: 3600, Types: rbacTypes})
+// rbacHeartbeat returns the heartbeat of rbac, the source of the fixtures' records, renewed now and available for an
+// hour.
+func rbacHeartbeat() *fleetv1alpha1.CollectorHeartbeat {
+	return heartbeatOf(rbac, 3600, configv1alpha1.CollectorCapabilities{Produces: rbacTypes})
 }
 
 // serveBeating serves a hub as serveHub does, which holds rbacHeartbeat.
 func serveBeating(t *testing.T) (*rest.Config, client.WithWatch) {
 	t.Helper()
 	config, c := serveHub(t)
-	require.NoError(t, c.Create(t.Context(), rbacHeartbeat(t)))
+	require.NoError(t, c.Create(t.Context(), rbacHeartbeat()))
 	return config, c
 }
 
@@ -1293,7 +1380,7 @@ func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1al
 	e := &fleetv1alpha1.HubEvidence{
 		Cluster: ptr.To(clusterA),
 		Type:    evidenceType,
-		Source:  "rbac",
+		Source:  rbac,
 		Time:    metav1.NewTime(made),
 		Subject: subject.ObjectRef(),
 		Data:    runtime.RawExtension{Raw: []byte(data)},

@@ -34,7 +34,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/collector/records"
 )
 
 const (
@@ -84,9 +83,9 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			containerCVEs)
 
 		By("playing the collector e2e of cluster-a, which introduces the images and declares the records' types")
-		standIn(e2eSource, clusterA, records.Declaration{
-			Kinds: []records.DeclaredKind{reportsImageKind},
-			Types: []records.DeclaredType{
+		standIn(e2eSource, clusterA, configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind},
+			Produces: []configv1alpha1.ProducedType{
 				declaring(grantsType, groupKind("rbac.authorization.k8s.io", "Role")),
 				declaring(presenceType, groupKind("vexplain.bedag.ch", "Image")),
 				declaring(findingsType, groupKind("vexplain.bedag.ch", "Image")),

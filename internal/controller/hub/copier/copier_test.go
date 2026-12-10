@@ -19,7 +19,6 @@ package copier_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -43,13 +42,11 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
 	appConfig     = "app-config"
 	teamA         = "team-a"
-	collectorKind = "Collector"
 	configMapKind = "ConfigMap"
 	workloads     = "workloads"
 	imageKind     = "Image"
@@ -67,19 +64,14 @@ var (
 	shop  = collector.Ref{Group: "apps", Kind: "Deployment", Namespace: teamA, Name: "shop"}
 )
 
-// spokeSpy counts the gets of the spoke, and fails the first few of one name.
+// spokeSpy counts the gets of the spoke.
 type spokeSpy struct {
 	client.WithWatch
-	gets     atomic.Int64
-	failName string
-	failures atomic.Int32
+	gets atomic.Int64
 }
 
 func (s *spokeSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	s.gets.Add(1)
-	if key.Name == s.failName && s.failures.Add(-1) >= 0 {
-		return errors.New("the spoke API server fails")
-	}
 	return s.WithWatch.Get(ctx, key, obj, opts...)
 }
 
@@ -177,16 +169,31 @@ func (e *env) put(source string, r collector.Record) *clusterv1alpha1.SpokeEvide
 	return ev
 }
 
-// heartbeat writes the heartbeat of the Collector source into the spoke, introducing kinds.
-func (e *env) heartbeat(source string, kinds ...records.DeclaredKind) {
+// heartbeat writes the heartbeat of the Collector source of the copier's cluster into the hub, introducing kinds.
+func (e *env) heartbeat(source string, kinds ...configv1alpha1.IntroducedKind) {
 	e.t.Helper()
-	d := records.Declaration{Kinds: []records.DeclaredKind{}, Types: []records.DeclaredType{},
-		Operations: []records.DeclaredOperation{}, Feeds: []records.DeclaredFeed{}}
-	d.Kinds = append(d.Kinds, kinds...)
-	d.Stream.State = "Live"
-	r, err := records.Heartbeat(source, d, made)
-	require.NoError(e.t, err)
-	e.put(source, r)
+	e.heartbeatOf(cluster, source, kinds...)
+}
+
+// heartbeatOf writes the heartbeat of the Collector source of the cluster named into the hub, introducing kinds, with
+// Create or Update. It is unlabelled, as a test's stand-in, which the hub's own writer leaves alone.
+func (e *env) heartbeatOf(named, source string, kinds ...configv1alpha1.IntroducedKind) {
+	e.t.Helper()
+	h := &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(named, source)},
+		Cluster:    named, Collector: source, GraceSeconds: 300,
+		Declaration: &configv1alpha1.CollectorCapabilities{Kinds: kinds, Watch: configv1alpha1.CollectorWatchSupported},
+	}
+	var held fleetv1alpha1.CollectorHeartbeat
+	switch err := e.hub.Get(e.t.Context(), client.ObjectKeyFromObject(h), &held); {
+	case err == nil:
+		h.ResourceVersion = held.ResourceVersion
+		require.NoError(e.t, e.hub.Update(e.t.Context(), h))
+	case apierrors.IsNotFound(err):
+		require.NoError(e.t, e.hub.Create(e.t.Context(), h))
+	default:
+		require.NoError(e.t, err)
+	}
 }
 
 // copyOf waits for the hub's copy of the record named name.
@@ -212,7 +219,13 @@ func presence(data string) collector.Record {
 		Data: json.RawMessage(data)}
 }
 
-var fleetImage = records.DeclaredKind{Group: "vexplain.bedag.ch", Kind: imageKind, Key: "digest", Scope: configv1alpha1.KindScopeFleet}
+var fleetImage = configv1alpha1.IntroducedKind{Group: "vexplain.bedag.ch", Kind: imageKind, Key: "digest",
+	Scope: configv1alpha1.KindScopeFleet}
+
+// asCluster is the name of the copy of image A's presence about the image of the copier's cluster, which it has when
+// no heartbeat of the cluster introduces the images as fleet-wide.
+var asCluster = fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster),
+	Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: imageA}, workloads, ptr.To(cluster))
 
 func TestTheHubCopiesItsOwnClustersRecords(t *testing.T) {
 	e := newEnv(t)
@@ -232,12 +245,27 @@ func TestTheHubCopiesItsOwnClustersRecords(t *testing.T) {
 	require.Equal(t, spoke.Name, got.Annotations[copier.AnnotationCopyOf])
 	require.JSONEq(t, `{"workloads":["shop"]}`, string(got.Data.Raw))
 	require.Equal(t, presenceType, got.Type)
+}
 
-	// The heartbeat is a record like any other, about a Kubernetes kind.
-	beat := e.copyOf(fleetv1alpha1.EvidenceName(evidence.TypeCollector, fleetv1alpha1.ObjectRef{
-		Cluster: ptr.To(cluster), Group: ptr.To(configv1alpha1.GroupVersion.Group), Kind: collectorKind, Name: workloads},
-		workloads, ptr.To(cluster)))
-	require.Equal(t, ptr.To(cluster), beat.Subject.Cluster)
+// The kinds that the heartbeats of the copier's own cluster in the hub introduce with scope Fleet are fleet-wide, and
+// read before any record is copied: a record about one is copied without its cluster from the first. Another cluster's
+// heartbeat says nothing of this one's kinds.
+func TestCopierTakesFleetKindsFromHeartbeats(t *testing.T) {
+	t.Run("this cluster's heartbeat", func(t *testing.T) {
+		e := newEnv(t)
+		e.heartbeat(workloads, fleetImage)
+		e.put(workloads, presence(`{}`))
+		e.run()
+		require.Nil(t, e.copyOf(imageAName).Subject.Cluster)
+		require.False(t, e.hubSpy.wasCreated(asCluster), "a copy under a name with the cluster")
+	})
+	t.Run("another cluster's heartbeat", func(t *testing.T) {
+		e := newEnv(t)
+		e.heartbeatOf("cluster-b", workloads, fleetImage)
+		e.put(workloads, presence(`{}`))
+		e.run()
+		require.Equal(t, ptr.To(cluster), e.copyOf(asCluster).Subject.Cluster)
+	})
 }
 
 func TestASubjectOfAKubernetesKindNamesItsCluster(t *testing.T) {
@@ -345,11 +373,10 @@ func TestOtherClustersAndTheHubsOwnRecordsAreLeftAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, e.hub.Create(t.Context(), other))
 	require.NoError(t, e.hub.Create(t.Context(), own))
+	e.put(workloads, presence(`{}`))
 	e.run()
-	// The first sweep has run once the heartbeat's copy is there.
-	e.copyOf(fleetv1alpha1.EvidenceName(evidence.TypeCollector, fleetv1alpha1.ObjectRef{
-		Cluster: ptr.To(cluster), Group: ptr.To(configv1alpha1.GroupVersion.Group), Kind: collectorKind, Name: workloads},
-		workloads, ptr.To(cluster)))
+	// The first sweep has run once the record's copy is there.
+	e.copyOf(imageAName)
 
 	for _, want := range []*fleetv1alpha1.HubEvidence{other, own} {
 		got := e.copyOf(want.Name)
@@ -357,7 +384,7 @@ func TestOtherClustersAndTheHubsOwnRecordsAreLeftAlone(t *testing.T) {
 	}
 	var list fleetv1alpha1.HubEvidenceList
 	require.NoError(t, e.hub.List(t.Context(), &list))
-	require.Len(t, list.Items, 3, "the copier adds the heartbeat's copy alone")
+	require.Len(t, list.Items, 3, "the copier adds the record's copy alone")
 }
 
 func TestAKindThatBecomesFleetWideIsCopiedAgain(t *testing.T) {
@@ -365,8 +392,6 @@ func TestAKindThatBecomesFleetWideIsCopiedAgain(t *testing.T) {
 	e.heartbeat(workloads)
 	e.put(workloads, presence(`{}`))
 	e.run()
-	asCluster := fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster),
-		Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: imageA}, workloads, ptr.To(cluster))
 	require.Equal(t, ptr.To(cluster), e.copyOf(asCluster).Subject.Cluster)
 
 	e.heartbeat(workloads, fleetImage)
@@ -392,24 +417,6 @@ func TestACopyOfAnEarlierVersionGoesWithARecordThatDoesNotDecode(t *testing.T) {
 	e.gone(imageAName)
 }
 
-// A heartbeat that can't be read at the start is read again before any record is copied, so that no record of a
-// fleet-wide kind is copied under a name with its cluster.
-func TestAHeartbeatThatFailsAtTheStartIsReadBeforeAnyRecordIsCopied(t *testing.T) {
-	e := newEnv(t)
-	e.heartbeat(workloads, fleetImage)
-	e.put(workloads, presence(`{}`))
-	e.spokeSpy.failName = clusterv1alpha1.EvidenceName(evidence.TypeCollector, clusterv1alpha1.ObjectRef{
-		Group: ptr.To(configv1alpha1.GroupVersion.Group), Kind: collectorKind, Name: workloads}, workloads)
-	e.spokeSpy.failures.Store(2)
-	e.run()
-
-	e.copyOf(imageAName)
-	asCluster := fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster),
-		Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: imageA}, workloads, ptr.To(cluster))
-	require.False(t, e.hubSpy.wasCreated(asCluster))
-	require.Negative(t, e.spokeSpy.failures.Load(), "the heartbeat's reads failed, and were tried again")
-}
-
 // The cluster's name is read again at each sweep: every copy moves to the new name, and none stays under the old.
 func TestACopyMovesToTheClustersNewName(t *testing.T) {
 	e := newEnv(t)
@@ -421,7 +428,9 @@ func TestACopyMovesToTheClustersNewName(t *testing.T) {
 	e.run()
 	e.copyOf(imageAName)
 
+	// The hub writes the heartbeats of the cluster under its new name.
 	const renamed = "cluster-z"
+	e.heartbeatOf(renamed, workloads, fleetImage)
 	e.name.Store(renamed)
 	e.copyOf(fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{
 		Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: imageA}, workloads, ptr.To(renamed)))
@@ -435,7 +444,7 @@ func TestACopyMovesToTheClustersNewName(t *testing.T) {
 	}, 30*time.Second, 20*time.Millisecond, "a copy stays under the old name")
 	var list fleetv1alpha1.HubEvidenceList
 	require.NoError(t, e.hub.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelCluster: renamed}))
-	require.Len(t, list.Items, 3, "the two records and the heartbeat")
+	require.Len(t, list.Items, 2, "the two records")
 }
 
 // A periodic sweep over unchanged records reads no record's body, and still repairs a copy that went.

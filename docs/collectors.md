@@ -32,10 +32,12 @@ vexplain's own collectors use the same API and the same Go SDK.
 flowchart LR
   subgraph spoke[Each cluster]
     SC[stream collector<br/>such as workloads] -->|Watch| SR[vexplain: streams]
-    SR -->|records and heartbeats| SA[(spoke API server)]
+    SR -->|records| SA[(spoke API server)]
+    SR -->|renewals| CS[Collector's status]
   end
   subgraph hub[The hub]
     CP[vexplain: copier] -->|its own cluster's records| HA[(hub API server)]
+    HB[vexplain: heartbeats] -->|CollectorHeartbeats| HA
     HA -->|heartbeats| CAT[catalog]
     CAT --> ENG[engine]
     CAT --> OPS[vexplain: operations]
@@ -44,12 +46,14 @@ flowchart LR
     OPS -->|answers| HA
   end
   SA --> CP
+  CS --> HB
 ```
 
 In each cluster, vexplain writes the records of the collectors' streams into the cluster's spoke API server. On the
 hub, it copies its own cluster's records into the hub API server, writes there the streams of the collectors that take
-the hub role, and asks the collectors' operations, whose answers go there too. What the collectors declare reaches the
-hub's **catalog** through their heartbeats, and the engine, the Playbook controller and the operations read it.
+the hub role, and asks the collectors' operations, whose answers go there too. What the collectors declare shows in
+each Collector's status, with the renewals of its streams, and reaches the hub's **catalog** through the heartbeats
+that the hub keeps of them; the engine, the Playbook controller and the operations read the catalog.
 
 ## The collector API
 
@@ -253,8 +257,8 @@ sequenceDiagram
   of one that is gone, and `BOOKMARK` none.
 - **A stream starts with the current state:** an `ADDED` for each current record, then a `BOOKMARK` with
   `initial_events_end`, as Kubernetes' watch-list marks the end of its initial events. vexplain writes each record as
-  it comes. Once the initial events end, it deletes the collector's records that they left out, but the collector's
-  heartbeat and its operations' answers, and the stream is live.
+  it comes. Once the initial events end, it deletes the collector's records that they left out, but its operations'
+  answers, and the stream is live.
 - **Every new stream starts over.** There is no resume: when a stream breaks, vexplain opens a new one after a second,
   twice as long after each break that follows and a minute at most, and its initial events set the state right. A
   change of the collector's version, capabilities or settings, or of the context, opens a new stream too.
@@ -267,19 +271,23 @@ sequenceDiagram
 
 ### The heartbeat
 
-- **vexplain keeps a heartbeat for each Collector,** in the API server of each of its roles that the manager runs: one
-  record of the reserved type `ch.bedag.vexplain.collector.v1alpha1` about the Collector itself,
-  `config.vexplain.bedag.ch/Collector`, with the Collector as its source. Its data is the collector's declaration, with
-  the types' schemas, the maximum ages after `spec.produces` and the grace, and the state of its stream: `None` for a
-  collector that doesn't watch, `Starting`, `Live` or `Down`. No collector declares the type.
-- **vexplain renews its time every minute** while the stream is live and has sent a bookmark within the last minute,
-  and while the collector doesn't watch. Otherwise the heartbeat keeps its time, and once it is older than the
-  Collector's grace, the hub counts the collector's records from that cluster as stale, as a record past its maximum
-  age, until the heartbeat is renewed. So a stream that stopped, a collector that died, or a cluster's vexplain that
-  died while its API server kept serving can't keep a pass alive
+- **A collector's heartbeat is in its Collector's status,** on its cluster: what the collector declares, under
+  `capabilities` with the types' schemas, and under `streams` an entry for each of its roles that the manager runs,
+  with the stream's state, `None` for a collector that doesn't watch, `Starting`, `Live` or `Down`, since when, and its
+  `renewTime`. `kubectl get collectors` shows the first entry's state and when it was renewed.
+- **vexplain renews each entry every minute** while the stream is live and has sent a bookmark within the last minute,
+  and while the collector doesn't watch. Otherwise the entry keeps its `renewTime`, and once that is older than the
+  Collector's grace, the collector is unavailable, and the hub counts its records from that cluster as stale, as a
+  record past its maximum age, until the entry is renewed. So a stream that stopped, a collector that died, or a
+  cluster's vexplain that died while its API server kept serving can't keep a pass alive
   ([data plane, section 6.7](design/data-plane.md#67-a-collector-out-of-reach)).
-- **The heartbeat carries the declaration to the hub's catalog,** so a collector without a stream, such as the
-  scanner, has one too, renewed while it is Ready.
+- **The hub keeps a `CollectorHeartbeat` of each Collector of its own cluster,** in the hub API server, named
+  `<cluster>.<collector>`: the declaration, with the maximum ages after `spec.produces`, the grace, the feeds and the
+  streams. It writes it again at each change of the Collector's status, and deletes it with the Collector. The hub's
+  catalog reads the declarations there, so a collector without a stream, such as the scanner, has one too, renewed while
+  it is Ready. `kubectl get collectorheartbeats` on the hub shows each one's streams, whether they are available, and
+  when they were renewed.
+- **`ch.bedag.vexplain.collector.v1alpha1` is a reserved type:** no collector declares it.
 
 ## Operations
 
@@ -495,9 +503,10 @@ and the ledger get the SBOM's packages, and not its documents.
 ### The catalog
 
 - **On the hub, vexplain gathers the declarations of every Collector** from the fresh heartbeats in the hub API
-  server, which are the hub's own cluster's. The engine learns each type's subject kinds and maximum age from it, the
-  Playbook controller type-checks the rules against its schemas, and the operations learn which operation answers a
-  type for a kind, and when to ask it. A playbook needs a producer of its findings type to be Ready.
+  server, its `CollectorHeartbeat`s, which are the hub's own cluster's. The engine learns each type's subject kinds and
+  maximum age from it, the Playbook controller type-checks the rules against its schemas, and the operations learn
+  which operation answers a type for a kind, and when to ask it. A playbook needs a producer of its findings type to be
+  Ready.
 - **Only fresh declarations count:** a collector whose heartbeat went stale takes its types out of the catalog until it
   is back.
 - **A type has one producer:** the Collectors of one name, on whichever clusters they run, each cluster's records

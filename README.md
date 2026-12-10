@@ -40,9 +40,10 @@ Phase 3 moved the collectors to the collector API `vexplain.collector.v1alpha2`,
 vexplain checks each record that a collector delivers against what the collector declared, and writes it into the
 spoke API server of the collector's cluster. The hub copies its own cluster's records into the hub API server, and asks
 the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the
-engine and the Playbook controller read, comes from the collectors' heartbeats: a record for each collector, which
-goes stale once the collector is out of reach, and the collector's records with it. The install ships five
-collectors: workloads, network-reach and config-secrets in each cluster, the scanner and vulnerabilities on the hub.
+engine and the Playbook controller read, comes from the collectors' heartbeats: each Collector's status, which the hub
+keeps as a `CollectorHeartbeat`, and which turns unavailable once the collector is out of reach, its records stale
+with it. The install ships five collectors: workloads, network-reach and config-secrets in each cluster, the scanner and
+vulnerabilities on the hub.
 kubectl lists each record with its type, subject, source, coverage and age:
 
 ```sh

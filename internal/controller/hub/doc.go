@@ -14,6 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package hub runs the engine in the hub controller: it watches the hub's evidence metadata-only, reads each record
-// with Get, and stores results, all through the hub API server.
+// Package hub runs the engine in the hub controller: it watches the hub's evidence metadata-only and the collectors'
+// heartbeats, reads each record with Get, and stores results, all through the hub API server.
 package hub

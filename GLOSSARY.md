@@ -47,9 +47,15 @@ answers built on it stale.
 _Avoid_: Source, database (one kind of feed)
 
 **Catalog**:
-Everything that the fleet's **Collectors** declare: the kinds they introduce and, for each **Evidence type**, its
-subject kinds, resource kinds, schema and maximum age.
+Everything that the fleet's available **Collectors** declare, gathered on the hub from their **Heartbeats**: the kinds
+they introduce and, for each **Evidence type**, its subject kinds, resource kinds, schema and maximum age.
 _Avoid_: Registry, capabilities (one collector's part)
+
+**Heartbeat**:
+What a cluster's **Collector** declares and when each of its **Streams** was last renewed: the Collector's status on its
+cluster, which the hub keeps as a `CollectorHeartbeat`. A collector not renewed within its grace is unavailable, and
+its **Records** from that cluster are stale.
+_Avoid_: Lease, health check
 
 **Coverage**:
 The share of its **Subject** that a **Record**'s **Collector** could look at, in percent, as the **Evidence type**

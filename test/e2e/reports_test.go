@@ -19,13 +19,11 @@ limitations under the License.
 package e2e
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -41,7 +39,6 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -159,9 +156,9 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		By("playing the collector e2e, which introduces the images as fleet-wide and declares the records' types, and " +
 			"writing its records into the spoke")
 		images := groupKind("vexplain.bedag.ch", reportsImageKindName)
-		standIn(e2eSource, hubCluster, records.Declaration{
-			Kinds: []records.DeclaredKind{reportsImageKind},
-			Types: []records.DeclaredType{
+		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind},
+			Produces: []configv1alpha1.ProducedType{
 				declaring(reportsPresenceType, images), declaring(reportsPackagesType, images),
 				declaring(reportsGrantsType, groupKind("rbac.authorization.k8s.io", "ClusterRole")),
 			},
@@ -373,17 +370,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		waitForTheAPIService(spokeServer.apiService, spokeServer.evidences)
 
 		// The records of the collector e2e went with the store, and the copier deletes their copies: the collector
-		// writes them again, its heartbeat first, with Create or Update, as the stream runtime writes a record, since
-		// the stand-in's renewal can have written the heartbeat again already.
-		beatsFirst := func(e clusterv1alpha1.SpokeEvidence) int {
-			if e.Type == evidence.TypeCollector {
-				return 0
-			}
-			return 1
-		}
-		slices.SortStableFunc(written.Items, func(a, b clusterv1alpha1.SpokeEvidence) int {
-			return cmp.Compare(beatsFirst(a), beatsFirst(b))
-		})
+		// writes them again, as the stream runtime writes a record. Its heartbeat is in the hub, which kept it.
 		for i := range written.Items {
 			again := written.Items[i].DeepCopy()
 			again.ObjectMeta = metav1.ObjectMeta{Name: again.Name, Labels: again.Labels, Annotations: again.Annotations}
@@ -642,7 +629,7 @@ func reportsStatefulSet(ns, name string) fleetv1alpha1.ObjectRef {
 // reportsImageKind is the kind that the collector e2e introduces, as fleet-wide. The workloads collector of the install
 // introduces it too, and the catalog takes a kind that two collectors introduce with different keys for a conflict, and
 // for introduced by neither: e2e declares it as the workloads collector does.
-var reportsImageKind = records.DeclaredKind{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind,
+var reportsImageKind = configv1alpha1.IntroducedKind{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind,
 	Key: "digest of the image that runs", Scope: configv1alpha1.KindScopeFleet}
 
 // inSpoke returns e as the spoke API server of its cluster holds it, with no cluster: the copier adds it.

@@ -78,16 +78,9 @@ const (
 	leakyFails = "a value matches a known credential format: AWS_KEY (aws-access-token)"
 )
 
-// collectorHeartbeat is a Collector's heartbeat as the hub holds it: the Collector, and the cluster that the record
-// names, "" for none.
-type collectorHeartbeat struct{ Source, Cluster string }
-
-// builtInCollectors are the heartbeats of the Collectors that the install ships: a spoke collector's names the hub's
-// own cluster, from which the copier brings it, and a hub collector's, which the hub produces, names none.
-var builtInCollectors = []collectorHeartbeat{
-	{workloads, hubCluster}, {"network-reach", hubCluster}, {configSecrets, hubCluster}, {scanner, ""},
-	{vulnerabilities, ""},
-}
+// builtInCollectors are the Collectors that the install ships, in the hub's own cluster: the spoke collectors and the
+// hub's, whose heartbeats the hub keeps alike.
+var builtInCollectors = []string{workloads, "network-reach", configSecrets, scanner, vulnerabilities}
 
 // The built-in collectors run from the install, each from its own image: the spoke collectors write their records into
 // the spoke API server, whence the copier brings them into the hub, and the hub's operations ask the scanner to scan
@@ -111,34 +104,40 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			logs, _ := kubectl("", "logs", "-n", namespace, "-l", "control-plane=controller-manager", "--tail=200")
 			AddReportEntry("manager logs", logs)
 			for _, c := range builtInCollectors {
-				logs, _ := kubectl("", "logs", "-n", namespace, "-l", configcontroller.CollectorLabel+"="+c.Source,
-					"--tail=200")
-				AddReportEntry(c.Source+" logs", logs)
+				logs, _ := kubectl("", "logs", "-n", namespace, "-l", configcontroller.CollectorLabel+"="+c, "--tail=200")
+				AddReportEntry(c+" logs", logs)
 			}
 		}
 	})
 
-	It("deploys the built-in collectors, and each declares itself in the catalog", func() {
+	It("deploys the built-in collectors, and the hub keeps each one's heartbeat, available", func() {
 		ctx := context.Background()
 		for _, c := range builtInCollectors {
 			Eventually(func(g Gomega) {
 				var collector configv1alpha1.Collector
-				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c.Source}, &collector)).To(Succeed())
+				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c}, &collector)).To(Succeed())
 				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1alpha1.ConditionReady)
-				g.Expect(ready).NotTo(BeNil(), "the Collector %s has no Ready condition", c.Source)
-				g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "the Collector %s: %s: %s", c.Source, ready.Reason,
+				g.Expect(ready).NotTo(BeNil(), "the Collector %s has no Ready condition", c)
+				g.Expect(ready.Status).To(Equal(metav1.ConditionTrue), "the Collector %s: %s: %s", c, ready.Reason,
 					ready.Message)
 			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
 		Eventually(func(g Gomega) {
-			var list fleetv1alpha1.HubEvidenceList
-			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{
-				fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(evidence.TypeCollector)})).To(Succeed())
-			held := make([]collectorHeartbeat, len(list.Items))
-			for i, e := range list.Items {
-				held[i] = collectorHeartbeat{Source: e.Source, Cluster: ptr.Deref(e.Cluster, "")}
+			// NAME, CLUSTER, COLLECTOR, VERSION, STREAM, AVAILABLE and RENEWED, an empty cell showing <none>.
+			out, err := kubectl("", "get", "collectorheartbeats", "--no-headers")
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			rows := map[string][]string{}
+			for line := range strings.Lines(out) {
+				if fields := strings.Fields(line); len(fields) == 7 {
+					rows[fields[0]] = fields
+				}
 			}
-			g.Expect(held).To(ContainElements(builtInCollectors))
+			for _, c := range builtInCollectors {
+				row := rows[fleetv1alpha1.HeartbeatName(hubCluster, c)]
+				g.Expect(row).To(HaveLen(7), "kubectl get collectorheartbeats shows none of %s:\n%s", c, out)
+				g.Expect(row[1:3]).To(Equal([]string{hubCluster, c}))
+				g.Expect(row[5]).To(Equal("True"), "the heartbeat of %s isn't available:\n%s", c, out)
+			}
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
@@ -276,20 +275,14 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		DeferCleanup(kubectl, "", "patch", collector, "--type=merge", "-p",
 			`{"spec":{"graceSeconds":null,"settings":null}}`)
 
-		By("giving config-secrets the least grace, 120 seconds, which its heartbeat then declares")
+		By("giving config-secrets the least grace, 120 seconds, which its heartbeat on the hub then holds")
 		out, err := kubectl("", "patch", collector, "--type=merge", "-p", `{"spec":{"graceSeconds":120}}`)
 		Expect(err).NotTo(HaveOccurred(), out)
 		Eventually(func(g Gomega) {
-			var list fleetv1alpha1.HubEvidenceList
-			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{
-				fleetv1alpha1.LabelType:    fleetv1alpha1.TypeLabelValue(evidence.TypeCollector),
-				fleetv1alpha1.LabelSource:  configSecrets,
-				fleetv1alpha1.LabelCluster: hubCluster,
-			})).To(Succeed())
-			g.Expect(list.Items).To(HaveLen(1))
-			declaration, err := records.DeclarationFrom(list.Items[0].Data.Raw)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(declaration.GraceSeconds).To(BeEquivalentTo(120))
+			var beat fleetv1alpha1.CollectorHeartbeat
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(hubCluster, configSecrets)},
+				&beat)).To(Succeed())
+			g.Expect(beat.GraceSeconds).To(BeEquivalentTo(120))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		By("giving it a setting that it doesn't take, which stops its stream and the renewals of its heartbeat")

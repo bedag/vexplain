@@ -205,15 +205,39 @@ func collectorOf(name string, d *records.Declared) hubCollector {
 		Spec: configv1alpha1.CollectorSpec{GraceSeconds: ptr.To[int32](grace)}}, declared: d}
 }
 
-// heartbeat returns the record of c's heartbeat from cluster, "" for the hub's own, renewed at renewed.
-func heartbeat(t *testing.T, c hubCollector, cluster string, renewed time.Time) *fleetv1alpha1.HubEvidence {
-	t.Helper()
-	r, err := records.Heartbeat(c.Name, records.DeclarationOf(c.Collector, c.declared, records.Stream{State: "Live"}),
-		renewed)
-	require.NoError(t, err)
-	e, err := records.FleetEvidence(r, c.Name, cluster)
-	require.NoError(t, err)
-	return e
+// heartbeat returns c's heartbeat with a stream renewed at renewed, as the hub writes it from the Collector's status:
+// the kinds, types, operations and feeds that c declares, and its grace. A cluster's heartbeat has a Spoke stream, and
+// the hub's own, for cluster "", a Hub stream, the hub's cluster being local. It is unlabelled, as a test's stand-in.
+func heartbeat(c hubCollector, cluster string, renewed time.Time) *fleetv1alpha1.CollectorHeartbeat {
+	d := records.DeclarationOf(c.Collector, c.declared, records.Stream{})
+	declared := configv1alpha1.CollectorCapabilities{Watch: configv1alpha1.CollectorWatchSupported}
+	for _, k := range d.Kinds {
+		declared.Kinds = append(declared.Kinds,
+			configv1alpha1.IntroducedKind{Group: k.Group, Kind: k.Kind, Key: k.Key, Scope: k.Scope})
+	}
+	for _, t := range d.Types {
+		p := configv1alpha1.ProducedType{Type: t.Type, Subjects: t.Subjects, Resources: t.Resources,
+			MaxAgeSeconds: t.MaxAgeSeconds}
+		if len(t.Schema) > 0 {
+			p.Schema = ptr.To(string(t.Schema))
+		}
+		declared.Produces = append(declared.Produces, p)
+	}
+	for _, o := range d.Operations {
+		declared.Operations = append(declared.Operations, configv1alpha1.CollectorOperation{Name: o.Name,
+			Subject: o.Subject, Produces: o.Produces, Consumes: o.Consumes, When: o.When, TimeoutSeconds: o.TimeoutSeconds})
+	}
+	h := &fleetv1alpha1.CollectorHeartbeat{Cluster: cluster, Collector: c.Name, GraceSeconds: d.GraceSeconds,
+		Declaration: &declared, Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+			State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}}}
+	if cluster == "" {
+		h.Cluster, h.Streams[0].Role = local, configv1alpha1.CollectorRoleHub
+	}
+	for _, f := range c.declared.Feeds {
+		h.Feeds = append(h.Feeds, configv1alpha1.CollectorFeed{Name: f.Name, Version: f.Version})
+	}
+	h.Name = fleetv1alpha1.HeartbeatName(h.Cluster, c.Name)
+	return h
 }
 
 // collectorsOf returns a reader of the Collectors cs, as the manager's cache holds them.
@@ -1315,11 +1339,12 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 	scanning, matching := collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	copied, err := records.FleetEvidence(presenceOf(image), workloads, local)
 	require.NoError(t, err)
-	for _, e := range []*fleetv1alpha1.HubEvidence{
-		heartbeat(t, collectorOf(workloads, workloadsDeclared()), local, time.Now()),
-		heartbeat(t, scanning, "", time.Now()), heartbeat(t, matching, "", time.Now()), copied,
+	require.NoError(t, api.Create(t.Context(), copied))
+	for _, h := range []*fleetv1alpha1.CollectorHeartbeat{
+		heartbeat(collectorOf(workloads, workloadsDeclared()), local, time.Now()),
+		heartbeat(scanning, "", time.Now()), heartbeat(matching, "", time.Now()),
 	} {
-		require.NoError(t, api.Create(t.Context(), e))
+		require.NoError(t, api.Create(t.Context(), h))
 	}
 	invoker := &fakeInvoker{}
 	mgr := newManager(t, config)
@@ -1327,6 +1352,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 	h := hub.New(mgr, hub.Options{
 		Places:  playbooktest.Places{},
 		Observe: func(name string, r *playbook.Record) { rt.Observe(name, r) },
+		Beat:    func(source, cluster string, at time.Time) { rt.Beat(source, cluster, at) },
 		Ask:     func(evidenceType string, subject playbook.Ref) { rt.Ask(evidenceType, subject) },
 		Why:     func(evidenceType string, about playbook.Ref) string { return rt.Why(evidenceType, about) },
 	})

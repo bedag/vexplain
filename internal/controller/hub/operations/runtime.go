@@ -41,7 +41,6 @@ import (
 	"github.com/bedag/vexplain/internal/playbook"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
@@ -105,9 +104,10 @@ type Options struct {
 // input or a feed changes, and when either changed while it couldn't hear of it, after a start or while the
 // collector's stream was out of reach or missed a change, and deletes the answers that nothing needs.
 //
-// It holds the envelope of each record of the hub but the heartbeats, as Observe hands them on from the Hub's index,
-// with what it writes itself, and the whys that it told, whose changes queue the runs that read them. It runs on the
-// leader only: two would ask each operation twice.
+// It holds the envelope of each record of the hub, as Observe hands them on from the Hub's index, with what it writes
+// itself, and the whys that it told, whose changes queue the runs that read them; Beat hands on the renewals of the
+// collectors' streams, as the Hub takes their heartbeats into the catalog. It runs on the leader only: two would ask
+// each operation twice.
 //
 // shortcut: it keeps the envelopes of the hub's records beside the engine's index, which holds them too; share the
 // index when the hub holds hundreds of thousands of records.
@@ -122,16 +122,16 @@ type Runtime struct {
 	ctx        context.Context
 	collectors map[string]*collectorState
 	asks       map[askKey]*ask
-	// records are the envelopes of the hub's records but the heartbeats, by name, without their resources; bySubject
-	// holds their names by their subjects.
+	// records are the envelopes of the hub's records, by name, without their resources; bySubject holds their names by
+	// their subjects.
 	records   map[string]playbook.Record
 	bySubject map[playbook.Ref]map[string]bool
 	// told are the whys that the runtime last said, by subject and type.
 	told map[playbook.Ref]map[string]string
-	// started is when Start began, in whole seconds as a heartbeat's time; beats are when each collector's heartbeat on
-	// the hub was last renewed, by the collector's name; and unchecked are the collectors whose answers the runtime is
-	// to compare with what they would be asked with now, once the collector's heartbeat on the hub was renewed at or
-	// after the time held: after the start, and whenever its stream may have missed a change.
+	// started is when Start began, in whole seconds as a renewal's time; beats are when each collector's stream on the
+	// hub was last renewed, by the collector's name; and unchecked are the collectors whose answers the runtime is to
+	// compare with what they would be asked with now, once the collector's stream on the hub was renewed at or after the
+	// time held: after the start, and whenever its stream may have missed a change.
 	started   time.Time
 	beats     map[string]time.Time
 	unchecked map[string]time.Time
@@ -321,9 +321,8 @@ func notServed(err error) bool {
 	return meta.IsNoMatchError(err) && !errors.As(err, new(*apiutil.ErrResourceDiscoveryFailed))
 }
 
-// Observe takes a change of the Hub's index: the envelope rec of the record name, or nil once it went. A heartbeat can
-// change the catalog, so every subject is considered again; another record has its subjects considered again, before
-// and after the change.
+// Observe takes a change of the Hub's index: the envelope rec of the record name, or nil once it went. The record's
+// subjects are considered again, before and after the change.
 func (r *Runtime) Observe(name string, rec *playbook.Record) {
 	r.mu.Lock()
 	var subjects []playbook.Ref
@@ -334,20 +333,23 @@ func (r *Runtime) Observe(name string, rec *playbook.Record) {
 	if held && (rec == nil || rec.Subject != old.Subject) {
 		r.drop(name)
 	}
-	heartbeat := rec != nil && rec.Type == evidence.TypeCollector
-	if heartbeat {
-		r.beat(*rec)
-	}
-	if rec != nil && !heartbeat {
+	if rec != nil {
 		r.hold(*rec)
 		subjects = append(subjects, rec.Subject)
 	}
 	r.mu.Unlock()
-	if heartbeat {
-		r.considerAll()
-		return
-	}
 	r.consider(subjects...)
+}
+
+// Beat takes a renewal at at of the stream of the collector source from cluster, "" for the hub's own, once the Hub's
+// catalog holds it. A renewal can change the catalog, so every subject is considered again.
+func (r *Runtime) Beat(source, cluster string, at time.Time) {
+	if cluster == "" {
+		r.mu.Lock()
+		r.beat(source, at)
+		r.mu.Unlock()
+	}
+	r.considerAll()
 }
 
 // hold holds the envelope rec in place of any of its name, which is about the same subject, without its resources,

@@ -204,7 +204,7 @@ var _ = AfterSuite(func() {
 	stopStandIns()
 	pods := []client.MatchingLabels{managerPods, spokeServer.pods, hubServer.pods, mcpPods, agentPods, advisoriesPods}
 	for _, c := range builtInCollectors {
-		pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c.Source})
+		pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c})
 	}
 	requireNoRestarts(pods...)
 })

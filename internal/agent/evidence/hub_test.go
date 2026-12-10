@@ -316,7 +316,8 @@ func TestStalenessAgreesWithTheEngine(t *testing.T) {
 			Time: got[0].Time, Subject: subject, Data: map[string]any{"verdict": "good"}})
 		judgement, err := plan.Judge(t.Context(), playbook.Input{
 			Subject: subject, Resources: []playbook.Ref{subject}, Evidence: ev, Now: now, MaxAge: engineCatalog.MaxAge,
-			Fresh: func(source, cluster string) bool { return engineCatalog.Fresh(source, cluster, now) },
+			Fresh:  func(source, cluster string) bool { return engineCatalog.Fresh(source, cluster, now) },
+			Expiry: engineCatalog.Expiry,
 		})
 		require.NoError(t, err)
 		require.Len(t, judgement.Verdicts, 1)
