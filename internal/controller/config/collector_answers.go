@@ -45,6 +45,7 @@ import (
 // The bounds of what status.capabilities records, as the Collector's schema sets them.
 const (
 	maxTypes               = 32
+	maxSchemaBytes         = 65536
 	maxSchemasBytes        = 524288
 	maxTypeLength          = 253
 	maxOperations          = 16
@@ -341,6 +342,9 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 			return nil, err
 		}
 		item := configv1alpha1.ProducedType{Type: p.Type, Subjects: subjects, Resources: resources}
+		if len(p.Schema) > maxSchemaBytes {
+			return nil, fmt.Errorf("the schema of the type %s is %d bytes, more than the %d that the status holds", quote(p.Type), len(p.Schema), maxSchemaBytes)
+		}
 		if len(p.Schema) != 0 {
 			item.Schema = ptr.To(string(p.Schema))
 		}

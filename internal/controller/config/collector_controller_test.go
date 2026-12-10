@@ -238,6 +238,22 @@ var _ = Describe("Checking a collector", func() {
 		Expect(got.Status.Capabilities.Produces[0].Schema).To(HaveValue(Equal(schemaText)))
 	})
 
+	It("refuses a schema above 64 KiB as PackageInvalid, naming the type, its size and the cap", func() {
+		f := newFakeCollector()
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Produces[0].Schema = []byte(`{"description": "` + strings.Repeat("a", 65537-19) + `"}`)
+		})
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+		Expect(ready.Message).To(ContainSubstring(helloType))
+		Expect(ready.Message).To(ContainSubstring("65537 bytes"))
+		Expect(ready.Message).To(ContainSubstring("65536"))
+		Expect(got.Status.Capabilities).To(BeNil())
+	})
+
 	It("refuses schemas above 512 KiB in all as PackageInvalid", func() {
 		f := newFakeCollector()
 		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
