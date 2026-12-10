@@ -35,9 +35,8 @@ import (
 //   - a role other than RoleSpoke and RoleHub, and operations without RoleHub, since operations run
 //     on the hub;
 //   - a kind declared twice, or without a key or a scope;
-//   - a type declared twice, off evidence.TypePattern, without subjects, equal to
-//     evidence.TypeCollector, with a schema that doesn't compile, or with a maximum age that isn't 0
-//     or from MinMaxAge to MaxMaxAge in whole seconds;
+//   - a type declared twice, off evidence.TypePattern, without subjects, with a schema
+//     that doesn't compile, or with a maximum age that isn't 0 or from MinMaxAge to MaxMaxAge in whole seconds;
 //   - an operation without a name, of a name declared twice, producing a type that the collector
 //     doesn't produce, of a subject kind that isn't a subject kind of each type it produces,
 //     OnRequest and producing a type without a maximum age (its answers would never go), with a
@@ -103,8 +102,6 @@ func checkTypes(types []EvidenceType) (map[string]EvidenceType, error) {
 		switch {
 		case !evidence.ValidType(t.Type):
 			return nil, fmt.Errorf("the type %q doesn't match evidence.TypePattern", t.Type)
-		case t.Type == evidence.TypeCollector:
-			return nil, fmt.Errorf("the type %q is vexplain's own: a collector doesn't declare it", t.Type)
 		case byName[t.Type].Type != "":
 			return nil, fmt.Errorf("the type %q is declared twice", t.Type)
 		case len(t.Subjects) == 0:

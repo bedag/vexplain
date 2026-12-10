@@ -499,7 +499,7 @@ var cacheVerbs = []string{verbList, verbWatch}
 // person may read, gets the Assessment of a call, and lists Assessments and Verdicts for a person, from the API server
 // itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, reads
-// the hub's evidence there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
+// the hub's evidence and the collectors' heartbeats there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
 // instructions and the Secrets of the MCP servers' headers, from its cache. It runs one replica without leader
 // election, so it holds no lease.
 var (
@@ -511,6 +511,7 @@ var (
 		groupConfig + "/mcpservers/status":          {verbUpdate},
 		groupConfig + "/operatorconfigs":            cacheVerbs,
 		groupConfig + "/playbooks":                  cacheVerbs,
+		groupHub + "/" + heartbeats:                 {verbGet, verbList, verbWatch},
 		groupHub + "/" + hubEvidences:               cacheVerbs,
 		groupHub + "/" + ledgerEntries:              {verbCreate, verbList},
 		groupHub + "/results":                       {verbList},
@@ -1332,7 +1333,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-hub"]).Rules), dir)
 			require.Contains(t, objects, "ClusterRole/"+mcpName, dir)
 			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList},
-				groupHub + "/" + hubEvidences: cacheVerbs},
+				groupHub + "/" + hubEvidences: cacheVerbs, groupHub + "/" + heartbeats: {verbGet, verbList, verbWatch}},
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules), dir)
 		}
 		for key, object := range objects {

@@ -17,23 +17,18 @@ limitations under the License.
 package records_test
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
-	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	"github.com/bedag/vexplain/internal/apiserver/cluster"
-	"github.com/bedag/vexplain/internal/apiserver/registry"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-func TestAHeartbeatIsAboutItsCollectorAndValidates(t *testing.T) {
+func TestADeclarationHoldsWhatTheCollectorDeclaresAndTheSpecOverrides(t *testing.T) {
 	c := &configv1alpha1.Collector{}
 	c.Name = "workloads"
 	grace := int32(600)
@@ -69,41 +64,10 @@ func TestAHeartbeatIsAboutItsCollectorAndValidates(t *testing.T) {
 	require.Nil(t, decl.Types[0].MaxAgeSeconds)
 	require.Equal(t, int64(600), decl.Operations[0].TimeoutSeconds)
 
-	rec, err := records.Heartbeat("workloads", decl, now)
-	require.NoError(t, err)
-	require.Equal(t, evidence.TypeCollector, rec.Type)
-	require.Equal(t, collector.Ref{Group: "config.vexplain.bedag.ch", Kind: "Collector", Name: "workloads"}, rec.Subject)
-	require.Empty(t, rec.Resources)
-	require.Nil(t, rec.CoveragePercent)
-
-	e, err := records.ClusterEvidence(rec, "workloads")
-	require.NoError(t, err)
-	require.Equal(t, "workloads-c4b05162fde0a343f391d3b687369090c3a94af1", e.Name)
-	require.Empty(t, registry.Validate(evidenceKind(t, cluster.Kinds()), e))
-
-	requireValid(t, rec)
-
-	// The schema is a JSON value, not base64, and an untyped type has none.
-	var raw struct{ Types []map[string]json.RawMessage }
-	require.NoError(t, json.Unmarshal(rec.Data, &raw))
-	require.JSONEq(t, `{"type":"object"}`, string(raw.Types[1]["schema"]))
-	require.NotContains(t, raw.Types[0], "schema")
-
-	back, err := records.DeclarationFrom(rec.Data)
-	require.NoError(t, err)
-	want := decl
-	want.Stream.RenewTime = now
-	require.Equal(t, want, back)
-
-	// Another renewal changes the data, so that it is written.
-	again, err := records.Heartbeat("workloads", decl, now.Add(time.Minute))
-	require.NoError(t, err)
-	require.NotEqual(t, records.Digest(rec), records.Digest(again))
 }
 
-// An input whose OnChange the collector leaves unset asks again, as the API says: the heartbeat names it Ask, which
-// its schema takes.
-func TestAnUnsetOnChangeIsAskInTheHeartbeat(t *testing.T) {
+// An input whose OnChange the collector leaves unset asks again, as the API says: the declaration names it Ask.
+func TestAnUnsetOnChangeIsAskInTheDeclaration(t *testing.T) {
 	d := &records.Declared{Version: "1.0.0", Capabilities: collector.Capabilities{
 		Produces: []collector.EvidenceType{{Type: plainType,
 			Subjects: []schema.GroupKind{{Group: exampleGroup, Kind: imageKind}}}},
@@ -117,21 +81,4 @@ func TestAnUnsetOnChangeIsAskInTheHeartbeat(t *testing.T) {
 	decl := records.DeclarationOf(&configv1alpha1.Collector{}, d, records.Stream{State: "None"})
 
 	require.Equal(t, configv1alpha1.OnChangeAsk, decl.Operations[0].Consumes[0].OnChange)
-	rec, err := records.Heartbeat("scanner", decl, time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
-	require.NoError(t, err)
-	requireValid(t, rec)
-}
-
-// requireValid requires that the data of rec, a heartbeat, validates against records.Schema.
-func requireValid(t *testing.T, rec collector.Record) {
-	t.Helper()
-	var doc any
-	require.NoError(t, json.Unmarshal(rec.Data, &doc))
-	var schemaDoc any
-	require.NoError(t, json.Unmarshal(records.Schema(), &schemaDoc))
-	compiler := jsonschema.NewCompiler()
-	require.NoError(t, compiler.AddResource("declaration.json", schemaDoc))
-	sch, err := compiler.Compile("declaration.json")
-	require.NoError(t, err)
-	require.NoError(t, sch.Validate(doc))
 }

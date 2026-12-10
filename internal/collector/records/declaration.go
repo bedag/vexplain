@@ -18,9 +18,7 @@ package records
 
 import (
 	"cmp"
-	_ "embed"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -29,7 +27,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // DefaultGraceSeconds is the grace of a Collector whose spec sets none.
@@ -38,13 +35,7 @@ const DefaultGraceSeconds = 300
 // DefaultTimeoutSeconds is the timeout of an operation that declares none.
 const DefaultTimeoutSeconds = 600
 
-//go:embed schema/ch.bedag.vexplain.collector.v1alpha1.json
-var declarationSchema []byte
-
-// Schema is the JSON Schema 2020-12 of Declaration.
-func Schema() []byte { return declarationSchema }
-
-// Declaration is the data of evidence.TypeCollector: a Collector's declaration, and the state of its stream.
+// Declaration is what a Collector declares, and the state of one of its streams, as the catalog holds it.
 type Declaration struct {
 	Version      string              `json:"version"`
 	GraceSeconds int32               `json:"graceSeconds"`
@@ -194,29 +185,4 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 	slices.SortFunc(out.Operations, func(a, b DeclaredOperation) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(out.Feeds, func(a, b DeclaredFeed) int { return strings.Compare(a.Name, b.Name) })
 	return out
-}
-
-// DeclarationFrom reads the data of a record of evidence.TypeCollector.
-func DeclarationFrom(data []byte) (Declaration, error) {
-	var d Declaration
-	if err := json.Unmarshal(data, &d); err != nil {
-		return Declaration{}, fmt.Errorf("the declaration doesn't read: %w", err)
-	}
-	return d, nil
-}
-
-// Heartbeat returns the record of evidence.TypeCollector about the Collector named name, with its time and the
-// stream's RenewTime set to now.
-func Heartbeat(name string, d Declaration, now time.Time) (collector.Record, error) {
-	d.Stream.RenewTime = now
-	data, err := json.Marshal(d)
-	if err != nil {
-		return collector.Record{}, err
-	}
-	return collector.Record{
-		Type:    evidence.TypeCollector,
-		Subject: collector.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: name},
-		Time:    now,
-		Data:    data,
-	}, nil
 }

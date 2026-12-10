@@ -63,7 +63,6 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // These tests run the runtime against a spoke API server in the test's process, over a memory store, on a fake clock.
@@ -451,33 +450,6 @@ func TestAStreamWritesItsRecordsAndDeletesWhatItsInitialEventsLeftOut(t *testing
 		e.nameOf(keys("c", 0)): string(keys("c", 4).Data),
 	}, e.data())
 	require.Len(t, e.evidenceOf(scan), 2, "the records alone")
-}
-
-// The worker writes nothing of its own into the role's store: the store holds the collector's records, through the
-// renewals, and nothing of the type of the heartbeats, of which an older manager's goes with what the initial events
-// leave out.
-func TestStoreHoldsNoHeartbeat(t *testing.T) {
-	e := newEnv(t)
-	older, err := records.Heartbeat(scan, records.DeclarationOf(collectorNamed(scan), declared(true),
-		records.Stream{State: "Live", Since: t0.Add(-time.Hour)}), t0.Add(-time.Minute))
-	require.NoError(t, err)
-	_, _, err = e.store.Put(t.Context(), scan, older, "", nil)
-	require.NoError(t, err)
-	e.runtime.Sync(collectorNamed(scan), declared(true))
-	s := e.watcher.stream(t, 0)
-
-	s.send(t, added(t, keys("a", 1)), synced())
-	e.waitStream(scan, "Live", t0, t0)
-	s.send(t, bookmark())
-	e.clock.Step(time.Minute)
-	e.waitStream(scan, "Live", t0, t0.Add(time.Minute))
-
-	held := e.evidenceOf(scan)
-	require.Len(t, held, 1, "the record alone")
-	for _, item := range held {
-		require.NotEqual(t, evidence.TypeCollector, item.Type)
-	}
-	require.Equal(t, map[string]string{e.nameOf(keys("a", 0)): string(keys("a", 1).Data)}, e.data())
 }
 
 // A new stream sends every record again, as after the collector restarted: what didn't change isn't written again, so

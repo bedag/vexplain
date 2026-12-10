@@ -287,7 +287,6 @@ sequenceDiagram
   catalog reads the declarations there, so a collector without a stream, such as the scanner, has one too, renewed while
   it is Ready. `kubectl get collectorheartbeats` on the hub shows each one's streams, whether they are available, and
   when they were renewed.
-- **`ch.bedag.vexplain.collector.v1alpha1` is a reserved type:** no collector declares it.
 
 ## Operations
 

@@ -59,8 +59,8 @@ const WithheldKeyword = "x-vexplain-withheld"
 // reads records without it.
 const DetailKeyword = "x-vexplain-detail"
 
-// Hub reads the hub API server's Evidence, and keeps a catalog of its own from the heartbeats there, as the engine does.
-// It is a Reader once it has synced.
+// Hub reads the hub API server's Evidence, and keeps a catalog of its own from the CollectorHeartbeats there, as the hub
+// controller does. It is a Reader once it has synced.
 type Hub struct {
 	hub     client.WithWatch
 	clock   clock.PassiveClock
@@ -68,8 +68,10 @@ type Hub struct {
 	synced  atomic.Bool
 
 	mu sync.Mutex
-	// marks holds, by heartbeat and type, what the declaration's schema of the type marks.
+	// marks holds, by catalog entry and type, what the declaration's schema of the type marks.
 	marks map[string]map[string]marked
+	// held holds, by heartbeat, the names of the catalog entries that it gave last.
+	held map[string][]string
 	// builtIn holds, by type, what the SDK's schema of the type marks, once read.
 	builtIn map[string]marked
 	// changes is Changed's channel; nil while nobody asked for it, and the records aren't watched.
@@ -84,7 +86,7 @@ var _ Reader = (*Hub)(nil)
 // NewHub returns a Hub that reads the hub API server through hub, and tells a record's freshness by clk.
 func NewHub(hub client.WithWatch, clk clock.PassiveClock) *Hub {
 	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), marks: map[string]map[string]marked{},
-		builtIn: map[string]marked{}}
+		held: map[string][]string{}, builtIn: map[string]marked{}}
 }
 
 // NeedLeaderElection says that a Hub runs on every replica, since every replica of vexplain-mcp serves, unless it tells
@@ -116,11 +118,11 @@ func (h *Hub) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("evidence"))
 	var running sync.WaitGroup
 	defer running.Wait()
-	heartbeats := toolscache.NewSharedIndexInformer(h.listWatch(heartbeatList, heartbeatsOnly), &fleetv1alpha1.HubEvidence{},
+	heartbeats := toolscache.NewSharedIndexInformer(h.listWatch(heartbeatList), &fleetv1alpha1.CollectorHeartbeat{},
 		0, toolscache.Indexers{})
 	registration, err := heartbeats.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { h.beat(ctx, obj) },
-		UpdateFunc: func(_, obj any) { h.beat(ctx, obj) },
+		AddFunc:    func(obj any) { h.beat(obj) },
+		UpdateFunc: func(_, obj any) { h.beat(obj) },
 		DeleteFunc: func(obj any) { h.forget(nameOf(obj)) },
 	})
 	if err != nil {
@@ -143,11 +145,8 @@ func (h *Hub) Start(ctx context.Context) error {
 	return nil
 }
 
-// heartbeatsOnly selects the heartbeats among the hub's records.
-var heartbeatsOnly = client.MatchingLabels{fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(sdkevidence.TypeCollector)}
-
-// heartbeatList returns a list of the heartbeats, whole: their data is the collectors' declarations.
-func heartbeatList() client.ObjectList { return &fleetv1alpha1.HubEvidenceList{} }
+// heartbeatList returns a list of the heartbeats, whole: they hold the collectors' declarations.
+func heartbeatList() client.ObjectList { return &fleetv1alpha1.CollectorHeartbeatList{} }
 
 // metadataList returns a list of the records' metadata alone: a record's data can be bulky.
 func metadataList() client.ObjectList {
@@ -172,46 +171,52 @@ func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption
 	}
 }
 
-// beat takes a heartbeat into the catalog, with the fields that its declaration's schemas mark. A heartbeat whose
-// declaration doesn't read leaves its collector out of the catalog, whose records then count as stale, as the engine's
-// catalog leaves it out.
-func (h *Hub) beat(ctx context.Context, obj any) {
-	e, ok := obj.(*fleetv1alpha1.HubEvidence)
+// beat takes a heartbeat into the catalog, an entry per stream, with the fields that its declaration's schemas mark, in
+// place of the entries that it gave before: one of a role that it no longer has goes, with its marks.
+func (h *Hub) beat(obj any) {
+	b, ok := obj.(*fleetv1alpha1.CollectorHeartbeat)
 	if !ok {
 		return
 	}
-	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
-	var d records.Declaration
-	if err == nil {
-		d, err = records.DeclarationFrom(data)
-	}
-	if err != nil {
-		logf.FromContext(ctx).Error(err, "The heartbeat doesn't read, so the catalog leaves its collector out", "record", e.Name)
-		h.forget(e.Name)
-		return
-	}
-	byType := make(map[string]marked, len(d.Types))
-	for _, t := range d.Types {
-		if len(t.Schema) > 0 {
-			byType[t.Type] = marksIn(t.Schema)
+	entries := catalog.HeartbeatsOf(b)
+	names := make([]string, len(entries))
+	byEntry := make(map[string]map[string]marked, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name
+		byType := make(map[string]marked, len(e.Declaration.Types))
+		for _, t := range e.Declaration.Types {
+			if len(t.Schema) > 0 {
+				byType[t.Type] = marksIn(t.Schema)
+			}
 		}
+		byEntry[e.Name] = byType
 	}
 	// The marks and the catalog change under one lock, so that Type never sees a type served without its marks.
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.marks[e.Name] = byType
-	h.catalog.Put(catalog.Heartbeat{
-		Name: e.Name, Collector: catalog.Collector{Source: e.Source, Cluster: ptr.Deref(e.Cluster, "")}, Time: e.Time.Time,
-		Declaration: d,
-	}, h.clock.Now())
+	now := h.clock.Now()
+	for _, e := range entries {
+		h.marks[e.Name] = byEntry[e.Name]
+		h.catalog.Put(e, now)
+	}
+	for _, name := range h.held[b.Name] {
+		if !slices.Contains(names, name) {
+			delete(h.marks, name)
+			h.catalog.Delete(name, now)
+		}
+	}
+	h.held[b.Name] = names
 }
 
-// forget drops the heartbeat of name.
+// forget drops the entries of the heartbeat of name, once it went.
 func (h *Hub) forget(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.marks, name)
-	h.catalog.Delete(name, h.clock.Now())
+	for _, entry := range h.held[name] {
+		delete(h.marks, entry)
+		h.catalog.Delete(entry, h.clock.Now())
+	}
+	delete(h.held, name)
 }
 
 // watchRecords watches every record's metadata, and sends on Changed the subject's label value of each that changes.
@@ -254,11 +259,10 @@ func renewed(old, obj any) bool {
 	return digest != "" && digest == was.Annotations[records.AnnotationDigest]
 }
 
-// tell sends the subject's label value of the record obj on Changed, or gives up when ctx ends. A heartbeat is about a
-// Collector, and no case's subject.
+// tell sends the subject's label value of the record obj on Changed, or gives up when ctx ends.
 func (h *Hub) tell(ctx context.Context, obj any) {
 	m, ok := obj.(*metav1.PartialObjectMetadata)
-	if !ok || m.Labels[fleetv1alpha1.LabelType] == fleetv1alpha1.TypeLabelValue(sdkevidence.TypeCollector) {
+	if !ok {
 		return
 	}
 	subject, ok := m.Labels[fleetv1alpha1.LabelSubject]
