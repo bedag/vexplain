@@ -43,7 +43,7 @@ const unneededAfter = 24 * time.Hour
 // feed's version, which the deployer then reports as GetInfo gives it after the change, so that the report isn't taken
 // for a change that the collector's stream missed.
 //
-// shortcut: the streams runtime calls Feed as soon as it hands the new version to the heartbeat, so that an answer that
+// shortcut: the streams runtime calls Feed as soon as the stream tells of the new version, so that an answer that
 // Feed asks again before the catalog shows the new version, as a change that names subjects asks at once, is stamped
 // with the older one; it is asked again at the collector's next comparison with its answers, after a restart or once
 // its stream was out of reach for longer than its grace. Stamp with the version that Feed heard until the catalog

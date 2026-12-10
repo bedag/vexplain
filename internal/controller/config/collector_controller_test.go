@@ -36,6 +36,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -406,6 +407,32 @@ var _ = Describe("Checking a collector", func() {
 
 		Expect(k8sClient.Get(ctx, secret, &corev1.Secret{})).
 			To(Satisfy(apierrors.IsNotFound), "the finalizer deletes the TLS Secret, and its key, itself")
+	})
+
+	// The stream workers of a collector that doesn't watch renew their roles at once, and the deployer writes what they
+	// report at its next check, through the status, which moves no generation: its own write starts no check.
+	It("writes the streams that the runtimes report into the status, and the generation stays", func() {
+		f := newFakeCollector()
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Watches = false
+		})
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+		healthy, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+
+		var got *configv1alpha1.Collector
+		Eventually(func(g Gomega) []configv1alpha1.CollectorStream {
+			got, _ = readyOf(name)(g)
+			return got.Status.Streams
+		}, deployTimeout, deployPoll).Should(SatisfyAll(
+			HaveExactElements(HaveField("Role", configv1alpha1.CollectorRoleHub), HaveField("Role", configv1alpha1.CollectorRoleSpoke)),
+			HaveEach(SatisfyAll(
+				HaveField("State", configv1alpha1.CollectorStreamNone),
+				HaveField("RenewTime.Time", BeTemporally("~", time.Now(), time.Minute)),
+			)),
+		), "an entry for each role, which the manager runs both of")
+		Expect(got.Generation).To(Equal(healthy.Generation), "a status write moves no generation")
 	})
 })
 
@@ -1548,15 +1575,29 @@ func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
 
 // --- the runtimes, the refusals and the conflicts ---
 
-// recordingRuntime is a CollectorRuntime of the tests: it notes what the deployer tells it, and answers Refused and
-// Forget as a test says.
+// recordingRuntime is a CollectorRuntime of the tests: it notes what the deployer tells it, and answers Refused,
+// Streams and Forget as a test says.
 type recordingRuntime struct {
 	mu        sync.Mutex
 	synced    []*records.Declared
 	synces    int
 	refused   []configv1alpha1.RefusedType
+	streams   []configv1alpha1.CollectorStream
 	forgetErr error
 	forgot    []string
+}
+
+func (r *recordingRuntime) Streams(string) []configv1alpha1.CollectorStream {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.streams)
+}
+
+// report sets the streams that the runtime reports.
+func (r *recordingRuntime) report(streams ...configv1alpha1.CollectorStream) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.streams = streams
 }
 
 func (r *recordingRuntime) Sync(_ *configv1alpha1.Collector, d *records.Declared) {
@@ -1745,4 +1786,113 @@ func TestARuntimeKeepsItsViewThroughATransientError(t *testing.T) {
 	require.True(t, apierrors.IsInternalError(err), err)
 	require.Equal(t, synces, kept.synces, "the runtime isn't told of a reconcile that found nothing")
 	require.Same(t, declared, kept.last(), "its last declaration stands")
+}
+
+// liveSpoke returns the entry of a stream of the spoke role that is Live since an hour before renewed, its last
+// renewal.
+func liveSpoke(renewed time.Time) configv1alpha1.CollectorStream {
+	return configv1alpha1.CollectorStream{Role: configv1alpha1.CollectorRoleSpoke,
+		State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(renewed.Add(-time.Hour)),
+		RenewTime: metav1.NewTime(renewed)}
+}
+
+// requireStreams requires the streams that a status holds to be want, with its times in whole seconds, as the API keeps
+// them.
+func requireStreams(t *testing.T, want, got []configv1alpha1.CollectorStream) {
+	t.Helper()
+	require.True(t, equality.Semantic.DeepEqual(want, got), "the streams %+v, not %+v", got, want)
+}
+
+// A manager that restarts has workers that haven't renewed yet, whose runtime reports nothing of the collector: its
+// status keeps the last entry of each role that the collector's capabilities list, until a worker renews it, so that
+// the stream doesn't turn unavailable at each restart. An entry of a role that the capabilities no longer list goes.
+func TestDeployerKeepsAnUnreportedRolesEntry(t *testing.T) {
+	e := newGraceEnv(t)
+	renewed := e.now.Add(-10 * time.Second)
+	reporting := &recordingRuntime{}
+	reporting.report(liveSpoke(renewed.Add(500 * time.Millisecond)))
+	first := e.start()
+	first.Runtimes = []configcontroller.CollectorRuntime{reporting}
+	e.healthy(first)
+	requireStreams(t, []configv1alpha1.CollectorStream{liveSpoke(renewed)},
+		e.collectorObject().Status.Streams)
+	written := e.collectorObject().ResourceVersion
+	e.reconcile(first)
+	require.Equal(t, written, e.collectorObject().ResourceVersion, "a report that doesn't change writes nothing")
+
+	restarted := e.start()
+	restarted.Runtimes = []configcontroller.CollectorRuntime{&recordingRuntime{}}
+	e.now = e.now.Add(time.Minute)
+	e.reconcile(restarted)
+	require.Equal(t, written, e.collectorObject().ResourceVersion, "the entry stays as it was")
+
+	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		caps.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_HUB}
+	})
+	e.reconcile(restarted)
+	require.Empty(t, e.collectorObject().Status.Streams, "the collector no longer takes the Spoke role")
+}
+
+// A transient error within the grace records nothing of the check, but the streams that the runtimes report are written
+// all the same, and nothing else of the status moves: a blip of the API server doesn't stop the renewals, which would
+// turn a live collector unavailable.
+func TestTransientErrorStillWritesStreams(t *testing.T) {
+	e := newGraceEnv(t)
+	reporting := &recordingRuntime{}
+	reporting.report(liveSpoke(e.now))
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{reporting}
+	e.healthy(r)
+	before := e.collectorObject().Status
+	e.changePackage("artifacts.example/vexplain/hello:0.2.0")
+	e.refuse = func(verb string, obj client.Object) error {
+		if _, ok := obj.(*appsv1.Deployment); ok && verb == verbUpdate {
+			return apierrors.NewInternalError(errors.New("the API server is busy"))
+		}
+		return nil
+	}
+	e.now = e.now.Add(time.Minute)
+	renewed := liveSpoke(e.now)
+	reporting.report(renewed)
+
+	_, err := e.reconcileFailing(r)
+
+	require.True(t, apierrors.IsInternalError(err), err)
+	after := e.collectorObject().Status
+	requireStreams(t, []configv1alpha1.CollectorStream{renewed}, after.Streams)
+	after.Streams = before.Streams
+	require.Equal(t, before, after, "nothing else of the status moves")
+}
+
+// A check that changes what the operator grants the collector records nothing of what it found, but the streams that the
+// runtimes report are written all the same, and nothing else of the status moves.
+func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
+	e := newGraceEnv(t)
+	declareUnderACeiling(e)
+	reporting := &recordingRuntime{}
+	reporting.report(liveSpoke(e.now))
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{reporting}
+	e.reconcile(r)
+	e.makeAvailable()
+	e.serve()
+	grantAndReview(e, r)
+	before := e.collectorObject().Status
+	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		caps.Permissions = []*collectorv1alpha2.PolicyRule{{
+			ApiGroups: []string{groupApps}, Resources: []string{resourceDeployments}, Verbs: []string{verbGet},
+		}}
+	})
+	e.now = e.now.Add(time.Minute)
+	renewed := liveSpoke(e.now)
+	reporting.report(renewed)
+
+	result, err := r.Reconcile(t.Context(), e.request)
+
+	require.NoError(t, err)
+	require.Equal(t, configcontroller.GrantReview, result.RequeueAfter, "the grant changed")
+	after := e.collectorObject().Status
+	requireStreams(t, []configv1alpha1.CollectorStream{renewed}, after.Streams)
+	after.Streams = before.Streams
+	require.Equal(t, before, after, "nothing else of the status moves")
 }

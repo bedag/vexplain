@@ -394,6 +394,9 @@ func (r *Runtime) drop(name string) {
 // count of one or more.
 func (r *Runtime) Refused(name string) []configv1alpha1.RefusedType { return r.refusals.List(name) }
 
+// Streams reports none: the runtime asks the collector's operations, and runs none of its streams.
+func (r *Runtime) Streams(string) []configv1alpha1.CollectorStream { return nil }
+
 // acquire waits until the collector has a slot free, among own at most, and takes it; false when ctx ends first, or
 // the collector is forgotten.
 func (r *Runtime) acquire(ctx context.Context, name string, own int) bool {

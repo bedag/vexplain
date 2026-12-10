@@ -50,7 +50,7 @@ type Store interface {
 	Limit() int
 }
 
-// The spoke store keeps the records of the cluster's collectors, and their heartbeats, in its spoke API server.
+// The spoke store keeps the records of the cluster's collectors in its spoke API server.
 // +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=spokeevidences,verbs=get;list;watch;create;update;delete
 
 // SpokeStore returns the store of the spoke role: the Evidence of cluster.vexplain.bedag.ch, which c writes and whose

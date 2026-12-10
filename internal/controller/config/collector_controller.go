@@ -107,6 +107,9 @@ type CollectorRuntime interface {
 	Forget(ctx context.Context, collector string) error
 	// Refused lists the types of records that the runtime refused from the collector, each with its tally.
 	Refused(collector string) []configv1alpha1.RefusedType
+	// Streams reports the collector's streams that the runtime runs, one for each role whose worker has renewed it at
+	// least once, sorted by role.
+	Streams(collector string) []configv1alpha1.CollectorStream
 }
 
 // CollectorReconciler is the deployer: it runs the collector that each Collector installs, from its package, and
@@ -132,8 +135,10 @@ type CollectorRuntime interface {
 // works. A failed reconcile is tried again within a resync. A change to False records the CollectorUnhealthy event.
 //
 // Each runtime is told of the Collector after each reconcile, with what the collector declared while it is Ready, and
-// shows what it refused, which the status lists. A deleted Collector keeps the deployer's finalizer until the deployer
-// has deleted its TLS Secret, closed the pool's connection to it, and every runtime forgot it.
+// reports what it refused and the state of each stream that it runs, which the status lists: the streams also after a
+// reconcile that records nothing else, so that their renewals go on. A deleted Collector keeps the deployer's
+// finalizer until the deployer has deleted its TLS Secret, closed the pool's connection to it, and every runtime forgot
+// it.
 //
 // The deployer writes certificates, so it runs on the leader only, as every controller does: two processes would issue
 // each other's certificates again and again.
@@ -189,8 +194,8 @@ type CollectorReconciler struct {
 //
 // It writes the status only when it changes, and records a CollectorUnhealthy event once the status that turned Ready
 // False is written, so that a write that fails is retried together with its event. A check that changed what the
-// operator grants the collector writes nothing, and asks to be called again after grantReview, unless the check before
-// it did so too (deferReview).
+// operator grants the collector writes nothing of what it found, and asks to be called again after grantReview, unless
+// the check before it did so too (deferReview).
 func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var obj configv1alpha1.Collector
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
@@ -206,7 +211,7 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, r.finalize(ctx, &obj)
 	}
 	var found finding
-	// kept says that a transient error within the grace ended the reconcile, which records nothing.
+	// kept says that a transient error within the grace ended the reconcile, which records nothing but the streams.
 	var kept bool
 	// The scheduler and the runtimes take the Collector as the reconcile leaves it, whatever came of the reconcile: Ready
 	// for the generation that the deployer checked, or not, with the schedules that run and its run-now annotation. A
@@ -251,10 +256,14 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	default:
 		kept = true
 	}
+	// The streams' renewals go on whatever the check found: a reconcile that records nothing else still writes them.
+	if kept || found.reviewSoon {
+		r.recordStreams(ctx, &obj)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// A check that changed a grant writes nothing: the next one, in a moment, reviews the grant.
+	// A check that changed a grant writes nothing of what it found: the next one, in a moment, reviews the grant.
 	if found.reviewSoon {
 		return ctrl.Result{RequeueAfter: grantReview}, nil
 	}
@@ -591,6 +600,7 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 		obj.Status.Feeds = feedStatuses(found.feeds)
 	}
 	obj.Status.Refusals = r.refusals(obj.Name)
+	obj.Status.Streams = r.streams(obj)
 	r.recordConflict(obj)
 	if found.schedulesKnown {
 		obj.Status.Schedules = scheduleStatuses(found.schedules, obj.Status.Schedules)
@@ -648,6 +658,47 @@ func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.Refuse
 	}
 	slices.SortFunc(list, func(a, b configv1alpha1.RefusedType) int { return strings.Compare(a.Type, b.Type) })
 	return list[:min(len(list), streams.MaxRefusedTypes)]
+}
+
+// streams returns the streams of the collector of obj, one for each role that the capabilities of its status list: as
+// a runtime reports it, or else as the status holds it, so that a manager that restarted keeps the last renewal until
+// its worker renews again. The times are whole seconds, as the API keeps them, so that a report that doesn't change
+// leaves the status as it is.
+func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1alpha1.CollectorStream {
+	if obj.Status.Capabilities == nil {
+		return nil
+	}
+	byRole := map[configv1alpha1.CollectorRole]configv1alpha1.CollectorStream{}
+	for _, held := range obj.Status.Streams {
+		byRole[held.Role] = held
+	}
+	for _, rt := range r.Runtimes {
+		for _, reported := range rt.Streams(obj.Name) {
+			reported.Since = metav1.NewTime(reported.Since.Truncate(time.Second))
+			reported.RenewTime = metav1.NewTime(reported.RenewTime.Truncate(time.Second))
+			byRole[reported.Role] = reported
+		}
+	}
+	var list []configv1alpha1.CollectorStream
+	for _, role := range obj.Status.Capabilities.Roles {
+		if s, ok := byRole[role]; ok {
+			list = append(list, s)
+		}
+	}
+	return list
+}
+
+// recordStreams writes the streams of the collector of obj into its status, when they changed, and nothing else: it is
+// for a reconcile that records nothing else. A write that fails waits for the next reconcile.
+func (r *CollectorReconciler) recordStreams(ctx context.Context, obj *configv1alpha1.Collector) {
+	list := r.streams(obj)
+	if equality.Semantic.DeepEqual(list, obj.Status.Streams) {
+		return
+	}
+	obj.Status.Streams = list
+	if err := r.Status().Update(ctx, obj); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not write the streams of the Collector")
+	}
 }
 
 // recordConflict sets the Conflicted condition from what the catalog says, or removes it where nothing checks.

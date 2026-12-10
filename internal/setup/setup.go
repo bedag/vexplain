@@ -290,10 +290,10 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		append([]configcontroller.CollectorRuntime{collectorStreams}, runtimes...)...)
 }
 
-// registerStreams adds the runtime that writes the collectors' streams, and their heartbeats, into the API server of
-// each role that the mode runs: the spoke API server for the spoke role, and the hub API server for the hub role. It
-// runs on the leader, as the deployer that tells it of the collectors does. feeds hears of the streams' feed changes,
-// unless it is nil.
+// registerStreams adds the runtime that writes the collectors' streams into the API server of each role that the mode
+// runs, the spoke API server for the spoke role and the hub API server for the hub role, and reports their renewals to
+// the deployer. It runs on the leader, as the deployer that tells it of the collectors does. feeds hears of the
+// streams' feed changes, unless it is nil.
 func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
 	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {

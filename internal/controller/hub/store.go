@@ -32,7 +32,7 @@ import (
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
-// The hub store keeps the records of the hub's collectors, and their heartbeats, in the hub API server.
+// The hub store keeps the records of the hub's collectors in the hub API server.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=create;update;delete
 
 // withoutCluster selects the hub's records that name no cluster: those that the hub produces, and not the records of a

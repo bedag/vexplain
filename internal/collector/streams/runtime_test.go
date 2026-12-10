@@ -40,7 +40,6 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -114,12 +113,13 @@ func spokeAPI(t *testing.T) client.WithWatch {
 type env struct {
 	t       *testing.T
 	api     client.WithWatch
-	store   *countingStore
+	store   *failingStore
 	watcher *fakeWatcher
 	clock   *clocktesting.FakeClock
 	runtime *streams.Runtime
-	// cluster is what the runtime's Context answers.
-	cluster atomic.Pointer[collectorv1alpha2.Context]
+	// cluster is what the runtime's Context answers, and contexts counts its calls.
+	cluster  atomic.Pointer[collectorv1alpha2.Context]
+	contexts atomic.Int64
 
 	mu  sync.Mutex
 	fed []feedCall // what Feeds was told, in order
@@ -142,16 +142,19 @@ func newEnv(t *testing.T) *env {
 func newEnvWith(t *testing.T, pool streams.Watcher) *env {
 	t.Helper()
 	api := spokeAPI(t)
-	e := &env{t: t, api: api, store: &countingStore{Store: streams.SpokeStore(api, api)}, watcher: &fakeWatcher{},
+	e := &env{t: t, api: api, store: &failingStore{Store: streams.SpokeStore(api, api)}, watcher: &fakeWatcher{},
 		clock: clocktesting.NewFakeClock(t0)}
 	if pool == nil {
 		pool = e.watcher
 	}
 	e.cluster.Store(&collectorv1alpha2.Context{Cluster: "cluster-a", OperatorNamespace: namespace})
 	e.runtime = streams.New(streams.Options{
-		Pool:    pool,
-		Stores:  map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleSpoke: e.store},
-		Context: func(context.Context) (*collectorv1alpha2.Context, error) { return e.cluster.Load(), nil },
+		Pool:   pool,
+		Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleSpoke: e.store},
+		Context: func(context.Context) (*collectorv1alpha2.Context, error) {
+			e.contexts.Add(1)
+			return e.cluster.Load(), nil
+		},
 		Feeds: func(source string, feed collector.Feed, subjects []collector.Ref) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -169,27 +172,17 @@ func newEnvWith(t *testing.T, pool streams.Watcher) *env {
 	return e
 }
 
-// countingStore is a store that counts the heartbeats that the runtime puts, written or not, and fails each delete
-// while failDeletes holds, as an API server that doesn't answer.
-type countingStore struct {
+// failingStore is a store that fails each delete while failDeletes holds, as an API server that doesn't answer.
+type failingStore struct {
 	streams.Store
-	beats       atomic.Int64
 	failDeletes atomic.Bool
 }
 
-func (s *countingStore) Delete(ctx context.Context, name string) error {
+func (s *failingStore) Delete(ctx context.Context, name string) error {
 	if s.failDeletes.Load() {
 		return status.Error(codes.Unavailable, "the API server doesn't answer")
 	}
 	return s.Store.Delete(ctx, name)
-}
-
-func (s *countingStore) Put(ctx context.Context, source string, r collector.Record, held string,
-	annotations map[string]string) (string, string, error) {
-	if r.Type == evidence.TypeCollector {
-		s.beats.Add(1)
-	}
-	return s.Store.Put(ctx, source, r, held, annotations)
 }
 
 // fakeWatcher opens a fakeStream for each Watch, and keeps them in order.
@@ -408,39 +401,28 @@ func (e *env) versions() map[string]string {
 	return held
 }
 
-// heartbeatName returns the name of the collector's heartbeat in the store.
-func (e *env) heartbeatName(name string) string {
-	return e.store.Name(name, evidence.TypeCollector,
-		collector.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: name})
-}
-
-// heartbeat returns the collector's heartbeat as the spoke API server holds it, and its declaration; NotFound while
-// there's none.
-func (e *env) heartbeat(ctx context.Context, name string) (clusterv1alpha1.SpokeEvidence, records.Declaration, error) {
-	var stored clusterv1alpha1.SpokeEvidence
-	if err := e.api.Get(ctx, client.ObjectKey{Name: e.heartbeatName(name)}, &stored); err != nil {
-		return stored, records.Declaration{}, err
-	}
-	data, err := records.Data(stored.Data, stored.BinaryData, string(ptr.Deref(stored.DataContentEncoding, "")))
-	if err != nil {
-		return stored, records.Declaration{}, err
-	}
-	d, err := records.DeclarationFrom(data)
-	return stored, d, err
-}
-
-// waitHeartbeat waits until the collector's heartbeat has its stream in the state, since the time since, and the time
-// at, of its last renewal.
-func (e *env) waitHeartbeat(name, state string, since, at time.Time) {
+// waitStream waits until the runtime reports the collector's stream of the spoke role in the state, since the time
+// since, and renewed last at the time at.
+func (e *env) waitStream(name string, state configv1alpha1.CollectorStreamState, since, at time.Time) {
 	e.t.Helper()
 	require.EventuallyWithT(e.t, func(c *assert.CollectT) {
-		stored, d, err := e.heartbeat(e.t.Context(), name)
-		require.NoError(c, err)
-		assert.Equal(c, state, d.Stream.State)
-		assert.True(c, d.Stream.Since.Equal(since), "since %s, not %s", d.Stream.Since, since)
-		assert.True(c, stored.Time.Time.Equal(at), "the time %s, not %s", stored.Time.Time, at)
-		assert.True(c, d.Stream.RenewTime.Equal(at), "renewed %s, not %s", d.Stream.RenewTime, at)
+		reported := e.runtime.Streams(name)
+		require.Len(c, reported, 1)
+		assert.Equal(c, configv1alpha1.CollectorRoleSpoke, reported[0].Role)
+		assert.Equal(c, state, reported[0].State)
+		assert.True(c, reported[0].Since.Time.Equal(since), "since %s, not %s", reported[0].Since.Time, since)
+		assert.True(c, reported[0].RenewTime.Time.Equal(at), "renewed %s, not %s", reported[0].RenewTime.Time, at)
 	}, wait, poll)
+}
+
+// tick steps the clock by d to the next renewal, and waits until the worker of the collector's open stream has read
+// the context of the cluster for it, which it does before it renews: a renewal is done once the worker has read the
+// context for the next.
+func (e *env) tick(d time.Duration) {
+	e.t.Helper()
+	read := e.contexts.Load()
+	e.clock.Step(d)
+	require.Eventually(e.t, func() bool { return e.contexts.Load() > read }, wait, poll, "no renewal came")
 }
 
 // waitRetry waits until a broken stream waits to open again: the clock has its ticker of renewals, and its timer.
@@ -450,33 +432,52 @@ func (e *env) waitRetry() {
 }
 
 // A stream writes the records of its initial events, and then deletes those of the collector that they left out, as an
-// informer's relist does: those of an earlier stream that are gone. The heartbeat stays, never deleted.
+// informer's relist does: those of an earlier stream that are gone.
 func TestAStreamWritesItsRecordsAndDeletesWhatItsInitialEventsLeftOut(t *testing.T) {
 	e := newEnv(t)
-	earlier, err := records.Heartbeat(scan, records.DeclarationOf(collectorNamed(scan), declared(true),
-		records.Stream{State: "Live", Since: t0.Add(-time.Hour)}), t0.Add(-time.Minute))
-	require.NoError(t, err)
-	for _, r := range []collector.Record{keys("a", 1), keys("b", 2), earlier} {
+	for _, r := range []collector.Record{keys("a", 1), keys("b", 2)} {
 		_, _, err := e.store.Put(t.Context(), scan, r, "", nil)
 		require.NoError(t, err)
 	}
-	before, _, err := e.heartbeat(t.Context(), scan)
-	require.NoError(t, err)
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 	s := e.watcher.stream(t, 0)
 	require.Equal(t, scan, s.collector)
 
 	s.send(t, added(t, keys("a", 3)), added(t, keys("c", 4)), synced())
 
-	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.waitStream(scan, "Live", t0, t0)
 	require.Equal(t, map[string]string{
 		e.nameOf(keys("a", 0)): string(keys("a", 3).Data),
 		e.nameOf(keys("c", 0)): string(keys("c", 4).Data),
 	}, e.data())
-	require.Len(t, e.evidenceOf(scan), 3, "the records and the heartbeat")
-	after, _, err := e.heartbeat(t.Context(), scan)
+	require.Len(t, e.evidenceOf(scan), 2, "the records alone")
+}
+
+// The worker writes nothing of its own into the role's store: the store holds the collector's records, through the
+// renewals, and nothing of the type of the heartbeats, of which an older manager's goes with what the initial events
+// leave out.
+func TestStoreHoldsNoHeartbeat(t *testing.T) {
+	e := newEnv(t)
+	older, err := records.Heartbeat(scan, records.DeclarationOf(collectorNamed(scan), declared(true),
+		records.Stream{State: "Live", Since: t0.Add(-time.Hour)}), t0.Add(-time.Minute))
 	require.NoError(t, err)
-	require.Equal(t, before.UID, after.UID, "the heartbeat was deleted, and written anew")
+	_, _, err = e.store.Put(t.Context(), scan, older, "", nil)
+	require.NoError(t, err)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+
+	s.send(t, added(t, keys("a", 1)), synced())
+	e.waitStream(scan, "Live", t0, t0)
+	s.send(t, bookmark())
+	e.clock.Step(time.Minute)
+	e.waitStream(scan, "Live", t0, t0.Add(time.Minute))
+
+	held := e.evidenceOf(scan)
+	require.Len(t, held, 1, "the record alone")
+	for _, item := range held {
+		require.NotEqual(t, evidence.TypeCollector, item.Type)
+	}
+	require.Equal(t, map[string]string{e.nameOf(keys("a", 0)): string(keys("a", 1).Data)}, e.data())
 }
 
 // A new stream sends every record again, as after the collector restarted: what didn't change isn't written again, so
@@ -575,73 +576,91 @@ func TestPlainDataAboveTheThresholdIsStoredGzipped(t *testing.T) {
 	require.Equal(t, []byte(r.Data), data)
 }
 
-// While the stream is Live and sends its bookmarks, each minute renews the heartbeat: its time moves.
-func TestTheHeartbeatIsRenewedWhileTheStreamIsLive(t *testing.T) {
+// While the stream is Live and sends its bookmarks, each minute renews the worker's entry of the role: its renewal time
+// is the clock's now. A stream that breaks is Down, and its entry keeps the time of its last renewal.
+func TestWorkerRenewsOnceATick(t *testing.T) {
 	e := newEnv(t)
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 	s := e.watcher.stream(t, 0)
 	s.send(t, synced())
-	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.waitStream(scan, "Live", t0, t0)
 
 	for minute := range 3 {
 		s.send(t, bookmark())
 		e.clock.Step(time.Minute)
-		e.waitHeartbeat(scan, "Live", t0, t0.Add(time.Duration(minute+1)*time.Minute))
+		e.waitStream(scan, "Live", t0, t0.Add(time.Duration(minute+1)*time.Minute))
 	}
+
+	renewed := t0.Add(3 * time.Minute)
+	e.clock.Step(30 * time.Second) // short of the next renewal
+	s.end(status.Error(codes.Unavailable, "the collector went away"))
+	e.waitStream(scan, "Down", renewed.Add(30*time.Second), renewed)
 }
 
-// A stream that sends no bookmark for longer than a minute has its heartbeat renewed no more, so that the hub counts
-// the collector's records stale after its grace, and they stop settling findings. Once the stream breaks, the heartbeat
-// says Down, at the time of its last renewal still.
-func TestAStreamThatStopsSendingBookmarksStopsTheHeartbeat(t *testing.T) {
+// A worker reports its role's stream only once it has renewed it: a stream that hasn't ended its initial events is
+// Starting, which no renewal renews, and the runtime reports nothing of it, so that the deployer keeps what the status
+// holds of the role.
+func TestWorkerReportsNothingBeforeItsFirstRenewal(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+
+	e.tick(time.Minute)
+	e.tick(time.Minute) // the first renewal is done
+
+	require.Empty(t, e.runtime.Streams(scan))
+	s.send(t, synced())
+	e.waitStream(scan, "Live", t0.Add(2*time.Minute), t0.Add(2*time.Minute))
+}
+
+// A stream that sends no bookmark for longer than a minute is renewed no more, so that the hub counts the collector's
+// records stale after its grace, and they stop settling findings. Once the stream breaks, its entry says Down, at the
+// time of its last renewal still.
+func TestAStreamThatStopsSendingBookmarksIsRenewedNoMore(t *testing.T) {
 	e := newEnv(t)
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 	s := e.watcher.stream(t, 0)
 	s.send(t, synced())
-	e.waitHeartbeat(scan, "Live", t0, t0)
-	stored, _, err := e.heartbeat(t.Context(), scan)
-	require.NoError(t, err)
+	e.waitStream(scan, "Live", t0, t0)
 
-	beats := e.store.beats.Load()
-	e.clock.Step(61 * time.Second)
-	require.Eventually(t, func() bool { return e.store.beats.Load() > beats }, wait, poll, "no renewal came")
-	again, _, err := e.heartbeat(t.Context(), scan)
-	require.NoError(t, err)
-	require.Equal(t, stored.ResourceVersion, again.ResourceVersion, "the renewal wrote nothing")
+	e.tick(61 * time.Second)
+	e.tick(time.Minute) // the first renewal is done
+	e.waitStream(scan, "Live", t0, t0)
 
 	s.end(status.Error(codes.Unavailable, "the collector went away"))
-	e.waitHeartbeat(scan, "Down", t0.Add(61*time.Second), t0)
+	e.waitStream(scan, "Down", t0.Add(121*time.Second), t0)
 }
 
-// A collector that doesn't watch has a heartbeat alone, which says so, renewed each minute.
-func TestANonWatchingCollectorHasItsHeartbeatAlone(t *testing.T) {
+// A collector that doesn't watch is renewed each minute, with its stream None, and writes nothing.
+func TestANonWatchingCollectorIsRenewedEachMinute(t *testing.T) {
 	e := newEnv(t)
 	e.runtime.Sync(collectorNamed(scan), declared(false))
-	e.waitHeartbeat(scan, "None", t0, t0)
+	e.waitStream(scan, "None", t0, t0)
 
 	e.clock.Step(time.Minute)
 
-	e.waitHeartbeat(scan, "None", t0, t0.Add(time.Minute))
+	e.waitStream(scan, "None", t0, t0.Add(time.Minute))
 	require.Zero(t, e.watcher.opened())
+	require.Empty(t, e.evidenceOf(scan))
 }
 
 // A collector that stops watching, as a new version that doesn't, keeps none of its streams' records: under its
-// heartbeat, which it still renews, they would stay current, and a stream that stopped would keep its records alive.
-// So does a manager that starts with a collector that doesn't watch, whose stream wrote records before.
+// renewals, which go on, they would stay current, and a stream that stopped would keep its records alive. So does a
+// manager that starts with a collector that doesn't watch, whose stream wrote records before.
 func TestACollectorThatStopsWatchingDropsItsStreamsRecords(t *testing.T) {
 	t.Run("a new version that doesn't watch", func(t *testing.T) {
 		e := newEnv(t)
 		e.runtime.Sync(collectorNamed(scan), declared(true))
 		s := e.watcher.stream(t, 0)
 		s.send(t, added(t, keys("a", 1)), synced())
-		e.waitHeartbeat(scan, "Live", t0, t0)
+		e.waitStream(scan, "Live", t0, t0)
 		d := declared(false)
 		d.Version = "2.0.0"
 
 		e.runtime.Sync(collectorNamed(scan), d)
 
 		waitDone(t, s.ctx)
-		e.waitHeartbeat(scan, "None", t0, t0)
+		e.waitStream(scan, "None", t0, t0)
 		require.Empty(t, e.data())
 	})
 	t.Run("a manager that starts with a collector that doesn't watch", func(t *testing.T) {
@@ -651,7 +670,7 @@ func TestACollectorThatStopsWatchingDropsItsStreamsRecords(t *testing.T) {
 
 		e.runtime.Sync(collectorNamed(scan), declared(false))
 
-		e.waitHeartbeat(scan, "None", t0, t0)
+		e.waitStream(scan, "None", t0, t0)
 		require.Empty(t, e.data())
 	})
 }
@@ -665,51 +684,47 @@ func TestAFailedDropLeavesTheRecordsOfAStreamThatRunsAgain(t *testing.T) {
 	require.NoError(t, err)
 	e.store.failDeletes.Store(true)
 	e.runtime.Sync(collectorNamed(scan), declared(false))
-	e.waitHeartbeat(scan, "None", t0, t0)
+	e.waitStream(scan, "None", t0, t0)
 	require.Len(t, e.data(), 1, "the drop failed")
 
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 	s := e.watcher.stream(t, 0)
 	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
-	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.waitStream(scan, "Live", t0, t0)
 	e.store.failDeletes.Store(false)
 	s.send(t, bookmark())
 	e.clock.Step(time.Minute)
 
-	e.waitHeartbeat(scan, "Live", t0, t0.Add(time.Minute))
+	e.waitStream(scan, "Live", t0, t0.Add(time.Minute))
 	require.Equal(t, map[string]string{
 		e.nameOf(keys("a", 0)): string(keys("a", 1).Data),
 		e.nameOf(keys("b", 0)): string(keys("b", 2).Data),
 	}, e.data())
 }
 
-// A Collector that isn't Ready has no stream, and its heartbeat isn't renewed: one that never was Ready has none, and
-// one that stops being Ready keeps its last, which goes stale on the hub.
+// A Collector that isn't Ready has no stream, and no worker that renews it: the runtime reports nothing of one that
+// never was Ready, nor of one that stops being Ready, whose status keeps its last renewal, which goes stale on the hub.
 func TestACollectorThatIsntReadyHasNoStreamAndNoRenewal(t *testing.T) {
 	e := newEnv(t)
 	e.runtime.Sync(collectorNamed("never-ready"), nil)
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 	s := e.watcher.stream(t, 0)
 	s.send(t, synced())
-	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.waitStream(scan, "Live", t0, t0)
 
 	e.runtime.Sync(collectorNamed(scan), nil)
 	waitDone(t, s.ctx)
 	// A collector that doesn't watch is renewed at each renewal, as any other would be: once it was, twice, the others
 	// had theirs.
 	e.runtime.Sync(collectorNamed("steady"), declared(false))
-	e.waitHeartbeat("steady", "None", t0, t0)
+	e.waitStream("steady", "None", t0, t0)
 	for minute := range 2 {
 		e.clock.Step(time.Minute)
-		e.waitHeartbeat("steady", "None", t0, t0.Add(time.Duration(minute+1)*time.Minute))
+		e.waitStream("steady", "None", t0, t0.Add(time.Duration(minute+1)*time.Minute))
 	}
 
-	stored, d, err := e.heartbeat(t.Context(), scan)
-	require.NoError(t, err)
-	require.True(t, stored.Time.Time.Equal(t0), "renewed at %s", stored.Time.Time)
-	require.Equal(t, "Live", d.Stream.State)
-	_, _, err = e.heartbeat(t.Context(), "never-ready")
-	require.True(t, apierrors.IsNotFound(err), "a heartbeat of a collector that never was Ready: %v", err)
+	require.Empty(t, e.runtime.Streams(scan))
+	require.Empty(t, e.runtime.Streams("never-ready"))
 	require.Equal(t, 1, e.watcher.opened())
 }
 
@@ -777,8 +792,8 @@ func TestABrokenStreamOpensAgainWithBackoff(t *testing.T) {
 	e.watcher.stream(t, 9)
 }
 
-// Forget stops the collector's stream, deletes each of its records, its heartbeat included, and forgets what it
-// refused. Another collector's records stay.
+// Forget stops the collector's stream, deletes each of its records, and forgets what it refused. Another collector's
+// records stay.
 func TestForgetDeletesEveryRecordOfTheCollector(t *testing.T) {
 	e := newEnv(t)
 	_, _, err := e.store.Put(t.Context(), "other", keys("a", 1), "", nil)
@@ -788,8 +803,8 @@ func TestForgetDeletesEveryRecordOfTheCollector(t *testing.T) {
 	broken := keys("x", 0)
 	broken.Data = json.RawMessage(`{"keys": "many"}`)
 	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), added(t, broken), synced())
-	e.waitHeartbeat(scan, "Live", t0, t0)
-	require.Len(t, e.evidenceOf(scan), 3)
+	e.waitStream(scan, "Live", t0, t0)
+	require.Len(t, e.evidenceOf(scan), 2)
 	require.Len(t, e.runtime.Refused(scan), 1)
 
 	require.NoError(t, e.runtime.Forget(t.Context(), scan))
@@ -826,18 +841,20 @@ func TestForgetPassesAStoreWhoseAPIIsntServed(t *testing.T) {
 	}
 }
 
-// A feed change on the stream reaches Feeds, with the subjects that it names, and the declaration in the heartbeat.
-func TestAFeedChangeReachesTheCallbackAndTheHeartbeat(t *testing.T) {
+// A feed change on the stream reaches Feeds, with the subjects that it names. A change of a feed that the collector
+// didn't declare is ignored.
+func TestAFeedChangeReachesTheCallback(t *testing.T) {
 	e := newEnv(t)
 	d := declared(true)
 	d.Feeds = []collector.Feed{{Name: "word-list", Version: "1", BuiltTime: t0.Add(-time.Hour)}}
 	e.runtime.Sync(collectorNamed(scan), d)
 	s := e.watcher.stream(t, 0)
 	s.send(t, synced())
-	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.waitStream(scan, "Live", t0, t0)
 	subject := collector.Ref{Kind: configMap, Namespace: teamA, Name: "a"}
 
-	s.send(t, feedChanged(collector.Feed{Name: "word-list", Version: "2", BuiltTime: t0}, subject))
+	s.send(t, feedChanged(collector.Feed{Name: "undeclared", Version: "2"}),
+		feedChanged(collector.Feed{Name: "word-list", Version: "2", BuiltTime: t0}, subject))
 
 	e.mu.Lock()
 	fed := e.fed
@@ -847,13 +864,6 @@ func TestAFeedChangeReachesTheCallbackAndTheHeartbeat(t *testing.T) {
 	require.Equal(t, "2", fed[0].feed.Version)
 	require.True(t, fed[0].feed.BuiltTime.Equal(t0))
 	require.Equal(t, []collector.Ref{subject}, fed[0].subjects)
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		_, d, err := e.heartbeat(t.Context(), scan)
-		require.NoError(c, err)
-		require.Len(c, d.Feeds, 1)
-		assert.Equal(c, "2", d.Feeds[0].Version)
-		assert.True(c, d.Feeds[0].BuiltTime != nil && d.Feeds[0].BuiltTime.Equal(t0))
-	}, wait, poll)
 }
 
 // keysCollector is a collector that the SDK serves: it streams two records of keysType, and then its bookmarks.
@@ -914,7 +924,7 @@ func TestASDKCollectorStreamsThroughThePool(t *testing.T) {
 
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 
-	e.waitHeartbeat(scan, "Live", t0, t0)
+	e.waitStream(scan, "Live", t0, t0)
 	require.Equal(t, map[string]string{
 		e.nameOf(keys("a", 0)): string(keys("a", 1).Data),
 		e.nameOf(keys("b", 0)): string(keys("b", 2).Data),
