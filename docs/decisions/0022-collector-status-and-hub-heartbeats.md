@@ -8,8 +8,9 @@
 
 - **A Collector's status is its cluster's answer:** what the collector declares, its types' schemas included, and the
   state of each of its streams: `streams`, one entry per role, with `state`, `since` and `renewTime`. The manager of
-  the Collector's cluster asks the collector and writes the answer, and renews each `renewTime` once a minute, as a
-  kubelet renewed its Node's status before Lease. The deployer and the stream runtime each patch their own fields.
+  the Collector's cluster asks the collector and writes the answer: each stream worker renews its role once a minute,
+  as a kubelet renewed its Node's status before Lease, and reports it, as the runtimes report what they refused; the
+  deployer, the status's only writer, writes it at its next check.
 - **The hub reads each cluster's Collectors,** through that cluster's Kubernetes API, as it reads its evidence and
   namespaces, and never writes them.
 - **The hub alone holds `CollectorHeartbeat`s,** in the `fleet` group of the hub API server: one per cluster and
@@ -49,7 +50,6 @@
 - A Kubernetes Lease for liveness: two objects to read, for a scale that Lease was made for and vexplain doesn't have.
 
 **Precedents:** the kubelet answers the control plane through its Node's status, and renewed it as a heartbeat before
-Lease took that over for thousands of nodes renewing every 10 seconds. Kubernetes conditions are a map by type, so
-that several writers each patch their own. Red Hat ACM keeps a `ManagedClusterAddOn` on the hub for each cluster and
+Lease took that over for thousands of nodes renewing every 10 seconds. Red Hat ACM keeps a `ManagedClusterAddOn` on the hub for each cluster and
 add-on, and reports its health there as `Available`; Karmada's control plane writes each member's health into that
 member's `Cluster` object. Prometheus marks a target's series stale once its scrapes stop.

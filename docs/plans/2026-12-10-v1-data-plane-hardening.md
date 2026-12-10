@@ -49,16 +49,18 @@ GitHub Actions and ghcr.io.
 
 ## Review Focus
 
-1. **Two writers of the Collector's status.** The deployer's write and a renewal at the same time must lose neither:
-   both write with the resourceVersion they read and retry on a conflict. Test in Task 3.
-2. **A renewal must not wake the Collector's controller.** A status write every minute per Collector would otherwise
-   reconcile, and call the collector, every minute. Test in Task 3.
+1. **A manager that restarts.** Its workers haven't renewed yet, so the Collector's last renewal must stay in the
+   status until they do, or every collector of the cluster would turn unavailable for a minute at each restart. Test
+   in Task 3 (`TestDeployerKeepsAnUnreportedRolesEntry`).
+2. **A renewal must not wake the Collector's controller,** or every Collector would be checked again at each status
+   write. The deployer writes the streams itself, and its own status writes start no reconcile. Test in Task 3
+   (`TestDeployerWritesTheRuntimesStreams`: the generation doesn't move).
 3. **A Collector deleted while the hub is down.** When the hub starts, a managed heartbeat whose Collector is gone must
    go, and an unlabelled one (a test's stand-in) must stay. Test in Task 4.
 4. **A type that no heartbeat declares yet** must still show nothing to the model, and vexplain-mcp must report "not
    synced" until it has listed the heartbeats. Test in Task 6.
-5. **Feeds written from two places.** GetInfo at the deployer's check and the stream's feed events both say what a
-   feed's version is; a newer stream event must not be undone by an older check. Test in Task 3.
+5. **A transient error of the deployer's check** must not pause renewals, or a blip would turn a live collector
+   unavailable. Test in Task 3 (`TestTransientErrorStillWritesStreams`).
 
 ---
 
@@ -127,35 +129,44 @@ GitHub Actions and ghcr.io.
 - [ ] **Step 4: Verify.** `make manifests generate && make lint && make test` pass.
 - [ ] **Step 5: Commit.** `feat: show each collector's schemas and streams in its status`
 
-### Task 3: The stream runtime renews the Collector's status
+### Task 3: The stream workers renew, and the deployer writes the streams
+
+The deployer stays the only writer of a Collector's status: each stream worker keeps its role's state and renewal in
+memory, and the deployer writes them at every reconcile, as it writes the refusals that the runtimes report.
 
 **Files:**
-- Modify: `internal/collector/streams/heartbeat.go`, `runtime.go`, `store.go` (the store writes records only),
-  their tests
-- Modify: `internal/controller/config/collector_controller.go` (`collectorChanged` ignores status-only changes),
-  `internal/controller/config/status.go`
+- Modify: `internal/collector/streams/heartbeat.go`, `runtime.go`, `store.go` (the store writes records only), their
+  tests
+- Modify: `internal/controller/config/collector_controller.go` (the `CollectorRuntime` interface, `record`, the paths
+  that record nothing else), its tests; `internal/controller/hub/operations` (its runtime implements the new method,
+  returning nil)
 
 **Interfaces:**
 - Consumes: `CollectorStream`, `CollectorStreamState` (Task 2).
-- Produces: `worker.beat` writes the worker's role's entry of `status.streams` and, on a stream's feed change,
-  `status.feeds`; it no longer writes a record. `Store` loses the heartbeat; `dropStreamed` keeps every record of the
-  collector's source out of nothing.
+- Produces: `config.CollectorRuntime.Streams(collector string) []configv1alpha1.CollectorStream`: one entry per role
+  whose worker has renewed at least once, `{Role, State, Since, RenewTime}`, sorted by role. A worker renews as
+  `beat` gives `at` today: at each tick while its state is `None`, or `Live` with a bookmark at most `bookmarkAge` old;
+  otherwise its `RenewTime` stays. The worker writes nothing to a store for its heartbeat; `Store` and
+  `dropStreamed` lose the heartbeat.
+- The deployer sets `status.streams` from the runtimes at every reconcile. A role that no runtime reports keeps its
+  entry while the Collector's `status.capabilities.roles` lists it (a restarted manager keeps the last renewal until
+  its worker renews), and an entry of a role no longer listed goes. A reconcile that records nothing else (a
+  transient error within the grace, a grant left to review) still writes `streams` when they changed.
 
 - [ ] **Step 1: Write failing tests** with a fake clock and envtest:
-  - `TestWorkerRenewsItsRoleOnceAMinute`: after 61 s, the Spoke entry's `renewTime` is the clock's now and `state`
-    is `Live`; the Hub entry, written by another worker, is unchanged.
-  - `TestWorkerWritesStateChanges`: a stream that stops goes `Down` with `since` set to the time it stopped.
-  - `TestDeployerAndWorkerLoseNoWrite`: a deployer status write and a renewal from the same resourceVersion both land
-    (one retries on the conflict).
-  - `TestRenewalDoesNotReconcile`: a renewal causes no reconcile of the Collector (count the reconciles).
-  - `TestNewerFeedEventSurvivesOlderCheck`: a stream feed event at t2 is not replaced by a deployer check that read
-    GetInfo at t1 < t2 (each write carries the feed's `builtTime`; the later one wins).
+  - `TestWorkerRenewsOnceATick`: after a tick, the worker's Spoke entry has `RenewTime` the clock's now and `State`
+    `Live`; a worker whose stream is `Down` keeps its last `RenewTime`.
+  - `TestWorkerReportsNothingBeforeItsFirstRenewal`.
+  - `TestDeployerWritesTheRuntimesStreams` (envtest): a reconcile writes the runtime's entries into
+    `status.streams`; the Collector's generation doesn't move.
+  - `TestDeployerKeepsAnUnreportedRolesEntry`: an existing Spoke entry stays while no runtime reports Spoke and the
+    capabilities list it; it goes once the capabilities no longer list Spoke.
+  - `TestTransientErrorStillWritesStreams`: a reconcile that ends in a transient check error within the grace writes
+    a renewed entry.
   - `TestStoreHoldsNoHeartbeat`: the spoke store holds the collector's records and nothing of type
     `ch.bedag.vexplain.collector.v1alpha1`.
 - [ ] **Step 2: Run them.** `go test ./internal/collector/streams/ ./internal/controller/config/` fails.
-- [ ] **Step 3: Implement.** Writes carry the resourceVersion they read, a merge patch with optimistic lock, and retry
-  on a conflict; the predicate passes generation changes and the deployer's own triggers, never a change to
-  `status` alone.
+- [ ] **Step 3: Implement.**
 - [ ] **Step 4: Verify.** `make lint && make test` pass.
 - [ ] **Step 5: Commit.** `feat: renew each collector's streams in its status`
 

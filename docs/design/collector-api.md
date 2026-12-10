@@ -189,8 +189,8 @@ sequenceDiagram
   its initial events. Stale records count as missing for rules, so a stream that stopped can't keep a pass alive. This
   is the same rule as a cluster out of reach (data plane, sections 6.6 and 6.7) **[call]**.
 - **The hub learns it from the Collector's status** ([decision 0022](../decisions/0022-collector-status-and-hub-heartbeats.md)).
-  For each role of a Collector, the collector runtime of its cluster keeps an entry of `status.streams` and renews its
-  `renewTime` once a minute, as a kubelet renewed its Node's status before Lease:
+  For each role of a Collector, the stream worker of its cluster renews once a minute, as a kubelet renewed its Node's
+  status before Lease, and the deployer writes the renewal into that role's entry of `status.streams`:
 
   ```yaml
   # kubectl get collector workloads -o yaml
@@ -218,9 +218,11 @@ sequenceDiagram
 
   `STREAM` and `RENEWED` show the first entry of `streams`; `LAST SUCCESS` moves to `-o wide` **[call]**.
 
-  - **Only the Collector's cluster writes its status:** the deployer its conditions, version and capabilities, and
-    the stream runtime `streams` and `refusals`, each patching its own fields. Status writes don't move the
-    Collector's generation, and the Collector's controller ignores them.
+  - **Only the Collector's cluster writes its status, and only its deployer:** the stream workers report each role's
+    state and renewal, as the runtimes report what they refused, and the deployer writes them at its next check, every
+    30 seconds by default, even when that check ends in an error that may pass. A role that no worker reports yet, as
+    after the manager restarted, keeps its last renewal. Status writes don't move the Collector's generation, and
+    start no reconcile.
   - **The hub reads each cluster's Collectors and never writes them,** through that cluster's Kubernetes API, as it
     reads its evidence. From each it writes a **`CollectorHeartbeat`** into the hub API server (`fleet`), which only
     the hub holds: one per cluster and Collector, with the declaration, the streams and the spoke's `renewTime`. The
