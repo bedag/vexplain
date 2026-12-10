@@ -203,25 +203,26 @@ memory, and the deployer writes them at every reconcile, as it writes the refusa
 - [ ] **Step 4: Verify.** `make manifests generate && make lint && make test && make test-postgres` pass.
 - [ ] **Step 5: Commit.** `feat: keep a heartbeat of each cluster's collectors on the hub`
 
-### Task 5: The hub reads the heartbeats; the reserved type goes
+### Task 5: The hub reads the heartbeats
 
 **Files:**
 - Modify: `internal/catalog/catalog.go` (fed from heartbeats), `internal/controller/hub/hub.go`,
   `internal/controller/hub/operations/runtime.go`, `internal/controller/hub/copier/copier.go`,
-  `internal/playbook/findings.go` (the stale reason), `internal/playbook/playbooktest/playbooktest.go`, their tests
-- Delete: `evidence.TypeCollector` in `sdk/evidence/evidence.go`, its schema
-  `internal/collector/records/schema/ch.bedag.vexplain.collector.v1alpha1.json`, `records.Heartbeat`,
-  `records.DeclarationFrom`, the reserved-type check in `sdk/collector/check.go` and the conformance kit's
+  `internal/playbook/findings.go` (the stale reason), `internal/playbook/playbooktest/playbooktest.go`, their tests,
+  which write `CollectorHeartbeat`s where they wrote heartbeat records (`hub_test.go`, `copier_test.go`,
+  `operations/runtime_test.go`)
 - Modify: `test/e2e/collectors_test.go`, `engine_test.go`, `reports_test.go` (stand-ins become unlabelled
   `CollectorHeartbeat`s; `builtInCollectors` reads `kubectl get collectorheartbeats`)
-- Modify: GLOSSARY.md, docs/collectors.md (no reserved type; where the declaration shows)
+- Modify: GLOSSARY.md, docs/collectors.md (where the declaration and the heartbeat show)
 
 **Interfaces:**
 - Consumes: `fleetv1alpha1.CollectorHeartbeat` (Task 4).
 - Produces: `catalog.HeartbeatsOf(h *fleetv1alpha1.CollectorHeartbeat) []catalog.Heartbeat`: one per stream entry,
   `Collector{Source: h.Collector, Cluster: h.Cluster}` for role Spoke and `Cluster: ""` for role Hub, `Time` the
-  entry's `renewTime`, `Declaration` from the heartbeat; `catalog.Catalog.Put`/`Delete` keep their signatures, keyed
-  by `<heartbeat name>/<role>`.
+  entry's `renewTime`, `Declaration` from the heartbeat (each schema's text as the type's schema; an operation's
+  timeout 600 s where it declares none, as `records.DeclarationOf` does); `catalog.Catalog.Put`/`Delete` keep their
+  signatures, keyed by `<heartbeat name>/<role>`. The operations runtime hears each Hub-role entry's renewal, as it
+  heard the hub's own heartbeat records.
 
 - [ ] **Step 1: Write failing tests.**
   - `TestHeartbeatsOfSplitsRoles` (catalog): a heartbeat with Spoke and Hub entries gives two `Heartbeat`s with the
@@ -235,16 +236,22 @@ memory, and the deployer writes them at every reconcile, as it writes the refusa
 - [ ] **Step 3: Implement**: the hub controller watches `CollectorHeartbeat`s into the catalog and the operations
   runtime; the copier's `setHeartbeat` takes the heartbeats of its cluster; the special cases of the old type go.
 - [ ] **Step 4: Verify.** `make proto-check && make lint && make test && make test-postgres` pass;
-  `grep -rn 'TypeCollector\|collector.v1alpha1' --include=*.go .` finds nothing.
+  `grep -rn 'TypeCollector' internal/controller internal/catalog internal/playbook` finds nothing. vexplain-mcp's
+  reader still reads the old records until Task 6, which deletes the reserved type.
 - [ ] **Step 5: Commit.** `feat: gather the catalog from the hub's collector heartbeats`
 
-### Task 6: vexplain-mcp reads the heartbeats
+### Task 6: vexplain-mcp reads the heartbeats; the reserved type goes
 
 **Files:**
 - Modify: `internal/agent/evidence/hub.go` (an informer over `CollectorHeartbeat`s in place of `heartbeatsOnly`),
   `internal/agent/evidence/hub_test.go`, `cmd/mcp/main.go` and `config/mcp/role.yaml` (get, list and watch on
   `collectorheartbeats`)
 - Modify: docs/design/triage-plane.md only if a sentence still names the old record (none known after the revision)
+- Delete: `evidence.TypeCollector` in `sdk/evidence/evidence.go`, its schema
+  `internal/collector/records/schema/ch.bedag.vexplain.collector.v1alpha1.json`, `records.Heartbeat`,
+  `records.DeclarationFrom`, the reserved-type check in `sdk/collector/check.go` and the conformance kit's, and every
+  test's use of them; GLOSSARY.md and docs/collectors.md lose the reserved type
+- Rename: `internal/collector/streams/heartbeat.go` to `worker.go`, since it holds the stream worker and no heartbeat
 
 **Interfaces:**
 - Consumes: `catalog.HeartbeatsOf` (Task 5).
@@ -257,8 +264,10 @@ memory, and the deployer writes them at every reconcile, as it writes the refusa
   - `TestStaleWhenUnavailable`: a record whose heartbeat entry renewed 6 min ago with grace 300 reads as stale.
 - [ ] **Step 2: Run them.** `go test ./internal/agent/evidence/` fails.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Verify.** `make manifests && make lint && make test` pass.
-- [ ] **Step 5: Commit.** `feat: let vexplain-mcp read the collectors' heartbeats`
+- [ ] **Step 4: Verify.** `make manifests generate && make proto-check && make lint && make test && make test-postgres`
+  pass; `grep -rn 'TypeCollector\|vexplain.collector.v1alpha1' --include=*.go .` finds nothing (the gRPC contract's
+  package `vexplain.collector.v1alpha2` is another name).
+- [ ] **Step 5: Commit.** `feat: let vexplain-mcp read the collectors' heartbeats, and drop the reserved type`
 
 ### Task 7: Samples that turn Ready, and an e2e test that waits for it
 
