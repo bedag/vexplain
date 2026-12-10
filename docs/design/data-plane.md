@@ -2,7 +2,7 @@
 
 - **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation, and
   those of 2026-12-04 were approved with the [collector API](collector-api.md). Those of 2026-12-10, from the owner's
-  data-plane design session, await the owner's approval: the kinds' names (sections 2.1, 7.1 and 8.1), a collector out
+  data-plane design session, were approved by the owner that day: the kinds' names (sections 2.1, 7.1 and 8.1), a collector out
   of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
