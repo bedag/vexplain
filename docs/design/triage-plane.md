@@ -493,7 +493,7 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
 - **A record keeps its envelope:** type, source, cluster, subject, resources, time and coverage, under the record's
   own names, and its data decoded. A type can have several records about one subject, one per cluster, and each is an
   entry of its own.
-- **A stale record is shown as stale.** A record past its type's maximum age, or whose collector's heartbeat is stale,
+- **A stale record is shown as stale.** A record past its type's maximum age, or whose collector is unavailable,
   counts as missing for rules (collector API, section 10). `vexplain-mcp` decides it with the engine's own code, from
   the catalog, when it reads the record. The agent may follow a stale record as a lead; it supports no pass.
 - **Owner values stay out of the model** **[call]**. Presence records carry the labels and annotations that name a

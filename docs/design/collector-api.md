@@ -1,6 +1,8 @@
 # vexplain: the collector API
 
-- **Status:** approved by the owner on 2026-12-04, from the owner's design session.
+- **Status:** approved by the owner on 2026-12-04, from the owner's design session. The amendments of 2026-12-10,
+  from the owner's data-plane design session, await the owner's approval: the heartbeat and the declaration move into
+  the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
   first candidates to revisit.
@@ -9,7 +11,8 @@
   triage plane serves its tools itself.
 - **Decisions:** [0019](../decisions/0019-vexplain-writes-every-record.md),
   [0020](../decisions/0020-records-keep-cloudevents-names.md),
-  [0021](../decisions/0021-no-is-an-answer.md).
+  [0021](../decisions/0021-no-is-an-answer.md), [0022](../decisions/0022-collector-status-and-hub-heartbeats.md),
+  [0023](../decisions/0023-names-say-whose-server.md).
 
 ## 1. In one paragraph
 
@@ -111,6 +114,8 @@ Kept from today:
 New:
 
 - **The status shows refusals:** per type, how many records vexplain refused, the last reason and when **[call]**.
+- **The status holds the declaration and the heartbeat:** what the collector declares, its types' schemas included,
+  and the state of each of its streams (sections 7 and 11).
   A refused record is missing evidence, never a pass, and the status says why.
 - **A collector speaks the API version it declares.** `GetInfo` lists its versions, as today. This contract is
   `vexplain.collector.v1alpha2` **[call]**: a collector that speaks only `v1alpha1` gets the condition
@@ -183,14 +188,77 @@ sequenceDiagram
   Collector's grace (5 minutes unless it sets one **[call]**), its records count as stale until a new stream has sent
   its initial events. Stale records count as missing for rules, so a stream that stopped can't keep a pass alive. This
   is the same rule as a cluster out of reach (data plane, sections 6.6 and 6.7) **[call]**.
-- **The hub learns it from a heartbeat that travels as evidence** **[call]**. For each Collector, the collector runtime
-  keeps one record of the reserved type `ch.bedag.vexplain.collector.v1alpha1` about the Collector itself: its data is
-  the collector's declaration (section 11) and the state of its stream. The runtime renews the record's `time` every
-  minute while the stream is live, as a kubelet renews its node's Lease, and the type's maximum age is the Collector's
-  grace. The hub copies the record like any evidence, so the hub's credential on a spoke needs nothing new (data
-  plane, section 8.3). When the record goes stale, the hub counts that collector's records from that cluster as stale:
-  this catches a stream that stopped, a collector that died, and a cluster's vexplain that died while its API server
-  kept serving the old records.
+- **The hub learns it from the Collector's status** ([decision 0022](../decisions/0022-collector-status-and-hub-heartbeats.md)).
+  For each role of a Collector, the collector runtime of its cluster keeps an entry of `status.streams` and renews its
+  `renewTime` once a minute, as a kubelet renewed its Node's status before Lease:
+
+  ```yaml
+  # kubectl get collector workloads -o yaml
+  status:
+    version: 0.3.1
+    capabilities:                     # what the collector declares (section 11)
+      produces:
+      - type: ch.bedag.vexplain.presence.v1alpha1
+        subjects: [{group: vexplain.bedag.ch, kind: Image}]
+        resources: [{group: apps, kind: Deployment}]
+        schema: '{"$schema": "https://json-schema.org/draft/2020-12/schema", …}'
+    streams:                          # one entry per role that the collector takes
+    - role: Spoke                     # Spoke | Hub
+      state: Live                     # None: the collector doesn't watch; Starting | Live | Down
+      since: "2026-12-09T08:00:03Z"   # when it took the state
+      renewTime: "2026-12-10T09:31:40Z"
+  ```
+
+  ```console
+  $ kubectl get collectors
+  NAME            VERSION   READY   REASON   STREAM   RENEWED   AGE
+  network-reach   0.3.1     True    Healthy  Live     12s       40d
+  workloads       0.3.1     True    Healthy  Live     19m       40d
+  ```
+
+  `STREAM` and `RENEWED` show the first entry of `streams`; `LAST SUCCESS` moves to `-o wide` **[call]**.
+
+  - **Only the Collector's cluster writes its status:** the deployer its conditions, version and capabilities, and
+    the stream runtime `streams` and `refusals`, each patching its own fields. Status writes don't move the
+    Collector's generation, and the Collector's controller ignores them.
+  - **The hub reads each cluster's Collectors and never writes them,** through that cluster's Kubernetes API, as it
+    reads its evidence. From each it writes a **`CollectorHeartbeat`** into the hub API server (`fleet`), which only
+    the hub holds: one per cluster and Collector, with the declaration, the streams and the spoke's `renewTime`. The
+    engine's catalog and vexplain-mcp read the heartbeats there, and nothing else reads a cluster's Collectors.
+  - **A role's stream is available** while its `renewTime` is younger than the Collector's grace, on the hub's clock;
+    while it isn't, the hub counts that collector's records from that cluster as stale. This catches a stream that
+    stopped, a collector that died, and a cluster's vexplain that died while its API server kept serving the old
+    records. Phase 6 summarises each cluster's heartbeats on its Spoke (data plane, section 6.7).
+
+    ```yaml
+    # kubectl get collectorheartbeat cluster-b.workloads -o yaml   (on the hub; written by the hub alone)
+    apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+    kind: CollectorHeartbeat
+    metadata:
+      name: cluster-b.workloads       # <cluster>.<collector>
+    cluster: cluster-b
+    collector: workloads
+    version: 0.3.1
+    graceSeconds: 300
+    declaration:                      # the Collector's status.capabilities, schemas included
+      produces:
+      - type: ch.bedag.vexplain.presence.v1alpha1
+        schema: '{…}'
+    streams:
+    - {role: Spoke, state: Live, since: "2026-12-09T08:00:03Z", renewTime: "2026-12-10T09:12:00Z"}
+    ```
+
+    ```console
+    $ kubectl get collectorheartbeats
+    NAME                  CLUSTER     COLLECTOR   VERSION   STREAM   AVAILABLE   RENEWED
+    cluster-b.workloads   cluster-b   workloads   0.3.1     Live     False       19m
+    ```
+
+    `AVAILABLE` is computed when it is read, from `renewTime` and the grace. The hub writes a heartbeat again when the
+    Collector's status changes, its renewals included; it deletes it with the Collector, and keeps it as it was while
+    the cluster is out of reach, so that it turns unavailable once the grace passes.
+  - **A dead manager leaves its Collectors' status as it was,** `Ready` and `Live` included: their `RENEWED` column
+    ages, and the hub turns them unavailable once it passes the grace.
 - **The SDK's sink takes `Put` and `Delete`;** it sends `ADDED` for a record the stream hasn't carried yet and
   `MODIFIED` after that, and the bookmarks on its own **[call]**.
 - **Each stream gets its context,** as today: the cluster's name, the operator's namespace, the scope and the owner
@@ -315,12 +383,15 @@ open finding or an error, never as a false pass.
 - **Types:** for each type it produces, a collector declares its subject kinds, one or more when its facts take one
   shape about each, such as exposure about every kind of workload, the resource kinds, the schema in JSON
   Schema 2020-12, as today's schemas are, and the maximum age (0: current until replaced).
-- **The catalog** is the union of the declarations of every Collector, gathered on the hub from their fresh
-  `ch.bedag.vexplain.collector.v1alpha1` records (section 7): the hub's own cluster now, the remote spokes in phase 6,
-  with nothing beyond the evidence the hub already copies. A declaration includes its types' schemas, which today's
-  Collector status leaves out. The catalog's generation moves with every change of a declaration that can change a
-  plan, never with the heartbeat. It replaces the engine's stand-in, which counts a type as produced once the hub
-  holds a record of it.
+- **The catalog** is the union of the declarations of every Collector whose streams are available, read on the hub from
+  the `CollectorHeartbeat`s (section 7): the hub's own cluster now, the remote spokes in phase 6. A declaration is the
+  Collector's `status.capabilities` with its types' schemas, its grace and its version. vexplain-mcp keeps a catalog of
+  its own from the same heartbeats, for the fields that a type's schema withholds from the model and for what is
+  stale. The catalog's generation moves
+  with every change of a declaration that can change a plan, never with a renewal.
+- **The schemas are bounded:** a type's schema holds at most 64 KiB and a Collector's schemas together at most 512 KiB,
+  far below etcd's limit for an object; a collector that declares more is `PackageInvalid` **[call]**. The built-in
+  collectors' schemas hold 31 KiB together.
 - **One producer per type:** a type is produced by the Collectors of one name, on whichever clusters they run, each
   cluster's records apart (`source` and `cluster`; the data plane says how rules see several records, section 4.2). A
   type that Collectors of two names declare is in conflict, alike or not: each reports `TypeConflict`, and no rule
@@ -389,11 +460,12 @@ open finding or an error, never as a false pass.
 
 - **Evidence stays readable to whoever may read it.** It is cluster-scoped, so a ClusterRole grants it, such as to
   admins and the SOC. Resource owners read the reports in their own namespaces instead.
+- **Each server's evidence has a kind of its own:** `SpokeEvidence` (`spokeevidences`, short `sev`) on every
+  cluster, `HubEvidence` (`hubevidences`, `hev`) on the hub ([decision 0023](../decisions/0023-names-say-whose-server.md)).
+  A bare `kubectl get evidence` finds nothing, so nobody reads one server's evidence thinking it is the other's.
 - **`kubectl get` shows columns,** as a CRD's `additionalPrinterColumns` do: type, subject, source, coverage and age,
-  and on the hub the cluster **[call]**.
+  and on the hub the cluster **[call]**. Collectors' heartbeats aren't evidence, so they don't crowd the listing.
 - **A small record shows its data as JSON;** a compressed one shows `dataContentEncoding: gzip` and `binaryData`.
-- On the hub both API groups serve `evidences`: name the group in full, `evidences.fleet.vexplain.bedag.ch`, as for
-  reports.
 
 ## 16. Testing
 
@@ -412,10 +484,10 @@ open finding or an error, never as a false pass.
 - **The Evidence of `cluster` and `fleet`:** the two fields above, and printer columns.
 - **The Collector resource:** `spec.mcp` goes and `spec.package` becomes required; the status gains kinds, each type's
   subject and resource kinds, each operation's `when`, `consumes` and timeout, feeds, and refusals.
-- **The engine:** the catalog replaces the stand-in, and a stale collector record makes its collector's records from
-  that cluster stale.
-- **A reserved evidence type,** `ch.bedag.vexplain.collector.v1alpha1`, carries each Collector's declaration and
-  heartbeat.
+- **The engine:** the catalog replaces the stand-in, and an unavailable collector makes its records from that cluster
+  stale.
+- **The Collector's status** carries each Collector's declaration and heartbeat (amended 2026-12-10: the reserved
+  evidence type `ch.bedag.vexplain.collector.v1alpha1` that first carried them goes).
 - **The architecture:** collectors offer no tools to the agent.
 - **`docs/collectors.md`** is rewritten for this contract.
 
