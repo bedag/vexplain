@@ -102,11 +102,15 @@ spec:
 | Status | Shows |
 |---|---|
 | `packageDigest`, `version` | The digest that runs, and the version that `GetInfo` answered. |
-| `capabilities` | What `GetCapabilities` answered, bounded and without its schemas: the heartbeat carries the types'. |
+| `capabilities` | What `GetCapabilities` answered, bounded: each produced type with its JSON Schema (`schema`, 65536 bytes at most, 524288 in all, else `PackageInvalid`), without the schemas of the settings and the operations. |
+| `streams` | The state of the stream of each role (`None`, `Starting`, `Live`, `Down`), since when, and when its worker last renewed it. |
 | `feeds` | The collector's feeds, each with its version and when it was built. |
 | `refusals` | For each type, how many records vexplain refused since the manager started, with the last reason, message and time: 32 types at most. |
 | `schedules` | Each schedule with the cron expression that runs, and how its last fire went. |
 | `conditions` | `Ready`, with `Reconciling` and `Stalled` for kstatus, and `Conflicted`. |
+
+`kubectl get collectors` shows the version, `Ready`, its reason, the state of the first stream and when it was renewed, and
+the age; `-o wide` adds the last success and the package.
 
 - **`Ready`** is True with `Healthy` while the collector answers its health check, and Unknown with `Progressing`
   while its Deployment rolls out, or `NoData` while a check fails within the grace after a start. False says why the

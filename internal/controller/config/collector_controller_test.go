@@ -110,9 +110,9 @@ var _ = Describe("Checking a collector", func() {
 				Kind: helloKind, Key: "the name of the greeting", Scope: configv1alpha1.KindScopeCluster,
 			}},
 			Produces: []configv1alpha1.ProducedType{
-				{Type: greetingType, Subjects: []configv1alpha1.GroupKind{hello}},
+				{Type: greetingType, Subjects: []configv1alpha1.GroupKind{hello}, Schema: ptr.To(`{"type": "object", "required": ["text"]}`)},
 				{Type: helloType, Subjects: []configv1alpha1.GroupKind{hello}, MaxAgeSeconds: ptr.To[int64](3600),
-					Resources: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}}},
+					Resources: []configv1alpha1.GroupKind{{Group: ptr.To(groupApps), Kind: kindDeployment}}, Schema: ptr.To(`{"type": "object"}`)},
 			},
 			Watch: configv1alpha1.CollectorWatchSupported,
 			Operations: []configv1alpha1.CollectorOperation{{
@@ -220,8 +220,44 @@ var _ = Describe("Checking a collector", func() {
 		got, _ = expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
 		Expect(got.Status.Capabilities).NotTo(BeNil())
 		Expect(got.Status.Capabilities.Produces).To(Equal([]configv1alpha1.ProducedType{
-			{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}},
+			{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}, Schema: ptr.To(`{"type": "object"}`)},
 		}))
+	})
+
+	It("writes each produced type's schema into the status", func() {
+		schemaText := `{"type": "object", "description": "` + strings.Repeat("a", 2048) + `"}`
+		f := newFakeCollector()
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Produces[0].Schema = []byte(schemaText)
+		})
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+
+		got, _ := expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		Expect(got.Status.Capabilities.Produces[0].Schema).To(HaveValue(Equal(schemaText)))
+	})
+
+	It("refuses schemas above 512 KiB in all as PackageInvalid", func() {
+		f := newFakeCollector()
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			big := []byte(`{"type": "object", "description": "` + strings.Repeat("a", 60*1024) + `"}`)
+			caps.Produces = nil
+			for i := range 9 {
+				caps.Produces = append(caps.Produces, &collectorv1alpha2.EvidenceType{
+					Type: fmt.Sprintf("com.example.big%d.v1alpha1", i), Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}, Schema: big,
+				})
+			}
+			caps.Operations = nil
+		})
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+
+		got, ready := expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonPackageInvalid)
+		Expect(ready.Message).To(ContainSubstring("553293 bytes"))
+		Expect(ready.Message).To(ContainSubstring("524288"))
+		Expect(got.Status.Capabilities).To(BeNil())
 	})
 
 	It("is SettingsInvalid for settings that break the collector's schema, says where, and is Healthy once they are fixed", func() {
@@ -668,7 +704,7 @@ func TestTheStatusRecordsTheMaxAgeAndTheTimeoutOfAnOperation(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []configv1alpha1.ProducedType{
-		{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}, MaxAgeSeconds: ptr.To[int64](3600)},
+		{Type: helloType, Subjects: []configv1alpha1.GroupKind{{Kind: helloKind}}, MaxAgeSeconds: ptr.To[int64](3600), Schema: ptr.To(`{"type": "object"}`)},
 	}, recorded.Produces)
 	require.Equal(t, int64(90), recorded.Operations[0].TimeoutSeconds)
 }

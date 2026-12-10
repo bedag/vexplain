@@ -202,12 +202,12 @@ linters:
         path: ^api/(cluster|fleet)/
         text: 'requiredfields: field (ObjectRef\.(Kind|Name)|(Spoke|Hub)Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)) '
       # In the config group's status the empty value is the same as the absent one: the empty group of an introduced
-      # kind is the core group, and a refused type has a count of one or more and a time, which omitempty and omitzero
-      # drop when they are empty, and the required list then refuses.
+      # kind is the core group, and a refused type has a count of one or more and a time, and a stream a time of its state and
+      # of its renewal, which omitempty and omitzero drop when they are empty, and the required list then refuses.
       - linters:
           - kubeapilinter
         path: ^api/config/
-        text: '(optionalfields: field IntroducedKind\.Group |requiredfields: field RefusedType\.(Count|LastTime) )'
+        text: '(optionalfields: field IntroducedKind\.Group |requiredfields: field (RefusedType\.(Count|LastTime)|CollectorStream\.(Since|RenewTime)) )'
       # A case's subject is the core group's when its group is empty, the same as absent, and its digest has one form for
       # both, which omitempty gives.
       - linters:
