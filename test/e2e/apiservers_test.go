@@ -336,12 +336,12 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	})
 })
 
-// report returns, as a YAML document, a hand-written Report deployment-shop in the namespace ns,
+// report returns, as a YAML document, a hand-written ResourceReport deployment-shop in the namespace ns,
 // about the Deployment shop there.
 func report(ns string) string {
 	return fmt.Sprintf(`---
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Report
+kind: ResourceReport
 metadata:
   name: deployment-shop
   namespace: %[1]s
