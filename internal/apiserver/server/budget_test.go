@@ -49,7 +49,7 @@ func (h *held) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 // write sends a request of the method whose Content-Length is size, and returns its status.
 func write(t *testing.T, h http.Handler, method string, size int64) int {
 	t.Helper()
-	req := httptest.NewRequest(method, "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidences", strings.NewReader(""))
+	req := httptest.NewRequest(method, "/apis/fleet.vexplain.bedag.ch/v1alpha1/hubevidences", strings.NewReader(""))
 	req.ContentLength = size
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -99,7 +99,7 @@ func TestALargeWriteWithoutRoomGets429(t *testing.T) {
 	go write(t, budget, http.MethodPost, 40*mib)
 	eventually(t, func() bool { return h.in.Load() == 1 })
 
-	req := httptest.NewRequest(http.MethodPatch, "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidences/a", strings.NewReader(""))
+	req := httptest.NewRequest(http.MethodPatch, "/apis/fleet.vexplain.bedag.ch/v1alpha1/hubevidences/a", strings.NewReader(""))
 	req.ContentLength = 30 * mib
 	rec := httptest.NewRecorder()
 	budget.ServeHTTP(rec, req)

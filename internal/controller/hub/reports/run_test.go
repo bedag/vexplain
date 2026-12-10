@@ -79,7 +79,7 @@ func TestTheBuilderFollowsTheResults(t *testing.T) {
 	remove(t, hub, viewerPassed)
 	requireReports(t, spoke, adminKey, shopKey)
 
-	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.Report{
+	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Namespace: shopKey.Namespace, Name: shopKey.Name},
 	}))
 	requireReports(t, spoke, adminKey, shopKey)
@@ -139,9 +139,9 @@ func TestABurstOfChangesWritesEachReportOnce(t *testing.T) {
 		APIPoll: 10 * time.Millisecond, Quiet: 200 * time.Millisecond, MaxWait: 5 * time.Second, Drift: time.Hour})
 	start(t.Context(), t, b)
 	requireReports(t, spoke, adminKey, shopKey, viewerKey)
-	var report clusterv1alpha1.Report
+	var report clusterv1alpha1.ResourceReport
 	require.NoError(t, spoke.Get(t.Context(), shopKey, &report))
-	w, err := spoke.Watch(t.Context(), &clusterv1alpha1.ReportList{}, &client.ListOptions{
+	w, err := spoke.Watch(t.Context(), &clusterv1alpha1.ResourceReportList{}, &client.ListOptions{
 		Namespace: shopKey.Namespace, Raw: &metav1.ListOptions{ResourceVersion: report.ResourceVersion},
 	})
 	require.NoError(t, err)
@@ -158,7 +158,7 @@ watching:
 	for {
 		select {
 		case e := <-w.ResultChan():
-			if r, ok := e.Object.(*clusterv1alpha1.Report); ok && e.Type == watch.Modified && client.ObjectKeyFromObject(r) == shopKey {
+			if r, ok := e.Object.(*clusterv1alpha1.ResourceReport); ok && e.Type == watch.Modified && client.ObjectKeyFromObject(r) == shopKey {
 				modified++
 			}
 		case <-settled:
@@ -181,7 +181,7 @@ func TestAFailedComparisonComesAgain(t *testing.T) {
 	var lists atomic.Int32
 	away := interceptor.NewClient(spoke, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, reports := list.(*clusterv1alpha1.ReportList); reports && lists.Add(1) <= 2 {
+			if _, reports := list.(*clusterv1alpha1.ResourceReportList); reports && lists.Add(1) <= 2 {
 				return errors.New("the spoke API server is away")
 			}
 			return c.List(ctx, list, opts...)
@@ -326,8 +326,8 @@ func start(ctx context.Context, t *testing.T, b *Builder) (stop func() error) {
 func requireReports(t *testing.T, c client.Reader, keys ...client.ObjectKey) {
 	t.Helper()
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		var namespaced clusterv1alpha1.ReportList
-		var clustered clusterv1alpha1.ClusterReportList
+		var namespaced clusterv1alpha1.ResourceReportList
+		var clustered clusterv1alpha1.ClusterResourceReportList
 		if !assert.NoError(collect, c.List(t.Context(), &namespaced)) || !assert.NoError(collect, c.List(t.Context(), &clustered)) {
 			return
 		}

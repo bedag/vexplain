@@ -65,8 +65,8 @@ func (b bodies) Envelope(ctx context.Context, name string) (playbook.Record, boo
 }
 
 // get returns the Evidence of name; false when the hub doesn't hold it, or with the error of a Get that failed.
-func (b bodies) get(ctx context.Context, name string) (*fleetv1alpha1.Evidence, bool, error) {
-	var e fleetv1alpha1.Evidence
+func (b bodies) get(ctx context.Context, name string) (*fleetv1alpha1.HubEvidence, bool, error) {
+	var e fleetv1alpha1.HubEvidence
 	if err := b.reader.Get(ctx, client.ObjectKey{Name: name}, &e); err != nil {
 		return nil, false, client.IgnoreNotFound(err)
 	}
@@ -75,7 +75,7 @@ func (b bodies) get(ctx context.Context, name string) (*fleetv1alpha1.Evidence, 
 
 // envelope returns e as a record without its data, with its digest and an answer's stamps alone of its annotations:
 // kubectl's last applied configuration of a record written by hand holds its whole data.
-func envelope(e *fleetv1alpha1.Evidence) playbook.Record {
+func envelope(e *fleetv1alpha1.HubEvidence) playbook.Record {
 	resources := make([]playbook.Ref, len(e.Resources))
 	for i, r := range e.Resources {
 		resources[i] = playbook.RefOf(r)

@@ -75,7 +75,7 @@ func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
 		"an image and resources of its cluster": {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := &fleetv1alpha1.Evidence{
+			e := &fleetv1alpha1.HubEvidence{
 				Cluster:   tc.cluster,
 				Type:      "example.sbom.v1alpha1",
 				Source:    "workloads",
@@ -274,8 +274,8 @@ func TestAClusterIsADNSLabel(t *testing.T) {
 }
 
 // record returns a valid Evidence of cluster, nil for what the hub produces, with data, named and labelled by its fields.
-func record(cluster *string) *fleetv1alpha1.Evidence {
-	e := &fleetv1alpha1.Evidence{
+func record(cluster *string) *fleetv1alpha1.HubEvidence {
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster: cluster,
 		Type:    "example.sbom.v1alpha1",
 		Source:  "workloads",
@@ -325,19 +325,19 @@ func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
 
 func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
 	for name, tc := range map[string]struct {
-		mutate func(*fleetv1alpha1.Evidence)
+		mutate func(*fleetv1alpha1.HubEvidence)
 		typ    field.ErrorType // empty when the record passes
 		path   string
 	}{
-		"a wrong name": {func(e *fleetv1alpha1.Evidence) { e.Name = "workloads-sbom" },
+		"a wrong name": {func(e *fleetv1alpha1.HubEvidence) { e.Name = "workloads-sbom" },
 			field.ErrorTypeInvalid, metadataName},
-		"a missing label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
+		"a missing label": {func(e *fleetv1alpha1.HubEvidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
 			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/subject]"},
-		"a missing cluster label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelCluster) },
+		"a missing cluster label": {func(e *fleetv1alpha1.HubEvidence) { delete(e.Labels, fleetv1alpha1.LabelCluster) },
 			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/cluster]"},
-		"another label's value": {func(e *fleetv1alpha1.Evidence) { e.Labels[fleetv1alpha1.LabelType] = "other" },
+		"another label's value": {func(e *fleetv1alpha1.HubEvidence) { e.Labels[fleetv1alpha1.LabelType] = "other" },
 			field.ErrorTypeInvalid, "metadata.labels[fleet.vexplain.bedag.ch/type]"},
-		"an extra label": {func(e *fleetv1alpha1.Evidence) { e.Labels["team"] = "a" }, "", ""},
+		"an extra label": {func(e *fleetv1alpha1.HubEvidence) { e.Labels["team"] = "a" }, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := record(ptr.To(clusterA))

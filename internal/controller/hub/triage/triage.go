@@ -104,7 +104,7 @@ const finalizer = "triage.vexplain.bedag.ch/investigation"
 
 // The controller's Evidence, an evidence.Hub, lists and watches the hub's records, the heartbeats whole and the others'
 // metadata, and lists the records of a case.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=list;watch
 
 // Register sets up the Investigation controller with the manager, and the tick that makes it look at every
 // Investigation again, the Assessment controller, which hands the cases out and says what counts of each, and the

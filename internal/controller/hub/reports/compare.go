@@ -225,7 +225,7 @@ func (b *Builder) drifted(ctx context.Context) []string {
 // versions returns the version of each labelled report that c holds, by key, from lists of their metadata.
 func versions(ctx context.Context, c client.Client) (map[client.ObjectKey]string, error) {
 	held := map[client.ObjectKey]string{}
-	for _, kind := range []string{"ReportList", "ClusterReportList"} {
+	for _, kind := range []string{"ResourceReportList", "ClusterResourceReportList"} {
 		var next string
 		for {
 			page := &metav1.PartialObjectMetadataList{}
@@ -439,7 +439,7 @@ type rewrite struct {
 func (w *writer) list(ctx context.Context) error {
 	var next string
 	for {
-		var page clusterv1alpha1.ReportList
+		var page clusterv1alpha1.ResourceReportList
 		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
 			return fmt.Errorf("list the cluster's Reports: %w", err)
 		}
@@ -451,7 +451,7 @@ func (w *writer) list(ctx context.Context) error {
 		}
 	}
 	for {
-		var page clusterv1alpha1.ClusterReportList
+		var page clusterv1alpha1.ClusterResourceReportList
 		if err := w.c.List(ctx, &page, managed, client.Limit(reportPage), client.Continue(next)); err != nil {
 			return fmt.Errorf("list the cluster's ClusterReports: %w", err)
 		}
@@ -609,11 +609,11 @@ func (w *writer) log(ctx context.Context) {
 // returns its metadata and what it holds.
 func get(ctx context.Context, c client.Reader, key client.ObjectKey) (metav1.ObjectMeta, Content, error) {
 	if key.Namespace == "" {
-		var r clusterv1alpha1.ClusterReport
+		var r clusterv1alpha1.ClusterResourceReport
 		err := c.Get(ctx, key, &r)
 		return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
 	}
-	var r clusterv1alpha1.Report
+	var r clusterv1alpha1.ResourceReport
 	err := c.Get(ctx, key, &r)
 	return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
 }
@@ -624,9 +624,9 @@ func newReport(metadata metav1.ObjectMeta, c Content) client.Object {
 	metadata.Labels = maps.Clone(metadata.Labels)
 	metav1.SetMetaDataLabel(&metadata, ManagedByLabel, ManagedBy)
 	if metadata.Namespace == "" {
-		return &clusterv1alpha1.ClusterReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+		return &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 	}
-	return &clusterv1alpha1.Report{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
+	return &clusterv1alpha1.ResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 }
 
 // current says whether a report of metadata holding have is the one that the builder wants: labelled, and holding

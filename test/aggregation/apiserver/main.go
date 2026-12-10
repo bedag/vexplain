@@ -66,7 +66,7 @@ func run() error {
 	// the kind, and needs no conversion functions.
 	for _, version := range []string{groupVersion.Version, runtime.APIVersionInternal} {
 		scheme.AddKnownTypes(schema.GroupVersion{Group: groupVersion.Group, Version: version},
-			&clusterv1alpha1.Evidence{}, &clusterv1alpha1.EvidenceList{})
+			&clusterv1alpha1.SpokeEvidence{}, &clusterv1alpha1.SpokeEvidenceList{})
 	}
 	metav1.AddToGroupVersion(scheme, groupVersion)
 	codecs := serializer.NewCodecFactory(scheme)
@@ -115,7 +115,7 @@ type evidences struct {
 	events *watch.Broadcaster
 
 	mu      sync.Mutex
-	objects map[string]*clusterv1alpha1.Evidence
+	objects map[string]*clusterv1alpha1.SpokeEvidence
 	version uint64
 }
 
@@ -123,12 +123,12 @@ func newEvidences() *evidences {
 	return &evidences{
 		TableConvertor: rest.NewDefaultTableConvertor(resource),
 		events:         watch.NewBroadcaster(100, watch.WaitIfChannelFull),
-		objects:        map[string]*clusterv1alpha1.Evidence{},
+		objects:        map[string]*clusterv1alpha1.SpokeEvidence{},
 	}
 }
 
-func (*evidences) New() runtime.Object     { return &clusterv1alpha1.Evidence{} }
-func (*evidences) NewList() runtime.Object { return &clusterv1alpha1.EvidenceList{} }
+func (*evidences) New() runtime.Object     { return &clusterv1alpha1.SpokeEvidence{} }
+func (*evidences) NewList() runtime.Object { return &clusterv1alpha1.SpokeEvidenceList{} }
 func (s *evidences) Destroy()              { s.events.Shutdown() }
 func (*evidences) NamespaceScoped() bool   { return false }
 func (*evidences) GetSingularName() string { return "evidence" }
@@ -141,7 +141,7 @@ func (s *evidences) Create(ctx context.Context, obj runtime.Object, createValida
 			return nil, err
 		}
 	}
-	evidence := obj.(*clusterv1alpha1.Evidence)
+	evidence := obj.(*clusterv1alpha1.SpokeEvidence)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, taken := s.objects[evidence.Name]; taken {
@@ -166,7 +166,7 @@ func (s *evidences) Get(_ context.Context, name string, _ *metav1.GetOptions) (r
 func (s *evidences) List(_ context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := &clusterv1alpha1.EvidenceList{ListMeta: metav1.ListMeta{ResourceVersion: strconv.FormatUint(s.version, 10)}}
+	list := &clusterv1alpha1.SpokeEvidenceList{ListMeta: metav1.ListMeta{ResourceVersion: strconv.FormatUint(s.version, 10)}}
 	for _, evidence := range s.objects {
 		if selects(options, evidence) {
 			list.Items = append(list.Items, *evidence.DeepCopy())
@@ -191,7 +191,7 @@ func (s *evidences) Watch(_ context.Context, options *metainternalversion.ListOp
 		return nil, err
 	}
 	return watch.Filter(w, func(event watch.Event) (watch.Event, bool) {
-		evidence := event.Object.(*clusterv1alpha1.Evidence)
+		evidence := event.Object.(*clusterv1alpha1.SpokeEvidence)
 		if !selects(options, evidence) {
 			return event, false
 		}
@@ -201,6 +201,6 @@ func (s *evidences) Watch(_ context.Context, options *metainternalversion.ListOp
 }
 
 // selects reports whether the field selector of options, which can name metadata.name, selects evidence.
-func selects(options *metainternalversion.ListOptions, evidence *clusterv1alpha1.Evidence) bool {
+func selects(options *metainternalversion.ListOptions, evidence *clusterv1alpha1.SpokeEvidence) bool {
 	return options.FieldSelector == nil || options.FieldSelector.Matches(fields.Set{"metadata.name": evidence.Name})
 }

@@ -76,7 +76,7 @@ const (
 	resAssessments   = "assessments"
 	resVerdicts      = "verdicts"
 	resLedgerEntries = "ledgerentries"
-	resEvidences     = "evidences"
+	resEvidences     = "hubevidences"
 
 	imageGroup = "vexplain.bedag.ch"
 	imageKind  = "Image"

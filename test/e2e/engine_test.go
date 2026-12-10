@@ -68,7 +68,7 @@ var cve = map[string]string{"vulnerabilityID": "CVE-2026-1111", "packageID": "pk
 // them left: the role review gains and loses rules as they go.
 var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 	// grantsOfBroad is the record of the grants of the broad Role, which a spec deletes.
-	var grantsOfBroad *fleetv1alpha1.Evidence
+	var grantsOfBroad *fleetv1alpha1.HubEvidence
 
 	BeforeAll(func() {
 		ctx := context.Background()
@@ -105,7 +105,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 		grantsOfBroad = record(grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"}))
 		findings := record(findingsType, image, map[string]any{"vulnerabilities": []any{cve}})
 		findings.CoveragePercent = ptr.To[int32](100)
-		for _, e := range []*fleetv1alpha1.Evidence{
+		for _, e := range []*fleetv1alpha1.HubEvidence{
 			record(grantsType, role("viewer"),
 				grants(false, []string{"get", "list"}, []string{"pods", "secrets"})),
 			record(grantsType, role("platform-view"), grants(true, nil, nil)),
@@ -252,7 +252,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 
 	It("removes the results of a subject whose last record goes", func() {
 		Expect(k8s.Delete(context.Background(),
-			&fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: grantsOfBroad.Name}})).To(Succeed())
+			&fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: grantsOfBroad.Name}})).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, roleReview))).To(ConsistOf(
 				HaveField("Resource", role("viewer")), HaveField("Resource", role("platform-view"))))
@@ -406,10 +406,10 @@ func inTeamA(group, kind, name string) fleetv1alpha1.ObjectRef {
 // record returns an Evidence of evidenceType that the collector e2e delivered from cluster-a about subject, with data,
 // naming resources, with the name and the labels that its fields give it.
 func record(evidenceType string, subject fleetv1alpha1.ObjectRef, data any,
-	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.Evidence {
+	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.HubEvidence {
 	raw, err := json.Marshal(data)
 	Expect(err).NotTo(HaveOccurred())
-	e := &fleetv1alpha1.Evidence{
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster:   ptr.To(clusterA),
 		Type:      evidenceType,
 		Source:    e2eSource,

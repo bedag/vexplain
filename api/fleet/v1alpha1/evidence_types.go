@@ -105,7 +105,7 @@ func EvidenceName(evidenceType string, subject ObjectRef, source string, cluster
 
 // DerivedLabels returns the labels that e's fields give it: LabelSource, LabelCluster where the record sets a cluster,
 // LabelSubject and LabelType.
-func (e Evidence) DerivedLabels() map[string]string {
+func (e HubEvidence) DerivedLabels() map[string]string {
 	labels := map[string]string{
 		LabelSource:  e.Source,
 		LabelSubject: e.Subject.LabelValue(),
@@ -118,7 +118,7 @@ func (e Evidence) DerivedLabels() map[string]string {
 }
 
 // Identify sets e's name and derived labels from its fields, keeping the labels that others set.
-func (e *Evidence) Identify() {
+func (e *HubEvidence) Identify() {
 	e.Name = EvidenceName(e.Type, e.Subject, e.Source, e.Cluster)
 	if e.Labels == nil {
 		e.Labels = map[string]string{}
@@ -126,14 +126,14 @@ func (e *Evidence) Identify() {
 	maps.Copy(e.Labels, e.DerivedLabels())
 }
 
-// Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.
+// HubEvidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.
 //
 // Its name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster
-// sets the same one as the record. Evidence keeps no managed fields, so that the API server never walks bulky data to
+// sets the same one as the record. HubEvidence keeps no managed fields, so that the API server never walks bulky data to
 // track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply
-// of an Evidence.
+// of an HubEvidence.
 // +kubebuilder:object:root=true
-type Evidence struct {
+type HubEvidence struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.
 	// +optional
@@ -189,13 +189,13 @@ type Evidence struct {
 	BinaryData []byte `json:"binaryData,omitempty"`
 }
 
-// EvidenceList is a list of Evidence.
+// HubEvidenceList is a list of Evidence.
 // +kubebuilder:object:root=true
-type EvidenceList struct {
+type HubEvidenceList struct {
 	metav1.TypeMeta `json:",inline"`
 	// +optional
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the records.
 	// +optional
-	Items []Evidence `json:"items"`
+	Items []HubEvidence `json:"items"`
 }

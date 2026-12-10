@@ -86,6 +86,8 @@ type apiServer struct {
 	groupVersion string
 	// evidences is the resource of its Evidence, as kubectl names it.
 	evidences string
+	// listKind is the kind of a list of its Evidence.
+	listKind string
 	// list is a typed list of its Evidence, for a watch.
 	list client.ObjectList
 	// fields are what its Evidence sets besides what every group's Evidence does.
@@ -101,16 +103,18 @@ var (
 		pods:         client.MatchingLabels{componentLabel: "spoke-apiserver"},
 		apiService:   "apiservice/v1alpha1.cluster.vexplain.bedag.ch",
 		groupVersion: clusterv1alpha1.SchemeGroupVersion.String(),
-		evidences:    "evidences.cluster.vexplain.bedag.ch",
-		list:         &clusterv1alpha1.EvidenceList{},
+		evidences:    "spokeevidences.cluster.vexplain.bedag.ch",
+		listKind:     "SpokeEvidenceList",
+		list:         &clusterv1alpha1.SpokeEvidenceList{},
 	}
 	hubServer = apiServer{
 		deployment:   "vexplain-hub-apiserver",
 		pods:         client.MatchingLabels{componentLabel: "hub-apiserver"},
 		apiService:   "apiservice/v1alpha1.fleet.vexplain.bedag.ch",
 		groupVersion: fleetv1alpha1.SchemeGroupVersion.String(),
-		evidences:    "evidences.fleet.vexplain.bedag.ch",
-		list:         &fleetv1alpha1.EvidenceList{},
+		evidences:    "hubevidences.fleet.vexplain.bedag.ch",
+		listKind:     "HubEvidenceList",
+		list:         &fleetv1alpha1.HubEvidenceList{},
 		// The hub holds what each cluster delivered: here, what cluster-a delivered about an image that a Deployment
 		// there runs.
 		fields: map[string]any{"cluster": clusterA, "resources": []any{deployment(shop)}},
@@ -195,11 +199,11 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		owner := "--as=system:serviceaccount:team-a:owner"
 		// The role view gains the reports by aggregation, which takes a moment after the install.
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a", owner)
+			out, err := kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-a", owner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			g.Expect(out).To(ContainSubstring("deployment-shop"))
 		}).Should(Succeed())
-		out, err = kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-b", owner)
+		out, err = kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-b", owner)
 		Expect(err).To(HaveOccurred())
 		Expect(out).To(ContainSubstring("Forbidden"))
 		out, err = kubectl("", "get", spokeServer.evidences, owner)
@@ -219,7 +223,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		// The namespace controller lets a namespace go once it has deleted what the namespace held, as discovery names
 		// it: a report that discovery missed would outlive its namespace.
 		Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: "e2e-deletion", Name: "deployment-shop"},
-			&clusterv1alpha1.Report{})).To(Satisfy(apierrors.IsNotFound))
+			&clusterv1alpha1.ResourceReport{})).To(Satisfy(apierrors.IsNotFound))
 	})
 
 	It("reports the largest Evidence each server admits to a metadata-only watch, and serves its body to a get", func() {
@@ -237,10 +241,10 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			gzipped  bool
 			evidence client.Object
 		}{
-			{spokeServer, "sbom-30mib", 30 << 20, false, &clusterv1alpha1.Evidence{}},
-			{spokeServer, "sbom-32mib-gzipped", 32 << 20, true, &clusterv1alpha1.Evidence{}},
-			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1alpha1.Evidence{}},
-			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1alpha1.Evidence{}},
+			{spokeServer, "sbom-30mib", 30 << 20, false, &clusterv1alpha1.SpokeEvidence{}},
+			{spokeServer, "sbom-32mib-gzipped", 32 << 20, true, &clusterv1alpha1.SpokeEvidence{}},
+			{hubServer, "sbom-48mib", 48 << 20, false, &fleetv1alpha1.HubEvidence{}},
+			{hubServer, "sbom-50mib-gzipped", 50 << 20, true, &fleetv1alpha1.HubEvidence{}},
 		} {
 			By("storing " + r.name + " in " + r.server.deployment)
 			name := nameOf(r.server, r.name)
@@ -261,7 +265,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			// An informer relists as a list of metadata alone, which client-go takes only as PartialObjectMetadata: the
 			// record is there, without its body.
 			var listed metav1.PartialObjectMetadataList
-			listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(r.server.groupVersion, "EvidenceList"))
+			listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(r.server.groupVersion, r.server.listKind))
 			Expect(k8s.List(context.Background(), &listed)).To(Succeed())
 			Expect(listed.Items).To(ContainElement(HaveField("Name", name)))
 
@@ -320,7 +324,7 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		}
 	})
 
-	It("refuses a server-side apply of Evidence, which writers create or update", func() {
+	It("refuses a server-side apply of an evidence resource, which writers create or update", func() {
 		for _, s := range apiServers {
 			By("applying an Evidence to " + s.deployment)
 			manifest, _ := bigEvidence(s.groupVersion, applied, 0, s.fields)
@@ -351,9 +355,9 @@ summary: {pass: 0, fail: 0, warn: 0, error: 0, skip: 0}
 func dataOf(obj runtime.Object) any {
 	var raw, binary []byte
 	switch e := obj.(type) {
-	case *clusterv1alpha1.Evidence:
+	case *clusterv1alpha1.SpokeEvidence:
 		raw, binary = e.Data.Raw, e.BinaryData
-	case *fleetv1alpha1.Evidence:
+	case *fleetv1alpha1.HubEvidence:
 		raw, binary = e.Data.Raw, e.BinaryData
 	default:
 		Fail(fmt.Sprintf("%T is no typed Evidence", obj))

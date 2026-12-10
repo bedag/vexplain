@@ -221,12 +221,11 @@ Kubernetes object in `subject` and `resources`, and a cluster's collector names 
 kubectl reads the records, by their source for instance:
 
 ```sh
-kubectl get evidences.cluster.vexplain.bedag.ch -l cluster.vexplain.bedag.ch/source=hello
+kubectl get spokeevidences -l cluster.vexplain.bedag.ch/source=hello
 ```
 
 The columns are the type, the subject, the source, the coverage and the age of the record's `time`. On the hub,
-`evidences.fleet.vexplain.bedag.ch` adds the cluster: write the group in full, since the hub serves `evidences` in both
-groups. A small record shows its data as JSON, and a compressed one `binaryData`.
+`hubevidences` adds the cluster. A small record shows its data as JSON, and a compressed one `binaryData`.
 
 ## Streams
 
@@ -751,7 +750,7 @@ leaves out. None of their stream types has a maximum age.
   SBOM and its image contents, does the same:
 
   ```sh
-  kubectl delete evidences.fleet.vexplain.bedag.ch \
+  kubectl delete hubevidences \
     -l fleet.vexplain.bedag.ch/source=scanner,fleet.vexplain.bedag.ch/subject=<label>
   ```
 

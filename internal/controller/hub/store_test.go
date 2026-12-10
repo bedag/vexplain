@@ -59,9 +59,9 @@ func exploited(id string, yes bool) collector.Record {
 }
 
 // storedEvidence returns the record of the name that the hub holds.
-func storedEvidence(t *testing.T, c client.Reader, name string) fleetv1alpha1.Evidence {
+func storedEvidence(t *testing.T, c client.Reader, name string) fleetv1alpha1.HubEvidence {
 	t.Helper()
-	var e fleetv1alpha1.Evidence
+	var e fleetv1alpha1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &e))
 	return e
 }
@@ -184,7 +184,7 @@ func TestAHubCollectorWritesIntoTheHubStore(t *testing.T) {
 	obj := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited}}
 	rt.Sync(obj, declaredByKnownExploited(false))
 
-	var heartbeat fleetv1alpha1.Evidence
+	var heartbeat fleetv1alpha1.HubEvidence
 	require.Eventually(t, func() bool {
 		return c.Get(t.Context(), client.ObjectKey{Name: heartbeatIn(s, knownExploited)}, &heartbeat) == nil
 	}, 30*time.Second, 20*time.Millisecond, "the heartbeat doesn't land in the hub")
@@ -238,7 +238,7 @@ func TestAnAnswerIsLeftToTheOperationsThatWroteIt(t *testing.T) {
 		},
 	})
 	gone := func(name string) bool {
-		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1alpha1.Evidence{}))
+		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1alpha1.HubEvidence{}))
 	}
 
 	rt.Sync(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited}}, declaredByKnownExploited(true))

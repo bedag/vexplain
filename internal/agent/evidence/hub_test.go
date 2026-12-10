@@ -92,7 +92,7 @@ func write(t *testing.T, c client.Client, r collector.Record, source, cluster st
 	t.Helper()
 	e, err := records.FleetEvidence(r, source, cluster)
 	require.NoError(t, err)
-	var held fleetv1alpha1.Evidence
+	var held fleetv1alpha1.HubEvidence
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(e), &held); err != nil {
 		require.NoError(t, client.IgnoreNotFound(err))
 		require.NoError(t, c.Create(t.Context(), e))
@@ -155,7 +155,7 @@ func TestRecordsAreReadByTheirSubjectAndType(t *testing.T) {
 	name := write(t, c, about(sbom, firstImage, now, bulky), scanner, "")
 	write(t, c, about(sbom, otherImage, now, `{"packages": []}`), scanner, "")
 	write(t, c, about(attest, firstImage, now, `{"verdict": "good"}`), scanner, "")
-	var stored fleetv1alpha1.Evidence
+	var stored fleetv1alpha1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &stored))
 	require.NotEmpty(t, stored.BinaryData, "the record is stored gzipped")
 
@@ -188,7 +188,7 @@ func (l listsAnother) List(ctx context.Context, list client.ObjectList, opts ...
 	if err := l.WithWatch.List(ctx, list, opts...); err != nil {
 		return err
 	}
-	if held, ok := list.(*fleetv1alpha1.EvidenceList); ok && len(held.Items) > 0 {
+	if held, ok := list.(*fleetv1alpha1.HubEvidenceList); ok && len(held.Items) > 0 {
 		another := held.Items[0].DeepCopy()
 		another.Name, another.Subject = "another", fleetOf(otherImage)
 		held.Items = append(held.Items, *another)
@@ -329,7 +329,7 @@ func TestStalenessAgreesWithTheEngine(t *testing.T) {
 // gathered returns the catalog of the heartbeats in the hub of c, as the engine's hub gathers it at now.
 func gathered(t *testing.T, c client.Client) *catalog.Catalog {
 	t.Helper()
-	var list fleetv1alpha1.EvidenceList
+	var list fleetv1alpha1.HubEvidenceList
 	require.NoError(t, c.List(t.Context(), &list,
 		client.MatchingLabels{fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(sdkevidence.TypeCollector)}))
 	cat := catalog.New()
@@ -817,7 +817,7 @@ func TestAChangedRecordNamesItsSubject(t *testing.T) {
 	heartbeat(t, c, scanner, "", now.Add(time.Minute), typeOf(attest, time.Hour))
 	write(t, c, about(attest, otherImage, now, `{"verdict": "bad"}`), scanner, "")
 	require.Equal(t, fleetOf(otherImage).LabelValue(), next(), "a record whose data changed")
-	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 	require.Equal(t, image.LabelValue(), next(), "a record deleted")
 	// Of a record held before the start too.
 	other, err := records.FleetEvidence(about(attest, otherImage, now, `{}`), scanner, "")

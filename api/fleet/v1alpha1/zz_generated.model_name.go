@@ -21,13 +21,13 @@ limitations under the License.
 package v1alpha1
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in Evidence) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.Evidence"
+func (in HubEvidence) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.HubEvidence"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceList"
+func (in HubEvidenceList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.HubEvidenceList"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.

@@ -22,16 +22,16 @@ stored object. The groups offer no protobuf, so clients that ask for it get JSON
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`.
 
-Phase 5 added the reports. The hub keeps a `Report` per resource in the resource's namespace, readable by the
-namespace's viewers with `kubectl get reports.cluster.vexplain.bedag.ch -n <namespace>`, and a `ClusterReport` per
+Phase 5 added the reports. The hub keeps a `ResourceReport` per resource in the resource's namespace, readable by the
+namespace's viewers with `kubectl get resourcereports -n <namespace>`, and a `ClusterResourceReport` per
 cluster-scoped resource for admins and the SOC. Each lists the resource's results with a summary that counts them. An
 owner finds the report of one resource by the resource's kind and name:
 
 ```sh
-kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop
+kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop
 ```
 
-Write the full resource name, since `reports` alone can mean another group's kind. A report that would be too large
+Each kind's name says whose server holds it, so `kubectl get evidence` or `kubectl get report` finds nothing of vexplain's. A report that would be too large
 for the spoke keeps the most cautious results, failures first, and its summary still counts every result. The hub
 writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from 1.34
 the garbage collector never deletes a result that the engine has just given to a re-created playbook.
@@ -46,11 +46,10 @@ collectors: workloads, network-reach and config-secrets in each cluster, the sca
 kubectl lists each record with its type, subject, source, coverage and age:
 
 ```sh
-kubectl get evidences.cluster.vexplain.bedag.ch -l cluster.vexplain.bedag.ch/source=workloads
+kubectl get spokeevidences -l cluster.vexplain.bedag.ch/source=workloads
 ```
 
-On the hub, `evidences.fleet.vexplain.bedag.ch` holds the fleet's evidence, with each record's cluster: write the group
-in full, since both groups serve `evidences` there. [How to write a collector](docs/collectors.md) describes the
+On the hub, `hubevidences` holds the fleet's evidence, with each record's cluster. [How to write a collector](docs/collectors.md) describes the
 contract and the built-in collectors.
 
 - In every mode, the manager runs the controllers of `OperatorConfig` and `Collector`, which reads

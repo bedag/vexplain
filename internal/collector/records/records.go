@@ -52,11 +52,11 @@ func malformed(format string, args ...any) error {
 
 // ClusterEvidence returns r from source as a spoke stores it: identified, its data in data up to
 // collector.CompressAbove and gzipped in binaryData above, and the digest annotation.
-func ClusterEvidence(r collector.Record, source string) (*clusterv1alpha1.Evidence, error) {
+func ClusterEvidence(r collector.Record, source string) (*clusterv1alpha1.SpokeEvidence, error) {
 	if r.Subject.Cluster != "" {
 		return nil, malformed("a spoke's record is about its own cluster, and the subject names %q", r.Subject.Cluster)
 	}
-	e := &clusterv1alpha1.Evidence{
+	e := &clusterv1alpha1.SpokeEvidence{
 		Type: r.Type, Source: source, Time: metav1.NewTime(r.Time), CoveragePercent: r.CoveragePercent,
 		Subject: clusterRef(r.Subject),
 	}
@@ -81,8 +81,8 @@ func ClusterEvidence(r collector.Record, source string) (*clusterv1alpha1.Eviden
 }
 
 // FleetEvidence returns r as the hub stores it; cluster is "" for what the hub produces.
-func FleetEvidence(r collector.Record, source, cluster string) (*fleetv1alpha1.Evidence, error) {
-	e := &fleetv1alpha1.Evidence{
+func FleetEvidence(r collector.Record, source, cluster string) (*fleetv1alpha1.HubEvidence, error) {
+	e := &fleetv1alpha1.HubEvidence{
 		Type: r.Type, Source: source, Time: metav1.NewTime(r.Time), CoveragePercent: r.CoveragePercent,
 		Subject: fleetRef(r.Subject),
 	}

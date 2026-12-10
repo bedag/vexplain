@@ -42,30 +42,33 @@ func definitions() map[string]common.OpenAPIDefinition {
 	return openapi.GetOpenAPIDefinitions(func(path string) spec.Ref { return spec.MustCreateRef(path) })
 }
 
+// evidenceKinds are the kind of the evidence of each group's package.
+var evidenceKinds = map[string]string{clusterPkg: "SpokeEvidence", fleetPkg: "HubEvidence"}
+
 var evidenceRequired = []string{"type", fSource, fTime, fSubject}
 
 // requiredFields are the fields that each kind's schema requires; the API servers' strategies enforce the rest of the bounds.
 var requiredFields = map[string][]string{
-	clusterPkg + "ObjectRef":     {fKind, fName},
-	clusterPkg + "Evidence":      evidenceRequired,
-	clusterPkg + "ReportScope":   {"apiVersion", fKind, fName},
-	clusterPkg + "ReportSummary": {"pass", "fail", "warn", "error", "skip"},
-	clusterPkg + "ReportResult":  {fSource, "policy", "result"},
-	clusterPkg + "Report":        {"scope", "summary"},
-	clusterPkg + "ClusterReport": {"scope", "summary"},
-	fleetPkg + "ObjectRef":       {fKind, fName},
-	fleetPkg + "Evidence":        evidenceRequired,
-	fleetPkg + "Result":          {"playbook", fSubject, "resource", "outcome", fTime},
-	fleetPkg + "LedgerEntry":     {"assessment", "attempt", "id", "entryKind", "callResult", fTime},
-	fleetPkg + "LedgerRecord":    evidenceRequired,
+	clusterPkg + "ObjectRef":             {fKind, fName},
+	clusterPkg + "SpokeEvidence":         evidenceRequired,
+	clusterPkg + "ReportScope":           {"apiVersion", fKind, fName},
+	clusterPkg + "ReportSummary":         {"pass", "fail", "warn", "error", "skip"},
+	clusterPkg + "ReportResult":          {fSource, "policy", "result"},
+	clusterPkg + "ResourceReport":        {"scope", "summary"},
+	clusterPkg + "ClusterResourceReport": {"scope", "summary"},
+	fleetPkg + "ObjectRef":               {fKind, fName},
+	fleetPkg + "HubEvidence":             evidenceRequired,
+	fleetPkg + "Result":                  {"playbook", fSubject, "resource", "outcome", fTime},
+	fleetPkg + "LedgerEntry":             {"assessment", "attempt", "id", "entryKind", "callResult", fTime},
+	fleetPkg + "LedgerRecord":            evidenceRequired,
 }
 
 func TestEveryKindHasADefinition(t *testing.T) {
 	defs := definitions()
-	for _, k := range []string{"Evidence", "EvidenceList", "Report", "ReportList", "ClusterReport", "ClusterReportList"} {
+	for _, k := range []string{"SpokeEvidence", "SpokeEvidenceList", "ResourceReport", "ResourceReportList", "ClusterResourceReport", "ClusterResourceReportList"} {
 		require.Contains(t, defs, clusterPkg+k)
 	}
-	for _, k := range []string{"Evidence", "EvidenceList", "Result", "ResultList", "LedgerEntry", "LedgerEntryList"} {
+	for _, k := range []string{"HubEvidence", "HubEvidenceList", "Result", "ResultList", "LedgerEntry", "LedgerEntryList"} {
 		require.Contains(t, defs, fleetPkg+k)
 	}
 }
@@ -89,8 +92,8 @@ func TestEachKindRequiresItsFields(t *testing.T) {
 
 func TestTheTypeOfEvidenceFollowsTheSDKsPattern(t *testing.T) {
 	defs := definitions()
-	for _, pkg := range []string{clusterPkg, fleetPkg} {
-		require.Equal(t, evidence.TypePattern, defs[pkg+"Evidence"].Schema.Properties["type"].Pattern, pkg)
+	for pkg, kind := range evidenceKinds {
+		require.Equal(t, evidence.TypePattern, defs[pkg+kind].Schema.Properties["type"].Pattern, pkg)
 	}
 	require.Equal(t, evidence.TypePattern, defs[fleetPkg+"LedgerRecord"].Schema.Properties["type"].Pattern)
 }
@@ -147,8 +150,8 @@ func TestTheServersNamerFindsEveryKind(t *testing.T) {
 }
 
 func TestEvidenceDataIsAtomicForMerge(t *testing.T) {
-	for _, pkg := range []string{clusterPkg, fleetPkg} {
-		data := definitions()[pkg+"Evidence"].Schema.Properties["data"]
+	for pkg, kind := range evidenceKinds {
+		data := definitions()[pkg+kind].Schema.Properties["data"]
 		require.Equal(t, "atomic", data.Extensions["x-kubernetes-map-type"], pkg)
 	}
 }

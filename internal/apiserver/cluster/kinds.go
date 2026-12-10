@@ -42,18 +42,19 @@ func scopeFields(scope v1alpha1.ReportScope) fields.Set {
 	return fields.Set{"scope.kind": scope.Kind, "scope.name": scope.Name}
 }
 
-// Kinds returns the kinds of the group: evidences and clusterreports, which are cluster-scoped, and
-// reports, which are namespaced.
+// Kinds returns the kinds of the group: spokeevidences and clusterresourcereports, which are cluster-scoped, and
+// resourcereports, which are namespaced.
 func Kinds() []registry.Kind {
 	group := v1alpha1.SchemeGroupVersion.Group
 	return []registry.Kind{{
-		Resource:   schema.GroupResource{Group: group, Resource: "evidences"},
-		Singular:   "evidence",
-		New:        func() runtime.Object { return &v1alpha1.Evidence{} },
-		NewList:    func() runtime.Object { return &v1alpha1.EvidenceList{} },
-		Definition: v1alpha1.Evidence{}.OpenAPIModelName(),
+		Resource:   schema.GroupResource{Group: group, Resource: "spokeevidences"},
+		Singular:   "spokeevidence",
+		ShortNames: []string{"sev"},
+		New:        func() runtime.Object { return &v1alpha1.SpokeEvidence{} },
+		NewList:    func() runtime.Object { return &v1alpha1.SpokeEvidenceList{} },
+		Definition: v1alpha1.SpokeEvidence{}.OpenAPIModelName(),
 		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
-			e := *obj.(*v1alpha1.Evidence)
+			e := *obj.(*v1alpha1.SpokeEvidence)
 			var errs field.ErrorList
 			e.Data, errs = registry.StandInData(e.Data)
 			e.BinaryData = nil // the request limit bounds it, and the server never decodes it
@@ -61,7 +62,7 @@ func Kinds() []registry.Kind {
 		},
 		KeepsNoManagedFields: true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			e := obj.(*v1alpha1.Evidence)
+			e := obj.(*v1alpha1.SpokeEvidence)
 			errs := registry.EvidenceForm(e.Data, e.BinaryData, (*string)(e.DataContentEncoding))
 			// The copier and a reader find a record by its name and its labels, so a record whose own disagreed with its
 			// fields would hide from them or twin another.
@@ -70,35 +71,36 @@ func Kinds() []registry.Kind {
 		},
 		Columns: []registry.Column{
 			{Definition: registry.StringColumn("Type", "The evidence type."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Type }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.SpokeEvidence).Type }},
 			{Definition: registry.StringColumn("Subject", "What the record is about."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					s := obj.(*v1alpha1.Evidence).Subject
+					s := obj.(*v1alpha1.SpokeEvidence).Subject
 					return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
 				}},
 			{Definition: registry.StringColumn("Source", "The Collector that delivered the record."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Source }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.SpokeEvidence).Source }},
 			{Definition: registry.StringColumn("Coverage", "How much of the subject the record covers."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return registry.CoverageCell(obj.(*v1alpha1.Evidence).CoveragePercent)
+					return registry.CoverageCell(obj.(*v1alpha1.SpokeEvidence).CoveragePercent)
 				}},
 			{Definition: registry.StringColumn("Age", "How long ago the record was made."),
 				Cell: func(obj runtime.Object, now time.Time) any {
-					return registry.AgeCell(obj.(*v1alpha1.Evidence).Time.Time, now)
+					return registry.AgeCell(obj.(*v1alpha1.SpokeEvidence).Time.Time, now)
 				}},
 		},
 	}, {
-		Resource:   schema.GroupResource{Group: group, Resource: "reports"},
-		Singular:   "report",
+		Resource:   schema.GroupResource{Group: group, Resource: "resourcereports"},
+		Singular:   "resourcereport",
+		ShortNames: []string{"rr"},
 		Namespaced: true,
-		New:        func() runtime.Object { return &v1alpha1.Report{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ReportList{} },
-		Definition: v1alpha1.Report{}.OpenAPIModelName(),
-		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.Report).Scope) },
+		New:        func() runtime.Object { return &v1alpha1.ResourceReport{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ResourceReportList{} },
+		Definition: v1alpha1.ResourceReport{}.OpenAPIModelName(),
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ResourceReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
 			// A report in another namespace than its resource's would show that namespace's findings to the viewers of
 			// its own.
-			r := obj.(*v1alpha1.Report)
+			r := obj.(*v1alpha1.ResourceReport)
 			errs := rowKeys(r.Results)
 			if ns := ptr.Deref(r.Scope.Namespace, ""); ns != r.Namespace {
 				errs = append(errs, field.Invalid(scopeNamespace, ns, "must be the report's own namespace"))
@@ -106,14 +108,15 @@ func Kinds() []registry.Kind {
 			return errs
 		},
 	}, {
-		Resource:   schema.GroupResource{Group: group, Resource: "clusterreports"},
-		Singular:   "clusterreport",
-		New:        func() runtime.Object { return &v1alpha1.ClusterReport{} },
-		NewList:    func() runtime.Object { return &v1alpha1.ClusterReportList{} },
-		Definition: v1alpha1.ClusterReport{}.OpenAPIModelName(),
-		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ClusterReport).Scope) },
+		Resource:   schema.GroupResource{Group: group, Resource: "clusterresourcereports"},
+		Singular:   "clusterresourcereport",
+		ShortNames: []string{"crr"},
+		New:        func() runtime.Object { return &v1alpha1.ClusterResourceReport{} },
+		NewList:    func() runtime.Object { return &v1alpha1.ClusterResourceReportList{} },
+		Definition: v1alpha1.ClusterResourceReport{}.OpenAPIModelName(),
+		Fields:     func(obj runtime.Object) fields.Set { return scopeFields(obj.(*v1alpha1.ClusterResourceReport).Scope) },
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			r := obj.(*v1alpha1.ClusterReport)
+			r := obj.(*v1alpha1.ClusterResourceReport)
 			errs := rowKeys(r.Results)
 			if r.Scope.Namespace != nil {
 				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterReport is about a cluster-scoped resource"))

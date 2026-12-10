@@ -168,7 +168,7 @@ func (s *Server) peopleTools() []personTool {
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
 		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without their details, such "+
 			"as an SBOM's documents, and without the fields that the type withholds.", peopleQueryEvidenceArg,
-			right{verbList, fleetGroup, "evidences"}, nil, s.peopleQueryEvidence),
+			right{verbList, fleetGroup, "hubevidences"}, nil, s.peopleQueryEvidence),
 	}
 }
 

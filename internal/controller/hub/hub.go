@@ -66,7 +66,7 @@ const (
 )
 
 // The hub reads its records and keeps its results in the hub API server, and writes no record.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=get;list;watch;create;update;delete
 
 // Options are what a Hub reads through.
@@ -376,7 +376,7 @@ func (h *Hub) observe(name string, r *playbook.Record) {
 // declaration. A heartbeat whose declaration doesn't read never will: it is logged, and leaves its collector out of the
 // catalog, whose records then count as stale.
 func (h *Hub) beat(ctx context.Context, name string) error {
-	var e fleetv1alpha1.Evidence
+	var e fleetv1alpha1.HubEvidence
 	if err := h.reader.Get(ctx, client.ObjectKey{Name: name}, &e); err != nil {
 		return client.IgnoreNotFound(err) // one that went since its envelope was read goes with the cache's next event
 	}
@@ -552,7 +552,7 @@ func atLeast(held, version string) bool {
 // cache whole.
 func evidenceMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
-	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("Evidence"))
+	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidence"))
 	return m
 }
 
@@ -566,6 +566,6 @@ func namespaceMetadata() *metav1.PartialObjectMetadata {
 // evidenceList returns a list of Evidence metadata, as the hub lists its records.
 func evidenceList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }

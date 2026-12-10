@@ -67,7 +67,7 @@ source: workloads
 time: "2026-11-27T10:00:00Z"
 subject: {cluster: cluster-a, group: apps, kind: Deployment, namespace: team-a, name: shop}
 data: {}
-`, &v1alpha1.Evidence{})
+`, &v1alpha1.HubEvidence{})
 }
 
 func TestALedgerEntryKeepsItsShape(t *testing.T) {
@@ -102,8 +102,8 @@ time: "2026-11-28T12:00:00Z"
 
 func TestAddToSchemeRegistersEveryKind(t *testing.T) {
 	apitest.RequireKinds(t, v1alpha1.SchemeGroupVersion, v1alpha1.AddToScheme, map[string]runtime.Object{
-		"Evidence":        &v1alpha1.Evidence{},
-		"EvidenceList":    &v1alpha1.EvidenceList{},
+		"HubEvidence":     &v1alpha1.HubEvidence{},
+		"HubEvidenceList": &v1alpha1.HubEvidenceList{},
 		"Result":          &v1alpha1.Result{},
 		"ResultList":      &v1alpha1.ResultList{},
 		"LedgerEntry":     &v1alpha1.LedgerEntry{},
@@ -112,13 +112,13 @@ func TestAddToSchemeRegistersEveryKind(t *testing.T) {
 }
 
 func TestDeepCopySharesNothing(t *testing.T) {
-	ev := &v1alpha1.Evidence{
+	ev := &v1alpha1.HubEvidence{
 		Time:      metav1.Now(),
 		Resources: []v1alpha1.ObjectRef{{Kind: "Deployment", Name: "shop"}},
 		Data:      runtime.RawExtension{Raw: []byte(`{"a":1}`)},
 	}
 	apitest.RequireDeepCopySharesNothing(t, ev, func(c runtime.Object) {
-		cp := c.(*v1alpha1.Evidence)
+		cp := c.(*v1alpha1.HubEvidence)
 		cp.Data.Raw[2] = 'b'
 		cp.Resources[0].Name = "other"
 	})
@@ -190,7 +190,7 @@ func TestEvidenceNameIsAStableDigestOfItsIdentity(t *testing.T) {
 }
 
 func TestTheHubsLabelsNameSourceClusterSubjectAndType(t *testing.T) {
-	e := v1alpha1.Evidence{
+	e := v1alpha1.HubEvidence{
 		Cluster: ptr.To("local"),
 		Type:    "ch.bedag.vexplain.presence.v1alpha1",
 		Source:  "workloads",

@@ -21,38 +21,18 @@ limitations under the License.
 package v1alpha1
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ClusterReport) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterReport"
+func (in ClusterResourceReport) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterResourceReport"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ClusterReportList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterReportList"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in Evidence) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.Evidence"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in EvidenceList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.EvidenceList"
+func (in ClusterResourceReportList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ClusterResourceReportList"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in ObjectRef) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.cluster.v1alpha1.ObjectRef"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in Report) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.Report"
-}
-
-// OpenAPIModelName returns the OpenAPI model name for this type.
-func (in ReportList) OpenAPIModelName() string {
-	return "ch.bedag.vexplain.cluster.v1alpha1.ReportList"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
@@ -68,4 +48,24 @@ func (in ReportScope) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in ReportSummary) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.cluster.v1alpha1.ReportSummary"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ResourceReport) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ResourceReport"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ResourceReportList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.ResourceReportList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in SpokeEvidence) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.SpokeEvidence"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in SpokeEvidenceList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.cluster.v1alpha1.SpokeEvidenceList"
 }

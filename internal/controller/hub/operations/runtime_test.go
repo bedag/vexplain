@@ -206,7 +206,7 @@ func collectorOf(name string, d *records.Declared) hubCollector {
 }
 
 // heartbeat returns the record of c's heartbeat from cluster, "" for the hub's own, renewed at renewed.
-func heartbeat(t *testing.T, c hubCollector, cluster string, renewed time.Time) *fleetv1alpha1.Evidence {
+func heartbeat(t *testing.T, c hubCollector, cluster string, renewed time.Time) *fleetv1alpha1.HubEvidence {
 	t.Helper()
 	r, err := records.Heartbeat(c.Name, records.DeclarationOf(c.Collector, c.declared, records.Stream{State: "Live"}),
 		renewed)
@@ -348,7 +348,7 @@ func index(t *testing.T, api client.WithWatch, rt *operations.Runtime) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	bodies := hub.NewBodies(api)
-	var held fleetv1alpha1.EvidenceList
+	var held fleetv1alpha1.HubEvidenceList
 	require.NoError(t, api.List(ctx, &held))
 	require.NotEmpty(t, held.ResourceVersion, "a watch from no version would tell of the records again")
 	for _, e := range held.Items {
@@ -358,14 +358,14 @@ func index(t *testing.T, api client.WithWatch, rt *operations.Runtime) {
 			rt.Observe(e.Name, &r)
 		}
 	}
-	w, err := api.Watch(ctx, &fleetv1alpha1.EvidenceList{},
+	w, err := api.Watch(ctx, &fleetv1alpha1.HubEvidenceList{},
 		&client.ListOptions{Raw: &metav1.ListOptions{ResourceVersion: held.ResourceVersion}})
 	require.NoError(t, err)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for event := range w.ResultChan() {
-			e, ok := event.Object.(*fleetv1alpha1.Evidence)
+			e, ok := event.Object.(*fleetv1alpha1.HubEvidence)
 			switch {
 			case !ok:
 			case event.Type == watch.Deleted:
@@ -397,7 +397,7 @@ func start(t *testing.T, rt *operations.Runtime) {
 }
 
 // runs puts the presence of subject into the hub, from workloads of local, as the copier writes it, and returns it.
-func (e *env) runs(t *testing.T, subject playbook.Ref) *fleetv1alpha1.Evidence {
+func (e *env) runs(t *testing.T, subject playbook.Ref) *fleetv1alpha1.HubEvidence {
 	t.Helper()
 	copied, err := records.FleetEvidence(presenceOf(subject), workloads, local)
 	require.NoError(t, err)
@@ -411,9 +411,9 @@ func (e *env) nameOf(source, evidenceType string, subject playbook.Ref) string {
 }
 
 // get returns the record of name that the hub holds; false: none.
-func (e *env) get(t *testing.T, name string) (*fleetv1alpha1.Evidence, bool) {
+func (e *env) get(t *testing.T, name string) (*fleetv1alpha1.HubEvidence, bool) {
 	t.Helper()
-	var got fleetv1alpha1.Evidence
+	var got fleetv1alpha1.HubEvidence
 	err := e.api.Get(t.Context(), client.ObjectKey{Name: name}, &got)
 	if apierrors.IsNotFound(err) {
 		return nil, false
@@ -423,7 +423,7 @@ func (e *env) get(t *testing.T, name string) (*fleetv1alpha1.Evidence, bool) {
 }
 
 // stored waits until the hub holds the record of name, and returns it.
-func (e *env) stored(t *testing.T, name string) *fleetv1alpha1.Evidence {
+func (e *env) stored(t *testing.T, name string) *fleetv1alpha1.HubEvidence {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		_, ok := e.get(t, name)
@@ -436,7 +436,7 @@ func (e *env) stored(t *testing.T, name string) *fleetv1alpha1.Evidence {
 // from returns the names of the records of source that the hub holds, sorted.
 func (e *env) from(t *testing.T, source string) []string {
 	t.Helper()
-	var list fleetv1alpha1.EvidenceList
+	var list fleetv1alpha1.HubEvidenceList
 	require.NoError(t, e.api.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelSource: source}))
 	names := make([]string, len(list.Items))
 	for i, item := range list.Items {
@@ -749,7 +749,7 @@ func TestAnAnswerThatGoesIsAskedAgain(t *testing.T) {
 	e.stored(t, name)
 	e.requireCalls(t, 1)
 
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 
 	e.invoker.call(t, 1).answer(t, sbomOf(image, "openssl"))
 	e.stored(t, name)
@@ -767,7 +767,7 @@ func TestAnAnswerThatLostARecordIsAskedAgain(t *testing.T) {
 	e.stored(t, e.nameOf(scanner, licenses, image))
 	e.requireCalls(t, 1)
 
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 
 	e.invoker.call(t, 1).answer(t, sbomOf(image, "openssl"), licensesOf(image, "MIT"))
 	e.stored(t, name)
@@ -1129,7 +1129,7 @@ func TestATornOnRequestAnswerIsAskedAgain(t *testing.T) {
 	e.stored(t, e.nameOf(reviewer, roleVerdict, admin))
 	e.requireCalls(t, 1)
 
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: note}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: note}}))
 
 	e.invoker.call(t, 1).answer(t, verdictOf(admin), noteOf(admin))
 	e.stored(t, note)
@@ -1150,7 +1150,7 @@ func TestATornOnRequestAnswerIsAskedAgainOnlyWhileFresh(t *testing.T) {
 	e.stored(t, note)
 	e.stored(t, verdict)
 	e.unread.Store(true) // no run reads it, so nothing renews it
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: note}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: note}}))
 
 	e.invoker.call(t, 1).end(status.Error(codes.Unavailable, "the reviewer is down"))
 	e.waitWhy(t, roleVerdict, admin, "review of role-reviewer failed: Unavailable: the reviewer is down")
@@ -1304,7 +1304,7 @@ func TestForgetWaitsForTheHubUnlessItsAPIIsntServed(t *testing.T) {
 type unservedStore struct{ streams.Store }
 
 func (unservedStore) Held(context.Context, string) (map[string]string, error) {
-	return nil, &meta.NoKindMatchError{GroupKind: fleetv1alpha1.SchemeGroupVersion.WithKind("Evidence").GroupKind()}
+	return nil, &meta.NoKindMatchError{GroupKind: fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidence").GroupKind()}
 }
 
 // A failure reaches the findings: through the Hub, a playbook on the image whose findings type is the vulnerable
@@ -1315,7 +1315,7 @@ func TestAFailureNamesItsStatusInTheFindings(t *testing.T) {
 	scanning, matching := collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	copied, err := records.FleetEvidence(presenceOf(image), workloads, local)
 	require.NoError(t, err)
-	for _, e := range []*fleetv1alpha1.Evidence{
+	for _, e := range []*fleetv1alpha1.HubEvidence{
 		heartbeat(t, collectorOf(workloads, workloadsDeclared()), local, time.Now()),
 		heartbeat(t, scanning, "", time.Now()), heartbeat(t, matching, "", time.Now()), copied,
 	} {

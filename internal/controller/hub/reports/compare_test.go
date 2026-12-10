@@ -50,7 +50,7 @@ var shopTeamB = fleetv1alpha1.ObjectRef{
 }
 
 // reports is the resource of Reports, which the spoke names in its refusals.
-var reports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "reports"}
+var reports = schema.GroupResource{Group: clusterv1alpha1.SchemeGroupVersion.Group, Resource: "resourcereports"}
 
 // widget is a Widget of example.com in team-a of cluster-a: a kind that mapper doesn't know.
 func widget(name string) fleetv1alpha1.ObjectRef {
@@ -442,7 +442,7 @@ func TestTwoResourcesOfOneReportNameGetNone(t *testing.T) {
 func TestAReportWithoutTheLabelIsLeftAlone(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	handWritten := &clusterv1alpha1.Report{
+	handWritten := &clusterv1alpha1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Namespace: shopKey.Namespace, Name: "deployment-shop"},
 		Scope:      shopScope,
 		Summary:    summary(0, 1, 0, 0, 0),
@@ -467,7 +467,7 @@ func TestAReportOfAWantedNameIsAdopted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			hub, spoke := servers(t)
 			put(t, hub, fixtures()...)
-			unlabelled := &clusterv1alpha1.Report{
+			unlabelled := &clusterv1alpha1.ResourceReport{
 				ObjectMeta: metav1.ObjectMeta{
 					Namespace: shopKey.Namespace, Name: shopKey.Name, Labels: map[string]string{"example.com/owner": "team-a"},
 					Annotations: map[string]string{"example.com/note": "written by hand"},
@@ -499,7 +499,7 @@ func TestAnEditedReportIsOverwritten(t *testing.T) {
 	b := newBuilder(t, hub, fixed{clusterA: spoke})
 	require.NoError(t, b.compare(t.Context(), clusterA))
 
-	var edited clusterv1alpha1.Report
+	var edited clusterv1alpha1.ResourceReport
 	require.NoError(t, spoke.Get(t.Context(), shopKey, &edited))
 	edited.Results[1].Result = clusterv1alpha1.ResultPass // a stale pass
 	edited.Labels["team"] = "a"
@@ -550,7 +550,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 	inTeamB := *shop.DeepCopy()
 	inTeamB.Namespace = shopTeamB.Namespace
 	inTeamBKey, shopTeamBKey := keyOf(refOf(inTeamB)), keyOf(refOf(shopTeamB))
-	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("Report").GroupKind(), shopKey.Name,
+	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), shopKey.Name,
 		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
 	for _, tc := range []struct {
 		name            string
@@ -582,7 +582,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 			// shop's report holds a pass, under the scope of an older version of its kind, and is to hold a fail: its
 			// update is refused, and admin's comes after it. The report of shop in team-b is to be created and is
 			// refused, and shopTeamB's create comes after it.
-			var older clusterv1alpha1.Report
+			var older clusterv1alpha1.ResourceReport
 			require.NoError(t, spoke.Get(t.Context(), shopKey, &older))
 			older.Scope.APIVersion = "apps/v1beta1"
 			require.NoError(t, spoke.Update(t.Context(), &older))
@@ -594,7 +594,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 
 			refuses := func(obj client.Object) bool {
 				key := client.ObjectKeyFromObject(obj)
-				r, ok := obj.(*clusterv1alpha1.Report)
+				r, ok := obj.(*clusterv1alpha1.ResourceReport)
 				errorRow := ok && len(r.Results) == 1 && r.Results[0].Result == clusterv1alpha1.ResultError
 				return (key == shopKey || key == inTeamBKey) && (tc.refusesErrorRow || !errorRow)
 			}
@@ -722,7 +722,7 @@ func TestAReportChangedBeforeItsDeleteStays(t *testing.T) {
 
 	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-			var taken clusterv1alpha1.Report
+			var taken clusterv1alpha1.ResourceReport
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(obj), &taken))
 			delete(taken.Labels, ManagedByLabel)
 			require.NoError(t, c.Update(ctx, &taken))
@@ -751,7 +751,7 @@ func TestAClusterThatCantBeReadKeepsItsReports(t *testing.T) {
 	// The Reports come first, and the ClusterReports after them: a list of either that fails writes
 	// nothing, whatever the other held.
 	failure := errors.New("the spoke API server is gone")
-	for _, failed := range []client.ObjectList{&clusterv1alpha1.ReportList{}, &clusterv1alpha1.ClusterReportList{}} {
+	for _, failed := range []client.ObjectList{&clusterv1alpha1.ResourceReportList{}, &clusterv1alpha1.ClusterResourceReportList{}} {
 		b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 				if reflect.TypeOf(list) == reflect.TypeOf(failed) {
@@ -839,7 +839,7 @@ func TestADriftCheckQueuesAClusterWhoseReportsChanged(t *testing.T) {
 	require.NoError(t, b.compare(t.Context(), clusterA))
 	require.Empty(t, b.drifted(t.Context()), "after one")
 
-	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.Report{
+	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Namespace: viewerKey.Namespace, Name: viewerKey.Name},
 	}))
 	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "a managed report deleted")
@@ -847,7 +847,7 @@ func TestADriftCheckQueuesAClusterWhoseReportsChanged(t *testing.T) {
 	require.Contains(t, versionsOn(t, spoke), viewerKey, "the next comparison writes it again")
 	require.Empty(t, b.drifted(t.Context()))
 
-	var relabelled clusterv1alpha1.ClusterReport
+	var relabelled clusterv1alpha1.ClusterResourceReport
 	require.NoError(t, spoke.Get(t.Context(), adminKey, &relabelled))
 	relabelled.Labels["example.com/reviewed"] = "yes"
 	require.NoError(t, spoke.Update(t.Context(), &relabelled))

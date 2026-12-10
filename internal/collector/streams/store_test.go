@@ -35,9 +35,9 @@ import (
 )
 
 // stored returns the record of the name that the spoke API server holds.
-func stored(t *testing.T, c client.Reader, name string) clusterv1alpha1.Evidence {
+func stored(t *testing.T, c client.Reader, name string) clusterv1alpha1.SpokeEvidence {
 	t.Helper()
-	var e clusterv1alpha1.Evidence
+	var e clusterv1alpha1.SpokeEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &e))
 	return e
 }
@@ -92,7 +92,7 @@ func TestPutTurnsAlreadyExistsAndNotFoundAround(t *testing.T) {
 	require.JSONEq(t, `{"keys": 3}`, string(stored(t, api, name).Data.Raw))
 
 	require.NoError(t, s.Delete(t.Context(), name))
-	var gone clusterv1alpha1.Evidence
+	var gone clusterv1alpha1.SpokeEvidence
 	require.True(t, apierrors.IsNotFound(api.Get(t.Context(), client.ObjectKey{Name: name}, &gone)))
 }
 

@@ -9,7 +9,7 @@ rules:
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
-  - evidences
+  - hubevidences
   - results
   - ledgerentries
   verbs:

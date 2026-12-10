@@ -57,8 +57,8 @@ const (
 )
 
 // The copier reads the hub's own cluster's evidence through its spoke API server, and writes the copies into the hub's.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=spokeevidences,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=get;list;watch;create;update;delete
 
 // Options are what a Copier reads and writes through.
 type Options struct {
@@ -181,19 +181,19 @@ func (c *Copier) probed(ctx context.Context) bool {
 
 func spokeMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
-	m.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("Evidence"))
+	m.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidence"))
 	return m
 }
 
 func spokeList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidenceList"))
 	return l
 }
 
 func hubList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }
 
@@ -270,7 +270,7 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if name == "" { // a copy that names no record
 		return c.drop(ctx, name, "")
 	}
-	var e clusterv1alpha1.Evidence
+	var e clusterv1alpha1.SpokeEvidence
 	switch err := c.opts.Spoke.Get(ctx, client.ObjectKey{Name: name}, &e); {
 	case apierrors.IsNotFound(err):
 		if c.setHeartbeat(name, nil) {
@@ -325,7 +325,7 @@ func (c *Copier) drop(ctx context.Context, name, keep string) error {
 		if copyName == keep {
 			continue
 		}
-		err := client.IgnoreNotFound(c.opts.Hub.Delete(ctx, &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}}))
+		err := client.IgnoreNotFound(c.opts.Hub.Delete(ctx, &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}}))
 		if err != nil {
 			return err
 		}
@@ -356,7 +356,7 @@ func (c *Copier) setHeartbeat(name string, kinds map[kindKey]bool) bool {
 }
 
 // fleetKinds returns the kinds that the heartbeat e introduces with scope Fleet; none, for one that doesn't decode.
-func fleetKinds(e *clusterv1alpha1.Evidence) map[kindKey]bool {
+func fleetKinds(e *clusterv1alpha1.SpokeEvidence) map[kindKey]bool {
 	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
 	if err != nil {
 		return map[kindKey]bool{}
@@ -375,7 +375,7 @@ func fleetKinds(e *clusterv1alpha1.Evidence) map[kindKey]bool {
 }
 
 // digestOf is the digest of the record e: the one it carries, and else the one that its writer would have set.
-func digestOf(e *clusterv1alpha1.Evidence) (string, error) {
+func digestOf(e *clusterv1alpha1.SpokeEvidence) (string, error) {
 	if d := e.Annotations[records.AnnotationDigest]; d != "" {
 		return d, nil
 	}
@@ -396,12 +396,12 @@ func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
 
 // copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
 // the subject is of a kind in fleet.
-func (c *Copier) copyOf(e *clusterv1alpha1.Evidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.Evidence {
+func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.HubEvidence {
 	cluster := c.clusterName()
 	ref := func(r clusterv1alpha1.ObjectRef) fleetv1alpha1.ObjectRef {
 		return fleetv1alpha1.ObjectRef{Cluster: &cluster, Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 	}
-	cp := &fleetv1alpha1.Evidence{
+	cp := &fleetv1alpha1.HubEvidence{
 		Cluster: &cluster, Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
 		Subject: ref(e.Subject), Data: e.Data, BinaryData: e.BinaryData,
 	}

@@ -33,86 +33,86 @@ import (
 
 func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPIDefinition {
 	return map[string]common.OpenAPIDefinition{
-		v1alpha1.ClusterReport{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ClusterReport(ref),
-		v1alpha1.ClusterReportList{}.OpenAPIModelName():    schema_vexplain_api_cluster_v1alpha1_ClusterReportList(ref),
-		v1alpha1.Evidence{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_Evidence(ref),
-		v1alpha1.EvidenceList{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref),
-		v1alpha1.ObjectRef{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
-		v1alpha1.Report{}.OpenAPIModelName():               schema_vexplain_api_cluster_v1alpha1_Report(ref),
-		v1alpha1.ReportList{}.OpenAPIModelName():           schema_vexplain_api_cluster_v1alpha1_ReportList(ref),
-		v1alpha1.ReportResult{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
-		v1alpha1.ReportScope{}.OpenAPIModelName():          schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
-		v1alpha1.ReportSummary{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
-		fleetv1alpha1.Evidence{}.OpenAPIModelName():        schema_vexplain_api_fleet_v1alpha1_Evidence(ref),
-		fleetv1alpha1.EvidenceList{}.OpenAPIModelName():    schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref),
-		fleetv1alpha1.LedgerEntry{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref),
-		fleetv1alpha1.LedgerEntryList{}.OpenAPIModelName(): schema_vexplain_api_fleet_v1alpha1_LedgerEntryList(ref),
-		fleetv1alpha1.LedgerRecord{}.OpenAPIModelName():    schema_vexplain_api_fleet_v1alpha1_LedgerRecord(ref),
-		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():       schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
-		fleetv1alpha1.Result{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_Result(ref),
-		fleetv1alpha1.ResultList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
-		v1.APIGroup{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_APIGroup(ref),
-		v1.APIGroupList{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_APIGroupList(ref),
-		v1.APIResource{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_APIResource(ref),
-		v1.APIResourceList{}.OpenAPIModelName():            schema_pkg_apis_meta_v1_APIResourceList(ref),
-		v1.APIVersions{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_APIVersions(ref),
-		v1.ApplyOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_ApplyOptions(ref),
-		v1.Condition{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_Condition(ref),
-		v1.CreateOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_CreateOptions(ref),
-		v1.DeleteOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_DeleteOptions(ref),
-		v1.Duration{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_Duration(ref),
-		v1.FieldSelectorRequirement{}.OpenAPIModelName():   schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
-		v1.FieldsV1{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_FieldsV1(ref),
-		v1.GetOptions{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_GetOptions(ref),
-		v1.GroupKind{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_GroupKind(ref),
-		v1.GroupResource{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_GroupResource(ref),
-		v1.GroupVersion{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_GroupVersion(ref),
-		v1.GroupVersionForDiscovery{}.OpenAPIModelName():   schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
-		v1.GroupVersionKind{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_GroupVersionKind(ref),
-		v1.GroupVersionResource{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_GroupVersionResource(ref),
-		v1.InternalEvent{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_InternalEvent(ref),
-		v1.LabelSelector{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_LabelSelector(ref),
-		v1.LabelSelectorRequirement{}.OpenAPIModelName():   schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
-		v1.List{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_List(ref),
-		v1.ListMeta{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_ListMeta(ref),
-		v1.ListOptions{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_ListOptions(ref),
-		v1.ManagedFieldsEntry{}.OpenAPIModelName():         schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
-		v1.MicroTime{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_MicroTime(ref),
-		v1.ObjectMeta{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_ObjectMeta(ref),
-		v1.OwnerReference{}.OpenAPIModelName():             schema_pkg_apis_meta_v1_OwnerReference(ref),
-		v1.PartialObjectMetadata{}.OpenAPIModelName():      schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
-		v1.PartialObjectMetadataList{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
-		v1.Patch{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_Patch(ref),
-		v1.PatchOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_PatchOptions(ref),
-		v1.Preconditions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_Preconditions(ref),
-		v1.RootPaths{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_RootPaths(ref),
-		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():  schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
-		v1.ShardInfo{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_ShardInfo(ref),
-		v1.Status{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_Status(ref),
-		v1.StatusCause{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_StatusCause(ref),
-		v1.StatusDetails{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_StatusDetails(ref),
-		v1.Table{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_Table(ref),
-		v1.TableColumnDefinition{}.OpenAPIModelName():      schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
-		v1.TableOptions{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_TableOptions(ref),
-		v1.TableRow{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_TableRow(ref),
-		v1.TableRowCondition{}.OpenAPIModelName():          schema_pkg_apis_meta_v1_TableRowCondition(ref),
-		v1.Time{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Time(ref),
-		v1.Timestamp{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_Timestamp(ref),
-		v1.TypeMeta{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_TypeMeta(ref),
-		v1.UpdateOptions{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_UpdateOptions(ref),
-		v1.WatchEvent{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_WatchEvent(ref),
-		runtime.RawExtension{}.OpenAPIModelName():          schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
-		runtime.TypeMeta{}.OpenAPIModelName():              schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
-		runtime.Unknown{}.OpenAPIModelName():               schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
-		version.Info{}.OpenAPIModelName():                  schema_k8sio_apimachinery_pkg_version_Info(ref),
+		v1alpha1.ClusterResourceReport{}.OpenAPIModelName():     schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref),
+		v1alpha1.ClusterResourceReportList{}.OpenAPIModelName(): schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref),
+		v1alpha1.ObjectRef{}.OpenAPIModelName():                 schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref),
+		v1alpha1.ReportResult{}.OpenAPIModelName():              schema_vexplain_api_cluster_v1alpha1_ReportResult(ref),
+		v1alpha1.ReportScope{}.OpenAPIModelName():               schema_vexplain_api_cluster_v1alpha1_ReportScope(ref),
+		v1alpha1.ReportSummary{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref),
+		v1alpha1.ResourceReport{}.OpenAPIModelName():            schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref),
+		v1alpha1.ResourceReportList{}.OpenAPIModelName():        schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref),
+		v1alpha1.SpokeEvidence{}.OpenAPIModelName():             schema_vexplain_api_cluster_v1alpha1_SpokeEvidence(ref),
+		v1alpha1.SpokeEvidenceList{}.OpenAPIModelName():         schema_vexplain_api_cluster_v1alpha1_SpokeEvidenceList(ref),
+		fleetv1alpha1.HubEvidence{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref),
+		fleetv1alpha1.HubEvidenceList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_HubEvidenceList(ref),
+		fleetv1alpha1.LedgerEntry{}.OpenAPIModelName():          schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref),
+		fleetv1alpha1.LedgerEntryList{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_LedgerEntryList(ref),
+		fleetv1alpha1.LedgerRecord{}.OpenAPIModelName():         schema_vexplain_api_fleet_v1alpha1_LedgerRecord(ref),
+		fleetv1alpha1.ObjectRef{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_ObjectRef(ref),
+		fleetv1alpha1.Result{}.OpenAPIModelName():               schema_vexplain_api_fleet_v1alpha1_Result(ref),
+		fleetv1alpha1.ResultList{}.OpenAPIModelName():           schema_vexplain_api_fleet_v1alpha1_ResultList(ref),
+		v1.APIGroup{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_APIGroup(ref),
+		v1.APIGroupList{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_APIGroupList(ref),
+		v1.APIResource{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_APIResource(ref),
+		v1.APIResourceList{}.OpenAPIModelName():                 schema_pkg_apis_meta_v1_APIResourceList(ref),
+		v1.APIVersions{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_APIVersions(ref),
+		v1.ApplyOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_ApplyOptions(ref),
+		v1.Condition{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Condition(ref),
+		v1.CreateOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_CreateOptions(ref),
+		v1.DeleteOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_DeleteOptions(ref),
+		v1.Duration{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_Duration(ref),
+		v1.FieldSelectorRequirement{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_FieldSelectorRequirement(ref),
+		v1.FieldsV1{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_FieldsV1(ref),
+		v1.GetOptions{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_GetOptions(ref),
+		v1.GroupKind{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_GroupKind(ref),
+		v1.GroupResource{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_GroupResource(ref),
+		v1.GroupVersion{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_GroupVersion(ref),
+		v1.GroupVersionForDiscovery{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_GroupVersionForDiscovery(ref),
+		v1.GroupVersionKind{}.OpenAPIModelName():                schema_pkg_apis_meta_v1_GroupVersionKind(ref),
+		v1.GroupVersionResource{}.OpenAPIModelName():            schema_pkg_apis_meta_v1_GroupVersionResource(ref),
+		v1.InternalEvent{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_InternalEvent(ref),
+		v1.LabelSelector{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_LabelSelector(ref),
+		v1.LabelSelectorRequirement{}.OpenAPIModelName():        schema_pkg_apis_meta_v1_LabelSelectorRequirement(ref),
+		v1.List{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_List(ref),
+		v1.ListMeta{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_ListMeta(ref),
+		v1.ListOptions{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_ListOptions(ref),
+		v1.ManagedFieldsEntry{}.OpenAPIModelName():              schema_pkg_apis_meta_v1_ManagedFieldsEntry(ref),
+		v1.MicroTime{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_MicroTime(ref),
+		v1.ObjectMeta{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_ObjectMeta(ref),
+		v1.OwnerReference{}.OpenAPIModelName():                  schema_pkg_apis_meta_v1_OwnerReference(ref),
+		v1.PartialObjectMetadata{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_PartialObjectMetadata(ref),
+		v1.PartialObjectMetadataList{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_PartialObjectMetadataList(ref),
+		v1.Patch{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_Patch(ref),
+		v1.PatchOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_PatchOptions(ref),
+		v1.Preconditions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_Preconditions(ref),
+		v1.RootPaths{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_RootPaths(ref),
+		v1.ServerAddressByClientCIDR{}.OpenAPIModelName():       schema_pkg_apis_meta_v1_ServerAddressByClientCIDR(ref),
+		v1.ShardInfo{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_ShardInfo(ref),
+		v1.Status{}.OpenAPIModelName():                          schema_pkg_apis_meta_v1_Status(ref),
+		v1.StatusCause{}.OpenAPIModelName():                     schema_pkg_apis_meta_v1_StatusCause(ref),
+		v1.StatusDetails{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_StatusDetails(ref),
+		v1.Table{}.OpenAPIModelName():                           schema_pkg_apis_meta_v1_Table(ref),
+		v1.TableColumnDefinition{}.OpenAPIModelName():           schema_pkg_apis_meta_v1_TableColumnDefinition(ref),
+		v1.TableOptions{}.OpenAPIModelName():                    schema_pkg_apis_meta_v1_TableOptions(ref),
+		v1.TableRow{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_TableRow(ref),
+		v1.TableRowCondition{}.OpenAPIModelName():               schema_pkg_apis_meta_v1_TableRowCondition(ref),
+		v1.Time{}.OpenAPIModelName():                            schema_pkg_apis_meta_v1_Time(ref),
+		v1.Timestamp{}.OpenAPIModelName():                       schema_pkg_apis_meta_v1_Timestamp(ref),
+		v1.TypeMeta{}.OpenAPIModelName():                        schema_pkg_apis_meta_v1_TypeMeta(ref),
+		v1.UpdateOptions{}.OpenAPIModelName():                   schema_pkg_apis_meta_v1_UpdateOptions(ref),
+		v1.WatchEvent{}.OpenAPIModelName():                      schema_pkg_apis_meta_v1_WatchEvent(ref),
+		runtime.RawExtension{}.OpenAPIModelName():               schema_k8sio_apimachinery_pkg_runtime_RawExtension(ref),
+		runtime.TypeMeta{}.OpenAPIModelName():                   schema_k8sio_apimachinery_pkg_runtime_TypeMeta(ref),
+		runtime.Unknown{}.OpenAPIModelName():                    schema_k8sio_apimachinery_pkg_runtime_Unknown(ref),
+		version.Info{}.OpenAPIModelName():                       schema_k8sio_apimachinery_pkg_version_Info(ref),
 	}
 }
 
-func schema_vexplain_api_cluster_v1alpha1_ClusterReport(ref common.ReferenceCallback) common.OpenAPIDefinition {
+func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ClusterReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
+				Description: "ClusterResourceReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -178,11 +178,11 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterReport(ref common.ReferenceCall
 	}
 }
 
-func schema_vexplain_api_cluster_v1alpha1_ClusterReportList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ClusterReportList is a list of ClusterReport.",
+				Description: "ClusterResourceReportList is a list of ClusterReport.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -212,7 +212,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterReportList(ref common.Reference
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref(v1alpha1.ClusterReport{}.OpenAPIModelName()),
+										Ref: ref(v1alpha1.ClusterResourceReport{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -222,178 +222,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterReportList(ref common.Reference
 			},
 		},
 		Dependencies: []string{
-			v1alpha1.ClusterReport{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
-	}
-}
-
-func schema_vexplain_api_cluster_v1alpha1_Evidence(ref common.ReferenceCallback) common.OpenAPIDefinition {
-	return common.OpenAPIDefinition{
-		Schema: spec.Schema{
-			SchemaProps: spec.SchemaProps{
-				Description: "Evidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain. Evidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an Evidence.",
-				Type:        []string{"object"},
-				Properties: map[string]spec.Schema{
-					"kind": {
-						SchemaProps: spec.SchemaProps{
-							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"apiVersion": {
-						SchemaProps: spec.SchemaProps{
-							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"metadata": {
-						SchemaProps: spec.SchemaProps{
-							Description: "metadata is the standard object metadata.",
-							Default:     map[string]interface{}{},
-							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
-						},
-					},
-					"type": {
-						SchemaProps: spec.SchemaProps{
-							Description: "type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.",
-							MaxLength:   ptr.To[int64](253),
-							Pattern:     "^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"source": {
-						SchemaProps: spec.SchemaProps{
-							Description: "source is the name of the Collector that delivered the record: a DNS label. Required, 1-63 characters.",
-							MinLength:   ptr.To[int64](1),
-							MaxLength:   ptr.To[int64](63),
-							Pattern:     "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"time": {
-						SchemaProps: spec.SchemaProps{
-							Description: "time is when the record was made. Required.",
-							Ref:         ref(v1.Time{}.OpenAPIModelName()),
-						},
-					},
-					"coveragePercent": {
-						SchemaProps: spec.SchemaProps{
-							Description: "coveragePercent is how much of the subject the record covers, 0-100.",
-							Minimum:     ptr.To[float64](0),
-							Maximum:     ptr.To[float64](100),
-							Type:        []string{"integer"},
-							Format:      "int32",
-						},
-					},
-					"subject": {
-						SchemaProps: spec.SchemaProps{
-							Description: "subject is what the record is about. Required.",
-							Default:     map[string]interface{}{},
-							Ref:         ref(v1alpha1.ObjectRef{}.OpenAPIModelName()),
-						},
-					},
-					"resources": {
-						VendorExtensible: spec.VendorExtensible{
-							Extensions: spec.Extensions{
-								"x-kubernetes-list-type": "atomic",
-							},
-						},
-						SchemaProps: spec.SchemaProps{
-							Description: "resources are the Kubernetes objects that the record concerns. At most 4096.",
-							MaxItems:    ptr.To[int64](4096),
-							Type:        []string{"array"},
-							Items: &spec.SchemaOrArray{
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Ref: ref(v1alpha1.ObjectRef{}.OpenAPIModelName()),
-									},
-								},
-							},
-						},
-					},
-					"data": {
-						VendorExtensible: spec.VendorExtensible{
-							Extensions: spec.Extensions{
-								"x-kubernetes-map-type": "atomic",
-							},
-						},
-						SchemaProps: spec.SchemaProps{
-							Description: "data is the type's own data, as JSON. A record holds data or binaryData, never both. It is atomic for server-side apply, which replaces it whole rather than merging the keys inside it.",
-							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
-						},
-					},
-					"dataContentEncoding": {
-						SchemaProps: spec.SchemaProps{
-							Description: "dataContentEncoding says how binaryData holds the data, as HTTP's Content-Encoding says it. It is set exactly with binaryData.\n\nPossible enum values:\n - `\"gzip\"` is data compressed with gzip.",
-							Type:        []string{"string"},
-							Format:      "",
-							Enum:        []interface{}{"gzip"},
-						},
-					},
-					"binaryData": {
-						SchemaProps: spec.SchemaProps{
-							Description: "binaryData is the type's data, gzipped, in place of data. The API server never decodes it; its size is bounded by the request limit.",
-							Type:        []string{"string"},
-							Format:      "byte",
-						},
-					},
-				},
-				Required: []string{"type", "source", "time", "subject"},
-			},
-		},
-		Dependencies: []string{
-			v1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
-	}
-}
-
-func schema_vexplain_api_cluster_v1alpha1_EvidenceList(ref common.ReferenceCallback) common.OpenAPIDefinition {
-	return common.OpenAPIDefinition{
-		Schema: spec.Schema{
-			SchemaProps: spec.SchemaProps{
-				Description: "EvidenceList is a list of Evidence.",
-				Type:        []string{"object"},
-				Properties: map[string]spec.Schema{
-					"kind": {
-						SchemaProps: spec.SchemaProps{
-							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"apiVersion": {
-						SchemaProps: spec.SchemaProps{
-							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"metadata": {
-						SchemaProps: spec.SchemaProps{
-							Default: map[string]interface{}{},
-							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
-						},
-					},
-					"items": {
-						SchemaProps: spec.SchemaProps{
-							Description: "items are the records.",
-							Type:        []string{"array"},
-							Items: &spec.SchemaOrArray{
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Ref: ref(v1alpha1.Evidence{}.OpenAPIModelName()),
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-		Dependencies: []string{
-			v1alpha1.Evidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+			v1alpha1.ClusterResourceReport{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -444,124 +273,6 @@ func schema_vexplain_api_cluster_v1alpha1_ObjectRef(ref common.ReferenceCallback
 				Required: []string{"kind", "name"},
 			},
 		},
-	}
-}
-
-func schema_vexplain_api_cluster_v1alpha1_Report(ref common.ReferenceCallback) common.OpenAPIDefinition {
-	return common.OpenAPIDefinition{
-		Schema: spec.Schema{
-			SchemaProps: spec.SchemaProps{
-				Description: "Report holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
-				Type:        []string{"object"},
-				Properties: map[string]spec.Schema{
-					"kind": {
-						SchemaProps: spec.SchemaProps{
-							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"apiVersion": {
-						SchemaProps: spec.SchemaProps{
-							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"metadata": {
-						SchemaProps: spec.SchemaProps{
-							Description: "metadata is the standard object metadata.",
-							Default:     map[string]interface{}{},
-							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
-						},
-					},
-					"scope": {
-						SchemaProps: spec.SchemaProps{
-							Description: "scope is the resource that the report is about, in the report's own namespace. Required.",
-							Default:     map[string]interface{}{},
-							Ref:         ref(v1alpha1.ReportScope{}.OpenAPIModelName()),
-						},
-					},
-					"summary": {
-						SchemaProps: spec.SchemaProps{
-							Description: "summary counts the results. Required.",
-							Default:     map[string]interface{}{},
-							Ref:         ref(v1alpha1.ReportSummary{}.OpenAPIModelName()),
-						},
-					},
-					"results": {
-						VendorExtensible: spec.VendorExtensible{
-							Extensions: spec.Extensions{
-								"x-kubernetes-list-type": "atomic",
-							},
-						},
-						SchemaProps: spec.SchemaProps{
-							Description: "results are every result, passes included. At most 10000.",
-							MaxItems:    ptr.To[int64](10000),
-							Type:        []string{"array"},
-							Items: &spec.SchemaOrArray{
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Ref: ref(v1alpha1.ReportResult{}.OpenAPIModelName()),
-									},
-								},
-							},
-						},
-					},
-				},
-				Required: []string{"scope", "summary"},
-			},
-		},
-		Dependencies: []string{
-			v1alpha1.ReportResult{}.OpenAPIModelName(), v1alpha1.ReportScope{}.OpenAPIModelName(), v1alpha1.ReportSummary{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
-	}
-}
-
-func schema_vexplain_api_cluster_v1alpha1_ReportList(ref common.ReferenceCallback) common.OpenAPIDefinition {
-	return common.OpenAPIDefinition{
-		Schema: spec.Schema{
-			SchemaProps: spec.SchemaProps{
-				Description: "ReportList is a list of Report.",
-				Type:        []string{"object"},
-				Properties: map[string]spec.Schema{
-					"kind": {
-						SchemaProps: spec.SchemaProps{
-							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"apiVersion": {
-						SchemaProps: spec.SchemaProps{
-							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
-							Type:        []string{"string"},
-							Format:      "",
-						},
-					},
-					"metadata": {
-						SchemaProps: spec.SchemaProps{
-							Default: map[string]interface{}{},
-							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
-						},
-					},
-					"items": {
-						SchemaProps: spec.SchemaProps{
-							Description: "items are the reports.",
-							Type:        []string{"array"},
-							Items: &spec.SchemaOrArray{
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Ref: ref(v1alpha1.Report{}.OpenAPIModelName()),
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-		Dependencies: []string{
-			v1alpha1.Report{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 
@@ -765,11 +476,300 @@ func schema_vexplain_api_cluster_v1alpha1_ReportSummary(ref common.ReferenceCall
 	}
 }
 
-func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) common.OpenAPIDefinition {
+func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "Evidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record. Evidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an Evidence.",
+				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard object metadata.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"scope": {
+						SchemaProps: spec.SchemaProps{
+							Description: "scope is the resource that the report is about, in the report's own namespace. Required.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1alpha1.ReportScope{}.OpenAPIModelName()),
+						},
+					},
+					"summary": {
+						SchemaProps: spec.SchemaProps{
+							Description: "summary counts the results. Required.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1alpha1.ReportSummary{}.OpenAPIModelName()),
+						},
+					},
+					"results": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "results are every result, passes included. At most 10000.",
+							MaxItems:    ptr.To[int64](10000),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1alpha1.ReportResult{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"scope", "summary"},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.ReportResult{}.OpenAPIModelName(), v1alpha1.ReportScope{}.OpenAPIModelName(), v1alpha1.ReportSummary{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "ResourceReportList is a list of Report.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Description: "items are the reports.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1alpha1.ResourceReport{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.ResourceReport{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_cluster_v1alpha1_SpokeEvidence(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SpokeEvidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain. SpokeEvidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an SpokeEvidence.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard object metadata.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the evidence type, matching sdk/evidence.TypePattern. Required, at most 253 characters.",
+							MaxLength:   ptr.To[int64](253),
+							Pattern:     "^[a-z0-9-]+(\\.[a-z0-9-]+)+\\.v[0-9]+((alpha|beta)[0-9]+)?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"source": {
+						SchemaProps: spec.SchemaProps{
+							Description: "source is the name of the Collector that delivered the record: a DNS label. Required, 1-63 characters.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Pattern:     "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"time": {
+						SchemaProps: spec.SchemaProps{
+							Description: "time is when the record was made. Required.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"coveragePercent": {
+						SchemaProps: spec.SchemaProps{
+							Description: "coveragePercent is how much of the subject the record covers, 0-100.",
+							Minimum:     ptr.To[float64](0),
+							Maximum:     ptr.To[float64](100),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"subject": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subject is what the record is about. Required.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1alpha1.ObjectRef{}.OpenAPIModelName()),
+						},
+					},
+					"resources": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "resources are the Kubernetes objects that the record concerns. At most 4096.",
+							MaxItems:    ptr.To[int64](4096),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1alpha1.ObjectRef{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"data": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-map-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "data is the type's own data, as JSON. A record holds data or binaryData, never both. It is atomic for server-side apply, which replaces it whole rather than merging the keys inside it.",
+							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
+						},
+					},
+					"dataContentEncoding": {
+						SchemaProps: spec.SchemaProps{
+							Description: "dataContentEncoding says how binaryData holds the data, as HTTP's Content-Encoding says it. It is set exactly with binaryData.\n\nPossible enum values:\n - `\"gzip\"` is data compressed with gzip.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"gzip"},
+						},
+					},
+					"binaryData": {
+						SchemaProps: spec.SchemaProps{
+							Description: "binaryData is the type's data, gzipped, in place of data. The API server never decodes it; its size is bounded by the request limit.",
+							Type:        []string{"string"},
+							Format:      "byte",
+						},
+					},
+				},
+				Required: []string{"type", "source", "time", "subject"},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_cluster_v1alpha1_SpokeEvidenceList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "SpokeEvidenceList is a list of Evidence.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Default: map[string]interface{}{},
+							Ref:     ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Description: "items are the records.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(v1alpha1.SpokeEvidence{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			v1alpha1.SpokeEvidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "HubEvidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record. HubEvidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an HubEvidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -898,11 +898,11 @@ func schema_vexplain_api_fleet_v1alpha1_Evidence(ref common.ReferenceCallback) c
 	}
 }
 
-func schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+func schema_vexplain_api_fleet_v1alpha1_HubEvidenceList(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "EvidenceList is a list of Evidence.",
+				Description: "HubEvidenceList is a list of Evidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -932,7 +932,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref common.ReferenceCallbac
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
 									SchemaProps: spec.SchemaProps{
-										Ref: ref(fleetv1alpha1.Evidence{}.OpenAPIModelName()),
+										Ref: ref(fleetv1alpha1.HubEvidence{}.OpenAPIModelName()),
 									},
 								},
 							},
@@ -942,7 +942,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceList(ref common.ReferenceCallbac
 			},
 		},
 		Dependencies: []string{
-			fleetv1alpha1.Evidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+			fleetv1alpha1.HubEvidence{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
 	}
 }
 

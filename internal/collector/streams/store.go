@@ -51,7 +51,7 @@ type Store interface {
 }
 
 // The spoke store keeps the records of the cluster's collectors, and their heartbeats, in its spoke API server.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=spokeevidences,verbs=get;list;watch;create;update;delete
 
 // SpokeStore returns the store of the spoke role: the Evidence of cluster.vexplain.bedag.ch, which c writes and whose
 // metadata reader lists.
@@ -70,7 +70,7 @@ func (spokeStore) Name(source, evidenceType string, subject collector.Ref) strin
 }
 
 func (s spokeStore) Held(ctx context.Context, source string) (map[string]string, error) {
-	return ListDigests(ctx, s.reader, clusterv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"),
+	return ListDigests(ctx, s.reader, clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidenceList"),
 		client.MatchingLabels{clusterv1alpha1.LabelSource: source})
 }
 
@@ -92,7 +92,7 @@ func (s spokeStore) Put(ctx context.Context, source string, r collector.Record, 
 }
 
 func (s spokeStore) Delete(ctx context.Context, name string) error {
-	return client.IgnoreNotFound(s.c.Delete(ctx, &clusterv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	return client.IgnoreNotFound(s.c.Delete(ctx, &clusterv1alpha1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 }
 
 func (spokeStore) Limit() int { return collector.RecordLimit(collector.RoleSpoke) }

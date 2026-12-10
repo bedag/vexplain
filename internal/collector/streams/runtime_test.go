@@ -371,11 +371,11 @@ func feedChanged(feed collector.Feed, subjects ...collector.Ref) *collectorv1alp
 func (e *env) nameOf(r collector.Record) string { return e.store.Name(scan, r.Type, r.Subject) }
 
 // evidenceOf returns the records of source that the spoke API server holds, by name.
-func (e *env) evidenceOf(source string) map[string]clusterv1alpha1.Evidence {
+func (e *env) evidenceOf(source string) map[string]clusterv1alpha1.SpokeEvidence {
 	e.t.Helper()
-	var list clusterv1alpha1.EvidenceList
+	var list clusterv1alpha1.SpokeEvidenceList
 	require.NoError(e.t, e.api.List(e.t.Context(), &list, client.MatchingLabels{clusterv1alpha1.LabelSource: source}))
-	held := map[string]clusterv1alpha1.Evidence{}
+	held := map[string]clusterv1alpha1.SpokeEvidence{}
 	for _, item := range list.Items {
 		held[item.Name] = item
 	}
@@ -416,8 +416,8 @@ func (e *env) heartbeatName(name string) string {
 
 // heartbeat returns the collector's heartbeat as the spoke API server holds it, and its declaration; NotFound while
 // there's none.
-func (e *env) heartbeat(ctx context.Context, name string) (clusterv1alpha1.Evidence, records.Declaration, error) {
-	var stored clusterv1alpha1.Evidence
+func (e *env) heartbeat(ctx context.Context, name string) (clusterv1alpha1.SpokeEvidence, records.Declaration, error) {
+	var stored clusterv1alpha1.SpokeEvidence
 	if err := e.api.Get(ctx, client.ObjectKey{Name: e.heartbeatName(name)}, &stored); err != nil {
 		return stored, records.Declaration{}, err
 	}
@@ -566,7 +566,7 @@ func TestPlainDataAboveTheThresholdIsStoredGzipped(t *testing.T) {
 
 	s.send(t, plain(t, collectorv1alpha2.EventType_EVENT_TYPE_ADDED, r), synced())
 
-	var stored clusterv1alpha1.Evidence
+	var stored clusterv1alpha1.SpokeEvidence
 	require.NoError(t, e.api.Get(t.Context(), client.ObjectKey{Name: e.nameOf(r)}, &stored))
 	require.Empty(t, stored.Data.Raw)
 	require.Equal(t, clusterv1alpha1.DataContentEncodingGzip, ptr.Deref(stored.DataContentEncoding, ""))
@@ -812,11 +812,11 @@ func (s unlisted) Held(context.Context, string) (map[string]string, error) { ret
 // and Forget lets the collector go. One whose discovery failed, as of an API server that restarts, may hold records:
 // Forget fails, and is tried again.
 func TestForgetPassesAStoreWhoseAPIIsntServed(t *testing.T) {
-	evidenceKind := schema.GroupKind{Group: clusterv1alpha1.SchemeGroupVersion.Group, Kind: "Evidence"}
+	evidenceKind := schema.GroupKind{Group: clusterv1alpha1.SchemeGroupVersion.Group, Kind: "SpokeEvidence"}
 	notServed := &meta.NoKindMatchError{GroupKind: evidenceKind, SearchedVersions: []string{"v1alpha1"}}
 	failed := &apiutil.ErrResourceDiscoveryFailed{
 		clusterv1alpha1.SchemeGroupVersion: &meta.NoResourceMatchError{
-			PartialResource: clusterv1alpha1.SchemeGroupVersion.WithResource("evidences")},
+			PartialResource: clusterv1alpha1.SchemeGroupVersion.WithResource("spokeevidences")},
 	}
 	for err, forgets := range map[error]bool{notServed: true, failed: false} {
 		rt := streams.New(streams.Options{

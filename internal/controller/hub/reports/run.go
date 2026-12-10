@@ -35,7 +35,7 @@ import (
 
 // The builder reads the hub's results, and the reports of the hub's own cluster, which it writes with the manager's
 // credential.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=reports;clusterreports,verbs=get;list;create;update;delete
+// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=resourcereports;clusterresourcereports,verbs=get;list;create;update;delete
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=get;list;watch
 
 // NeedLeaderElection says that the Builder runs on the leader only, since two would write every report twice.

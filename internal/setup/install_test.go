@@ -511,7 +511,7 @@ var (
 		groupConfig + "/mcpservers/status":          {verbUpdate},
 		groupConfig + "/operatorconfigs":            cacheVerbs,
 		groupConfig + "/playbooks":                  cacheVerbs,
-		groupHub + "/" + evidences:                  cacheVerbs,
+		groupHub + "/" + hubEvidences:               cacheVerbs,
 		groupHub + "/" + ledgerEntries:              {verbCreate, verbList},
 		groupHub + "/results":                       {verbList},
 		groupTriage + "/assessments":                {verbGet, verbList},
@@ -973,11 +973,12 @@ const (
 	groupConfig = "config.vexplain.bedag.ch"
 	groupTriage = "triage.vexplain.bedag.ch"
 	// The resources of the reports in the spoke's group.
-	reports        = "reports"
-	clusterReports = "clusterreports"
+	reports        = "resourcereports"
+	clusterReports = "clusterresourcereports"
 	// The resource of evidence in either group, and of the ledger in the hub's.
-	evidences     = "evidences"
-	ledgerEntries = "ledgerentries"
+	spokeEvidences = "spokeevidences"
+	hubEvidences   = "hubevidences"
+	ledgerEntries  = "ledgerentries"
 )
 
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
@@ -1209,8 +1210,8 @@ var recordWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbUpdat
 // reads the hub's own cluster's evidence there, and the triage controller watches the runs' submissions in the ledger
 // and deletes the entries of a deleted Assessment.
 var managerGrants = map[string][]string{
-	groupSpoke + "/evidences":         readVerbs,
-	groupHub + "/evidences":           recordWrites,
+	groupSpoke + "/" + spokeEvidences: readVerbs,
+	groupHub + "/" + hubEvidences:     recordWrites,
 	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
 	groupHub + "/" + ledgerEntries:    {verbDelete, verbList, verbWatch},
 	groupSpoke + "/" + reports:        reportWrites,
@@ -1274,7 +1275,7 @@ var (
 
 // streamGrants are what the manager holds on the two servers' groups through manager-role, in every mode: the streams of
 // the cluster's collectors keep their records and heartbeats in its spoke API server.
-var streamGrants = map[string][]string{groupSpoke + "/evidences": recordWrites}
+var streamGrants = map[string][]string{groupSpoke + "/" + spokeEvidences: recordWrites}
 
 // Every mode runs the Collector deployer, with the collectors' streams, and the OperatorConfig controller, so
 // manager-role keeps every rule that they use. It holds nothing that only the hub's controllers use: nothing on the hub's
@@ -1315,7 +1316,7 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 // of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a
 // verb on them. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
-	guarded := []string{evidences, "results", clusterReports, ledgerEntries}
+	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		require.Equal(t, streamGrants,
@@ -1329,7 +1330,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-manager-hub"]).Rules), dir)
 			require.Contains(t, objects, "ClusterRole/"+mcpName, dir)
 			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList},
-				groupHub + "/" + evidences: cacheVerbs},
+				groupHub + "/" + hubEvidences: cacheVerbs},
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules), dir)
 		}
 		for key, object := range objects {
@@ -1353,12 +1354,12 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 		}
 	}
 	hub, spoke := render(t, installHub), render(t, installSpoke)
-	for _, resource := range []string{evidences, "results", ledgerEntries} {
+	for _, resource := range []string{hubEvidences, "results", ledgerEntries} {
 		require.Equal(t, readVerbs,
 			verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, resource), resource)
 	}
 	socSpoke := as[rbacv1.ClusterRole](t, spoke["ClusterRole/vexplain-spoke-soc-reader"]).Rules
-	for _, resource := range []string{evidences, reports, clusterReports} {
+	for _, resource := range []string{spokeEvidences, reports, clusterReports} {
 		require.Equal(t, readVerbs, verbsOn(socSpoke, groupSpoke, resource), resource)
 	}
 }

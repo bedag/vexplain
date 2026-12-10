@@ -116,7 +116,7 @@ func (h *Hub) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("evidence"))
 	var running sync.WaitGroup
 	defer running.Wait()
-	heartbeats := toolscache.NewSharedIndexInformer(h.listWatch(heartbeatList, heartbeatsOnly), &fleetv1alpha1.Evidence{},
+	heartbeats := toolscache.NewSharedIndexInformer(h.listWatch(heartbeatList, heartbeatsOnly), &fleetv1alpha1.HubEvidence{},
 		0, toolscache.Indexers{})
 	registration, err := heartbeats.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 		AddFunc:    func(obj any) { h.beat(ctx, obj) },
@@ -147,12 +147,12 @@ func (h *Hub) Start(ctx context.Context) error {
 var heartbeatsOnly = client.MatchingLabels{fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(sdkevidence.TypeCollector)}
 
 // heartbeatList returns a list of the heartbeats, whole: their data is the collectors' declarations.
-func heartbeatList() client.ObjectList { return &fleetv1alpha1.EvidenceList{} }
+func heartbeatList() client.ObjectList { return &fleetv1alpha1.HubEvidenceList{} }
 
 // metadataList returns a list of the records' metadata alone: a record's data can be bulky.
 func metadataList() client.ObjectList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }
 
@@ -176,7 +176,7 @@ func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption
 // declaration doesn't read leaves its collector out of the catalog, whose records then count as stale, as the engine's
 // catalog leaves it out.
 func (h *Hub) beat(ctx context.Context, obj any) {
-	e, ok := obj.(*fleetv1alpha1.Evidence)
+	e, ok := obj.(*fleetv1alpha1.HubEvidence)
 	if !ok {
 		return
 	}
@@ -285,7 +285,7 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 	if !h.synced.Load() {
 		return nil, ErrNotSynced
 	}
-	var list fleetv1alpha1.EvidenceList
+	var list fleetv1alpha1.HubEvidenceList
 	if err := h.hub.List(ctx, &list, client.MatchingLabels{
 		fleetv1alpha1.LabelSubject: subject.LabelValue(), fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(evidenceType),
 	}); err != nil {

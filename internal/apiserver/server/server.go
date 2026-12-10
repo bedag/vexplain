@@ -229,11 +229,14 @@ var errSpokeKeeps = errors.New("--kept-sqlite-path is the hub's: the spoke keeps
 func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.Store) (*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion
 	var kinds []registry.Kind
+	var evidence schema.GroupResource
 	switch mode {
 	case ModeSpoke:
 		gv, kinds = clusterv1alpha1.SchemeGroupVersion, cluster.Kinds()
+		evidence = schema.GroupResource{Group: gv.Group, Resource: "spokeevidences"}
 	case ModeHub:
 		gv, kinds = fleetv1alpha1.SchemeGroupVersion, fleet.Kinds()
+		evidence = schema.GroupResource{Group: gv.Group, Resource: "hubevidences"}
 	default:
 		return nil, fmt.Errorf("unknown mode %q", mode)
 	}
@@ -257,7 +260,7 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 	// The chain of the config, the options' with their write budget or the generic server's, takes the refusal inside.
 	chain := config.BuildHandlerChainFunc
 	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
-		return chain(refuseEvidenceApply(h, gv.Group), c)
+		return chain(refuseEvidenceApply(h, evidence), c)
 	}
 	srv, err := config.Complete().New("vexplain-apiserver", genericapiserver.NewEmptyDelegate())
 	if err != nil {
@@ -275,22 +278,21 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 	return srv, nil
 }
 
-// refuseEvidenceApply answers a server-side apply of Evidence of group with 415 and leaves every other request to next.
-// Apply would track every field of a record that can be tens of MiB, and the field manager runs before the registry's
-// strategy, so only the handler chain can refuse it before the patch is processed. The chain sets the request info
-// before it reaches next's wrapper.
-func refuseEvidenceApply(next http.Handler, group string) http.Handler {
-	refusal := apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch",
-		schema.GroupResource{Group: group, Resource: "evidences"}, "",
+// refuseEvidenceApply answers a server-side apply of the evidence resource with 415 and leaves every other request to
+// next. Apply would track every field of a record that can be tens of MiB, and the field manager runs before the
+// registry's strategy, so only the handler chain can refuse it before the patch is processed. The chain sets the
+// request info before it reaches next's wrapper.
+func refuseEvidenceApply(next http.Handler, evidence schema.GroupResource) http.Handler {
+	refusal := apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch", evidence, "",
 		"Evidence takes create or update: server-side apply would track every field of a record that can be tens of MiB",
 		0, false)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok && info.IsResourceRequest &&
-			info.Verb == "patch" && info.APIGroup == group && info.Resource == "evidences" {
+			info.Verb == "patch" && info.APIGroup == evidence.Group && info.Resource == evidence.Resource {
 			// The content type may carry parameters.
 			if media, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err == nil &&
 				(types.PatchType(media) == types.ApplyYAMLPatchType || types.PatchType(media) == types.ApplyCBORPatchType) {
-				responsewriters.ErrorNegotiated(refusal, Codecs, schema.GroupVersion{Group: group, Version: info.APIVersion}, w, req)
+				responsewriters.ErrorNegotiated(refusal, Codecs, schema.GroupVersion{Group: evidence.Group, Version: info.APIVersion}, w, req)
 				return
 			}
 		}

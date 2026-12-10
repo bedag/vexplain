@@ -138,7 +138,7 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 	// The guard's record sorts after the grants, so that a single record worker would index the grants before it waits.
 	attestation := recordOf(playbooktest.Attest, role(viewer), `{"verdict": "pending"}`)
 	grants := grantsOf(viewer, viewerGrants)
-	for _, e := range []*fleetv1alpha1.Evidence{grants, attestation} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{grants, attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	bodies := &tapped{Bodies: NewBodies(c)}
@@ -159,7 +159,7 @@ func TestNoRunStartsBeforeTheEvidenceIsLoaded(t *testing.T) {
 func TestRecordsInTheHubBecomeResults(t *testing.T) {
 	config, c := serveBeating(t)
 	broadRecord := grantsOf(broad, broadGrants)
-	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), broadRecord} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), broadRecord} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	h, _ := startHub(t, config, Options{})
@@ -199,7 +199,7 @@ func TestTheIndexTakesEnvelopesOnly(t *testing.T) {
 	config, c := serveBeating(t)
 	attestation := recordOf(playbooktest.Attest, role(viewer),
 		`{"verdict": "pending", "statement": "`+strings.Repeat("a", 5<<20)+`"}`)
-	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), attestation} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), attestation} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	bodies := &tapped{Bodies: NewBodies(c)}
@@ -231,7 +231,7 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			config, c := serveBeating(t)
 			retiredRecord := grantsOf(retired, readOnlyGrants)
-			for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), retiredRecord} {
+			for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), retiredRecord} {
 				require.NoError(t, c.Create(t.Context(), e))
 			}
 			first, stop := startHub(t, config, Options{})
@@ -294,7 +294,7 @@ func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 // answers its update with NotFound, and is created again, so every subject's results come back.
 func TestAPlaybookCreatedAgainGetsItsResultsBack(t *testing.T) {
 	config, c := serveBeating(t)
-	for _, e := range []*fleetv1alpha1.Evidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	var collecting atomic.Bool
@@ -361,7 +361,7 @@ func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 // them settles.
 func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
 	config, c := serveBeating(t)
-	for _, e := range []*fleetv1alpha1.Evidence{
+	for _, e := range []*fleetv1alpha1.HubEvidence{
 		grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants), grantsOf(broad, broadGrants),
 	} {
 		require.NoError(t, c.Create(t.Context(), e))
@@ -372,7 +372,7 @@ func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
 	runs := settledRuns(t, h)
 
 	// The stream went down, and the heartbeat keeps the time of its last renewal, two hours ago.
-	var beat fleetv1alpha1.Evidence
+	var beat fleetv1alpha1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat(t).Name}, &beat))
 	beat.Time = metav1.NewTime(time.Now().Add(-2 * time.Hour))
 	require.NoError(t, c.Update(t.Context(), &beat))
@@ -405,7 +405,7 @@ func TestRecordsOfACollectorWithoutAFreshHeartbeatDontSettle(t *testing.T) {
 func TestAHeartbeatThatDoesntReadLeavesItsCollectorOut(t *testing.T) {
 	config, c := serveHub(t)
 	collectorRef := playbook.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: "rbac"}
-	for _, e := range []*fleetv1alpha1.Evidence{
+	for _, e := range []*fleetv1alpha1.HubEvidence{
 		recordOf(evidence.TypeCollector, collectorRef, `{"graceSeconds": "a while"}`), grantsOf(viewer, viewerGrants),
 	} {
 		require.NoError(t, c.Create(t.Context(), e))
@@ -455,7 +455,7 @@ func TestARenewalOfAnUnchangedAnswerRunsNoRule(t *testing.T) {
 
 	renewed := clk.Now()
 	require.Eventually(t, func() bool {
-		var e fleetv1alpha1.Evidence
+		var e fleetv1alpha1.HubEvidence
 		return c.Get(t.Context(), client.ObjectKey{Name: answer}, &e) == nil && renewed.Equal(e.Time.Time)
 	}, 10*time.Second, 10*time.Millisecond, "the renewal doesn't move the answer's time")
 	require.Never(t, func() bool { return h.RunsStarted() > runs }, 300*time.Millisecond, 10*time.Millisecond,
@@ -496,7 +496,7 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 		`{"vulnerabilities": [{"vulnerabilityID": "`+cve1+`", "packageID": "pkg-a"}]}`)
 	findings.CoveragePercent = ptr.To[int32](100)
 	mitigated := recordOf(playbooktest.WorkloadConfig, shop, `{"featureDisabled": true}`)
-	for _, e := range []*fleetv1alpha1.Evidence{hubsOwn, presence, findings, mitigated} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{hubsOwn, presence, findings, mitigated} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	var ops *operations.Runtime
@@ -751,7 +751,7 @@ func TestTheRunsWaitForTheNamespacesAndFollowTheirChanges(t *testing.T) {
 	const auditor = "auditor" // a Role in team-b
 	config, c := serveBeating(t)
 	inTeamB := playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: teamB, Name: auditor}
-	for _, e := range []*fleetv1alpha1.Evidence{
+	for _, e := range []*fleetv1alpha1.HubEvidence{
 		grantsOf(viewer, viewerGrants), recordOf(playbooktest.Grants, inTeamB, readOnlyGrants),
 	} {
 		require.NoError(t, c.Create(t.Context(), e))
@@ -1002,7 +1002,7 @@ func TestARecordIsGoneOnlyWhenTheHubLacksIt(t *testing.T) {
 type lacking struct{ cache.Cache }
 
 func (lacking) Get(_ context.Context, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
-	return apierrors.NewNotFound(fleetv1alpha1.SchemeGroupVersion.WithResource("evidences").GroupResource(), key.Name)
+	return apierrors.NewNotFound(fleetv1alpha1.SchemeGroupVersion.WithResource("hubevidences").GroupResource(), key.Name)
 }
 
 func TestAVersionIsAtLeastAnotherAsANumber(t *testing.T) {
@@ -1254,7 +1254,7 @@ func declared(evidenceType string, kind schema.GroupKind) records.DeclaredType {
 }
 
 // heartbeatOf returns the heartbeat of the collector source from cluster-a, renewed now, which declares d.
-func heartbeatOf(t *testing.T, source string, d records.Declaration) *fleetv1alpha1.Evidence {
+func heartbeatOf(t *testing.T, source string, d records.Declaration) *fleetv1alpha1.HubEvidence {
 	t.Helper()
 	r, err := records.Heartbeat(source, d, time.Now())
 	require.NoError(t, err)
@@ -1264,7 +1264,7 @@ func heartbeatOf(t *testing.T, source string, d records.Declaration) *fleetv1alp
 }
 
 // rbacHeartbeat returns the heartbeat of rbac, the source of the fixtures' records, renewed now and fresh for an hour.
-func rbacHeartbeat(t *testing.T) *fleetv1alpha1.Evidence {
+func rbacHeartbeat(t *testing.T) *fleetv1alpha1.HubEvidence {
 	t.Helper()
 	return heartbeatOf(t, "rbac", records.Declaration{GraceSeconds: 3600, Types: rbacTypes})
 }
@@ -1283,14 +1283,14 @@ func role(name string) playbook.Ref {
 }
 
 // grantsOf returns the Evidence of the grants of the Role name, with data in JSON.
-func grantsOf(name, data string) *fleetv1alpha1.Evidence {
+func grantsOf(name, data string) *fleetv1alpha1.HubEvidence {
 	return recordOf(playbooktest.Grants, role(name), data)
 }
 
 // recordOf returns the Evidence of evidenceType about subject from cluster-a, with data in JSON, named and labelled by
 // its fields.
-func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1alpha1.Evidence {
-	e := &fleetv1alpha1.Evidence{
+func recordOf(evidenceType string, subject playbook.Ref, data string) *fleetv1alpha1.HubEvidence {
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster: ptr.To(clusterA),
 		Type:    evidenceType,
 		Source:  "rbac",

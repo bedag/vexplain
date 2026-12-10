@@ -131,7 +131,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
 		Eventually(func(g Gomega) {
-			var list fleetv1alpha1.EvidenceList
+			var list fleetv1alpha1.HubEvidenceList
 			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{
 				fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(evidence.TypeCollector)})).To(Succeed())
 			held := make([]collectorHeartbeat, len(list.Items))
@@ -262,7 +262,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 
 		By("reading every Evidence, Result and Report as JSON")
 		for _, resource := range []string{spokeServer.evidences, hubServer.evidences, "results.fleet.vexplain.bedag.ch",
-			"reports.cluster.vexplain.bedag.ch", "clusterreports.cluster.vexplain.bedag.ch"} {
+			"resourcereports.cluster.vexplain.bedag.ch", "clusterresourcereports.cluster.vexplain.bedag.ch"} {
 			out, err := utils.RunStdout(exec.Command("kubectl", "get", resource, "--all-namespaces", "-o", "json"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(holdsAPartOf(out, secret)).To(BeFalse(), "kubectl get %s holds a part of the credential", resource)
@@ -280,7 +280,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		out, err := kubectl("", "patch", collector, "--type=merge", "-p", `{"spec":{"graceSeconds":120}}`)
 		Expect(err).NotTo(HaveOccurred(), out)
 		Eventually(func(g Gomega) {
-			var list fleetv1alpha1.EvidenceList
+			var list fleetv1alpha1.HubEvidenceList
 			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{
 				fleetv1alpha1.LabelType:    fleetv1alpha1.TypeLabelValue(evidence.TypeCollector),
 				fleetv1alpha1.LabelSource:  configSecrets,
@@ -350,7 +350,7 @@ func linkedDeployment(name string, envFrom ...corev1.EnvFromSource) *appsv1.Depl
 // for what the hub produces.
 func hubRecordOf(g Gomega, evidenceType string, subject fleetv1alpha1.ObjectRef, source string,
 	cluster *string) []byte {
-	var e fleetv1alpha1.Evidence
+	var e fleetv1alpha1.HubEvidence
 	g.Expect(k8s.Get(context.Background(), client.ObjectKey{
 		Name: fleetv1alpha1.EvidenceName(evidenceType, subject, source, cluster)}, &e)).To(Succeed(),
 		"the hub's record of %s from %s", evidenceType, source)

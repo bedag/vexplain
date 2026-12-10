@@ -59,8 +59,8 @@ _Avoid_: Completeness, confidence
 ## Data plane
 
 **Evidence**:
-**Records** as vexplain stores and serves them: one `Evidence` object per **Record**, a cluster's in its spoke API
-server and the fleet's in the hub API server.
+**Records** as vexplain stores and serves them: one object per **Record**, a `SpokeEvidence` in its cluster's spoke API
+server and a `HubEvidence` in the hub API server for the fleet's.
 _Avoid_: Scan output, raw data
 
 **Rule**:
@@ -76,7 +76,7 @@ The deterministic outcome (`pass`, `fail`, `warn`, `skip`, or `error`) of evalua
 _Avoid_: Finding status, sheet entry
 
 **Report**:
-The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster.
+The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster: a `ResourceReport` in the resource's namespace, or a `ClusterResourceReport` for a cluster-scoped resource.
 _Avoid_: WorkloadReport, summary object
 
 ## Triage plane
