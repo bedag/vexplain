@@ -259,7 +259,9 @@ sequenceDiagram
 
     `AVAILABLE` is computed when it is read, from `renewTime` and the grace. The hub writes a heartbeat again when the
     Collector's status changes, its renewals included; it deletes it with the Collector, and keeps it as it was while
-    the cluster is out of reach, so that it turns unavailable once the grace passes.
+    the cluster is out of reach, so that it turns unavailable once the grace passes. It changes a heartbeat's version,
+    declaration and feeds only together with a renewal newer than the newest it holds, so that a new version's
+    declaration never stands beside the old version's renewal.
   - **A dead manager leaves its Collectors' status as it was,** `Ready` and `Live` included: their `RENEWED` column
     ages, and the hub turns them unavailable once it passes the grace.
 - **The SDK's sink takes `Put` and `Delete`;** it sends `ADDED` for a record the stream hasn't carried yet and
