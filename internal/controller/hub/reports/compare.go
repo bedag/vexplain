@@ -50,52 +50,43 @@ const (
 // managed selects the reports that the builder writes.
 var managed = client.MatchingLabels{ManagedByLabel: ManagedBy}
 
-// compare makes the reports of cluster equal to what the hub's results say: it lists the cluster's results, builds the
+// compare makes the cluster's reports equal to what the hub's results say: it lists the cluster's results, builds the
 // report of each of its resources, writes those that the cluster lacks or holds otherwise, and deletes a labelled
 // report that two looks in a row find without results. A comparison that can't read the results, the cluster's
 // discovery or its reports writes and deletes nothing, and is no look. One in which the spoke refuses a report writes
 // the others and is a look all the same, since it read every list whole before it wrote: it deletes, and returns the
-// refusals. One whose write fails otherwise stops there, deletes nothing, and is no look. A cluster that Clusters
-// leaves out keeps its reports.
-func (b *Builder) compare(ctx context.Context, cluster string) error {
-	clients, err := b.opts.Clusters.Clients(ctx)
+// refusals. One whose write fails otherwise stops there, deletes nothing, and is no look.
+func (b *Builder) compare(ctx context.Context) error {
+	c := b.opts.Client
+	resources, err := b.results(ctx)
 	if err != nil {
-		return b.failed(cluster, nil, err)
-	}
-	c, ok := clients[cluster]
-	if !ok {
-		b.keepOnly(clients)
-		return nil
-	}
-	resources, err := b.results(ctx, cluster)
-	if err != nil {
-		return b.failed(cluster, nil, err)
+		return b.failed(nil, err)
 	}
 	p, err := newPlan(c.RESTMapper(), resources)
 	if err != nil {
-		return b.failed(cluster, nil, err)
+		return b.failed(nil, err)
 	}
 	b.mu.Lock()
 	w := &writer{
-		cluster: cluster, c: c, plan: p, last: b.orphans[cluster], listed: map[client.ObjectKey]bool{},
+		cluster: b.opts.Cluster, c: c, plan: p, last: b.orphans, listed: map[client.ObjectKey]bool{},
 		gone: map[client.ObjectKey]string{}, kept: map[client.ObjectKey]string{}, orphans: map[client.ObjectKey]bool{},
 	}
 	b.mu.Unlock()
 	// It writes only once it has read the cluster's reports whole, so that a comparison that can't read them writes
 	// nothing.
 	if err := w.list(ctx); err != nil {
-		return b.failed(cluster, nil, err)
+		return b.failed(nil, err)
 	}
 	for _, r := range w.updates {
 		if err := w.update(ctx, r.metadata, r.held, r.want); err != nil {
-			return b.failed(cluster, w, err)
+			return b.failed(w, err)
 		}
 	}
 	if err := w.createMissing(ctx); err != nil {
-		return b.failed(cluster, w, err)
+		return b.failed(w, err)
 	}
 	if err := w.deleteOrphans(ctx); err != nil {
-		return b.failed(cluster, w, err)
+		return b.failed(w, err)
 	}
 	w.log(ctx)
 	if len(w.refused) > 0 {
@@ -105,12 +96,13 @@ func (b *Builder) compare(ctx context.Context, cluster string) error {
 	return nil
 }
 
-// results returns the hub's results about the resources of cluster, by resource, listed by their cluster label, which
-// the hub API server keeps equal to their resource's cluster. It keeps only those whose resource names cluster, since
-// a store's label filter that let another cluster's result through would put it into this cluster's reports.
+// results returns the hub's results about the cluster's resources, by resource, listed by their cluster label, which
+// the hub API server keeps equal to their resource's cluster. It keeps only those whose resource names the cluster,
+// since a store's label filter that let another cluster's result through would put it into this cluster's reports.
 //
 // shortcut: a comparison holds its cluster's results at once, until it has built each resource's report; read one resource's at a time when a live run or remote clusters show it
-func (b *Builder) results(ctx context.Context, cluster string) (map[resourceRef][]fleetv1alpha1.Result, error) {
+func (b *Builder) results(ctx context.Context) (map[resourceRef][]fleetv1alpha1.Result, error) {
+	cluster := b.opts.Cluster
 	byResource := map[resourceRef][]fleetv1alpha1.Result{}
 	var next string
 	for {
@@ -130,21 +122,20 @@ func (b *Builder) results(ctx context.Context, cluster string) (map[resourceRef]
 	}
 }
 
-// failed drops what the last successful comparison of cluster left, so that the drift check queues the cluster, and
-// returns err. A failed comparison is no look, and one between two looks counts for none: it marks no orphan. One that
-// read the cluster's reports, w, keeps the marks of only the orphans that it found without results again, so that a
-// report whose results came back takes two more looks once they go again; one that didn't, w nil, keeps the marks as
-// they are.
-func (b *Builder) failed(cluster string, w *writer, err error) error {
+// failed drops what the last successful comparison left, so that the drift check queues the cluster, and returns err.
+// A failed comparison is no look, and one between two looks counts for none: it marks no orphan. One that read the
+// cluster's reports, w, keeps the marks of only the orphans that it found without results again, so that a report
+// whose results came back takes two more looks once they go again; one that didn't, w nil, keeps the marks as they are.
+func (b *Builder) failed(w *writer, err error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.seen, cluster)
+	b.seen = nil
 	if w != nil {
 		marks := make(map[client.ObjectKey]bool, len(w.gone))
 		for key := range w.gone {
 			marks[key] = true
 		}
-		b.orphans[cluster] = marks
+		b.orphans = marks
 	}
 	return err
 }
@@ -159,8 +150,7 @@ func (b *Builder) failed(cluster string, w *writer, err error) error {
 func (b *Builder) refused(w *writer) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.seen, w.cluster)
-	b.orphans[w.cluster] = w.orphans
+	b.seen, b.orphans = nil, w.orphans
 	return errors.Join(w.refused...)
 }
 
@@ -169,7 +159,7 @@ func (b *Builder) refused(w *writer) error {
 // it comes within a drift of the namespace.
 func (b *Builder) succeeded(w *writer) {
 	b.mu.Lock()
-	b.seen[w.cluster], b.orphans[w.cluster] = w.kept, w.orphans
+	b.seen, b.orphans = w.kept, w.orphans
 	b.mu.Unlock()
 	if len(w.orphans) > 0 {
 		b.queue.AddAfter(w.cluster, b.opts.Quiet)
@@ -179,47 +169,35 @@ func (b *Builder) succeeded(w *writer) {
 	}
 }
 
-// keepOnly drops the state of each cluster that clients leaves out.
-func (b *Builder) keepOnly(clients map[string]client.Client) {
+// drifted says whether to compare the cluster's reports again: its labelled reports went, came or changed since its
+// last successful comparison, it has had none, or its reports can't be listed. It lists them by their metadata.
+func (b *Builder) drifted(ctx context.Context) bool {
+	held, err := versions(ctx, b.opts.Client)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list the cluster's reports by their metadata", "cluster", b.opts.Cluster)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for cluster := range b.seen {
-		if _, ok := clients[cluster]; !ok {
-			delete(b.seen, cluster)
-		}
-	}
-	for cluster := range b.orphans {
-		if _, ok := clients[cluster]; !ok {
-			delete(b.orphans, cluster)
-		}
-	}
+	return err != nil || b.seen == nil || !maps.Equal(held, b.seen)
 }
 
-// drifted returns the clusters to compare again, sorted: each whose labelled reports went, came or changed since its
-// last successful comparison, that has had none, or whose reports can't be listed. It lists the reports by their
-// metadata, and drops the state of a cluster that is no longer there.
-func (b *Builder) drifted(ctx context.Context) []string {
-	log := logf.FromContext(ctx)
-	clients, err := b.opts.Clusters.Clients(ctx)
+// DeleteManaged deletes every ResourceReport and ClusterResourceReport that c holds labelled
+// app.kubernetes.io/managed-by: vexplain, listing them by their metadata, as a deleted Spoke's clean-up does. It deletes
+// each at its listed version, so that one changed since, as one that lost the label, stays; one that is gone already is
+// no error.
+func DeleteManaged(ctx context.Context, c client.Client) error {
+	held, err := versions(ctx, c)
 	if err != nil {
-		log.Error(err, "Could not get the clusters whose reports to check")
-		return nil
+		return fmt.Errorf("list the cluster's reports: %w", err)
 	}
-	b.keepOnly(clients)
-	var due []string
-	for _, cluster := range slices.Sorted(maps.Keys(clients)) {
-		held, err := versions(ctx, clients[cluster])
-		if err != nil {
-			log.Error(err, "Could not list the cluster's reports by their metadata", "cluster", cluster)
-		}
-		b.mu.Lock()
-		seen, ok := b.seen[cluster]
-		b.mu.Unlock()
-		if err != nil || !ok || !maps.Equal(held, seen) {
-			due = append(due, cluster)
+	for _, key := range slices.SortedFunc(maps.Keys(held), compareKeys) {
+		r := newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, Content{})
+		err := c.Delete(ctx, r, client.Preconditions{ResourceVersion: ptr.To(held[key])})
+		if client.IgnoreNotFound(err) != nil && !apierrors.IsConflict(err) {
+			return fmt.Errorf("delete the report %s: %w", key, err)
 		}
 	}
-	return due
+	return nil
 }
 
 // versions returns the version of each labelled report that c holds, by key, from lists of their metadata.

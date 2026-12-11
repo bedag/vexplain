@@ -1562,7 +1562,7 @@ func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 		require.Equal(t, readVerbs, verbsOn(role.Rules, groupConfig, resource), resource)
 		require.Equal(t, []string{verbGet, verbPatch, verbUpdate}, verbsOn(role.Rules, groupConfig, resource+"/status"), resource)
 	}
-	require.Equal(t, readVerbs, verbsOn(role.Rules, groupConfig, "spokes"))
+	require.Equal(t, []string{verbGet, verbList, verbPatch, verbUpdate, verbWatch}, verbsOn(role.Rules, groupConfig, "spokes"))
 	require.Equal(t, []string{verbUpdate}, verbsOn(role.Rules, groupConfig, "spokes/status"))
 	require.Contains(t, roles, "Role/manager-hub")
 	require.Equal(t, []string{verbCreate, verbGet, verbUpdate}, verbsOn(roles["Role/manager-hub"].Rules, "", "secrets"))
@@ -1570,6 +1570,17 @@ func TestTheHubsRoleHoldsWhatTheHubsControllersUse(t *testing.T) {
 		if name != clusterRoleHub {
 			require.Empty(t, grantsOnTheGroups(r.Rules), name)
 		}
+	}
+}
+
+// The workers controller holds each Spoke with its finalizer until it has cleaned up after the cluster: it patches the
+// Spoke's finalizers, and deletes the cluster's copies and heartbeats on the hub.
+func TestTheHubsRoleMayHoldASpokeWithItsFinalizer(t *testing.T) {
+	role := rolesIn(t, filepath.Join("hub", "role.yaml"))[clusterRoleHub]
+	require.Subset(t, verbsOn(role.Rules, groupConfig, "spokes"), []string{verbPatch, verbUpdate})
+	require.Contains(t, verbsOn(role.Rules, groupConfig, "spokes/finalizers"), verbUpdate)
+	for _, resource := range []string{hubEvidences, heartbeats} {
+		require.Subset(t, verbsOn(role.Rules, groupHub, resource), []string{verbDelete, verbGet, verbList}, resource)
 	}
 }
 

@@ -63,11 +63,10 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
-	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
-	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
+	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
@@ -202,9 +201,9 @@ const (
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
 // Collector controller with its scheduler and the collectors' streams, and, with the hub role, the Spoke controller,
 // the engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile
-// them, the collectors' operations, which answer what the engine's runs miss, the copier of the hub's own cluster's
-// evidence into the hub API server, and the report builder, which writes each resource's report from the engine's
-// results, the AgentProfile controller, and the triage controller, which selects the cases that an Investigation asks
+// them, the collectors' operations, which answer what the engine's runs miss, the workers controller, which runs for
+// each Ready Spoke the copier of its cluster's evidence into the hub API server and the builder of its cluster's
+// reports from the engine's results, the AgentProfile controller, and the triage controller, which selects the cases that an Investigation asks
 // the agent to judge. Those of the hub role are the code of internal/controller/hub, of internal/agent/profile and the
 // packages below them, whose rights are the role manager-hub, which only the installs that run the hub bind. It creates
 // no Collector: the install does. It runs no ModelConfig controller, which vexplain-agent runs. It checks opts before it
@@ -266,9 +265,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}
-		// One client of the hub's own cluster, uncached, so that no result and no report enters the manager's cache,
-		// and one provider of the hub's clusters over it, which the report builder writes the reports through and the
-		// Playbook controller asks whether a kind exists.
+		// One client of the hub API server, uncached, so that no result and no record enters the manager's cache, which
+		// every Spoke's set of workers writes the hub through, and one provider of the hub's own cluster over it, which
+		// the Playbook controller asks whether a kind exists.
 		c, err := clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
 		if err != nil {
 			return fmt.Errorf("build the client of the hub's own cluster: %w", err)
@@ -281,13 +280,11 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		conflicts = engine.Catalog().Conflict
 		runtimes = append(runtimes, ops)
 		feeds = ops.Feed
-		if err := registerReports(mgr, c, local); err != nil {
-			return err
-		}
-		if err := mgr.Add(copier.New(copier.Options{
-			Spoke: c, Hub: mgr.GetClient(), HubReader: c, Cluster: local.Name,
-		})); err != nil {
-			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
+		if err := (&workers.Reconciler{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), OperatorNamespace: opts.OperatorNamespace,
+			Hub: c, Local: opts.LocalConfig,
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up the workers of the Spokes: %w", err)
 		}
 		if err := (&heartbeats.Reconciler{
 			Collectors: mgr.GetClient(), Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
@@ -374,15 +371,6 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collecto
 		return nil, nil, fmt.Errorf("set up the Playbook controller: %w", err)
 	}
 	return engine, ops, nil
-}
-
-// registerReports adds the report builder, which runs on the leader and waits for the hub API server: it keeps the
-// reports of provider's clusters equal to the hub's results, which it reads through results.
-func registerReports(mgr ctrl.Manager, results client.WithWatch, provider clusters.Clusters) error {
-	if err := mgr.Add(reports.New(reports.Options{Results: results, Clusters: provider})); err != nil {
-		return fmt.Errorf("add the report builder: %w", err)
-	}
-	return nil
 }
 
 // registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results and the

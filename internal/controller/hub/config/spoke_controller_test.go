@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/setup"
@@ -224,7 +225,8 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(got.Status.TokenExpirationTime).NotTo(BeNil())
 		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~", time.Now().Add(10*time.Minute), time.Minute),
 			"the bootstrap token, which isn't due for renewal yet")
-		Expect(got.Finalizers).To(BeEmpty())
+		Expect(got.Finalizers).NotTo(ContainElement(Not(Equal(workers.Finalizer))),
+			"the Spoke controller adds no finalizer: the hub's own Secret goes with the Spoke, which owns it")
 		Expect(kstatusOf(expectReady(name))).To(Equal(status.CurrentStatus))
 
 		// The Secret now points at the hub's own API server, with a token that works there: another cluster.
@@ -456,6 +458,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 
 		Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
+		letGo(name)
 		Eventually(func() error {
 			return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &configv1alpha1.Spoke{})
 		}, waitTimeout, waitPoll).Should(Satisfy(apierrors.IsNotFound))

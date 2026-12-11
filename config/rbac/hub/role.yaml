@@ -71,7 +71,6 @@ rules:
   - operatorconfigs
   - playbooks
   - rules
-  - spokes
   verbs:
   - get
   - list
@@ -85,6 +84,16 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - spokes
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:

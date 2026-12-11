@@ -106,9 +106,8 @@ type env struct {
 	t        *testing.T
 	spoke    client.WithWatch // the API server's, for the test
 	hub      client.WithWatch
-	spokeSpy *spokeSpy // what the copier reads the spoke through
-	hubSpy   *hubSpy   // and writes and lists the hub through
-	name     atomic.Value
+	spokeSpy *spokeSpy     // what the copier reads the spoke through
+	hubSpy   *hubSpy       // and writes and lists the hub through
 	sweep    time.Duration // the copier's sweep; 0: its default
 }
 
@@ -125,19 +124,17 @@ func newEnv(t *testing.T) *env {
 	}
 	e := &env{t: t, spoke: open(server.ModeSpoke, spokeScheme), hub: open(server.ModeHub, hubScheme)}
 	e.spokeSpy, e.hubSpy = &spokeSpy{WithWatch: e.spoke}, &hubSpy{WithWatch: e.hub}
-	e.name.Store(cluster)
 	return e
 }
 
-// run starts a copier of the cluster that e.name holds, and stops it when the returned function is called, or the test
-// ends.
+// run starts a copier of the cluster, and stops it when the returned function is called, or the test ends.
 func (e *env) run() (stop func()) {
 	e.t.Helper()
 	ctx, cancel := context.WithCancel(e.t.Context())
 	done := make(chan error, 1)
 	c := copier.New(copier.Options{
 		Spoke: e.spokeSpy, Hub: e.hubSpy, HubReader: e.hubSpy, APIPoll: 10 * time.Millisecond, SweepEvery: e.sweep,
-		Cluster: func(context.Context) (string, error) { return e.name.Load().(string), nil },
+		Cluster: cluster,
 	})
 	go func() { done <- c.Start(ctx) }()
 	stopped := false
@@ -176,12 +173,13 @@ func (e *env) heartbeat(source string, kinds ...configv1alpha1.IntroducedKind) {
 }
 
 // heartbeatOf writes the heartbeat of the Collector source of the cluster named into the hub, introducing kinds, with
-// Create or Update. It is unlabelled, as a test's stand-in, which the hub's own writer leaves alone.
+// Create or Update. It carries the cluster's label, by which the copier selects the heartbeats of its cluster.
 func (e *env) heartbeatOf(named, source string, kinds ...configv1alpha1.IntroducedKind) {
 	e.t.Helper()
 	h := &fleetv1alpha1.CollectorHeartbeat{
-		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(named, source)},
-		Cluster:    named, Collector: source, GraceSeconds: 300,
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(named, source),
+			Labels: map[string]string{fleetv1alpha1.LabelCluster: named}},
+		Cluster: named, Collector: source, GraceSeconds: 300,
 		Declaration: &configv1alpha1.CollectorCapabilities{Kinds: kinds, Watch: configv1alpha1.CollectorWatchSupported},
 	}
 	var held fleetv1alpha1.CollectorHeartbeat
@@ -415,36 +413,6 @@ func TestACopyOfAnEarlierVersionGoesWithARecordThatDoesNotDecode(t *testing.T) {
 	held.BinaryData, held.DataContentEncoding = []byte("not gzip"), ptr.To(clusterv1alpha1.DataContentEncodingGzip)
 	require.NoError(t, e.spoke.Update(t.Context(), &held))
 	e.gone(imageAName)
-}
-
-// The cluster's name is read again at each sweep: every copy moves to the new name, and none stays under the old.
-func TestACopyMovesToTheClustersNewName(t *testing.T) {
-	e := newEnv(t)
-	e.sweep = 50 * time.Millisecond
-	e.heartbeat(workloads, fleetImage)
-	e.put(workloads, presence(`{}`))
-	e.put("config-secrets", collector.Record{Type: secretsType, Time: made, Data: json.RawMessage(`{}`),
-		Subject: collector.Ref{Kind: configMapKind, Namespace: teamA, Name: appConfig}})
-	e.run()
-	e.copyOf(imageAName)
-
-	// The hub writes the heartbeats of the cluster under its new name.
-	const renamed = "cluster-z"
-	e.heartbeatOf(renamed, workloads, fleetImage)
-	e.name.Store(renamed)
-	e.copyOf(fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{
-		Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: imageA}, workloads, ptr.To(renamed)))
-	e.gone(imageAName)
-	require.Eventually(t, func() bool {
-		var list fleetv1alpha1.HubEvidenceList
-		if err := e.hub.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}); err != nil {
-			return false
-		}
-		return len(list.Items) == 0
-	}, 30*time.Second, 20*time.Millisecond, "a copy stays under the old name")
-	var list fleetv1alpha1.HubEvidenceList
-	require.NoError(t, e.hub.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelCluster: renamed}))
-	require.Len(t, list.Items, 2, "the two records")
 }
 
 // A periodic sweep over unchanged records reads no record's body, and still repairs a copy that went.

@@ -19,7 +19,6 @@ package reports
 import (
 	"cmp"
 	"context"
-	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -126,18 +125,6 @@ func mapper() *meta.DefaultRESTMapper {
 	return m
 }
 
-// fixed is a Clusters of a fixed map.
-type fixed map[string]client.Client
-
-func (f fixed) Clients(context.Context) (map[string]client.Client, error) { return f, nil }
-
-// unreachable is a Clusters whose Clients fails.
-type unreachable struct{}
-
-func (unreachable) Clients(context.Context) (map[string]client.Client, error) {
-	return nil, errors.New("the clusters can't be read")
-}
-
 // mapped is a client whose RESTMapper, which the builder asks for a cluster's discovery, is mapper. The client's own
 // requests keep its own.
 type mapped struct {
@@ -185,11 +172,11 @@ func counting(c client.WithWatch, writes *int) client.WithWatch {
 	})
 }
 
-// newBuilder returns a builder of the hub's results and of the clusters that of gives, whose queue shuts down when the
-// test ends.
-func newBuilder(t *testing.T, hub client.WithWatch, of clusters.Clusters) *Builder {
+// newBuilder returns a builder of the hub's results of cluster-a and of its reports, which c reaches, whose queue shuts
+// down when the test ends.
+func newBuilder(t *testing.T, hub client.WithWatch, c client.Client) *Builder {
 	t.Helper()
-	b := New(Options{Results: hub, Clusters: of})
+	b := New(Options{Results: hub, Cluster: clusterA, Client: c})
 	t.Cleanup(b.queue.ShutDown)
 	return b
 }
