@@ -24,52 +24,16 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/restmapper"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
-	"github.com/bedag/vexplain/internal/settings"
 )
-
-// Local reads the OperatorConfig, which names the hub's own cluster.
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
-
-// Clusters gives the hub's clusters: the report builder writes their reports, and their discovery says which kinds
-// exist.
-type Clusters interface {
-	// Clients returns a client of each cluster's API by the cluster's name: the cluster's spoke API server serves its
-	// reports, and the client's RESTMapper answers from the cluster's discovery. A cluster left out keeps its reports
-	// untouched, and its results wait.
-	Clients(ctx context.Context) (map[string]client.Client, error)
-}
-
-// Local is the hub's own cluster, under the name its OperatorConfig gives it.
-type Local struct {
-	Settings client.Reader // reads the OperatorConfig
-	Client   client.Client // the cluster's API
-}
-
-// Name returns the hub's own cluster's name, as settings.Load gives it. A failed read of the OperatorConfig is the
-// error, never the default name, under which the cluster's reports would have no results.
-func (l Local) Name(ctx context.Context) (string, error) {
-	s, err := settings.Load(ctx, l.Settings)
-	if err != nil {
-		return "", err
-	}
-	return s.ClusterName, nil
-}
-
-// Clients returns the hub's own cluster alone, under its Name.
-func (l Local) Clients(ctx context.Context) (map[string]client.Client, error) {
-	name, err := l.Name(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]client.Client{name: l.Client}, nil
-}
 
 // NewClient returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the
 // kinds of the fleet and cluster groups at v1alpha1 alone: the report builder reads and writes the Results and the
@@ -87,30 +51,27 @@ func NewClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, e
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
 }
 
-// Kinds returns the playbook.Kinds of the clusters that c gives: a kind is a Kubernetes kind when one of them serves
-// it, not necessarily the hub's own, since a playbook's reports go into the clusters that serve their kinds.
-func Kinds(c Clusters) playbook.Kinds { return kinds{c} }
+// Kinds returns the playbook.Kinds of the clusters that r holds: a kind is a Kubernetes kind when one of them serves
+// it, not necessarily the hub's own, since a playbook's reports go into the clusters that serve their kinds. It answers
+// from the snapshots of their discovery, so it calls no cluster, and a cluster out of reach still counts.
+func Kinds(r *Registry) playbook.Kinds { return kinds{r} }
 
-// kinds is the playbook.Kinds of a Clusters.
-type kinds struct{ clusters Clusters }
+// kinds is the playbook.Kinds of a Registry.
+type kinds struct{ registry *Registry }
 
-// Kubernetes says whether a cluster of those that Clients gives at the call serves gk: true when one cluster's
-// RESTMapper maps gk, false when every cluster answers a NoMatch, and an error when none maps gk and one failed, when
-// Clients fails, or when there is no cluster, since a hub with no cluster to ask can't say that a kind doesn't exist.
-// Only a NoMatch of a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as
-// for an aggregated API that is restarting, and is a failure like any other.
+// Kubernetes says whether a cluster of those that the registry holds at the call serves gk: true when one cluster's
+// snapshot maps gk, false when every one answers a NoMatch, and an error when none maps gk and one failed, or when the
+// registry holds no cluster, since a hub with no cluster to ask can't say that a kind doesn't exist. Only a NoMatch of
+// a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as for an aggregated
+// API that is restarting, and is a failure like any other.
 func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
-	// playbook.Kinds takes no context; Local reads the OperatorConfig from the manager's cache, which needs no deadline.
-	clients, err := k.clusters.Clients(context.Background())
-	if err != nil {
-		return false, err
-	}
-	if len(clients) == 0 {
-		return false, fmt.Errorf("no cluster to ask whether the kind %s exists", gk)
+	mappers := k.registry.Mappers()
+	if len(mappers) == 0 {
+		return false, fmt.Errorf("no cluster serves the kind %s: the hub holds the discovery of no Spoke's cluster", gk)
 	}
 	var failures []error
-	for name, c := range clients {
-		switch _, err := c.RESTMapper().RESTMapping(gk); {
+	for name, m := range mappers {
+		switch _, err := m.RESTMapping(gk); {
 		case err == nil:
 			return true, nil
 		case errors.As(err, new(*apiutil.ErrResourceDiscoveryFailed)) || !meta.IsNoMatchError(err):
@@ -118,4 +79,52 @@ func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 		}
 	}
 	return false, errors.Join(failures...)
+}
+
+// Snapshot reads the whole discovery of a cluster through d, and returns it as a RESTMapper that calls no cluster. A
+// group whose resources the discovery failed to read, as an aggregated API that doesn't answer, says nothing: a kind of
+// it that the snapshot doesn't map fails with an ErrResourceDiscoveryFailed, never a NoMatch, so that it isn't taken
+// for missing. A discovery that fails whole is the error.
+func Snapshot(ctx context.Context, d discovery.DiscoveryInterface) (meta.RESTMapper, error) {
+	groups, err := restmapper.GetAPIGroupResourcesWithContext(ctx, discovery.ToDiscoveryInterfaceWithContext(d))
+	if err != nil {
+		return nil, err
+	}
+	// The read leaves out the versions whose resources it failed to read, and the error that says so.
+	failed := apiutil.ErrResourceDiscoveryFailed{}
+	for _, g := range groups {
+		for _, v := range g.Group.Versions {
+			if _, read := g.VersionedResources[v.Version]; !read {
+				failed[schema.GroupVersion{Group: g.Group.Name, Version: v.Version}] = errUnread
+			}
+		}
+	}
+	m := restmapper.NewDiscoveryRESTMapper(groups)
+	if len(failed) == 0 {
+		return m, nil
+	}
+	return partial{RESTMapper: m, failed: failed}, nil
+}
+
+// errUnread stands for the failure of the discovery of a group version, whose cause the read doesn't keep.
+var errUnread = errors.New("the cluster's discovery of the group version failed")
+
+// partial is the snapshot of a discovery that failed for the group versions of failed.
+type partial struct {
+	meta.RESTMapper
+	failed apiutil.ErrResourceDiscoveryFailed
+}
+
+// RESTMapping maps gk as the snapshot does, and fails with failed where the snapshot doesn't map a kind of a group
+// whose discovery failed.
+func (p partial) RESTMapping(gk schema.GroupKind, versions ...string) (*meta.RESTMapping, error) {
+	m, err := p.RESTMapper.RESTMapping(gk, versions...)
+	if meta.IsNoMatchError(err) {
+		for gv := range p.failed {
+			if gv.Group == gk.Group {
+				return nil, &p.failed
+			}
+		}
+	}
+	return m, err
 }

@@ -37,6 +37,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/discovery"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -74,6 +75,9 @@ const (
 	teamA        = "team-a"
 	imageKind    = "Image"
 	deployment   = "Deployment"
+	appsGroup    = "apps"
+	// envLabel is the label of the specs' Spokes and Namespaces, and prod its value in production.
+	envLabel, prod = "env", "prod"
 )
 
 var (
@@ -82,8 +86,10 @@ var (
 	suiteT *testing.T
 	// k8sClient reads and writes the hub's cluster, without a cache.
 	k8sClient client.Client
-	// kube is the hub's cluster as a set reaches a cluster's Kubernetes kinds: every test cluster has its identity.
-	kube client.WithWatch
+	// kube is the hub's cluster as a set reaches a cluster's Kubernetes kinds: every test cluster has its identity, its
+	// Namespaces and, through kubeDiscovery, its discovery.
+	kube          client.WithWatch
+	kubeDiscovery discovery.DiscoveryInterface
 	// clusterID is that identity, the UID of the kube-system namespace of the hub's cluster.
 	clusterID string
 	// hub is the hub API server, for the specs; hubWrites is what the workers write it through.
@@ -93,6 +99,10 @@ var (
 	connector = &connections{by: map[string]func() (remote.Clients, error){}}
 	// reconciler is the workers controller under test, which the suite's manager runs.
 	reconciler *workers.Reconciler
+	// registry is the suite's Reconciler's, which the sets fill.
+	registry = clusters.NewRegistry()
+	// namespacesChanged counts, by cluster, the calls of the suite's Reconciler's NamespacesChanged.
+	namespacesChanged = &counter{by: map[string]int{}}
 	// deleted records, by cluster, what the clean-up of a deleted Spoke deleted, in order.
 	deleted = &journal{entries: map[string][]string{}}
 	// made is when the fixtures were made.
@@ -130,10 +140,13 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	clusterID, err = settings.ClusterID(ctx, kube)
 	Expect(err).NotTo(HaveOccurred())
+	kubeDiscovery, err = discovery.NewDiscoveryClientForConfig(env.Manager.GetConfig())
+	Expect(err).NotTo(HaveOccurred())
 	env.StartManager(setup.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
 		reconciler = &workers.Reconciler{
 			Client: &finalizing{Client: mgr.GetClient()}, APIReader: mgr.GetAPIReader(),
 			OperatorNamespace: operatorNamespace, Hub: hubWrites, Connect: connector.connect,
+			Registry: registry, NamespacesChanged: namespacesChanged.add,
 		}
 		return reconciler.SetupWithManager(mgr)
 	})
@@ -150,7 +163,7 @@ func hubMapper() meta.RESTMapper {
 
 // spokeMapper knows the kinds of a spoke API server, and apps/v1 Deployments, as a cluster's discovery does.
 func spokeMapper() meta.RESTMapper {
-	apps := schema.GroupVersion{Group: "apps", Version: "v1"}
+	apps := schema.GroupVersion{Group: appsGroup, Version: "v1"}
 	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{clusterv1alpha1.SchemeGroupVersion, apps})
 	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidence"), meta.RESTScopeRoot)
 	m.Add(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport"), meta.RESTScopeNamespace)
@@ -219,7 +232,7 @@ func newCluster(prefix string) *testCluster {
 	Expect(err).NotTo(HaveOccurred())
 	c := &testCluster{name: apiName(prefix), spoke: spoke}
 	connector.set(c.name, func() (remote.Clients, error) {
-		return remote.Clients{Kube: kube, Cluster: &trackedCluster{WithWatch: spoke, c: c}}, nil
+		return remote.Clients{Kube: kube, Cluster: &trackedCluster{WithWatch: spoke, c: c}, Discovery: kubeDiscovery}, nil
 	})
 	return c
 }
@@ -387,6 +400,25 @@ func (f *finalizing) Patch(ctx context.Context, obj client.Object, patch client.
 	return err
 }
 
+// counter counts calls by cluster.
+type counter struct {
+	mu sync.Mutex
+	by map[string]int
+}
+
+func (c *counter) add(cluster string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.by[cluster]++
+}
+
+// of returns how often cluster was counted.
+func (c *counter) of(cluster string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.by[cluster]
+}
+
 // journal holds, by cluster, what the clean-up of its Spoke deleted, in order.
 type journal struct {
 	mu      sync.Mutex
@@ -410,7 +442,7 @@ func (j *journal) of(cluster string) []string {
 func presence(image string) collector.Record {
 	return collector.Record{Type: presenceType, Time: made, Data: json.RawMessage(`{}`),
 		Subject:   collector.Ref{Group: "vexplain.bedag.ch", Kind: imageKind, Name: image},
-		Resources: []collector.Ref{{Group: "apps", Kind: deployment, Namespace: teamA, Name: "shop"}}}
+		Resources: []collector.Ref{{Group: appsGroup, Kind: deployment, Namespace: teamA, Name: "shop"}}}
 }
 
 // newSpoke creates the Spoke of the cluster named, which a spec's end deletes.
@@ -501,11 +533,11 @@ func putResult(cluster string) string {
 	GinkgoHelper()
 	r := &fleetv1alpha1.Result{Playbook: "cves", Outcome: fleetv1alpha1.OutcomePass, Time: metav1.NewTime(made),
 		Subject: fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: "sha256:aa11"},
-		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster), Group: ptr.To("apps"), Kind: deployment,
+		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster), Group: ptr.To(appsGroup), Kind: deployment,
 			Namespace: ptr.To(teamA), Name: "shop"}}
 	r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 	Expect(hub.Create(ctx, r)).To(Succeed())
-	return reports.Name("apps", deployment, "shop")
+	return reports.Name(appsGroup, deployment, "shop")
 }
 
 // errDial stands for a cluster whose API server can't be dialled.

@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package clusters gives the hub its clusters, behind Clusters: the report builder reaches each cluster's reports
-// through it, and the Playbook controller asks, through Kinds, whether one of them serves a kind. Local is the hub's
-// own cluster.
+// Package clusters holds what the hub last read of its clusters, in a Registry: the labels of their namespaces and a
+// snapshot of their discovery, which the sets of the Spokes keep, and which stay while a cluster is out of reach. The
+// Playbook controller asks through Kinds whether one of them serves a kind. NewClient builds the clients of the hub API
+// server and of a spoke API server.
 package clusters

@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/remote"
 )
 
@@ -72,6 +73,12 @@ type Reconciler struct {
 	Local func() (*rest.Config, error)
 	// Connect builds a Spoke's clients; nil: remote.Config or remote.InClusterConfig, then remote.NewClients.
 	Connect func(ctx context.Context, spoke *configv1alpha1.Spoke) (remote.Clients, error)
+	// Registry keeps what each set last read of its cluster, its namespaces and its discovery, also while its Spoke
+	// isn't Ready; the clean-up of a deleted Spoke forgets it.
+	Registry *clusters.Registry
+	// NamespacesChanged hears of each change of the labels of a cluster's namespaces, its set's first read of them
+	// included.
+	NamespacesChanged func(cluster string)
 	// newWorkers gives a set's workers; nil: workersOf's. A test hands in its own.
 	newWorkers func(cluster string, clients remote.Clients) []worker
 
@@ -131,6 +138,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		// Someone removed the finalizer by hand.
 		r.backoff.Forget(req.Name)
 		r.stop(ctx, req.Name)
+		r.Registry.Forget(req.Name)
 		return ctrl.Result{}, nil
 	case err != nil:
 		return ctrl.Result{}, err
@@ -139,6 +147,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		if !controllerutil.ContainsFinalizer(&spoke, Finalizer) {
 			r.backoff.Forget(spoke.Name)
 			r.stop(ctx, spoke.Name)
+			r.Registry.Forget(spoke.Name)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, r.cleanUp(ctx, &spoke)

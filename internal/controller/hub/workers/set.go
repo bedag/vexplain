@@ -82,7 +82,8 @@ type set struct {
 }
 
 // workersOf returns the workers of the cluster named, which reach it through clients and the hub through the hub
-// client: the copier of its records, the builder of its reports and the writer of its Spoke-role Collectors' heartbeats.
+// client: the copier of its records, the builder of its reports, the writer of its Spoke-role Collectors' heartbeats,
+// and the readers of its Namespaces and of its discovery into the registry.
 func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 	if r.newWorkers != nil {
 		return r.newWorkers(name, clients)
@@ -93,6 +94,8 @@ func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 		{"heartbeats", heartbeats.New(heartbeats.Options{Collectors: clients.Kube, Hub: r.Hub, HubReader: r.Hub,
 			Cluster: func(context.Context) (string, error) { return name, nil }, Role: configv1alpha1.CollectorRoleSpoke,
 			Queue: "heartbeats-" + name})},
+		{"namespaces", &namespaces{cluster: name, kube: clients.Kube, registry: r.Registry, changed: r.NamespacesChanged}},
+		{"discovery", discoveryReader{cluster: name, discovery: clients.Discovery, registry: r.Registry}},
 	}
 }
 

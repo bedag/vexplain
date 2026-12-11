@@ -24,8 +24,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -125,7 +127,7 @@ var _ = Describe("The workers of the Spokes", func() {
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: c.name}, &spoke); err != nil {
 				return err
 			}
-			spoke.Spec.Labels = map[string]configv1alpha1.LabelValue{"env": "prod"}
+			spoke.Spec.Labels = map[string]configv1alpha1.LabelValue{envLabel: prod}
 			return k8sClient.Update(ctx, &spoke)
 		}, waitTimeout, waitPoll).Should(Succeed())
 		Consistently(func() int { return connector.of(c.name) }, quietFor, waitPoll).Should(Equal(1))
@@ -300,6 +302,65 @@ var _ = Describe("The workers of the Spokes", func() {
 			HaveField("Streams", ConsistOf(HaveField("RenewTime.Time", BeTemporally("==", made.Add(time.Minute))))))
 	})
 
+	It("keeps a cluster's namespace labels and discovery while its Spoke isn't Ready, and forgets them with the Spoke", func() {
+		c := newCluster("cluster-b")
+		team := newNamespace(map[string]string{envLabel: prod})
+		newSpoke(c.name)
+		ready(c.name)
+		Eventually(namespaceLabels(c.name, team), waitTimeout, waitPoll).Should(HaveKeyWithValue(envLabel, prod))
+		Eventually(registry.Mappers, waitTimeout, waitPoll).Should(HaveKey(c.name))
+		_, err := registry.Mappers()[c.name].RESTMapping(schema.GroupKind{Group: appsGroup, Kind: deployment})
+		Expect(err).NotTo(HaveOccurred(), "the snapshot of the cluster's discovery")
+
+		By("making the Spoke not Ready, and relabelling the Namespace meanwhile")
+		writeStatus(c.name, func(s *configv1alpha1.SpokeStatus) {
+			setConditions(s, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		})
+		Eventually(c.watches.Load, waitTimeout, waitPoll).Should(BeZero())
+		relabel(team, map[string]string{envLabel: "test"})
+		Consistently(func(g Gomega) {
+			g.Expect(namespaceLabels(c.name, team)()).To(HaveKeyWithValue(envLabel, prod), "the labels last read")
+			g.Expect(registry.Mappers()).To(HaveKey(c.name), "the discovery last read")
+		}, quietFor, waitPoll).Should(Succeed())
+
+		deleteSpoke(c.name)
+		expectGone(c.name)
+		Eventually(func(g Gomega) {
+			_, known := registry.NamespaceLabels(c.name, team)
+			g.Expect(known).To(BeFalse())
+			g.Expect(registry.Mappers()).NotTo(HaveKey(c.name))
+		}, waitTimeout, waitPoll).Should(Succeed())
+	})
+
+	It("queues only the cluster's subjects when one of its Namespaces changes its labels", func() {
+		c := newCluster("cluster-b")
+		team := newNamespace(nil)
+		newSpoke(c.name)
+		ready(c.name)
+		Eventually(func() int { return namespacesChanged.of(c.name) }, waitTimeout, waitPoll).Should(Equal(1),
+			"once the set has read the cluster's Namespaces")
+		set, known := registry.NamespaceLabels(c.name, team)
+		Expect(known).To(BeTrue())
+		Expect(set).NotTo(HaveKey(envLabel))
+
+		relabel(team, map[string]string{envLabel: prod})
+		Eventually(func() int { return namespacesChanged.of(c.name) }, waitTimeout, waitPoll).Should(Equal(2))
+		Expect(namespaceLabels(c.name, team)()).To(HaveKeyWithValue(envLabel, prod))
+		Consistently(func() int { return namespacesChanged.of(c.name) }, quietFor, waitPoll).Should(Equal(2),
+			"once per change")
+
+		By("annotating the Namespace, which changes no label")
+		Eventually(func() error {
+			var ns corev1.Namespace
+			if err := k8sClient.Get(ctx, client.ObjectKey{Name: team}, &ns); err != nil {
+				return err
+			}
+			ns.Annotations = map[string]string{"example.com/note": "annotated"}
+			return k8sClient.Update(ctx, &ns)
+		}, waitTimeout, waitPoll).Should(Succeed())
+		Consistently(func() int { return namespacesChanged.of(c.name) }, quietFor, waitPoll).Should(Equal(2))
+	})
+
 	It("deletes the cluster's Spoke-role heartbeats with its Spoke, and leaves its Hub-role ones", func() {
 		c := newCluster("cluster-b")
 		newSpoke(c.name)
@@ -373,5 +434,36 @@ func heartbeatOf(cluster, collector string) func() *fleetv1alpha1.CollectorHeart
 			return nil
 		}
 		return &h
+	}
+}
+
+// newNamespace creates a Namespace labelled set in the hub's cluster, which every test cluster's Kube reaches, and
+// returns its name.
+func newNamespace(set map[string]string) string {
+	GinkgoHelper()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: apiName("team"), Labels: set}}
+	Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+	return ns.Name
+}
+
+// relabel gives the Namespace name the labels set.
+func relabel(name string, set map[string]string) {
+	GinkgoHelper()
+	Eventually(func() error {
+		var ns corev1.Namespace
+		if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
+			return err
+		}
+		ns.Labels = set
+		return k8sClient.Update(ctx, &ns)
+	}, waitTimeout, waitPoll).Should(Succeed())
+}
+
+// namespaceLabels returns what reads the labels of the Namespace that the registry holds of the cluster, nil where it
+// holds none.
+func namespaceLabels(cluster, namespace string) func() map[string]string {
+	return func() map[string]string {
+		set, _ := registry.NamespaceLabels(cluster, namespace)
+		return set
 	}
 }

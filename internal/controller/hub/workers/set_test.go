@@ -41,6 +41,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/remote"
 )
 
@@ -84,8 +85,8 @@ func newTestReconciler(t *testing.T, parent context.Context, workers func(string
 			LastTransitionTime: metav1.Now()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objects, spoke,
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: testClusterID}})...).Build()
-	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: "vexplain-hub", parent: parent,
-		sets: map[string]*set{}, ended: make(chan event.GenericEvent),
+	r := &Reconciler{Client: c, APIReader: c, OperatorNamespace: "vexplain-hub", Registry: clusters.NewRegistry(),
+		parent: parent, sets: map[string]*set{}, ended: make(chan event.GenericEvent),
 		backoff: workqueue.NewTypedItemExponentialFailureRateLimiter[string](50*time.Millisecond, time.Second),
 		Connect: func(context.Context, *configv1alpha1.Spoke) (remote.Clients, error) {
 			return remote.Clients{Kube: c}, nil

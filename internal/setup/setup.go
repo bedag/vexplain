@@ -69,6 +69,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
+	"github.com/bedag/vexplain/internal/settings"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
@@ -266,14 +267,14 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}
 		// One client of the hub API server, uncached, so that no result and no record enters the manager's cache, which
-		// every Spoke's set of workers writes the hub through, and one provider of the hub's own cluster over it, which
-		// the Playbook controller asks whether a kind exists.
+		// every Spoke's set of workers writes the hub through, and one registry of what the sets last read of their
+		// clusters, which the engine judges by and the Playbook controller asks whether a kind exists.
 		c, err := clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
 		if err != nil {
 			return fmt.Errorf("build the client of the hub's own cluster: %w", err)
 		}
-		local := clusters.Local{Settings: mgr.GetClient(), Client: c}
-		engine, ops, err := registerEngine(mgr, local, pool, clusterContext)
+		registry := clusters.NewRegistry()
+		engine, ops, err := registerEngine(mgr, registry, pool, clusterContext)
 		if err != nil {
 			return err
 		}
@@ -282,7 +283,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		feeds = ops.Feed
 		if err := (&workers.Reconciler{
 			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), OperatorNamespace: opts.OperatorNamespace,
-			Hub: c, Local: opts.LocalConfig,
+			Hub: c, Local: opts.LocalConfig, Registry: registry, NamespacesChanged: engine.NamespacesChanged,
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the workers of the Spokes: %w", err)
 		}
@@ -293,8 +294,13 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		if err != nil {
 			return fmt.Errorf("build the client of the hub's own Collectors: %w", err)
 		}
+		// The hub's own cluster's name, as its OperatorConfig gives it: a failed read is the error, never the default name.
+		ownName := func(ctx context.Context) (string, error) {
+			s, err := settings.Load(ctx, mgr.GetClient())
+			return s.ClusterName, err
+		}
 		if err := mgr.Add(heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: c, HubReader: c,
-			Cluster: local.Name, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats"})); err != nil {
+			Cluster: ownName, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats"})); err != nil {
 			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {
@@ -335,19 +341,21 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 // registerEngine adds the engine, which runs on the leader and waits for the hub API server, the collectors'
 // operations, which run on the leader, ask the collectors through pool with what clusterContext builds, and answer
 // what the engine's runs miss, the Rule controller, and the Playbook controller, which hands the engine each playbook's
-// plan and compiles again the playbooks that a change of the engine's catalog concerns. A kind exists for the Playbook
-// controller when one of provider's clusters serves it. It returns the engine, whose catalog the deployer asks for
-// conflicts, and the operations, which the deployer tells of each Collector.
-func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collectorclient.Pool,
+// plan and compiles again the playbooks that a change of the engine's catalog concerns. The engine reads the labels of
+// the clusters' namespaces from registry, and a kind exists for the Playbook controller when the discovery of one of
+// registry's clusters serves it. It returns the engine, whose catalog the deployer asks for conflicts, and the
+// operations, which the deployer tells of each Collector.
+func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)) (*hub.Hub, *operations.Runtime, error) {
 	// The engine and the operations call each other: a run asks for what it misses and why it is missing, and an answer
 	// queues the runs that read it. Each reaches the other once both exist.
 	var ops *operations.Runtime
 	engine := hub.New(mgr, hub.Options{
-		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
-		Beat:    func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
-		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
-		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
+		Registry: registry,
+		Observe:  func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Beat:     func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
+		Ask:      func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
+		Why:      func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
 	})
 	ops = operations.New(operations.Options{
 		Pool: pool, Catalog: engine.Catalog(), Bodies: hub.NewBodies(mgr.GetAPIReader()),
@@ -370,7 +378,7 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collecto
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Catalog: engine.Catalog(),
-		Kinds:   clusters.Kinds(provider),
+		Kinds:   clusters.Kinds(registry),
 		Plans:   engine,
 		Changes: engine.PlaybookChanges(),
 	}).SetupWithManager(mgr); err != nil {

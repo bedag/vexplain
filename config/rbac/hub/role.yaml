@@ -5,14 +5,6 @@ metadata:
   name: manager-hub
 rules:
 - apiGroups:
-  - ""
-  resources:
-  - namespaces
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
   - apiregistration.k8s.io
   resourceNames:
   - v1alpha1.fleet.vexplain.bedag.ch

@@ -19,27 +19,28 @@ package clusters
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
+	"k8s.io/client-go/discovery"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	clienttesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	"github.com/bedag/vexplain/internal/settings"
 )
 
 const (
 	clusterA = "cluster-a"
 	clusterB = "cluster-b"
+	teamA    = "team-a"
+	teamB    = "team-b"
 )
 
 var (
@@ -49,72 +50,89 @@ var (
 	deployment = schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"}
 	widget     = schema.GroupKind{Group: "example.com", Kind: "Widget"}
 
+	// prod is the label of the fixtures' production namespaces.
+	prod = labels.Set{"env": "prod"}
+
 	// errDiscovery is the error of a cluster whose discovery of its API fails.
 	errDiscovery = errors.New("the discovery of the API failed")
 )
 
-func TestLocalIsTheOperatorConfigsCluster(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	c := fake.NewClientBuilder().Build() // the cluster's API, which Local only hands on
+// A cluster's namespaces and discovery stay in the registry, whatever becomes of its set, until its Spoke goes and the
+// registry forgets it; forgetting one cluster leaves the others.
+func TestTheRegistryKeepsAClusterUntilItIsForgotten(t *testing.T) {
+	r := NewRegistry()
+	r.SetNamespaces(clusterB, map[string]map[string]string{teamA: prod})
+	r.SetNamespace(clusterB, teamB, nil)
+	r.SetMapper(clusterB, mapperOf(deployment))
+	r.SetNamespaces(clusterA, map[string]map[string]string{teamA: nil})
+	r.SetMapper(clusterA, mapperOf(role))
 
-	clients, err := Local{Settings: fake.NewClientBuilder().WithScheme(scheme).Build(), Client: c}.Clients(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, map[string]client.Client{"local": c}, clients, "no OperatorConfig")
+	set, known := r.NamespaceLabels(clusterB, teamA)
+	require.True(t, known)
+	require.Equal(t, prod, set)
+	set, known = r.NamespaceLabels(clusterB, teamB)
+	require.True(t, known, "a namespace without labels")
+	require.Empty(t, set)
+	_, known = r.NamespaceLabels(clusterB, "gone")
+	require.False(t, known, "a namespace that the cluster lacks")
+	_, known = r.NamespaceLabels("cluster-c", teamA)
+	require.False(t, known, "a cluster that the registry hasn't read")
 
-	named := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&configv1alpha1.OperatorConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-		Spec:       configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To(clusterA)},
-	}).Build()
-	clients, err = Local{Settings: named, Client: c}.Clients(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, map[string]client.Client{clusterA: c}, clients)
+	r.DeleteNamespace(clusterB, teamB)
+	_, known = r.NamespaceLabels(clusterB, teamB)
+	require.False(t, known, "a deleted namespace")
 
-	name, err := Local{Settings: named, Client: c}.Name(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, clusterA, name)
-	name, err = Local{Settings: fake.NewClientBuilder().WithScheme(scheme).Build()}.Name(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "local", name)
-
-	failure := errors.New("the API server is gone")
-	failing := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
-			return failure
-		},
-	}).Build()
-	_, err = Local{Settings: failing, Client: c}.Clients(t.Context())
-	require.ErrorIs(t, err, failure)
-	_, err = Local{Settings: failing}.Name(t.Context())
-	require.ErrorIs(t, err, failure)
+	r.Forget(clusterB)
+	_, known = r.NamespaceLabels(clusterB, teamA)
+	require.False(t, known, "a forgotten cluster's namespace")
+	require.Equal(t, []string{clusterA}, slices.Collect(maps.Keys(r.Mappers())), "a forgotten cluster's discovery")
+	_, known = r.NamespaceLabels(clusterA, teamA)
+	require.True(t, known, "another cluster")
 }
 
-// fixed is a Clusters of a fixed map.
-type fixed map[string]client.Client
+// A cluster's set reads its whole list of namespaces when it starts, so the namespaces deleted while it was out of reach
+// go; the cluster's discovery, and the other clusters, stay.
+func TestSetNamespacesDropsTheNamespacesThatAreGone(t *testing.T) {
+	r := NewRegistry()
+	r.SetNamespaces(clusterB, map[string]map[string]string{teamA: prod, teamB: nil})
+	r.SetMapper(clusterB, mapperOf(deployment))
+	r.SetNamespaces(clusterA, map[string]map[string]string{teamB: nil})
 
-func (f fixed) Clients(context.Context) (map[string]client.Client, error) { return f, nil }
+	r.SetNamespaces(clusterB, map[string]map[string]string{teamA: nil})
+	set, known := r.NamespaceLabels(clusterB, teamA)
+	require.True(t, known)
+	require.Empty(t, set, "the labels that it lists now")
+	_, known = r.NamespaceLabels(clusterB, teamB)
+	require.False(t, known, "a namespace that it no longer lists")
+	require.Contains(t, r.Mappers(), clusterB)
+	_, known = r.NamespaceLabels(clusterA, teamB)
+	require.True(t, known, "another cluster's namespace")
+}
 
-// serving returns a cluster whose discovery maps kinds, as namespaced kinds, and no other.
-func serving(kinds ...schema.GroupVersionKind) client.Client {
-	versions := make([]schema.GroupVersion, len(kinds))
-	for i, kind := range kinds {
-		versions[i] = kind.GroupVersion()
+// Kinds answers from the snapshot of each cluster's discovery that the registry holds, so it asks no cluster, also not
+// one whose set stopped; a registry without a cluster says nothing of a kind.
+func TestKindsAsksTheLastKnownDiscoveryOfEveryCluster(t *testing.T) {
+	d := discoveryOf(deployment)
+	snapshot, err := Snapshot(t.Context(), d)
+	require.NoError(t, err)
+	r := NewRegistry()
+	r.SetMapper(clusterB, snapshot)
+	calls := len(d.Actions())
+
+	ok, err := Kinds(r).Kubernetes(deployment.GroupKind())
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = Kinds(r).Kubernetes(widget)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Len(t, d.Actions(), calls, "Kinds called the cluster")
+
+	r.Forget(clusterB)
+	for _, empty := range []*Registry{NewRegistry(), r} {
+		ok, err := Kinds(empty).Kubernetes(deployment.GroupKind())
+		require.ErrorContains(t, err, "no cluster serves the kind")
+		require.False(t, ok)
 	}
-	m := meta.NewDefaultRESTMapper(versions)
-	for _, kind := range kinds {
-		m.Add(kind, meta.RESTScopeNamespace)
-	}
-	return fake.NewClientBuilder().WithRESTMapper(m).Build()
-}
-
-// failingMapper is a RESTMapper whose every mapping fails with err.
-type failingMapper struct {
-	meta.RESTMapper
-	err error
-}
-
-func (f failingMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
-	return nil, f.err
 }
 
 // A kind is a Kubernetes kind when the API of at least one of the hub's clusters serves it, not necessarily the hub's
@@ -122,8 +140,10 @@ func (f failingMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMappi
 // it, and else Kubernetes returns the error, since the kind isn't known to be missing. A failed discovery can unwrap to
 // a NoMatch, as for an aggregated API that is restarting: it says nothing either.
 func TestAKindIsAKubernetesKindWhenOneOfTheClustersServesIt(t *testing.T) {
-	roles, deployments := serving(role), serving(deployment)
-	kinds := Kinds(fixed{clusterA: roles, clusterB: deployments})
+	r := NewRegistry()
+	r.SetMapper(clusterA, mapperOf(role))
+	r.SetMapper(clusterB, mapperOf(deployment))
+	kinds := Kinds(r)
 	for _, gvk := range []schema.GroupVersionKind{role, deployment} {
 		ok, err := kinds.Kubernetes(gvk.GroupKind())
 		require.NoError(t, err)
@@ -137,8 +157,7 @@ func TestAKindIsAKubernetesKindWhenOneOfTheClustersServesIt(t *testing.T) {
 	for _, failure := range []error{
 		errDiscovery, &apiutil.ErrResourceDiscoveryFailed{{Group: widget.Group, Version: "v1"}: notFound},
 	} {
-		down := fake.NewClientBuilder().WithRESTMapper(failingMapper{err: failure}).Build()
-		kinds := Kinds(fixed{clusterA: roles, clusterB: down})
+		r.SetMapper(clusterB, failingMapper{err: failure})
 
 		ok, err := kinds.Kubernetes(role.GroupKind())
 		require.NoError(t, err)
@@ -149,36 +168,83 @@ func TestAKindIsAKubernetesKindWhenOneOfTheClustersServesIt(t *testing.T) {
 	}
 }
 
-// With Local, the hub's own cluster alone, a kind is one that the hub's discovery maps. Kinds reads the clusters at
-// each call, and a failed read, as of the OperatorConfig, says nothing of a kind.
-func TestKindsOfLocalAreTheHubsOwn(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	kinds := Kinds(Local{Settings: fake.NewClientBuilder().WithScheme(scheme).Build(), Client: serving(role)})
-
-	ok, err := kinds.Kubernetes(role.GroupKind())
+// A discovery that fails for some groups gives a snapshot of the others: a kind of a group that failed is neither
+// mapped nor missing, so that a spoke API server that restarts while its cluster's discovery is read never makes its
+// report kinds look missing. A discovery that fails whole gives no snapshot.
+func TestASnapshotSaysNothingOfTheGroupsWhoseDiscoveryFailed(t *testing.T) {
+	snapshot, err := Snapshot(t.Context(), partialDiscovery{FakeDiscovery: discoveryOf(role, deployment),
+		failed: deployment.GroupVersion()})
 	require.NoError(t, err)
-	require.True(t, ok)
-	ok, err = kinds.Kubernetes(widget)
-	require.NoError(t, err)
-	require.False(t, ok)
+	r := NewRegistry()
+	r.SetMapper(clusterB, snapshot)
 
-	failure := errors.New("the API server is gone")
-	failing := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
-			return failure
-		},
-	}).Build()
-	_, err = Kinds(Local{Settings: failing, Client: serving(role)}).Kubernetes(role.GroupKind())
-	require.ErrorIs(t, err, failure)
+	ok, err := Kinds(r).Kubernetes(role.GroupKind())
+	require.NoError(t, err)
+	require.True(t, ok, "a group that the discovery read")
+	ok, err = Kinds(r).Kubernetes(widget)
+	require.NoError(t, err)
+	require.False(t, ok, "a group that the cluster doesn't serve")
+	_, err = Kinds(r).Kubernetes(deployment.GroupKind())
+	require.ErrorAs(t, err, new(*apiutil.ErrResourceDiscoveryFailed), "a group whose discovery failed")
+
+	failing := discoveryOf(role)
+	failing.PrependReactor("get", "group", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errDiscovery
+	})
+	_, err = Snapshot(t.Context(), failing)
+	require.ErrorIs(t, err, errDiscovery)
 }
 
-// A hub with no cluster to ask can't say that a kind doesn't exist: Kubernetes returns an error, so that a playbook
-// waits as it does for a discovery that can't answer, and isn't marked as naming a kind that doesn't exist.
-func TestKindsWithoutAClusterSayNothingOfAKind(t *testing.T) {
-	for _, none := range []fixed{nil, {}} {
-		ok, err := Kinds(none).Kubernetes(role.GroupKind())
-		require.ErrorContains(t, err, "no cluster")
-		require.False(t, ok)
+// discoveryOf returns a discovery of a cluster that serves kinds, as namespaced resources, and counts its calls.
+func discoveryOf(kinds ...schema.GroupVersionKind) *fakediscovery.FakeDiscovery {
+	fake := &clienttesting.Fake{}
+	for _, kind := range kinds {
+		fake.Resources = append(fake.Resources, &metav1.APIResourceList{GroupVersion: kind.GroupVersion().String(),
+			APIResources: []metav1.APIResource{{Name: "x" + kind.Kind, Kind: kind.Kind, Namespaced: true,
+				Verbs: metav1.Verbs{"get", "list"}}}})
 	}
+	return &fakediscovery.FakeDiscovery{Fake: fake}
+}
+
+// partialDiscovery is a discovery that lists every group, but fails to read the resources of the group version failed,
+// as a cluster's discovery does while an aggregated API server doesn't answer.
+type partialDiscovery struct {
+	*fakediscovery.FakeDiscovery
+	failed schema.GroupVersion
+}
+
+func (p partialDiscovery) ServerGroupsAndResourcesWithContext(ctx context.Context) ([]*metav1.APIGroup,
+	[]*metav1.APIResourceList, error) {
+	groups, resources, err := p.FakeDiscovery.ServerGroupsAndResourcesWithContext(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	resources = slices.DeleteFunc(slices.Clone(resources), func(l *metav1.APIResourceList) bool {
+		return l.GroupVersion == p.failed.String()
+	})
+	return groups, resources, &discovery.ErrGroupDiscoveryFailed{Groups: map[schema.GroupVersion]error{
+		p.failed: apierrors.NewServiceUnavailable("the aggregated API server is restarting")}}
+}
+
+// mapperOf returns a RESTMapper that maps kinds, as namespaced kinds, and no other.
+func mapperOf(kinds ...schema.GroupVersionKind) meta.RESTMapper {
+	versions := make([]schema.GroupVersion, len(kinds))
+	for i, kind := range kinds {
+		versions[i] = kind.GroupVersion()
+	}
+	m := meta.NewDefaultRESTMapper(versions)
+	for _, kind := range kinds {
+		m.Add(kind, meta.RESTScopeNamespace)
+	}
+	return m
+}
+
+// failingMapper is a RESTMapper whose every mapping fails with err.
+type failingMapper struct {
+	meta.RESTMapper
+	err error
+}
+
+func (f failingMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
+	return nil, f.err
 }

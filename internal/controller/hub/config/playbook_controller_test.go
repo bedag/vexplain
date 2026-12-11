@@ -17,7 +17,6 @@ limitations under the License.
 package config_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -34,7 +33,6 @@ import (
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -382,13 +380,8 @@ func TestARuleReachesThePlaybooksThatNameIt(t *testing.T) {
 // errDiscovery is the error of a RESTMapper whose discovery of the API fails.
 var errDiscovery = errors.New("the discovery of the API failed")
 
-// fixedClusters is a clusters.Clusters of a fixed map.
-type fixedClusters map[string]client.Client
-
-func (f fixedClusters) Clients(context.Context) (map[string]client.Client, error) { return f, nil }
-
-// serving returns a cluster whose discovery maps kinds, as namespaced kinds, and no other.
-func serving(kinds ...schema.GroupVersionKind) client.Client {
+// serving returns the snapshot of a cluster's discovery that maps kinds, as namespaced kinds, and no other.
+func serving(kinds ...schema.GroupVersionKind) meta.RESTMapper {
 	versions := make([]schema.GroupVersion, len(kinds))
 	for i, kind := range kinds {
 		versions[i] = kind.GroupVersion()
@@ -397,7 +390,7 @@ func serving(kinds ...schema.GroupVersionKind) client.Client {
 	for _, kind := range kinds {
 		m.Add(kind, meta.RESTScopeNamespace)
 	}
-	return fake.NewClientBuilder().WithRESTMapper(m).Build()
+	return m
 }
 
 // The reports of a playbook go into the hub's clusters, so its report kinds are the kinds of all of them: one that the
@@ -405,18 +398,34 @@ func serving(kinds ...schema.GroupVersionKind) client.Client {
 func TestAReportKindThatAnotherClusterServesLeavesThePlaybookReady(t *testing.T) {
 	f := newFixtures(playbooktest.CVEs()) // of Images, which a collector introduces, reported on Deployments
 	e := newPlaybookEnv(t, f)
-	local := serving(rbacv1.SchemeGroupVersion.WithKind("Role"))
-	e.r.Kinds = clusters.Kinds(fixedClusters{"local": local})
+	registry := clusters.NewRegistry()
+	registry.SetMapper("cluster-a", serving(rbacv1.SchemeGroupVersion.WithKind("Role")))
+	e.r.Kinds = clusters.Kinds(registry)
 
 	_, got := e.reconcile(t, f.pb.Name)
 	require.Equal(t, configv1alpha1.ReasonKindNotFound, readyIn(t, got.Status.Conditions).Reason,
 		"the hub's own cluster serves no Deployment")
 
-	deployments := serving(appsv1.SchemeGroupVersion.WithKind("Deployment"))
-	e.r.Kinds = clusters.Kinds(fixedClusters{"local": local, "cluster-b": deployments})
+	registry.SetMapper("cluster-b", serving(appsv1.SchemeGroupVersion.WithKind("Deployment")))
 	_, got = e.reconcile(t, f.pb.Name)
 	ready := readyIn(t, got.Status.Conditions)
 	require.Equal(t, metav1.ConditionTrue, ready.Status)
 	require.Equal(t, configv1alpha1.ReasonValid, ready.Reason)
 	require.Equal(t, status.CurrentStatus, kstatus(t, got))
+}
+
+// A hub with no Spoke has the discovery of no cluster, so no playbook that names a Kubernetes kind is Ready: Kinds says
+// that no cluster serves the kind, as an error, which leaves the status alone and tries again.
+func TestAHubWithNoSpokeHasNoPlaybookReady(t *testing.T) {
+	f := newFixtures(playbooktest.CVEs())
+	e := newPlaybookEnv(t, f)
+	e.r.Kinds = clusters.Kinds(clusters.NewRegistry())
+
+	_, err := e.r.Reconcile(t.Context(), requestFor(f.pb.Name))
+
+	require.ErrorContains(t, err, "no cluster serves the kind")
+	require.Empty(t, e.plans.held)
+	var got configv1alpha1.Playbook
+	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: f.pb.Name}, &got))
+	require.Empty(t, got.Status.Conditions)
 }

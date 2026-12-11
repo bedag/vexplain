@@ -43,8 +43,9 @@ const (
 )
 
 // cleanUp stops the set of a deleted Spoke, deletes the reports that the hub wrote into its cluster, then the cluster's
-// copies and the Spoke-role heartbeats on the hub, and removes Finalizer. Only an error of the hub's API servers returns, so that the request is
-// tried again: a cluster that fails never holds its Spoke.
+// copies and the Spoke-role heartbeats on the hub, removes Finalizer, and last forgets what the registry holds of the
+// cluster. Only an error of the hub's API servers returns, so that the request is tried again: a cluster that fails
+// never holds its Spoke.
 func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1alpha1.Spoke) error {
 	r.stop(ctx, spoke.Name)
 	r.backoff.Forget(spoke.Name)
@@ -57,8 +58,12 @@ func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1alpha1.Spoke) e
 	}
 	before := spoke.DeepCopy()
 	controllerutil.RemoveFinalizer(spoke, Finalizer)
-	return client.IgnoreNotFound(r.Patch(ctx, spoke, client.MergeFromWithOptions(before,
-		client.MergeFromWithOptimisticLock{})))
+	err := r.Patch(ctx, spoke, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	r.Registry.Forget(spoke.Name)
+	return nil
 }
 
 // deleteReports deletes the reports that the hub wrote into the cluster of a deleted Spoke, once the cluster proves to

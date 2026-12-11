@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -33,80 +32,51 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
 // prod is the label of the places' cluster-a and team-a.
 var prod = labels.Set{"env": "prod"}
 
-func TestClusterLabelsComeFromTheSpokes(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, configv1alpha1.AddToScheme(scheme))
-	places := newSpokes(fake.NewClientBuilder().WithScheme(scheme).WithObjects(&configv1alpha1.Spoke{
+// Every cluster takes its labels from its Spoke, the hub's own too, under the name that its OperatorConfig gives it: a
+// cluster without a Spoke isn't known.
+func TestTheHubsOwnClusterTakesItsSpokesLabels(t *testing.T) {
+	places := newSpokes(cacheOf(t, operatorConfigOf(clusterA), &configv1alpha1.Spoke{
 		ObjectMeta: metav1.ObjectMeta{Name: clusterA},
 		Spec:       configv1alpha1.SpokeSpec{Labels: map[string]configv1alpha1.LabelValue{"env": "prod"}},
-	}).Build())
+	}), clusters.NewRegistry())
 
 	set, known := places.ClusterLabels(clusterA)
 	require.True(t, known)
 	require.Equal(t, prod, set)
 	_, known = places.ClusterLabels("cluster-b")
 	require.False(t, known, "a cluster without a Spoke")
-}
-
-// The hub's places know the labels of the Namespaces of the hub's own cluster, under the name that its OperatorConfig
-// gives it, from the manager's cache; no other cluster's, until the hub watches the spokes' Namespaces.
-func TestPlacesKnowTheHubsOwnNamespaces(t *testing.T) {
-	inProd := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamA, Labels: prod}}
-	places := newSpokes(cacheOf(t, inProd, operatorConfigOf(clusterA)))
-
-	set, known := places.NamespaceLabels(clusterA, teamA)
-	require.True(t, known)
-	require.Equal(t, prod, set)
-	_, known = places.NamespaceLabels("cluster-b", teamA)
-	require.False(t, known, "another cluster")
-	_, known = places.NamespaceLabels(clusterA, "gone")
-	require.False(t, known, "a Namespace that the cache lacks")
-
-	_, known = newSpokes(cacheOf(t, inProd)).NamespaceLabels(settings.DefaultClusterName, teamA)
-	require.True(t, known, "no OperatorConfig: the default name")
-
-	failing := interceptor.NewClient(cacheOf(t, inProd), interceptor.Funcs{
-		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			if _, operatorConfig := obj.(*configv1alpha1.OperatorConfig); operatorConfig {
-				return errors.New("the cache can't be read")
-			}
-			return c.Get(ctx, key, obj, opts...)
-		},
-	})
-	_, known = newSpokes(failing).NamespaceLabels(settings.DefaultClusterName, teamA)
-	require.False(t, known, "an OperatorConfig that can't be read names no cluster, the default neither")
-}
-
-// The hub's own cluster, under the name that its OperatorConfig gives it, has no Spoke, and no labels: match.clusters
-// {} covers it, and a selector that requires a label doesn't. Another cluster without a Spoke isn't known.
-func TestTheHubsOwnClusterHasNoLabels(t *testing.T) {
-	places := newSpokes(cacheOf(t, operatorConfigOf("cluster-b")))
-
-	set, known := places.ClusterLabels("cluster-b")
-	require.True(t, known)
-	require.Empty(t, set)
-	_, known = places.ClusterLabels(clusterA)
-	require.False(t, known, "another cluster without a Spoke")
-
-	_, known = newSpokes(cacheOf(t)).ClusterLabels(settings.DefaultClusterName)
-	require.True(t, known, "no OperatorConfig: the default name")
+	_, known = newSpokes(cacheOf(t, operatorConfigOf(clusterA)), clusters.NewRegistry()).ClusterLabels(clusterA)
+	require.False(t, known, "the hub's own cluster without a Spoke")
 
 	failing := interceptor.NewClient(cacheOf(t), interceptor.Funcs{
-		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			if _, operatorConfig := obj.(*configv1alpha1.OperatorConfig); operatorConfig {
-				return errors.New("the cache can't be read")
-			}
-			return c.Get(ctx, key, obj, opts...)
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return errors.New("the cache can't be read")
 		},
 	})
-	_, known = newSpokes(failing).ClusterLabels(settings.DefaultClusterName)
-	require.False(t, known, "an OperatorConfig that can't be read names no cluster, the default neither")
+	_, known = newSpokes(failing, clusters.NewRegistry()).ClusterLabels(clusterA)
+	require.False(t, known, "a Spoke that can't be read")
+}
+
+// The labels of a cluster's Namespaces are those that the registry last read of it, whichever cluster it is.
+func TestNamespaceLabelsComeFromTheRegistry(t *testing.T) {
+	registry := clusters.NewRegistry()
+	registry.SetNamespaces("cluster-b", map[string]map[string]string{teamA: prod})
+	places := newSpokes(cacheOf(t, operatorConfigOf(clusterA)), registry)
+
+	set, known := places.NamespaceLabels("cluster-b", teamA)
+	require.True(t, known)
+	require.Equal(t, prod, set)
+	_, known = places.NamespaceLabels(clusterA, teamA)
+	require.False(t, known, "a cluster whose Namespaces the registry hasn't read, the hub's own too")
+	_, known = places.NamespaceLabels("cluster-b", "gone")
+	require.False(t, known, "a Namespace that the registry lacks")
 }
 
 // cacheOf returns a reader of objs, as the manager's cache holds them, with client-go's kinds and the config group's.

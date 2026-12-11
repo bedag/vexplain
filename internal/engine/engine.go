@@ -175,13 +175,30 @@ func (e *Engine) ClusterChanged(cluster string) []Key {
 	return e.subjects(e.plansBy((*playbook.Plan).MatchesClusters))
 }
 
-// NamespaceChanged returns the key of every subject of every plan that matches namespaces, since the labels of a
-// namespace decide which resources such a plan covers. It queues them whichever namespace changed, as ClusterChanged
-// does for clusters.
-func (e *Engine) NamespaceChanged() []Key {
+// NamespaceChanged returns the key of every subject of every plan that matches namespaces with a record from cluster, or
+// one that names a resource in it, since the labels of the cluster's namespaces decide which of its resources such a
+// plan covers. It queues them whichever of the cluster's namespaces changed, as ClusterChanged does for clusters.
+func (e *Engine) NamespaceChanged(cluster string) []Key {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.subjects(e.plansBy((*playbook.Plan).MatchesNamespaces))
+	var keys []Key
+	for _, k := range e.subjects(e.plansBy((*playbook.Plan).MatchesNamespaces)) {
+		if e.touches(k.Subject, cluster) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// touches says whether a record about subject comes from cluster, or names a resource in it. e.mu is held.
+func (e *Engine) touches(subject playbook.Ref, cluster string) bool {
+	for _, r := range e.about(subject) {
+		if r.Cluster == cluster || r.Subject.Cluster == cluster ||
+			slices.ContainsFunc(r.Resources, func(res playbook.Ref) bool { return res.Cluster == cluster }) {
+			return true
+		}
+	}
+	return false
 }
 
 // SourceChanged returns the runs that a change of each record of the collector source from cluster asks for, "" for
