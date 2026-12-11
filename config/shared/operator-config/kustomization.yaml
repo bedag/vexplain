@@ -1,0 +1,7 @@
+# The cluster's OperatorConfig, as a component, so that it keeps its name: an OperatorConfig is a singleton named
+# default, which the prefix vexplain- would change.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- operator_config.yaml

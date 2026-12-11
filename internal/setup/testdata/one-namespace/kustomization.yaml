@@ -1,0 +1,40 @@
+# Both parts of the default install in one namespace, vexplain, as an adopter may put them. Both parts ship a
+# Namespace, so one goes, and the namespaces that the install took from the accounts are set again: kustomize sets the
+# namespace of a Spoke's field and of a binding's subject that it doesn't resolve by name only where told.
+namespace: vexplain
+
+resources:
+- ../../../../config/default
+
+patches:
+- target:
+    kind: Namespace
+    name: vexplain-hub
+  patch: |-
+    $patch: delete
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: removed
+
+replacements:
+- source:
+    kind: ServiceAccount
+    name: vexplain-hub
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: Spoke
+      name: local
+    fieldPaths:
+    - spec.inCluster.serviceAccountRef.namespace
+- source:
+    kind: ServiceAccount
+    name: vexplain-hub-controller-manager
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: RoleBinding
+      name: vexplain-hub-own-token
+    fieldPaths:
+    - subjects.0.namespace

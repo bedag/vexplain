@@ -1,66 +1,25 @@
-# Adds namespace to all resources.
-namespace: vexplain-system
-
-# The resources below get the name prefix vexplain- from the component name-prefix, under components, rather than
-# from namePrefix: kustomize gives namePrefix to every object of the kustomization that sets it, and the built-in
-# collectors, which the component defaults adds, keep their own names.
-
-# Labels to add to all resources and selectors.
-#labels:
-#- includeSelectors: true
-#  pairs:
-#    someName: someValue
+# The install on the hub's cluster: the CRDs, the shared roles and OperatorConfig, the hub's part in vexplain-hub and
+# the spoke's part in vexplain-system, each with its own manager, and the hub's own cluster as the Spoke local
+# (docs/design/remote-spokes.md). Each part sets its namespace and its names; an overlay that names the cluster patches
+# the OperatorConfig's clusterName and the Spoke's name alike.
 
 resources:
 - ../crd
-- ../rbac
-# The role of the controllers that only the hub runs, which a spoke's install leaves out.
-- ../rbac/hub
-- ../manager
-# Every cluster runs a spoke server, the hub's own included, and the hub server besides.
-- ../apiserver/spoke
-- ../apiserver/hub
-# The scanner's defaults of the collectors' ceilings, which a spoke has no use for.
-- ../rbac/scanner
-# The triage plane's own workloads, which run beside the hub: vexplain-mcp, vexplain-agent and the advisories server.
-- ../triage
+- ../shared
+- ../hub/part
+- ../spoke/part
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
 # crd/kustomization.yaml
 #- ../webhook
 # [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER'. 'WEBHOOK' components are required.
 #- ../certmanager
-# [PROMETHEUS] To enable prometheus monitor, uncomment all sections with 'PROMETHEUS'.
-#- ../prometheus
-# [METRICS] Expose the controller manager metrics service.
-- metrics_service.yaml
-# [NETWORK POLICY] Protect the /metrics endpoint and Webhook Server with NetworkPolicy.
-# Only Pod(s) running a namespace labeled with 'metrics: enabled' will be able to gather the metrics.
-# Only CR(s) which requires webhooks and are applied on namespaces labeled with 'webhooks: enabled' will
-# be able to communicate with the Webhook Server.
-# Only the manager's pods may call the collectors' API.
-- ../network-policy
+# [PROMETHEUS] and [METRICS] are each part's, in config/hub/part/manager and config/spoke/part/manager.
 
-# Components run in their order, once the resources above are gathered: name-prefix gives those the prefix
-# vexplain-, and defaults then adds the built-in collectors under their own names, as registration adds the MCPServer
-# of the advisories server under its own, and manager-urls gives the manager the addresses of vexplain-mcp and
-# vexplain-agent. The namespace above, and the patches and replacements below, apply to all.
 components:
-- name-prefix
-- defaults
-- ../advisories/registration
-- ../triage/manager-urls
-
-# Uncomment the patches line if you enable Metrics
-# The patches name the manager's Deployment.
-patches:
-# [METRICS] The following patch will enable the metrics endpoint using HTTPS and the port :8443.
-# More info: https://book.kubebuilder.io/reference/metrics
-- path: manager_metrics_patch.yaml
-  target:
-    kind: Deployment
-    name: controller-manager
+- ../components/own-cluster
 
 # Uncomment the patches line if you enable Metrics and CertManager
+#patches:
 # [METRICS-WITH-CERTS] To enable metrics protected with certManager, uncomment the following line.
 # This patch will protect the metrics with certManager self-signed certs.
 #- path: cert_metrics_manager_patch.yaml

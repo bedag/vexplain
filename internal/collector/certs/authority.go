@@ -101,8 +101,8 @@ const (
 )
 
 // The Authority reads its own Secret and the TLS Secrets that it issues through the API reader, because
-// the manager's cache holds no Secret, and creates and updates them in the operator's namespace. Markers generate no bindings: config/rbac/manager_secrets_rolebinding.yaml
-// binds the Role.
+// the manager's cache holds no Secret, and creates and updates them in the operator's namespace. Markers generate no
+// bindings: config/manager/manager_secrets_rolebinding.yaml binds the Role.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
 
 // Authority is the certificate authority of the collectors and of the API servers, which a process of the operator loads
@@ -306,13 +306,15 @@ func (a *Authority) EnsureServer(ctx context.Context, collector string) (renewed
 }
 
 // EnsureAPIServer writes the Secret <service>-tls of the API server behind the Service service, or renews what it holds,
-// as EnsureServer does for a collector: a certificate for a server only, for service.<namespace>.svc and
-// .svc.cluster.local. The API servers' Services never start with vexplain-collector-, so no collector's certificate
-// names one, and theirs can't call a collector. The servers of the triage plane get their certificates the same way,
-// and the same holds for their Services.
+// as EnsureServer does for a collector: a certificate for a server only, for service, service.<namespace>.svc and
+// .svc.cluster.local. The bare name serves the callers in the server's own namespace, so that an address that names it
+// holds no namespace, as the MCPServer of the advisories server does. The API servers' Services never start with
+// vexplain-collector-, so no collector's certificate names one, and theirs can't call a collector. The servers of the
+// triage plane get their certificates the same way, and the same holds for their Services.
 func (a *Authority) EnsureAPIServer(ctx context.Context, service string) (renewed bool, err error) {
 	name := service + "." + a.namespace + ".svc"
-	return a.ensureLeaf(ctx, service+"-tls", service, x509.ExtKeyUsageServerAuth, []string{name, name + ".cluster.local"})
+	return a.ensureLeaf(ctx, service+"-tls", service, x509.ExtKeyUsageServerAuth,
+		[]string{service, name, name + ".cluster.local"})
 }
 
 // CABundle returns the authority's certificate in PEM, which the aggregator trusts for the API servers.

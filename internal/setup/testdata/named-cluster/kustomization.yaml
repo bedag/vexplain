@@ -1,0 +1,20 @@
+# The default install on a cluster that the admin names cluster-a: the guide's two patches, which name the cluster in
+# the OperatorConfig and in the hub's own Spoke alike.
+resources:
+- ../../../../config/default
+
+patches:
+- target:
+    kind: OperatorConfig
+    name: default
+  patch: |-
+    - op: replace
+      path: /spec/clusterName
+      value: cluster-a
+- target:
+    kind: Spoke
+    name: local
+  patch: |-
+    - op: replace
+      path: /metadata/name
+      value: cluster-a

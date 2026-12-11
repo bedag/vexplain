@@ -1,4 +1,4 @@
-# The same as config/default's, which kustomize cannot reach from here.
+# The same as the hub's part's, config/hub/part/manager, which kustomize cannot reach from here.
 apiVersion: v1
 kind: Service
 metadata:

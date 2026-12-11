@@ -3,7 +3,8 @@
 # has given them its prefix vexplain-. It has no role: it asks the cluster for nothing. make deploy's set-images sets
 # the image, as it does the manager's.
 #
-# Its MCPServer is the component registration, which an install names after name-prefix, so that it stays advisories.
+# Its MCPServer is the component registration, which the hub's part names once its objects have their prefixes, so that
+# it stays advisories.
 resources:
 - service_account.yaml
 - service.yaml

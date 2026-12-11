@@ -29,9 +29,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// renderMonitoring renders the install with its [PROMETHEUS] line switched on, with the kustomize that the Makefile
-// pins, on a copy of config/ so that the working tree stays as it is. It returns the rendered objects by kind and
-// name.
+// renderMonitoring renders the default install with the [PROMETHEUS] lines of both its parts switched on, with the
+// kustomize that the Makefile pins, on a copy of config/ so that the working tree stays as it is. It returns the
+// rendered objects by kind and name.
 func renderMonitoring(t *testing.T) map[string]map[string]any {
 	t.Helper()
 	kustomize := os.Getenv("KUSTOMIZE")
@@ -45,12 +45,15 @@ func renderMonitoring(t *testing.T) map[string]map[string]any {
 
 	tmp := t.TempDir()
 	require.NoError(t, os.CopyFS(tmp, os.DirFS("../config")))
-	file := filepath.Join(tmp, "default", "kustomization.yaml")
-	content, err := os.ReadFile(file)
-	require.NoError(t, err)
-	const off = "#- ../prometheus"
-	require.Contains(t, string(content), off, "the [PROMETHEUS] line is commented out in the repository")
-	require.NoError(t, os.WriteFile(file, []byte(strings.Replace(string(content), off, "- ../prometheus", 1)), 0o644))
+	for _, part := range []string{"hub", "spoke"} {
+		file := filepath.Join(tmp, part, "part", "manager", "kustomization.yaml")
+		content, err := os.ReadFile(file)
+		require.NoError(t, err)
+		const off = "#- ../../../prometheus"
+		require.Contains(t, string(content), off, "the [PROMETHEUS] line is commented out in the repository")
+		on := strings.Replace(string(content), off, "- ../../../prometheus", 1)
+		require.NoError(t, os.WriteFile(file, []byte(on), 0o644))
+	}
 
 	out, err := exec.Command(kustomize, "build", filepath.Join(tmp, "default")).CombinedOutput()
 	require.NoError(t, err, string(out))
@@ -85,45 +88,52 @@ func at(t *testing.T, object any, path ...any) any {
 
 // TestTheMonitoringRendersWithoutAFile checks that what config/prometheus ships reads its token from a Secret rather
 // than from a file of the scraper's pod, which managed Prometheus setups refuse, and that every reference between the
-// objects names the prefixed objects that the install makes.
+// objects names the prefixed objects that each part makes, in its own namespace.
 func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 	objects := renderMonitoring(t)
 	kinds := slices.Sorted(maps.Keys(objects))
-
-	for _, name := range []string{"controller-manager", "collectors"} {
-		require.Contains(t, kinds, "ServiceMonitor/vexplain-"+name)
-	}
 	require.Contains(t, kinds, "ClusterRole/vexplain-metrics-reader")
 
+	for prefix, part := range map[string]struct{ namespace, component string }{
+		"vexplain-hub-": {"vexplain-hub", "hub"}, "vexplain-": {"vexplain-system", "spoke"},
+	} {
+		namespace := part.namespace
+		for _, name := range []string{"controller-manager", "collectors"} {
+			require.Contains(t, kinds, "ServiceMonitor/"+prefix+name)
+			require.Equal(t, namespace, at(t, objects["ServiceMonitor/"+prefix+name], "metadata", "namespace"))
+		}
+		monitor := objects["ServiceMonitor/"+prefix+"controller-manager"]
+		// Its part's manager alone, should both parts share a namespace.
+		require.Equal(t, part.component, at(t, monitor, "spec", "selector", "matchLabels", "app.kubernetes.io/component"))
+		require.Equal(t, "https", at(t, monitor, "spec", "endpoints", 0, "scheme"))
+		require.Equal(t, prefix+"metrics-scraper-token",
+			at(t, monitor, "spec", "endpoints", 0, "authorization", "credentials", "name"))
+		require.Equal(t, "http", at(t, objects["ServiceMonitor/"+prefix+"collectors"], "spec", "endpoints", 0, "port"))
+
+		binding := objects["ClusterRoleBinding/"+prefix+"metrics-scraper"]
+		require.Equal(t, "vexplain-metrics-reader", at(t, binding, "roleRef", "name"))
+		require.Equal(t, prefix+"metrics-scraper", at(t, binding, "subjects", 0, "name"))
+		require.Equal(t, namespace, at(t, binding, "subjects", 0, "namespace"))
+
+		secret := objects["Secret/"+prefix+"metrics-scraper-token"]
+		require.Equal(t, prefix+"metrics-scraper",
+			at(t, secret, "metadata", "annotations", "kubernetes.io/service-account.name"))
+		require.Contains(t, kinds, "ServiceAccount/"+prefix+"metrics-scraper")
+
+		// Only the kubebuilder labels: no label that belongs to one platform's Prometheus.
+		for _, key := range []string{"ServiceMonitor/" + prefix + "controller-manager",
+			"ServiceMonitor/" + prefix + "collectors", "Secret/" + prefix + "metrics-scraper-token",
+			"ServiceAccount/" + prefix + "metrics-scraper", "ClusterRoleBinding/" + prefix + "metrics-scraper"} {
+			labels, _ := at(t, objects[key], "metadata").(map[string]any)["labels"].(map[string]any)
+			for label := range labels {
+				require.True(t, strings.HasPrefix(label, "app.kubernetes.io/") || label == "control-plane",
+					"%s carries the label %s", key, label)
+			}
+		}
+	}
 	for key, object := range objects {
 		if strings.HasPrefix(key, "ServiceMonitor/") {
 			require.NotContains(t, mustMarshal(t, object), "bearerTokenFile", key)
-		}
-	}
-	monitor := objects["ServiceMonitor/vexplain-controller-manager"]
-	require.Equal(t, "https", at(t, monitor, "spec", "endpoints", 0, "scheme"))
-	require.Equal(t, "vexplain-metrics-scraper-token",
-		at(t, monitor, "spec", "endpoints", 0, "authorization", "credentials", "name"))
-	require.Equal(t, "http", at(t, objects["ServiceMonitor/vexplain-collectors"], "spec", "endpoints", 0, "port"))
-
-	binding := objects["ClusterRoleBinding/vexplain-metrics-scraper"]
-	require.Equal(t, "vexplain-metrics-reader", at(t, binding, "roleRef", "name"))
-	require.Equal(t, "vexplain-metrics-scraper", at(t, binding, "subjects", 0, "name"))
-	require.Equal(t, "vexplain-system", at(t, binding, "subjects", 0, "namespace"))
-
-	secret := objects["Secret/vexplain-metrics-scraper-token"]
-	require.Equal(t, "vexplain-metrics-scraper",
-		at(t, secret, "metadata", "annotations", "kubernetes.io/service-account.name"))
-	require.Contains(t, kinds, "ServiceAccount/vexplain-metrics-scraper")
-
-	// Only the kubebuilder labels: no label that belongs to one platform's Prometheus.
-	for _, key := range []string{"ServiceMonitor/vexplain-controller-manager",
-		"ServiceMonitor/vexplain-collectors", "Secret/vexplain-metrics-scraper-token",
-		"ServiceAccount/vexplain-metrics-scraper", "ClusterRoleBinding/vexplain-metrics-scraper"} {
-		labels, _ := at(t, objects[key], "metadata").(map[string]any)["labels"].(map[string]any)
-		for label := range labels {
-			require.True(t, strings.HasPrefix(label, "app.kubernetes.io/") || label == "control-plane",
-				"%s carries the label %s", key, label)
 		}
 	}
 }

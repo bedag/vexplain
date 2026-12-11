@@ -336,7 +336,7 @@ func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
 
 // The instructions' ConfigMaps are the operator namespace's, and the Investigation that handed a case out is in any
 // namespace: both are read from the cache, which lists and watches them and sends no get.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=list;watch,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=list;watch,namespace=vexplain-hub
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=investigations,verbs=list;watch
 
 // instructions returns the four texts of the case. Text that a ConfigMap should hold and doesn't is an error, and

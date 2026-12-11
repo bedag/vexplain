@@ -1,0 +1,42 @@
+# The hub's own cluster, as a component of the install that runs both parts on it: the Spoke local, and the grant that
+# lets the hub's manager request the token of vexplain-hub there. The replacements take the namespaces from the two
+# accounts, as the parts set them, so that they are written once. An overlay that moves a part afterwards, as one that
+# puts both parts in one namespace, sets them again.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- spoke.yaml
+- ../../rbac/own-token
+
+replacements:
+- source:
+    kind: ServiceAccount
+    name: vexplain-hub
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: Spoke
+      name: local
+    fieldPaths:
+    - spec.inCluster.serviceAccountRef.namespace
+  - select:
+      kind: Role
+      name: vexplain-hub-own-token
+    fieldPaths:
+    - metadata.namespace
+  - select:
+      kind: RoleBinding
+      name: vexplain-hub-own-token
+    fieldPaths:
+    - metadata.namespace
+- source:
+    kind: ServiceAccount
+    name: vexplain-hub-controller-manager
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: RoleBinding
+      name: vexplain-hub-own-token
+    fieldPaths:
+    - subjects.0.namespace

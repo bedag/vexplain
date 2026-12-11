@@ -1,4 +1,4 @@
-# The hub's read-only access on a spoke, for the install of a spoke to include. The default install doesn't.
+# The hub's read-only access on a spoke, which the spoke's part includes, on the hub's own cluster too.
 resources:
 - service_account.yaml
 - role.yaml

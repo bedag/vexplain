@@ -62,7 +62,8 @@ const (
 // valid are options that pass every check before the cluster is asked.
 func valid() options {
 	return options{bindAddress: ":0", certFile: "tls.crt", keyFile: "tls.key", authorityFile: "ca.crt",
-		operatorNamespace: operatorNamespace, mcpTokenFile: "token", mcpURL: mcpURL, manager: "vexplain-controller-manager"}
+		operatorNamespace: operatorNamespace, mcpTokenFile: "token", mcpURL: mcpURL,
+		manager: "vexplain-hub-controller-manager"}
 }
 
 func TestTheFlagsHaveTheirDefaults(t *testing.T) {
@@ -72,7 +73,7 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 
 	require.NoError(t, flags.Parse(nil))
 	require.Equal(t, options{bindAddress: ":8443", operatorNamespace: operatorNamespace,
-		manager: "vexplain-controller-manager"}, o)
+		manager: "vexplain-hub-controller-manager"}, o)
 }
 
 // Without a certificate, the trust of vexplain-mcp, its token, its URL or the namespace that holds the keys,

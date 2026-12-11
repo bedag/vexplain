@@ -1,0 +1,57 @@
+# The spoke's part of an install, in the namespace vexplain-system: the spoke's manager in Spoke mode, which only
+# collects in its own cluster, the spoke API server, the hub's read-only access (the ServiceAccount vexplain-hub and its
+# role hub-reader), and the Collectors of the role Spoke, workloads, network-reach and config-secrets. It runs no
+# scanner and no rules, since the hub judges what the spoke collects. config/spoke and config/default include it.
+namespace: vexplain-system
+
+resources:
+- manager
+- ../../apiserver/spoke
+- ../../rbac/hub-access
+
+# Components run in their order, once the resources above are gathered: name-prefix gives those the prefix vexplain-,
+# and defaults then adds the built-in collectors under their own names. The namespace above, and the patches below,
+# apply to all.
+components:
+- ../../default/name-prefix
+- ../../default/defaults
+
+# The Collectors of the role Hub, and the runtime config and claim of the vulnerabilities collector, run in the hub's
+# part, by name, so that a new default has to be named here to stay out.
+patches:
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: removed
+  target:
+    kind: Collector
+    name: scanner
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: removed
+  target:
+    kind: Collector
+    name: vulnerabilities
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: CollectorRuntimeConfig
+    metadata:
+      name: removed
+  target:
+    kind: CollectorRuntimeConfig
+    name: vulnerabilities
+- patch: |-
+    $patch: delete
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: removed
+  target:
+    kind: PersistentVolumeClaim
+    name: vexplain-collector-vulnerabilities-db

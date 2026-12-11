@@ -89,7 +89,7 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"audience vexplain-mcp, which the kubelet renews. Required.")
 	flags.StringVar(&o.mcpURL, "mcp-url", "", "The URL of vexplain-mcp's Service, the only MCP server that a case is "+
 		"run against and that the token goes to. Required, HTTPS.")
-	flags.StringVar(&o.manager, "manager", "vexplain-controller-manager",
+	flags.StringVar(&o.manager, "manager", "vexplain-hub-controller-manager",
 		"The manager's ServiceAccount, in the operator's namespace: the only caller that may hand out a case.")
 }
 

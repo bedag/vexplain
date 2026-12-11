@@ -1,29 +1,7 @@
-# A hub's install: the single-cluster install with the manager in Hub mode, without the collectors that read the
-# cluster itself, workloads, network-reach and config-secrets. The hub judges the copies of the spokes' records instead,
-# which phase 6 brings back (docs/remote-spokes.md).
+# A hub's install on a cluster that the hub doesn't watch: the CRDs, the shared roles and OperatorConfig, and the hub's
+# part alone, with no Spoke. config/default adds the spoke's part and the hub's own Spoke for a hub that watches its own
+# cluster.
 resources:
-- ../default
-
-patches:
-- path: manager_mode_patch.yaml
-  target:
-    kind: Deployment
-    name: vexplain-controller-manager
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Collector
-    metadata:
-      name: workloads
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Collector
-    metadata:
-      name: network-reach
-- patch: |-
-    $patch: delete
-    apiVersion: config.vexplain.bedag.ch/v1alpha1
-    kind: Collector
-    metadata:
-      name: config-secrets
+- ../crd
+- ../shared
+- part

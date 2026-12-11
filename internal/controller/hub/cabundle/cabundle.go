@@ -38,8 +38,8 @@ const (
 
 // The ConfigMap is in the manager's namespace: the manager creates it, which no rule can limit to a name, and reads
 // and updates that one by name.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=create,namespace=vexplain-system
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;update,resourceNames=vexplain-ca,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=create,namespace=vexplain-hub
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;update,resourceNames=vexplain-ca,namespace=vexplain-hub
 
 // Publish makes the key Key of the ConfigMap in namespace the bundle, where it differs, and leaves what else the
 // ConfigMap holds. reader reads the ConfigMap, without a cache, since the manager's cache holds none; c writes it.

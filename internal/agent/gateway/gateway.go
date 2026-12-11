@@ -84,7 +84,7 @@ var (
 // lists and watches them and sends no get. RBAC can't select by label, so the role reaches every Secret of that
 // namespace; the cache asks for those that carry the label of the headers alone.
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=mcpservers,verbs=list;watch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-hub
 
 // Gateway reaches the MCP servers that the cluster's MCPServers register. It keeps no session and no header.
 type Gateway struct {

@@ -1,7 +1,14 @@
-# The suite's OperatorConfig, as a component, so that it keeps its name: an OperatorConfig is a singleton named default,
-# which the prefix vexplain- of the operator's objects would change.
+# The suite's settings of the shipped OperatorConfig default and of the hub's own Spoke, as a component, so that they
+# reach the objects that config/default ships: the cluster is cluster-a, in both, as the guide names a cluster.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 
-resources:
-- operator-config.yaml
+patches:
+- path: operator-config.yaml
+- target:
+    kind: Spoke
+    name: local
+  patch: |-
+    - op: replace
+      path: /metadata/name
+      value: cluster-a

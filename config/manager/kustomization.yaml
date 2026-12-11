@@ -1,2 +1,27 @@
+# The manager, as both parts of an install run it, with the names before a part's prefix: its Namespace, Deployment and
+# ServiceAccount, the bindings of that account to manager-role, the collectors' ceilings and the review of its metrics'
+# callers, and the Roles of its own namespace: manager-role's, and its leader election's. A part sets the namespace,
+# the prefix, its label, the mode and the metrics. make deploy's set-images sets the image.
 resources:
 - manager.yaml
+- service_account.yaml
+- role_binding.yaml
+- manager_secrets_rolebinding.yaml
+- collector_role_binding.yaml
+- metrics_auth_role_binding.yaml
+- leader_election_role.yaml
+- leader_election_role_binding.yaml
+# The Role manager-role, which controller-gen writes into config/rbac/role.yaml beside the ClusterRole: config/shared
+# ships the ClusterRoles of config/rbac once, and the base takes the Role alone, so that each part has it in its own
+# namespace.
+- ../rbac
+
+patches:
+- target:
+    kind: ClusterRole
+  patch: |-
+    $patch: delete
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: removed

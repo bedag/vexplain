@@ -1,6 +1,7 @@
-# vexplain-agent serves A2A on 8443 to the manager alone, which hands it the cases: the manager's pods alone reach the
-# port, and the token of the manager's ServiceAccount is checked on every request besides. The kubelet's probes come
-# from the node, which a NetworkPolicy doesn't hold back.
+# vexplain-agent serves A2A on 8443 to the hub's manager alone, which hands it the cases: the hub's manager's pods alone
+# reach the port, and not the spoke's manager's, which may share the namespace, and the token of the hub's manager's
+# ServiceAccount is checked on every request besides. The kubelet's probes come from the node, which a NetworkPolicy
+# doesn't hold back.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -23,6 +24,7 @@ spec:
         matchLabels:
           control-plane: controller-manager
           app.kubernetes.io/name: vexplain
+          app.kubernetes.io/component: hub
     ports:
     - port: 8443
       protocol: TCP

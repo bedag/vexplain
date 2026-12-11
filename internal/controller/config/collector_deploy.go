@@ -44,7 +44,7 @@ import (
 // It labels and owns the collector's TLS Secret, which the Authority writes, reads it through the API reader, since
 // the manager's cache holds only the Secrets of the LLM keys, and deletes it with its Collector. It reads the pods of a
 // collector too, whose status says which digest runs. Markers generate no bindings:
-// config/rbac/manager_secrets_rolebinding.yaml binds the Role.
+// config/manager/manager_secrets_rolebinding.yaml binds the Role.
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update,namespace=vexplain-system
 // +kubebuilder:rbac:groups="",resources=services;serviceaccounts,verbs=get;list;watch;create;update,namespace=vexplain-system
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;update;delete,namespace=vexplain-system

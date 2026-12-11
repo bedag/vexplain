@@ -1,10 +1,11 @@
-# The cluster keeps the default name, local. The collectors read only the namespaces that the specs label, and copy a
-# namespace's owner label into the presence of its workloads, which the triage specs keep from the model.
+# The cluster is cluster-a. The collectors read only the namespaces that the specs label, and copy a namespace's owner
+# label into the presence of its workloads, which the triage specs keep from the model.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: OperatorConfig
 metadata:
   name: default
 spec:
+  clusterName: cluster-a
   scope:
     includeNamespaces:
       matchLabels:

@@ -61,7 +61,7 @@ const lookEvery = 15 * time.Second
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=ledgerentries,verbs=list;watch;delete
 
 // It hands a case out with a token of the manager's own ServiceAccount.
-// +kubebuilder:rbac:groups="",resources=serviceaccounts/token,resourceNames=vexplain-controller-manager,verbs=create,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=serviceaccounts/token,resourceNames=vexplain-hub-controller-manager,verbs=create,namespace=vexplain-hub
 
 // assessments reconciles the Assessments: it hands queued cases to their runners, and records how each run ends.
 type assessments struct {

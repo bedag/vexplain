@@ -1,4 +1,4 @@
-# Binds the namespaced Role that controller-gen generates from vexplain-mcp's markers with namespace=vexplain-system:
+# Binds the namespaced Role that controller-gen generates from vexplain-mcp's markers with namespace=vexplain-hub:
 # the ConfigMaps of instructions and the Secrets of the MCP servers' headers, which its cache lists and watches in the
 # operator's namespace alone, and the lease of its leader. Markers generate no bindings, and cluster_role_binding.yaml
 # binds only the ClusterRole.
@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/component: mcp
     app.kubernetes.io/managed-by: kustomize
   name: mcp
-  namespace: vexplain-system
+  namespace: vexplain-hub
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

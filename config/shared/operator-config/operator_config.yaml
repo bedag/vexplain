@@ -1,0 +1,12 @@
+# The cluster's name is local, which the default install's own Spoke carries too. An install that names its cluster
+# patches clusterName here, and on the hub's cluster the name of the hub's own Spoke alike: a Spoke whose name differs
+# from its cluster's says so with ClusterNameMismatch.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: OperatorConfig
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: default
+spec:
+  clusterName: local

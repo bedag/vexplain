@@ -1,19 +1,12 @@
+# The roles that both parts of an install use: config/shared ships its ClusterRoles once, and the manager's base in
+# config/manager takes the one Role, which each part puts in its manager's namespace. The bindings of a manager's
+# account are config/manager's.
 resources:
-# All RBAC will be applied under this service account in
-# the deployment namespace. You may comment out this resource
-# if your manager will use a service account that exists at
-# runtime. Be sure to update RoleBinding and ClusterRoleBinding
-# subjects if changing service account names.
-- service_account.yaml
+# manager-role, a ClusterRole and a Role of the operator's namespace, which controller-gen generates.
 - role.yaml
-- role_binding.yaml
-# role.yaml also holds a Role for the Secrets of the operator namespace, which this binds.
-- manager_secrets_rolebinding.yaml
-# The ceilings of what the operator grants the collectors, which the manager holds, and their defaults: what the
+# The ceilings of what the operator grants the collectors, which each manager holds, and their defaults: what the
 # built-in collectors declare, but the scanner's, which config/rbac/scanner holds.
 - collector.yaml
-- leader_election_role.yaml
-- leader_election_role_binding.yaml
 # The following RBAC configurations are used to protect
 # the metrics endpoint with authn/authz. These configurations
 # ensure that only authorized users and service accounts
@@ -21,7 +14,6 @@ resources:
 # permissions if you want to disable this protection.
 # More info: https://book.kubebuilder.io/reference/metrics.html
 - metrics_auth_role.yaml
-- metrics_auth_role_binding.yaml
 - metrics_reader_role.yaml
 # For each CRD, "Admin", "Editor" and "Viewer" roles are scaffolded by
 # default, aiding admins in cluster management. Those roles are

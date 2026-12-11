@@ -60,7 +60,7 @@ import (
 
 // The controller reads the admin's Secret of each spoke, and the hub's own, through the API reader, and creates and
 // updates the hub's own. Markers generate no bindings: config/rbac/hub/role_binding.yaml binds the Role.
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update,namespace=vexplain-hub
 
 // The controller reads the name of the hub's own cluster from the OperatorConfig, and checks every Spoke when it
 // changes.

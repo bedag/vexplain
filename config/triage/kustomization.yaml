@@ -1,7 +1,7 @@
 # The triage plane's own workloads, which run beside the hub: vexplain-mcp, vexplain-agent and the advisories server.
-# The installs that run the hub include it, and a spoke's install doesn't. The manager of such an install issues their
-# serving certificates. Such an install also names the component ../advisories/registration, after name-prefix: the
-# MCPServer advisories, which keeps its name.
+# The hub's part includes it, and the spoke's part doesn't. The hub's manager issues their serving certificates. The
+# hub's part also names the component ../advisories/registration, once its objects have their prefixes: the MCPServer
+# advisories, which keeps its name.
 resources:
 - ../mcp
 - ../agent

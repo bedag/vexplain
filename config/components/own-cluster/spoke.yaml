@@ -1,0 +1,16 @@
+# The hub's own cluster, as a Spoke like any other: its name is the cluster's, as the OperatorConfig default gives it,
+# and the hub reaches its spoke in-cluster with the token of vexplain-hub, the account of the spoke's part, which it
+# requests itself. An install that names its cluster patches this name and the OperatorConfig's clusterName alike.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Spoke
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: local
+spec:
+  labels: {}
+  inCluster:
+    serviceAccountRef:
+      namespace: vexplain-system
+      name: vexplain-hub

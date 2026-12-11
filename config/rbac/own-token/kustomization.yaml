@@ -1,0 +1,9 @@
+# The hub's access to its own cluster: the Role hub-own-token, which controller-gen generates from the marker of
+# internal/remote/owntoken, beside the ServiceAccount vexplain-hub of the spoke's part, and its binding to the hub's
+# manager. Only the install that declares the hub's own Spoke includes it, through config/components/own-cluster, which
+# sets both namespaces from the accounts.
+namePrefix: vexplain-
+
+resources:
+- role.yaml
+- role_binding.yaml

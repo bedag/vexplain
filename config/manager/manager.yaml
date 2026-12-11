@@ -109,7 +109,7 @@ spec:
         #   run beside an index read, so the hub makes one run at a time: two such runs at once would pass it, and so
         #   would one run that reads two such records. Two index reads beside such a run, one for each record worker,
         #   were not measured, and come near GOMEMLIMIT.
-        # - A spoke's install keeps 512Mi and a soft limit of 400MiB, since its manager runs no engine.
+        # - The spoke's part keeps 512Mi and a soft limit of 400MiB, since its manager runs no engine.
         # - Every start of the manager indexes every record and runs every subject again, so the peak recurs.
         # - A memory request equal to the limit keeps the node from overcommitting the memory.
         # - GOMEMLIMIT, at about 78% of the limit, leaves room for the runtime's memory outside the heap, and

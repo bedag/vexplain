@@ -76,9 +76,9 @@ import (
 // defaultCollectorResync is how often the Collector controller checks each collector when Options does not say.
 const defaultCollectorResync = 30 * time.Second
 
-// managerServiceAccount is the manager's own ServiceAccount, whose tokens the triage controller hands cases out with:
-// the name that the install gives it, and that the hub's role lets the manager issue tokens of.
-const managerServiceAccount = "vexplain-controller-manager"
+// managerServiceAccount is the hub's manager's own ServiceAccount, whose tokens the triage controller hands cases out
+// with: the name that the hub's part of an install gives it, and that the hub's role lets the manager issue tokens of.
+const managerServiceAccount = "vexplain-hub-controller-manager"
 
 // eventSource is the name that the operator's events carry as their reporting controller.
 const eventSource = "vexplain"

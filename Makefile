@@ -81,6 +81,9 @@ SUBMODULES = $(shell go list -m -f '{{if ne .Path "$(ROOT_MODULE)"}}{{.Dir}}{{en
 # The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
 # ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
+# So has the hub's access to its own cluster: the token of vexplain-hub there, which only the install that declares the
+# hub's own Spoke grants the hub's manager, in config/rbac/own-token.
+OWN_TOKEN_PACKAGES = ./internal/remote/owntoken
 # The API servers run with a ServiceAccount of their own, so their markers make their own role too, apiserver in
 # config/apiserver/base, which the manager doesn't hold.
 APISERVER_PACKAGES = ./internal/apiserver/...
@@ -94,7 +97,7 @@ MCP_PACKAGES = ./cmd/mcp ./internal/agent/mcpserver ./internal/agent/gateway
 # So does vexplain-agent: the markers of its binary, of the ModelConfig controller that it runs and of its runner make
 # its own role, agent in config/agent, which the manager doesn't hold, so that no other part reads the model's key.
 AGENT_PACKAGES = ./cmd/agent ./internal/agent/models ./internal/agent/runner
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(OWN_TOKEN_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
@@ -102,6 +105,7 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 		output:crd:artifacts:config=config/crd/bases
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(shell go list $(HUB_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
+	"$(CONTROLLER_GEN)" rbac:roleName=hub-own-token paths="$(OWN_TOKEN_PACKAGES)" output:rbac:artifacts:config=config/rbac/own-token
 	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 	"$(CONTROLLER_GEN)" rbac:roleName=mcp paths="$(shell go list $(MCP_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/mcp
 	"$(CONTROLLER_GEN)" rbac:roleName=agent paths="$(shell go list $(AGENT_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/agent
@@ -390,16 +394,19 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 	$(set-images)
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" apply -f -
 
-# undeploy deletes the Collectors first, while the manager runs: each keeps the manager's finalizer until the manager
-# has deleted its TLS Secret, and deleting the rest deletes the manager's namespace, and with it the manager, first. A
-# Collector left behind would hold the deletion of its CRD for ever. When the delete fails, as without the CRD, or takes
-# longer than the timeout, as when the manager doesn't run, the delete of the rest goes ahead, and waits for what is
-# left.
+# undeploy deletes the Spokes first, while the hub's manager and both API servers run: a Spoke keeps the hub's
+# finalizer until the hub has cleaned up after it, which needs them.
 #
-# The APIServices go before that: while one names a server that is gone, discovery fails, and the deletion of every
-# namespace waits, the install's own included.
+# The Collectors go next, while the managers run: each keeps its manager's finalizer until the manager has deleted its
+# TLS Secret, and deleting the rest deletes the managers' namespaces, and with them the managers, first. A Collector
+# left behind would hold the deletion of its CRD for ever. When a delete fails, as without the CRD, or takes longer than
+# the timeout, as when a manager doesn't run, the delete of the rest goes ahead, and waits for what is left.
+#
+# The APIServices go before the Collectors: while one names a server that is gone, discovery fails, and the deletion of
+# every namespace waits, the install's own included.
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
