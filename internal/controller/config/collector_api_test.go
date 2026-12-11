@@ -59,6 +59,23 @@ var _ = Describe("Collector API", func() {
 	}
 
 	Describe("the spec", func() {
+		It("defaults a Collector's role to Spoke and keeps it", func() {
+			c := collectorNamed(apiName("hello"))
+			Expect(k8sClient.Create(ctx, c)).To(Succeed())
+			DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, c))).To(Succeed()) })
+
+			Expect(c.Spec.Role).To(Equal(configv1alpha1.CollectorRoleSpoke))
+			Expect(c.Role()).To(Equal(configv1alpha1.CollectorRoleSpoke))
+			c.Spec.Role = configv1alpha1.CollectorRoleHub
+			Expect(k8sClient.Update(ctx, c)).To(MatchError(ContainSubstring("role is immutable")))
+		})
+
+		It("refuses a role that is neither Spoke nor Hub", func() {
+			err := k8sClient.Create(ctx, rawObject("Collector", apiName("hello"), map[string]any{packageField: examplePackage, "role": "Edge"}))
+
+			Expect(err).To(refusedWith("spec.role"))
+		})
+
 		It("requires a package", func() {
 			err := k8sClient.Create(ctx, &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: apiName("hello")}})
 

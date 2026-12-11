@@ -105,6 +105,9 @@ func config(ctx context.Context, c client.Reader, namespace string, spoke *confi
 	*rest.Config, error) {
 	ctx = Quiet(ctx)
 	name := spoke.Spec.CredentialsSecretRef.Name
+	if name == "" {
+		return nil, errors.New("the Spoke has no credentialsSecretRef")
+	}
 	if name == TokenSecretName(spoke.Name) {
 		return nil, fmt.Errorf("the Secret %s has the name of the hub's own Secret of the spoke, so it can't be the "+
 			"admin's", name)

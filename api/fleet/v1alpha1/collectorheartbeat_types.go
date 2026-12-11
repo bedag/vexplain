@@ -26,6 +26,9 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 )
 
+// LabelRole is the label that holds the role of the Collector whose heartbeat it is, set by the heartbeat's writer.
+const LabelRole = "fleet.vexplain.bedag.ch/role"
+
 // HeartbeatName returns the name of the heartbeat of a cluster's Collector: the cluster, a dot and the Collector.
 func HeartbeatName(cluster, collector string) string { return cluster + "." + collector }
 

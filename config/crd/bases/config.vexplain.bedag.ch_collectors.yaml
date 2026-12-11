@@ -141,6 +141,18 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              role:
+                default: Spoke
+                description: role is the role that the Collector runs as on its cluster,
+                  and so which manager deploys it. Absent, it is Spoke.
+                enum:
+                - Spoke
+                - Hub
+                type: string
+                x-kubernetes-validations:
+                - message: 'role is immutable: delete the Collector and create it
+                    again'
+                  rule: self == oldSelf
               runtimeConfigRef:
                 description: |-
                   runtimeConfigRef names the CollectorRuntimeConfig that shapes the collector's Deployment. When

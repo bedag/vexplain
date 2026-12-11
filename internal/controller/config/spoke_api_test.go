@@ -17,6 +17,8 @@ limitations under the License.
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,9 +26,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 )
+
+const inClusterField = "inCluster"
 
 // These specs check the schema of the Spoke against the API server. Its name is the cluster's name, so the name is
 // checked too.
@@ -41,10 +46,57 @@ var _ = Describe("Spoke API", func() {
 		}
 	}
 
-	It("refuses a Spoke without credentialsSecretRef", func() {
-		err := k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"), map[string]any{}))
+	It("takes a Spoke with inCluster alone, and refuses none or both credentials", func() {
+		inCluster := map[string]any{"serviceAccountRef": map[string]any{"namespace": "vexplain-system", nameField: "vexplain-hub"}}
+		secret := map[string]any{nameField: "spoke-credentials"}
+		const message = "exactly one credential"
 
-		Expect(err).To(refusedWith("spec.credentialsSecretRef"))
+		createObject(rawObject("Spoke", apiName("cluster-a"), map[string]any{inClusterField: inCluster}))
+		Expect(k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"), map[string]any{}))).To(refusedWith(message))
+		Expect(k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"),
+			map[string]any{inClusterField: inCluster, "credentialsSecretRef": secret}))).To(refusedWith(message))
+	})
+
+	It("refuses an inCluster account whose namespace is no DNS label", func() {
+		err := k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"), map[string]any{
+			inClusterField: map[string]any{"serviceAccountRef": map[string]any{"namespace": "Team_A", nameField: "vexplain-hub"}}}))
+
+		Expect(err).To(refusedWith("spec.inCluster.serviceAccountRef.namespace"))
+	})
+
+	It("prints the Spoke's collectors", func() {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "crd", "bases", "config.vexplain.bedag.ch_spokes.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var crd struct {
+			Spec struct {
+				Versions []struct {
+					Columns []struct {
+						Name     string `json:"name"`
+						JSONPath string `json:"jsonPath"`
+						Priority int    `json:"priority"`
+					} `json:"additionalPrinterColumns"`
+				} `json:"versions"`
+			} `json:"spec"`
+		}
+		Expect(yaml.Unmarshal(data, &crd)).To(Succeed())
+
+		type column struct {
+			Name, JSONPath string
+			Priority       int
+		}
+		got := make([]column, 0, len(crd.Spec.Versions[0].Columns))
+		for _, c := range crd.Spec.Versions[0].Columns {
+			got = append(got, column{c.Name, c.JSONPath, c.Priority})
+		}
+		const collectors = `.status.conditions[?(@.type=="CollectorsAvailable")]`
+		Expect(got).To(Equal([]column{
+			{"Ready", `.status.conditions[?(@.type=="Ready")].status`, 0},
+			{"Reason", `.status.conditions[?(@.type=="Ready")].reason`, 0},
+			{"Collectors", collectors + ".reason", 0},
+			{"Available", ".status.availableCollectors", 0},
+			{"Message", collectors + ".message", 1},
+			{"Age", ".metadata.creationTimestamp", 0},
+		}))
 	})
 
 	It("accepts a Spoke with labels", func() {

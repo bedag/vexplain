@@ -23,6 +23,16 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       type: string
+    - jsonPath: .status.conditions[?(@.type=="CollectorsAvailable")].reason
+      name: Collectors
+      type: string
+    - jsonPath: .status.availableCollectors
+      name: Available
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="CollectorsAvailable")].message
+      name: Message
+      priority: 1
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -54,8 +64,9 @@ spec:
             description: spec defines how to reach the cluster
             properties:
               credentialsSecretRef:
-                description: credentialsSecretRef names the Secret, in the operator's
-                  namespace, that holds the credentials for the spoke.
+                description: |-
+                  credentialsSecretRef names the Secret, in the operator's namespace, that holds the credentials for a remote
+                  spoke. Exactly one of credentialsSecretRef and inCluster is set.
                 properties:
                   name:
                     description: name is the name of the Secret.
@@ -65,6 +76,34 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              inCluster:
+                description: |-
+                  inCluster says that the spoke is the hub's own cluster, which the hub reaches with a ServiceAccount's token
+                  instead of a Secret's. Exactly one of credentialsSecretRef and inCluster is set.
+                properties:
+                  serviceAccountRef:
+                    description: serviceAccountRef names the ServiceAccount whose
+                      token the hub reaches its own cluster's spoke API server with.
+                    properties:
+                      name:
+                        description: name is the name of the ServiceAccount.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      namespace:
+                        description: namespace is the namespace of the ServiceAccount.
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - name
+                    - namespace
+                    type: object
+                required:
+                - serviceAccountRef
                 type: object
               labels:
                 additionalProperties:
@@ -83,12 +122,19 @@ spec:
                   rule: self.all(k, !format.qualifiedName().validate(k).hasValue())
                 - message: every value must be a valid label value
                   rule: self.all(k, !format.labelValue().validate(self[k]).hasValue())
-            required:
-            - credentialsSecretRef
             type: object
+            x-kubernetes-validations:
+            - message: 'a Spoke holds exactly one credential: credentialsSecretRef
+                or inCluster'
+              rule: has(self.credentialsSecretRef) != has(self.inCluster)
           status:
             description: status defines the observed state of Spoke
             properties:
+              availableCollectors:
+                description: availableCollectors counts the Spoke's collectors that
+                  deliver, out of all of them, such as 3/4.
+                maxLength: 16
+                type: string
               clusterID:
                 description: |-
                   clusterID is the identity that the cluster reported when the hub first connected. It may be cleared, but not
@@ -96,6 +142,66 @@ spec:
                 maxLength: 253
                 minLength: 1
                 type: string
+              collectors:
+                description: collectors lists the collectors of the Spoke's cluster,
+                  with the state of their roles.
+                items:
+                  description: SpokeCollector is a Collector of the Spoke's cluster,
+                    as the hub sees it.
+                  properties:
+                    name:
+                      description: name is the name of the Collector.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    roles:
+                      description: roles are the roles that the collector runs as,
+                        each with its stream's state.
+                      items:
+                        description: SpokeCollectorRole is the state of one role of
+                          a collector.
+                        properties:
+                          available:
+                            description: 'available says whether the role''s stream
+                              is renewed in time. The set is open: True, False or
+                              Unknown.'
+                            type: string
+                          renewTime:
+                            description: renewTime is when the role's stream last
+                              renewed.
+                            format: date-time
+                            type: string
+                          role:
+                            description: role is the role that this entry describes.
+                            enum:
+                            - Spoke
+                            - Hub
+                            type: string
+                          state:
+                            description: state is the state of the role's stream.
+                            maxLength: 32
+                            minLength: 1
+                            type: string
+                        required:
+                        - role
+                        type: object
+                      maxItems: 2
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - role
+                      x-kubernetes-list-type: map
+                    version:
+                      description: version is the version that the collector declares.
+                      maxLength: 64
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               conditions:
                 description: |-
                   conditions represent the current state of the Spoke. Connected says whether the hub reaches the spoke with

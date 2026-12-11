@@ -401,6 +401,21 @@ func (in Spoke) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in SpokeCollector) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.config.v1alpha1.SpokeCollector"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in SpokeCollectorRole) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.config.v1alpha1.SpokeCollectorRole"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in SpokeInCluster) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.config.v1alpha1.SpokeInCluster"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in SpokeList) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.config.v1alpha1.SpokeList"
 }

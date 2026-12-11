@@ -173,6 +173,12 @@ linters:
       - linters:
           - kubeapilinter
         text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|MCPServer|Investigation|Assessment|Verdict)\\.(Spec|Status) "
+      # A Spoke holds one credential, which a CEL rule checks with has(): the zero value of the two credential fields is
+      # absent on the wire, a Collector's role has a default, and a role entry's state and available are empty until the hub has seen the stream.
+      - linters:
+          - kubeapilinter
+        path: ^api/config/
+        text: 'optionalfields: field (CollectorSpec\.Role|SpokeSpec\.(CredentialsSecretRef|InCluster)|SpokeCollectorRole\.(State|Available)) '
       # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
       - linters:
           - kubeapilinter
