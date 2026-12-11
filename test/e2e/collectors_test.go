@@ -141,6 +141,21 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
+	// The samples read only what the built-in collectors make, so on a plain install each one turns Ready.
+	It("turns every sample rule and playbook Ready", func() {
+		samples := []string{"config/samples/config_v1alpha1_rule.yaml", "config/samples/config_v1alpha1_playbook.yaml"}
+		files := make([]string, 0, 2*len(samples))
+		for _, f := range samples {
+			DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", f)
+			out, err := kubectl("", "apply", "-f", f)
+			Expect(err).NotTo(HaveOccurred(), out)
+			files = append(files, "-f", f)
+		}
+		_, err := kubectl("", append([]string{"wait", "--for=condition=Ready", "--timeout=120s"}, files...)...)
+		// kubectl wait names the objects that timed out, but not why.
+		Expect(err).NotTo(HaveOccurred(), func() string { return "not Ready:\n" + notReady(files) })
+	})
+
 	It("scans an image that runs, matches its packages, and fails its Deployment on a vulnerable package", func() {
 		ctx := context.Background()
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", collectedAffected)
@@ -312,6 +327,35 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 })
+
+// notReady returns a line for each object of the files, given as kubectl's -f arguments, whose Ready condition isn't
+// True, with the condition's reason and message.
+func notReady(files []string) string {
+	out, err := utils.RunStdout(exec.Command("kubectl", append([]string{"get", "-o", "json"}, files...)...))
+	if err != nil {
+		return err.Error()
+	}
+	var list struct {
+		Items []struct {
+			Kind     string
+			Metadata struct{ Name string }
+			Status   struct{ Conditions []metav1.Condition }
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return err.Error()
+	}
+	var lines []string
+	for _, o := range list.Items {
+		switch ready := meta.FindStatusCondition(o.Status.Conditions, configv1alpha1.ConditionReady); {
+		case ready == nil:
+			lines = append(lines, o.Kind+" "+o.Metadata.Name+": no Ready condition")
+		case ready.Status != metav1.ConditionTrue:
+			lines = append(lines, o.Kind+" "+o.Metadata.Name+": "+ready.Reason+": "+ready.Message)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
 
 // linkedImage is the planted image linked, as the presence of its digest names it: a kind that the workloads collector
 // introduces, which belongs to no cluster.

@@ -1,4 +1,4 @@
-# From docs/design/data-plane.md.
+# The container CVEs that the built-in collectors find, judged by the sample rules in config_v1alpha1_rule.yaml.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Playbook
 metadata:
@@ -15,12 +15,11 @@ spec:
     key: [vulnerabilityID, packageID]
     minCoveragePercent: 90                              # below it, the image reads as partly checked
   rules:
-  - rule: package-removed
-  - rule: fix-available
-  - rule: mitigated-by-config
-    priority: 10                                        # runs before the two above
   - rule: known-exploited                               # Warn: a guard
     priority: 20                                        # runs first of all
+  - rule: fix-available
+  - rule: low-severity-no-fix
+  - rule: vulnerability-facts                           # a note: always runs
   - rule: exposed-to-internet                           # a note: always runs
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
@@ -51,15 +50,3 @@ spec:
           e.type == "ch.bedag.vexplain.sbom.v1alpha1") &&
         proposal.cited.exists(e, e.kind == "ToolResult" && e.ok && e.tool == "advisories__fetch")
       message: A pass must cite a fresh SBOM and an advisory page.
----
-apiVersion: config.vexplain.bedag.ch/v1alpha1
-kind: Playbook
-metadata:
-  name: role-review
-spec:
-  subject: {group: rbac.authorization.k8s.io, kind: Role}
-  report:
-  - {group: rbac.authorization.k8s.io, kind: Role}
-  rules:
-  - rule: platform-default                              # Skip: roles the platform puts into every namespace
-  - rule: read-only                                     # Pass

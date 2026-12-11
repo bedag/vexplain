@@ -110,15 +110,6 @@ var _ = Describe("Phase 1", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), out)
 	})
 
-	It("accepts the design's rules and playbooks", func() {
-		samples := []string{"config/samples/config_v1alpha1_rule.yaml", "config/samples/config_v1alpha1_playbook.yaml"}
-		for _, f := range samples {
-			DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", f)
-			out, err := kubectl("", "apply", "-f", f)
-			Expect(err).NotTo(HaveOccurred(), out)
-		}
-	})
-
 	It("refuses a Rule with an outcome and no messageExpression, with the CEL message", func() {
 		out, err := kubectl(outcomeWithoutMessage, "apply", "-f", "-")
 		Expect(err).To(HaveOccurred())
