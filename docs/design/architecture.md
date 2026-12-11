@@ -294,4 +294,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Data plane](data-plane.md) | Evidence, rules, playbooks, the engine, results, reports, the API servers |
 | [Collector API](collector-api.md) | The collector contract: the package, streams, operations, schedules, feeds, the record, kinds and the catalog |
 | [Triage plane](triage-plane.md) | Investigations, Cases, Assessments, Verdicts, `vexplain-mcp`, A2A runners and review |
+| [Remote spokes](remote-spokes.md) | Phase 6: every cluster as a Spoke, the hub's workers per Spoke, a cluster out of reach, the two Deployments and the installs |
 | Metrics | What the fleet's metrics count, once the fleet view exists |
