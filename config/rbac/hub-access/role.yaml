@@ -13,8 +13,29 @@ rules:
   - list
   - watch
 - apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - clusterresourcereports
+  - resourcereports
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - cluster.vexplain.bedag.ch
+  resources:
+  - spokeevidences
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - config.vexplain.bedag.ch
   resources:
+  - collectors
   - operatorconfigs
   verbs:
   - get

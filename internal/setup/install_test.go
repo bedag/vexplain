@@ -136,28 +136,32 @@ const (
 	argHub                 = "--mode=hub"
 )
 
-var readVerbs = []string{"get", "list", "watch"}
+var readVerbs = []string{verbGet, verbList, verbWatch}
 
-// On a spoke the hub reads what its check of the spoke reads and nothing more, and renews its own token: a read of two
-// kinds, and the creation of the token of its own ServiceAccount alone. The manager's role has no part in it.
-func TestTheHubsAccessOnASpokeOnlyReads(t *testing.T) {
+// On a spoke the hub's access is what its data plane lists, and renewing its own token: reads of the namespaces, the
+// OperatorConfigs, the Collectors and the evidence, the reports' writes, and the creation of the token of its own
+// ServiceAccount alone. The manager's role has no part in it.
+func TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("hub-access", "role.yaml"))
 	require.Len(t, roles, 2)
 	cluster, namespaced := roles["ClusterRole/hub-reader"], roles["Role/hub-reader"]
 
-	var got []string
+	got := map[string][]string{}
 	for _, rule := range cluster.Rules {
-		require.Equal(t, readVerbs, rule.Verbs)
 		for _, group := range rule.APIGroups {
 			for _, resource := range rule.Resources {
-				got = append(got, group+"/"+resource)
+				got[group+"/"+resource] = rule.Verbs
 			}
 		}
 	}
-	slices.Sort(got)
-	require.Equal(t, []string{
-		"/namespaces",
-		"config.vexplain.bedag.ch/operatorconfigs",
+	writes := []string{verbCreate, verbDelete, verbGet, verbList, verbUpdate, verbWatch}
+	require.Equal(t, map[string][]string{
+		"/namespaces": readVerbs,
+		"config.vexplain.bedag.ch/operatorconfigs":         readVerbs,
+		"config.vexplain.bedag.ch/collectors":              readVerbs,
+		"cluster.vexplain.bedag.ch/spokeevidences":         readVerbs,
+		"cluster.vexplain.bedag.ch/resourcereports":        writes,
+		"cluster.vexplain.bedag.ch/clusterresourcereports": writes,
 	}, got)
 
 	require.Equal(t, "vexplain-system", namespaced.Namespace)
@@ -1640,7 +1644,7 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 // entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
 // installs that run the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results
 // of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a
-// verb on them. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.
+// verb on them, but the hub's reader on a spoke, which TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries, heartbeats}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
@@ -1665,7 +1669,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 			}
 			if key == "ClusterRole/vexplain-spoke-soc-reader" || key == "ClusterRole/vexplain-hub-soc-reader" ||
 				key == "ClusterRole/vexplain-hub-manager-hub" || key == "ClusterRole/vexplain-manager-role" ||
-				key == "ClusterRole/"+mcpName {
+				key == "ClusterRole/"+mcpName || key == "ClusterRole/vexplain-hub-reader" {
 				continue
 			}
 			for _, rule := range as[rbacv1.ClusterRole](t, object).Rules {
