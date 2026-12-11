@@ -93,6 +93,25 @@ release carries; it names that version's images:
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
 ```
 
+**Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its
+resource, so an install upgraded in place keeps every object of the old resources, SBOM-sized evidence and the old
+heartbeat records among them, which no server serves or deletes any more. Once the release is applied, wipe the data
+plane: scale each API server's Deployment, `vexplain-spoke-apiserver` and, where the hub runs, `vexplain-hub-apiserver`,
+to zero, delete `store.db` with its `-wal` and `-shm` files from its volume claim of the same name, and scale it back
+to one. Keep the hub's `kept.db`, which holds the ledger ([what to back up](docs/triage.md#what-to-back-up)). The
+collectors and the playbooks fill the stores again. Roles and scripts of your own that name the old resources need the
+new names:
+
+| Before | Now |
+|---|---|
+| `evidences.cluster.vexplain.bedag.ch` | `spokeevidences.cluster.vexplain.bedag.ch` |
+| `reports.cluster.vexplain.bedag.ch` | `resourcereports.cluster.vexplain.bedag.ch` |
+| `clusterreports.cluster.vexplain.bedag.ch` | `clusterresourcereports.cluster.vexplain.bedag.ch` |
+| `evidences.fleet.vexplain.bedag.ch` | `hubevidences.fleet.vexplain.bedag.ch` |
+
+The collectors' heartbeats, records of the type `ch.bedag.vexplain.collector.v1alpha1` before, are
+`collectorheartbeats.fleet.vexplain.bedag.ch` on the hub.
+
 **Placement.** The installer places vexplain's pods, in three places. A patch of the install places vexplain's own
 Deployments. The `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's Deployment.
 The scanner's `scanPod` setting places its scan Jobs. In each, a node selector such as `example.com/pool: services`
