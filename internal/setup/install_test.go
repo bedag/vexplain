@@ -1271,23 +1271,22 @@ func TestTheManagerAndVexplainAgentNameTheSameMCPServer(t *testing.T) {
 	}
 }
 
-// The manager reads and patches its own two APIServices to set their caBundle, and no other: manager-role holds that
-// rule, and manager-hub none on APIServices.
-func TestTheManagersRoleReachesOnlyItsTwoAPIServices(t *testing.T) {
-	var rules []rbacv1.PolicyRule
+// Each manager reads and patches its own API server's APIService to set its caBundle, and no other: manager-role holds
+// the spoke's alone, and manager-hub the hub's.
+func TestTheSpokesRoleHoldsNoRightOnTheHubsAPIService(t *testing.T) {
+	got := map[string][]string{}
 	for name, role := range managerRoles(t) {
 		for _, rule := range role.Rules {
 			if slices.Contains(rule.Resources, "apiservices") {
-				require.Equal(t, "ClusterRole/manager-role", name)
-				rules = append(rules, rule)
+				require.Equal(t, []string{verbGet, verbPatch}, rule.Verbs, name)
+				got[name] = rule.ResourceNames
 			}
 		}
 	}
-	require.Equal(t, []rbacv1.PolicyRule{{
-		APIGroups: []string{"apiregistration.k8s.io"}, Resources: []string{"apiservices"},
-		ResourceNames: []string{"v1alpha1.cluster.vexplain.bedag.ch", "v1alpha1.fleet.vexplain.bedag.ch"},
-		Verbs:         []string{verbGet, verbPatch},
-	}}, rules)
+	require.Equal(t, map[string][]string{
+		"ClusterRole/manager-role": {"v1alpha1.cluster.vexplain.bedag.ch"},
+		"ClusterRole/manager-hub":  {"v1alpha1.fleet.vexplain.bedag.ch"},
+	}, got)
 }
 
 const (

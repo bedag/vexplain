@@ -169,10 +169,10 @@ type CollectorReconciler struct {
 	// Scheduler runs the collectors' schedules. The deployer tells it of each Collector after each reconcile, and
 	// writes what it recorded of the collector's fires into the status, when its events ask for a reconcile.
 	Scheduler *Scheduler
-	// Runs says whether the manager runs a role. It touches only the Collectors whose spec.role it runs: no finalizer,
+	// Role is the role that the manager runs. It touches only the Collectors whose spec.role it is: no finalizer,
 	// Deployment, grant, status or stream for the others, which the manager of their role deploys. A Collector whose
-	// package doesn't declare the role that it names is WrongRole. Nil means that every role runs.
-	Runs func(configv1alpha1.CollectorRole) bool
+	// package doesn't declare the role that it names is WrongRole. Empty means that every role runs.
+	Role configv1alpha1.CollectorRole
 	// Runtimes run the collectors' work besides their Deployments, such as their streams and operations.
 	Runtimes []CollectorRuntime
 	// Conflicts says what of a collector's declaration conflicts with another Collector's in the catalog, as a
@@ -563,9 +563,9 @@ func (r *CollectorReconciler) unreachable(collector string, err error) finding {
 		progress: conditions.Stalled}
 }
 
-// takes says whether the manager runs the role.
+// takes says whether the role is the manager's.
 func (r *CollectorReconciler) takes(role configv1alpha1.CollectorRole) bool {
-	return r.Runs == nil || r.Runs(role)
+	return r.Role == "" || r.Role == role
 }
 
 // wrongRole returns found with Ready False and WrongRole, when the capabilities that the status holds, or that found
@@ -936,7 +936,12 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			b = b.WatchesRawSource(source.Channel(asked, &handler.EnqueueRequestForObject{}))
 		}
 	}
+	// Two deployers can share a process, and a controller's name is unique in it.
+	name := "config-collector"
+	if r.Role != "" {
+		name += "-" + strings.ToLower(string(r.Role))
+	}
 	return b.WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
-		Named("config-collector").
+		Named(name).
 		Complete(r)
 }

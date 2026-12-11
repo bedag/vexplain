@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -53,6 +54,12 @@ var (
 	scheme   = runtime.NewScheme()
 	setupLog = ctrl.Log.WithName("setup")
 )
+
+// leaderElectionID is the Lease of the manager of the mode: the hub's and the spoke's managers may share a
+// namespace, and each leads on its own.
+func leaderElectionID(m setup.Mode) string {
+	return strings.ToLower(string(m)) + ".vexplain.bedag.ch"
+}
 
 // optionsFromEnvironment returns the options of setup.Register that the manager's environment
 // sets, which getenv reads, the mode that the flag --mode names, the lifetime of the hub's tokens for its spokes
@@ -119,7 +126,7 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
-	flag.StringVar(&mode, "mode", string(setup.ModeHubAndSpoke), "The roles this manager runs: Hub, Spoke or HubAndSpoke.")
+	flag.StringVar(&mode, "mode", "", "The role this manager runs: Hub or Spoke. It is required.")
 	flag.DurationVar(&spokeTokenLifetime, "spoke-token-lifetime", setup.DefaultSpokeTokenLifetime,
 		"How long a token that the hub asks a spoke for lives, 10m at least. The hub renews it at half its lifetime.")
 	flag.StringVar(&mcpURL, "mcp-url", "", "The address of vexplain-mcp, which the hub tells a runner to read its case "+
@@ -215,7 +222,7 @@ func main() {
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "779fcd0f.vexplain.bedag.ch",
+		LeaderElectionID:       leaderElectionID(registerOptions.Mode),
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly

@@ -157,7 +157,7 @@ type testEnv struct {
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	api := apiServer(t)
-	authority := certs.NewAuthority(api, api, namespace, time.Now)
+	authority := certs.NewAuthority(api, api, namespace, certs.CASecretName, time.Now)
 	require.NoError(t, authority.EnsureCA(t.Context()))
 	e := &testEnv{t: t, api: api, authority: authority, routes: map[string]string{}}
 	e.pool = e.newPool(authority.ClientTLS)

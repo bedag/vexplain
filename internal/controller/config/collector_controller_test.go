@@ -1012,7 +1012,7 @@ func newGraceEnv(t *testing.T) *graceEnv {
 
 // start returns the deployer of a new process of the operator: with an authority and a pool of its own.
 func (e *graceEnv) start() *configcontroller.CollectorReconciler {
-	authority := certs.NewAuthority(e.client, e.client, operatorNamespace, time.Now)
+	authority := certs.NewAuthority(e.client, e.client, operatorNamespace, certs.CASecretName, time.Now)
 	pool := collectorclient.NewPool(authority.ClientTLS, operatorNamespace)
 	pool.Dialer = e.routes.dial
 	return &configcontroller.CollectorReconciler{
@@ -1561,7 +1561,7 @@ func TestACollectorWhosePackageLacksItsRoleIsWrongRole(t *testing.T) {
 	e := newGraceEnv(t)
 	e.setRole(configv1alpha1.CollectorRoleHub)
 	r := e.start()
-	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
+	r.Role = configv1alpha1.CollectorRoleHub
 	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
 		caps.Roles, caps.Operations = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE}, nil
 	})
@@ -1981,7 +1981,7 @@ func TestDeployerListsOnlyTheStreamOfTheCollectorsRole(t *testing.T) {
 func TestTheDeployerLeavesACollectorOfAnotherRoleAlone(t *testing.T) {
 	e := newGraceEnv(t)
 	r := e.start()
-	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
+	r.Role = configv1alpha1.CollectorRoleHub
 	rt := &recordingRuntime{}
 	r.Runtimes = []configcontroller.CollectorRuntime{rt}
 
@@ -2007,7 +2007,7 @@ func TestTheDeployerDoesNotFinalizeACollectorOfAnotherRole(t *testing.T) {
 	require.NoError(t, e.client.Update(t.Context(), obj))
 	require.NoError(t, e.client.Delete(t.Context(), obj))
 	r := e.start()
-	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
+	r.Role = configv1alpha1.CollectorRoleHub
 	rt := &recordingRuntime{}
 	r.Runtimes = []configcontroller.CollectorRuntime{rt}
 	before := e.collectorObject()
@@ -2023,7 +2023,7 @@ func TestTheDeployerDoesNotFinalizeACollectorOfAnotherRole(t *testing.T) {
 
 func TestTheDeployerTakesOnlyTheCollectorsOfTheRolesItRuns(t *testing.T) {
 	hubOnly := &configcontroller.CollectorReconciler{
-		Runs: func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }}
+		Role: configv1alpha1.CollectorRoleHub}
 	of := func(role configv1alpha1.CollectorRole) *configv1alpha1.Collector {
 		return &configv1alpha1.Collector{Spec: configv1alpha1.CollectorSpec{Role: role}}
 	}

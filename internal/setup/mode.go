@@ -17,12 +17,13 @@ limitations under the License.
 package setup
 
 import (
-	"fmt"
+	"errors"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/collector/certs"
 )
 
-// Mode says which roles one manager runs: the spoke's, the hub's, or both. Each role runs the collectors that take it.
+// Mode says which role one manager runs: the hub's or the spoke's. A cluster that is both runs two managers.
 type Mode string
 
 const (
@@ -32,30 +33,31 @@ const (
 	// ModeSpoke runs the collectors that take the spoke role, and none of the hub's controllers, so its install binds
 	// no manager-hub.
 	ModeSpoke Mode = "Spoke"
-	// ModeHubAndSpoke runs both. It is the default, and what a single cluster needs.
-	ModeHubAndSpoke Mode = "HubAndSpoke"
 )
 
-// ParseMode returns the mode that s names. The empty string is ModeHubAndSpoke. Case matters, as it does for the
-// values of the API's enums.
+// ParseMode returns the mode that s names. There is no default: the empty string fails, as does anything but the two
+// names. Case matters, as it does for the values of the API's enums.
 func ParseMode(s string) (Mode, error) {
 	switch m := Mode(s); m {
-	case "":
-		return ModeHubAndSpoke, nil
-	case ModeHub, ModeSpoke, ModeHubAndSpoke:
+	case ModeHub, ModeSpoke:
 		return m, nil
 	}
-	return "", fmt.Errorf("unknown mode %q: want %s, %s or %s", s, ModeHub, ModeSpoke, ModeHubAndSpoke)
+	return "", errors.New("the mode is required: Hub or Spoke")
 }
 
-// Runs says whether the mode runs the role. A mode that isn't set runs both, so a zero Options is what it was before
-// the modes.
-func (m Mode) Runs(role configv1alpha1.CollectorRole) bool {
-	switch role {
-	case configv1alpha1.CollectorRoleHub:
-		return m != ModeSpoke
-	case configv1alpha1.CollectorRoleSpoke:
-		return m != ModeHub
+// Role returns the role of the Collectors that a manager of the mode deploys.
+func (m Mode) Role() configv1alpha1.CollectorRole {
+	if m == ModeHub {
+		return configv1alpha1.CollectorRoleHub
 	}
-	return false
+	return configv1alpha1.CollectorRoleSpoke
+}
+
+// AuthoritySecretName returns the name of the Secret of the collectors' authority that a manager of the mode keeps: a
+// hub's and a spoke's managers may share a namespace, and must not rotate one CA.
+func AuthoritySecretName(m Mode) string {
+	if m == ModeHub {
+		return certs.HubCASecretName
+	}
+	return certs.CASecretName
 }

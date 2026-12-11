@@ -74,8 +74,10 @@ import (
 )
 
 const (
-	// CASecretName is the name of the authority's Secret, in the operator's namespace.
+	// CASecretName is the name of the spoke manager's authority's Secret, in the operator's namespace.
 	CASecretName = "vexplain-collector-ca"
+	// HubCASecretName is the hub manager's, which may share the namespace with the spoke's.
+	HubCASecretName = "vexplain-hub-collector-ca"
 	// caName is the name in the authority's certificate.
 	caName = "vexplain-collector-ca"
 	// caCertKey is the key under which a collector's Secret holds the authority's certificate, beside
@@ -116,6 +118,8 @@ type Authority struct {
 	writer    client.Client
 	reader    client.Reader
 	namespace string
+	// secretName is the name of the authority's Secret.
+	secretName string
 	// now is the clock of every decision about validity.
 	now func() time.Time
 
@@ -135,11 +139,13 @@ type keyPair struct {
 	certPEM []byte
 }
 
-// NewAuthority returns the Authority of the collectors in namespace, the operator's. reader is the
+// NewAuthority returns the Authority of the collectors in namespace, the operator's, whose CA is in the Secret
+// secretName: each manager of a namespace has its own. reader is the
 // manager's API reader, which reads the TLS Secrets of the collectors, and c writes them. now is the
 // clock that every decision about validity reads: time.Now, except in tests.
-func NewAuthority(c client.Client, reader client.Reader, namespace string, now func() time.Time) *Authority {
-	return &Authority{writer: c, reader: reader, namespace: namespace, now: now}
+func NewAuthority(c client.Client, reader client.Reader, namespace, secretName string,
+	now func() time.Time) *Authority {
+	return &Authority{writer: c, reader: reader, namespace: namespace, secretName: secretName, now: now}
 }
 
 // ServerName returns the name under which the collector client reaches a collector and checks its
@@ -204,7 +210,7 @@ func (a *Authority) ensureCA(ctx context.Context) (*keyPair, error) {
 // it logs names the Secret, and never what the Secret holds. When another process wrote the Secret
 // first, its error is the API server's AlreadyExists or Conflict.
 func (a *Authority) loadCA(ctx context.Context, now time.Time) (*keyPair, error) {
-	key := client.ObjectKey{Namespace: a.namespace, Name: CASecretName}
+	key := client.ObjectKey{Namespace: a.namespace, Name: a.secretName}
 	log := logf.FromContext(ctx).WithValues("secret", key.String())
 	var secret corev1.Secret
 	err := a.reader.Get(ctx, key, &secret)

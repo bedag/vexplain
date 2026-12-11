@@ -17,3 +17,7 @@ limitations under the License.
 // Package hub runs the engine in the hub controller: it watches the hub's evidence metadata-only and the collectors'
 // heartbeats, reads each record with Get, and stores results, all through the hub API server.
 package hub
+
+// The hub's manager gets and patches the hub's APIService alone, so that the right lands in manager-hub and a spoke's
+// manager holds none on it. internal/setup sets its caBundle.
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1alpha1.fleet.vexplain.bedag.ch

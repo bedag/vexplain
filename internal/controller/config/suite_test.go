@@ -52,7 +52,11 @@ import (
 
 // operatorNamespace is the namespace the manager under test runs in, where the ModelConfig specs
 // keep their Secrets, and where the deployer runs the collectors.
-const operatorNamespace = "vexplain-system"
+const (
+	operatorNamespace = "vexplain-system"
+	// hubNamespace is the namespace of a hub manager that runs beside the suite's spoke manager.
+	hubNamespace = "vexplain-hub"
+)
 
 var (
 	ctx = context.Background()
@@ -96,6 +100,7 @@ var _ = BeforeSuite(func() {
 	collectors, clock = newCollectorRoutes(), &suiteClock{}
 	env := testenv.Start(setup.Options{
 		OperatorNamespace: operatorNamespace,
+		Mode:              setup.ModeSpoke,
 		// The deployer checks each collector once per resync, so a short one lets a spec see a
 		// change within seconds.
 		CollectorResync: time.Second,
@@ -118,10 +123,21 @@ var _ = BeforeSuite(func() {
 		}).SetupWithManager(mgr)
 	})
 
-	By("creating the operator namespace")
-	Expect(k8sClient.Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: operatorNamespace},
-	})).To(Succeed())
+	// The hub's manager beside the spoke's, in a namespace of its own, as two installs on one cluster run.
+	env.StartManager(setup.CacheOptions(hubNamespace), func(mgr ctrl.Manager) error {
+		return setup.Register(mgr, setup.Options{
+			Mode: setup.ModeHub, OperatorNamespace: hubNamespace, CollectorResync: time.Second,
+			CollectorDialer: collectors.dial, CollectorClock: clock.now,
+			ScheduleClock: clocktesting.NewFakeClock(time.Now()),
+		})
+	})
+
+	By("creating the operator namespaces")
+	for _, namespace := range []string{operatorNamespace, hubNamespace} {
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+	}
 })
 
 // What the model endpoint of the specs knows. Its answer depends on the request alone: the API key

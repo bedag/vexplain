@@ -121,7 +121,7 @@ func TestAConnectionMadeAfterTheAuthorityChangesTrustsTheNewAuthority(t *testing
 	// new authority issued.
 	require.NoError(t, e.api.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Namespace: namespace, Name: certs.CASecretName}}))
-	second := certs.NewAuthority(e.api, e.api, namespace, time.Now)
+	second := certs.NewAuthority(e.api, e.api, namespace, certs.CASecretName, time.Now)
 	require.NoError(t, second.EnsureCA(ctx))
 	firstTLS, err := first.ClientTLS(ctx)
 	require.NoError(t, err)

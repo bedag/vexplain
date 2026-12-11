@@ -13,6 +13,15 @@ rules:
   - list
   - watch
 - apiGroups:
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.fleet.vexplain.bedag.ch
+  resources:
+  - apiservices
+  verbs:
+  - get
+  - patch
+- apiGroups:
   - authentication.k8s.io
   resources:
   - tokenreviews

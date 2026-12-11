@@ -171,7 +171,7 @@ type Options struct {
 	// them. Nil means the real clock. A test passes its own, so that no schedule fires at a time of
 	// day that the test happens to run at, unless the test moves the clock.
 	ScheduleClock clock.Clock
-	// Mode says which roles the manager runs. The zero value means ModeHubAndSpoke.
+	// Mode says which role the manager runs. It is required.
 	Mode Mode
 	// SpokeTokenLifetime is how long a token that the hub asks a spoke for lives; the hub renews it at half its
 	// lifetime. Zero means DefaultSpokeTokenLifetime.
@@ -209,7 +209,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	if _, err := ParseMode(string(opts.Mode)); err != nil {
 		return err
 	}
-	runsHub := opts.Mode.Runs(configv1alpha1.CollectorRoleHub)
+	runsHub := opts.Mode == ModeHub
 	// What of a collector's declaration conflicts in the hub's catalog; nil where no hub runs.
 	var conflicts func(collector string) string
 	// The runtimes that the deployer tells of each Collector beside the streams: the operations where the hub runs.
@@ -226,7 +226,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	// certificate that the authority issues. Whatever calls the collectors uses the pool. The authority
 	// reads its Secret and the collectors' TLS Secrets through the API reader, since the manager's cache
 	// doesn't hold them.
-	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace, time.Now)
+	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace,
+		AuthoritySecretName(opts.Mode), time.Now)
 	pool := collectorclient.NewPool(authority.ClientTLS, opts.OperatorNamespace)
 	if opts.CollectorDialer != nil {
 		pool.Dialer = opts.CollectorDialer
@@ -235,11 +236,14 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	// carries.
 	clusterContext := collectorclient.ClusterContext(mgr.GetClient(), opts.OperatorNamespace)
 
-	if err := (&configcontroller.OperatorConfigReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-	}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the OperatorConfig controller: %w", err)
+	// The OperatorConfig is the spoke's; the hub's manager runs beside a spoke's, which keeps it.
+	if !runsHub {
+		if err := (&configcontroller.OperatorConfigReconciler{
+			Client: mgr.GetClient(),
+			Scheme: mgr.GetScheme(),
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up the OperatorConfig controller: %w", err)
+		}
 	}
 	// The connection to the spokes that the Spokes record, whose tokens the hub renews there, is the hub's.
 	if runsHub {
@@ -304,11 +308,10 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
 	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {
 	stores := map[configv1alpha1.CollectorRole]streams.Store{}
-	if opts.Mode.Runs(configv1alpha1.CollectorRoleSpoke) {
-		stores[configv1alpha1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
-	}
-	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
+	if opts.Mode == ModeHub {
 		stores[configv1alpha1.CollectorRoleHub] = hub.NewStore(mgr.GetClient(), mgr.GetAPIReader())
+	} else {
+		stores[configv1alpha1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
 	}
 	collectorStreams := streams.New(streams.Options{Pool: pool, Stores: stores, Context: clusterContext, Feeds: feeds})
 	if err := mgr.Add(collectorStreams); err != nil {
@@ -427,22 +430,20 @@ const apiServerResync = time.Minute
 
 // registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
 // caBundle, at once and every minute, and with them the certificates of the triage plane's servers, whose callers
-// trust the bundle that it publishes. It runs on the leader. Every cluster runs a spoke server, and the hub
-// install includes the default one; the hub server, and the triage plane's servers, only where the mode runs the hub
-// role.
+// trust the bundle that it publishes. It runs on the leader. A spoke's manager sets its own API server's bundle, the
+// hub's manager the hub server's, and with it the triage plane's servers' certificates.
 func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
-	servers := []APIServer{SpokeAPIServer}
-	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
-		servers = append(servers, HubAPIServer)
-	}
+	servers := APIServersOf(opts.Mode)
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		wait.UntilWithContext(ctx, func(ctx context.Context) {
 			if err := EnsureAPIServers(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, servers); err != nil {
 				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
 			}
-			if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
-				ServingOf(opts.Mode)); err != nil {
-				logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
+			if opts.Mode == ModeHub {
+				if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
+					ServingOf(opts.Mode)); err != nil {
+					logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
+				}
 			}
 		}, apiServerResync)
 		return nil
@@ -482,7 +483,7 @@ func registerDeployer(mgr ctrl.Manager, opts Options, resync time.Duration, auth
 		Resync:            resync,
 		Now:               opts.CollectorClock,
 		Scheduler:         scheduler,
-		Runs:              opts.Mode.Runs,
+		Role:              opts.Mode.Role(),
 		Runtimes:          runtimes,
 		Conflicts:         conflicts,
 	}).SetupWithManager(mgr); err != nil {

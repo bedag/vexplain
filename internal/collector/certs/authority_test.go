@@ -146,7 +146,7 @@ func writerOf(api client.WithWatch, create func(context.Context, client.WithWatc
 // restart gives e a new Authority over its API server and its clock, as a new process of the operator
 // has: with nothing in memory.
 func (e *env) restart() {
-	e.authority = certs.NewAuthority(e.writer, e.api, namespace, e.clock.Now)
+	e.authority = certs.NewAuthority(e.writer, e.api, namespace, certs.CASecretName, e.clock.Now)
 }
 
 // secret reads a Secret of the namespace from the API server.
@@ -537,7 +537,7 @@ func TestTwoManagersStartingAtOnceShareOneAuthority(t *testing.T) {
 			created = e.secret(t, certs.CASecretName).ResourceVersion
 		}
 		return c.Create(ctx, obj, opts...)
-	}), e.api, namespace, e.clock.Now)
+	}), e.api, namespace, certs.CASecretName, e.clock.Now)
 
 	require.NoError(t, first.EnsureCA(e.ctx))
 	require.NotEmpty(t, created, "the second created the Secret before the first")
@@ -856,7 +856,7 @@ func TestClientTLSLoadsTheAuthority(t *testing.T) {
 	require.Equal(t, written, e.versions(t), "nothing is written")
 
 	// An Authority that can't read the authority's Secret has no TLS to give.
-	_, err := certs.NewAuthority(e.writer, writerOf(e.api, nil), namespace, e.clock.Now).ClientTLS(e.ctx)
+	_, err := certs.NewAuthority(e.writer, writerOf(e.api, nil), namespace, certs.CASecretName, e.clock.Now).ClientTLS(e.ctx)
 	require.ErrorIs(t, err, errReadThroughWriter)
 }
 

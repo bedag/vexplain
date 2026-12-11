@@ -1010,7 +1010,7 @@ func (keysCollector) Watch(ctx context.Context, _ collector.WatchRequest, sink c
 // deployer's pool: its records land in the spoke API server.
 func TestASDKCollectorStreamsThroughThePool(t *testing.T) {
 	api := fake.NewClientBuilder().Build()
-	authority := certs.NewAuthority(api, api, namespace, time.Now)
+	authority := certs.NewAuthority(api, api, namespace, certs.CASecretName, time.Now)
 	_, err := authority.EnsureServer(t.Context(), scan)
 	require.NoError(t, err)
 	var secret corev1.Secret
