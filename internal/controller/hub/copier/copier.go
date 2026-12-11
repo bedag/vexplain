@@ -56,11 +56,8 @@ const (
 )
 
 // The copier writes the copies into the hub API server, where it reads the heartbeats of the cluster's collectors. It
-// reads a cluster's evidence through the client that its set gives it, with the hub's credential on that cluster.
-//
-// shortcut: the manager's own right on the spoke's records stays from when the copier read the hub's own cluster with
-// it, and no copier uses it now; drop it, with the report builder's right on the reports, once the hub role is reviewed.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=spokeevidences,verbs=get;list;watch
+// reads a cluster's evidence through the client that its set gives it, with the hub's credential on that cluster, so
+// the manager holds no right on the spoke's records.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=list;watch
 

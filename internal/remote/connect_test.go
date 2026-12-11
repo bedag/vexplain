@@ -21,6 +21,8 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +68,29 @@ func TestQuietDropsTheDebugLinesOfACall(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, quiet.Err(), context.Canceled)
 	require.False(t, logr.FromContextOrDiscard(remote.Quiet(context.Background())).Enabled())
+}
+
+// A worker's log lines carry a spoke's text, which can echo what the hub sent: the message, the error and the values
+// come out with the tokens withheld, also through a name and values added on the way, and the rest stays as it was.
+func TestWithholdLogsWithholdsTheTokensFromEveryLine(t *testing.T) {
+	const token = "header.payload-of-the-token.signature-of-the-token"
+	var lines []string
+	logger := funcr.New(func(prefix, args string) { lines = append(lines, prefix+" "+args) }, funcr.Options{})
+	withheld := logr.FromContextOrDiscard(remote.WithholdLogs(logr.NewContext(ctx, logger), []string{token}))
+
+	withheld.WithName("copier").WithValues("sent", token).Info("echoed "+token, "answer", errors.New("bad "+token),
+		"count", 3)
+	withheld.Error(fmt.Errorf("refused %s", token), "failed", "url", &url.URL{Scheme: "https", Host: "a.example",
+		Path: "/" + token})
+
+	require.Len(t, lines, 2)
+	for _, line := range lines {
+		require.NotContains(t, line, "payload-of-the-token", line)
+		require.Contains(t, line, "[withheld]", line)
+	}
+	require.Contains(t, lines[0], "copier")
+	require.Contains(t, lines[0], `"count"=3`)
+	require.False(t, logr.FromContextOrDiscard(remote.WithholdLogs(context.Background(), []string{token})).Enabled())
 }
 
 // TLS to a spoke is verified against the ca.crt of the admin's Secret, and nothing turns that off: a ca.crt of another

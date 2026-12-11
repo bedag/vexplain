@@ -33,12 +33,8 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
 
-// The builder reads the hub's results, and writes a cluster's reports through the client that its set gives it, with the
-// hub's credential on that cluster.
-//
-// shortcut: the manager's own right on the reports stays from when the builder wrote the hub's own cluster's reports with
-// it, and no builder uses it now; drop it, with the copier's right on the spoke's records, once the hub role is reviewed.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=resourcereports;clusterresourcereports,verbs=get;list;create;update;delete
+// The builder reads the hub's results. It writes a cluster's reports through the client that its set gives it, with the
+// hub's credential on that cluster, so the manager holds no right on the reports.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=get;list;watch
 
 // NeedLeaderElection says that the Builder runs on the leader only, since two would write every report twice.

@@ -76,7 +76,20 @@ type set struct {
 	done       chan struct{} // closed once every worker has returned
 
 	mu      sync.Mutex
+	started time.Time       // when the set started
 	running map[string]bool // the workers that haven't returned
+}
+
+// workersOf returns the workers of the cluster named, which reach it through clients and the hub through the hub
+// client: the copier of its records and the builder of its reports.
+func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
+	if r.newWorkers != nil {
+		return r.newWorkers(name, clients)
+	}
+	return []worker{
+		{"copier", copier.New(copier.Options{Spoke: clients.Cluster, Hub: r.Hub, HubReader: r.Hub, Cluster: name})},
+		{"reports", reports.New(reports.Options{Results: r.Hub, Cluster: name, Client: clients.Cluster})},
+	}
 }
 
 // run keeps the set of spoke's cluster running with its credential: it leaves a set that runs with it as it is, and
@@ -100,7 +113,11 @@ func (r *Reconciler) run(ctx, parent context.Context, spoke *configv1alpha1.Spok
 		logf.FromContext(ctx).Info("Not starting the workers of the Spoke's cluster yet", "reason", r.withheld(ctx, spoke, err))
 		return ctrl.Result{RequeueAfter: identityRetry}, nil
 	}
-	r.start(parent, spoke.Name, key, clients)
+	tokens, err := remote.Tokens(ctx, r.APIReader, r.OperatorNamespace, spoke)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("read the Spoke's tokens, which its workers' logs withhold: %w", err)
+	}
+	r.start(parent, spoke.Name, key, tokens, r.workersOf(spoke.Name, clients))
 	return ctrl.Result{}, nil
 }
 
@@ -119,17 +136,16 @@ func sameCluster(ctx context.Context, kube client.Reader, spoke *configv1alpha1.
 	return nil
 }
 
-// start runs the workers of the cluster of the Spoke named, through clients and the hub client, under a context of
-// their own that parent's end ends too, made quiet: a call's debug lines can carry what the hub sent. A worker whose
-// Start returns an error ends the set; the Spoke is queued again after its back-off, and no error reaches the manager.
-func (r *Reconciler) start(parent context.Context, name string, key credential, clients remote.Clients) {
-	log := logf.FromContext(parent).WithName("spoke-workers").WithValues("spoke", name)
-	ctx, cancel := context.WithCancel(remote.Quiet(logf.IntoContext(parent, log)))
-	s := &set{credential: key, ctx: ctx, cancel: cancel, done: make(chan struct{}), running: map[string]bool{}}
-	workers := []worker{
-		{"copier", copier.New(copier.Options{Spoke: clients.Cluster, Hub: r.Hub, HubReader: r.Hub, Cluster: name})},
-		{"reports", reports.New(reports.Options{Results: r.Hub, Cluster: name, Client: clients.Cluster})},
-	}
+// start runs the workers of the cluster of the Spoke named under a context of their own that parent's end ends too,
+// made quiet, since a call's debug lines can carry what the hub sent, and with tokens withheld from every line, since a
+// cluster's errors can echo them. A worker whose Start returns an error ends the set; the Spoke is queued again after
+// its back-off, which a set that ran longer than the last retry interval starts anew, and no error reaches the manager.
+func (r *Reconciler) start(parent context.Context, name string, key credential, tokens []string, workers []worker) {
+	ctx, cancel := context.WithCancel(remote.Quiet(remote.WithholdLogs(logf.IntoContext(parent,
+		logf.FromContext(parent).WithName("spoke-workers").WithValues("spoke", name)), tokens)))
+	log := logf.FromContext(ctx)
+	s := &set{credential: key, ctx: ctx, cancel: cancel, done: make(chan struct{}), started: time.Now(),
+		running: map[string]bool{}}
 	var running sync.WaitGroup
 	for _, w := range workers {
 		s.running[w.name] = true
@@ -137,12 +153,16 @@ func (r *Reconciler) start(parent context.Context, name string, key credential, 
 			err := w.run.Start(ctx)
 			s.mu.Lock()
 			delete(s.running, w.name)
+			healthy := time.Since(s.started) > lastRetry
 			s.mu.Unlock()
 			if err != nil && ctx.Err() == nil {
 				log.Error(err, "A worker of the cluster failed; its set stops, and starts again after a back-off",
 					"worker", w.name)
 				cancel()
-				go r.retry(parent, name)
+				if healthy {
+					r.backoff.Forget(name)
+				}
+				go r.retry(parent, name, r.backoff.When(name))
 			}
 		})
 	}
@@ -155,9 +175,9 @@ func (r *Reconciler) start(parent context.Context, name string, key credential, 
 	r.mu.Unlock()
 }
 
-// retry queues the Spoke named again once its back-off has passed, unless parent ends first.
-func (r *Reconciler) retry(parent context.Context, name string) {
-	timer := time.NewTimer(r.backoff.When(name))
+// retry queues the Spoke named again once delay, its back-off, has passed, unless parent ends first.
+func (r *Reconciler) retry(parent context.Context, name string, delay time.Duration) {
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-timer.C:

@@ -1527,29 +1527,25 @@ func grantsOf(rules []rbacv1.PolicyRule, keep func(rbacv1.PolicyRule) bool) map[
 	return grants
 }
 
-// reportWrites are the verbs with which the report builder keeps the reports of the hub's own cluster.
-var reportWrites = []string{verbCreate, "delete", verbGet, verbList, verbUpdate}
-
 // recordWrites are the verbs with which the collectors' streams keep their records and heartbeats in an API server.
 var recordWrites = []string{verbCreate, verbDelete, verbGet, verbList, verbUpdate, verbWatch}
 
 // managerGrants are what the manager holds on the two servers' groups, through manager-hub: the engine reads the hub's
-// evidence and keeps its results there, the streams of the hub's collectors keep their records there, and the report
-// builder reads the results and keeps the reports of the hub's own cluster through its spoke API server, the copier
-// reads the hub's own cluster's evidence there, and the triage controller watches the runs' submissions in the ledger
-// and deletes the entries of a deleted Assessment, and the heartbeat writer keeps a heartbeat of each of the hub's Collectors.
+// evidence and keeps its results there, the streams of the hub's collectors keep their records there, the report
+// builders read the results, the copiers write the copies and the workers controller deletes a cluster's, the triage
+// controller watches the runs' submissions in the ledger and deletes the entries of a deleted Assessment, and the
+// heartbeat writer keeps a heartbeat of each of the hub's Collectors. It holds nothing on the spoke's group: each
+// Spoke's set reads its cluster's records and writes its reports with the hub's credential on that cluster, the hub's own
+// included.
 var managerGrants = map[string][]string{
-	groupSpoke + "/" + spokeEvidences: readVerbs,
-	groupHub + "/" + hubEvidences:     recordWrites,
-	groupHub + "/results":             {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
-	groupHub + "/" + ledgerEntries:    {verbDelete, verbList, verbWatch},
-	groupHub + "/" + heartbeats:       recordWrites,
-	groupSpoke + "/" + reports:        reportWrites,
-	groupSpoke + "/" + clusterReports: reportWrites,
+	groupHub + "/" + hubEvidences:  recordWrites,
+	groupHub + "/results":          {verbCreate, "delete", verbGet, verbList, verbUpdate, "watch"},
+	groupHub + "/" + ledgerEntries: {verbDelete, verbList, verbWatch},
+	groupHub + "/" + heartbeats:    recordWrites,
 }
 
-// The engine reads the evidence in the hub API server and stores its results there, the report builder writes the
-// reports of the hub's own cluster, the Rule and Playbook controllers write the status of what they compile, and the
+// The engine reads the evidence in the hub API server and stores its results there, the workers controller runs each
+// Spoke's copier and report builder, the Rule and Playbook controllers write the status of what they compile, and the
 // Spoke controller writes the status of each Spoke and keeps the hub's token for each spoke in a Secret: only the hub
 // runs them, so manager-hub holds what they use. No other role of hub/role.yaml, the namespaced manager-hub included,
 // grants anything on the two servers' groups.
@@ -1650,8 +1646,8 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 }
 
 // Evidence, results, the cluster-scoped reports and the ledger reach admins, who hold every right, the SOC, which an
-// admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose report
-// builder writes the reports, whose triage controller reads the ledger's submissions and deletes a deleted Assessment's
+// admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose
+// copiers write the copies, whose triage controller reads the ledger's submissions and deletes a deleted Assessment's
 // entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
 // installs that run the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results
 // of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a

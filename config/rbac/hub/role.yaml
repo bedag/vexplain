@@ -28,25 +28,6 @@ rules:
   verbs:
   - create
 - apiGroups:
-  - cluster.vexplain.bedag.ch
-  resources:
-  - clusterresourcereports
-  - resourcereports
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-- apiGroups:
-  - cluster.vexplain.bedag.ch
-  resources:
-  - spokeevidences
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
   - config.vexplain.bedag.ch
   resources:
   - agentprofiles

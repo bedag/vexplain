@@ -72,6 +72,8 @@ type Reconciler struct {
 	Local func() (*rest.Config, error)
 	// Connect builds a Spoke's clients; nil: remote.Config or remote.InClusterConfig, then remote.NewClients.
 	Connect func(ctx context.Context, spoke *configv1alpha1.Spoke) (remote.Clients, error)
+	// newWorkers gives a set's workers; nil: workersOf's. A test hands in its own.
+	newWorkers func(cluster string, clients remote.Clients) []worker
 
 	mu      sync.Mutex
 	parent  context.Context         // the manager's, from Start on: every set's context derives from it
@@ -127,6 +129,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	switch err := r.Get(ctx, req.NamespacedName, &spoke); {
 	case apierrors.IsNotFound(err):
 		// Someone removed the finalizer by hand.
+		r.backoff.Forget(req.Name)
 		r.stop(ctx, req.Name)
 		return ctrl.Result{}, nil
 	case err != nil:
@@ -134,6 +137,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	if !spoke.DeletionTimestamp.IsZero() {
 		if !controllerutil.ContainsFinalizer(&spoke, Finalizer) {
+			r.backoff.Forget(spoke.Name)
 			r.stop(ctx, spoke.Name)
 			return ctrl.Result{}, nil
 		}

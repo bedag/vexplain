@@ -19,6 +19,7 @@ package workers
 import (
 	"context"
 	"fmt"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -33,8 +34,12 @@ import (
 	"github.com/bedag/vexplain/internal/remote"
 )
 
-// pageSize is how many of the hub's records one list reads, by their metadata.
-const pageSize = 500
+const (
+	// pageSize is how many of the hub's records one list reads, by their metadata.
+	pageSize = 500
+	// cleanUpCap bounds the clean-up of a deleted Spoke's cluster as a whole; each of its calls has a timeout of its own.
+	cleanUpCap = time.Minute
+)
 
 // cleanUp stops the set of a deleted Spoke, deletes the reports that the hub wrote into its cluster, then the cluster's
 // copies on the hub, and removes Finalizer. Only an error of the hub's API servers returns, so that the request is
@@ -53,26 +58,48 @@ func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1alpha1.Spoke) e
 }
 
 // deleteReports deletes the reports that the hub wrote into the cluster of a deleted Spoke, once the cluster proves to
-// be the one that the Spoke recorded, all within one call's timeout. Every error of the cluster is logged and skipped:
-// its labelled reports then stay for its admin.
+// be the one that the Spoke recorded: each call within its own timeout, so that a cluster that doesn't answer holds the
+// clean-up up for one call, and all of them within cleanUpCap, so that a cluster that answers slowly can't hold it for
+// ever. Every error of the cluster is logged and skipped: its labelled reports then stay for its admin.
 //
-// shortcut: a cluster with more reports than it deletes within the timeout keeps the rest; delete in pages of their own
-// time if a live run shows it.
+// shortcut: a cluster with more reports than it deletes within cleanUpCap keeps the rest; raise the cap or delete in
+// rounds of their own if a live run shows it.
 func (r *Reconciler) deleteReports(ctx context.Context, spoke *configv1alpha1.Spoke) {
-	_, err := configcontroller.Within(remote.Quiet(ctx), func(ctx context.Context) (struct{}, error) {
+	ctx, cancel := context.WithTimeout(remote.Quiet(ctx), cleanUpCap)
+	defer cancel()
+	err := func() error {
 		clients, err := r.connect(ctx, spoke)
 		if err != nil {
-			return struct{}{}, err
+			return err
 		}
 		if err := sameCluster(ctx, clients.Kube, spoke); err != nil {
-			return struct{}{}, err
+			return err
 		}
-		return struct{}{}, reports.DeleteManaged(ctx, clients.Cluster)
-	})
+		return reports.DeleteManaged(ctx, bounded{clients.Cluster})
+	}()
 	if err != nil {
 		logf.FromContext(ctx).Info("Leaving the reports in the deleted Spoke's cluster to its admin",
 			"reason", r.withheld(ctx, spoke, err))
 	}
+}
+
+// bounded is a cluster's client whose every list and delete runs within one call's timeout.
+type bounded struct {
+	client.Client
+}
+
+func (b bounded) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	_, err := configcontroller.Within(ctx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, b.Client.List(ctx, list, opts...)
+	})
+	return err
+}
+
+func (b bounded) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	_, err := configcontroller.Within(ctx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, b.Client.Delete(ctx, obj, opts...)
+	})
+	return err
 }
 
 // deleteCopies deletes the hub's copies of the cluster's records one by one, listed by their metadata, in pages.

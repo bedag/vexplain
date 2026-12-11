@@ -391,6 +391,78 @@ func (q quietSink) WithName(name string) logr.LogSink {
 	return quietSink{q.sink.WithName(name)}
 }
 
+// WithholdLogs returns ctx with a logger that passes on to the logger of ctx what it gets, with each of tokens withheld
+// from the message, the error and every value that is a string, an error or a Stringer, as Withhold withholds them: a
+// worker that logs a spoke's error logs the spoke's text, which can carry what the hub sent. A context without a logger
+// gets one that logs nothing. ctx's cancellation and deadline stay.
+func WithholdLogs(ctx context.Context, tokens []string) context.Context {
+	return logr.NewContext(ctx, logr.New(withholdSink{sink: logr.FromContextOrDiscard(ctx).GetSink(), tokens: tokens}))
+}
+
+// withholdSink passes on to sink what it gets, with tokens withheld. sink is nil when there is none.
+type withholdSink struct {
+	sink   logr.LogSink
+	tokens []string
+}
+
+// Init does nothing: sink was initialized with its logger.
+func (withholdSink) Init(logr.RuntimeInfo) {}
+
+// Enabled says whether sink logs a line of the level.
+func (w withholdSink) Enabled(level int) bool {
+	return w.sink != nil && w.sink.Enabled(level)
+}
+
+// Info logs a line, withheld.
+func (w withholdSink) Info(level int, msg string, keysAndValues ...any) {
+	if w.sink != nil {
+		w.sink.Info(level, Withhold(msg, w.tokens), w.values(keysAndValues)...)
+	}
+}
+
+// Error logs an error, withheld.
+func (w withholdSink) Error(err error, msg string, keysAndValues ...any) {
+	if w.sink == nil {
+		return
+	}
+	if err != nil {
+		err = errors.New(Withhold(err.Error(), w.tokens))
+	}
+	w.sink.Error(err, Withhold(msg, w.tokens), w.values(keysAndValues)...)
+}
+
+// WithValues returns the sink with the values added, withheld.
+func (w withholdSink) WithValues(keysAndValues ...any) logr.LogSink {
+	if w.sink == nil {
+		return w
+	}
+	return withholdSink{w.sink.WithValues(w.values(keysAndValues)...), w.tokens}
+}
+
+// WithName returns the sink with the name added.
+func (w withholdSink) WithName(name string) logr.LogSink {
+	if w.sink == nil {
+		return w
+	}
+	return withholdSink{w.sink.WithName(name), w.tokens}
+}
+
+// values returns keysAndValues with the tokens withheld from each string, error and Stringer, as strings.
+func (w withholdSink) values(keysAndValues []any) []any {
+	out := slices.Clone(keysAndValues)
+	for i, v := range out {
+		switch v := v.(type) {
+		case string:
+			out[i] = Withhold(v, w.tokens)
+		case error:
+			out[i] = Withhold(v.Error(), w.tokens)
+		case fmt.Stringer:
+			out[i] = Withhold(v.String(), w.tokens)
+		}
+	}
+	return out
+}
+
 // expiresAfter says whether the claims of token say that it expires after now.
 func expiresAfter(token string, now time.Time) bool {
 	c, err := claimsOf(token)
