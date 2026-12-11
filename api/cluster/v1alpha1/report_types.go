@@ -145,7 +145,7 @@ type ResourceReport struct {
 	Results []ReportResult `json:"results,omitempty"`
 }
 
-// ResourceReportList is a list of Report.
+// ResourceReportList is a list of ResourceReport.
 // +kubebuilder:object:root=true
 type ResourceReportList struct {
 	metav1.TypeMeta `json:",inline"`
@@ -180,7 +180,7 @@ type ClusterResourceReport struct {
 	Results []ReportResult `json:"results,omitempty"`
 }
 
-// ClusterResourceReportList is a list of ClusterReport.
+// ClusterResourceReportList is a list of ClusterResourceReport.
 // +kubebuilder:object:root=true
 type ClusterResourceReportList struct {
 	metav1.TypeMeta `json:",inline"`

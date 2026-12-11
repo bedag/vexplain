@@ -131,7 +131,7 @@ func (e *HubEvidence) Identify() {
 // Its name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster
 // sets the same one as the record. HubEvidence keeps no managed fields, so that the API server never walks bulky data to
 // track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply
-// of an HubEvidence.
+// of a HubEvidence.
 // +kubebuilder:object:root=true
 type HubEvidence struct {
 	metav1.TypeMeta `json:",inline"`
@@ -189,7 +189,7 @@ type HubEvidence struct {
 	BinaryData []byte `json:"binaryData,omitempty"`
 }
 
-// HubEvidenceList is a list of Evidence.
+// HubEvidenceList is a list of HubEvidence.
 // +kubebuilder:object:root=true
 type HubEvidenceList struct {
 	metav1.TypeMeta `json:",inline"`

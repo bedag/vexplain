@@ -194,7 +194,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReportList(ref common.R
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ClusterResourceReportList is a list of ClusterReport.",
+				Description: "ClusterResourceReportList is a list of ClusterResourceReport.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -562,7 +562,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReportList(ref common.Referenc
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ResourceReportList is a list of Report.",
+				Description: "ResourceReportList is a list of ResourceReport.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -610,7 +610,7 @@ func schema_vexplain_api_cluster_v1alpha1_SpokeEvidence(ref common.ReferenceCall
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "SpokeEvidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain. SpokeEvidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an SpokeEvidence.",
+				Description: "SpokeEvidence is one record that a collector delivered about a subject. It is cluster-scoped.\n\nIts name is a DNS subdomain. SpokeEvidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of a SpokeEvidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -733,7 +733,7 @@ func schema_vexplain_api_cluster_v1alpha1_SpokeEvidenceList(ref common.Reference
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "SpokeEvidenceList is a list of Evidence.",
+				Description: "SpokeEvidenceList is a list of SpokeEvidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -1442,7 +1442,7 @@ func schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref common.ReferenceCallback
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "HubEvidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record. HubEvidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of an HubEvidence.",
+				Description: "HubEvidence is one record that a collector delivered about a subject, as the hub holds it. It is cluster-scoped.\n\nIts name is a DNS subdomain. A record holds what one cluster delivered: a subject or resource that sets a cluster sets the same one as the record. HubEvidence keeps no managed fields, so that the API server never walks bulky data to track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply of a HubEvidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -1575,7 +1575,7 @@ func schema_vexplain_api_fleet_v1alpha1_HubEvidenceList(ref common.ReferenceCall
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "HubEvidenceList is a list of Evidence.",
+				Description: "HubEvidenceList is a list of HubEvidence.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {

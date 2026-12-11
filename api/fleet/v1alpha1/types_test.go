@@ -58,7 +58,7 @@ time: "2026-11-27T10:00:00Z"
 func TestEvidenceKeepsItsCluster(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
 apiVersion: fleet.vexplain.bedag.ch/v1alpha1
-kind: Evidence
+kind: HubEvidence
 metadata:
   name: 3f9c
 cluster: cluster-a

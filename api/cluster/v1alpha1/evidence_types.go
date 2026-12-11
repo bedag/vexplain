@@ -92,7 +92,7 @@ func (e *SpokeEvidence) Identify() {
 //
 // Its name is a DNS subdomain. SpokeEvidence keeps no managed fields, so that the API server never walks bulky data to
 // track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply
-// of an SpokeEvidence.
+// of a SpokeEvidence.
 // +kubebuilder:object:root=true
 type SpokeEvidence struct {
 	metav1.TypeMeta `json:",inline"`
@@ -142,7 +142,7 @@ type SpokeEvidence struct {
 	BinaryData []byte `json:"binaryData,omitempty"`
 }
 
-// SpokeEvidenceList is a list of Evidence.
+// SpokeEvidenceList is a list of SpokeEvidence.
 // +kubebuilder:object:root=true
 type SpokeEvidenceList struct {
 	metav1.TypeMeta `json:",inline"`

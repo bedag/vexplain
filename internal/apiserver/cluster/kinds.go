@@ -119,7 +119,7 @@ func Kinds() []registry.Kind {
 			r := obj.(*v1alpha1.ClusterResourceReport)
 			errs := rowKeys(r.Results)
 			if r.Scope.Namespace != nil {
-				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterReport is about a cluster-scoped resource"))
+				errs = append(errs, field.Forbidden(scopeNamespace, "a ClusterResourceReport is about a cluster-scoped resource"))
 			}
 			return errs
 		},

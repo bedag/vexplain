@@ -92,13 +92,13 @@ func TestAClusterReportIsAboutAClusterScopedResource(t *testing.T) {
 	}
 	require.Empty(t, validate(t, r))
 	r.Scope.Namespace = ptr.To(teamA)
-	requireOne(t, validate(t, r), field.ErrorTypeForbidden, scopeNS, "a ClusterReport is about a cluster-scoped resource")
+	requireOne(t, validate(t, r), field.ErrorTypeForbidden, scopeNS, "a ClusterResourceReport is about a cluster-scoped resource")
 }
 
 // The examples of the data plane's design, as the tests of api/cluster/v1alpha1 hold them.
 const evidenceExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Evidence
+kind: SpokeEvidence
 metadata:
   name: 3f9c
 type: ch.bedag.vexplain.presence.v1alpha1
@@ -114,7 +114,7 @@ data: {}
 
 const reportExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Report
+kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a

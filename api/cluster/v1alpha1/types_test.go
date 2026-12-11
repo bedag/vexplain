@@ -32,7 +32,7 @@ import (
 
 const evidenceExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Evidence
+kind: SpokeEvidence
 metadata:
   name: 3f9c
 type: ch.bedag.vexplain.presence.v1alpha1
@@ -48,7 +48,7 @@ data: {}
 
 const reportExample = `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Report
+kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a
@@ -82,7 +82,7 @@ func TestReportKeepsTheDesignsExample(t *testing.T) {
 func TestReportResultKeepsItsTimestamp(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: ClusterReport
+kind: ClusterResourceReport
 scope: {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, name: admin}
 summary: {pass: 1, fail: 0, warn: 0, error: 0, skip: 0}
 results:
