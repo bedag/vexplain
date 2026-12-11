@@ -31,6 +31,7 @@ import (
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -398,6 +399,9 @@ func (r *Runtime) Refused(name string) []configv1alpha1.RefusedType { return r.r
 
 // Streams reports none: the runtime asks the collector's operations, and runs none of its streams.
 func (r *Runtime) Streams(string) []configv1alpha1.CollectorStream { return nil }
+
+// Events asks for no reconcile, since the runtime reports no stream.
+func (r *Runtime) Events() <-chan event.GenericEvent { return nil }
 
 // acquire waits until the collector has a slot free, among own at most, and takes it; false when ctx ends first, or
 // the collector is forgotten.

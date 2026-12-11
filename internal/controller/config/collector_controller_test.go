@@ -48,10 +48,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/setup"
@@ -1135,8 +1137,8 @@ func (e *graceEnv) events() []string {
 	var got []string
 	for {
 		select {
-		case event := <-e.recorder.Events:
-			got = append(got, event)
+		case recorded := <-e.recorder.Events:
+			got = append(got, recorded)
 		default:
 			return got
 		}
@@ -1587,6 +1589,8 @@ type recordingRuntime struct {
 	forgot    []string
 }
 
+func (r *recordingRuntime) Events() <-chan event.GenericEvent { return nil }
+
 func (r *recordingRuntime) Streams(string) []configv1alpha1.CollectorStream {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1594,10 +1598,10 @@ func (r *recordingRuntime) Streams(string) []configv1alpha1.CollectorStream {
 }
 
 // report sets the streams that the runtime reports.
-func (r *recordingRuntime) report(streams ...configv1alpha1.CollectorStream) {
+func (r *recordingRuntime) report(reported ...configv1alpha1.CollectorStream) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.streams = streams
+	r.streams = reported
 }
 
 func (r *recordingRuntime) Sync(_ *configv1alpha1.Collector, d *records.Declared) {
@@ -1895,6 +1899,52 @@ func TestAGrantLeftToReviewStillWritesStreams(t *testing.T) {
 	requireStreams(t, []configv1alpha1.CollectorStream{renewed}, after.Streams)
 	after.Streams = before.Streams
 	require.Equal(t, before, after, "nothing else of the status moves")
+}
+
+// Each renewal asks the deployer to reconcile the Collector, which writes it into the status at once, without waiting
+// for the resync: a renewal that waited for it would leave a collector's grace little headroom. The test reconciles
+// only when the stream runtime asks, as the deployer's watch of its requests does.
+func TestARenewalReachesTheStatusWithoutWaitingForTheResync(t *testing.T) {
+	e := newGraceEnv(t)
+	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		caps.Watches = false
+	})
+	streamClock := clocktesting.NewFakeClock(e.now)
+	// The runtime runs the spoke role alone, the one role that it has a store for.
+	rt := streams.New(streams.Options{
+		Stores: map[configv1alpha1.CollectorRole]streams.Store{
+			configv1alpha1.CollectorRoleSpoke: streams.SpokeStore(e.client, e.client),
+		},
+		Clock: streamClock,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() { stopped <- rt.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-stopped)
+	})
+	r := e.start()
+	r.Runtimes = []configcontroller.CollectorRuntime{rt}
+	e.healthy(r)
+	renewal := func(at time.Time) []configv1alpha1.CollectorStream {
+		return []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+			State: configv1alpha1.CollectorStreamNone, Since: metav1.NewTime(e.now), RenewTime: metav1.NewTime(at)}}
+	}
+
+	for minute := range 3 {
+		if minute > 0 {
+			streamClock.Step(time.Minute)
+		}
+		select {
+		case asked := <-rt.Events():
+			require.Equal(t, graceCollector, asked.Object.GetName())
+		case <-time.After(time.Minute):
+			t.Fatal("the renewal asks for no reconcile")
+		}
+		e.reconcile(r)
+		requireStreams(t, renewal(e.now.Add(time.Duration(minute)*time.Minute)), e.collectorObject().Status.Streams)
+	}
 }
 
 // A manager that doesn't run a role, as after a change of its mode, drops the collector's entry of that role, which no

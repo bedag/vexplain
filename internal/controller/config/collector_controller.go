@@ -110,6 +110,9 @@ type CollectorRuntime interface {
 	// Streams reports the collector's streams that the runtime runs, one for each role whose worker has renewed it at
 	// least once, sorted by role.
 	Streams(collector string) []configv1alpha1.CollectorStream
+	// Events asks for a reconcile of each Collector whose streams, as Streams reports them, changed; nil for a runtime
+	// that reports none.
+	Events() <-chan event.GenericEvent
 }
 
 // CollectorReconciler is the deployer: it runs the collector that each Collector installs, from its package, and
@@ -136,7 +139,8 @@ type CollectorRuntime interface {
 //
 // Each runtime is told of the Collector after each reconcile, with what the collector declared while it is Ready, and
 // reports what it refused and the state of each stream that it runs, which the status lists: the streams also after a
-// reconcile that records nothing else, so that their renewals go on. A deleted Collector keeps the deployer's
+// reconcile that records nothing else, so that their renewals go on. A renewal, or another change of a stream, asks
+// for a reconcile at once, so that the status doesn't wait for the resync. A deleted Collector keeps the deployer's
 // finalizer until the deployer has deleted its TLS Secret, closed the pool's connection to it, and every runtime forgot
 // it.
 //
@@ -892,7 +896,7 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})); err != nil {
 		return fmt.Errorf("add the creation of the default runtime config: %w", err)
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		// A change of health starts no reconcile: the resync follows it.
 		For(&configv1alpha1.Collector{}, builder.WithPredicates(collectorChanged)).
 		// A Deployment that becomes available, and anything that someone deletes, start one. What the deployer grants
@@ -904,8 +908,15 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&configv1alpha1.CollectorRuntimeConfig{}, handler.EnqueueRequestsFromMapFunc(r.collectorsShapedBy),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// The scheduler asks for a reconcile after a fire, so that the status records it.
-		WatchesRawSource(source.Channel(r.Scheduler.Events(), &handler.EnqueueRequestForObject{})).
-		WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
+		WatchesRawSource(source.Channel(r.Scheduler.Events(), &handler.EnqueueRequestForObject{}))
+	// A runtime asks for a reconcile at each renewal or other change of a stream: at the resync alone, the hub could see
+	// a renewal late enough to leave a short grace little headroom.
+	for _, rt := range r.Runtimes {
+		if asked := rt.Events(); asked != nil {
+			b = b.WatchesRawSource(source.Channel(asked, &handler.EnqueueRequestForObject{}))
+		}
+	}
+	return b.WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
 		Named("config-collector").
 		Complete(r)
 }

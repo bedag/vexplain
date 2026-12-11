@@ -51,8 +51,8 @@ type CollectorSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Package string `json:"package,omitempty"`
-	// graceSeconds is how long the records that the collector delivered stay current after it stops being Ready, in
-	// seconds, from 120 to 3600. Absent, it is 300.
+	// graceSeconds is how long the records that the collector delivered stay current once the renewals of its streams
+	// stop, in seconds, from 120 to 3600. Absent, it is 300.
 	// +optional
 	// +kubebuilder:validation:Minimum=120
 	// +kubebuilder:validation:Maximum=3600

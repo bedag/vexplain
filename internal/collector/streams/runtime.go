@@ -33,8 +33,10 @@ import (
 
 	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -53,6 +55,9 @@ const (
 	// follows, and lastRetry at most.
 	firstRetry = time.Second
 	lastRetry  = time.Minute
+	// pendingEvents is how many of the runtime's requests to reconcile a Collector wait for the deployer. One more is
+	// dropped: the deployer's resync writes the report all the same.
+	pendingEvents = 64
 )
 
 // roles are the roles of the collector API by the names of the Collector resource, which name the stores.
@@ -103,6 +108,8 @@ type Options struct {
 // reads at each renewal, opens a new stream. The runtime runs on the leader only: two would write every record twice.
 type Runtime struct {
 	opts Options
+	// events carries the requests to reconcile a Collector whose report changed.
+	events chan event.GenericEvent
 
 	// mu guards ctx and workers.
 	mu sync.Mutex
@@ -126,7 +133,7 @@ func New(opts Options) *Runtime {
 	if opts.Clock == nil {
 		opts.Clock = clock.RealClock{}
 	}
-	return &Runtime{opts: opts, workers: map[workerKey]*worker{}}
+	return &Runtime{opts: opts, workers: map[workerKey]*worker{}, events: make(chan event.GenericEvent, pendingEvents)}
 }
 
 // NeedLeaderElection says that the runtime runs on the leader only: two would write every record twice.
@@ -246,6 +253,20 @@ func (r *Runtime) Forget(ctx context.Context, name string) error {
 // registered. A discovery that failed, as of an API server that restarts, isn't that.
 func notServed(err error) bool {
 	return meta.IsNoMatchError(err) && !errors.As(err, new(*apiutil.ErrResourceDiscoveryFailed))
+}
+
+// Events asks the deployer to reconcile each Collector whose report of a stream changed, at a renewal or a change of the
+// stream's state, so that its status says it at once: at the deployer's resync alone, the hub could see a renewal late
+// enough to leave a short grace little headroom. The report is made before the request.
+func (r *Runtime) Events() <-chan event.GenericEvent { return r.events }
+
+// ask asks the deployer to reconcile the Collector of the name, and never waits for it: a request that finds the
+// channel full is dropped, since the deployer's resync writes the report all the same.
+func (r *Runtime) ask(name string) {
+	select {
+	case r.events <- event.GenericEvent{Object: &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name}}}:
+	default:
+	}
 }
 
 // Refused lists by type what the runtime refused of the collector's records since the manager started, each with a

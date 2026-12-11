@@ -755,9 +755,15 @@ func TestAnAnswerReplacesTheCollectorsRecordsOfItsTypes(t *testing.T) {
 		_, held := e.get(t, e.nameOf(scanner, licenses, image))
 		return !held
 	}, wait, poll, "the licenses that the answer doesn't hold stay")
-	answer := e.stored(t, e.nameOf(scanner, sbom, image))
+	// The runtime deletes the left-out licenses before it writes the SBOM, so the earlier SBOM may still be held here:
+	// wait for the answer's own, the one made now.
+	var answer *fleetv1alpha1.HubEvidence
+	require.Eventually(t, func() bool {
+		got, held := e.get(t, e.nameOf(scanner, sbom, image))
+		answer = got
+		return held && t0.Equal(got.Time.Time)
+	}, wait, poll, "the answer's SBOM isn't written")
 	require.JSONEq(t, `{"packages": ["openssl", "zlib"]}`, string(answer.Data.Raw))
-	require.True(t, t0.Equal(answer.Time.Time))
 	_, held := e.get(t, e.nameOf(scanner, licenses, imageOf(1)))
 	require.True(t, held, "the licenses of another image go")
 	e.requireCalls(t, 1)

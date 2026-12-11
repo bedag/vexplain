@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -160,7 +161,7 @@ func (w *worker) contextChanged(ctx context.Context) bool {
 // beat reports the role's stream as it is now. When renew allows it, a renewal gives the report the time now: while the
 // collector doesn't watch, or while its stream is Live with a bookmark at most bookmarkAge old. Otherwise the report
 // keeps the time of its last renewal, and goes stale on the hub after the collector's grace; a worker that hasn't
-// renewed it yet reports nothing.
+// renewed it yet reports nothing. A report that changed asks the deployer to write it.
 func (w *worker) beat(renew bool) {
 	now := w.runtime.opts.Clock.Now()
 	w.mu.Lock()
@@ -175,9 +176,14 @@ func (w *worker) beat(renew bool) {
 	if at.IsZero() {
 		return
 	}
-	w.report = &configv1alpha1.CollectorStream{Role: roles[w.role],
+	report := &configv1alpha1.CollectorStream{Role: roles[w.role],
 		State: configv1alpha1.CollectorStreamState(w.state.State), Since: metav1.NewTime(w.state.Since),
 		RenewTime: metav1.NewTime(at)}
+	changed := w.report == nil || !equality.Semantic.DeepEqual(*w.report, *report)
+	w.report = report
+	if changed {
+		w.runtime.ask(w.name)
+	}
 }
 
 // dropStreamed deletes the collector's records in the store, which are those that its streams wrote, since a store's

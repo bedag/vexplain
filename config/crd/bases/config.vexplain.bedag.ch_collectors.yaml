@@ -83,8 +83,8 @@ spec:
             properties:
               graceSeconds:
                 description: |-
-                  graceSeconds is how long the records that the collector delivered stay current after it stops being Ready, in
-                  seconds, from 120 to 3600. Absent, it is 300.
+                  graceSeconds is how long the records that the collector delivered stay current once the renewals of its streams
+                  stop, in seconds, from 120 to 3600. Absent, it is 300.
                 format: int32
                 maximum: 3600
                 minimum: 120

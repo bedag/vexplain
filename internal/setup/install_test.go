@@ -1277,7 +1277,7 @@ var (
 )
 
 // streamGrants are what the manager holds on the two servers' groups through manager-role, in every mode: the streams of
-// the cluster's collectors keep their records and heartbeats in its spoke API server.
+// the cluster's collectors keep their records in its spoke API server.
 var streamGrants = map[string][]string{groupSpoke + "/" + spokeEvidences: recordWrites}
 
 // Every mode runs the Collector deployer, with the collectors' streams, and the OperatorConfig controller, so

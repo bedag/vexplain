@@ -226,8 +226,9 @@ sequenceDiagram
   `STREAM` and `RENEWED` show the first entry of `streams`; `LAST SUCCESS` moves to `-o wide` **[call]**.
 
   - **Only the Collector's cluster writes its status, and only its deployer:** the stream workers report each role's
-    state and renewal, as the runtimes report what they refused, and the deployer writes them at its next check, every
-    30 seconds by default, even when that check ends in an error that may pass. A role that no worker reports yet, as
+    state and renewal, as the runtimes report what they refused, and the deployer writes them at its next check, which
+    each renewal and each change of a stream's state asks for at once, besides the resync every 30 seconds by default,
+    even when that check ends in an error that may pass. A role that no worker reports yet, as
     after the manager restarted, keeps its last renewal. Status writes don't move the Collector's generation, and
     start no reconcile.
   - **The hub reads each cluster's Collectors and never writes them,** through that cluster's Kubernetes API, as it
@@ -265,7 +266,9 @@ sequenceDiagram
 
     `AVAILABLE` is computed when it is read, from `renewTime` and the grace. The hub writes a heartbeat again when the
     Collector's status changes, its renewals included; it deletes it with the Collector, and keeps it as it was while
-    the cluster is out of reach, so that it turns unavailable once the grace passes.
+    the cluster is out of reach, so that it turns unavailable once the grace passes. It changes a heartbeat's version,
+    declaration and feeds only together with a renewal newer than the newest it holds, so that a new version's
+    declaration never stands beside the old version's renewal.
   - **A dead manager leaves its Collectors' status as it was,** `Ready` and `Live` included: their `RENEWED` column
     ages, and the hub turns them unavailable once it passes the grace.
 - **The SDK's sink takes `Put` and `Delete`;** it sends `ADDED` for a record the stream hasn't carried yet and
