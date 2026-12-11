@@ -433,6 +433,43 @@ func (e *env) tick(d time.Duration) {
 	require.Eventually(e.t, func() bool { return e.contexts.Load() > read }, wait, poll, "no renewal came")
 }
 
+// asked returns the names of the Collectors that the runtime asked the deployer to reconcile since the last call, in
+// order.
+func (e *env) asked() []string {
+	var names []string
+	for {
+		select {
+		case ev := <-e.runtime.Events():
+			names = append(names, ev.Object.GetName())
+		default:
+			return names
+		}
+	}
+}
+
+// waitAsked waits for the runtime's next request to reconcile a Collector, and returns the Collector's name.
+func (e *env) waitAsked() string {
+	e.t.Helper()
+	select {
+	case ev := <-e.runtime.Events():
+		return ev.Object.GetName()
+	case <-time.After(wait):
+		e.t.Fatal("the runtime asks for no reconcile")
+		return ""
+	}
+}
+
+// requireStream requires the runtime to report the collector's stream of the spoke role in the state, since the time
+// since, and renewed last at the time at, as it is now.
+func (e *env) requireStream(name string, state configv1alpha1.CollectorStreamState, since, at time.Time) {
+	e.t.Helper()
+	reported := e.runtime.Streams(name)
+	require.Len(e.t, reported, 1)
+	require.Equal(e.t, state, reported[0].State)
+	require.True(e.t, reported[0].Since.Time.Equal(since), "since %s, not %s", reported[0].Since.Time, since)
+	require.True(e.t, reported[0].RenewTime.Time.Equal(at), "renewed %s, not %s", reported[0].RenewTime.Time, at)
+}
+
 // waitRetry waits until a broken stream waits to open again: the clock has its ticker of renewals, and its timer.
 func (e *env) waitRetry() {
 	e.t.Helper()
@@ -610,6 +647,49 @@ func TestAStreamThatStopsSendingBookmarksIsRenewedNoMore(t *testing.T) {
 
 	s.end(status.Error(codes.Unavailable, "the collector went away"))
 	e.waitStream(scan, "Down", t0.Add(121*time.Second), t0)
+}
+
+// Each change of a role's report, a renewal or a change of its stream's state, asks the deployer at once to reconcile
+// the Collector, which writes the report into its status: the report is made before the runtime asks. A beat that
+// changes nothing asks for nothing.
+func TestEachChangeOfAReportAsksTheDeployer(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, synced())
+
+	require.Equal(t, scan, e.waitAsked())
+	e.requireStream(scan, "Live", t0, t0)
+
+	s.send(t, bookmark())
+	e.clock.Step(time.Minute)
+	require.Equal(t, scan, e.waitAsked())
+	e.requireStream(scan, "Live", t0, t0.Add(time.Minute))
+
+	e.tick(61 * time.Second) // the bookmark is too old: no renewal
+	e.tick(time.Minute)      // the beat of the tick before is done
+	require.Empty(t, e.asked(), "nothing changed")
+
+	s.end(status.Error(codes.Unavailable, "the collector went away"))
+	require.Equal(t, scan, e.waitAsked())
+	down := t0.Add(time.Minute + 61*time.Second + time.Minute)
+	e.requireStream(scan, "Down", down, t0.Add(time.Minute))
+}
+
+// A deployer that doesn't read the runtime's requests never holds a worker up: a request that finds the channel full is
+// dropped, since the deployer's resync writes the report all the same, and the worker renews on.
+func TestAFullChannelOfRequestsHoldsNoWorkerUp(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(false))
+	e.waitStream(scan, "None", t0, t0)
+	pending := cap(e.runtime.Events())
+
+	for minute := 1; minute <= pending+5; minute++ {
+		e.clock.Step(time.Minute)
+		e.waitStream(scan, "None", t0, t0.Add(time.Duration(minute)*time.Minute))
+	}
+
+	require.Len(t, e.asked(), pending)
 }
 
 // A collector that doesn't watch is renewed each minute, with its stream None, and writes nothing.

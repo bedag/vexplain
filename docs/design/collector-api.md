@@ -219,8 +219,9 @@ sequenceDiagram
   `STREAM` and `RENEWED` show the first entry of `streams`; `LAST SUCCESS` moves to `-o wide` **[call]**.
 
   - **Only the Collector's cluster writes its status, and only its deployer:** the stream workers report each role's
-    state and renewal, as the runtimes report what they refused, and the deployer writes them at its next check, every
-    30 seconds by default, even when that check ends in an error that may pass. A role that no worker reports yet, as
+    state and renewal, as the runtimes report what they refused, and the deployer writes them at its next check, which
+    each renewal and each change of a stream's state asks for at once, besides the resync every 30 seconds by default,
+    even when that check ends in an error that may pass. A role that no worker reports yet, as
     after the manager restarted, keeps its last renewal. Status writes don't move the Collector's generation, and
     start no reconcile.
   - **The hub reads each cluster's Collectors and never writes them,** through that cluster's Kubernetes API, as it
