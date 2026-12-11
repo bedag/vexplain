@@ -98,7 +98,8 @@ func (w *worker) set(c *configv1alpha1.Collector, d *records.Declared) {
 
 // run keeps the collector's stream open while it watches, and beats at once, at each change and at each renewal, until
 // ctx ends. Its stream has stopped when it returns. A collector that doesn't watch, from the worker's start or since a
-// change, keeps none of the records that its streams wrote before: under its renewals, they would stay current.
+// change, keeps none of the records that its streams wrote before: under its renewals, they would stay current. So
+// nothing renews it until they are deleted.
 func (w *worker) run(ctx context.Context) {
 	defer close(w.done)
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithValues("collector", w.name, "role", roles[w.role]))
@@ -113,7 +114,7 @@ func (w *worker) run(ctx context.Context) {
 		} else if w.setState(stateNone) || dropping {
 			dropping = !w.dropStreamed(ctx)
 		}
-		w.beat()
+		w.beat(!dropping)
 		select {
 		case <-ctx.Done():
 			return
@@ -156,11 +157,11 @@ func (w *worker) contextChanged(ctx context.Context) bool {
 	return w.opened != nil && !proto.Equal(cluster, w.opened)
 }
 
-// beat reports the role's stream as it is now. A renewal gives the report the time now: while the collector doesn't
-// watch, or while its stream is Live with a bookmark at most bookmarkAge old. Otherwise the report keeps the time of
-// its last renewal, and goes stale on the hub after the collector's grace; a worker that hasn't renewed it yet reports
-// nothing.
-func (w *worker) beat() {
+// beat reports the role's stream as it is now. When renew allows it, a renewal gives the report the time now: while the
+// collector doesn't watch, or while its stream is Live with a bookmark at most bookmarkAge old. Otherwise the report
+// keeps the time of its last renewal, and goes stale on the hub after the collector's grace; a worker that hasn't
+// renewed it yet reports nothing.
+func (w *worker) beat(renew bool) {
 	now := w.runtime.opts.Clock.Now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -168,7 +169,7 @@ func (w *worker) beat() {
 	if w.report != nil {
 		at = w.report.RenewTime.Time
 	}
-	if w.state.State == stateNone || (w.state.State == stateLive && !now.After(w.bookmark.Add(bookmarkAge))) {
+	if renew && (w.state.State == stateNone || (w.state.State == stateLive && !now.After(w.bookmark.Add(bookmarkAge)))) {
 		at = now
 	}
 	if at.IsZero() {

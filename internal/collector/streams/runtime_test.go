@@ -171,17 +171,26 @@ func newEnvWith(t *testing.T, pool streams.Watcher) *env {
 	return e
 }
 
-// failingStore is a store that fails each delete while failDeletes holds, as an API server that doesn't answer.
+// failingStore is a store that fails each delete while failDeletes holds, as an API server that doesn't answer, and
+// counts the deletes that failed.
 type failingStore struct {
 	streams.Store
 	failDeletes atomic.Bool
+	failed      atomic.Int64
 }
 
 func (s *failingStore) Delete(ctx context.Context, name string) error {
 	if s.failDeletes.Load() {
+		s.failed.Add(1)
 		return status.Error(codes.Unavailable, "the API server doesn't answer")
 	}
 	return s.Store.Delete(ctx, name)
+}
+
+// waitFailedDeletes waits until n deletes have failed.
+func (e *env) waitFailedDeletes(n int64) {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool { return e.store.failed.Load() >= n }, wait, poll, "no delete failed")
 }
 
 // fakeWatcher opens a fakeStream for each Watch, and keeps them in order.
@@ -649,29 +658,63 @@ func TestACollectorThatStopsWatchingDropsItsStreamsRecords(t *testing.T) {
 
 // A drop of the records of a stream that stopped, which failed, doesn't run once the collector watches again: what the
 // new stream writes stays, also at the renewals after. Deletes fail until the new stream is Live, and then work, so
-// that a drop that still ran would run after the stream wrote, and succeed.
+// that a drop that still ran would run after the stream wrote, and succeed. While the drop fails, nothing renews the
+// collector's stream.
 func TestAFailedDropLeavesTheRecordsOfAStreamThatRunsAgain(t *testing.T) {
 	e := newEnv(t)
 	_, _, err := e.store.Put(t.Context(), scan, keys("a", 1), "", nil) // a stream's, from before
 	require.NoError(t, err)
 	e.store.failDeletes.Store(true)
 	e.runtime.Sync(collectorNamed(scan), declared(false))
-	e.waitStream(scan, "None", t0, t0)
+	e.waitFailedDeletes(1)
+	e.clock.Step(time.Minute)
+	e.waitFailedDeletes(2) // the renewal tried again, so the beat after the first try is done
+	require.Empty(t, e.runtime.Streams(scan), "no renewal while the drop fails")
 	require.Len(t, e.data(), 1, "the drop failed")
 
 	e.runtime.Sync(collectorNamed(scan), declared(true))
 	s := e.watcher.stream(t, 0)
 	s.send(t, added(t, keys("a", 1)), added(t, keys("b", 2)), synced())
-	e.waitStream(scan, "Live", t0, t0)
+	opened := t0.Add(time.Minute)
+	e.waitStream(scan, "Live", opened, opened)
 	e.store.failDeletes.Store(false)
 	s.send(t, bookmark())
 	e.clock.Step(time.Minute)
 
-	e.waitStream(scan, "Live", t0, t0.Add(time.Minute))
+	e.waitStream(scan, "Live", opened, opened.Add(time.Minute))
 	require.Equal(t, map[string]string{
 		e.nameOf(keys("a", 0)): string(keys("a", 1).Data),
 		e.nameOf(keys("b", 0)): string(keys("b", 2).Data),
 	}, e.data())
+}
+
+// While the records of a collector's earlier streams wait to be deleted, nothing renews its stream, whose report keeps
+// its last renewal: under renewals, the records would stay current on the hub for as long as the deletes fail. The
+// renewal at which the drop gets through renews it again.
+func TestNoRenewalWhileTheRecordsOfAnEarlierStreamWaitToBeDeleted(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.Sync(collectorNamed(scan), declared(true))
+	s := e.watcher.stream(t, 0)
+	s.send(t, added(t, keys("a", 1)), synced())
+	e.waitStream(scan, "Live", t0, t0)
+	e.store.failDeletes.Store(true)
+	e.clock.Step(30 * time.Second) // short of the next renewal
+	stopped := t0.Add(30 * time.Second)
+	d := declared(false)
+	d.Version = "2.0.0"
+
+	e.runtime.Sync(collectorNamed(scan), d)
+	e.waitStream(scan, "None", stopped, t0)
+	e.clock.Step(30 * time.Second)
+	e.waitFailedDeletes(2) // the renewal tried again, so the beat after the first try is done
+	e.waitStream(scan, "None", stopped, t0)
+	require.Len(t, e.data(), 1, "the drop failed")
+
+	e.store.failDeletes.Store(false)
+	e.clock.Step(time.Minute)
+
+	e.waitStream(scan, "None", stopped, t0.Add(2*time.Minute))
+	require.Empty(t, e.data())
 }
 
 // A Collector that isn't Ready has no stream, and no worker that renews it: the runtime reports nothing of one that

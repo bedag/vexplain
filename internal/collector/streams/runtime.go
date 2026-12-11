@@ -95,9 +95,9 @@ type Options struct {
 //     records that its streams wrote.
 //   - the report, the state of the stream and the time of its last renewal, which Streams gives the deployer, is made
 //     at once, at each change of the stream's state, and at each renewal, every minute. It is renewed, with the time
-//     now, while the collector doesn't watch, or while its stream is Live with a bookmark at most a minute old;
-//     otherwise it keeps the time of its last renewal, so that it goes stale on the hub after the collector's grace.
-//     The worker writes nothing of it into the store.
+//     now, while the collector doesn't watch and none of its streams' records wait to be deleted, or while its stream
+//     is Live with a bookmark at most a minute old; otherwise it keeps the time of its last renewal, so that it goes
+//     stale on the hub after the collector's grace. The worker writes nothing of it into the store.
 //
 // A change of the collector's version, capabilities or settings, or of the context of the cluster, which the runtime
 // reads at each renewal, opens a new stream. The runtime runs on the leader only: two would write every record twice.
