@@ -529,6 +529,22 @@ func TestARunReportsOnTheResourcesWithinMatch(t *testing.T) {
 	}
 }
 
+func TestARunLeavesTheResultsOfAWaitingResource(t *testing.T) {
+	prod := labels.Set{"tier": "live"}
+	inProduction := playbooktest.CVEs()
+	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+	// cluster-b's labels aren't known yet.
+	r := newRigWith(t, engine.Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+	inB := record("presence-b", playbooktest.Presence, image)
+	inB.Cluster, inB.Resources = clusterB, []playbook.Ref{deployment(clusterB, shop)}
+	r.put(presenceOf(shop), inB, findingsOf(t, vulnerable(cve1, pkgA)))
+	r.MarkSynced()
+
+	r.run(t, imageCVEs)
+	calls := r.results.Calls()
+	require.Equal(t, []playbook.Ref{deployment(clusterB, shop)}, calls[len(calls)-1].Keep)
+}
+
 func TestAResourceReadsItsOwnRecordsAlone(t *testing.T) {
 	r := newRig(t, playbooktest.CVEs())
 	inB := configOf(t, shop, false)

@@ -52,7 +52,7 @@ type Results interface {
 	// Replace makes the stored results of the playbook and subject exactly results: it creates the missing, updates the
 	// changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an unchanged one,
 	// which keeps its time.
-	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result) error // name: the playbook's
+	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []playbook.Ref) error // name: the playbook's; keep: resources whose stored results stay as they are
 }
 
 // Options are what an engine reads and writes through.

@@ -46,15 +46,23 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 }
 
 // Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates, in
-// name order, before it deletes; the first error ends it. It writes one result at a time, so that the hub's run worker
+// name order, before it deletes, and leaves the results of the resources in keep as they are; the first error ends it. It writes one result at a time, so that the hub's run worker
 // holds at most one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten
 // times, and then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can
 // read newer data than the first: a result that is gone by its update is created, a NotFound on a delete is not an
 // error, and an AlreadyExists on a create adopts the result that the list missed.
-func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result) error {
+func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result, keep []playbook.Ref) error {
 	stored, err := r.list(ctx, name, subject)
 	if err != nil {
 		return err
+	}
+	for _, k := range keep {
+		label := k.ObjectRef().LabelValue()
+		for n, s := range stored {
+			if s.Labels[fleetv1alpha1.LabelResource] == label {
+				delete(stored, n) // a waiting resource's result is neither updated nor deleted
+			}
+		}
 	}
 	byName := func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) }
 	for _, w := range slices.SortedFunc(slices.Values(want), byName) {

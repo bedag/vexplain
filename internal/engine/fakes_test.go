@@ -112,18 +112,19 @@ type Results struct {
 	err   error
 }
 
-// Call is a call of Replace: the playbook's name, the subject and the results.
+// Call is a call of Replace: the playbook's name, the subject, the results and the resources kept.
 type Call struct {
 	Playbook string
 	Subject  playbook.Ref
 	Results  []fleetv1alpha1.Result
+	Keep     []playbook.Ref
 }
 
 // Replace records the call, and returns the error that Fail set.
-func (r *Results) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result) error {
+func (r *Results) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []playbook.Ref) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, Call{Playbook: name, Subject: subject, Results: results})
+	r.calls = append(r.calls, Call{Playbook: name, Subject: subject, Results: results, Keep: keep})
 	return r.err
 }
 

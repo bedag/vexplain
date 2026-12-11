@@ -48,11 +48,12 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 		return 0, err
 	}
 	if len(records) == 0 || k.Subject.GroupKind() != plan.Subject() {
-		return 0, e.opts.Results.Replace(ctx, plan.Name(), k.Subject, nil)
+		return 0, e.opts.Results.Replace(ctx, plan.Name(), k.Subject, nil, nil)
 	}
+	covered, waiting := plan.ResourcesOf(k.Subject, records, e.opts.Places)
 	j, err := plan.Judge(ctx, playbook.Input{
 		Subject:   k.Subject,
-		Resources: plan.ResourcesOf(k.Subject, records, e.opts.Places),
+		Resources: covered,
 		Evidence:  &evidence{e: e, k: k, now: now, bodies: map[string]*playbook.Record{}},
 		Now:       now,
 		MaxAge:    e.opts.Catalog.MaxAge,
@@ -67,7 +68,7 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 	for i, v := range j.Verdicts {
 		results[i] = resultOf(plan, k.Subject, v, now)
 	}
-	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results); err != nil {
+	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results, waiting); err != nil {
 		return 0, err
 	}
 	if j.NextExpiry.IsZero() {

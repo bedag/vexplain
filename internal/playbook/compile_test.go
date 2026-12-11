@@ -453,7 +453,8 @@ func TestResourcesOfFollowTheRecordsAndMatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.fixtures()
 			tc.change(f)
-			require.Equal(t, tc.want, f.compile(t).ResourcesOf(tc.subject, tc.records, tc.places))
+			covered, _ := f.compile(t).ResourcesOf(tc.subject, tc.records, tc.places)
+			require.Equal(t, tc.want, covered)
 		})
 	}
 }
@@ -533,5 +534,39 @@ func TestTheFixturesMayChangeWhileCodeReadsThem(t *testing.T) {
 			_, err := evidence.About(t.Context(), playbooktest.Grants, playbook.Ref{})
 			require.NoError(t, err)
 		})
+	})
+}
+
+func TestResourcesOfLetsAResourceWhoseLabelsAreUnknownWait(t *testing.T) {
+	deployment := func(cluster, namespace string) playbook.Ref {
+		return playbook.Ref{Cluster: cluster, Group: playbooktest.Deployment.Group, Kind: playbooktest.Deployment.Kind,
+			Namespace: namespace, Name: "web"}
+	}
+	image := playbook.Ref{Group: "vexplain.bedag.ch", Kind: playbooktest.Image.Kind, Name: digest}
+	prod := labels.Set{"tier": "prod"}
+	t.Run("a namespace whose labels aren't known yet", func(t *testing.T) {
+		f := cves()
+		f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Namespaces: &metav1.LabelSelector{MatchLabels: prod}}
+		places := playbooktest.Places{
+			Clusters:   map[string]labels.Set{clusterB: {}},
+			Namespaces: map[string]map[string]labels.Set{clusterB: {teamA: prod, "team-c": {"tier": "dev"}}},
+		}
+		records := []playbook.Record{{Resources: []playbook.Ref{
+			deployment(clusterB, "team-c"), deployment(clusterB, "team-b"), deployment(clusterB, teamA),
+		}}}
+		covered, waiting := f.compile(t).ResourcesOf(image, records, places)
+		require.Equal(t, []playbook.Ref{deployment(clusterB, teamA)}, covered)
+		require.Equal(t, []playbook.Ref{deployment(clusterB, "team-b")}, waiting)
+	})
+	t.Run("a cluster whose labels aren't known yet", func(t *testing.T) {
+		f := cves()
+		f.pb.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+		places := playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}
+		records := []playbook.Record{{Resources: []playbook.Ref{
+			deployment(clusterB, teamA), deployment(clusterA, teamA),
+		}}}
+		covered, waiting := f.compile(t).ResourcesOf(image, records, places)
+		require.Equal(t, []playbook.Ref{deployment(clusterA, teamA)}, covered)
+		require.Equal(t, []playbook.Ref{deployment(clusterB, teamA)}, waiting)
 	})
 }

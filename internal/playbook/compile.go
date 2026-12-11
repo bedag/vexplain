@@ -400,11 +400,11 @@ func (p *Plan) MatchesClusters() bool { return p.matchesClusters }
 // MatchesNamespaces says whether match.namespaces is set, so that the labels of a namespace can change the resources.
 func (p *Plan) MatchesNamespaces() bool { return p.matchesNamespaces }
 
-// ResourcesOf returns the resources that subject is reported on: those of its records' resources, and the subject
-// itself, that are of a report kind, name a cluster and are within match; sorted, each once. A plan that isn't Ready
-// because of its match ignores it, so that no resource falls silent.
-func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) []Ref {
-	var out []Ref
+// ResourcesOf returns the resources that subject is reported on within match (covered), and those whose cluster or
+// namespace labels places doesn't know yet (waiting), each sorted and once. A resource outside match is in neither. The
+// resources are those of its records, and the subject itself, that are of a report kind and name a cluster. A plan that
+// isn't Ready because of its match ignores it, so that no resource falls silent.
+func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) (covered, waiting []Ref) {
 	seen := map[Ref]bool{}
 	consider := func(r Ref) {
 		// A Result needs the cluster of its resource, which the hub names for every Kubernetes object.
@@ -412,8 +412,11 @@ func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) []Ref {
 			return
 		}
 		seen[r] = true
-		if p.covers(r, places) {
-			out = append(out, r)
+		switch in, known := p.covers(r, places); {
+		case !known:
+			waiting = append(waiting, r)
+		case in:
+			covered = append(covered, r)
 		}
 	}
 	consider(subject)
@@ -422,17 +425,21 @@ func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) []Ref {
 			consider(r)
 		}
 	}
-	slices.SortFunc(out, compareRefs)
-	return out
+	slices.SortFunc(covered, compareRefs)
+	slices.SortFunc(waiting, compareRefs)
+	return covered, waiting
 }
 
-// covers says whether r is within match, by the labels of its cluster and its namespace that places knows. A resource
-// whose labels aren't known yet waits until they are.
-func (p *Plan) covers(r Ref, places Places) bool {
+// covers says whether r is within match, by the labels of its cluster and its namespace that places knows; known is
+// false while a label set that decides it isn't known yet, so that the resource waits until it is.
+func (p *Plan) covers(r Ref, places Places) (in, known bool) {
 	if p.clusters != nil {
 		set, ok := places.ClusterLabels(r.Cluster)
-		if !ok || !p.clusters.Matches(set) {
-			return false
+		if !ok {
+			return false, false
+		}
+		if !p.clusters.Matches(set) {
+			return false, true
 		}
 	}
 	namespace := r.Namespace
@@ -442,10 +449,13 @@ func (p *Plan) covers(r Ref, places Places) bool {
 	// A cluster-scoped resource is never left out by match.namespaces, as an admission webhook's namespaceSelector
 	// never skips one.
 	if p.namespaces == nil || namespace == "" {
-		return true
+		return true, true
 	}
 	set, ok := places.NamespaceLabels(r.Cluster, namespace)
-	return ok && p.namespaces.Matches(set)
+	if !ok {
+		return false, false
+	}
+	return p.namespaces.Matches(set), true
 }
 
 // compareRefs orders refs by cluster, group, kind, namespace and name.

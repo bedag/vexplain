@@ -95,13 +95,13 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newHub(t)
-			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, first))
+			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, first, nil))
 			var writes interceptor.Funcs
 			if tc.writes != nil {
 				writes = tc.writes(t)
 			}
 			err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image,
-				[]fleetv1alpha1.Result{added, kept, changed})
+				[]fleetv1alpha1.Result{added, kept, changed}, nil)
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.want...), said(held(t, c)...))
 		})
@@ -135,11 +135,11 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 			if tc.writes != nil {
 				writes = tc.writes(t)
 			}
-			err := newResults(blind(c), interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want})
+			err := newResults(blind(c), interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil)
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.holds...), said(held(t, c)...))
 
-			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}), "the retry")
+			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil), "the retry")
 			require.Equal(t, said(want), said(held(t, c)...))
 		})
 	}
@@ -190,14 +190,14 @@ func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 		want[i] = result(cves, image, fmt.Sprintf("CVE-2026-%05d", i), fail)
 		want[i].Properties = map[string]string{}
 	}
-	require.NoError(t, r.Replace(t.Context(), cves, image, want))
+	require.NoError(t, r.Replace(t.Context(), cves, image, want, nil))
 	before := versions(held(t, c))
 	require.Len(t, before, pageSize+1)
 	for i := range want {
 		want[i].Time = metav1.NewTime(made.Add(time.Hour))
 	}
 	var pages []page
-	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), cves, image, want))
+	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), cves, image, want, nil))
 	require.Equal(t, before, versions(held(t, c)))
 	require.Equal(t, []page{{limit: 500, items: 500, continues: true}, {limit: 500, items: 1}}, pages)
 }
@@ -214,15 +214,32 @@ func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	for i := range others {
 		others[i] = result(cves, otherImage, fmt.Sprintf("CVE-2026-%05d", i), fail)
 	}
-	require.NoError(t, r.Replace(t.Context(), cves, otherImage, others))
+	require.NoError(t, r.Replace(t.Context(), cves, otherImage, others, nil))
 	kept, gone := result(roleReview, image, cve1, fail), result(roleReview, image, cve2, fail)
-	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept, gone}))
+	require.NoError(t, r.Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept, gone}, nil))
 	stay := versions(held(t, c))
 	delete(stay, gone.Name)
 	var pages []page
-	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}))
+	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}, nil))
 	require.Equal(t, []page{{limit: 500, items: 2}}, pages)
 	require.Equal(t, stay, versions(held(t, c)))
+}
+
+func TestReplaceKeepsTheResultsOfTheResourcesItKeeps(t *testing.T) {
+	c := newHub(t)
+	r := newResults(c, c)
+	a := result(cves, image, cve1, fail)
+	b := result(cves, image, cve1, fail)
+	other := shop
+	other.Namespace = "team-b"
+	b.Resource = other.ObjectRef()
+	b.Name, b.Labels = fleetv1alpha1.ResultName(cves, b.Subject, b.Finding, b.Resource), b.DerivedLabels()
+	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{a, b}, nil))
+	stay := versions(held(t, c))
+	delete(stay, a.Name)
+
+	require.NoError(t, r.Replace(t.Context(), cves, image, nil, []playbook.Ref{other}))
+	require.Equal(t, stay, versions(held(t, c)), "a is deleted, b is as it was")
 }
 
 func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
@@ -230,12 +247,12 @@ func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
 	r := newResults(c, c)
 	own := result(cves, image, cve1, fail)
 	for _, res := range []fleetv1alpha1.Result{own, result(cves, otherImage, cve1, fail), result(roleReview, image, cve1, fail)} {
-		require.NoError(t, r.Replace(t.Context(), res.Playbook, playbook.RefOf(res.Subject), []fleetv1alpha1.Result{res}))
+		require.NoError(t, r.Replace(t.Context(), res.Playbook, playbook.RefOf(res.Subject), []fleetv1alpha1.Result{res}, nil))
 	}
 	stay := versions(held(t, c))
 	require.Len(t, stay, 3)
 	delete(stay, own.Name)
-	require.NoError(t, r.Replace(t.Context(), cves, image, nil))
+	require.NoError(t, r.Replace(t.Context(), cves, image, nil, nil))
 	require.Equal(t, stay, versions(held(t, c)))
 }
 
@@ -256,7 +273,7 @@ func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 	for i := range 512 {
 		r.Properties[fmt.Sprintf("%063d", i)] = strings.Repeat("v", 1024)
 	}
-	require.NoError(t, newResults(c, c).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}))
+	require.NoError(t, newResults(c, c).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}, nil))
 	require.Equal(t, said(r), said(held(t, c)...))
 }
 
