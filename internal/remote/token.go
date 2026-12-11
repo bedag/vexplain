@@ -39,7 +39,8 @@ import (
 )
 
 // ErrNotRenewable says that the hub can't renew a token, since it can't learn from it which ServiceAccount to renew:
-// the token's claims can't be read, or name none. The token can't serve, though the spoke may take it.
+// the token's claims can't be read, or name none. The token can't serve, though the spoke may take it. It also says
+// that the Spoke of the hub's own cluster names an account whose token the hub never requests, nor uses.
 var ErrNotRenewable = errors.New("the hub can't renew the token")
 
 // TokenRequester asks the spoke that cfg reaches for a token of the ServiceAccount namespace/serviceAccount that lives
@@ -110,20 +111,14 @@ func (r *Renewer) renew(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *r
 // RenewInCluster asks the cluster, through local and so with the hub manager's own credentials, for a token of
 // spoke.Spec.InCluster.ServiceAccountRef, when cfg is nil, its token is due at half its lifetime, or atOnce. It writes
 // the token into the hub's own Secret of the spoke, pinned to local's address and CA bundle and owned by the Spoke, and
-// returns when the token expires. It requests the token of owntoken.Account alone, whatever the roles of the hub's
-// manager grant: they grant the token of the manager's own account too, which no Spoke may take. It refuses any other
-// account before it asks, with a Forbidden that says so, as the cluster's own refusal does. Its calls are quiet, as
-// Renew's, and its errors hold no token.
+// returns when the token expires. It refuses an account other than owntoken.Account before it asks, as hubAccount
+// does, and wraps the cluster's own refusal, a Forbidden, alike. Its calls are quiet, as Renew's, and its errors hold
+// no token.
 func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spoke, local, cfg *rest.Config,
 	atOnce bool) (time.Time, error) {
-	account := spoke.Spec.InCluster.ServiceAccountRef
-	refused := func(err error) error {
-		return fmt.Errorf("the hub gets no token of the ServiceAccount %s/%s: the hub may request tokens of %s "+
-			"alone: %w", account.Namespace, account.Name, owntoken.Account, err)
-	}
-	if account.Name != owntoken.Account {
-		return time.Time{}, refused(apierrors.NewForbidden(corev1.Resource("serviceaccounts/token"), account.Name,
-			errors.New("the hub requests the token of no other account")))
+	account, err := hubAccount(spoke)
+	if err != nil {
+		return time.Time{}, err
 	}
 	ctx = Quiet(ctx)
 	if cfg != nil && !atOnce {
@@ -138,7 +133,7 @@ func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spok
 	}
 	token, expires, err := r.request(ctx, local, account.Namespace, account.Name)
 	if apierrors.IsForbidden(err) {
-		return time.Time{}, refused(err)
+		return time.Time{}, refused(account, err)
 	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("ask the hub's own cluster for a token of the ServiceAccount %s/%s: %w",
@@ -148,6 +143,24 @@ func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spok
 		return time.Time{}, err
 	}
 	return expires, nil
+}
+
+// hubAccount returns the account that the Spoke of the hub's own cluster names, when it is owntoken.Account, the one
+// whose token the hub requests and uses there, and ErrNotRenewable otherwise. The hub's manager holds the token of its
+// own account too, which no Spoke may take, whatever the roles grant, so this is the check of every token of the hub's
+// own cluster, before the hub's own Secret is read, a config built or a token requested.
+func hubAccount(spoke *configv1alpha1.Spoke) (configv1alpha1.ServiceAccountReference, error) {
+	account := spoke.Spec.InCluster.ServiceAccountRef
+	if account.Name != owntoken.Account {
+		return account, refused(account, ErrNotRenewable)
+	}
+	return account, nil
+}
+
+// refused says that the hub gets no token of account, and why: the hub may request tokens of owntoken.Account alone.
+func refused(account configv1alpha1.ServiceAccountReference, err error) error {
+	return fmt.Errorf("the hub gets no token of the ServiceAccount %s/%s: the hub may request tokens of %s alone: %w",
+		account.Namespace, account.Name, owntoken.Account, err)
 }
 
 // request asks the cluster that cfg reaches for a token of the ServiceAccount namespace/account of the renewer's

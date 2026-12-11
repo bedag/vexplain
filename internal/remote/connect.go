@@ -94,10 +94,14 @@ func SpokeConfig(ctx context.Context, c client.Reader, namespace string, spoke *
 // and CA bundle, and the hub's own token from its own Secret while it is valid and was issued for that address and
 // bundle; ErrTokenExpired otherwise, as when the hub has requested none yet. local's CA comes from its CAData, or from
 // its CAFile (rest.LoadTLSFiles), as the pod's in-cluster config names it. local's own credentials, the hub manager's,
-// never go into the config. It refuses a Secret of that name that the Spoke doesn't own, as Config does, and reads it
-// quietly.
+// never go into the config. It refuses a Spoke that names another account than owntoken.Account before it reads
+// anything, whatever the hub's own Secret holds, and a Secret of that name that the Spoke doesn't own, as Config does.
+// It reads the Secret quietly.
 func InClusterConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
 	local *rest.Config) (*rest.Config, error) {
+	if _, err := hubAccount(spoke); err != nil {
+		return nil, err
+	}
 	ca, err := caOf(local)
 	if err != nil {
 		return nil, err

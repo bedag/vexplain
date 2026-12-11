@@ -550,6 +550,25 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		}
 	})
 
+	// The hub's own Secret of a Spoke that names another account may hold a valid token of that account, written by
+	// anything but the hub: the hub never sends it, not even to read the cluster's identity, so it records none.
+	It("sends no token of another account that the hub's own Secret holds", func() {
+		name := ownSpoke(hubManager.Namespace, hubManager.Name)
+		planted, err := testenv.Token(ctx, k8sClient, hubManager.Namespace, hubManager.Name, 3600)
+		Expect(err).NotTo(HaveOccurred())
+		local := localConfig.Load()
+		ownToken(name, planted, local.Host, local.CAData)
+		touch(name)
+
+		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
+			To(ContainSubstring("may request tokens of vexplain-hub alone"))
+		Expect(got.Status.ClusterID).To(BeNil(), "the hub read the cluster's identity with the token")
+		Expect(got.Status.TokenExpirationTime).To(BeNil())
+		expectNoToken(got, planted)
+	})
+
 	// A token whose claims are valid may still be refused, as once vexplain-hub is made anew: the hub requests a new one
 	// at once, rather than wait for the old one to be due.
 	It("requests a new token at once when its own cluster refuses the one that the hub holds", func() {

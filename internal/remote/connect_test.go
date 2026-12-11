@@ -377,6 +377,22 @@ func TestSpokeConfigTakesTheSpokesCredential(t *testing.T) {
 	require.Equal(t, 1, asked)
 }
 
+// The hub uses the token of vexplain-hub alone in its own cluster, whatever its own Secret holds: a Spoke that names
+// another account gets no config, though the Secret holds a valid token of that account issued for the in-cluster
+// address and CA bundle, so that no caller of the seam ever sends it.
+func TestSpokeConfigGivesNoConfigForAnotherAccount(t *testing.T) {
+	obj := inClusterSpoke(t, "vexplain-hub-controller-manager")
+	held := testenv.UnsignedToken(namespace, "vexplain-hub-controller-manager", time.Now(), time.Now().Add(time.Hour))
+	writeOwnToken(t, obj, held, spoke.cfg.Host, spoke.cfg.CAData)
+
+	cfg, err := remote.SpokeConfig(ctx, hub.client, namespace, obj, func() (*rest.Config, error) { return spoke.cfg, nil })
+	require.Nil(t, cfg)
+	require.ErrorIs(t, err, remote.ErrNotRenewable)
+	require.ErrorContains(t, err, namespace+"/vexplain-hub-controller-manager")
+	require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
+	require.NotContains(t, err.Error(), held)
+}
+
 // The Spoke of the hub's own cluster names no admin's Secret, so the tokens that the hub holds for it are its own.
 func TestTheTokensOfTheHubsOwnClusterAreItsOwn(t *testing.T) {
 	obj := inClusterSpoke(t, testenv.HubAccount)

@@ -265,7 +265,7 @@ func TestRenewInClusterRequestsNoTokenOfAnotherAccount(t *testing.T) {
 		obj := inClusterSpoke(t, account)
 		for _, cfg := range []*rest.Config{nil, held} {
 			_, err := renewer.RenewInCluster(ctx, obj, spoke.cfg, cfg, false)
-			require.True(t, apierrors.IsForbidden(err), "%v", err)
+			require.ErrorIs(t, err, remote.ErrNotRenewable)
 			require.ErrorContains(t, err, namespace+"/"+account)
 			require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
 		}

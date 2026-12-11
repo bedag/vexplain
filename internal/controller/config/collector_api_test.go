@@ -66,8 +66,13 @@ var _ = Describe("Collector API", func() {
 
 			Expect(c.Spec.Role).To(Equal(configv1alpha1.CollectorRoleSpoke))
 			Expect(c.Role()).To(Equal(configv1alpha1.CollectorRoleSpoke))
-			c.Spec.Role = configv1alpha1.CollectorRoleHub
-			Expect(k8sClient.Update(ctx, c)).To(MatchError(ContainSubstring("role is immutable")))
+			// The managers' controllers may update the Collector after its creation, as with a finalizer: the update
+			// starts from the Collector as it stands, so that only the change of its role can refuse it.
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c)).To(Succeed())
+				c.Spec.Role = configv1alpha1.CollectorRoleHub
+				g.Expect(k8sClient.Update(ctx, c)).To(MatchError(ContainSubstring("role is immutable")))
+			}, deployTimeout, deployPoll).Should(Succeed())
 		})
 
 		It("refuses a role that is neither Spoke nor Hub", func() {
