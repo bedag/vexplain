@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -52,25 +53,39 @@ func NewClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, e
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
 }
 
-// Kinds returns the playbook.Kinds of the clusters that r holds: a kind is a Kubernetes kind when one of them serves
-// it, not necessarily the hub's own, since a playbook's reports go into the clusters that serve their kinds. It answers
-// from the snapshots of their discovery, so it calls no cluster, and a cluster out of reach still counts.
-func Kinds(r *Registry) playbook.Kinds { return kinds{r} }
+// Kinds returns the playbook.Kinds of the hub's clusters: the Spokes that spokes, the manager's cache, holds, and the
+// snapshots of their discovery that r holds. A kind is a Kubernetes kind when one of them serves it, not necessarily
+// the hub's own, since a playbook's reports go into the clusters that serve their kinds. It answers from the snapshots,
+// so it calls no cluster, and a cluster out of reach still counts.
+func Kinds(r *Registry, spokes client.Reader) playbook.Kinds {
+	return kinds{registry: r, spokes: spokes}
+}
 
-// kinds is the playbook.Kinds of a Registry.
-type kinds struct{ registry *Registry }
+// The Playbook controller lists the Spokes from the manager's cache.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=spokes,verbs=get;list;watch
 
-// Kubernetes says whether a cluster of those that the registry holds at the call serves gk: true when one cluster's
-// snapshot maps gk, false when every one answers a NoMatch, and an error when none maps gk and one failed, or when the
-// registry holds no cluster, since a hub with no cluster to ask can't say that a kind doesn't exist. Only a NoMatch of
-// a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as for an aggregated
-// API that is restarting, and is a failure like any other. The error of a registry without a cluster wraps
-// playbook.ErrNoCluster.
+// kinds is the playbook.Kinds of a Registry and the Spokes.
+type kinds struct {
+	registry *Registry
+	spokes   client.Reader
+}
+
+// Kubernetes says whether a cluster of the hub serves gk: true when one cluster's snapshot maps gk, false when every
+// Spoke's snapshot answers a NoMatch, and an error that wraps playbook.ErrNoCluster when there is no Spoke, since a hub
+// with no cluster to ask can't say that a kind exists. It returns an error too when none maps gk and one cluster can't
+// say: a Spoke whose discovery the registry hasn't read since the hub started, as right after a restart, or a failed
+// discovery. Only a NoMatch of a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a
+// NoMatch, as for an aggregated API that is restarting, and is a failure like any other.
 func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
-	mappers := k.registry.Mappers()
-	if len(mappers) == 0 {
+	// playbook.Kinds takes no context; the manager's cache needs no deadline.
+	var spokes configv1alpha1.SpokeList
+	if err := k.spokes.List(context.Background(), &spokes); err != nil {
+		return false, fmt.Errorf("list the Spokes, to ask their clusters whether they serve the kind %s: %w", gk, err)
+	}
+	if len(spokes.Items) == 0 {
 		return false, fmt.Errorf("no cluster serves the kind %s: %w", gk, playbook.ErrNoCluster)
 	}
+	mappers := k.registry.Mappers()
 	var failures []error
 	for name, m := range mappers {
 		switch _, err := m.RESTMapping(gk); {
@@ -78,6 +93,12 @@ func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 			return true, nil
 		case errors.As(err, new(*apiutil.ErrResourceDiscoveryFailed)) || !meta.IsNoMatchError(err):
 			failures = append(failures, fmt.Errorf("discover the kind %s in the cluster %s: %w", gk, name, err))
+		}
+	}
+	for _, spoke := range spokes.Items {
+		if _, read := mappers[spoke.Name]; !read {
+			failures = append(failures, fmt.Errorf("the hub hasn't read the discovery of the cluster %s yet, which may "+
+				"serve the kind %s", spoke.Name, gk))
 		}
 	}
 	return false, errors.Join(failures...)

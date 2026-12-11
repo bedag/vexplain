@@ -343,8 +343,9 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 // what the engine's runs miss, the Rule controller, and the Playbook controller, which hands the engine each playbook's
 // plan and compiles again the playbooks that a change of the engine's catalog concerns. The engine reads the labels of
 // the clusters' namespaces from registry, and a kind exists for the Playbook controller when the discovery of one of
-// registry's clusters serves it; every playbook compiles again when a cluster's discovery comes or goes. It returns the engine, whose catalog the deployer asks for conflicts, and the
-// operations, which the deployer tells of each Collector.
+// the Spokes' clusters in registry serves it; every playbook compiles again when a cluster's discovery comes or goes.
+// It returns the engine, whose catalog the deployer asks for conflicts, and the operations, which the deployer tells of
+// each Collector.
 func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)) (*hub.Hub, *operations.Runtime, error) {
 	// The engine and the operations call each other: a run asks for what it misses and why it is missing, and an answer
@@ -378,7 +379,7 @@ func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collect
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
 		Catalog:  engine.Catalog(),
-		Kinds:    clusters.Kinds(registry),
+		Kinds:    clusters.Kinds(registry, mgr.GetClient()),
 		Plans:    engine,
 		Changes:  engine.PlaybookChanges(),
 		Clusters: registry.Changed(),

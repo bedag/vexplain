@@ -33,8 +33,12 @@ import (
 	"k8s.io/client-go/discovery"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -92,8 +96,8 @@ func TestTheRegistryKeepsAClusterUntilItIsForgotten(t *testing.T) {
 	require.True(t, known, "another cluster")
 }
 
-// A cluster's set reads its whole list of namespaces when it starts, so the namespaces deleted while it was out of reach
-// go; the cluster's discovery, and the other clusters, stay.
+// A cluster's set reads its whole list of namespaces when it starts, so the namespaces deleted while it was out of
+// reach go; the cluster's discovery, and the other clusters, stay.
 func TestSetNamespacesDropsTheNamespacesThatAreGone(t *testing.T) {
 	r := NewRegistry()
 	r.SetNamespaces(clusterB, map[string]map[string]string{teamA: prod, teamB: nil})
@@ -112,7 +116,7 @@ func TestSetNamespacesDropsTheNamespacesThatAreGone(t *testing.T) {
 }
 
 // Kinds answers from the snapshot of each cluster's discovery that the registry holds, so it asks no cluster, also not
-// one whose set stopped; a registry without a cluster says nothing of a kind.
+// one whose set stopped. A hub with no Spoke has no cluster to ask, whatever the registry holds.
 func TestKindsAsksTheLastKnownDiscoveryOfEveryCluster(t *testing.T) {
 	d := discoveryOf(deployment)
 	snapshot, err := Snapshot(t.Context(), d)
@@ -120,27 +124,62 @@ func TestKindsAsksTheLastKnownDiscoveryOfEveryCluster(t *testing.T) {
 	r := NewRegistry()
 	r.SetMapper(clusterB, snapshot)
 	calls := len(d.Actions())
+	kinds := Kinds(r, spokesOf(t, clusterB))
 
-	ok, err := Kinds(r).Kubernetes(deployment.GroupKind())
+	ok, err := kinds.Kubernetes(deployment.GroupKind())
 	require.NoError(t, err)
 	require.True(t, ok)
-	ok, err = Kinds(r).Kubernetes(widget)
+	ok, err = kinds.Kubernetes(widget)
 	require.NoError(t, err)
 	require.False(t, ok)
 	require.Len(t, d.Actions(), calls, "Kinds called the cluster")
 
-	r.Forget(clusterB)
-	for _, empty := range []*Registry{NewRegistry(), r} {
-		ok, err := Kinds(empty).Kubernetes(deployment.GroupKind())
+	for _, held := range []*Registry{NewRegistry(), r} {
+		ok, err := Kinds(held, spokesOf(t)).Kubernetes(deployment.GroupKind())
 		require.ErrorIs(t, err, playbook.ErrNoCluster)
 		require.ErrorContains(t, err, "no cluster serves the kind")
 		require.False(t, ok)
 	}
 }
 
-// The kinds that the hub knows change when a cluster's first snapshot comes, or a cluster's snapshot goes: the registry
-// signals then, once for any number of changes until the signal is taken, and not for a snapshot that only replaces
-// another, nor for the namespaces.
+// A Spoke whose discovery the registry hasn't read since the hub started, as right after a restart, or because its
+// cluster has been out of reach since, says nothing of a kind: the kind is one when another cluster serves it, and else
+// Kubernetes returns an error, never false, and never that the hub has no cluster.
+func TestASpokeNotReadYetSaysNothingOfAKind(t *testing.T) {
+	r := NewRegistry()
+	kinds := Kinds(r, spokesOf(t, clusterA, clusterB))
+	_, err := kinds.Kubernetes(role.GroupKind())
+	require.ErrorContains(t, err, clusterA, "a fresh registry")
+	require.NotErrorIs(t, err, playbook.ErrNoCluster)
+
+	r.SetMapper(clusterA, mapperOf(role))
+	ok, err := kinds.Kubernetes(role.GroupKind())
+	require.NoError(t, err)
+	require.True(t, ok, "a cluster that the registry read serves it")
+	_, err = kinds.Kubernetes(deployment.GroupKind())
+	require.ErrorContains(t, err, clusterB, "only the cluster not read yet could serve it")
+	require.NotErrorIs(t, err, playbook.ErrNoCluster)
+
+	r.SetMapper(clusterB, mapperOf(deployment))
+	ok, err = kinds.Kubernetes(deployment.GroupKind())
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = kinds.Kubernetes(widget)
+	require.NoError(t, err)
+	require.False(t, ok, "every cluster read, and none serves it")
+
+	failing := interceptor.NewClient(spokesOf(t, clusterA), interceptor.Funcs{
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			return errDiscovery
+		},
+	})
+	_, err = Kinds(r, failing).Kubernetes(role.GroupKind())
+	require.ErrorIs(t, err, errDiscovery, "Spokes that can't be listed")
+}
+
+// The kinds that the hub knows change when a cluster's first snapshot comes, or a cluster is forgotten with its Spoke:
+// the registry signals then, once for any number of changes until the signal is taken, and not for a snapshot that only
+// replaces another, nor for the namespaces.
 func TestTheRegistrySignalsWhenAClustersDiscoveryComesOrGoes(t *testing.T) {
 	r := NewRegistry()
 	signalled := func() bool {
@@ -152,8 +191,7 @@ func TestTheRegistrySignalsWhenAClustersDiscoveryComesOrGoes(t *testing.T) {
 		}
 	}
 	r.SetNamespaces(clusterB, map[string]map[string]string{teamA: prod})
-	r.Forget("cluster-c")
-	require.False(t, signalled(), "namespaces, and a cluster without a snapshot")
+	require.False(t, signalled(), "namespaces")
 
 	r.SetMapper(clusterA, mapperOf(role))
 	r.SetMapper(clusterB, mapperOf(deployment))
@@ -165,6 +203,8 @@ func TestTheRegistrySignalsWhenAClustersDiscoveryComesOrGoes(t *testing.T) {
 
 	r.Forget(clusterB)
 	require.True(t, signalled(), "a snapshot that goes")
+	r.Forget("cluster-c")
+	require.True(t, signalled(), "a cluster that goes before it was read, as its Spoke went")
 }
 
 // A kind is a Kubernetes kind when the API of at least one of the hub's clusters serves it, not necessarily the hub's
@@ -175,7 +215,7 @@ func TestAKindIsAKubernetesKindWhenOneOfTheClustersServesIt(t *testing.T) {
 	r := NewRegistry()
 	r.SetMapper(clusterA, mapperOf(role))
 	r.SetMapper(clusterB, mapperOf(deployment))
-	kinds := Kinds(r)
+	kinds := Kinds(r, spokesOf(t, clusterA, clusterB))
 	for _, gvk := range []schema.GroupVersionKind{role, deployment} {
 		ok, err := kinds.Kubernetes(gvk.GroupKind())
 		require.NoError(t, err)
@@ -211,14 +251,15 @@ func TestASnapshotSaysNothingOfTheGroupsWhoseDiscoveryFailed(t *testing.T) {
 		require.NoError(t, err)
 		r := NewRegistry()
 		r.SetMapper(clusterB, snapshot)
+		kinds := Kinds(r, spokesOf(t, clusterB))
 
-		ok, err := Kinds(r).Kubernetes(role.GroupKind())
+		ok, err := kinds.Kubernetes(role.GroupKind())
 		require.NoError(t, err)
 		require.True(t, ok, "a group that the discovery read")
-		ok, err = Kinds(r).Kubernetes(widget)
+		ok, err = kinds.Kubernetes(widget)
 		require.NoError(t, err)
 		require.False(t, ok, "a group that the cluster doesn't serve")
-		_, err = Kinds(r).Kubernetes(deployment.GroupKind())
+		_, err = kinds.Kubernetes(deployment.GroupKind())
 		require.ErrorAs(t, err, new(*apiutil.ErrResourceDiscoveryFailed), "aggregated: %t", aggregated)
 		require.ErrorContains(t, err, "the aggregated API server is restarting", "the failure's own cause")
 	}
@@ -233,13 +274,13 @@ func TestASnapshotSaysNothingOfTheGroupsWhoseDiscoveryFailed(t *testing.T) {
 
 // discoveryOf returns a discovery of a cluster that serves kinds, as namespaced resources, and counts its calls.
 func discoveryOf(kinds ...schema.GroupVersionKind) *fakediscovery.FakeDiscovery {
-	fake := &clienttesting.Fake{}
+	served := &clienttesting.Fake{}
 	for _, kind := range kinds {
-		fake.Resources = append(fake.Resources, &metav1.APIResourceList{GroupVersion: kind.GroupVersion().String(),
+		served.Resources = append(served.Resources, &metav1.APIResourceList{GroupVersion: kind.GroupVersion().String(),
 			APIResources: []metav1.APIResource{{Name: "x" + kind.Kind, Kind: kind.Kind, Namespaced: true,
 				Verbs: metav1.Verbs{"get", "list"}}}})
 	}
-	return &fakediscovery.FakeDiscovery{Fake: fake}
+	return &fakediscovery.FakeDiscovery{Fake: served}
 }
 
 // partialDiscovery is a discovery that fails to read the resources of the group version failed, as a cluster's
@@ -293,4 +334,16 @@ type failingMapper struct {
 
 func (f failingMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
 	return nil, f.err
+}
+
+// spokesOf returns the manager's cache as it holds the Spokes of clusters.
+func spokesOf(t *testing.T, clusters ...string) client.WithWatch {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, configv1alpha1.AddToScheme(scheme))
+	b := fake.NewClientBuilder().WithScheme(scheme)
+	for _, name := range clusters {
+		b = b.WithObjects(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}})
+	}
+	return b.Build()
 }

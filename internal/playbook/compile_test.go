@@ -73,7 +73,7 @@ type failingKinds struct{}
 
 func (failingKinds) Kubernetes(schema.GroupKind) (bool, error) { return false, errNoDiscovery }
 
-// noClusterKinds is the playbook.Kinds of a hub that knows the discovery of no cluster.
+// noClusterKinds is the playbook.Kinds of a hub with no Spoke.
 type noClusterKinds struct{}
 
 func (noClusterKinds) Kubernetes(gk schema.GroupKind) (bool, error) {
@@ -236,9 +236,9 @@ func TestReadiness(t *testing.T) {
 		require.ErrorIs(t, err, errNoDiscovery)
 	})
 
-	// A hub that knows no cluster's discovery, as without a Spoke, can say of no Kubernetes kind that it exists: the
-	// plan isn't Ready, and says why, so that no playbook stays Ready without a cluster.
-	t.Run("a Kinds that knows no cluster", func(t *testing.T) {
+	// A hub with no Spoke can say of no Kubernetes kind that it exists: the plan isn't Ready, and says why, so that no
+	// playbook stays Ready without a cluster.
+	t.Run("a Kinds of a hub with no Spoke", func(t *testing.T) {
 		f := roleReview()
 		plan, err := playbook.Compile(f.pb, f.rules, f.catalog, 0, noClusterKinds{})
 		require.NoError(t, err)
