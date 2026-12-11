@@ -241,6 +241,7 @@ var _ = Describe("The workers of the Spokes", func() {
 		ready(c.name)
 		expectCopy(c.name, c.put("sha256:aa11"))
 		putResult(c.name)
+		newCollector(apiName(workloads), configv1alpha1.CollectorRoleSpoke)
 		Eventually(c.managedReports, waitTimeout, waitPoll).ShouldNot(BeEmpty())
 
 		// client-go takes one metrics provider for its work queues, the first that a package's init sets: in the manager
@@ -267,6 +268,56 @@ var _ = Describe("The workers of the Spokes", func() {
 		}
 		Expect(added).To(HaveKeyWithValue("copier-"+c.name, BeNumerically(">", 0)))
 		Expect(added).To(HaveKeyWithValue("reports-"+c.name, BeNumerically(">", 0)))
+		Expect(added).To(HaveKeyWithValue("heartbeats-"+c.name, BeNumerically(">", 0)))
+	})
+
+	It("keeps a heartbeat of each Spoke-role Collector of a Ready Spoke's cluster, and none while it isn't Ready", func() {
+		c := newCluster("cluster-b")
+		newSpoke(c.name)
+		ready(c.name)
+		name := apiName("workloads")
+		collector := newCollector(name, configv1alpha1.CollectorRoleSpoke)
+		hubOwn := newCollector(apiName("scanner"), configv1alpha1.CollectorRoleHub)
+
+		Eventually(heartbeatOf(c.name, name), waitTimeout, waitPoll).Should(And(
+			HaveField("Labels", HaveKeyWithValue(fleetv1alpha1.LabelRole, string(configv1alpha1.CollectorRoleSpoke))),
+			HaveField("Streams", ConsistOf(HaveField("RenewTime.Time", BeTemporally("==", made))))))
+		Consistently(heartbeatOf(c.name, hubOwn.Name), quietFor, waitPoll).Should(BeNil(),
+			"the set doesn't write the heartbeat of a Hub-role Collector")
+
+		By("renewing the Collector's stream")
+		renew(collector, made.Add(time.Minute))
+		Eventually(heartbeatOf(c.name, name), waitTimeout, waitPoll).Should(
+			HaveField("Streams", ConsistOf(HaveField("RenewTime.Time", BeTemporally("==", made.Add(time.Minute))))))
+
+		By("making the Spoke not Ready")
+		writeStatus(c.name, func(s *configv1alpha1.SpokeStatus) {
+			setConditions(s, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		})
+		Eventually(c.watches.Load, waitTimeout, waitPoll).Should(BeZero())
+		renew(collector, made.Add(2*time.Minute))
+		Consistently(heartbeatOf(c.name, name), quietFor, waitPoll).Should(
+			HaveField("Streams", ConsistOf(HaveField("RenewTime.Time", BeTemporally("==", made.Add(time.Minute))))))
+	})
+
+	It("deletes the cluster's Spoke-role heartbeats with its Spoke, and leaves its Hub-role ones", func() {
+		c := newCluster("cluster-b")
+		newSpoke(c.name)
+		ready(c.name)
+		name := apiName("workloads")
+		newCollector(name, configv1alpha1.CollectorRoleSpoke)
+		Eventually(heartbeatOf(c.name, name), waitTimeout, waitPoll).ShouldNot(BeNil())
+		hubOwn := &fleetv1alpha1.CollectorHeartbeat{ObjectMeta: metav1.ObjectMeta{
+			Name: fleetv1alpha1.HeartbeatName(c.name, "scanner"), Labels: map[string]string{
+				reports.ManagedByLabel: reports.ManagedBy, fleetv1alpha1.LabelCluster: c.name,
+				fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleHub)}},
+			Cluster: c.name, Collector: "scanner", GraceSeconds: 300}
+		Expect(hub.Create(ctx, hubOwn)).To(Succeed())
+
+		deleteSpoke(c.name)
+		expectGone(c.name)
+		Expect(heartbeatOf(c.name, name)()).To(BeNil(), "the Spoke-role heartbeat")
+		Expect(heartbeatOf(c.name, "scanner")()).NotTo(BeNil(), "the Hub-role heartbeat, which the hub's own writer keeps")
 	})
 })
 
@@ -287,3 +338,40 @@ func fleetImages(cluster string) {
 
 // otherCluster is the identity of a cluster that isn't the suite's.
 const otherCluster = "11111111-2222-4333-8444-555555555555"
+
+// newCollector creates the Collector name of role in the hub's cluster, with a stream renewed at made, which a spec's end
+// deletes.
+func newCollector(name string, role configv1alpha1.CollectorRole) *configv1alpha1.Collector {
+	GinkgoHelper()
+	c := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: configv1alpha1.CollectorSpec{Package: "artifacts.example/collectors/" + name + ":v1", Role: role}}
+	Expect(k8sClient.Create(ctx, c)).To(Succeed())
+	DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, c))).To(Succeed()) })
+	renew(c, made)
+	return c
+}
+
+// renew writes a renewal of the Collector's stream at t into its status.
+func renew(c *configv1alpha1.Collector, t time.Time) {
+	GinkgoHelper()
+	Eventually(func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c); err != nil {
+			return err
+		}
+		c.Status.Streams = []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+			State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(made), RenewTime: metav1.NewTime(t)}}
+		return k8sClient.Status().Update(ctx, c)
+	}, waitTimeout, waitPoll).Should(Succeed())
+}
+
+// heartbeatOf returns what reads the hub's heartbeat of the Collector in the cluster, nil where there is none.
+func heartbeatOf(cluster, collector string) func() *fleetv1alpha1.CollectorHeartbeat {
+	return func() *fleetv1alpha1.CollectorHeartbeat {
+		var h fleetv1alpha1.CollectorHeartbeat
+		if err := hub.Get(ctx, client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(cluster, collector)}, &h); err != nil {
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%v", err)
+			return nil
+		}
+		return &h
+	}
+}

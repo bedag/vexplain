@@ -286,10 +286,16 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the workers of the Spokes: %w", err)
 		}
-		if err := (&heartbeats.Reconciler{
-			Collectors: mgr.GetClient(), Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
-		}).SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("set up the heartbeats of the hub's own cluster: %w", err)
+		// The hub's Hub-role Collectors are the hub's own, deployed and read by it: no Spoke stands between, so that the
+		// hub's own heartbeats and scans never wait for the Spoke of its cluster.
+		collectors, err := client.NewWithWatch(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme(),
+			Mapper: mgr.GetRESTMapper(), HTTPClient: mgr.GetHTTPClient()})
+		if err != nil {
+			return fmt.Errorf("build the client of the hub's own Collectors: %w", err)
+		}
+		if err := mgr.Add(heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: c, HubReader: c,
+			Cluster: local.Name, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats"})); err != nil {
+			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {
 			return err

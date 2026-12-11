@@ -30,6 +30,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
+	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/remote"
 )
@@ -42,13 +43,16 @@ const (
 )
 
 // cleanUp stops the set of a deleted Spoke, deletes the reports that the hub wrote into its cluster, then the cluster's
-// copies on the hub, and removes Finalizer. Only an error of the hub's API servers returns, so that the request is
+// copies and the Spoke-role heartbeats on the hub, and removes Finalizer. Only an error of the hub's API servers returns, so that the request is
 // tried again: a cluster that fails never holds its Spoke.
 func (r *Reconciler) cleanUp(ctx context.Context, spoke *configv1alpha1.Spoke) error {
 	r.stop(ctx, spoke.Name)
 	r.backoff.Forget(spoke.Name)
 	r.deleteReports(ctx, spoke)
 	if err := r.deleteCopies(ctx, spoke.Name); err != nil {
+		return err
+	}
+	if err := heartbeats.DeleteCluster(ctx, r.Hub, r.Hub, spoke.Name, configv1alpha1.CollectorRoleSpoke); err != nil {
 		return err
 	}
 	before := spoke.DeepCopy()

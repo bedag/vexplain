@@ -35,6 +35,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
+	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
@@ -81,7 +82,7 @@ type set struct {
 }
 
 // workersOf returns the workers of the cluster named, which reach it through clients and the hub through the hub
-// client: the copier of its records and the builder of its reports.
+// client: the copier of its records, the builder of its reports and the writer of its Spoke-role Collectors' heartbeats.
 func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 	if r.newWorkers != nil {
 		return r.newWorkers(name, clients)
@@ -89,6 +90,9 @@ func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 	return []worker{
 		{"copier", copier.New(copier.Options{Spoke: clients.Cluster, Hub: r.Hub, HubReader: r.Hub, Cluster: name})},
 		{"reports", reports.New(reports.Options{Results: r.Hub, Cluster: name, Client: clients.Cluster})},
+		{"heartbeats", heartbeats.New(heartbeats.Options{Collectors: clients.Kube, Hub: r.Hub, HubReader: r.Hub,
+			Cluster: func(context.Context) (string, error) { return name, nil }, Role: configv1alpha1.CollectorRoleSpoke,
+			Queue: "heartbeats-" + name})},
 	}
 }
 
