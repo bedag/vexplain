@@ -1,0 +1,69 @@
+name: Images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions: {}
+
+# One run per ref; a release in progress is never cancelled.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: Publish the images to ghcr
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      REGISTRY: ghcr.io/${{ github.repository }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Log in to ghcr
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the images
+        run: |
+          set -euo pipefail
+          registry="${REGISTRY,,}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag=main; fi
+          images=(
+            "IMG=manager" "APISERVER_IMG=apiserver" "MCP_IMG=mcp" "AGENT_IMG=agent"
+            "ADVISORIES_IMG=advisories" "WORKLOADS_IMG=workloads" "SCANNER_IMG=scanner"
+            "VULNERABILITIES_IMG=vulnerabilities" "NETWORK_REACH_IMG=network-reach"
+            "CONFIG_SECRETS_IMG=config-secrets"
+          )
+          args=(VULNERABILITIES_DB=false)
+          for i in "${images[@]}"; do args+=("${i%%=*}=$registry/${i#*=}:$tag"); done
+          make docker-build docker-push "${args[@]}"
+          if [ "$tag" = main ]; then
+            sha="sha-${GITHUB_SHA:0:7}"
+            for i in "${images[@]}"; do
+              docker tag "$registry/${i#*=}:main" "$registry/${i#*=}:$sha"
+              docker push "$registry/${i#*=}:$sha"
+            done
+          fi
+          # Used by the release step.
+          printf '%s\n' "${args[@]}" > "$RUNNER_TEMP/make-args"
+
+      - name: Attach install.yaml to the release
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          mapfile -t args < "$RUNNER_TEMP/make-args"
+          make build-installer "${args[@]}"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/install.yaml --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

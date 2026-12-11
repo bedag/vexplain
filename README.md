@@ -82,6 +82,22 @@ model that speaks the OpenAI API, and an advisories server. It needs a `ModelCon
 spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through it. Decisions don't
 show in reports yet, and the agent doesn't learn from earlier decisions.
 
+## Installing
+
+CI publishes the ten images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
+`advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach` and `config-secrets`. A push to `main` tags
+`main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the `install.yaml` that the
+release carries; it names that version's images:
+
+```sh
+kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
+```
+
+**Placement.** The installer places vexplain's pods, in three places. A patch of the install places vexplain's own
+Deployments. The `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's Deployment.
+The scanner's `scanPod` setting places its scan Jobs. In each, a node selector such as `example.com/pool: services`
+puts the pods on the nodes of that pool; vexplain ships none, since a node pool's label is the platform's own.
+
 ## Development
 
 You need Go 1.26, docker, kind and kubectl.
