@@ -48,7 +48,9 @@ const sweepRetry = 10 * time.Second
 type Reconciler struct {
 	Collectors client.Reader // the hub's own cluster's Collectors, from the manager's cache
 	Hub        client.Client // writes the hub API server
-	HubReader  client.Reader // reads it, uncached, so that no heartbeat enters the manager's cache
+	// HubReader reads it uncached, so that each write starts from what the hub API server holds, and not from a cache
+	// that may lag behind the writer's own last write.
+	HubReader client.Reader
 	// Cluster is the hub's own cluster's name, as clusters.Local gives it.
 	Cluster func(ctx context.Context) (string, error)
 }

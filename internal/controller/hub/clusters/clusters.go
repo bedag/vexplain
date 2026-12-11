@@ -72,8 +72,10 @@ func (l Local) Clients(ctx context.Context) (map[string]client.Client, error) {
 }
 
 // NewClient returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the
-// kinds that the report builder reads and writes: fleet Results and the cluster group's reports, at v1alpha1 alone. The
-// API servers' own scheme also holds the internal version, from which a typed client can't tell an object's version.
+// kinds of the fleet and cluster groups at v1alpha1 alone: the report builder reads and writes the Results and the
+// reports through it, the copier watches the spoke's evidence and the CollectorHeartbeats through it, and vexplain-mcp
+// reads the hub's evidence, the heartbeats and the ledger. The API servers' own scheme also holds the internal version,
+// from which a typed client can't tell an object's version.
 func NewClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
 	scheme := runtime.NewScheme()
 	if err := fleetv1alpha1.AddToScheme(scheme); err != nil {
