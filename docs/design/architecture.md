@@ -279,7 +279,8 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
   Deployment; the scanner's `scanPod` setting places its scan Jobs. vexplain ships no node selector, since a node pool's
   label is the platform's own.
 - **Three installs** ([0012](../decisions/0012-hub-and-spoke.md)): `config/default` on the hub's cluster, with both
-  managers and the Spoke of the hub's own cluster, named from its OperatorConfig's `clusterName`; `config/spoke` on
+  managers and the Spoke of the hub's own cluster, under the cluster's name, which an admin who changes it patches in
+  the OperatorConfig and the Spoke alike; `config/spoke` on
   every other cluster; `config/hub` alone for a hub that doesn't watch its own cluster. Each install's namespace is its
   admin's to choose. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the hub's.
 - **Every sample rule and playbook turns Ready on a plain install:** they read only evidence that the built-in

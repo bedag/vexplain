@@ -1,6 +1,7 @@
 # 0025 A Spoke on the hub stands for every cluster, the hub's own included
 
-- **Status:** Accepted on 2026-12-11, from the owner's remote-spokes design session.
+- **Status:** Accepted on 2026-12-11, from the owner's remote-spokes design session; how the install names the hub's
+  own Spoke settled by the owner on 2026-12-11, from the review of the phase 6 plan.
 - **Design:** [architecture](../design/architecture.md), sections 5 and 11; [data plane](../design/data-plane.md),
   sections 4.1 and 8.3.
 
@@ -19,9 +20,11 @@
   Secret of its own that the Spoke owns, so that a Secret applied again can't bring back an expired token.
 - **A remote cluster's first token comes from its admin,** in a Secret on the hub with the cluster's address and CA
   bundle, which the hub never writes.
-- **The hub's own cluster is declared by the install.** `config/default` ships its Spoke, named from the
-  OperatorConfig's `clusterName` by a kustomize replacement, with
-  `spec.inCluster.serviceAccountRef` naming `vexplain-hub` in the spoke side's namespace. The Spoke controller
+- **The hub's own cluster is declared by the install.** `config/default` ships its Spoke under the cluster's name,
+  `local` as its OperatorConfig ships it, with `spec.inCluster.serviceAccountRef` naming `vexplain-hub` in the spoke
+  side's namespace. An admin who names the cluster patches the OperatorConfig's `clusterName` and the Spoke's name
+  alike: kustomize can't derive one from the other in the admin's overlay, since a replacement in `config/default` runs
+  before the overlay's patches, and a Spoke whose name differs says so with `ClusterNameMismatch`. The Spoke controller
   requests that account's token itself, takes the address and CA bundle of its own pod's in-cluster config, and
   renews it like any other. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names another
   account gets a refusal, never its token.

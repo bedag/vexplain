@@ -685,5 +685,5 @@ goes in phase 1.
 - How many failed probes turn a Spoke's `Ready` False, should the live tests show it flapping.
 - Where the hub keeps a cluster's last namespace labels and discovery, and how a run tells a resource that waits from
   one that is gone.
-- How the kustomize installs set their namespaces, name the hub's own Spoke from `clusterName`, and grant the hub's
-  manager the token of `vexplain-hub` across the two namespaces.
+- How the kustomize installs set their namespaces, and grant the hub's manager the token of `vexplain-hub` across the
+  two namespaces.

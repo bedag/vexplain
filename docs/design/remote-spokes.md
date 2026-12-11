@@ -1,6 +1,7 @@
 # vexplain: remote spokes
 
-- **Status:** designed in the owner's remote-spokes design session of 2026-12-10 and 2026-12-11; approved by the owner on 2026-12-11.
+- **Status:** designed in the owner's remote-spokes design session of 2026-12-10 and 2026-12-11; approved by the owner on 2026-12-11; the naming of the hub's own Spoke (section 10) settled by the owner on
+  2026-12-11, from the review of the phase 6 plan.
 - **Part of:** the [architecture](architecture.md). It brings together what phase 6 builds; the details live in the
   sections it names, which it amends: the architecture's sections 4, 5, 6 and 11, the
   [data plane](data-plane.md)'s sections 4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11, and the
@@ -107,7 +108,7 @@ spec:
   labels: {env: prod}
   credentialsSecretRef: {name: cluster-b-credentials}   # server, ca.crt, token
 ---
-# The hub's own cluster: declared by config/default, named from the OperatorConfig's clusterName.
+# The hub's own cluster: declared by config/default, under the cluster's name (section 10).
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Spoke
 metadata:
@@ -226,12 +227,18 @@ A first-time adopter on one cluster:
 # my-vexplain/kustomization.yaml
 resources:
 - https://github.com/bedag/vexplain/config/default?ref=v1.0.0
+# The install names the cluster local; naming it otherwise patches the OperatorConfig and the hub's own Spoke alike.
 patches:
 - target: {kind: OperatorConfig, name: default}
   patch: |-
     - op: replace
       path: /spec/clusterName
-      value: cluster-a        # also the name of the hub's own Spoke
+      value: cluster-a
+- target: {kind: Spoke, name: local}
+  patch: |-
+    - op: replace
+      path: /metadata/name
+      value: cluster-a
 ```
 
 ```console
@@ -247,7 +254,10 @@ cluster-a   True    Connected   Available    5/5         1m
   on the hub with the cluster's address and CA bundle, and create the Spoke. The hub's scanner pulls the cluster's
   images itself, so a private registry of that cluster needs a login in the scanner's `adminPullSecrets` on the hub:
   the cluster's own pull secrets stay on it.
-- **The cluster's name is chosen at install;** renaming means applying the install again and deleting the old Spoke.
+- **The cluster's name is chosen at install,** `local` unless the admin names it in the OperatorConfig and the hub's
+  own Spoke alike, as above. Kustomize can't derive one from the other in the admin's overlay: a replacement in
+  `config/default` runs before the overlay's patches. A Spoke whose name differs from its cluster's says so with
+  `ClusterNameMismatch`. Renaming means applying the install again and deleting the old Spoke.
 - **Uninstalling deletes the Spokes before the managers,** since a Spoke's finalizer needs the hub's manager.
 - **An install from before phase 6** is installed again.
 
@@ -283,7 +293,7 @@ cluster-a   True    Connected   Available    5/5         1m
   and results; the hub's own cluster through its Spoke; a remote API server that stops and comes back; a deleted Spoke
   that takes its data with it.
 - **Left to the builder** (data plane, section 11): how a set takes a renewed token, how many failed probes turn `Ready`
-  False, where the last labels and discovery are kept, and how the kustomize installs set their namespaces, name the
-  hub's own Spoke and grant its token across the two namespaces.
+  False, where the last labels and discovery are kept, and how the kustomize installs set their namespaces and grant
+  the hub's own Spoke its token across the two namespaces.
 - **The build also rewrites** the admins' guide, [`docs/remote-spokes.md`](../remote-spokes.md), `AGENTS.md` and the
   README's status, which describe the code as it is.
