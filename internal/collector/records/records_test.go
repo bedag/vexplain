@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func presence() collector.Record {
 func evidenceKind(t *testing.T, kinds []registry.Kind) registry.Kind {
 	t.Helper()
 	for _, k := range kinds {
-		if k.Resource.Resource == "evidences" {
+		if strings.HasSuffix(k.Resource.Resource, "evidences") {
 			return k
 		}
 	}

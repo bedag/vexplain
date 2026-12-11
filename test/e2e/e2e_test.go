@@ -100,13 +100,14 @@ var _ = Describe("Phase 1", Ordered, func() {
 		}).Should(Succeed())
 	})
 
-	It("accepts the design's rules and playbooks", func() {
-		samples := []string{"config/samples/config_v1alpha1_rule.yaml", "config/samples/config_v1alpha1_playbook.yaml"}
-		for _, f := range samples {
-			DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", f)
-			out, err := kubectl("", "apply", "-f", f)
-			Expect(err).NotTo(HaveOccurred(), out)
+	It("serves no resource named evidence or report", func() {
+		for _, resource := range []string{"evidence", "evidences", "reports.cluster.vexplain.bedag.ch"} {
+			out, err := kubectl("", "get", resource)
+			Expect(err).To(HaveOccurred(), resource)
+			Expect(out).To(ContainSubstring("the server doesn't have a resource type"), resource)
 		}
+		out, err := kubectl("", "get", "sev")
+		Expect(err).NotTo(HaveOccurred(), out)
 	})
 
 	It("refuses a Rule with an outcome and no messageExpression, with the CEL message", func() {

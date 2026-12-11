@@ -50,10 +50,12 @@ import (
 
 // Kind is what the registry needs of a kind that an API server serves.
 type Kind struct {
-	// Resource is the kind's resource, such as evidences in cluster.vexplain.bedag.ch.
+	// Resource is the kind's resource, such as spokeevidences in cluster.vexplain.bedag.ch.
 	Resource schema.GroupResource
-	// Singular is the resource's singular name, such as evidence.
+	// Singular is the resource's singular name, such as spokeevidence.
 	Singular string
+	// ShortNames are the resource's short names for kubectl, such as sev; nil when it has none.
+	ShortNames []string
 	// Namespaced says whether each object of the kind is in a namespace.
 	Namespaced bool
 	// New returns an empty object of the kind.
@@ -226,10 +228,27 @@ func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, scheme *runtime.Scheme, 
 		if err != nil {
 			return nil, err
 		}
-		resources[k.Resource.Resource] = s
+		resources[k.Resource.Resource] = withShortNames(s, k.ShortNames)
 	}
 	info.VersionedResourcesStorageMap[gv.Version] = resources
 	return &info, nil
+}
+
+// shortNamed is a store that tells discovery its resource's short names.
+type shortNamed struct {
+	*genericregistry.Store
+	short []string
+}
+
+// ShortNames returns the resource's short names.
+func (s shortNamed) ShortNames() []string { return s.short }
+
+// withShortNames returns s itself when the kind has no short name, so that discovery lists none.
+func withShortNames(s *genericregistry.Store, short []string) rest.Storage {
+	if len(short) == 0 {
+		return s
+	}
+	return shortNamed{Store: s, short: short}
 }
 
 // withoutProtobuf is a codec factory that offers no protobuf. A watch of metadata alone is then JSON too. A get or

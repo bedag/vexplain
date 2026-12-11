@@ -20,10 +20,6 @@ package evidence
 
 import "regexp"
 
-// TypeCollector is vexplain's own type: each Collector's declaration and heartbeat. No collector
-// declares it.
-const TypeCollector = "ch.bedag.vexplain.collector.v1alpha1"
-
 // TypePattern is what the name of a type of evidence looks like, as a regular expression: reverse-DNS, and versioned,
 // such as ch.bedag.vexplain.presence.v1alpha1 or com.example.hello.v2beta1. The version is a v and a number, and
 // may go on with alpha or beta and a number. It is the pattern of Go's regexp and of a CRD's validation alike, so

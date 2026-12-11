@@ -46,7 +46,6 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
@@ -65,8 +64,10 @@ const (
 	pendingChanges = 64
 )
 
-// The hub reads its records and keeps its results in the hub API server, and writes no record.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
+// The hub reads its records and the collectors' heartbeats and keeps its results in the hub API server, and writes no
+// record.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=get;list;watch;create;update;delete
 
 // Options are what a Hub reads through.
@@ -76,20 +77,22 @@ type Options struct {
 	Probe   func(context.Context) error // nil: a list of one Evidence, metadata only, through the API reader
 	APIPoll time.Duration               // how often it probes before it starts; 0: 10 seconds
 	Tick    time.Duration               // how often it tells the catalog the time; 0: 10 seconds
-	// Observe hears of each change of the index: a record's envelope, or nil once it went; nil: nothing hears. Ask and
-	// Why are the engine's. The collectors' operations take them.
+	// Observe hears of each change of the index: a record's envelope, or nil once it went; nil: nothing hears. Beat hears
+	// of each renewal of a collector's stream from a cluster, "" for the hub's own, once the catalog holds it; nil:
+	// nothing hears. Ask and Why are the engine's. The collectors' operations take them.
 	Observe func(name string, r *playbook.Record)
+	Beat    func(source, cluster string, at time.Time)
 	Ask     func(evidenceType string, subject playbook.Ref)
 	Why     func(evidenceType string, about playbook.Ref) string
 }
 
-// Hub runs the engine, on the leader only, over the catalog that it gathers from the heartbeats in the hub API server.
-// It satisfies config.PlanSink.
+// Hub runs the engine, on the leader only, over the catalog that it gathers from the collectors' heartbeats in the hub
+// API server. It satisfies config.PlanSink.
 type Hub struct {
 	engine      *engine.Engine
 	catalog     *catalog.Catalog
 	opts        Options
-	cache       cache.Cache   // the manager's, which holds the hub's records and the Namespaces metadata-only, and the Spokes
+	cache       cache.Cache   // the manager's, which holds the hub's records and the Namespaces metadata-only, and the Spokes and heartbeats
 	reader      client.Reader // the manager's API reader, so that no record or result enters the cache whole
 	watchSpokes bool          // the places are the Spokes' and the hub's own Namespaces', whose changes queue runs
 
@@ -97,7 +100,15 @@ type Hub struct {
 	runs        workqueue.TypedRateLimitingInterface[engine.Key] // the runs to make
 	changes     chan event.GenericEvent                          // the playbooks to compile again
 	listed      sync.Map                                         // by playbook, the UID of the Playbook whose results in the hub were last queued
+	beats       sync.Map                                         // by heartbeat, the heldBeat that the catalog holds of it
 	runsStarted atomic.Int64
+}
+
+// heldBeat is what the catalog holds of a heartbeat: its version, and the names of the entries that it gave, one per
+// stream.
+type heldBeat struct {
+	version string
+	names   []string
 }
 
 // New returns a Hub that runs the engine in mgr, through opts.
@@ -137,7 +148,7 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 // NeedLeaderElection says that the Hub runs on the leader only, since two would write every result twice.
 func (h *Hub) NeedLeaderElection() bool { return true }
 
-// Catalog returns the catalog that the hub gathers from the heartbeats in the hub API server.
+// Catalog returns the catalog that the hub gathers from the collectors' heartbeats in the hub API server.
 func (h *Hub) Catalog() *catalog.Catalog { return h.catalog }
 
 // CatalogGeneration returns the catalog's, which moves with every change of it that can change a plan.
@@ -174,9 +185,10 @@ func (h *Hub) PlaybookChanges() <-chan event.GenericEvent { return h.changes }
 
 // Start runs the engine until ctx ends, and returns nil then, also while it waits for the hub API server: the manager
 // never exits for a hub API server that doesn't serve yet, as on a fresh install, whose certificate the manager issues.
-// It probes the server every APIPoll until it answers, indexes the hub's records and takes their heartbeats into the
-// catalog, and only then starts the runs, since a run over part of the records would miss one that settles a finding or
-// names a resource. From then on it tells the catalog the time every Tick.
+// It probes the server every APIPoll until it answers, takes the collectors' heartbeats into the catalog and indexes the
+// hub's records, and only then starts the runs, since a run over part of them would miss a record that settles a
+// finding or names a resource, or count a collector's records as stale. From then on it tells the catalog the time
+// every Tick.
 func (h *Hub) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("engine"))
 	var workers sync.WaitGroup
@@ -226,9 +238,14 @@ func (h *Hub) probed(ctx context.Context) bool {
 	}) == nil
 }
 
-// watch adds the handlers of the hub's records, metadata-only, and, when the places are theirs, of the Spokes and of the
-// hub's own Namespaces, metadata-only, and returns what says when each handler has had its informer's state.
+// watch adds the handlers of the collectors' heartbeats, of the hub's records, metadata-only, and, when the places are
+// theirs, of the Spokes and of the hub's own Namespaces, metadata-only, and returns what says when each handler has had
+// its informer's state.
 func (h *Hub) watch(ctx context.Context) ([]toolscache.InformerSynced, error) {
+	beatsSynced, err := h.handle(ctx, &fleetv1alpha1.CollectorHeartbeat{}, h.heartbeatEvents(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("watch the collectors' heartbeats: %w", err)
+	}
 	add := func(obj any) { h.records.Add(nameOf(obj)) }
 	recordsSynced, err := h.handle(ctx, evidenceMetadata(), toolscache.ResourceEventHandlerFuncs{
 		AddFunc: add, UpdateFunc: func(_, obj any) { add(obj) }, DeleteFunc: add,
@@ -237,7 +254,7 @@ func (h *Hub) watch(ctx context.Context) ([]toolscache.InformerSynced, error) {
 		return nil, fmt.Errorf("watch the hub's evidence: %w", err)
 	}
 	if !h.watchSpokes {
-		return []toolscache.InformerSynced{recordsSynced}, nil
+		return []toolscache.InformerSynced{beatsSynced, recordsSynced}, nil
 	}
 	spokesSynced, err := h.handle(ctx, &configv1alpha1.Spoke{}, h.spokeEvents())
 	if err != nil {
@@ -247,7 +264,7 @@ func (h *Hub) watch(ctx context.Context) ([]toolscache.InformerSynced, error) {
 	if err != nil {
 		return nil, fmt.Errorf("watch the Namespaces: %w", err)
 	}
-	return []toolscache.InformerSynced{recordsSynced, spokesSynced, namespacesSynced}, nil
+	return []toolscache.InformerSynced{beatsSynced, recordsSynced, spokesSynced, namespacesSynced}, nil
 }
 
 // handle adds handler to the cache's informer of obj's kind, and returns what says when the handler has had the
@@ -297,8 +314,18 @@ func (h *Hub) namespaceEvents() toolscache.ResourceEventHandler {
 	}
 }
 
+// heartbeatEvents takes each heartbeat into the catalog as it comes and changes, and out of it once it went.
+func (h *Hub) heartbeatEvents(ctx context.Context) toolscache.ResourceEventHandler {
+	beat := func(obj any) { h.beat(ctx, obj.(*fleetv1alpha1.CollectorHeartbeat)) }
+	return toolscache.ResourceEventHandlerFuncs{
+		AddFunc:    beat,
+		UpdateFunc: func(_, obj any) { beat(obj) },
+		DeleteFunc: func(obj any) { h.forget(ctx, nameOf(obj)) },
+	}
+}
+
 // nameOf returns the name of an informer's object, or of the tombstone of one whose deletion it missed: the hub's
-// records and the Spokes are cluster-scoped, so their key is their name.
+// records, the heartbeats and the Spokes are cluster-scoped, so their key is their name.
 func nameOf(obj any) string {
 	name, _ := toolscache.DeletionHandlingMetaNamespaceKeyFunc(obj) // an informer's object always has a key
 	return name
@@ -308,10 +335,9 @@ func nameOf(obj any) string {
 // when the index holds its version, and else its envelope as the hub holds it, never the record whole, since the index
 // drops the data, and decoded, data is several times its JSON. Any other version reads the envelope, an older one too,
 // since a store wiped under a clock that stepped back hands out lower versions; an envelope at the version held changes
-// nothing, as when the cache was behind the hub. A heartbeat also goes into the catalog, or out of it, and before it
-// goes into the index, so that the load, which waits for the index, ends with the catalog holding it; Observe hears of
-// a record before it goes into the index too, so that the load ends with the collectors' operations holding it. A
-// change that only renews a record queues no run.
+// nothing, as when the cache was behind the hub. Observe hears of a record before it goes into the index, so that the
+// load, which waits for the index, ends with the collectors' operations holding it. A change that only renews a record
+// queues no run.
 func (h *Hub) index(ctx context.Context, name string) (time.Duration, error) {
 	cached := evidenceMetadata()
 	switch err := h.cache.Get(ctx, client.ObjectKey{Name: name}, cached); {
@@ -333,11 +359,6 @@ func (h *Hub) index(ctx context.Context, name string) (time.Duration, error) {
 	}
 	if indexed && r.ResourceVersion == held.ResourceVersion {
 		return 0, nil
-	}
-	if r.Type == evidence.TypeCollector {
-		if err := h.beat(ctx, name); err != nil {
-			return 0, err
-		}
 	}
 	h.observe(name, &r)
 	keys := h.engine.Put(r).Keys
@@ -372,29 +393,44 @@ func (h *Hub) observe(name string, r *playbook.Record) {
 	}
 }
 
-// beat takes the heartbeat of name into the catalog, read whole from the hub, since its data is the collector's
-// declaration. A heartbeat whose declaration doesn't read never will: it is logged, and leaves its collector out of the
-// catalog, whose records then count as stale.
-func (h *Hub) beat(ctx context.Context, name string) error {
-	var e fleetv1alpha1.Evidence
-	if err := h.reader.Get(ctx, client.ObjectKey{Name: name}, &e); err != nil {
-		return client.IgnoreNotFound(err) // one that went since its envelope was read goes with the cache's next event
+// beat takes the heartbeat b into the catalog, an entry per stream, in place of the entries that it gave before: one of
+// a role that b no longer has goes. Beat hears of each entry's renewal once the catalog holds it. The version is held
+// last, so that the load, which waits for it, ends with the catalog and Beat's hearer holding b.
+func (h *Hub) beat(ctx context.Context, b *fleetv1alpha1.CollectorHeartbeat) {
+	now := time.Now()
+	entries := catalog.HeartbeatsOf(b)
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name
+		h.changed(ctx, h.catalog.Put(e, now))
 	}
-	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
-	var d records.Declaration
-	if err == nil {
-		d, err = records.DeclarationFrom(data)
+	for _, name := range h.held(b.Name).names {
+		if !slices.Contains(names, name) {
+			h.changed(ctx, h.catalog.Delete(name, now))
+		}
 	}
-	if err != nil {
-		logf.FromContext(ctx).Error(err, "The heartbeat doesn't read, so the catalog leaves its collector out", "record", name)
-		h.changed(ctx, h.catalog.Delete(name, time.Now()))
-		return nil
+	if h.opts.Beat != nil {
+		for _, e := range entries {
+			h.opts.Beat(e.Source, e.Cluster, e.Time)
+		}
 	}
-	h.changed(ctx, h.catalog.Put(catalog.Heartbeat{
-		Name: name, Collector: catalog.Collector{Source: e.Source, Cluster: ptr.Deref(e.Cluster, "")}, Time: e.Time.Time,
-		Declaration: d,
-	}, time.Now()))
-	return nil
+	h.beats.Store(b.Name, heldBeat{version: b.ResourceVersion, names: names})
+}
+
+// forget takes the entries of the heartbeat of name out of the catalog, once it went.
+func (h *Hub) forget(ctx context.Context, name string) {
+	held, _ := h.beats.LoadAndDelete(name)
+	gone, _ := held.(heldBeat)
+	for _, entry := range gone.names {
+		h.changed(ctx, h.catalog.Delete(entry, time.Now()))
+	}
+}
+
+// held returns what the catalog holds of the heartbeat of name; nothing before its first beat.
+func (h *Hub) held(name string) heldBeat {
+	held, _ := h.beats.Load(name)
+	b, _ := held.(heldBeat)
+	return b
 }
 
 // tick tells the catalog the time: the playbooks of the types and kinds that heartbeats gone stale changed compile
@@ -426,22 +462,32 @@ func (h *Hub) Queue(keys []engine.Key) {
 	}
 }
 
-// load waits until the index holds every record that the hub lists, each at its listed version or a newer one, unless
-// the hub no longer holds it; false when ctx ends first. An informer that has synced can still lack a record: on a
-// watch-list, one that changed while the state was sent is left out of it, and arrives after the bookmark. A list that
-// fails is tried again, and logged once.
+// load waits until the catalog holds every heartbeat that the hub lists, and the index every record, each at its listed
+// version or a newer one, unless the hub no longer holds it; false when ctx ends first. An informer that has synced can
+// still lack one: on a watch-list, one that changed while the state was sent is left out of it, and arrives after the
+// bookmark, as a heartbeat renewed meanwhile. A list that fails is tried again, and logged once.
 func (h *Hub) load(ctx context.Context) bool {
-	var listed map[string]string // the version of each record, by name; nil until a list succeeds
+	var beats, listed map[string]string // the version of each heartbeat and of each record, by name; nil until listed
 	logged := false
 	return wait.PollUntilContextCancel(ctx, loadPoll, true, func(ctx context.Context) (bool, error) {
-		if listed == nil {
-			var err error
-			if listed, err = h.listEvidence(ctx); err != nil {
-				if !logged {
-					logf.FromContext(ctx).Error(err, "Could not list the hub's evidence, trying again")
-					logged = true
-				}
-				return false, nil
+		var err error
+		if beats == nil {
+			beats, err = h.versions(ctx, heartbeatList())
+		}
+		if err == nil && listed == nil {
+			listed, err = h.versions(ctx, evidenceList())
+		}
+		if err != nil {
+			if !logged {
+				logf.FromContext(ctx).Error(err, "Could not list the hub's heartbeats and evidence, trying again")
+				logged = true
+			}
+			return false, nil
+		}
+		for name, version := range beats {
+			if atLeast(h.held(name).version, version) ||
+				apierrors.IsNotFound(h.reader.Get(ctx, client.ObjectKey{Name: name}, heartbeatMetadata())) {
+				delete(beats, name)
 			}
 		}
 		for name, version := range listed {
@@ -449,7 +495,7 @@ func (h *Hub) load(ctx context.Context) bool {
 				delete(listed, name)
 			}
 		}
-		return len(listed) == 0, nil
+		return len(beats)+len(listed) == 0, nil
 	}) == nil
 }
 
@@ -461,13 +507,13 @@ func (h *Hub) gone(ctx context.Context, name string) bool {
 		apierrors.IsNotFound(h.reader.Get(ctx, key, evidenceMetadata()))
 }
 
-// listEvidence returns the resource version of each record that the hub holds, by name, listed metadata-only and in
-// pages through the API reader.
-func (h *Hub) listEvidence(ctx context.Context) (map[string]string, error) {
+// versions returns the resource version of each object of list's kind that the hub holds, by name, listed
+// metadata-only and in pages through the API reader.
+func (h *Hub) versions(ctx context.Context, list *metav1.PartialObjectMetadataList) (map[string]string, error) {
 	versions := map[string]string{}
 	var next string
 	for {
-		page := evidenceList()
+		page := list.DeepCopy()
 		if err := h.reader.List(ctx, page, client.Limit(pageSize), client.Continue(next)); err != nil {
 			return nil, err
 		}
@@ -552,7 +598,7 @@ func atLeast(held, version string) bool {
 // cache whole.
 func evidenceMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
-	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("Evidence"))
+	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidence"))
 	return m
 }
 
@@ -566,6 +612,20 @@ func namespaceMetadata() *metav1.PartialObjectMetadata {
 // evidenceList returns a list of Evidence metadata, as the hub lists its records.
 func evidenceList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
+	return l
+}
+
+// heartbeatMetadata returns a heartbeat's metadata alone, as the load reads whether the hub still holds one.
+func heartbeatMetadata() *metav1.PartialObjectMetadata {
+	m := &metav1.PartialObjectMetadata{}
+	m.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("CollectorHeartbeat"))
+	return m
+}
+
+// heartbeatList returns a list of heartbeats' metadata, as the load lists them.
+func heartbeatList() *metav1.PartialObjectMetadataList {
+	l := &metav1.PartialObjectMetadataList{}
+	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("CollectorHeartbeatList"))
 	return l
 }

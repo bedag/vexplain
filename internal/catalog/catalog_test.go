@@ -17,6 +17,7 @@ limitations under the License.
 package catalog_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -159,14 +161,14 @@ func TestAStaleHeartbeatTakesItsDeclarationOut(t *testing.T) {
 	require.False(t, c.Fresh("workloads", clusterA, t0), "another cluster's collector of the name")
 	require.False(t, c.Fresh("vulnerabilities", hub, t0), "a collector without a heartbeat")
 
-	edge := t0.Add(grace)
+	edge := t0.Add(grace - time.Second)
 	c.Put(scanner(edge), edge) // the scanner is renewed, and workloads isn't
 	changes, flipped := c.Tick(edge)
-	require.Zero(t, changes, "a heartbeat as old as its grace is fresh")
+	require.Zero(t, changes, "a heartbeat younger than its grace is fresh")
 	require.Empty(t, flipped)
 	require.True(t, c.Fresh("workloads", local, edge))
 
-	later := edge.Add(time.Second)
+	later := t0.Add(grace) // workloads' heartbeat is as old as its grace: stale
 	changes, flipped = c.Tick(later)
 	require.Equal(t, presenceAndImages, changes)
 	require.Equal(t, []catalog.Collector{ofWorkloads}, flipped)
@@ -406,4 +408,80 @@ func TestTheCatalogServesItsReadersAtOnce(t *testing.T) {
 	wg.Wait()
 	_, ok := c.Type(presence)
 	require.False(t, ok, "every heartbeat went")
+}
+
+// A heartbeat gives the catalog an entry per stream, renewed at its renewTime: a Spoke stream's records come from the
+// heartbeat's cluster, and a Hub stream's are the hub's own. Each declares what the heartbeat does, with its version
+// and grace, and an operation that declares no timeout has 600 seconds.
+func TestHeartbeatsOfSplitsRoles(t *testing.T) {
+	apiKind := func(gk schema.GroupKind) configv1alpha1.GroupKind {
+		return configv1alpha1.GroupKind{Group: ptr.To(gk.Group), Kind: gk.Kind}
+	}
+	// The collector of the heartbeat, its operation, the key of the kind that it introduces, and its feed's version.
+	const source, operation, key, version = "inventory", "look-up", "digest of the image", "2026-12-09"
+	since, spokeRenewed, hubRenewed := t0.Add(-time.Hour), t0.Add(-time.Minute), t0.Add(-2*time.Minute)
+	built := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	consumes := []configv1alpha1.ConsumedType{{Type: presence, OnChange: configv1alpha1.OnChangeIgnore}}
+	h := &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.inventory"},
+		Cluster:    clusterA, Collector: source, Version: ptr.To("1.0.0"), GraceSeconds: 120,
+		Declaration: &configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{
+				{Group: image.Group, Kind: image.Kind, Key: key, Scope: configv1alpha1.KindScopeFleet},
+			},
+			Produces: []configv1alpha1.ProducedType{{
+				Type: sbom, Subjects: []configv1alpha1.GroupKind{apiKind(image)},
+				Resources: []configv1alpha1.GroupKind{apiKind(deployment)}, MaxAgeSeconds: ptr.To[int64](3600),
+				Schema: ptr.To(sbomSchema),
+			}},
+			Watch: configv1alpha1.CollectorWatchSupported,
+			Operations: []configv1alpha1.CollectorOperation{{
+				Name: operation, Subject: apiKind(image), Produces: []string{sbom}, Consumes: consumes,
+				When: configv1alpha1.OperationWhenEverySubject,
+			}},
+		},
+		Feeds: []configv1alpha1.CollectorFeed{{Name: "db", Version: version, BuiltTime: ptr.To(metav1.NewTime(built))}},
+		Streams: []configv1alpha1.CollectorStream{
+			{Role: configv1alpha1.CollectorRoleSpoke, State: configv1alpha1.CollectorStreamLive,
+				Since: metav1.NewTime(since), RenewTime: metav1.NewTime(spokeRenewed)},
+			{Role: configv1alpha1.CollectorRoleHub, State: configv1alpha1.CollectorStreamNone,
+				Since: metav1.NewTime(since), RenewTime: metav1.NewTime(hubRenewed)},
+		},
+	}
+	live, none := string(configv1alpha1.CollectorStreamLive), string(configv1alpha1.CollectorStreamNone)
+	declared := func(stream records.Stream) records.Declaration {
+		return records.Declaration{
+			Version: "1.0.0", GraceSeconds: 120,
+			Kinds: []records.DeclaredKind{{Group: image.Group, Kind: image.Kind, Key: key,
+				Scope: configv1alpha1.KindScopeFleet}},
+			Types: []records.DeclaredType{{Type: sbom, Subjects: []configv1alpha1.GroupKind{apiKind(image)},
+				Resources: []configv1alpha1.GroupKind{apiKind(deployment)}, MaxAgeSeconds: ptr.To[int64](3600),
+				Schema: json.RawMessage(sbomSchema)}},
+			Operations: []records.DeclaredOperation{{Name: operation, Subject: apiKind(image), Produces: []string{sbom},
+				Consumes: consumes, When: configv1alpha1.OperationWhenEverySubject, TimeoutSeconds: 600}},
+			Feeds:  []records.DeclaredFeed{{Name: "db", Version: version, BuiltTime: &built}},
+			Stream: stream,
+		}
+	}
+	require.Equal(t, []catalog.Heartbeat{
+		{Name: "cluster-a.inventory/Spoke", Collector: catalog.Collector{Source: source, Cluster: clusterA},
+			Time: spokeRenewed, Declaration: declared(records.Stream{State: live, Since: since, RenewTime: spokeRenewed})},
+		{Name: "cluster-a.inventory/Hub", Collector: catalog.Collector{Source: source, Cluster: hub},
+			Time: hubRenewed, Declaration: declared(records.Stream{State: none, Since: since, RenewTime: hubRenewed})},
+	}, catalog.HeartbeatsOf(h))
+
+	t.Run("without streams", func(t *testing.T) {
+		quiet := h.DeepCopy()
+		quiet.Streams = nil
+		require.Empty(t, catalog.HeartbeatsOf(quiet))
+	})
+	t.Run("without a declaration", func(t *testing.T) {
+		undeclared := h.DeepCopy()
+		undeclared.Declaration, undeclared.Feeds, undeclared.Version = nil, nil, nil
+		got := catalog.HeartbeatsOf(undeclared)
+		require.Len(t, got, 2)
+		require.Equal(t, records.Declaration{GraceSeconds: 120, Kinds: []records.DeclaredKind{},
+			Types: []records.DeclaredType{}, Operations: []records.DeclaredOperation{}, Feeds: []records.DeclaredFeed{},
+			Stream: records.Stream{State: live, Since: since, RenewTime: spokeRenewed}}, got[0].Declaration)
+	})
 }

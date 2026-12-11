@@ -134,7 +134,8 @@ func TestTheConfigSecretsPlaybookJudgesAConfigMap(t *testing.T) {
 
 			got, err := plan.Judge(t.Context(), playbook.Input{
 				Subject: cm, Resources: []playbook.Ref{cm}, Evidence: ev, Now: now, MaxAge: c.MaxAge,
-				Fresh: func(source, cluster string) bool { return c.Fresh(source, cluster, now) },
+				Fresh:  func(source, cluster string) bool { return c.Fresh(source, cluster, now) },
+				Expiry: c.Expiry,
 			})
 
 			require.NoError(t, err)

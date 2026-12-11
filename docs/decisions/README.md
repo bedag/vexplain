@@ -29,3 +29,5 @@ One short file per decision, numbered in order.
 | [0019](0019-vexplain-writes-every-record.md) | vexplain writes every record; collectors deliver over gRPC and offer no tools |
 | [0020](0020-records-keep-cloudevents-names.md) | A record keeps CloudEvents' names, and a collector's stream works like a Kubernetes watch |
 | [0021](0021-no-is-an-answer.md) | An operation answers "no" with a record; a failure is a gRPC status |
+| [0022](0022-collector-status-and-hub-heartbeats.md) | Each cluster's Collectors answer in their status; the hub alone keeps CollectorHeartbeats |
+| [0023](0023-names-say-whose-server.md) | Each kind of vexplain's API servers has a name of its own |

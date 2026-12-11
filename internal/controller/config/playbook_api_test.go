@@ -41,9 +41,9 @@ var _ = Describe("Playbook API", func() {
 		}
 	}
 
-	It("accepts the design's playbooks, as config/samples holds them", func() {
+	It("accepts the sample playbook, as config/samples holds it", func() {
 		samples := samplesOf[configv1alpha1.Playbook]("config_v1alpha1_playbook.yaml")
-		Expect(samples).To(HaveLen(2))
+		Expect(samples).To(HaveLen(1))
 		for _, sample := range samples {
 			createObject(sample.DeepCopy())
 

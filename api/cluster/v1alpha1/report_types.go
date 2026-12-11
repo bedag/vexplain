@@ -121,12 +121,12 @@ type ReportResult struct {
 	Timestamp *metav1.Timestamp `json:"timestamp,omitempty"`
 }
 
-// Report holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.
+// ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.
 //
 // The hub names a report it writes after its resource's group, kind and name, and labels it
 // app.kubernetes.io/managed-by: vexplain.
 // +kubebuilder:object:root=true
-type Report struct {
+type ResourceReport struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.
 	// +optional
@@ -145,23 +145,23 @@ type Report struct {
 	Results []ReportResult `json:"results,omitempty"`
 }
 
-// ReportList is a list of Report.
+// ResourceReportList is a list of ResourceReport.
 // +kubebuilder:object:root=true
-type ReportList struct {
+type ResourceReportList struct {
 	metav1.TypeMeta `json:",inline"`
 	// +optional
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the reports.
 	// +optional
-	Items []Report `json:"items"`
+	Items []ResourceReport `json:"items"`
 }
 
-// ClusterReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.
+// ClusterResourceReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.
 //
 // The hub names a report it writes after its resource's group, kind and name, and labels it
 // app.kubernetes.io/managed-by: vexplain.
 // +kubebuilder:object:root=true
-type ClusterReport struct {
+type ClusterResourceReport struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.
 	// +optional
@@ -180,13 +180,13 @@ type ClusterReport struct {
 	Results []ReportResult `json:"results,omitempty"`
 }
 
-// ClusterReportList is a list of ClusterReport.
+// ClusterResourceReportList is a list of ClusterResourceReport.
 // +kubebuilder:object:root=true
-type ClusterReportList struct {
+type ClusterResourceReportList struct {
 	metav1.TypeMeta `json:",inline"`
 	// +optional
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the reports.
 	// +optional
-	Items []ClusterReport `json:"items"`
+	Items []ClusterResourceReport `json:"items"`
 }

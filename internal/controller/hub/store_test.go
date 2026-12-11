@@ -20,8 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
 	"testing"
 	"time"
 
@@ -38,7 +36,6 @@ import (
 	"github.com/bedag/vexplain/internal/collector/streams"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // knownExploited is a collector of the hub role, which says whether a vulnerability is known to be exploited, as
@@ -59,9 +56,9 @@ func exploited(id string, yes bool) collector.Record {
 }
 
 // storedEvidence returns the record of the name that the hub holds.
-func storedEvidence(t *testing.T, c client.Reader, name string) fleetv1alpha1.Evidence {
+func storedEvidence(t *testing.T, c client.Reader, name string) fleetv1alpha1.HubEvidence {
 	t.Helper()
-	var e fleetv1alpha1.Evidence
+	var e fleetv1alpha1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &e))
 	return e
 }
@@ -167,14 +164,17 @@ func declaredByKnownExploited(watches bool) *records.Declared {
 	}
 }
 
-// heartbeatIn returns the name of the collector's heartbeat in the store.
-func heartbeatIn(s streams.Store, name string) string {
-	return s.Name(name, evidence.TypeCollector,
-		collector.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: name})
+// streamIs returns whether rt reports the collector's stream of the hub role, alone, in the state.
+func streamIs(rt *streams.Runtime, name string, state configv1alpha1.CollectorStreamState) func() bool {
+	return func() bool {
+		reported := rt.Streams(name)
+		return len(reported) == 1 && reported[0].Role == configv1alpha1.CollectorRoleHub && reported[0].State == state
+	}
 }
 
-// A collector of the hub role has its heartbeat in the hub, without a cluster: it is the hub's own.
-func TestAHubCollectorWritesIntoTheHubStore(t *testing.T) {
+// A collector of the hub role reports its stream of the Hub role, and writes nothing of it into the hub: the
+// Collector's status holds it.
+func TestAHubCollectorReportsItsStreamAndWritesNoHeartbeat(t *testing.T) {
 	c := newHub(t)
 	s := NewStore(c, c)
 	rt := startStreams(t, streams.Options{
@@ -184,14 +184,11 @@ func TestAHubCollectorWritesIntoTheHubStore(t *testing.T) {
 	obj := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited}}
 	rt.Sync(obj, declaredByKnownExploited(false))
 
-	var heartbeat fleetv1alpha1.Evidence
-	require.Eventually(t, func() bool {
-		return c.Get(t.Context(), client.ObjectKey{Name: heartbeatIn(s, knownExploited)}, &heartbeat) == nil
-	}, 30*time.Second, 20*time.Millisecond, "the heartbeat doesn't land in the hub")
-	require.Equal(t, evidence.TypeCollector, heartbeat.Type)
-	require.Equal(t, knownExploited, heartbeat.Source)
-	require.Nil(t, heartbeat.Cluster)
-	require.NotContains(t, heartbeat.Labels, fleetv1alpha1.LabelCluster)
+	require.Eventually(t, streamIs(rt, knownExploited, configv1alpha1.CollectorStreamNone), 30*time.Second,
+		20*time.Millisecond, "the runtime reports no stream of the hub role")
+	held, err := s.Held(t.Context(), knownExploited)
+	require.NoError(t, err)
+	require.Empty(t, held)
 }
 
 // syncedWatcher opens streams that end their initial events at once and send nothing more, as the stream of a collector
@@ -238,23 +235,24 @@ func TestAnAnswerIsLeftToTheOperationsThatWroteIt(t *testing.T) {
 		},
 	})
 	gone := func(name string) bool {
-		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1alpha1.Evidence{}))
+		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1alpha1.HubEvidence{}))
 	}
 
 	rt.Sync(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited}}, declaredByKnownExploited(true))
 
-	// The heartbeat comes once the stream is Live, after the end of its initial events deleted what they left out.
-	heartbeat := heartbeatIn(s, knownExploited)
-	require.Eventually(t, func() bool { return !gone(heartbeat) }, 30*time.Second, 20*time.Millisecond,
-		"the heartbeat doesn't land in the hub")
+	// The stream is Live once the end of its initial events deleted what they left out.
+	require.Eventually(t, streamIs(rt, knownExploited, configv1alpha1.CollectorStreamLive), 30*time.Second,
+		20*time.Millisecond, "the stream doesn't get Live")
 	require.True(t, gone(streamed), "the end of the initial events leaves the earlier stream's record")
 	require.False(t, gone(answer), "the end of the initial events deletes the answer")
 	held, err := s.Held(t.Context(), knownExploited)
 	require.NoError(t, err)
-	require.Equal(t, []string{heartbeat}, slices.Collect(maps.Keys(held)))
+	require.Empty(t, held)
+	written, _, err := s.Put(t.Context(), knownExploited, exploited(cve3, true), "", nil) // as a stream writes
+	require.NoError(t, err)
 
 	require.NoError(t, rt.Forget(t.Context(), knownExploited))
 
-	require.True(t, gone(heartbeat), "Forget leaves the heartbeat")
+	require.True(t, gone(written), "Forget leaves what the streams wrote")
 	require.False(t, gone(answer), "Forget deletes the answer")
 }

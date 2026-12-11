@@ -19,13 +19,11 @@ limitations under the License.
 package e2e
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -41,7 +39,6 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -93,7 +90,7 @@ metadata:
 var _ = Describe("Phase 5: reports", Ordered, func() {
 	var (
 		// The records that a spec changes or deletes.
-		packagesOfDD44, presenceOfCC33 *clusterv1alpha1.Evidence
+		packagesOfDD44, presenceOfCC33 *clusterv1alpha1.SpokeEvidence
 
 		// The reports that the fixtures give: those of the images' StatefulSets, and that of the ClusterRole.
 		scannedA = reportsKey("team-a", "scanned")
@@ -159,9 +156,9 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		By("playing the collector e2e, which introduces the images as fleet-wide and declares the records' types, and " +
 			"writing its records into the spoke")
 		images := groupKind("vexplain.bedag.ch", reportsImageKindName)
-		standIn(e2eSource, hubCluster, records.Declaration{
-			Kinds: []records.DeclaredKind{reportsImageKind},
-			Types: []records.DeclaredType{
+		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind},
+			Produces: []configv1alpha1.ProducedType{
 				declaring(reportsPresenceType, images), declaring(reportsPackagesType, images),
 				declaring(reportsGrantsType, groupKind("rbac.authorization.k8s.io", "ClusterRole")),
 			},
@@ -172,7 +169,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		presenceOfCC33 = inSpoke(reportsRecord(reportsPresenceType, cc33, map[string]any{},
 			reportsStatefulSet("team-a", "legacy")))
 		packagesOfDD44 = inSpoke(reportsFindings(dd44, 50, []any{}))
-		for _, e := range []*clusterv1alpha1.Evidence{
+		for _, e := range []*clusterv1alpha1.SpokeEvidence{
 			inSpoke(reportsRecord(reportsPresenceType, ee55, map[string]any{},
 				reportsStatefulSet("team-a", "scanned"), reportsStatefulSet("team-b", "scanned"))),
 			inSpoke(reportsFindings(ee55, 100, []any{finding})),
@@ -270,12 +267,12 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 	It("a namespace's users read only their own namespace's reports", func() {
 		// The role view gains the reports by aggregation, which takes a moment after the install.
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
+			out, err := kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			g.Expect(out).To(ContainSubstring(scannedA.Name))
 		}).Should(Succeed())
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-b", reportsOwner)
+			out, err := kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-b", reportsOwner)
 			g.Expect(err).To(HaveOccurred())
 			g.Expect(out).To(ContainSubstring("Forbidden"))
 		}).Should(Succeed())
@@ -283,10 +280,10 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 	It("an owner finds the report of a resource by the resource's kind and name", func() {
 		Eventually(func(g Gomega) {
-			out, err := utils.RunStdout(exec.Command("kubectl", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a",
-				"--field-selector", "scope.kind=StatefulSet,scope.name=scanned", "-o", "name", reportsOwner))
+			out, err := utils.RunStdout(exec.Command("kubectl", "get", "resourcereports.cluster.vexplain.bedag.ch",
+				"-n", "team-a", "--field-selector", "scope.kind=StatefulSet,scope.name=scanned", "-o", "name", reportsOwner))
 			g.Expect(err).NotTo(HaveOccurred(), out)
-			g.Expect(strings.Fields(out)).To(ConsistOf("report.cluster.vexplain.bedag.ch/" + scannedA.Name))
+			g.Expect(strings.Fields(out)).To(ConsistOf("resourcereport.cluster.vexplain.bedag.ch/" + scannedA.Name))
 		}).Should(Succeed())
 	})
 
@@ -309,7 +306,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 		By("reading team-a's reports as their owner")
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "reports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
+			out, err := kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			for _, key := range []client.ObjectKey{scannedA, legacy, partial} {
 				g.Expect(out).To(ContainSubstring(key.Name))
@@ -324,7 +321,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
 		waitForTheAPIService(hubServer.apiService, hubServer.evidences)
-		var findings clusterv1alpha1.Evidence
+		var findings clusterv1alpha1.SpokeEvidence
 		Expect(k8s.Get(ctx, client.ObjectKey{Name: packagesOfDD44.Name}, &findings)).To(Succeed())
 		findings.CoveragePercent = ptr.To[int32](60)
 		Expect(k8s.Update(ctx, &findings)).To(Succeed())
@@ -351,7 +348,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 			_, had[key] = reportsRead(Default, key)
 		}
 
-		var written clusterv1alpha1.EvidenceList
+		var written clusterv1alpha1.SpokeEvidenceList
 		Expect(k8s.List(context.Background(), &written, client.MatchingLabels{
 			clusterv1alpha1.LabelSource: e2eSource})).To(Succeed())
 
@@ -373,17 +370,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		waitForTheAPIService(spokeServer.apiService, spokeServer.evidences)
 
 		// The records of the collector e2e went with the store, and the copier deletes their copies: the collector
-		// writes them again, its heartbeat first, with Create or Update, as the stream runtime writes a record, since
-		// the stand-in's renewal can have written the heartbeat again already.
-		beatsFirst := func(e clusterv1alpha1.Evidence) int {
-			if e.Type == evidence.TypeCollector {
-				return 0
-			}
-			return 1
-		}
-		slices.SortStableFunc(written.Items, func(a, b clusterv1alpha1.Evidence) int {
-			return cmp.Compare(beatsFirst(a), beatsFirst(b))
-		})
+		// writes them again, as the stream runtime writes a record. Its heartbeat is in the hub, which kept it.
 		for i := range written.Items {
 			again := written.Items[i].DeepCopy()
 			again.ObjectMeta = metav1.ObjectMeta{Name: again.Name, Labels: again.Labels, Annotations: again.Annotations}
@@ -401,7 +388,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 	It("deletes the report of a resource that no record names any more", func() {
 		Expect(k8s.Delete(context.Background(),
-			&clusterv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: presenceOfCC33.Name}})).To(Succeed())
+			&clusterv1alpha1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: presenceOfCC33.Name}})).To(Succeed())
 		// The copier deletes the record's copy, the engine removes the results of the image, whose last record went, and
 		// then the builder the report.
 		Eventually(func(g Gomega) {
@@ -409,7 +396,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 				HaveField("Resource", reportsStatefulSet("team-a", "legacy"))))
 		}).Should(Succeed())
 		Eventually(func() error {
-			return k8s.Get(context.Background(), legacy, &clusterv1alpha1.Report{})
+			return k8s.Get(context.Background(), legacy, &clusterv1alpha1.ResourceReport{})
 		}).Should(Satisfy(apierrors.IsNotFound))
 	})
 
@@ -444,9 +431,9 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 		// Without the label, the report is none of the builder's, which leaves it alone. The spoke's memory follows the
 		// largest write that it takes: the suite's end checks that its server never restarted, out of memory or otherwise.
-		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "reports.cluster.vexplain.bedag.ch", key.Name,
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "resourcereports.cluster.vexplain.bedag.ch", key.Name,
 			"-n", key.Namespace)
-		largest := &clusterv1alpha1.Report{
+		largest := &clusterv1alpha1.ResourceReport{
 			ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
 			Scope: clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(key.Namespace),
 				Name: "largest"},
@@ -455,7 +442,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}
 		readsBack := func(want []clusterv1alpha1.ReportResult) {
 			Eventually(func(g Gomega) {
-				var got clusterv1alpha1.Report
+				var got clusterv1alpha1.ResourceReport
 				g.Expect(k8s.Get(ctx, key, &got)).To(Succeed())
 				g.Expect(got.Results).To(HaveLen(reports.MaxResults))
 				g.Expect(got.Results).To(Equal(want))
@@ -494,7 +481,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		ff66 := reportsImage("sha256:ff66")
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
 			clusterv1alpha1.LabelSource+"="+e2eSource)
-		for _, e := range []*clusterv1alpha1.Evidence{
+		for _, e := range []*clusterv1alpha1.SpokeEvidence{
 			inSpoke(reportsRecord(reportsPresenceType, ff66, map[string]any{},
 				reportsStatefulSet(absent, "scanned"), reportsStatefulSet(ending, "scanned"),
 				reportsStatefulSet("team-a", "fresh"))),
@@ -516,7 +503,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}).Should(Succeed())
 		for _, ns := range []string{absent, ending} {
 			Eventually(func(g Gomega) {
-				var list clusterv1alpha1.ReportList
+				var list clusterv1alpha1.ResourceReportList
 				g.Expect(k8s.List(ctx, &list, client.InNamespace(ns))).To(Succeed())
 				g.Expect(list.Items).To(BeEmpty(), "the reports in %s", ns)
 			}).Should(Succeed())
@@ -562,11 +549,11 @@ func reportsRead(g Gomega, key client.ObjectKey) (string, reportsView) {
 		results  []clusterv1alpha1.ReportResult
 	)
 	if key.Namespace == "" {
-		var r clusterv1alpha1.ClusterReport
+		var r clusterv1alpha1.ClusterResourceReport
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	} else {
-		var r clusterv1alpha1.Report
+		var r clusterv1alpha1.ResourceReport
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	}
@@ -642,15 +629,15 @@ func reportsStatefulSet(ns, name string) fleetv1alpha1.ObjectRef {
 // reportsImageKind is the kind that the collector e2e introduces, as fleet-wide. The workloads collector of the install
 // introduces it too, and the catalog takes a kind that two collectors introduce with different keys for a conflict, and
 // for introduced by neither: e2e declares it as the workloads collector does.
-var reportsImageKind = records.DeclaredKind{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind,
+var reportsImageKind = configv1alpha1.IntroducedKind{Group: evidence.KindImage.Group, Kind: evidence.KindImage.Kind,
 	Key: "digest of the image that runs", Scope: configv1alpha1.KindScopeFleet}
 
 // inSpoke returns e as the spoke API server of its cluster holds it, with no cluster: the copier adds it.
-func inSpoke(e *fleetv1alpha1.Evidence) *clusterv1alpha1.Evidence {
+func inSpoke(e *fleetv1alpha1.HubEvidence) *clusterv1alpha1.SpokeEvidence {
 	ref := func(r fleetv1alpha1.ObjectRef) clusterv1alpha1.ObjectRef {
 		return clusterv1alpha1.ObjectRef{Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 	}
-	s := &clusterv1alpha1.Evidence{Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
+	s := &clusterv1alpha1.SpokeEvidence{Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
 		Subject: ref(e.Subject), Data: e.Data}
 	for _, r := range e.Resources {
 		s.Resources = append(s.Resources, ref(r))
@@ -662,10 +649,10 @@ func inSpoke(e *fleetv1alpha1.Evidence) *clusterv1alpha1.Evidence {
 // reportsRecord returns an Evidence of evidenceType that the collector e2e delivered from the hub's own cluster about
 // subject, with data, naming resources.
 func reportsRecord(evidenceType string, subject fleetv1alpha1.ObjectRef, data any,
-	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.Evidence {
+	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.HubEvidence {
 	raw, err := json.Marshal(data)
 	Expect(err).NotTo(HaveOccurred())
-	e := &fleetv1alpha1.Evidence{
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster:   ptr.To(reportsCluster),
 		Type:      evidenceType,
 		Source:    e2eSource,
@@ -681,7 +668,7 @@ func reportsRecord(evidenceType string, subject fleetv1alpha1.ObjectRef, data an
 // reportsFindings returns the findings of subject, an image, as e2e-reports-images reads them: a record that covers
 // coverage percent of the image, and lists vulnerabilities.
 func reportsFindings(subject fleetv1alpha1.ObjectRef, coverage int32,
-	vulnerabilities []any) *fleetv1alpha1.Evidence {
+	vulnerabilities []any) *fleetv1alpha1.HubEvidence {
 	r := reportsRecord(reportsPackagesType, subject, map[string]any{reportsEach: vulnerabilities})
 	r.CoveragePercent = ptr.To(coverage)
 	return r

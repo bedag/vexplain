@@ -51,8 +51,8 @@ type CollectorSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Package string `json:"package,omitempty"`
-	// graceSeconds is how long the records that the collector delivered stay current after it stops being Ready, in
-	// seconds, from 120 to 3600. Absent, it is 300.
+	// graceSeconds is how long the records that the collector delivered stay current once the renewals of its streams
+	// stop, in seconds, from 120 to 3600. Absent, it is 300.
 	// +optional
 	// +kubebuilder:validation:Minimum=120
 	// +kubebuilder:validation:Maximum=3600
@@ -188,6 +188,7 @@ const (
 )
 
 // IntroducedKind is a kind of subject that is not a Kubernetes object, which a collector introduces.
+// +k8s:openapi-gen=true
 type IntroducedKind struct {
 	// group is the API group of the kind. It may be empty.
 	// +optional
@@ -210,6 +211,7 @@ type IntroducedKind struct {
 }
 
 // ConsumedType is a type that an operation reads as an input.
+// +k8s:openapi-gen=true
 type ConsumedType struct {
 	// type is the type of the evidence.
 	// +required
@@ -223,6 +225,7 @@ type ConsumedType struct {
 }
 
 // ProducedType is a type of evidence that a collector produces.
+// +k8s:openapi-gen=true
 type ProducedType struct {
 	// type is the type of the evidence, named in reverse-DNS with a version, such as
 	// ch.bedag.vexplain.presence.v1alpha1.
@@ -249,9 +252,17 @@ type ProducedType struct {
 	// +kubebuilder:validation:Minimum=60
 	// +kubebuilder:validation:Maximum=2592000
 	MaxAgeSeconds *int64 `json:"maxAgeSeconds,omitempty"`
+	// schema is the JSON text of the type's JSON Schema 2020-12, as the collector declared it. It is absent
+	// when the collector declares none. A schema of more than 65536 bytes is refused, so that a Collector's
+	// status stays well under the size that an object may have.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=65536
+	Schema *string `json:"schema,omitempty"`
 }
 
 // CollectorOperation is work that a collector does on demand, for one subject.
+// +k8s:openapi-gen=true
 type CollectorOperation struct {
 	// name is the name of the operation, which is unique in the collector.
 	// +required
@@ -287,6 +298,7 @@ type CollectorOperation struct {
 }
 
 // CollectorSchedule is work that vexplain asks a collector to do on a schedule.
+// +k8s:openapi-gen=true
 type CollectorSchedule struct {
 	// name is the name of the schedule, which is unique in the collector.
 	// +required
@@ -301,6 +313,7 @@ type CollectorSchedule struct {
 }
 
 // CollectorFeed is a feed of a collector's own, such as a vulnerability database, as its GetInfo reported it.
+// +k8s:openapi-gen=true
 type CollectorFeed struct {
 	// name is the name of the feed, which is unique in the collector.
 	// +required
@@ -342,9 +355,11 @@ type ScheduleStatus struct {
 	LastFailure *string `json:"lastFailure,omitempty"`
 }
 
-// CollectorCapabilities is what a collector answered to GetCapabilities, in a bounded form. What
-// stays with the collector is the schema of each type of evidence, the schema of its settings, the
-// schema of each operation's parameters and the Kubernetes permissions that it needs.
+// CollectorCapabilities is what a collector answered to GetCapabilities, in a bounded form. It holds the schema of
+// each type of evidence, so that each cluster's Collector answers what the collector declares. What stays with the
+// collector is the schema of its settings, the schema of each operation's parameters and the Kubernetes permissions
+// that it needs.
+// +k8s:openapi-gen=true
 type CollectorCapabilities struct {
 	// roles are where the collector runs: in a cluster next to its workloads, in the hub's cluster,
 	// or both. More values may follow.
@@ -406,6 +421,42 @@ type RefusedType struct {
 	// lastTime is when the last record was refused.
 	// +required
 	LastTime metav1.Time `json:"lastTime,omitzero"`
+}
+
+// CollectorStreamState is the state of a collector's stream. Open enum; more values may follow.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=32
+type CollectorStreamState string
+
+const (
+	// CollectorStreamNone means that the collector doesn't watch, so that no stream runs.
+	CollectorStreamNone CollectorStreamState = "None"
+	// CollectorStreamStarting means that a stream opens and hasn't ended its initial events.
+	CollectorStreamStarting CollectorStreamState = "Starting"
+	// CollectorStreamLive means that the stream ended its initial events.
+	CollectorStreamLive CollectorStreamState = "Live"
+	// CollectorStreamDown means that the stream broke and opens again.
+	CollectorStreamDown CollectorStreamState = "Down"
+)
+
+// CollectorStream is the state of the stream that one role of a collector runs.
+// +k8s:openapi-gen=true
+type CollectorStream struct {
+	// role is the role of the stream.
+	// +required
+	Role CollectorRole `json:"role,omitempty"`
+	// state is the state of the stream: None when the collector doesn't watch, Starting while a stream opens
+	// and hasn't ended its initial events, Live once it ended them, and Down when it broke and opens again.
+	// More values may follow.
+	// +required
+	State CollectorStreamState `json:"state,omitempty"`
+	// since is when the stream entered its state.
+	// +required
+	Since metav1.Time `json:"since,omitzero"`
+	// renewTime is when the stream's worker last renewed this entry. An entry exists only once its worker
+	// renewed it, so a time long past says that the worker is gone.
+	// +required
+	RenewTime metav1.Time `json:"renewTime,omitzero"`
 }
 
 // CollectorStatus is what the operator knows about the collector that a Collector installs.
@@ -475,6 +526,12 @@ type CollectorStatus struct {
 	// +listMapKey=type
 	// +kubebuilder:validation:MaxItems=32
 	Refusals []RefusedType `json:"refusals,omitempty"`
+	// streams are the states of the collector's streams, one for each role that it takes and that the manager runs.
+	// +optional
+	// +listType=map
+	// +listMapKey=role
+	// +kubebuilder:validation:MaxItems=2
+	Streams []CollectorStream `json:"streams,omitempty"`
 	// schedules are the schedules that the operator runs for the collector: those that it declares, each
 	// with the cron expression that spec.triggers sets for it, if it sets one, and with what came of its last
 	// fire.
@@ -506,7 +563,9 @@ type CollectorStatus struct {
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.status.version`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
-// +kubebuilder:printcolumn:name="Last Success",type=date,JSONPath=`.status.lastSuccessTime`
+// +kubebuilder:printcolumn:name="Stream",type=string,JSONPath=`.status.streams[0].state`
+// +kubebuilder:printcolumn:name="Renewed",type=date,JSONPath=`.status.streams[0].renewTime`
+// +kubebuilder:printcolumn:name="Last Success",type=date,priority=1,JSONPath=`.status.lastSuccessTime`
 // +kubebuilder:printcolumn:name="Package",type=string,priority=1,JSONPath=`.spec.package`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="a Collector is named with a DNS-1123 label, which has no dots"

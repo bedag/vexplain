@@ -1,18 +1,59 @@
-# From docs/design/data-plane.md.
+# The rules of the sample playbook container-cves. Each reads only evidence that the built-in collectors make: the
+# finding, an entry of ch.bedag.vexplain.vulnerable-packages.v1alpha1, and for exposed-to-internet the workload's
+# exposure.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: package-removed
+  name: known-exploited                    # a guard: holds a vulnerability open that is known to be exploited
 spec:
-  description: The vulnerable package is removed in a later layer of the image.
-  inputs:
-  - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1alpha1}
-  condition: contents.removedPackages.exists(p, p == finding.packageName)
-  outcome: Pass
-  messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
+  condition: finding.knownExploited
+  outcome: Warn
+  messageExpression: "finding.vulnerabilityID + ' is known to be exploited'"
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: fix-available                      # fails a vulnerability that a version of its package fixes
+spec:
+  condition: "finding.fixState == 'fixed'"
+  outcome: Fail
+  messageExpression: >-
+    'a fix exists: update ' + finding.packageName + (has(finding.fixTarget) ? ' to ' + finding.fixTarget : '')
   properties:
-  - {key: vex.status, valueExpression: "'not_affected'"}
-  - {key: vex.justification, valueExpression: "'component_not_present'"}
+  - {key: vex.status, valueExpression: "'affected'"}
+  - key: vex.action
+    valueExpression: >-
+      'update ' + finding.packageName + (has(finding.fixTarget) ? ' to ' + finding.fixTarget : '')
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: vulnerability-facts                # a note: adds what the source says of each vulnerability, settles nothing
+spec:
+  condition: "true"
+  properties:
+  - key: severity
+    valueExpression: "has(finding.severity) && finding.severity != '' ? finding.severity : 'Unknown'"
+  - key: epss-permille
+    valueExpression: "has(finding.epssPermille) ? string(finding.epssPermille) : 'unknown'"
+  - key: fix-state
+    valueExpression: "has(finding.fixState) && finding.fixState != '' ? finding.fixState : 'unknown'"
+  - key: known-exploited
+    valueExpression: "has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown'"
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: low-severity-no-fix                # skips a low or negligible vulnerability with no fix, unless it is exploited
+spec:
+  condition: >-
+    has(finding.severity) && finding.severity in ['Low', 'Negligible'] &&
+    has(finding.fixState) && finding.fixState in ['not-fixed', 'wont-fix'] &&
+    !(has(finding.knownExploited) && finding.knownExploited)
+  outcome: Skip
+  messageExpression: "finding.severity + ', no fix (' + finding.fixState + '): accepted by policy'"
+  properties:
+  - {key: policy, valueExpression: "'low-severity-no-fix'"}
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -24,14 +65,3 @@ spec:
   condition: exposure.external.exposed
   properties:
   - {key: urgency, valueExpression: "'high'"}
----
-apiVersion: config.vexplain.bedag.ch/v1alpha1
-kind: Rule
-metadata:
-  name: read-only
-spec:
-  inputs:
-  - {name: role, type: example.roles.grants.v1alpha1}
-  condition: role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))
-  outcome: Pass
-  messageExpression: "'only get, list and watch'"

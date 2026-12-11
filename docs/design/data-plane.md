@@ -1,7 +1,9 @@
 # vexplain: the data plane
 
 - **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation, and
-  those of 2026-12-04 were approved with the [collector API](collector-api.md).
+  those of 2026-12-04 were approved with the [collector API](collector-api.md). Those of 2026-12-10, from the owner's
+  data-plane design session, were approved by the owner that day: the kinds' names (sections 2.1, 7.1 and 8.1), a collector out
+  of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -25,7 +27,7 @@ Every record has the same envelope. vexplain reads `subject` and `resources`; ru
 
 ```yaml
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Evidence
+kind: SpokeEvidence                 # on the hub: fleet.vexplain.bedag.ch/v1alpha1, HubEvidence
 metadata:
   name: workloads-f6b60776fd36d890cd03b29706df08f82a3fcfbf   # the source, and a hash of type, subject and source
 type: ch.bedag.vexplain.presence.v1alpha1
@@ -402,23 +404,66 @@ keep their last state and time until the hub reaches it again **[call]**.
 
 ### 6.7 A collector out of reach
 
-Each collector's heartbeat reaches the hub as a record of its own ([collector API](collector-api.md), section 7). When
-that record goes stale, because the collector's stream stopped, the collector died, or its cluster's vexplain died
-while its API server kept serving the old records, the hub treats that collector's records from that cluster as stale
-until the heartbeat is fresh again. Stale records then count as sections 4.2, 6.3 and 6.4 say: they settle nothing,
-and the findings that rest on them are held open, never passed **[call]**.
+Each collector's heartbeat is in its Collector's status, which its cluster's manager renews once a minute for each
+role ([collector API](collector-api.md), section 7; [decision 0022](../decisions/0022-collector-status-and-hub-heartbeats.md)).
+The hub reads each cluster's Collectors into `CollectorHeartbeat`s that only it holds, in the hub API server, and the
+engine and vexplain-mcp read those. A collector whose `renewTime` is older than its grace is **unavailable**:
+its stream stopped, the collector died, or its cluster's vexplain died while its API server kept serving the old
+records. The hub then treats that collector's records from that cluster as **stale** until it is available again.
+Stale records count as sections 4.2, 6.3 and 6.4 say: they settle nothing, and the findings that rest on them are held
+open, never passed **[call]**. The error of such a finding names the collector, its cluster and since when, such as
+"collector workloads on cluster-b unavailable since 09:12, so its records count as stale".
+
+Phase 6 shows each cluster's collectors on that cluster's Spoke, as a summary of its heartbeats:
+
+```console
+$ kubectl get spokes
+NAME        READY   COLLECTORS    AVAILABLE   AGE
+cluster-a   True    Available     4/4         40d
+cluster-b   True    Unavailable   3/4         40d
+cluster-c   False   Unknown       0/0         2d
+```
+
+```yaml
+status:
+  conditions:
+  - type: Ready                       # the hub reaches the cluster with working credentials, as before
+    status: "True"
+    reason: Connected
+  - type: CollectorsAvailable
+    status: "False"
+    reason: Unavailable               # Available | Unavailable | Unknown | None
+    message: "workloads: no heartbeat for 19m (grace 5m), stream was Live"
+  availableCollectors: "3/4"
+  collectors:                         # each Collector of the cluster, as the hub last read its status
+  - name: workloads
+    version: 0.3.1
+    roles:
+    - {role: Spoke, state: Live, renewTime: "2026-12-10T09:12:00Z", available: false}
+```
+
+- **`COLLECTORS`** is the reason of `CollectorsAvailable`, **`AVAILABLE`** how many are, and `kubectl get spokes -o wide`
+  adds the condition's message, which names the unavailable ones and for how long.
+- **Unknown is not Unavailable:** while the hub can't reach a cluster, it can't know its collectors, and the Spoke's
+  `Ready` says why. **None** is a cluster without Collectors.
+- **A Spoke's `Ready` stays about reaching the cluster.** An unavailable collector makes part of the cluster's evidence
+  stale; it doesn't make the cluster unreachable.
+- **Until phase 6,** the hub's own cluster has no Spoke, and the hub reads no remote cluster's Collectors: the hub's
+  collectors show on `kubectl get collectors` and `kubectl get collectorheartbeats`.
 
 ## 7. Results and reports
 
 ### 7.1 One report per resource
 
 Each resource that a playbook reports on has one report in its own namespace on its own cluster, holding the results
-of every playbook and subject that touch it. It follows OpenReports' Report, in vexplain's own API group, so that it
-can move to OpenReports once that API leaves alpha.
+of every playbook and subject that touch it. It follows OpenReports' Report in shape, in vexplain's own API group, so
+that it can move to OpenReports once that API leaves alpha. Its kinds are vexplain's own, `ResourceReport` and
+`ClusterResourceReport`, so that no other group's `reports` is mistaken for it
+([decision 0023](../decisions/0023-names-say-whose-server.md)).
 
 ```yaml
 apiVersion: cluster.vexplain.bedag.ch/v1alpha1
-kind: Report
+kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a
@@ -440,7 +485,7 @@ results:
     urgency: high
 ```
 
-- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterReport` **[call]**. The discovery of the
+- **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterResourceReport` **[call]**. The discovery of the
   resource's cluster says which kinds are cluster-scoped, and gives the report's `apiVersion`, since a result names a
   resource by group and kind. A resource whose kind the cluster doesn't serve, whose namespace disagrees with its kind,
   or whose report name another resource shares, gets no new report, and a report it has becomes one error row that
@@ -461,10 +506,9 @@ results:
   report without the label, unless it needs that report's name **[call]**.
 - **Resource owners read their reports** through a ClusterRole that aggregates into the built-in `view` role.
 - **Owners find the report of a resource** with field selectors on `scope.kind` and `scope.name`, as in
-  `kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop`,
-  rather than with labels: a label value holds at most 63 characters, while a resource's name can hold 253. A lookup
-  reads the namespace's reports to filter them. Docs write the full resource name, since `reports` alone can mean
-  another group's kind.
+  `kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop`, rather than with
+  labels: a label value holds at most 63 characters, while a resource's name can hold 253. A lookup reads the
+  namespace's reports to filter them.
 
 ### 7.2 Built whole, never merged
 
@@ -511,8 +555,13 @@ build on them later **[call]**.
 
 | Mode | Runs on | Serves |
 |---|---|---|
-| spoke | every cluster | `cluster.vexplain.bedag.ch`: `Evidence`, `Report`, `ClusterReport` |
-| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `Evidence`, `Result`, the fleet view |
+| spoke | every cluster | `cluster.vexplain.bedag.ch`: `SpokeEvidence`, `ResourceReport`, `ClusterResourceReport` |
+| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `HubEvidence`, `Result`, `CollectorHeartbeat`, the fleet view |
+
+The kinds' names say whose server holds them, and no resource name is served by both groups
+([decision 0023](../decisions/0023-names-say-whose-server.md)): `kubectl get spokeevidences` (`sev`),
+`kubectl get hubevidences` (`hev`), `kubectl get resourcereports` (`rr`), `kubectl get clusterresourcereports` (`crr`).
+Their columns stay as built: type, subject, source, coverage and age, and on the hub the cluster.
 
 - **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
   registers through an APIService; authentication and authorization are delegated to the cluster's API server, so
@@ -542,14 +591,18 @@ build on them later **[call]**.
 
 ### 8.3 What the hub's credential on a spoke allows
 
-- Get, list and watch on the spoke's `Evidence` and its reports, and create, update and delete on its reports.
+- Get, list and watch on the spoke's `SpokeEvidence` and its reports, and create, update and delete on its reports.
 - Get, list and watch on its Namespaces, for their labels.
+- Get, list and watch on its Collectors, whose status says what each collector declares and whether its streams are
+  alive ([decision 0022](../decisions/0022-collector-status-and-hub-heartbeats.md)). The hub never writes them.
 - Renewing its own token.
 
 Nothing else in the spoke.
 
 ## 9. Testing
 
+- **The samples** in `config/samples` read only evidence that the built-in collectors make, and the end-to-end suite
+  applies them and waits until every Rule and Playbook is Ready, naming the one that isn't and its condition's message.
 - **Unit tests** run the API servers in the process, on SQLite and on PostgreSQL.
 - **One end-to-end test on kind** grows with each phase, with fakes for the layers not built yet. Its scenarios:
   - an SBOM larger than etcd allows is stored and served;

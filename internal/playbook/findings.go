@@ -207,19 +207,25 @@ func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale
 	return own
 }
 
-// staleness says that the findings source named is stale, by r, its newest record: its collector is out of reach, or
-// the record is past its maximum age.
+// staleness says that the findings source named is stale, by r, its newest record: the record is past its maximum age,
+// or its collector is unavailable on the record's cluster since its heartbeat there expired. A collector without a
+// heartbeat there has no such time.
 func (j *judgement) staleness(named string, r *Record) string {
-	switch {
-	case j.in.Fresh(r.Source, r.Cluster):
+	if j.in.Fresh(r.Source, r.Cluster) {
 		return fmt.Sprintf("the findings source %s is stale: its newest record is from %s, past its maximum age of %s",
 			named, r.Time.UTC().Format(time.RFC3339), j.in.MaxAge(j.plan.findings.Type, r.Source))
-	case r.Cluster == "":
-		return fmt.Sprintf("the findings source %s is stale: its collector %s on the hub is out of reach", named, r.Source)
-	default:
-		return fmt.Sprintf("the findings source %s is stale: its collector %s of cluster %s is out of reach", named,
-			r.Source, r.Cluster)
 	}
+	where := "on cluster " + r.Cluster
+	if r.Cluster == "" {
+		where = "on the hub"
+	}
+	since, ok := j.in.Expiry(r.Source, r.Cluster)
+	if !ok {
+		return fmt.Sprintf("the findings source %s is stale: collector %s %s unavailable, with no heartbeat", named,
+			r.Source, where)
+	}
+	return fmt.Sprintf("the findings source %s is stale: collector %s %s unavailable since %s", named, r.Source, where,
+		since.UTC().Format(time.RFC3339))
 }
 
 // origin names where record r came from: its source, and the cluster it came from unless the hub produced it.

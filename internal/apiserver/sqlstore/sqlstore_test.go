@@ -41,7 +41,7 @@ import (
 
 var (
 	opts    = store.Options{History: 100, Buffer: 100}
-	reports = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "reports"}
+	reports = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "resourcereports"}
 	// databases are the databases that a test opens stores in: SQLite, and the PostgreSQL of make test-postgres,
 	// without which the test skips.
 	databases = []database{

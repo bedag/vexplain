@@ -63,9 +63,9 @@ var groups = []struct {
 	scopes  map[string]bool // resource: namespaced
 }{
 	{clusterv1alpha1.SchemeGroupVersion, cluster.Install, cluster.Kinds(),
-		map[string]bool{"evidences": false, "reports": true, "clusterreports": false}},
+		map[string]bool{"spokeevidences": false, "resourcereports": true, "clusterresourcereports": false}},
 	{fleetv1alpha1.SchemeGroupVersion, fleet.Install, fleet.Kinds(),
-		map[string]bool{"evidences": false, "results": false, "ledgerentries": false}},
+		map[string]bool{"hubevidences": false, "results": false, "ledgerentries": false, "collectorheartbeats": false}},
 }
 
 // kindOf returns the kind, of either group, that obj is.
@@ -83,9 +83,9 @@ func kindOf(t *testing.T, obj runtime.Object) registry.Kind {
 }
 
 // evidence returns a valid Evidence of the cluster group.
-func evidence() *clusterv1alpha1.Evidence {
+func evidence() *clusterv1alpha1.SpokeEvidence {
 	deployment := clusterv1alpha1.ObjectRef{Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop}
-	e := &clusterv1alpha1.Evidence{
+	e := &clusterv1alpha1.SpokeEvidence{
 		Type:            sbomType,
 		Source:          workloads,
 		Time:            metav1.NewTime(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)),
@@ -107,7 +107,7 @@ type record struct {
 // evidenceOfEachGroup returns a valid Evidence of each group, whose data is raw.
 func evidenceOfEachGroup(raw []byte) []record {
 	c := evidence()
-	f := &fleetv1alpha1.Evidence{
+	f := &fleetv1alpha1.HubEvidence{
 		Cluster: ptr.To("cluster-a"),
 		Type:    c.Type,
 		Source:  c.Source,
@@ -122,8 +122,8 @@ func evidenceOfEachGroup(raw []byte) []record {
 }
 
 // report returns a valid report in team-a about the Deployment shop there.
-func report() *clusterv1alpha1.Report {
-	return &clusterv1alpha1.Report{
+func report() *clusterv1alpha1.ResourceReport {
+	return &clusterv1alpha1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Name: "deployment-shop", Namespace: teamA},
 		Scope:      clusterv1alpha1.ReportScope{APIVersion: "apps/v1", Kind: "Deployment", Namespace: ptr.To(teamA), Name: shop},
 		Summary: clusterv1alpha1.ReportSummary{
@@ -136,25 +136,25 @@ func report() *clusterv1alpha1.Report {
 func TestValidateRefusesWhatTheOpenAPIRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		change  string
-		mutate  func(*clusterv1alpha1.Evidence)
+		mutate  func(*clusterv1alpha1.SpokeEvidence)
 		errType field.ErrorType
 		field   string
 	}{
-		{"none", func(*clusterv1alpha1.Evidence) {}, "", ""},
-		{"source of 64 characters", func(e *clusterv1alpha1.Evidence) { e.Source = strings.Repeat("s", 64) },
+		{"none", func(*clusterv1alpha1.SpokeEvidence) {}, "", ""},
+		{"source of 64 characters", func(e *clusterv1alpha1.SpokeEvidence) { e.Source = strings.Repeat("s", 64) },
 			field.ErrorTypeTooLong, "source"},
-		{"no type", func(e *clusterv1alpha1.Evidence) { e.Type = "" }, field.ErrorTypeRequired, "type"},
-		{"type Not.A.Type", func(e *clusterv1alpha1.Evidence) { e.Type = "Not.A.Type" }, field.ErrorTypeInvalid, "type"},
-		{"coveragePercent 101", func(e *clusterv1alpha1.Evidence) { e.CoveragePercent = ptr.To[int32](101) },
+		{"no type", func(e *clusterv1alpha1.SpokeEvidence) { e.Type = "" }, field.ErrorTypeRequired, "type"},
+		{"type Not.A.Type", func(e *clusterv1alpha1.SpokeEvidence) { e.Type = "Not.A.Type" }, field.ErrorTypeInvalid, "type"},
+		{"coveragePercent 101", func(e *clusterv1alpha1.SpokeEvidence) { e.CoveragePercent = ptr.To[int32](101) },
 			field.ErrorTypeInvalid, "coveragePercent"},
-		{"4097 resources", func(e *clusterv1alpha1.Evidence) { e.Resources = slices.Repeat(e.Resources, 4097) },
+		{"4097 resources", func(e *clusterv1alpha1.SpokeEvidence) { e.Resources = slices.Repeat(e.Resources, 4097) },
 			field.ErrorTypeTooMany, "resources"},
-		{"a zero time", func(e *clusterv1alpha1.Evidence) { e.Time = metav1.Time{} }, field.ErrorTypeRequired, "time"},
-		{"no data", func(e *clusterv1alpha1.Evidence) { e.Data = runtime.RawExtension{} }, field.ErrorTypeRequired, "data"},
-		{"data text", func(e *clusterv1alpha1.Evidence) { e.Data.Raw = []byte(`"text"`) }, field.ErrorTypeTypeInvalid, "data"},
-		{"subject.kind empty", func(e *clusterv1alpha1.Evidence) { e.Subject.Kind = "" },
+		{"a zero time", func(e *clusterv1alpha1.SpokeEvidence) { e.Time = metav1.Time{} }, field.ErrorTypeRequired, "time"},
+		{"no data", func(e *clusterv1alpha1.SpokeEvidence) { e.Data = runtime.RawExtension{} }, field.ErrorTypeRequired, "data"},
+		{"data text", func(e *clusterv1alpha1.SpokeEvidence) { e.Data.Raw = []byte(`"text"`) }, field.ErrorTypeTypeInvalid, "data"},
+		{"subject.kind empty", func(e *clusterv1alpha1.SpokeEvidence) { e.Subject.Kind = "" },
 			field.ErrorTypeRequired, "subject.kind"},
-		{"name Shop_1", func(e *clusterv1alpha1.Evidence) { e.Name = "Shop_1" }, field.ErrorTypeInvalid, "metadata.name"},
+		{"name Shop_1", func(e *clusterv1alpha1.SpokeEvidence) { e.Name = "Shop_1" }, field.ErrorTypeInvalid, "metadata.name"},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
 			e := evidence()
@@ -312,7 +312,7 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 	listed, err := reports.List(genericapirequest.WithNamespace(t.Context(), metav1.NamespaceAll),
 		&metainternalversion.ListOptions{FieldSelector: fields.OneTermEqualSelector("metadata.namespace", teamA)})
 	require.NoError(t, err)
-	items := listed.(*clusterv1alpha1.ReportList).Items
+	items := listed.(*clusterv1alpha1.ResourceReportList).Items
 	require.Len(t, items, 1)
 	require.Equal(t, map[string]string{appLabel: shop}, items[0].Labels)
 }
@@ -320,14 +320,14 @@ func TestNewStoreValidatesOnCreateAndUpdate(t *testing.T) {
 func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
 	image := clusterv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	fresh := metav1.NewTime(time.Now().Add(-5 * time.Minute))
-	clusterEvidence := func(coverage *int32) *clusterv1alpha1.Evidence {
+	clusterEvidence := func(coverage *int32) *clusterv1alpha1.SpokeEvidence {
 		e := evidence()
 		e.Subject, e.Time, e.CoveragePercent = image, fresh, coverage
 		e.Identify()
 		return e
 	}
-	fleetEvidence := func(coverage *int32) *fleetv1alpha1.Evidence {
-		e := &fleetv1alpha1.Evidence{
+	fleetEvidence := func(coverage *int32) *fleetv1alpha1.HubEvidence {
+		e := &fleetv1alpha1.HubEvidence{
 			Cluster: ptr.To("local"), Type: sbomType, Source: workloads, Time: fresh, CoveragePercent: coverage,
 			Subject: fleetv1alpha1.ObjectRef{Group: image.Group, Kind: image.Kind, Name: image.Name},
 		}
@@ -345,11 +345,11 @@ func TestTheEvidenceTableShowsItsColumns(t *testing.T) {
 		cells   []any
 	}{
 		{"cluster", cluster.Install, clusterv1alpha1.SchemeGroupVersion, clusterEvidence(ptr.To[int32](100)), clusterEvidence(nil),
-			&clusterv1alpha1.EvidenceList{Items: []clusterv1alpha1.Evidence{*clusterEvidence(nil), *clusterEvidence(nil)}},
+			&clusterv1alpha1.SpokeEvidenceList{Items: []clusterv1alpha1.SpokeEvidence{*clusterEvidence(nil), *clusterEvidence(nil)}},
 			[]string{nameColumn, "Type", "Subject", "Source", "Coverage", "Age"},
 			[]any{sbomType, "Image.vexplain.bedag.ch/sha256:aa11", workloads, "100%", "5m"}},
 		{"fleet", fleet.Install, fleetv1alpha1.SchemeGroupVersion, fleetEvidence(ptr.To[int32](100)), fleetEvidence(nil),
-			&fleetv1alpha1.EvidenceList{Items: []fleetv1alpha1.Evidence{*fleetEvidence(nil), *fleetEvidence(nil)}},
+			&fleetv1alpha1.HubEvidenceList{Items: []fleetv1alpha1.HubEvidence{*fleetEvidence(nil), *fleetEvidence(nil)}},
 			[]string{nameColumn, "Type", "Subject", "Source", "Cluster", "Coverage", "Age"},
 			[]any{sbomType, "Image.vexplain.bedag.ch/sha256:aa11", workloads, "local", "100%", "5m"}},
 	} {
@@ -423,7 +423,7 @@ func TestACreateOnlyKindRefusesAnUpdate(t *testing.T) {
 		}
 		require.True(t, apierrors.IsInvalid(err), err)
 		require.ErrorContains(t, err, "is written once")
-		for _, changed := range []*clusterv1alpha1.Report{report(), labelled} {
+		for _, changed := range []*clusterv1alpha1.ResourceReport{report(), labelled} {
 			require.Equal(t, field.ErrorList{field.Forbidden(nil, "is written once")},
 				reports.UpdateStrategy.ValidateUpdate(ctx, changed, report()))
 		}

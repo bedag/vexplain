@@ -236,12 +236,13 @@ func entries(names []string) []configv1alpha1.PlaybookRule {
 	return out
 }
 
-// input is what a judgement of subject on resources reads: ev, now, and the maximum ages and the collectors' freshness
-// of f's catalog.
+// input is what a judgement of subject on resources reads: ev, now, and the maximum ages, the collectors' freshness and
+// their heartbeats' expiries of f's catalog.
 func (f fixtures) input(ev *playbooktest.Evidence, subject playbook.Ref, resources ...playbook.Ref) playbook.Input {
 	return playbook.Input{
 		Subject: subject, Resources: resources, Evidence: ev, Now: now, MaxAge: f.catalog.MaxAge,
-		Fresh: func(source, cluster string) bool { return f.catalog.Fresh(source, cluster, now) },
+		Fresh:  func(source, cluster string) bool { return f.catalog.Fresh(source, cluster, now) },
+		Expiry: f.catalog.Expiry,
 	}
 }
 
@@ -757,26 +758,36 @@ func TestATypeOfSeveralSubjectKindsBindsEachResourcesRecord(t *testing.T) {
 // A collector whose heartbeat is stale or gone could no longer say that its records still hold: they count as stale,
 // whatever their maximum age.
 func TestARecordOfACollectorOutOfReachDoesntSettle(t *testing.T) {
-	t.Run("an input's record", func(t *testing.T) {
-		f := roleReview()
-		f.catalog.SetFresh(rbac, clusterA, false)
-		require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: warn, Message: unsettled},
-			f.verdict(t, viewerEvidence(t), viewer))
-	})
+	f := roleReview()
+	f.catalog.SetFresh(rbac, clusterA, false)
+	require.Equal(t, playbook.Verdict{Resource: viewer, Outcome: warn, Message: unsettled},
+		f.verdict(t, viewerEvidence(t), viewer))
+}
+
+// A findings source whose collector is unavailable says which collector, on which cluster, and since when: the expiry
+// of the collector's last renewal there.
+func TestStaleReasonNamesCollectorClusterAndSince(t *testing.T) {
 	shop := deploymentRef(clusterA, "shop")
+	const stale = "the findings source example.vulnerable-packages.v1alpha1 is stale: "
+	expiry := time.Date(2026, 11, 28, 9, 12, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name, cluster, message string
+		name, cluster string
+		expiry        time.Time // zero: the catalog holds no heartbeat of the collector there
+		message       string
 	}{
-		{"the findings source of the hub's collector", "",
-			"the findings source example.vulnerable-packages.v1alpha1 is stale: its collector scanner on the hub is out of reach"},
-		{"the findings source of a cluster's collector", clusterB,
-			"the findings source example.vulnerable-packages.v1alpha1 is stale: its collector scanner of cluster cluster-b " +
-				"is out of reach"},
+		{"a cluster's collector", clusterB, expiry,
+			stale + "collector workloads on cluster cluster-b unavailable since 2026-11-28T09:12:00Z"},
+		{"the hub's collector", "", expiry, stale + "collector workloads on the hub unavailable since 2026-11-28T09:12:00Z"},
+		{"a collector without a heartbeat", clusterB, time.Time{},
+			stale + "collector workloads on cluster cluster-b unavailable, with no heartbeat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cves()
-			f.catalog.SetFresh("scanner", tc.cluster, false)
-			findings := record(t, image, "scanner", `{"vulnerabilities": []}`)
+			f.catalog.SetFresh("workloads", tc.cluster, false)
+			if !tc.expiry.IsZero() {
+				f.catalog.SetExpiry("workloads", tc.cluster, tc.expiry)
+			}
+			findings := record(t, image, "workloads", `{"vulnerabilities": []}`)
 			findings.Cluster, findings.CoveragePercent = tc.cluster, ptr.To[int32](100)
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, findings)
@@ -897,6 +908,19 @@ func TestAJudgementWithoutTheCollectorsFreshnessIsRefused(t *testing.T) {
 	in.Fresh = nil
 	got, err := f.compile(t).Judge(t.Context(), in)
 	require.EqualError(t, err, "the judgement needs Input.Fresh, without which it can't tell a collector out of reach")
+	require.Empty(t, got.Verdicts)
+	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
+}
+
+// Without when the collectors' heartbeats went stale, a stale findings source couldn't say since when.
+func TestAJudgementWithoutTheCollectorsExpiriesIsRefused(t *testing.T) {
+	f := roleReview()
+	ev := viewerEvidence(t)
+	in := f.input(ev, viewer, viewer)
+	in.Expiry = nil
+	got, err := f.compile(t).Judge(t.Context(), in)
+	require.EqualError(t, err,
+		"the judgement needs Input.Expiry, without which it can't say since when a collector is unavailable")
 	require.Empty(t, got.Verdicts)
 	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
 }

@@ -75,12 +75,12 @@ func EvidenceName(evidenceType string, subject ObjectRef, source string) string 
 }
 
 // DerivedLabels returns the labels that e's fields give it: LabelSource.
-func (e Evidence) DerivedLabels() map[string]string {
+func (e SpokeEvidence) DerivedLabels() map[string]string {
 	return map[string]string{LabelSource: e.Source}
 }
 
 // Identify sets e's name and derived labels from its fields, keeping the labels that others set.
-func (e *Evidence) Identify() {
+func (e *SpokeEvidence) Identify() {
 	e.Name = EvidenceName(e.Type, e.Subject, e.Source)
 	if e.Labels == nil {
 		e.Labels = map[string]string{}
@@ -88,13 +88,13 @@ func (e *Evidence) Identify() {
 	maps.Copy(e.Labels, e.DerivedLabels())
 }
 
-// Evidence is one record that a collector delivered about a subject. It is cluster-scoped.
+// SpokeEvidence is one record that a collector delivered about a subject. It is cluster-scoped.
 //
-// Its name is a DNS subdomain. Evidence keeps no managed fields, so that the API server never walks bulky data to
+// Its name is a DNS subdomain. SpokeEvidence keeps no managed fields, so that the API server never walks bulky data to
 // track them on an update or a patch: writers create or update bulky evidence, and the server refuses a server-side apply
-// of an Evidence.
+// of a SpokeEvidence.
 // +kubebuilder:object:root=true
-type Evidence struct {
+type SpokeEvidence struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.
 	// +optional
@@ -142,13 +142,13 @@ type Evidence struct {
 	BinaryData []byte `json:"binaryData,omitempty"`
 }
 
-// EvidenceList is a list of Evidence.
+// SpokeEvidenceList is a list of SpokeEvidence.
 // +kubebuilder:object:root=true
-type EvidenceList struct {
+type SpokeEvidenceList struct {
 	metav1.TypeMeta `json:",inline"`
 	// +optional
 	metav1.ListMeta `json:"metadata,omitzero"`
 	// items are the records.
 	// +optional
-	Items []Evidence `json:"items"`
+	Items []SpokeEvidence `json:"items"`
 }

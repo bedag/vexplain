@@ -23,6 +23,7 @@ import (
 
 // GroupKind names a kind by its API group and its name: a Kubernetes kind, or, for a subject, a kind that a collector
 // introduces.
+// +k8s:openapi-gen=true
 type GroupKind struct {
 	// group is the API group of the kind. Absent, it is the core group.
 	// +optional

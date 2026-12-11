@@ -43,7 +43,6 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // AnnotationCopyOf is on a copy: the name of the spoke's record that it copies.
@@ -56,15 +55,17 @@ const (
 	pageSize       = 500
 )
 
-// The copier reads the hub's own cluster's evidence through its spoke API server, and writes the copies into the hub's.
-// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=get;list;watch;create;update;delete
+// The copier reads the hub's own cluster's evidence through its spoke API server, and writes the copies into the hub's,
+// where it reads the heartbeats of the cluster's collectors.
+// +kubebuilder:rbac:groups=cluster.vexplain.bedag.ch,resources=spokeevidences,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=list;watch
 
 // Options are what a Copier reads and writes through.
 type Options struct {
 	Spoke     client.WithWatch                          // the hub's own cluster, whose spoke API server serves its evidence
 	Hub       client.Client                             // writes the hub API server
-	HubReader client.Reader                             // lists it, metadata-only
+	HubReader client.WithWatch                          // lists the copies, metadata-only, and watches the heartbeats
 	Cluster   func(ctx context.Context) (string, error) // the hub's own cluster's name, as clusters.Local gives it
 	APIPoll   time.Duration                             // how often it probes before it starts; 0: 10 seconds
 	// SweepEvery is how often it checks the copies against the records; 0: 10 minutes.
@@ -80,12 +81,12 @@ type Copier struct {
 	opts  Options
 	queue workqueue.TypedRateLimitingInterface[string] // the names of the spoke's records
 	store toolscache.Store                             // the names of the spoke's records, from the informer
+	beats toolscache.Store                             // the hub's heartbeats, from their informer
 
 	mu      sync.Mutex
 	cluster string                       // the hub's own cluster's name, as the last sweep read it
 	held    map[string]map[string]string // by spoke record, the copies that the hub holds of it, with their digests
-	beats   map[string]map[kindKey]bool  // by heartbeat, the kinds that it introduces with scope Fleet
-	fleet   map[kindKey]bool             // the union of beats
+	fleet   map[kindKey]bool             // the kinds that the heartbeats of the cluster introduce with scope Fleet
 }
 
 // New returns a Copier over opts.
@@ -96,7 +97,6 @@ func New(opts Options) *Copier {
 		opts:  opts,
 		queue: workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
 		held:  map[string]map[string]string{},
-		beats: map[string]map[kindKey]bool{},
 		fleet: map[kindKey]bool{},
 	}
 }
@@ -106,8 +106,9 @@ func (c *Copier) NeedLeaderElection() bool { return true }
 
 // Start copies until ctx ends, and returns nil then, also while it waits for the API servers: the manager never exits
 // for one that doesn't serve yet, as on a fresh install. It probes both every APIPoll until they answer, reads the
-// copies it holds, sweeps them, reads the heartbeats, which say which kinds are fleet-wide, and then copies each record,
-// and sweeps again every 10 minutes.
+// heartbeats of the cluster's collectors in the hub, which say which kinds are fleet-wide, reads the copies it holds,
+// sweeps them, and then copies each record, and sweeps again every 10 minutes. A change of the kinds that the
+// heartbeats introduce with scope Fleet copies every record again.
 func (c *Copier) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("copier"))
 	var running sync.WaitGroup
@@ -116,7 +117,8 @@ func (c *Copier) Start(ctx context.Context) error {
 	if !c.probed(ctx) {
 		return nil
 	}
-	informer := toolscache.NewSharedIndexInformer(c.listWatch(), spokeMetadata(), 0, toolscache.Indexers{})
+	informer := toolscache.NewSharedIndexInformer(listWatch(c.opts.Spoke, func() client.ObjectList { return spokeList() }),
+		spokeMetadata(), 0, toolscache.Indexers{})
 	_, err := informer.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 		AddFunc:    c.enqueue,
 		UpdateFunc: func(_, obj any) { c.enqueue(obj) },
@@ -126,20 +128,31 @@ func (c *Copier) Start(ctx context.Context) error {
 		return err
 	}
 	c.store = informer.GetStore()
+	beats := toolscache.NewSharedIndexInformer(listWatch(c.opts.HubReader,
+		func() client.ObjectList { return &fleetv1alpha1.CollectorHeartbeatList{} }),
+		&fleetv1alpha1.CollectorHeartbeat{}, 0, toolscache.Indexers{})
+	refleet := func(any) {
+		if c.refleet() {
+			c.enqueueAll()
+		}
+	}
+	if _, err := beats.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
+		AddFunc: refleet, UpdateFunc: func(_, obj any) { refleet(obj) }, DeleteFunc: refleet,
+	}); err != nil {
+		return err
+	}
+	c.beats = beats.GetStore()
 	running.Go(func() { informer.RunWithContext(ctx) })
-	if !toolscache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
+	running.Go(func() { beats.RunWithContext(ctx) })
+	// Every heartbeat is read before a record is copied: a record of a fleet-wide kind copied without its heartbeat
+	// would be copied under a name with its cluster, and its right copy deleted.
+	if !toolscache.WaitForCacheSync(ctx.Done(), informer.HasSynced, beats.HasSynced) {
 		return nil
 	}
+	c.refleet()
 	// What the hub holds comes first, so that an unchanged record writes nothing after a restart.
 	if wait.PollUntilContextCancel(ctx, c.opts.APIPoll, true, func(ctx context.Context) (bool, error) {
 		return c.sweep(ctx, true), nil
-	}) != nil {
-		return nil
-	}
-	// Every heartbeat is read before a record is copied: a record of a fleet-wide kind copied without its heartbeat
-	// would be copied under a name with its cluster, and its right copy deleted.
-	if wait.PollUntilContextCancel(ctx, c.opts.APIPoll, true, func(ctx context.Context) (bool, error) {
-		return c.loadHeartbeats(ctx), nil
 	}) != nil {
 		return nil
 	}
@@ -181,33 +194,34 @@ func (c *Copier) probed(ctx context.Context) bool {
 
 func spokeMetadata() *metav1.PartialObjectMetadata {
 	m := &metav1.PartialObjectMetadata{}
-	m.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("Evidence"))
+	m.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidence"))
 	return m
 }
 
 func spokeList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(clusterv1alpha1.SchemeGroupVersion.WithKind("SpokeEvidenceList"))
 	return l
 }
 
 func hubList() *metav1.PartialObjectMetadataList {
 	l := &metav1.PartialObjectMetadataList{}
-	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("EvidenceList"))
+	l.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("HubEvidenceList"))
 	return l
 }
 
-// listWatch lists and watches the spoke's records metadata-only. A list carries the reflector's limit and continue
-// token as its own, since a client's list options would otherwise replace them with none.
-func (c *Copier) listWatch() *toolscache.ListWatch {
+// listWatch lists and watches through c the objects of the lists that newList returns, such as the spoke's records
+// metadata-only. A list carries the reflector's limit and continue token as its own, since a client's list options
+// would otherwise replace them with none.
+func listWatch(c client.WithWatch, newList func() client.ObjectList) *toolscache.ListWatch {
 	return &toolscache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
-			list := spokeList()
-			err := c.opts.Spoke.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit, Continue: options.Continue})
+			list := newList()
+			err := c.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit, Continue: options.Continue})
 			return list, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-			return c.opts.Spoke.Watch(ctx, spokeList(), &client.ListOptions{Raw: &options})
+			return c.Watch(ctx, newList(), &client.ListOptions{Raw: &options})
 		},
 	}
 }
@@ -240,50 +254,18 @@ func (c *Copier) work(ctx context.Context) {
 	}
 }
 
-// loadHeartbeats reads the cluster's heartbeats, and says whether it read every one.
-func (c *Copier) loadHeartbeats(ctx context.Context) bool {
-	ok := true
-	for _, key := range c.store.ListKeys() {
-		obj, found, _ := c.store.GetByKey(key)
-		if !found {
-			continue
-		}
-		if source := obj.(*metav1.PartialObjectMetadata).Labels[clusterv1alpha1.LabelSource]; key == heartbeatName(source) {
-			if err := c.reconcile(ctx, key); err != nil {
-				logf.FromContext(ctx).Error(err, "Could not read a heartbeat, trying again", "record", key)
-				ok = false
-			}
-		}
-	}
-	return ok
-}
-
-// heartbeatName is the name of the record of evidence.TypeCollector that source's Collector has in the spoke.
-func heartbeatName(source string) string {
-	return clusterv1alpha1.EvidenceName(evidence.TypeCollector, clusterv1alpha1.ObjectRef{
-		Group: ptr.To(configv1alpha1.GroupVersion.Group), Kind: "Collector", Name: source}, source)
-}
-
 // reconcile makes the hub's copy of the spoke's record name equal to it: written when its digest differs, and deleted
 // when the record is gone.
 func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if name == "" { // a copy that names no record
 		return c.drop(ctx, name, "")
 	}
-	var e clusterv1alpha1.Evidence
+	var e clusterv1alpha1.SpokeEvidence
 	switch err := c.opts.Spoke.Get(ctx, client.ObjectKey{Name: name}, &e); {
 	case apierrors.IsNotFound(err):
-		if c.setHeartbeat(name, nil) {
-			c.enqueueAll()
-		}
 		return c.drop(ctx, name, "")
 	case err != nil:
 		return err
-	}
-	if e.Type == evidence.TypeCollector {
-		if c.setHeartbeat(name, fleetKinds(&e)) {
-			c.enqueueAll()
-		}
 	}
 	digest, err := digestOf(&e)
 	if err != nil {
@@ -325,7 +307,7 @@ func (c *Copier) drop(ctx context.Context, name, keep string) error {
 		if copyName == keep {
 			continue
 		}
-		err := client.IgnoreNotFound(c.opts.Hub.Delete(ctx, &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}}))
+		err := client.IgnoreNotFound(c.opts.Hub.Delete(ctx, &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: copyName}}))
 		if err != nil {
 			return err
 		}
@@ -336,46 +318,31 @@ func (c *Copier) drop(ctx context.Context, name, keep string) error {
 	return nil
 }
 
-// setHeartbeat records the kinds that the heartbeat name introduces as fleet-wide, none for nil, and says whether the
-// kinds that the cluster's heartbeats introduce changed.
-func (c *Copier) setHeartbeat(name string, kinds map[kindKey]bool) bool {
+// refleet takes the kinds that the heartbeats of the cluster, as it is named now, introduce with scope Fleet, and says
+// whether they changed. It reads under the lock that guards the cluster's name, so that a rename between its read and
+// its write can't leave the kinds of the old name.
+func (c *Copier) refleet() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if kinds == nil {
-		delete(c.beats, name)
-	} else {
-		c.beats[name] = kinds
+	fleet := map[kindKey]bool{}
+	for _, obj := range c.beats.List() {
+		h := obj.(*fleetv1alpha1.CollectorHeartbeat)
+		if h.Cluster != c.cluster || h.Declaration == nil {
+			continue
+		}
+		for _, k := range h.Declaration.Kinds {
+			if k.Scope == configv1alpha1.KindScopeFleet {
+				fleet[kindKey{k.Group, k.Kind}] = true
+			}
+		}
 	}
-	union := map[kindKey]bool{}
-	for _, k := range c.beats {
-		maps.Copy(union, k)
-	}
-	changed := !maps.Equal(union, c.fleet)
-	c.fleet = union
+	changed := !maps.Equal(fleet, c.fleet)
+	c.fleet = fleet
 	return changed
 }
 
-// fleetKinds returns the kinds that the heartbeat e introduces with scope Fleet; none, for one that doesn't decode.
-func fleetKinds(e *clusterv1alpha1.Evidence) map[kindKey]bool {
-	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
-	if err != nil {
-		return map[kindKey]bool{}
-	}
-	d, err := records.DeclarationFrom(data)
-	if err != nil {
-		return map[kindKey]bool{}
-	}
-	out := map[kindKey]bool{}
-	for _, k := range d.Kinds {
-		if k.Scope == configv1alpha1.KindScopeFleet {
-			out[kindKey{k.Group, k.Kind}] = true
-		}
-	}
-	return out
-}
-
 // digestOf is the digest of the record e: the one it carries, and else the one that its writer would have set.
-func digestOf(e *clusterv1alpha1.Evidence) (string, error) {
+func digestOf(e *clusterv1alpha1.SpokeEvidence) (string, error) {
 	if d := e.Annotations[records.AnnotationDigest]; d != "" {
 		return d, nil
 	}
@@ -396,12 +363,12 @@ func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
 
 // copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
 // the subject is of a kind in fleet.
-func (c *Copier) copyOf(e *clusterv1alpha1.Evidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.Evidence {
+func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.HubEvidence {
 	cluster := c.clusterName()
 	ref := func(r clusterv1alpha1.ObjectRef) fleetv1alpha1.ObjectRef {
 		return fleetv1alpha1.ObjectRef{Cluster: &cluster, Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 	}
-	cp := &fleetv1alpha1.Evidence{
+	cp := &fleetv1alpha1.HubEvidence{
 		Cluster: &cluster, Type: e.Type, Source: e.Source, Time: e.Time, CoveragePercent: e.CoveragePercent,
 		Subject: ref(e.Subject), Data: e.Data, BinaryData: e.BinaryData,
 	}
@@ -448,6 +415,9 @@ func (c *Copier) sweep(ctx context.Context, full bool) bool {
 	}
 	renamed := name != c.clusterName()
 	c.setCluster(name)
+	if renamed {
+		c.refleet() // the sweep copies every record again
+	}
 	held, err := c.listHeld(ctx)
 	if err != nil {
 		log.Error(err, "Could not list the copies, trying again")

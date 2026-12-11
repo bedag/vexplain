@@ -92,7 +92,7 @@ func write(t *testing.T, c client.Client, r collector.Record, source, cluster st
 	t.Helper()
 	e, err := records.FleetEvidence(r, source, cluster)
 	require.NoError(t, err)
-	var held fleetv1alpha1.Evidence
+	var held fleetv1alpha1.HubEvidence
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(e), &held); err != nil {
 		require.NoError(t, client.IgnoreNotFound(err))
 		require.NoError(t, c.Create(t.Context(), e))
@@ -103,15 +103,51 @@ func write(t *testing.T, c client.Client, r collector.Record, source, cluster st
 	return e.Name
 }
 
-// heartbeat stores the heartbeat of the collector source from cluster, renewed at renewed, which declares produces.
+// heartbeat stores the CollectorHeartbeat of the collector source from cluster, "" for the hub's own, whose one stream
+// was renewed at renewed and which declares produces, and writes it again when it is there.
 func heartbeat(t *testing.T, c client.Client, source, cluster string, renewed time.Time, produces ...collector.EvidenceType) {
 	t.Helper()
-	d := records.DeclarationOf(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: source}},
-		&records.Declared{Version: "1.0.0", Capabilities: collector.Capabilities{Produces: produces}},
-		records.Stream{State: "Live", Since: renewed})
-	r, err := records.Heartbeat(source, d, renewed)
-	require.NoError(t, err)
-	write(t, c, r, source, cluster)
+	role, where := configv1alpha1.CollectorRoleSpoke, cluster
+	if cluster == "" {
+		role, where = configv1alpha1.CollectorRoleHub, "local"
+	}
+	declared := &configv1alpha1.CollectorCapabilities{Watch: configv1alpha1.CollectorWatchSupported}
+	for _, p := range produces {
+		t := configv1alpha1.ProducedType{Type: p.Type, Subjects: groupKinds(p.Subjects)}
+		if seconds := int64(p.MaxAge / time.Second); seconds != 0 {
+			t.MaxAgeSeconds = &seconds
+		}
+		if len(p.Schema) > 0 {
+			t.Schema = ptr.To(string(p.Schema))
+		}
+		declared.Produces = append(declared.Produces, t)
+	}
+	b := &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(where, source)},
+		Cluster:    where, Collector: source, GraceSeconds: int32(grace / time.Second), Declaration: declared,
+		Streams: []configv1alpha1.CollectorStream{{Role: role, State: configv1alpha1.CollectorStreamLive,
+			Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}},
+	}
+	var held fleetv1alpha1.CollectorHeartbeat
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(b), &held); err != nil {
+		require.NoError(t, client.IgnoreNotFound(err))
+		require.NoError(t, c.Create(t.Context(), b))
+		return
+	}
+	b.ResourceVersion = held.ResourceVersion
+	require.NoError(t, c.Update(t.Context(), b))
+}
+
+// groupKinds returns kinds as a heartbeat holds them.
+func groupKinds(kinds []schema.GroupKind) []configv1alpha1.GroupKind {
+	out := make([]configv1alpha1.GroupKind, len(kinds))
+	for i, k := range kinds {
+		out[i] = configv1alpha1.GroupKind{Kind: k.Kind}
+		if k.Group != "" {
+			out[i].Group = ptr.To(k.Group)
+		}
+	}
+	return out
 }
 
 // about returns a record of evidenceType about subject, made at made, with data.
@@ -155,7 +191,7 @@ func TestRecordsAreReadByTheirSubjectAndType(t *testing.T) {
 	name := write(t, c, about(sbom, firstImage, now, bulky), scanner, "")
 	write(t, c, about(sbom, otherImage, now, `{"packages": []}`), scanner, "")
 	write(t, c, about(attest, firstImage, now, `{"verdict": "good"}`), scanner, "")
-	var stored fleetv1alpha1.Evidence
+	var stored fleetv1alpha1.HubEvidence
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: name}, &stored))
 	require.NotEmpty(t, stored.BinaryData, "the record is stored gzipped")
 
@@ -188,7 +224,7 @@ func (l listsAnother) List(ctx context.Context, list client.ObjectList, opts ...
 	if err := l.WithWatch.List(ctx, list, opts...); err != nil {
 		return err
 	}
-	if held, ok := list.(*fleetv1alpha1.EvidenceList); ok && len(held.Items) > 0 {
+	if held, ok := list.(*fleetv1alpha1.HubEvidenceList); ok && len(held.Items) > 0 {
 		another := held.Items[0].DeepCopy()
 		another.Name, another.Subject = "another", fleetOf(otherImage)
 		held.Items = append(held.Items, *another)
@@ -316,7 +352,8 @@ func TestStalenessAgreesWithTheEngine(t *testing.T) {
 			Time: got[0].Time, Subject: subject, Data: map[string]any{"verdict": "good"}})
 		judgement, err := plan.Judge(t.Context(), playbook.Input{
 			Subject: subject, Resources: []playbook.Ref{subject}, Evidence: ev, Now: now, MaxAge: engineCatalog.MaxAge,
-			Fresh: func(source, cluster string) bool { return engineCatalog.Fresh(source, cluster, now) },
+			Fresh:  func(source, cluster string) bool { return engineCatalog.Fresh(source, cluster, now) },
+			Expiry: engineCatalog.Expiry,
 		})
 		require.NoError(t, err)
 		require.Len(t, judgement.Verdicts, 1)
@@ -329,17 +366,13 @@ func TestStalenessAgreesWithTheEngine(t *testing.T) {
 // gathered returns the catalog of the heartbeats in the hub of c, as the engine's hub gathers it at now.
 func gathered(t *testing.T, c client.Client) *catalog.Catalog {
 	t.Helper()
-	var list fleetv1alpha1.EvidenceList
-	require.NoError(t, c.List(t.Context(), &list,
-		client.MatchingLabels{fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(sdkevidence.TypeCollector)}))
+	var list fleetv1alpha1.CollectorHeartbeatList
+	require.NoError(t, c.List(t.Context(), &list))
 	cat := catalog.New()
-	for _, e := range list.Items {
-		data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
-		require.NoError(t, err)
-		d, err := records.DeclarationFrom(data)
-		require.NoError(t, err)
-		cat.Put(catalog.Heartbeat{Name: e.Name, Collector: catalog.Collector{Source: e.Source,
-			Cluster: ptr.Deref(e.Cluster, "")}, Time: e.Time.Time, Declaration: d}, now)
+	for _, b := range list.Items {
+		for _, e := range catalog.HeartbeatsOf(&b) {
+			cat.Put(e, now)
+		}
 	}
 	cat.MarkSynced()
 	return cat
@@ -387,6 +420,87 @@ func TestATypeNothingProducesIsNotServed(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "a heartbeat declares it")
 	got, _, _ := h.Type(attest)
 	require.Equal(t, evidence.Type{Subjects: []schema.GroupKind{imageKind}}, got, "its schema marks nothing")
+}
+
+// exampleType declares example.v1alpha1 about images, with a field that its schema marks withheld.
+var exampleType = collector.EvidenceType{Type: "example.v1alpha1", Subjects: []schema.GroupKind{imageKind},
+	Schema: []byte(`{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {` +
+		`"owner": {"type": "string", "x-vexplain-withheld": true}}}`)}
+
+func TestTypeKnownFromHeartbeat(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, clusterA, now, exampleType)
+
+	got, ok, err := started(t, c).Type(exampleType.Type)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []string{"/owner"}, got.Withheld)
+}
+
+func TestUnknownTypeShowsNothing(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, clusterA, now, exampleType)
+
+	_, ok, err := started(t, c).Type("example.other.v1alpha1")
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+func TestNotSyncedUntilListed(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, clusterA, now, exampleType)
+	h := evidence.NewHub(c, testingclock.NewFakePassiveClock(now))
+
+	_, _, err := h.Type(exampleType.Type)
+	require.ErrorIs(t, err, evidence.ErrNotSynced)
+	run(t, h)
+	_, ok, err := h.Type(exampleType.Type)
+	require.NoError(t, err)
+	require.True(t, ok)
+}
+
+func TestStaleWhenUnavailable(t *testing.T) {
+	c := hubAPI(t)
+	renewed := now.Add(-6 * time.Minute)
+	heartbeat(t, c, scanner, clusterA, renewed, typeOf(attest, 0))
+	write(t, c, about(attest, firstImage, renewed, `{}`), scanner, clusterA)
+
+	got, err := started(t, c).Records(t.Context(), attest, image)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.NotNil(t, got[0].StaleSince)
+	require.True(t, renewed.Add(grace).Equal(*got[0].StaleSince))
+}
+
+// A heartbeat that goes takes its types away, and with them what they showed: nothing of it is served unmarked.
+func TestAGoneHeartbeatServesNothing(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, clusterA, now, exampleType)
+	h := started(t, c)
+	_, ok, _ := h.Type(exampleType.Type)
+	require.True(t, ok)
+
+	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(clusterA, scanner)}}))
+	require.Eventually(t, func() bool {
+		_, ok, _ := h.Type(exampleType.Type)
+		return !ok
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+// A heartbeat that no longer declares a type, or a role, drops that entry: the marks go with the type.
+func TestAHeartbeatThatNoLongerDeclaresATypeDropsIt(t *testing.T) {
+	c := hubAPI(t)
+	heartbeat(t, c, scanner, clusterA, now, exampleType, typeOf(attest, 0))
+	h := started(t, c)
+
+	heartbeat(t, c, scanner, clusterA, now, typeOf(attest, 0))
+	require.Eventually(t, func() bool {
+		_, ok, _ := h.Type(exampleType.Type)
+		return !ok
+	}, 10*time.Second, 10*time.Millisecond)
+	_, ok, _ := h.Type(attest)
+	require.True(t, ok)
 }
 
 // A built-in type keeps the marks of the SDK's schema, also from a producer that declares it without one.
@@ -817,7 +931,7 @@ func TestAChangedRecordNamesItsSubject(t *testing.T) {
 	heartbeat(t, c, scanner, "", now.Add(time.Minute), typeOf(attest, time.Hour))
 	write(t, c, about(attest, otherImage, now, `{"verdict": "bad"}`), scanner, "")
 	require.Equal(t, fleetOf(otherImage).LabelValue(), next(), "a record whose data changed")
-	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
+	require.NoError(t, c.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: name}}))
 	require.Equal(t, image.LabelValue(), next(), "a record deleted")
 	// Of a record held before the start too.
 	other, err := records.FleetEvidence(about(attest, otherImage, now, `{}`), scanner, "")

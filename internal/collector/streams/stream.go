@@ -133,9 +133,7 @@ func (w *worker) watchOnce(ctx context.Context, settings []byte, capabilities co
 	w.opened = cluster
 	w.mu.Unlock()
 	w.enter(stateStarting)
-	leftOut := maps.Clone(held)
-	delete(leftOut, w.heartbeat)
-	s := &session{worker: w, checker: checker, held: held, leftOut: leftOut}
+	s := &session{worker: w, checker: checker, held: held, leftOut: maps.Clone(held)}
 	for {
 		resp, err := events.Recv()
 		if err == nil {
@@ -154,8 +152,7 @@ type session struct {
 	// held is the digest of each record of the collector in the store, by name: as listed when the stream opened, and
 	// as the stream wrote since.
 	held map[string]string
-	// leftOut are the records of held, as listed, that the stream didn't send yet, but the heartbeat; nil once its
-	// initial events ended.
+	// leftOut are the records of held, as listed, that the stream didn't send yet; nil once its initial events ended.
 	leftOut map[string]string
 	live    bool
 }
@@ -233,9 +230,9 @@ func (s *session) nameOf(p *collectorv1alpha2.Record) string {
 	return s.store.Name(s.name, p.GetType(), refOf(p.GetSubject()))
 }
 
-// feedChanged takes a feed change: the feed's new version goes into the heartbeat, and Feeds hears of it. A change of
-// a feed that the collector didn't declare, or with a version that the deployer wouldn't take from GetInfo, is
-// ignored.
+// feedChanged takes a feed change, which Feeds hears of. The Collector's status shows the feed's new version once the
+// deployer's next check reads it from GetInfo. A change of a feed that the collector didn't declare, or with a version
+// that the deployer wouldn't take from GetInfo, is ignored.
 func (s *session) feedChanged(ctx context.Context, change *collectorv1alpha2.FeedChange) {
 	p := change.GetFeed()
 	feed := collector.Feed{Name: p.GetName(), Version: p.GetVersion()}
@@ -245,17 +242,13 @@ func (s *session) feedChanged(ctx context.Context, change *collectorv1alpha2.Fee
 	valid := feed.Version != "" && utf8.RuneCountInString(feed.Version) <= maxFeedVersionLength &&
 		text.Printable(feed.Version) == feed.Version
 	s.mu.Lock()
-	i := slices.IndexFunc(s.declared.Feeds, func(f collector.Feed) bool { return f.Name == feed.Name })
-	if valid && i >= 0 {
-		s.declared.Feeds[i] = feed
-	}
+	declared := slices.ContainsFunc(s.declared.Feeds, func(f collector.Feed) bool { return f.Name == feed.Name })
 	s.mu.Unlock()
-	if !valid || i < 0 {
+	if !valid || !declared {
 		logf.FromContext(ctx).Info("Ignored a feed change of the collector: of a feed that it doesn't declare, " +
 			"or with a version that isn't 1 to 128 printable characters")
 		return
 	}
-	signal(s.wake)
 	if s.runtime.opts.Feeds != nil {
 		var subjects []collector.Ref
 		for _, subject := range change.GetSubjects() {

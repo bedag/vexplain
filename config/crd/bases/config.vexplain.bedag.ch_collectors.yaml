@@ -26,8 +26,15 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       type: string
+    - jsonPath: .status.streams[0].state
+      name: Stream
+      type: string
+    - jsonPath: .status.streams[0].renewTime
+      name: Renewed
+      type: date
     - jsonPath: .status.lastSuccessTime
       name: Last Success
+      priority: 1
       type: date
     - jsonPath: .spec.package
       name: Package
@@ -76,8 +83,8 @@ spec:
             properties:
               graceSeconds:
                 description: |-
-                  graceSeconds is how long the records that the collector delivered stay current after it stops being Ready, in
-                  seconds, from 120 to 3600. Absent, it is 300.
+                  graceSeconds is how long the records that the collector delivered stay current once the renewals of its streams
+                  stop, in seconds, from 120 to 3600. Absent, it is 300.
                 format: int32
                 maximum: 3600
                 minimum: 120
@@ -382,6 +389,14 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
+                        schema:
+                          description: |-
+                            schema is the JSON text of the type's JSON Schema 2020-12, as the collector declared it. It is absent
+                            when the collector declares none. A schema of more than 65536 bytes is refused, so that a Collector's
+                            status stays well under the size that an object may have.
+                          maxLength: 65536
+                          minLength: 1
+                          type: string
                         subjects:
                           description: subjects are the kinds that the records of
                             the type are about.
@@ -720,6 +735,48 @@ spec:
                 type: array
                 x-kubernetes-list-map-keys:
                 - name
+                x-kubernetes-list-type: map
+              streams:
+                description: streams are the states of the collector's streams, one
+                  for each role that it takes and that the manager runs.
+                items:
+                  description: CollectorStream is the state of the stream that one
+                    role of a collector runs.
+                  properties:
+                    renewTime:
+                      description: |-
+                        renewTime is when the stream's worker last renewed this entry. An entry exists only once its worker
+                        renewed it, so a time long past says that the worker is gone.
+                      format: date-time
+                      type: string
+                    role:
+                      description: role is the role of the stream.
+                      enum:
+                      - Spoke
+                      - Hub
+                      type: string
+                    since:
+                      description: since is when the stream entered its state.
+                      format: date-time
+                      type: string
+                    state:
+                      description: |-
+                        state is the state of the stream: None when the collector doesn't watch, Starting while a stream opens
+                        and hasn't ended its initial events, Live once it ended them, and Down when it broke and opens again.
+                        More values may follow.
+                      maxLength: 32
+                      minLength: 1
+                      type: string
+                  required:
+                  - renewTime
+                  - role
+                  - since
+                  - state
+                  type: object
+                maxItems: 2
+                type: array
+                x-kubernetes-list-map-keys:
+                - role
                 x-kubernetes-list-type: map
               version:
                 description: |-

@@ -33,6 +33,7 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/text"
@@ -44,6 +45,8 @@ import (
 // The bounds of what status.capabilities records, as the Collector's schema sets them.
 const (
 	maxTypes               = 32
+	maxSchemaBytes         = 65536
+	maxSchemasBytes        = 524288
 	maxTypeLength          = 253
 	maxOperations          = 16
 	maxOperationNameLength = 63
@@ -339,12 +342,25 @@ func producedTypesOf(produced []collector.EvidenceType) ([]configv1alpha1.Produc
 			return nil, err
 		}
 		item := configv1alpha1.ProducedType{Type: p.Type, Subjects: subjects, Resources: resources}
+		if len(p.Schema) > maxSchemaBytes {
+			return nil, fmt.Errorf("the schema of the type %s is %d bytes, more than the %d that the status holds", quote(p.Type), len(p.Schema), maxSchemaBytes)
+		}
+		if len(p.Schema) != 0 {
+			item.Schema = ptr.To(string(p.Schema))
+		}
 		if seconds := int64(p.MaxAge / time.Second); seconds != 0 {
 			item.MaxAgeSeconds = &seconds
 		}
 		recorded = append(recorded, item)
 	}
 	slices.SortFunc(recorded, func(a, b configv1alpha1.ProducedType) int { return strings.Compare(a.Type, b.Type) })
+	total := 0
+	for _, p := range recorded {
+		total += len(ptr.Deref(p.Schema, ""))
+	}
+	if total > maxSchemasBytes {
+		return nil, fmt.Errorf("the schemas of the produced types are %d bytes in all, more than the %d that the status holds", total, maxSchemasBytes)
+	}
 	return recorded, nil
 }
 

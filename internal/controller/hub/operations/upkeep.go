@@ -43,7 +43,7 @@ const unneededAfter = 24 * time.Hour
 // feed's version, which the deployer then reports as GetInfo gives it after the change, so that the report isn't taken
 // for a change that the collector's stream missed.
 //
-// shortcut: the streams runtime calls Feed as soon as it hands the new version to the heartbeat, so that an answer that
+// shortcut: the streams runtime calls Feed as soon as the stream tells of the new version, so that an answer that
 // Feed asks again before the catalog shows the new version, as a change that names subjects asks at once, is stamped
 // with the older one; it is asked again at the collector's next comparison with its answers, after a restart or once
 // its stream was out of reach for longer than its grace. Stamp with the version that Feed heard until the catalog
@@ -130,18 +130,18 @@ func (r *Runtime) noteHeld(before playbook.Record, held bool, rec playbook.Recor
 	}
 }
 
-// beat takes note of rec, a collector's heartbeat: the latest renewal of its heartbeat on the hub tells that the catalog
-// holds the collector's feeds as this manager learnt them since. A renewal after a gap longer than the collector's
-// grace has its answers compared: while its heartbeat was stale, the catalog left its operations out, so that the
-// runtime heard of no change of their inputs, and no feed change. r.mu is held.
-func (r *Runtime) beat(rec playbook.Record) {
-	last := r.beats[rec.Source]
-	if rec.Cluster != "" || !rec.Time.After(last) {
+// beat takes note of a renewal at at of the stream on the hub of the collector name: its latest renewal tells that the
+// catalog holds the collector's feeds as this manager learnt them since. A renewal after a gap longer than the
+// collector's grace has its answers compared: while its heartbeat was stale, the catalog left its operations out, so
+// that the runtime heard of no change of their inputs, and no feed change. r.mu is held.
+func (r *Runtime) beat(name string, at time.Time) {
+	last := r.beats[name]
+	if !at.After(last) {
 		return
 	}
-	r.beats[rec.Source] = rec.Time
-	if c := r.collectors[rec.Source]; c != nil && c.grace > 0 && !last.IsZero() && rec.Time.Sub(last) > c.grace {
-		r.compareAfter(rec.Source, rec.Time)
+	r.beats[name] = at
+	if c := r.collectors[name]; c != nil && c.grace > 0 && !last.IsZero() && at.Sub(last) > c.grace {
+		r.compareAfter(name, at)
 	}
 	r.wake()
 }

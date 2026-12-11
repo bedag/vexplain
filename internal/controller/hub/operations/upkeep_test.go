@@ -27,7 +27,6 @@ import (
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
-	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/sdk/collector"
 )
@@ -112,7 +111,7 @@ func TestAnInputThatAsksAgainAsksAgainAndAnIgnoredOneDoesnt(t *testing.T) {
 func TestAFeedChangeAsksAgainTheSubjectsItNames(t *testing.T) {
 	matching := collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
-	e.renews(t, matching)
+	e.renews(matching)
 	for i := range 2 {
 		e.runs(t, imageOf(i))
 	}
@@ -136,7 +135,7 @@ func TestAFeedChangeAsksAgainTheSubjectsItNames(t *testing.T) {
 
 	e.clock.Step(time.Minute)
 	e.runtime.Sync(matching.Collector, matching.declared)
-	e.renews(t, matching)
+	e.renews(matching)
 	e.requireCalls(t, 5)
 }
 
@@ -191,7 +190,7 @@ func TestARestartAsksAgainOnlyTheAnswersWhoseInputsOrFeedsChanged(t *testing.T) 
 
 	e.load(t)
 	e.requireCalls(t, 0)
-	e.renews(t, scanning, matching)
+	e.renews(scanning, matching)
 
 	asked := make([]playbook.Ref, 0, 2)
 	for i := range 2 {
@@ -211,7 +210,7 @@ func TestAnInputThatChangedWhileItsConsumerWasOutOfReachIsAskedOnceItIsBack(t *t
 	matching := collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	matching.Spec.GraceSeconds = ptr.To[int32](300)
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
-	e.renews(t, matching)
+	e.renews(matching)
 	e.runs(t, image)
 	e.answerCalls(t, 0, 2)
 	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
@@ -222,7 +221,7 @@ func TestAnInputThatChangedWhileItsConsumerWasOutOfReachIsAskedOnceItIsBack(t *t
 	_, _, err := e.store.Put(t.Context(), scanner, newer, "", scanned())
 	require.NoError(t, err)
 	e.requireCalls(t, 2)
-	e.renews(t, matching)
+	e.renews(matching)
 
 	asked := e.invoker.call(t, 2)
 	require.Equal(t, match, asked.req.GetOperation())
@@ -239,7 +238,7 @@ func TestAFeedThatMovedWhileItsStreamWasOutOfReachIsAskedOnceItIsBack(t *testing
 	matching := collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	matching.Spec.GraceSeconds = ptr.To[int32](300)
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
-	e.renews(t, matching)
+	e.renews(matching)
 	for i := range 2 {
 		e.runs(t, imageOf(i))
 	}
@@ -249,7 +248,7 @@ func TestAFeedThatMovedWhileItsStreamWasOutOfReachIsAskedOnceItIsBack(t *testing
 	e.clock.Step(6 * time.Minute)
 	e.catalog.Tick(e.clock.Now())
 	matching.declared.Feeds = []collector.Feed{movedDB}
-	e.renews(t, matching)
+	e.renews(matching)
 
 	var asked []playbook.Ref
 	for i := 4; i < 6; i++ {
@@ -268,7 +267,7 @@ func TestAFeedThatMovedWhileItsStreamWasOutOfReachIsAskedOnceItIsBack(t *testing
 func TestAFeedThatTheDeployerReportsAnewIsAskedOnceTheHeartbeatShowsIt(t *testing.T) {
 	matching := collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
-	e.renews(t, matching)
+	e.renews(matching)
 	e.runs(t, imageOf(0))
 	e.answerCalls(t, 0, 2)
 	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, imageOf(0)))
@@ -280,7 +279,7 @@ func TestAFeedThatTheDeployerReportsAnewIsAskedOnceTheHeartbeatShowsIt(t *testin
 	e.clock.Step(time.Minute)
 	e.runtime.Sync(matching.Collector, matching.declared)
 	e.requireCalls(t, 4)
-	e.renews(t, matching)
+	e.renews(matching)
 
 	asked := e.invoker.call(t, 4)
 	require.Equal(t, match, asked.req.GetOperation())
@@ -295,7 +294,7 @@ func TestAComparisonWaitsForAHeartbeatAfterEachOfItsReasons(t *testing.T) {
 	matching := collectorOf(vulnerabilities, vulnerabilitiesDeclared())
 	matching.Spec.GraceSeconds = ptr.To[int32](300)
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
-	e.renews(t, matching)
+	e.renews(matching)
 	e.runs(t, image)
 	e.answerCalls(t, 0, 2)
 	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
@@ -304,10 +303,10 @@ func TestAComparisonWaitsForAHeartbeatAfterEachOfItsReasons(t *testing.T) {
 	reported := *matching.declared
 	reported.Feeds = []collector.Feed{movedDB}
 	e.runtime.Sync(matching.Collector, &reported)
-	e.renewsAt(t, t0.Add(9*time.Minute), matching)
+	e.renewsAt(t0.Add(9*time.Minute), matching)
 	e.requireCalls(t, 2)
 	matching.declared.Feeds = reported.Feeds
-	e.renews(t, matching)
+	e.renews(matching)
 
 	asked := e.invoker.call(t, 2)
 	require.Equal(t, match, asked.req.GetOperation())
@@ -320,7 +319,7 @@ func TestAComparisonWaitsForAHeartbeatAfterEachOfItsReasons(t *testing.T) {
 func TestEverySubjectAnswersGoADayAfterTheirSubjectsLastStreamRecord(t *testing.T) {
 	e := newEnv(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
 	stopped, back := imageOf(0), imageOf(1)
-	presences := []*fleetv1alpha1.Evidence{e.runs(t, stopped), e.runs(t, back)}
+	presences := []*fleetv1alpha1.HubEvidence{e.runs(t, stopped), e.runs(t, back)}
 	e.answerCalls(t, 0, 4)
 	answersOf := func(subject playbook.Ref) []string {
 		return []string{e.nameOf(scanner, sbom, subject), e.nameOf(vulnerabilities, vulnerablePackages, subject)}
@@ -370,7 +369,7 @@ func TestAnAnswerThatIsntWholeGoesADayAfterItsSubjectsLastStreamRecord(t *testin
 	e.stored(t, licensesName)
 	require.NoError(t, e.api.Delete(t.Context(), ran))
 	e.waitWhy(t, sbom, stopped, "scan of scanner waits for "+presence)
-	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.Evidence{ObjectMeta: metav1.ObjectMeta{Name: sbomName}}))
+	require.NoError(t, e.api.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: sbomName}}))
 	// The index tells of the records in order, so that the scan of another image comes once the runtime took in the
 	// SBOM's deletion.
 	e.runs(t, runs)
@@ -403,7 +402,7 @@ func TestAnEverySubjectAnswerIsntRenewedOnceItsSubjectHasNoStreamRecord(t *testi
 	e.waitDeadline(t)
 
 	e.clock.Step(time.Hour) // two thirds of the answer's maximum age
-	e.renews(t, matching)
+	e.renews(matching)
 
 	e.requireCalls(t, 2)
 }
@@ -432,7 +431,7 @@ func TestAnOnRequestAnswerIsRenewedWhileARunReadsItAndGoesAfter(t *testing.T) {
 	e.unread.Store(true)
 	e.clock.Step(40 * time.Minute) // two thirds of the renewed answer's maximum age
 	e.waitDeadline(t)
-	e.renews(t, reviewing)
+	e.renews(reviewing)
 	require.Never(t, func() bool { return e.invoker.count() > 2 }, quiet, poll, "asked again while no run reads it")
 	_, held := e.get(t, name)
 	require.True(t, held, "the answer goes before its maximum age")
@@ -550,7 +549,7 @@ func (e *env) waitDeadline(t *testing.T) {
 
 // current says whether r is current at the clock's time, as the engine's runs read it: its collector's heartbeat is
 // fresh, and it is within its maximum age, when its type has one.
-func (e *env) current(r *fleetv1alpha1.Evidence) bool {
+func (e *env) current(r *fleetv1alpha1.HubEvidence) bool {
 	now := e.clock.Now()
 	maxAge := e.catalog.MaxAge(r.Type, r.Source)
 	return e.catalog.Fresh(r.Source, "", now) && (maxAge == 0 || r.Time.Add(maxAge).After(now))
@@ -570,18 +569,16 @@ func (e *env) beat(c hubCollector, at time.Time) {
 	e.catalog.Put(b, at)
 }
 
-// renews renews the heartbeat of each of cs on the hub at the clock's time, as renewsAt does.
-func (e *env) renews(t *testing.T, cs ...hubCollector) {
-	t.Helper()
-	e.renewsAt(t, e.clock.Now(), cs...)
+// renews renews the stream on the hub of each of cs at the clock's time, as renewsAt does.
+func (e *env) renews(cs ...hubCollector) {
+	e.renewsAt(e.clock.Now(), cs...)
 }
 
-// renewsAt renews the heartbeat of each of cs on the hub at at, as the streams runtime writes it, and as the Hub takes
-// it: into the catalog, and then into the index, which tells the runtime.
-func (e *env) renewsAt(t *testing.T, at time.Time, cs ...hubCollector) {
-	t.Helper()
+// renewsAt renews the stream on the hub of each of cs at at, as the Hub takes the renewal of its heartbeat: into the
+// catalog, and then to the runtime.
+func (e *env) renewsAt(at time.Time, cs ...hubCollector) {
 	for _, c := range cs {
 		e.beat(c, at)
-		require.NoError(t, streams.WriteRecord(t.Context(), e.api, heartbeat(t, c, "", at), ""))
+		e.runtime.Beat(c.Name, "", at)
 	}
 }

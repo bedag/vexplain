@@ -48,6 +48,10 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 	if in.Fresh == nil {
 		return Judgement{}, errors.New("the judgement needs Input.Fresh, without which it can't tell a collector out of reach")
 	}
+	if in.Expiry == nil {
+		return Judgement{}, errors.New(
+			"the judgement needs Input.Expiry, without which it can't say since when a collector is unavailable")
+	}
 	verdicts := make([]Verdict, 0, len(in.Resources))
 	if !p.readiness.Ready {
 		// Each resource says why, in place of its findings' results, so that its report neither keeps stale passes nor

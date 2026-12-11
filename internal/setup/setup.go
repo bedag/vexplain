@@ -63,6 +63,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
+	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
@@ -271,9 +272,14 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return err
 		}
 		if err := mgr.Add(copier.New(copier.Options{
-			Spoke: c, Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
+			Spoke: c, Hub: mgr.GetClient(), HubReader: c, Cluster: local.Name,
 		})); err != nil {
 			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
+		}
+		if err := (&heartbeats.Reconciler{
+			Collectors: mgr.GetClient(), Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up the heartbeats of the hub's own cluster: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {
 			return err
@@ -290,10 +296,10 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		append([]configcontroller.CollectorRuntime{collectorStreams}, runtimes...)...)
 }
 
-// registerStreams adds the runtime that writes the collectors' streams, and their heartbeats, into the API server of
-// each role that the mode runs: the spoke API server for the spoke role, and the hub API server for the hub role. It
-// runs on the leader, as the deployer that tells it of the collectors does. feeds hears of the streams' feed changes,
-// unless it is nil.
+// registerStreams adds the runtime that writes the collectors' streams into the API server of each role that the mode
+// runs, the spoke API server for the spoke role and the hub API server for the hub role, and reports their renewals to
+// the deployer. It runs on the leader, as the deployer that tells it of the collectors does. feeds hears of the
+// streams' feed changes, unless it is nil.
 func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
 	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {
@@ -324,6 +330,7 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collecto
 	var ops *operations.Runtime
 	engine := hub.New(mgr, hub.Options{
 		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Beat:    func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
 		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
 		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
 	})

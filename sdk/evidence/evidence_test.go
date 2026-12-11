@@ -29,7 +29,6 @@ func TestValidType(t *testing.T) {
 		"ch.bedag.vexplain.presence.v1alpha1",
 		"ch.bedag.vexplain.findings.v1alpha1",
 		"ch.bedag.vexplain.exposure.v1alpha1",
-		evidence.TypeCollector,
 		"ch.bedag.vexplain.scanner.image-contents.v1alpha1",
 		"com.example.hello.v1",
 		"com.example.hello.v12",

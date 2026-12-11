@@ -22,16 +22,16 @@ stored object. The groups offer no protobuf, so clients that ask for it get JSON
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`.
 
-Phase 5 added the reports. The hub keeps a `Report` per resource in the resource's namespace, readable by the
-namespace's viewers with `kubectl get reports.cluster.vexplain.bedag.ch -n <namespace>`, and a `ClusterReport` per
+Phase 5 added the reports. The hub keeps a `ResourceReport` per resource in the resource's namespace, readable by the
+namespace's viewers with `kubectl get resourcereports -n <namespace>`, and a `ClusterResourceReport` per
 cluster-scoped resource for admins and the SOC. Each lists the resource's results with a summary that counts them. An
 owner finds the report of one resource by the resource's kind and name:
 
 ```sh
-kubectl get reports.cluster.vexplain.bedag.ch -n team-a --field-selector scope.kind=Deployment,scope.name=shop
+kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop
 ```
 
-Write the full resource name, since `reports` alone can mean another group's kind. A report that would be too large
+Each kind's name says whose server holds it, so `kubectl get evidence` or `kubectl get report` finds nothing of vexplain's. A report that would be too large
 for the spoke keeps the most cautious results, failures first, and its summary still counts every result. The hub
 writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from 1.34
 the garbage collector never deletes a result that the engine has just given to a re-created playbook.
@@ -40,17 +40,17 @@ Phase 3 moved the collectors to the collector API `vexplain.collector.v1alpha2`,
 vexplain checks each record that a collector delivers against what the collector declared, and writes it into the
 spoke API server of the collector's cluster. The hub copies its own cluster's records into the hub API server, and asks
 the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the
-engine and the Playbook controller read, comes from the collectors' heartbeats: a record for each collector, which
-goes stale once the collector is out of reach, and the collector's records with it. The install ships five
-collectors: workloads, network-reach and config-secrets in each cluster, the scanner and vulnerabilities on the hub.
+engine and the Playbook controller read, comes from the collectors' heartbeats: each Collector's status, which the hub
+keeps as a `CollectorHeartbeat`, and which turns unavailable once the collector is out of reach, its records stale
+with it. The install ships five collectors: workloads, network-reach and config-secrets in each cluster, the scanner and
+vulnerabilities on the hub.
 kubectl lists each record with its type, subject, source, coverage and age:
 
 ```sh
-kubectl get evidences.cluster.vexplain.bedag.ch -l cluster.vexplain.bedag.ch/source=workloads
+kubectl get spokeevidences -l cluster.vexplain.bedag.ch/source=workloads
 ```
 
-On the hub, `evidences.fleet.vexplain.bedag.ch` holds the fleet's evidence, with each record's cluster: write the group
-in full, since both groups serve `evidences` there. [How to write a collector](docs/collectors.md) describes the
+On the hub, `hubevidences` holds the fleet's evidence, with each record's cluster. [How to write a collector](docs/collectors.md) describes the
 contract and the built-in collectors.
 
 - In every mode, the manager runs the controllers of `OperatorConfig` and `Collector`, which reads
@@ -81,6 +81,41 @@ The triage plane runs on the hub, in the default and the hub install: `vexplain-
 model that speaks the OpenAI API, and an advisories server. It needs a `ModelConfig` and the API key in a Secret, and
 spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through it. Decisions don't
 show in reports yet, and the agent doesn't learn from earlier decisions.
+
+## Installing
+
+CI publishes the ten images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
+`advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach` and `config-secrets`. A push to `main` tags
+`main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the `install.yaml` that the
+release carries; it names that version's images:
+
+```sh
+kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
+```
+
+**Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its
+resource, so an install upgraded in place keeps every object of the old resources, SBOM-sized evidence and the old
+heartbeat records among them, which no server serves or deletes any more. Once the release is applied, wipe the data
+plane: scale each API server's Deployment, `vexplain-spoke-apiserver` and, where the hub runs, `vexplain-hub-apiserver`,
+to zero, delete `store.db` with its `-wal` and `-shm` files from its volume claim of the same name, and scale it back
+to one. Keep the hub's `kept.db`, which holds the ledger ([what to back up](docs/triage.md#what-to-back-up)). The
+collectors and the playbooks fill the stores again. Roles and scripts of your own that name the old resources need the
+new names:
+
+| Before | Now |
+|---|---|
+| `evidences.cluster.vexplain.bedag.ch` | `spokeevidences.cluster.vexplain.bedag.ch` |
+| `reports.cluster.vexplain.bedag.ch` | `resourcereports.cluster.vexplain.bedag.ch` |
+| `clusterreports.cluster.vexplain.bedag.ch` | `clusterresourcereports.cluster.vexplain.bedag.ch` |
+| `evidences.fleet.vexplain.bedag.ch` | `hubevidences.fleet.vexplain.bedag.ch` |
+
+The collectors' heartbeats, records of the type `ch.bedag.vexplain.collector.v1alpha1` before, are
+`collectorheartbeats.fleet.vexplain.bedag.ch` on the hub.
+
+**Placement.** The installer places vexplain's pods, in three places. A patch of the install places vexplain's own
+Deployments. The `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's Deployment.
+The scanner's `scanPod` setting places its scan Jobs. In each, a node selector such as `example.com/pool: services`
+puts the pods on the nodes of that pool; vexplain ships none, since a node pool's label is the platform's own.
 
 ## Development
 

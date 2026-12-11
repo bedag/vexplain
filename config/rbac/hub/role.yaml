@@ -21,8 +21,8 @@ rules:
 - apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
-  - clusterreports
-  - reports
+  - clusterresourcereports
+  - resourcereports
   verbs:
   - create
   - delete
@@ -32,7 +32,7 @@ rules:
 - apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
-  - evidences
+  - spokeevidences
   verbs:
   - get
   - list
@@ -79,7 +79,8 @@ rules:
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
-  - evidences
+  - collectorheartbeats
+  - hubevidences
   - results
   verbs:
   - create

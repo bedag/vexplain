@@ -75,6 +75,7 @@ type Catalog interface {
 	Introduced(gk schema.GroupKind) bool              // a collector introduces the kind
 	MaxAge(evidenceType, source string) time.Duration // 0: a record stays current until it is replaced
 	Fresh(source, cluster string, now time.Time) bool // a fresh heartbeat of source from cluster; "": the hub's own
+	Expiry(source, cluster string) (time.Time, bool)  // when that heartbeat goes stale, or went; false: none
 }
 
 // Kinds says whether a kind is a Kubernetes kind: one that the API of at least one of the hub's clusters serves.
@@ -125,6 +126,8 @@ type Input struct {
 	Now       time.Time
 	MaxAge    func(evidenceType, source string) time.Duration
 	Fresh     func(source, cluster string) bool // whether the heartbeat of the collector source from cluster is fresh at Now
+	// Expiry says when the heartbeat of the collector source from cluster goes stale, or went; false without any.
+	Expiry func(source, cluster string) (time.Time, bool)
 	// Missing says why evidenceType has no fresh record about about; "" when it can't say, and nil says nothing.
 	Missing func(evidenceType string, about Ref) string
 }

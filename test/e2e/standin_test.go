@@ -19,7 +19,6 @@ limitations under the License.
 package e2e
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -29,11 +28,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
-	"github.com/bedag/vexplain/internal/collector/streams"
 )
 
 const (
@@ -54,16 +54,15 @@ var standInState struct {
 // player is a collector that the suite plays: its name, its cluster, and what its heartbeat declares.
 type player struct {
 	source, cluster string
-	declaration     records.Declaration
+	declaration     configv1alpha1.CollectorCapabilities
 }
 
 // standIn plays the collector source of cluster, whose heartbeat declares d, until the suite ends: it writes the
-// heartbeat at once, and the suite renews it. For the hub's own cluster it goes into the spoke API server, where the
-// copier brings it over, as the heartbeat of a collector there does; for any other cluster it goes into the hub API
-// server with its cluster, as a copy of that cluster's would. Without a grace, d has a Collector's default.
-func standIn(source, cluster string, d records.Declaration) {
-	d.Kinds, d.Types, d.Operations, d.Feeds = orEmpty(d.Kinds), orEmpty(d.Types), orEmpty(d.Operations), orEmpty(d.Feeds)
-	d.GraceSeconds = cmp.Or(d.GraceSeconds, 300)
+// heartbeat into the hub API server at once, as the hub writes one from a cluster's Collector, and the suite renews it.
+// The heartbeat has a Collector's default grace and a Spoke stream, which renews the collector's records from cluster.
+// It is unlabelled, as a stand-in, which the hub's own writer leaves alone.
+func standIn(source, cluster string, d configv1alpha1.CollectorCapabilities) {
+	d.Watch = configv1alpha1.CollectorWatchSupported
 	p := player{source: source, cluster: cluster, declaration: d}
 	standInState.mu.Lock()
 	standInState.players = append(slices.DeleteFunc(standInState.players, p.is), p)
@@ -78,51 +77,39 @@ func standInGone(source, cluster string) {
 	standInState.mu.Lock()
 	defer standInState.mu.Unlock()
 	standInState.players = slices.DeleteFunc(standInState.players, p.is)
-	Expect(client.IgnoreNotFound(k8s.Delete(context.Background(), p.heartbeat()))).To(Succeed())
+	Expect(client.IgnoreNotFound(k8s.Delete(context.Background(), &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: p.name()}}))).To(Succeed())
 }
 
 // declaring declares evidenceType about subjects, untyped and current until replaced, as a played collector does.
-func declaring(evidenceType string, subjects ...configv1alpha1.GroupKind) records.DeclaredType {
-	return records.DeclaredType{Type: evidenceType, Subjects: subjects}
-}
-
-func orEmpty[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
+func declaring(evidenceType string, subjects ...configv1alpha1.GroupKind) configv1alpha1.ProducedType {
+	return configv1alpha1.ProducedType{Type: evidenceType, Subjects: subjects}
 }
 
 func (p player) is(other player) bool { return p.source == other.source && p.cluster == other.cluster }
 
-// record returns the heartbeat as of now.
-func (p player) record(now time.Time) (client.Object, error) {
-	d := p.declaration
-	d.Stream = records.Stream{State: "Live", Since: now}
-	r, err := records.Heartbeat(p.source, d, now)
-	if err != nil {
-		return nil, err
-	}
-	if p.cluster == hubCluster {
-		return records.ClusterEvidence(r, p.source)
-	}
-	return records.FleetEvidence(r, p.source, p.cluster)
-}
+// name is the name of the heartbeat.
+func (p player) name() string { return fleetv1alpha1.HeartbeatName(p.cluster, p.source) }
 
-// heartbeat returns the stored heartbeat's identity, to delete it by.
-func (p player) heartbeat() client.Object {
-	e, err := p.record(time.Now())
-	Expect(err).NotTo(HaveOccurred())
-	return e
-}
-
-// renew writes the heartbeat, with Create or Update as the stream runtime writes it.
+// renew writes the heartbeat, its stream renewed now, with Create or Update.
 func (p player) renew(ctx context.Context) error {
-	e, err := p.record(time.Now())
-	if err != nil {
+	now := metav1.Now()
+	h := &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: p.name()},
+		Cluster:    p.cluster, Collector: p.source, GraceSeconds: records.DefaultGraceSeconds,
+		Declaration: p.declaration.DeepCopy(),
+		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+			State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}},
+	}
+	var held fleetv1alpha1.CollectorHeartbeat
+	switch err := k8s.Get(ctx, client.ObjectKeyFromObject(h), &held); {
+	case apierrors.IsNotFound(err):
+		return k8s.Create(ctx, h)
+	case err != nil:
 		return err
 	}
-	return streams.WriteRecord(ctx, k8s, e, "")
+	h.ResourceVersion = held.ResourceVersion
+	return k8s.Update(ctx, h)
 }
 
 // startStandIns runs the goroutine that renews every heartbeat that the suite plays each standInRenewal. A round holds

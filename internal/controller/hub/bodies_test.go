@@ -91,7 +91,7 @@ func TestAnEnvelopeCarriesTheDigestAndTheStampsAlone(t *testing.T) {
 	stamps := map[string]string{
 		records.AnnotationDigest: "0a1b", records.AnnotationInputs: "2c3d", records.AnnotationFeeds: "vulnerability-db=1",
 	}
-	e := &fleetv1alpha1.Evidence{Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
+	e := &fleetv1alpha1.HubEvidence{Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
 		Data: runtime.RawExtension{Raw: []byte(`{}`)}}
 	e.Identify()
 	e.Annotations = maps.Clone(stamps)
@@ -113,7 +113,7 @@ func TestRecordDecodesGzippedData(t *testing.T) {
 	_, err := zw.Write([]byte(`{"a":1}`))
 	require.NoError(t, err)
 	require.NoError(t, zw.Close())
-	e := &fleetv1alpha1.Evidence{
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster: ptr.To(clusterA), Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
 		DataContentEncoding: ptr.To(fleetv1alpha1.DataContentEncodingGzip), BinaryData: zipped.Bytes(),
 	}
@@ -166,9 +166,9 @@ func reads(b engine.Bodies) map[string]func(context.Context, string) (playbook.R
 
 // createEvidence creates the Evidence shop-sbom with data in the hub of c: from cluster-a, about the image sha256:aa11,
 // which shop runs there. It returns the Evidence as the hub returned it.
-func createEvidence(t *testing.T, c client.Client, data []byte) *fleetv1alpha1.Evidence {
+func createEvidence(t *testing.T, c client.Client, data []byte) *fleetv1alpha1.HubEvidence {
 	t.Helper()
-	e := &fleetv1alpha1.Evidence{
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster:         ptr.To(clusterA),
 		Type:            sbomType,
 		Source:          "workloads",

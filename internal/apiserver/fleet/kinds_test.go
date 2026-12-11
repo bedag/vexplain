@@ -33,6 +33,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/fleet"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
@@ -41,6 +42,8 @@ import (
 const (
 	clusterA, clusterB = "cluster-a", "cluster-b"
 	metadataName       = "metadata.name"
+	workloadsName      = "workloads"
+	version            = "0.3.1"
 )
 
 // validate validates obj as the kind of the fleet group that it is.
@@ -75,7 +78,7 @@ func TestAnEvidenceHoldsOneClustersRecord(t *testing.T) {
 		"an image and resources of its cluster": {ptr.To(clusterA), image, []fleetv1alpha1.ObjectRef{shop(clusterA), shop(clusterA)}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := &fleetv1alpha1.Evidence{
+			e := &fleetv1alpha1.HubEvidence{
 				Cluster:   tc.cluster,
 				Type:      "example.sbom.v1alpha1",
 				Source:    "workloads",
@@ -274,8 +277,8 @@ func TestAClusterIsADNSLabel(t *testing.T) {
 }
 
 // record returns a valid Evidence of cluster, nil for what the hub produces, with data, named and labelled by its fields.
-func record(cluster *string) *fleetv1alpha1.Evidence {
-	e := &fleetv1alpha1.Evidence{
+func record(cluster *string) *fleetv1alpha1.HubEvidence {
+	e := &fleetv1alpha1.HubEvidence{
 		Cluster: cluster,
 		Type:    "example.sbom.v1alpha1",
 		Source:  "workloads",
@@ -325,19 +328,19 @@ func TestEvidenceHoldsDataOrBinaryData(t *testing.T) {
 
 func TestEvidenceIsNamedAndLabelledByItsFields(t *testing.T) {
 	for name, tc := range map[string]struct {
-		mutate func(*fleetv1alpha1.Evidence)
+		mutate func(*fleetv1alpha1.HubEvidence)
 		typ    field.ErrorType // empty when the record passes
 		path   string
 	}{
-		"a wrong name": {func(e *fleetv1alpha1.Evidence) { e.Name = "workloads-sbom" },
+		"a wrong name": {func(e *fleetv1alpha1.HubEvidence) { e.Name = "workloads-sbom" },
 			field.ErrorTypeInvalid, metadataName},
-		"a missing label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
+		"a missing label": {func(e *fleetv1alpha1.HubEvidence) { delete(e.Labels, fleetv1alpha1.LabelSubject) },
 			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/subject]"},
-		"a missing cluster label": {func(e *fleetv1alpha1.Evidence) { delete(e.Labels, fleetv1alpha1.LabelCluster) },
+		"a missing cluster label": {func(e *fleetv1alpha1.HubEvidence) { delete(e.Labels, fleetv1alpha1.LabelCluster) },
 			field.ErrorTypeRequired, "metadata.labels[fleet.vexplain.bedag.ch/cluster]"},
-		"another label's value": {func(e *fleetv1alpha1.Evidence) { e.Labels[fleetv1alpha1.LabelType] = "other" },
+		"another label's value": {func(e *fleetv1alpha1.HubEvidence) { e.Labels[fleetv1alpha1.LabelType] = "other" },
 			field.ErrorTypeInvalid, "metadata.labels[fleet.vexplain.bedag.ch/type]"},
-		"an extra label": {func(e *fleetv1alpha1.Evidence) { e.Labels["team"] = "a" }, "", ""},
+		"an extra label": {func(e *fleetv1alpha1.HubEvidence) { e.Labels["team"] = "a" }, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := record(ptr.To(clusterA))
@@ -517,4 +520,57 @@ func TestTheLedgersTableShowsItsColumns(t *testing.T) {
 	require.Equal(t, []any{"ev-3", "ToolResult", "query_evidence", "Succeeded", "5m"}, cells)
 	e.Tool = nil
 	require.Nil(t, columns[2].Cell(e, e.Time.Time), "no tool")
+}
+
+// A stream is available while its renewal and the grace are still ahead of now, so a heartbeat renewed 19 minutes ago
+// with a grace of 5 isn't.
+func TestHeartbeatColumns(t *testing.T) {
+	var columns []registry.Column
+	for _, k := range fleet.Kinds() {
+		if k.Resource.Resource == "collectorheartbeats" {
+			columns = k.Columns
+		}
+	}
+	now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
+	stream := func(role configv1alpha1.CollectorRole, state configv1alpha1.CollectorStreamState, ago time.Duration) configv1alpha1.CollectorStream {
+		return configv1alpha1.CollectorStream{Role: role, State: state, RenewTime: metav1.NewTime(now.Add(-ago))}
+	}
+	row := func(h *fleetv1alpha1.CollectorHeartbeat) []any {
+		cells := make([]any, 0, len(columns))
+		for _, c := range columns {
+			cells = append(cells, c.Cell(h, now))
+		}
+		return cells
+	}
+	h := &fleetv1alpha1.CollectorHeartbeat{Cluster: clusterB, Collector: workloadsName, Version: ptr.To(version), GraceSeconds: 300,
+		Streams: []configv1alpha1.CollectorStream{stream("Spoke", "Live", 19*time.Minute)}}
+	names := make([]any, 0, len(columns))
+	for _, c := range columns {
+		names = append(names, c.Definition.Name)
+	}
+	require.Equal(t, []any{"Cluster", "Collector", "Version", "Stream", "Available", "Renewed"}, names)
+	require.Equal(t, []any{clusterB, workloadsName, version, "Live", "False", "19m"}, row(h))
+
+	h.Streams = []configv1alpha1.CollectorStream{stream("Spoke", "Live", 30*time.Second)}
+	require.Equal(t, []any{clusterB, workloadsName, version, "Live", "True", "30s"}, row(h))
+
+	// Two entries: the states in order, unavailable if any is, and the oldest renewal.
+	h.Streams = append(h.Streams, stream("Hub", "Down", 10*time.Minute))
+	require.Equal(t, []any{clusterB, workloadsName, version, "Live,Down", "False", "10m"}, row(h))
+
+	h.Streams, h.Version = nil, nil
+	require.Equal(t, []any{clusterB, workloadsName, nil, nil, "Unknown", nil}, row(h))
+}
+
+func TestHeartbeatKindIsRewrittenFreely(t *testing.T) {
+	for _, k := range fleet.Kinds() {
+		if k.Resource.Resource == "collectorheartbeats" {
+			require.Equal(t, "collectorheartbeat", k.Singular)
+			require.Empty(t, k.ShortNames)
+			require.True(t, k.KeepsNoManagedFields)
+			require.False(t, k.CreateOnly)
+			return
+		}
+	}
+	t.Fatal("no collectorheartbeats kind")
 }

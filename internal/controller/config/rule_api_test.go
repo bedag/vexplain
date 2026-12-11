@@ -60,9 +60,9 @@ var _ = Describe("Rule API", func() {
 		}
 	}
 
-	It("accepts the design's rules, as config/samples holds them", func() {
+	It("accepts the sample rules, as config/samples holds them", func() {
 		samples := samplesOf[configv1alpha1.Rule]("config_v1alpha1_rule.yaml")
-		Expect(samples).To(HaveLen(3))
+		Expect(samples).To(HaveLen(5))
 		for _, want := range samples {
 			createObject(want.DeepCopy())
 

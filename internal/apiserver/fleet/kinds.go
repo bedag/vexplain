@@ -42,18 +42,19 @@ const maxOutputBytes = 4 << 20
 // digest matches what follows the playbook's name and its dash in a result's name.
 var digest = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Kinds returns the kinds of the group, evidences, results and ledgerentries, all cluster-scoped. The ledger's entries
+// Kinds returns the kinds of the group, hubevidences, results, ledgerentries and collectorheartbeats, all cluster-scoped. The ledger's entries
 // are written once, and kept: they can't be rebuilt.
 func Kinds() []registry.Kind {
 	group := v1alpha1.SchemeGroupVersion.Group
 	return []registry.Kind{{
-		Resource:   schema.GroupResource{Group: group, Resource: "evidences"},
-		Singular:   "evidence",
-		New:        func() runtime.Object { return &v1alpha1.Evidence{} },
-		NewList:    func() runtime.Object { return &v1alpha1.EvidenceList{} },
-		Definition: v1alpha1.Evidence{}.OpenAPIModelName(),
+		Resource:   schema.GroupResource{Group: group, Resource: "hubevidences"},
+		Singular:   "hubevidence",
+		ShortNames: []string{"hev"},
+		New:        func() runtime.Object { return &v1alpha1.HubEvidence{} },
+		NewList:    func() runtime.Object { return &v1alpha1.HubEvidenceList{} },
+		Definition: v1alpha1.HubEvidence{}.OpenAPIModelName(),
 		StandIn: func(obj runtime.Object) (runtime.Object, field.ErrorList) {
-			e := *obj.(*v1alpha1.Evidence)
+			e := *obj.(*v1alpha1.HubEvidence)
 			var errs field.ErrorList
 			e.Data, errs = registry.StandInData(e.Data)
 			e.BinaryData = nil // the request limit bounds it, and the server never decodes it
@@ -61,7 +62,7 @@ func Kinds() []registry.Kind {
 		},
 		KeepsNoManagedFields: true,
 		Invariants: func(obj runtime.Object) field.ErrorList {
-			e := obj.(*v1alpha1.Evidence)
+			e := obj.(*v1alpha1.HubEvidence)
 			errs := registry.EvidenceForm(e.Data, e.BinaryData, (*string)(e.DataContentEncoding))
 			// The engine, the copier and a reader of the triage plane find a record by its name and its labels, so a
 			// record whose own disagreed with its fields would hide from them or twin another.
@@ -85,28 +86,28 @@ func Kinds() []registry.Kind {
 		},
 		Columns: []registry.Column{
 			{Definition: registry.StringColumn("Type", "The evidence type."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Type }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.HubEvidence).Type }},
 			{Definition: registry.StringColumn("Subject", "What the record is about."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					s := obj.(*v1alpha1.Evidence).Subject
+					s := obj.(*v1alpha1.HubEvidence).Subject
 					return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
 				}},
 			{Definition: registry.StringColumn("Source", "The Collector that delivered the record."),
-				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.Evidence).Source }},
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.HubEvidence).Source }},
 			{Definition: registry.StringColumn("Cluster", "The cluster that the record came from."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					if c := obj.(*v1alpha1.Evidence).Cluster; c != nil {
+					if c := obj.(*v1alpha1.HubEvidence).Cluster; c != nil {
 						return *c
 					}
 					return nil
 				}},
 			{Definition: registry.StringColumn("Coverage", "How much of the subject the record covers."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return registry.CoverageCell(obj.(*v1alpha1.Evidence).CoveragePercent)
+					return registry.CoverageCell(obj.(*v1alpha1.HubEvidence).CoveragePercent)
 				}},
 			{Definition: registry.StringColumn("Age", "How long ago the record was made."),
 				Cell: func(obj runtime.Object, now time.Time) any {
-					return registry.AgeCell(obj.(*v1alpha1.Evidence).Time.Time, now)
+					return registry.AgeCell(obj.(*v1alpha1.HubEvidence).Time.Time, now)
 				}},
 		},
 	}, {
@@ -209,6 +210,44 @@ func Kinds() []registry.Kind {
 			{Definition: registry.StringColumn("Age", "How long ago the entry was made."),
 				Cell: func(obj runtime.Object, now time.Time) any {
 					return registry.AgeCell(obj.(*v1alpha1.LedgerEntry).Time.Time, now)
+				}},
+		},
+	}, {
+		Resource:   schema.GroupResource{Group: group, Resource: "collectorheartbeats"},
+		Singular:   "collectorheartbeat",
+		New:        func() runtime.Object { return &v1alpha1.CollectorHeartbeat{} },
+		NewList:    func() runtime.Object { return &v1alpha1.CollectorHeartbeatList{} },
+		Definition: v1alpha1.CollectorHeartbeat{}.OpenAPIModelName(),
+		// The hub writes each heartbeat again with every renewal of its streams, so tracking its fields would be work
+		// for nothing.
+		KeepsNoManagedFields: true,
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("Cluster", "The cluster that the Collector runs in."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.CollectorHeartbeat).Cluster }},
+			{Definition: registry.StringColumn("Collector", "The Collector's name."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return obj.(*v1alpha1.CollectorHeartbeat).Collector }},
+			{Definition: registry.StringColumn("Version", "The version that the collector reported."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					if v := obj.(*v1alpha1.CollectorHeartbeat).Version; v != nil {
+						return *v
+					}
+					return nil
+				}},
+			{Definition: registry.StringColumn("Stream", "The state of each stream."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					if s := obj.(*v1alpha1.CollectorHeartbeat).StreamStates(); s != "" {
+						return s
+					}
+					return nil
+				}},
+			{Definition: registry.StringColumn("Available", "Whether every stream renewed within the grace."),
+				Cell: func(obj runtime.Object, now time.Time) any { return obj.(*v1alpha1.CollectorHeartbeat).Available(now) }},
+			{Definition: registry.StringColumn("Renewed", "How long ago the oldest stream renewed."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					if t, ok := obj.(*v1alpha1.CollectorHeartbeat).OldestRenewal(); ok {
+						return registry.AgeCell(t, now)
+					}
+					return nil
 				}},
 		},
 	}}

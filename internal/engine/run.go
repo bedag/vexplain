@@ -57,6 +57,7 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 		Now:       now,
 		MaxAge:    e.opts.Catalog.MaxAge,
 		Fresh:     func(source, cluster string) bool { return e.opts.Catalog.Fresh(source, cluster, now) },
+		Expiry:    e.opts.Catalog.Expiry,
 		Missing:   e.opts.Why,
 	})
 	if err != nil {

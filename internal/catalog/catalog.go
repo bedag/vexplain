@@ -33,6 +33,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -42,8 +43,8 @@ import (
 // records come from, "" for the hub's own.
 type Collector struct{ Source, Cluster string }
 
-// Heartbeat is a collector's record of evidence.TypeCollector as the hub holds it: the record's name, whose it is,
-// when it was last renewed, and what the collector declares.
+// Heartbeat is what the catalog holds of one stream of a collector: its name, whose records it renews, when it was last
+// renewed, and what the collector declares.
 type Heartbeat struct {
 	Name string
 	Collector
@@ -54,6 +55,62 @@ type Heartbeat struct {
 // expiry is when h goes stale: its declaration's grace after its renewal.
 func (h Heartbeat) expiry() time.Time {
 	return h.Time.Add(time.Duration(h.Declaration.GraceSeconds) * time.Second)
+}
+
+// HeartbeatsOf returns what the catalog holds of the heartbeat h: an entry per stream, named by h's name and the
+// stream's role, renewed at the stream's renewTime, and declaring what h declares. A Spoke stream renews the
+// collector's records from h's cluster, and a Hub stream the hub's own; a stream of another role renews none, so that
+// it gives no entry.
+func HeartbeatsOf(h *fleetv1alpha1.CollectorHeartbeat) []Heartbeat {
+	d := declarationOf(h)
+	out := make([]Heartbeat, 0, len(h.Streams))
+	for _, s := range h.Streams {
+		var cluster string
+		switch s.Role {
+		case configv1alpha1.CollectorRoleSpoke:
+			cluster = h.Cluster
+		case configv1alpha1.CollectorRoleHub:
+		default:
+			continue
+		}
+		d.Stream = records.Stream{State: string(s.State), Since: s.Since.Time, RenewTime: s.RenewTime.Time}
+		out = append(out, Heartbeat{Name: h.Name + "/" + string(s.Role),
+			Collector: Collector{Source: h.Collector, Cluster: cluster}, Time: s.RenewTime.Time, Declaration: d})
+	}
+	return out
+}
+
+// declarationOf returns what the heartbeat h declares, as records.DeclarationOf gives it: its version and grace, each
+// produced type with its schema's text, and each operation with its timeout, or the default where it declares none.
+func declarationOf(h *fleetv1alpha1.CollectorHeartbeat) records.Declaration {
+	d := records.Declaration{Version: ptr.Deref(h.Version, ""), GraceSeconds: h.GraceSeconds,
+		Kinds: []records.DeclaredKind{}, Types: []records.DeclaredType{}, Operations: []records.DeclaredOperation{},
+		Feeds: []records.DeclaredFeed{}}
+	if c := h.Declaration; c != nil {
+		for _, k := range c.Kinds {
+			d.Kinds = append(d.Kinds, records.DeclaredKind{Group: k.Group, Kind: k.Kind, Key: k.Key, Scope: k.Scope})
+		}
+		for _, p := range c.Produces {
+			t := records.DeclaredType{Type: p.Type, Subjects: p.Subjects, Resources: p.Resources, MaxAgeSeconds: p.MaxAgeSeconds}
+			if p.Schema != nil {
+				t.Schema = json.RawMessage(*p.Schema)
+			}
+			d.Types = append(d.Types, t)
+		}
+		for _, o := range c.Operations {
+			d.Operations = append(d.Operations, records.DeclaredOperation{Name: o.Name, Subject: o.Subject,
+				Produces: o.Produces, Consumes: o.Consumes, When: o.When,
+				TimeoutSeconds: cmp.Or(o.TimeoutSeconds, records.DefaultTimeoutSeconds)})
+		}
+	}
+	for _, f := range h.Feeds {
+		feed := records.DeclaredFeed{Name: f.Name, Version: f.Version}
+		if f.BuiltTime != nil {
+			feed.BuiltTime = ptr.To(f.BuiltTime.Time)
+		}
+		d.Feeds = append(d.Feeds, feed)
+	}
+	return d
 }
 
 // Changes are what a change of the catalog changed in its answers.
@@ -68,12 +125,12 @@ type Operation struct {
 	records.DeclaredOperation
 }
 
-// Catalog is the union of the declarations that the collectors' fresh heartbeats carry, a playbook.Catalog. Its
-// methods share one lock, since the hub's record workers, its tick, the engine's runs and the controllers call it at
-// once.
+// Catalog is the union of the declarations that the collectors' fresh heartbeats carry, a playbook.Catalog. A heartbeat
+// is fresh while its expiry is after the time asked about: it went stale at its expiry. Its methods share one lock,
+// since the hub's handler of the heartbeats, its tick, the engine's runs and the controllers call it at once.
 type Catalog struct {
 	mu         sync.Mutex
-	heartbeats map[string]Heartbeat    // by the name of their record
+	heartbeats map[string]Heartbeat    // by name
 	expiries   map[Collector]time.Time // when each collector's freshest heartbeat goes stale
 	reported   map[Collector]bool      // the collectors that the last Tick found fresh
 	now        time.Time               // the latest time that the catalog was changed at, which its view holds for
@@ -145,7 +202,7 @@ func (c *Catalog) Tick(now time.Time) (Changes, []Collector) {
 	changes := c.rebuild(now)
 	fresh := map[Collector]bool{}
 	for col, expiry := range c.expiries {
-		if !c.now.After(expiry) {
+		if expiry.After(c.now) {
 			fresh[col] = true
 		}
 	}
@@ -215,13 +272,13 @@ func (c *Catalog) MaxAge(evidenceType, source string) time.Duration {
 	return c.view.types[evidenceType].maxAges[source]
 }
 
-// Fresh says whether the collector source has a heartbeat from cluster, "" for the hub's own, that is at most its
-// grace old at now.
+// Fresh says whether the collector source has a heartbeat from cluster, "" for the hub's own, that is younger than its
+// grace at now.
 func (c *Catalog) Fresh(source, cluster string, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	expiry, ok := c.expiries[Collector{Source: source, Cluster: cluster}]
-	return ok && !now.After(expiry)
+	return ok && expiry.After(now)
 }
 
 // Expiry returns when the freshest heartbeat of the collector source from cluster, "" for the hub's own, goes stale, or
@@ -269,7 +326,7 @@ func (c *Catalog) rebuild(now time.Time) Changes {
 		if expiry := h.expiry(); expiry.After(c.expiries[h.Collector]) {
 			c.expiries[h.Collector] = expiry
 		}
-		if !c.now.After(h.expiry()) {
+		if h.expiry().After(c.now) {
 			fresh = append(fresh, h)
 		}
 	}

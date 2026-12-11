@@ -25,7 +25,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 func TestCheckCapabilitiesAcceptsTheValidDeclaration(t *testing.T) {
@@ -59,10 +58,6 @@ func TestCheckCapabilitiesRefuses(t *testing.T) {
 			c.Operations[0].Produces = []string{"Hello"}
 		}, "TypePattern"},
 		"a type without subjects": {func(c *collector.Capabilities) { c.Produces[0].Subjects = nil }, "no subjects"},
-		"vexplain's own type": {func(c *collector.Capabilities) {
-			c.Produces[0].Type = evidence.TypeCollector
-			c.Operations[0].Produces = []string{evidence.TypeCollector}
-		}, "vexplain's own"},
 		"a schema that doesn't compile": {func(c *collector.Capabilities) {
 			c.Produces[0].Schema = []byte(`{"type": "nope"}`)
 		}, "doesn't compile"},

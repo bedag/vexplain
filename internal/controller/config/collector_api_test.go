@@ -410,6 +410,22 @@ var _ = Describe("Collector API", func() {
 			Expect(got.Status.Capabilities).To(Equal(caps()))
 		})
 
+		It("records the streams, at most one for each role, and refuses a third", func() {
+			obj := collectorNamed(apiName("hello"))
+			createObject(obj)
+			now := metav1.Now()
+			stream := func(role configv1alpha1.CollectorRole) configv1alpha1.CollectorStream {
+				return configv1alpha1.CollectorStream{Role: role, State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}
+			}
+			base := obj.DeepCopy()
+			obj.Status.Streams = []configv1alpha1.CollectorStream{stream("Spoke"), stream("Hub")}
+			Expect(k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))).To(Succeed())
+
+			base = obj.DeepCopy()
+			obj.Status.Streams = append(obj.Status.Streams, stream("Other"))
+			Expect(k8sClient.Status().Patch(ctx, obj, client.MergeFrom(base))).To(refusedWith("status.streams: Too many"))
+		})
+
 		DescribeTable("refuses a package digest that is no sha256 digest",
 			func(digest string) {
 				obj := collectorNamed(apiName("hello"))
@@ -481,6 +497,11 @@ var _ = Describe("Collector API", func() {
 				func(c *configv1alpha1.CollectorCapabilities) {
 					c.Produces = append(c.Produces, configv1alpha1.ProducedType{Type: contentsType, Subjects: imageSubjects()})
 				}, "Duplicate value"),
+			Entry("a schema of 65537 bytes",
+				func(c *configv1alpha1.CollectorCapabilities) {
+					c.Produces[0].Schema = ptr.To(strings.Repeat("a", 65537))
+				},
+				"status.capabilities.produces[0].schema"),
 			Entry("a produced type outside the pattern of types",
 				func(c *configv1alpha1.CollectorCapabilities) { c.Produces[0].Type = "image-contents" },
 				"status.capabilities.produces[0].type"),

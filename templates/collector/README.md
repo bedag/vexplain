@@ -84,7 +84,7 @@ grants them to its service account, within the ceilings that the admin sets and 
 none. Its record then shows with kubectl:
 
 ```sh
-kubectl get evidences.cluster.vexplain.bedag.ch -l cluster.vexplain.bedag.ch/source=hello
+kubectl get spokeevidences -l cluster.vexplain.bedag.ch/source=hello
 ```
 
 The guide has the rest.

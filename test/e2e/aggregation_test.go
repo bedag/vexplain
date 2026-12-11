@@ -49,7 +49,7 @@ const (
 	aggregationNamespace    = "vexplain-aggregation-test"
 	aggregationGroupVersion = "aggregation.vexplain.bedag.ch/v1alpha1"
 	aggregationAPIService   = "apiservice/v1alpha1.aggregation.vexplain.bedag.ch"
-	aggregationEvidences    = "evidences.aggregation.vexplain.bedag.ch"
+	aggregationEvidences    = "bigevidences.aggregation.vexplain.bedag.ch"
 	aggregationDeployment   = "deployment/aggregation-apiserver"
 	aggregationInstall      = "test/aggregation/install.yaml"
 	// maxRequestBytes is the request limit of vexplain's API servers: the SBOM of a large image passes tens of MiB as
@@ -190,7 +190,7 @@ func evidenceIdentity(groupVersion, subject string, fields map[string]any) (stri
 	about.Name = subject
 	switch groupVersion {
 	case clusterv1alpha1.SchemeGroupVersion.String():
-		e := clusterv1alpha1.Evidence{
+		e := clusterv1alpha1.SpokeEvidence{
 			Type:    sbomType,
 			Source:  e2eSource,
 			Subject: clusterv1alpha1.ObjectRef{Group: about.Group, Kind: about.Kind, Name: about.Name},
@@ -199,7 +199,7 @@ func evidenceIdentity(groupVersion, subject string, fields map[string]any) (stri
 		return e.Name, e.Labels
 	case fleetv1alpha1.SchemeGroupVersion.String():
 		cluster, _ := fields["cluster"].(string)
-		e := fleetv1alpha1.Evidence{Cluster: &cluster, Type: sbomType, Source: e2eSource, Subject: about}
+		e := fleetv1alpha1.HubEvidence{Cluster: &cluster, Type: sbomType, Source: e2eSource, Subject: about}
 		e.Identify()
 		return e.Name, e.Labels
 	}
@@ -210,6 +210,15 @@ func evidenceIdentity(groupVersion, subject string, fields map[string]any) (stri
 func evidenceNameOf(groupVersion, subject string, fields map[string]any) string {
 	name, _ := evidenceIdentity(groupVersion, subject, fields)
 	return name
+}
+
+// evidenceKind returns the kind of the Evidence of groupVersion: the hub's own, or the spoke's, which the aggregation
+// test server serves too.
+func evidenceKind(groupVersion string) string {
+	if groupVersion == fleetv1alpha1.SchemeGroupVersion.String() {
+		return "HubEvidence"
+	}
+	return "SpokeEvidence"
 }
 
 // bigEvidence returns an Evidence of groupVersion about the image called subject, with fields besides those of every
@@ -236,7 +245,7 @@ func bigEvidence(groupVersion, subject string, size int, fields map[string]any) 
 	}
 	evidence := map[string]any{
 		"apiVersion": groupVersion,
-		"kind":       "Evidence",
+		"kind":       evidenceKind(groupVersion),
 		"metadata":   metadata,
 		"type":       sbomType,
 		"source":     e2eSource,
@@ -253,7 +262,7 @@ func bigEvidence(groupVersion, subject string, size int, fields map[string]any) 
 // watchEvidence starts a watch of the Evidence of groupVersion named name through k8s, in the form of list, and stops
 // it after the spec. Started before the create, it gives the create's event first.
 func watchEvidence(groupVersion, name string, list client.ObjectList) <-chan watch.Event {
-	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(groupVersion, "EvidenceList"))
+	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(groupVersion, evidenceKind(groupVersion)+"List"))
 	w, err := k8s.Watch(context.Background(), list, client.MatchingFields{"metadata.name": name})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(w.Stop)

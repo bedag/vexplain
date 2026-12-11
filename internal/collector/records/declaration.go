@@ -18,9 +18,7 @@ package records
 
 import (
 	"cmp"
-	_ "embed"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -29,21 +27,15 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/sdk/collector"
-	"github.com/bedag/vexplain/sdk/evidence"
 )
 
-const (
-	defaultGraceSeconds   = 300
-	defaultTimeoutSeconds = 600
-)
+// DefaultGraceSeconds is the grace of a Collector whose spec sets none.
+const DefaultGraceSeconds = 300
 
-//go:embed schema/ch.bedag.vexplain.collector.v1alpha1.json
-var declarationSchema []byte
+// DefaultTimeoutSeconds is the timeout of an operation that declares none.
+const DefaultTimeoutSeconds = 600
 
-// Schema is the JSON Schema 2020-12 of Declaration.
-func Schema() []byte { return declarationSchema }
-
-// Declaration is the data of evidence.TypeCollector: a Collector's declaration, and the state of its stream.
+// Declaration is what a Collector declares, and the state of one of its streams, as the catalog holds it.
 type Declaration struct {
 	Version      string              `json:"version"`
 	GraceSeconds int32               `json:"graceSeconds"`
@@ -139,7 +131,7 @@ func deref(s *string) string {
 // type has the maximum age of spec.produces where that sets one, and the grace is spec.graceSeconds, else 300.
 func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declaration {
 	out := Declaration{
-		Version: d.Version, GraceSeconds: defaultGraceSeconds, Stream: s,
+		Version: d.Version, GraceSeconds: DefaultGraceSeconds, Stream: s,
 		Kinds: []DeclaredKind{}, Types: []DeclaredType{}, Operations: []DeclaredOperation{}, Feeds: []DeclaredFeed{},
 	}
 	if c.Spec.GraceSeconds != nil {
@@ -166,7 +158,7 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 	for _, op := range d.Capabilities.Operations {
 		timeout := op.Timeout
 		if timeout == 0 {
-			timeout = defaultTimeoutSeconds * time.Second
+			timeout = DefaultTimeoutSeconds * time.Second
 		}
 		o := DeclaredOperation{
 			Name: op.Name, Subject: groupKinds([]schema.GroupKind{op.Subject})[0], Produces: slices.Sorted(slices.Values(op.Produces)),
@@ -193,29 +185,4 @@ func DeclarationOf(c *configv1alpha1.Collector, d *Declared, s Stream) Declarati
 	slices.SortFunc(out.Operations, func(a, b DeclaredOperation) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(out.Feeds, func(a, b DeclaredFeed) int { return strings.Compare(a.Name, b.Name) })
 	return out
-}
-
-// DeclarationFrom reads the data of a record of evidence.TypeCollector.
-func DeclarationFrom(data []byte) (Declaration, error) {
-	var d Declaration
-	if err := json.Unmarshal(data, &d); err != nil {
-		return Declaration{}, fmt.Errorf("the declaration doesn't read: %w", err)
-	}
-	return d, nil
-}
-
-// Heartbeat returns the record of evidence.TypeCollector about the Collector named name, with its time and the
-// stream's RenewTime set to now.
-func Heartbeat(name string, d Declaration, now time.Time) (collector.Record, error) {
-	d.Stream.RenewTime = now
-	data, err := json.Marshal(d)
-	if err != nil {
-		return collector.Record{}, err
-	}
-	return collector.Record{
-		Type:    evidence.TypeCollector,
-		Subject: collector.Ref{Group: configv1alpha1.GroupVersion.Group, Kind: "Collector", Name: name},
-		Time:    now,
-		Data:    data,
-	}, nil
 }

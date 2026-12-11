@@ -147,7 +147,7 @@ func TestAReplayLargerThanTheBoundKeepsTheWatchOpen(t *testing.T) {
 // s is the version of the feeds in these tests before their first change.
 const s = 1000
 
-var evidences = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "evidences"}
+var evidences = schema.GroupResource{Group: "cluster.vexplain.bedag.ch", Resource: "spokeevidences"}
 
 // publish publishes to f the change at version to an object named name of size bytes, from before unless that is nil,
 // and returns the object.

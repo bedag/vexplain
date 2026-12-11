@@ -29,7 +29,7 @@ rules:
 - apiGroups:
   - cluster.vexplain.bedag.ch
   resources:
-  - evidences
+  - spokeevidences
   verbs:
   - create
   - delete

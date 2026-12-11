@@ -120,9 +120,12 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=ledgerentries,verbs=create;list
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=list;watch
 
-// The hub's evidence, which the case tools and query_evidence read: its Hub lists and watches the heartbeats, and lists
-// the records of a case. It reads no record by name.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=list;watch
+// The hub's evidence, which the case tools and query_evidence read: its Hub lists the records of a case, and watches
+// their metadata for the triage controller. It reads no record by name.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=list;watch
+
+// The collectors' heartbeats, which its Hub lists and watches for what each declares and whether its streams are fresh.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=get;list;watch
 
 // cached are the kinds that the server reads through the manager's cache. Their informers start, and sync, before
 // anything is served: a call must not be the first to find that a kind can't be listed.

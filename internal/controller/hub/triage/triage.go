@@ -102,9 +102,10 @@ const (
 // so nothing owns it, and the Investigation's deletion would otherwise leave them queued for nobody.
 const finalizer = "triage.vexplain.bedag.ch/investigation"
 
-// The controller's Evidence, an evidence.Hub, lists and watches the hub's records, the heartbeats whole and the others'
+// The controller's Evidence, an evidence.Hub, lists and watches the CollectorHeartbeats whole and the hub's records'
 // metadata, and lists the records of a case.
-// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=evidences,verbs=list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=list;watch
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=get;list;watch
 
 // Register sets up the Investigation controller with the manager, and the tick that makes it look at every
 // Investigation again, the Assessment controller, which hands the cases out and says what counts of each, and the

@@ -35,7 +35,15 @@ rules:
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
-  - evidences
+  - collectorheartbeats
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - hubevidences
   verbs:
   - list
   - watch

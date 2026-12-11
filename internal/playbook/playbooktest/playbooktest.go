@@ -152,6 +152,7 @@ type Catalog struct {
 	types      map[string]playbook.Type // what the collectors produce; nothing produces a type that isn't in it
 	maxAges    map[string]time.Duration // by type, for every source; absent: 0
 	outOfReach map[[2]string]bool       // the collectors without a fresh heartbeat, by source and cluster
+	expiries   map[[2]string]time.Time  // when the heartbeat of a collector goes stale, by source and cluster; absent: none
 	unsynced   bool
 }
 
@@ -173,6 +174,7 @@ func NewCatalog() *Catalog {
 		},
 		maxAges:    map[string]time.Duration{},
 		outOfReach: map[[2]string]bool{},
+		expiries:   map[[2]string]time.Time{},
 	}
 }
 
@@ -202,6 +204,14 @@ func (c *Catalog) SetFresh(source, cluster string, fresh bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.outOfReach[[2]string{source, cluster}] = !fresh
+}
+
+// SetExpiry makes expiry when the heartbeat of the collector source from cluster goes stale, or went, whatever SetFresh
+// says.
+func (c *Catalog) SetExpiry(source, cluster string, expiry time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expiries[[2]string{source, cluster}] = expiry
 }
 
 // SetSynced sets what Synced answers: false, as before a catalog has loaded.
@@ -242,6 +252,14 @@ func (c *Catalog) Fresh(source, cluster string, _ time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return !c.outOfReach[[2]string{source, cluster}]
+}
+
+// Expiry returns what SetExpiry set for the heartbeat of the collector source from cluster; false until it did.
+func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	expiry, ok := c.expiries[[2]string{source, cluster}]
+	return expiry, ok
 }
 
 // Kinds is a playbook.Kinds that knows the kinds it holds.

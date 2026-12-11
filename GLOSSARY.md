@@ -47,9 +47,15 @@ answers built on it stale.
 _Avoid_: Source, database (one kind of feed)
 
 **Catalog**:
-Everything that the fleet's **Collectors** declare: the kinds they introduce and, for each **Evidence type**, its
-subject kinds, resource kinds, schema and maximum age.
+Everything that the fleet's available **Collectors** declare, gathered on the hub from their **Heartbeats**: the kinds
+they introduce and, for each **Evidence type**, its subject kinds, resource kinds, schema and maximum age.
 _Avoid_: Registry, capabilities (one collector's part)
+
+**Heartbeat**:
+What a cluster's **Collector** declares and when each of its **Streams** was last renewed: the Collector's status on its
+cluster, which the hub keeps as a `CollectorHeartbeat`. A collector not renewed within its grace is unavailable, and
+its **Records** from that cluster are stale.
+_Avoid_: Lease, health check
 
 **Coverage**:
 The share of its **Subject** that a **Record**'s **Collector** could look at, in percent, as the **Evidence type**
@@ -59,8 +65,8 @@ _Avoid_: Completeness, confidence
 ## Data plane
 
 **Evidence**:
-**Records** as vexplain stores and serves them: one `Evidence` object per **Record**, a cluster's in its spoke API
-server and the fleet's in the hub API server.
+**Records** as vexplain stores and serves them: one object per **Record**, a `SpokeEvidence` in its cluster's spoke API
+server and a `HubEvidence` in the hub API server for the fleet's.
 _Avoid_: Scan output, raw data
 
 **Rule**:
@@ -76,7 +82,7 @@ The deterministic outcome (`pass`, `fail`, `warn`, `skip`, or `error`) of evalua
 _Avoid_: Finding status, sheet entry
 
 **Report**:
-The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster.
+The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster: a `ResourceReport` in the resource's namespace, or a `ClusterResourceReport` for a cluster-scoped resource.
 _Avoid_: WorkloadReport, summary object
 
 ## Triage plane
