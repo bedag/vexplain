@@ -202,7 +202,7 @@ type hubCollector struct {
 // collectorOf returns the Collector name, which declares d, with a grace that keeps its heartbeats fresh.
 func collectorOf(name string, d *records.Declared) hubCollector {
 	return hubCollector{Collector: &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec: configv1alpha1.CollectorSpec{GraceSeconds: ptr.To[int32](grace)}}, declared: d}
+		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub, GraceSeconds: ptr.To[int32](grace)}}, declared: d}
 }
 
 // heartbeat returns c's heartbeat with a stream renewed at renewed, as the hub writes it from the Collector's status:
@@ -1293,6 +1293,16 @@ func TestACollectorThatIsntReadyIsntAsked(t *testing.T) {
 	e.runtime.Sync(c.Collector, c.declared)
 
 	e.requireCalls(t, 3)
+}
+
+func TestOperationsAskOnlyHubRoleCollectors(t *testing.T) {
+	c := collectorOf(scanner, scannerDeclared())
+	c.Spec.Role = configv1alpha1.CollectorRoleSpoke
+	e := newEnv(t, c)
+
+	e.runs(t, image)
+
+	e.requireCalls(t, 0)
 }
 
 // Forget stops the collector's asks, deletes its answers, and forgets what it refused. Its streams' records, which the

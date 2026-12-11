@@ -169,8 +169,9 @@ type CollectorReconciler struct {
 	// Scheduler runs the collectors' schedules. The deployer tells it of each Collector after each reconcile, and
 	// writes what it recorded of the collector's fires into the status, when its events ask for a reconcile.
 	Scheduler *Scheduler
-	// Runs says whether the manager runs a role. A collector that takes none of the roles that it runs is WrongRole,
-	// and isn't used. Nil means that every role runs.
+	// Runs says whether the manager runs a role. It touches only the Collectors whose spec.role it runs: no finalizer,
+	// Deployment, grant, status or stream for the others, which the manager of their role deploys. A Collector whose
+	// package doesn't declare the role that it names is WrongRole. Nil means that every role runs.
 	Runs func(configv1alpha1.CollectorRole) bool
 	// Runtimes run the collectors' work besides their Deployments, such as their streams and operations.
 	Runtimes []CollectorRuntime
@@ -207,6 +208,11 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			r.Scheduler.Forget(req.Name)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	// A Collector of another role is the other manager's, and is let go only when this one holds its finalizer, as after
+	// a change of the role.
+	if !r.takes(obj.Role()) && (obj.DeletionTimestamp.IsZero() || !controllerutil.ContainsFinalizer(&obj, evidenceFinalizer)) {
+		return ctrl.Result{}, nil
 	}
 	r.noteStart()
 	if !obj.DeletionTimestamp.IsZero() {
@@ -557,22 +563,27 @@ func (r *CollectorReconciler) unreachable(collector string, err error) finding {
 		progress: conditions.Stalled}
 }
 
+// takes says whether the manager runs the role.
+func (r *CollectorReconciler) takes(role configv1alpha1.CollectorRole) bool {
+	return r.Runs == nil || r.Runs(role)
+}
+
 // wrongRole returns found with Ready False and WrongRole, when the capabilities that the status holds, or that found
-// records now, name roles that the manager runs none of: whatever else a check found, nothing here can use the
+// records now, don't name the role that spec.role of obj names: whatever else a check found, nothing here can use the
 // collector. Without capabilities, nothing says yet.
 func (r *CollectorReconciler) wrongRole(obj *configv1alpha1.Collector, found finding) finding {
 	caps := found.capabilities
 	if caps == nil {
 		caps = obj.Status.Capabilities
 	}
-	if r.Runs == nil || caps == nil || len(caps.Roles) == 0 || slices.ContainsFunc(caps.Roles, r.Runs) {
+	if caps == nil || len(caps.Roles) == 0 || slices.Contains(caps.Roles, obj.Role()) {
 		return found
 	}
 	// A collector that is never used has no success to record: one would move at each resync.
 	found.succeeded = nil
 	return found.with(finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonWrongRole, message: fmt.Sprintf(
-		"The collector takes only the roles %v, which this manager does not run. The manager of the cluster with "+
-			"such a role runs it.", caps.Roles), progress: conditions.Stalled})
+		"The collector's package doesn't declare the role %s that the Collector names; it declares %v.",
+		obj.Role(), caps.Roles), progress: conditions.Stalled})
 }
 
 // record writes what found says, and what the scheduler recorded of the collector's fires, into the status of obj,
@@ -664,11 +675,11 @@ func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.Refuse
 	return list[:min(len(list), streams.MaxRefusedTypes)]
 }
 
-// streams returns the streams of the collector of obj, one for each role that the capabilities of its status list and
-// that the manager runs: as a runtime reports it, or else as the status holds it, so that a manager that restarted
-// keeps the last renewal until its worker renews again. An entry of a role that the manager doesn't run, as after a
-// change of its mode, goes: nothing here renews it, and it would age into an unavailable stream. The times are whole
-// seconds, as the API keeps them, so that a report that doesn't change leaves the status as it is.
+// streams returns the stream of the collector of obj, of the role that spec.role names, if the capabilities of its
+// status list the role: as a runtime reports it, or else as the status holds it, so that a manager that restarted
+// keeps the last renewal until its worker renews again. An entry of another role goes: nothing here renews it, and it
+// would age into an unavailable stream. The times are whole seconds, as the API keeps them, so that a report that
+// doesn't change leaves the status as it is.
 func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1alpha1.CollectorStream {
 	if obj.Status.Capabilities == nil {
 		return nil
@@ -686,7 +697,7 @@ func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1a
 	}
 	var list []configv1alpha1.CollectorStream
 	for _, role := range obj.Status.Capabilities.Roles {
-		if s, ok := byRole[role]; ok && (r.Runs == nil || r.Runs(role)) {
+		if s, ok := byRole[role]; ok && role == obj.Role() {
 			list = append(list, s)
 		}
 	}
@@ -876,6 +887,20 @@ func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Req
 	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](firstRetry, resync)
 }
 
+// ofRoleRun passes the events of the Collectors whose spec.role the manager runs, and an update that changed the role
+// from one that it runs, so that the Collector's Deployment and grants go.
+func (r *CollectorReconciler) ofRoleRun() predicate.Predicate {
+	collectorTakes := func(o client.Object) bool { c, ok := o.(*configv1alpha1.Collector); return ok && r.takes(c.Role()) }
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return collectorTakes(e.Object) },
+		DeleteFunc:  func(e event.DeleteEvent) bool { return collectorTakes(e.Object) },
+		GenericFunc: func(e event.GenericEvent) bool { return collectorTakes(e.Object) },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return collectorTakes(e.ObjectOld) || collectorTakes(e.ObjectNew)
+		},
+	}
+}
+
 // collectorChanged passes the changes of a Collector that the deployer reconciles: a new generation, and a new value of
 // its run-now annotation, which changes no generation, so that the scheduler hears of it at once. The deployer's own
 // writes of the status and of its finalizer change neither, and start no reconcile.
@@ -898,7 +923,7 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	b := ctrl.NewControllerManagedBy(mgr).
 		// A change of health starts no reconcile: the resync follows it.
-		For(&configv1alpha1.Collector{}, builder.WithPredicates(collectorChanged)).
+		For(&configv1alpha1.Collector{}, builder.WithPredicates(collectorChanged, r.ofRoleRun())).
 		// A Deployment that becomes available, and anything that someone deletes, start one. What the deployer grants
 		// starts none: its own write would start a check before the API server's authorizer has learnt of the grant,
 		// which the check after grantReview reviews, and the resync restores a grant that someone deleted.

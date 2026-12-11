@@ -7,6 +7,8 @@ metadata:
   # The scanner collector scans image digests, in a scan Job for each.
   name: scanner
 spec:
+  # role is the role that the Collector runs as, and so which manager deploys it: Spoke, or Hub for the hub's cluster.
+  role: Hub
   package: artifacts.example/vexplain/scanner:0.1.0
   # settings are the scanner's own. The API server keeps them as they are, and the scanner checks them against the
   # schema that it declares, and with its own check. These are the ones that say how its scan Jobs run, with their

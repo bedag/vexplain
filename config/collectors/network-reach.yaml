@@ -6,6 +6,7 @@ metadata:
     app.kubernetes.io/name: vexplain
     app.kubernetes.io/managed-by: kustomize
 spec:
+  role: Spoke
   # The network-reach collector reports how far each workload in the scope of the OperatorConfig can be reached: from
   # outside the cluster, through Services, Ingresses, the Gateway API's routes and the addresses of nodes, with the
   # entry points that the hub asks its sources about; from the rest of the cluster, as NetworkPolicies and Cilium's

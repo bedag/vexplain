@@ -428,12 +428,12 @@ var _ = Describe("Checking a collector", func() {
 			got, _ = readyOf(name)(g)
 			return got.Status.Streams
 		}, deployTimeout, deployPoll).Should(SatisfyAll(
-			HaveExactElements(HaveField("Role", configv1alpha1.CollectorRoleHub), HaveField("Role", configv1alpha1.CollectorRoleSpoke)),
+			HaveExactElements(HaveField("Role", configv1alpha1.CollectorRoleSpoke)),
 			HaveEach(SatisfyAll(
 				HaveField("State", configv1alpha1.CollectorStreamNone),
 				HaveField("RenewTime.Time", BeTemporally("~", time.Now(), time.Minute)),
 			)),
-		), "an entry for each role, which the manager runs both of")
+		), "an entry for the role that spec.role names, though the package declares both")
 		Expect(got.Generation).To(Equal(healthy.Generation), "a status write moves no generation")
 	})
 })
@@ -1115,6 +1115,14 @@ func (e *graceEnv) healthy(r *configcontroller.CollectorReconciler) {
 	require.Equal(e.t, configv1alpha1.ReasonHealthy, e.reconcile(r).Reason)
 }
 
+// setRole sets spec.role of the Collector.
+func (e *graceEnv) setRole(role configv1alpha1.CollectorRole) {
+	e.t.Helper()
+	obj := e.collectorObject()
+	obj.Spec.Role = role
+	require.NoError(e.t, e.client.Update(e.t.Context(), obj))
+}
+
 // changePackage changes the Collector's package, as an upgrade does, so that the deployer writes its Deployment again.
 func (e *graceEnv) changePackage(pkg string) {
 	e.t.Helper()
@@ -1548,10 +1556,10 @@ func TestTheRolloutOfADeployment(t *testing.T) {
 	}
 }
 
-// A collector whose roles the manager's mode doesn't run, such as a collector of the spoke role only in a hub, is
-// WrongRole, and so isn't used: the cluster of its role runs it.
-func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
+// A Collector whose package doesn't declare the role that spec.role names is WrongRole, and so isn't used.
+func TestACollectorWhosePackageLacksItsRoleIsWrongRole(t *testing.T) {
 	e := newGraceEnv(t)
+	e.setRole(configv1alpha1.CollectorRoleHub)
 	r := e.start()
 	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
 	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
@@ -1565,7 +1573,8 @@ func TestACollectorOfARoleTheModeDoesNotRunIsWrongRole(t *testing.T) {
 
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
 	require.Equal(t, configv1alpha1.ReasonWrongRole, ready.Reason, ready.Message)
-	require.Contains(t, ready.Message, "Spoke")
+	require.Equal(t, "The collector's package doesn't declare the role Hub that the Collector names; it declares [Spoke].",
+		ready.Message)
 
 	// A collector that is never used records no success, and its status isn't written at each resync.
 	written := e.collectorObject().ResourceVersion
@@ -1947,11 +1956,11 @@ func TestARenewalReachesTheStatusWithoutWaitingForTheResync(t *testing.T) {
 	}
 }
 
-// A manager that doesn't run a role, as after a change of its mode, drops the collector's entry of that role, which no
-// worker of it renews and which would age into an unavailable stream. The entry of a role that it runs stays until its
-// worker renews it.
-func TestDeployerDropsTheEntryOfARoleThatItDoesntRun(t *testing.T) {
+// A Collector lists the stream of the role that spec.role names alone, though its package declares more and a runtime
+// reports more: an entry of another role isn't renewed by this manager and would age into an unavailable stream.
+func TestDeployerListsOnlyTheStreamOfTheCollectorsRole(t *testing.T) {
 	e := newGraceEnv(t)
+	e.setRole(configv1alpha1.CollectorRoleHub)
 	spoke := liveSpoke(e.now)
 	hub := liveSpoke(e.now)
 	hub.Role = configv1alpha1.CollectorRoleHub
@@ -1959,14 +1968,48 @@ func TestDeployerDropsTheEntryOfARoleThatItDoesntRun(t *testing.T) {
 	reporting.report(hub, spoke)
 	both := e.start()
 	both.Runtimes = []configcontroller.CollectorRuntime{reporting}
+	e.collector.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+		caps.Roles = []collectorv1alpha2.Role{collectorv1alpha2.Role_ROLE_SPOKE, collectorv1alpha2.Role_ROLE_HUB}
+	})
+
 	e.healthy(both)
-	requireStreams(t, []configv1alpha1.CollectorStream{hub, spoke}, e.collectorObject().Status.Streams)
 
-	spokeOnly := e.start()
-	spokeOnly.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleSpoke }
-	spokeOnly.Runtimes = []configcontroller.CollectorRuntime{&recordingRuntime{}}
-	e.now = e.now.Add(time.Minute)
-	require.Equal(t, configv1alpha1.ReasonHealthy, e.reconcile(spokeOnly).Reason)
+	requireStreams(t, []configv1alpha1.CollectorStream{hub}, e.collectorObject().Status.Streams)
+}
 
-	requireStreams(t, []configv1alpha1.CollectorStream{spoke}, e.collectorObject().Status.Streams)
+// A manager that doesn't run the role of a Collector touches nothing of it: no finalizer, no status, no Deployment.
+func TestTheDeployerLeavesACollectorOfAnotherRoleAlone(t *testing.T) {
+	e := newGraceEnv(t)
+	r := e.start()
+	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
+	rt := &recordingRuntime{}
+	r.Runtimes = []configcontroller.CollectorRuntime{rt}
+
+	result, err := r.Reconcile(t.Context(), e.request)
+
+	require.NoError(t, err)
+	require.Zero(t, result)
+	obj := e.collectorObject()
+	require.Empty(t, obj.Finalizers)
+	require.Empty(t, obj.Status.Conditions)
+	var deployments appsv1.DeploymentList
+	require.NoError(t, e.client.List(t.Context(), &deployments))
+	require.Empty(t, deployments.Items)
+	require.Zero(t, rt.synces)
+}
+
+func TestTheDeployerTakesOnlyTheCollectorsOfTheRolesItRuns(t *testing.T) {
+	hubOnly := &configcontroller.CollectorReconciler{
+		Runs: func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }}
+	of := func(role configv1alpha1.CollectorRole) *configv1alpha1.Collector {
+		return &configv1alpha1.Collector{Spec: configv1alpha1.CollectorSpec{Role: role}}
+	}
+	taken := configcontroller.OfRoleRun(hubOnly)
+
+	require.True(t, taken.Create(event.CreateEvent{Object: of(configv1alpha1.CollectorRoleHub)}))
+	require.False(t, taken.Create(event.CreateEvent{Object: of(configv1alpha1.CollectorRoleSpoke)}))
+	require.False(t, taken.Create(event.CreateEvent{Object: of("")}), "no role is the spoke role")
+	require.False(t, taken.Update(event.UpdateEvent{ObjectOld: of(""), ObjectNew: of(configv1alpha1.CollectorRoleSpoke)}))
+	require.True(t, taken.Update(event.UpdateEvent{ObjectOld: of(configv1alpha1.CollectorRoleHub),
+		ObjectNew: of(configv1alpha1.CollectorRoleSpoke)}), "a Collector that left the role is told of")
 }

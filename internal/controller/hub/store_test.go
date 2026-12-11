@@ -181,7 +181,8 @@ func TestAHubCollectorReportsItsStreamAndWritesNoHeartbeat(t *testing.T) {
 		Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleHub: s},
 	})
 
-	obj := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited}}
+	obj := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
+		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub}}
 	rt.Sync(obj, declaredByKnownExploited(false))
 
 	require.Eventually(t, streamIs(rt, knownExploited, configv1alpha1.CollectorStreamNone), 30*time.Second,
@@ -238,7 +239,8 @@ func TestAnAnswerIsLeftToTheOperationsThatWroteIt(t *testing.T) {
 		return apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: name}, &fleetv1alpha1.HubEvidence{}))
 	}
 
-	rt.Sync(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited}}, declaredByKnownExploited(true))
+	rt.Sync(&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
+		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub}}, declaredByKnownExploited(true))
 
 	// The stream is Live once the end of its initial events deleted what they left out.
 	require.Eventually(t, streamIs(rt, knownExploited, configv1alpha1.CollectorStreamLive), 30*time.Second,

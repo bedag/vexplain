@@ -560,7 +560,7 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 			Produces: []string{playbooktest.KnownExploited}, When: sdkcollector.WhenOnRequest}},
 	}}
 	kev := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
-		Spec: configv1alpha1.CollectorSpec{GraceSeconds: ptr.To[int32](3600)}}
+		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub, GraceSeconds: ptr.To[int32](3600)}}
 	// The heartbeat of the hub's collector declares as declared does, with its stream of the hub.
 	vulnerability := playbooktest.APIKind(playbooktest.Vulnerability)
 	hubsOwn := heartbeatOf(knownExploited, 3600, configv1alpha1.CollectorCapabilities{
