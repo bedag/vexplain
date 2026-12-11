@@ -49,7 +49,7 @@ const (
 	aggregationNamespace    = "vexplain-aggregation-test"
 	aggregationGroupVersion = "aggregation.vexplain.bedag.ch/v1alpha1"
 	aggregationAPIService   = "apiservice/v1alpha1.aggregation.vexplain.bedag.ch"
-	aggregationEvidences    = "evidences.aggregation.vexplain.bedag.ch"
+	aggregationEvidences    = "bigevidences.aggregation.vexplain.bedag.ch"
 	aggregationDeployment   = "deployment/aggregation-apiserver"
 	aggregationInstall      = "test/aggregation/install.yaml"
 	// maxRequestBytes is the request limit of vexplain's API servers: the SBOM of a large image passes tens of MiB as

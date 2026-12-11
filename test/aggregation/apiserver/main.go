@@ -15,8 +15,10 @@ limitations under the License.
 */
 
 // Command apiserver is the end-to-end suite's check that kube-apiserver's aggregation layer passes large objects to a
-// server on k8s.io/apiserver. It serves the spoke's Evidence type under a group of its own,
-// aggregation.vexplain.bedag.ch, from memory, so that nothing of it meets vexplain's own API servers.
+// server on k8s.io/apiserver. It serves the spoke's SpokeEvidence type as bigevidences, under a group of its own,
+// aggregation.vexplain.bedag.ch, from memory, so that nothing of it meets vexplain's own API servers. No resource of
+// vexplain's has that name, and no name that the suite expects no server to serve, such as evidence, resolves to this
+// group, not even from kubectl's discovery cache once the suite has deleted it.
 package main
 
 import (
@@ -47,7 +49,7 @@ import (
 
 var (
 	groupVersion = schema.GroupVersion{Group: "aggregation.vexplain.bedag.ch", Version: "v1alpha1"}
-	resource     = groupVersion.WithResource("evidences").GroupResource()
+	resource     = groupVersion.WithResource("bigevidences").GroupResource()
 )
 
 func main() {
@@ -101,7 +103,7 @@ func run() error {
 		return err
 	}
 	group := genericapiserver.NewDefaultAPIGroupInfo(groupVersion.Group, scheme, metav1.ParameterCodec, codecs)
-	group.VersionedResourcesStorageMap[groupVersion.Version] = map[string]rest.Storage{"evidences": newEvidences()}
+	group.VersionedResourcesStorageMap[groupVersion.Version] = map[string]rest.Storage{resource.Resource: newEvidences()}
 	if err := server.InstallAPIGroup(&group); err != nil {
 		return err
 	}
@@ -131,7 +133,7 @@ func (*evidences) New() runtime.Object     { return &clusterv1alpha1.SpokeEviden
 func (*evidences) NewList() runtime.Object { return &clusterv1alpha1.SpokeEvidenceList{} }
 func (s *evidences) Destroy()              { s.events.Shutdown() }
 func (*evidences) NamespaceScoped() bool   { return false }
-func (*evidences) GetSingularName() string { return "evidence" }
+func (*evidences) GetSingularName() string { return "bigevidence" }
 
 // Create stores obj at a resource version that rises with each create.
 func (s *evidences) Create(ctx context.Context, obj runtime.Object, createValidation rest.ValidateObjectFunc,
