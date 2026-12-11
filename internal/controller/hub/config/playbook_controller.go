@@ -25,6 +25,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -73,6 +74,9 @@ type PlaybookReconciler struct {
 	Kinds   playbook.Kinds
 	Plans   PlanSink
 	Changes <-chan event.GenericEvent // playbooks to compile again, since the catalog changed; nil: none
+	// Clusters receives when the clusters whose discovery Kinds knows changed, which can change any playbook's kinds:
+	// every playbook compiles again then; nil: never.
+	Clusters <-chan struct{}
 }
 
 // The controller reads Playbooks and the Rules that they name, and writes only the Playbooks' status.
@@ -91,7 +95,8 @@ type PlaybookReconciler struct {
 // doesn't know yet reads as one that nothing produces. Meanwhile a Playbook without a status gets Ready Unknown, with
 // reason CatalogLoading, and Reconciling, since kstatus reads an object without a status as current; one that has a
 // status keeps it, so that a start of the manager changes no status. An error of Kinds, such as a failed discovery of a
-// cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again.
+// cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again; one that says that the
+// hub knows no cluster makes a plan that isn't Ready, which says so.
 func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pb configv1alpha1.Playbook
 	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
@@ -201,5 +206,32 @@ func (r *PlaybookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Changes != nil {
 		b = b.WatchesRawSource(source.Channel(r.Changes, &handler.EnqueueRequestForObject{}))
 	}
+	if r.Clusters != nil {
+		b = b.WatchesRawSource(source.Func(r.watchClusters))
+	}
 	return b.Complete(r)
+}
+
+// watchClusters queues every Playbook into q each time Clusters receives, until ctx ends. A playbook under way when it
+// receives is compiled again after, so none keeps kinds read before the change.
+func (r *PlaybookReconciler) watchClusters(ctx context.Context,
+	q workqueue.TypedRateLimitingInterface[reconcile.Request]) error {
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.Clusters:
+			}
+			var list configv1alpha1.PlaybookList
+			if err := r.List(ctx, &list); err != nil {
+				logf.FromContext(ctx).Error(err, "Could not list the Playbooks to compile again for a change of the clusters")
+				continue
+			}
+			for i := range list.Items {
+				q.Add(reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+			}
+		}
+	}()
+	return nil
 }

@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -414,18 +415,52 @@ func TestAReportKindThatAnotherClusterServesLeavesThePlaybookReady(t *testing.T)
 	require.Equal(t, status.CurrentStatus, kstatus(t, got))
 }
 
-// A hub with no Spoke has the discovery of no cluster, so no playbook that names a Kubernetes kind is Ready: Kinds says
-// that no cluster serves the kind, as an error, which leaves the status alone and tries again.
-func TestAHubWithNoSpokeHasNoPlaybookReady(t *testing.T) {
-	f := newFixtures(playbooktest.CVEs())
+// The kinds of the hub are those of the clusters whose discovery it knows. A hub that knows none, as without a Spoke,
+// has no playbook Ready, and says why, while the engine holds the plan as it holds any that isn't Ready. A cluster's
+// first snapshot, and the last one's going, compile every playbook again at once.
+func TestThePlaybooksFollowTheClustersWhoseDiscoveryTheHubKnows(t *testing.T) {
+	f := newFixtures(playbooktest.CVEs()) // of Images, which a collector introduces, reported on Deployments
 	e := newPlaybookEnv(t, f)
-	e.r.Kinds = clusters.Kinds(clusters.NewRegistry())
+	registry := clusters.NewRegistry()
+	e.r.Kinds, e.r.Clusters = clusters.Kinds(registry), registry.Changed()
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+	t.Cleanup(queue.ShutDown)
+	require.NoError(t, e.r.WatchClusters(t.Context(), queue))
+	notReady := func() {
+		t.Helper()
+		_, got := e.reconcile(t, f.pb.Name)
+		ready := readyIn(t, got.Status.Conditions)
+		require.Equal(t, metav1.ConditionFalse, ready.Status)
+		require.Equal(t, configv1alpha1.ReasonKindNotFound, ready.Reason)
+		require.Contains(t, ready.Message, "no cluster serves the report kind apps/Deployment")
+		require.False(t, e.plans.held[f.pb.Name].Readiness().Ready, "the engine holds the plan, which isn't Ready")
+	}
+	notReady()
 
-	_, err := e.r.Reconcile(t.Context(), requestFor(f.pb.Name))
+	registry.SetMapper("cluster-a", serving(appsv1.SchemeGroupVersion.WithKind("Deployment")))
+	require.Equal(t, requestFor(f.pb.Name), next(t, queue), "the first snapshot queues the playbook")
+	_, got := e.reconcile(t, f.pb.Name)
+	require.Equal(t, metav1.ConditionTrue, readyIn(t, got.Status.Conditions).Status)
 
-	require.ErrorContains(t, err, "no cluster serves the kind")
-	require.Empty(t, e.plans.held)
-	var got configv1alpha1.Playbook
-	require.NoError(t, e.client.Get(t.Context(), client.ObjectKey{Name: f.pb.Name}, &got))
-	require.Empty(t, got.Status.Conditions)
+	registry.Forget("cluster-a")
+	require.Equal(t, requestFor(f.pb.Name), next(t, queue), "the last snapshot's going queues the playbook")
+	notReady()
+}
+
+// next returns the next request of q, which it waits for.
+func next(t *testing.T, q workqueue.TypedInterface[reconcile.Request]) reconcile.Request {
+	t.Helper()
+	got := make(chan reconcile.Request, 1)
+	go func() {
+		r, _ := q.Get()
+		q.Done(r)
+		got <- r
+	}()
+	select {
+	case r := <-got:
+		return r
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "no playbook was queued")
+		return reconcile.Request{}
+	}
 }

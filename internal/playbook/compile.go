@@ -18,6 +18,7 @@ package playbook
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -85,7 +86,8 @@ const (
 )
 
 // Compile compiles pb with the rules it names, found in byName, and catalog as it answers at catalogGeneration: a
-// number that moves with each change of the catalog that can change a plan. Its error is only Kinds'.
+// number that moves with each change of the catalog that can change a plan. Its error is only Kinds', but for one that
+// wraps ErrNoCluster, which makes a plan that isn't Ready.
 func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule, catalog Catalog,
 	catalogGeneration uint64, kinds Kinds) (*Plan, error) {
 	p := &Plan{
@@ -167,10 +169,13 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 }
 
 // kindNotFound returns why a kind that the playbook names doesn't exist: a subject kind is a Kubernetes kind or one
-// that a collector introduces, and a report kind a Kubernetes kind, since reports go into the clusters.
+// that a collector introduces, and a report kind a Kubernetes kind, since reports go into the clusters. While the hub
+// knows no cluster, no Kubernetes kind exists.
 func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, kinds Kinds) (string, error) {
 	if !catalog.Introduced(p.subject) {
 		switch ok, err := kinds.Kubernetes(p.subject); {
+		case errors.Is(err, ErrNoCluster):
+			return noCluster("subject", p.subject), nil
 		case err != nil:
 			return "", err
 		case !ok:
@@ -181,6 +186,8 @@ func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, 
 	for _, kind := range report {
 		gk := groupKind(kind)
 		switch ok, err := kinds.Kubernetes(gk); {
+		case errors.Is(err, ErrNoCluster):
+			return noCluster("report", gk), nil
 		case err != nil:
 			return "", err
 		case !ok:
@@ -188,6 +195,12 @@ func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, 
 		}
 	}
 	return "", nil
+}
+
+// noCluster says why the kind gk, the playbook's of role, isn't found while the hub knows no cluster's discovery.
+func noCluster(role string, gk schema.GroupKind) string {
+	return fmt.Sprintf("no cluster serves the %s kind %s: the hub knows the discovery of no cluster, as without a Spoke",
+		role, kindName(gk))
 }
 
 // setMatch sets the selectors of m, and returns why one doesn't parse.

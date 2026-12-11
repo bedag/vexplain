@@ -22,6 +22,7 @@ import (
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
@@ -63,11 +64,12 @@ type kinds struct{ registry *Registry }
 // snapshot maps gk, false when every one answers a NoMatch, and an error when none maps gk and one failed, or when the
 // registry holds no cluster, since a hub with no cluster to ask can't say that a kind doesn't exist. Only a NoMatch of
 // a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as for an aggregated
-// API that is restarting, and is a failure like any other.
+// API that is restarting, and is a failure like any other. The error of a registry without a cluster wraps
+// playbook.ErrNoCluster.
 func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 	mappers := k.registry.Mappers()
 	if len(mappers) == 0 {
-		return false, fmt.Errorf("no cluster serves the kind %s: the hub holds the discovery of no Spoke's cluster", gk)
+		return false, fmt.Errorf("no cluster serves the kind %s: %w", gk, playbook.ErrNoCluster)
 	}
 	var failures []error
 	for name, m := range mappers {
@@ -86,30 +88,36 @@ func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 // it that the snapshot doesn't map fails with an ErrResourceDiscoveryFailed, never a NoMatch, so that it isn't taken
 // for missing. A discovery that fails whole is the error.
 func Snapshot(ctx context.Context, d discovery.DiscoveryInterface) (meta.RESTMapper, error) {
-	groups, err := restmapper.GetAPIGroupResourcesWithContext(ctx, discovery.ToDiscoveryInterfaceWithContext(d))
-	if err != nil {
+	// The error alone names the group versions that failed: aggregated discovery leaves them out of their groups, and
+	// restmapper.GetAPIGroupResources drops the error.
+	groups, resources, err := discovery.ToDiscoveryInterfaceWithContext(d).ServerGroupsAndResourcesWithContext(ctx)
+	var failed *discovery.ErrGroupDiscoveryFailed
+	if err != nil && (!errors.As(err, &failed) || groups == nil) {
 		return nil, err
 	}
-	// The read leaves out the versions whose resources it failed to read, and the error that says so.
-	failed := apiutil.ErrResourceDiscoveryFailed{}
+	byVersion := make(map[string][]metav1.APIResource, len(resources))
+	for _, list := range resources {
+		byVersion[list.GroupVersion] = list.APIResources
+	}
+	read := make([]*restmapper.APIGroupResources, 0, len(groups))
 	for _, g := range groups {
-		for _, v := range g.Group.Versions {
-			if _, read := g.VersionedResources[v.Version]; !read {
-				failed[schema.GroupVersion{Group: g.Group.Name, Version: v.Version}] = errUnread
+		group := &restmapper.APIGroupResources{Group: *g, VersionedResources: map[string][]metav1.APIResource{}}
+		for _, v := range g.Versions {
+			if list, ok := byVersion[v.GroupVersion]; ok {
+				group.VersionedResources[v.Version] = list
 			}
 		}
+		read = append(read, group)
 	}
-	m := restmapper.NewDiscoveryRESTMapper(groups)
-	if len(failed) == 0 {
+	m := restmapper.NewDiscoveryRESTMapper(read)
+	if failed == nil || len(failed.Groups) == 0 {
 		return m, nil
 	}
-	return partial{RESTMapper: m, failed: failed}, nil
+	return partial{RESTMapper: m, failed: apiutil.ErrResourceDiscoveryFailed(failed.Groups)}, nil
 }
 
-// errUnread stands for the failure of the discovery of a group version, whose cause the read doesn't keep.
-var errUnread = errors.New("the cluster's discovery of the group version failed")
-
-// partial is the snapshot of a discovery that failed for the group versions of failed.
+// partial is the snapshot of a discovery that failed for the group versions of failed. Only RESTMapping, which Kinds
+// asks, says nothing of a failed group; the other methods answer as the snapshot does.
 type partial struct {
 	meta.RESTMapper
 	failed apiutil.ErrResourceDiscoveryFailed

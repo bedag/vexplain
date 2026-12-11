@@ -32,18 +32,35 @@ type Registry struct {
 	mu         sync.RWMutex
 	mappers    map[string]meta.RESTMapper       // by cluster
 	namespaces map[string]map[string]labels.Set // by cluster, then namespace
+	changed    chan struct{}                    // a signal waits here once a cluster's snapshot came or went
 }
 
 // NewRegistry returns a registry that knows no cluster.
 func NewRegistry() *Registry {
-	return &Registry{mappers: map[string]meta.RESTMapper{}, namespaces: map[string]map[string]labels.Set{}}
+	return &Registry{mappers: map[string]meta.RESTMapper{}, namespaces: map[string]map[string]labels.Set{},
+		changed: make(chan struct{}, 1)}
 }
+
+// Changed receives once a cluster's first snapshot came, or a cluster's snapshot went, since the last receive, as the
+// kinds that Kinds knows can change then; any number of changes until the receive make one signal. One reader takes it.
+func (r *Registry) Changed() <-chan struct{} { return r.changed }
 
 // SetMapper holds m as the cluster's discovery: a snapshot, never a live mapper, so that a mapping calls no cluster.
 func (r *Registry) SetMapper(cluster string, m meta.RESTMapper) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, held := r.mappers[cluster]; !held {
+		r.signal()
+	}
 	r.mappers[cluster] = m
+}
+
+// signal leaves a signal on changed unless one waits there already.
+func (r *Registry) signal() {
+	select {
+	case r.changed <- struct{}{}:
+	default:
+	}
 }
 
 // SetNamespaces holds all as the cluster's whole set of namespaces, with their labels, in place of what it held: a
@@ -79,6 +96,9 @@ func (r *Registry) DeleteNamespace(cluster, namespace string) {
 func (r *Registry) Forget(cluster string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, held := r.mappers[cluster]; held {
+		r.signal()
+	}
 	delete(r.mappers, cluster)
 	delete(r.namespaces, cluster)
 }

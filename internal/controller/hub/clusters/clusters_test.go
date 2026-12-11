@@ -34,6 +34,8 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	clienttesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+
+	"github.com/bedag/vexplain/internal/playbook"
 )
 
 const (
@@ -130,9 +132,39 @@ func TestKindsAsksTheLastKnownDiscoveryOfEveryCluster(t *testing.T) {
 	r.Forget(clusterB)
 	for _, empty := range []*Registry{NewRegistry(), r} {
 		ok, err := Kinds(empty).Kubernetes(deployment.GroupKind())
+		require.ErrorIs(t, err, playbook.ErrNoCluster)
 		require.ErrorContains(t, err, "no cluster serves the kind")
 		require.False(t, ok)
 	}
+}
+
+// The kinds that the hub knows change when a cluster's first snapshot comes, or a cluster's snapshot goes: the registry
+// signals then, once for any number of changes until the signal is taken, and not for a snapshot that only replaces
+// another, nor for the namespaces.
+func TestTheRegistrySignalsWhenAClustersDiscoveryComesOrGoes(t *testing.T) {
+	r := NewRegistry()
+	signalled := func() bool {
+		select {
+		case <-r.Changed():
+			return true
+		default:
+			return false
+		}
+	}
+	r.SetNamespaces(clusterB, map[string]map[string]string{teamA: prod})
+	r.Forget("cluster-c")
+	require.False(t, signalled(), "namespaces, and a cluster without a snapshot")
+
+	r.SetMapper(clusterA, mapperOf(role))
+	r.SetMapper(clusterB, mapperOf(deployment))
+	require.True(t, signalled(), "the first snapshots")
+	require.False(t, signalled(), "one signal for both")
+
+	r.SetMapper(clusterB, mapperOf(deployment, role))
+	require.False(t, signalled(), "a snapshot that replaces another")
+
+	r.Forget(clusterB)
+	require.True(t, signalled(), "a snapshot that goes")
 }
 
 // A kind is a Kubernetes kind when the API of at least one of the hub's clusters serves it, not necessarily the hub's
@@ -170,28 +202,32 @@ func TestAKindIsAKubernetesKindWhenOneOfTheClustersServesIt(t *testing.T) {
 
 // A discovery that fails for some groups gives a snapshot of the others: a kind of a group that failed is neither
 // mapped nor missing, so that a spoke API server that restarts while its cluster's discovery is read never makes its
-// report kinds look missing. A discovery that fails whole gives no snapshot.
+// report kinds look missing. Aggregated discovery leaves the failed version out of its group, and the legacy one lists
+// it without resources; both say which failed in their error alone. A discovery that fails whole gives no snapshot.
 func TestASnapshotSaysNothingOfTheGroupsWhoseDiscoveryFailed(t *testing.T) {
-	snapshot, err := Snapshot(t.Context(), partialDiscovery{FakeDiscovery: discoveryOf(role, deployment),
-		failed: deployment.GroupVersion()})
-	require.NoError(t, err)
-	r := NewRegistry()
-	r.SetMapper(clusterB, snapshot)
+	for _, aggregated := range []bool{true, false} {
+		snapshot, err := Snapshot(t.Context(), partialDiscovery{FakeDiscovery: discoveryOf(role, deployment),
+			failed: deployment.GroupVersion(), aggregated: aggregated})
+		require.NoError(t, err)
+		r := NewRegistry()
+		r.SetMapper(clusterB, snapshot)
 
-	ok, err := Kinds(r).Kubernetes(role.GroupKind())
-	require.NoError(t, err)
-	require.True(t, ok, "a group that the discovery read")
-	ok, err = Kinds(r).Kubernetes(widget)
-	require.NoError(t, err)
-	require.False(t, ok, "a group that the cluster doesn't serve")
-	_, err = Kinds(r).Kubernetes(deployment.GroupKind())
-	require.ErrorAs(t, err, new(*apiutil.ErrResourceDiscoveryFailed), "a group whose discovery failed")
+		ok, err := Kinds(r).Kubernetes(role.GroupKind())
+		require.NoError(t, err)
+		require.True(t, ok, "a group that the discovery read")
+		ok, err = Kinds(r).Kubernetes(widget)
+		require.NoError(t, err)
+		require.False(t, ok, "a group that the cluster doesn't serve")
+		_, err = Kinds(r).Kubernetes(deployment.GroupKind())
+		require.ErrorAs(t, err, new(*apiutil.ErrResourceDiscoveryFailed), "aggregated: %t", aggregated)
+		require.ErrorContains(t, err, "the aggregated API server is restarting", "the failure's own cause")
+	}
 
 	failing := discoveryOf(role)
 	failing.PrependReactor("get", "group", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errDiscovery
 	})
-	_, err = Snapshot(t.Context(), failing)
+	_, err := Snapshot(t.Context(), failing)
 	require.ErrorIs(t, err, errDiscovery)
 }
 
@@ -206,11 +242,13 @@ func discoveryOf(kinds ...schema.GroupVersionKind) *fakediscovery.FakeDiscovery 
 	return &fakediscovery.FakeDiscovery{Fake: fake}
 }
 
-// partialDiscovery is a discovery that lists every group, but fails to read the resources of the group version failed,
-// as a cluster's discovery does while an aggregated API server doesn't answer.
+// partialDiscovery is a discovery that fails to read the resources of the group version failed, as a cluster's
+// discovery does while an aggregated API server doesn't answer: aggregated discovery leaves the version out of its
+// group, and a group without a version out of the list; the legacy discovery lists it without resources.
 type partialDiscovery struct {
 	*fakediscovery.FakeDiscovery
-	failed schema.GroupVersion
+	failed     schema.GroupVersion
+	aggregated bool
 }
 
 func (p partialDiscovery) ServerGroupsAndResourcesWithContext(ctx context.Context) ([]*metav1.APIGroup,
@@ -222,6 +260,14 @@ func (p partialDiscovery) ServerGroupsAndResourcesWithContext(ctx context.Contex
 	resources = slices.DeleteFunc(slices.Clone(resources), func(l *metav1.APIResourceList) bool {
 		return l.GroupVersion == p.failed.String()
 	})
+	if p.aggregated {
+		for _, g := range groups {
+			g.Versions = slices.DeleteFunc(g.Versions, func(v metav1.GroupVersionForDiscovery) bool {
+				return v.GroupVersion == p.failed.String()
+			})
+		}
+		groups = slices.DeleteFunc(groups, func(g *metav1.APIGroup) bool { return len(g.Versions) == 0 })
+	}
 	return groups, resources, &discovery.ErrGroupDiscoveryFailed{Groups: map[schema.GroupVersion]error{
 		p.failed: apierrors.NewServiceUnavailable("the aggregated API server is restarting")}}
 }

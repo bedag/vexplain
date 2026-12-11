@@ -343,7 +343,7 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 // what the engine's runs miss, the Rule controller, and the Playbook controller, which hands the engine each playbook's
 // plan and compiles again the playbooks that a change of the engine's catalog concerns. The engine reads the labels of
 // the clusters' namespaces from registry, and a kind exists for the Playbook controller when the discovery of one of
-// registry's clusters serves it. It returns the engine, whose catalog the deployer asks for conflicts, and the
+// registry's clusters serves it; every playbook compiles again when a cluster's discovery comes or goes. It returns the engine, whose catalog the deployer asks for conflicts, and the
 // operations, which the deployer tells of each Collector.
 func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)) (*hub.Hub, *operations.Runtime, error) {
@@ -375,12 +375,13 @@ func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collect
 		return nil, nil, fmt.Errorf("set up the Rule controller: %w", err)
 	}
 	if err := (&hubconfig.PlaybookReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Catalog: engine.Catalog(),
-		Kinds:   clusters.Kinds(registry),
-		Plans:   engine,
-		Changes: engine.PlaybookChanges(),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Catalog:  engine.Catalog(),
+		Kinds:    clusters.Kinds(registry),
+		Plans:    engine,
+		Changes:  engine.PlaybookChanges(),
+		Clusters: registry.Changed(),
 	}).SetupWithManager(mgr); err != nil {
 		return nil, nil, fmt.Errorf("set up the Playbook controller: %w", err)
 	}

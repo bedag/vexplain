@@ -19,6 +19,7 @@ package config
 import (
 	"context"
 
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -36,4 +37,11 @@ func WithRuleIndex(b *fake.ClientBuilder) *fake.ClientBuilder {
 // name the Rule.
 func (r *PlaybookReconciler) PlaybooksNaming(ctx context.Context, rule client.Object) []reconcile.Request {
 	return r.playbooksNaming(ctx, rule)
+}
+
+// WatchClusters is the Playbook controller's source of the changes of the clusters whose discovery the hub knows: it
+// queues every playbook into q at each.
+func (r *PlaybookReconciler) WatchClusters(ctx context.Context,
+	q workqueue.TypedRateLimitingInterface[reconcile.Request]) error {
+	return r.watchClusters(ctx, q)
 }

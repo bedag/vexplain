@@ -21,6 +21,7 @@ package playbook
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"k8s.io/apimachinery/pkg/labels"
@@ -80,8 +81,12 @@ type Catalog interface {
 
 // Kinds says whether a kind is a Kubernetes kind: one that the API of at least one of the hub's clusters serves.
 type Kinds interface {
-	Kubernetes(gk schema.GroupKind) (bool, error)
+	Kubernetes(gk schema.GroupKind) (bool, error) // an error that wraps ErrNoCluster: the hub knows no cluster to ask
 }
+
+// ErrNoCluster says that the hub knows the discovery of no cluster, as without a Spoke: no Kubernetes kind is known to
+// exist, so a playbook that names one isn't Ready.
+var ErrNoCluster = errors.New("the hub knows the discovery of no cluster")
 
 // Places knows the labels of clusters and namespaces; false: not known yet.
 type Places interface {
