@@ -212,6 +212,15 @@ func evidenceNameOf(groupVersion, subject string, fields map[string]any) string 
 	return name
 }
 
+// evidenceKind returns the kind of the Evidence of groupVersion: the hub's own, or the spoke's, which the aggregation
+// test server serves too.
+func evidenceKind(groupVersion string) string {
+	if groupVersion == fleetv1alpha1.SchemeGroupVersion.String() {
+		return "HubEvidence"
+	}
+	return "SpokeEvidence"
+}
+
 // bigEvidence returns an Evidence of groupVersion about the image called subject, with fields besides those of every
 // group's Evidence, as JSON, whose data passes size bytes as JSON, and that data as a JSON decoder gives it. The data
 // has the shape of an SBOM: a list of packages. Its name is evidenceNameOf the same arguments.
@@ -236,7 +245,7 @@ func bigEvidence(groupVersion, subject string, size int, fields map[string]any) 
 	}
 	evidence := map[string]any{
 		"apiVersion": groupVersion,
-		"kind":       "SpokeEvidence",
+		"kind":       evidenceKind(groupVersion),
 		"metadata":   metadata,
 		"type":       sbomType,
 		"source":     e2eSource,
@@ -253,7 +262,7 @@ func bigEvidence(groupVersion, subject string, size int, fields map[string]any) 
 // watchEvidence starts a watch of the Evidence of groupVersion named name through k8s, in the form of list, and stops
 // it after the spec. Started before the create, it gives the create's event first.
 func watchEvidence(groupVersion, name string, list client.ObjectList) <-chan watch.Event {
-	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(groupVersion, "SpokeEvidenceList"))
+	list.GetObjectKind().SetGroupVersionKind(schema.FromAPIVersionAndKind(groupVersion, evidenceKind(groupVersion)+"List"))
 	w, err := k8s.Watch(context.Background(), list, client.MatchingFields{"metadata.name": name})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(w.Stop)
