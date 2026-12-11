@@ -39,7 +39,7 @@ spec:
   - key: fix-state
     valueExpression: "has(finding.fixState) && finding.fixState != '' ? finding.fixState : 'unknown'"
   - key: known-exploited
-    valueExpression: "has(finding.knownExploited) && finding.knownExploited ? 'true' : 'false'"
+    valueExpression: "has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown'"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
