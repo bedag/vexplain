@@ -209,9 +209,9 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	// A Collector of another role is the other manager's, and is let go only when this one holds its finalizer, as after
-	// a change of the role.
-	if !r.takes(obj.Role()) && (obj.DeletionTimestamp.IsZero() || !controllerutil.ContainsFinalizer(&obj, evidenceFinalizer)) {
+	// A Collector of another role is the other manager's, deletion included: its finalizer is that manager's to remove,
+	// after its runtimes forgot the Collector.
+	if !r.takes(obj.Role()) {
 		return ctrl.Result{}, nil
 	}
 	r.noteStart()
@@ -887,18 +887,13 @@ func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Req
 	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](firstRetry, resync)
 }
 
-// ofRoleRun passes the events of the Collectors whose spec.role the manager runs, and an update that changed the role
-// from one that it runs, so that the Collector's Deployment and grants go.
+// ofRoleRun passes the events of the Collectors whose spec.role the manager runs. The role is immutable, so a
+// Collector's events are the same manager's throughout.
 func (r *CollectorReconciler) ofRoleRun() predicate.Predicate {
-	collectorTakes := func(o client.Object) bool { c, ok := o.(*configv1alpha1.Collector); return ok && r.takes(c.Role()) }
-	return predicate.Funcs{
-		CreateFunc:  func(e event.CreateEvent) bool { return collectorTakes(e.Object) },
-		DeleteFunc:  func(e event.DeleteEvent) bool { return collectorTakes(e.Object) },
-		GenericFunc: func(e event.GenericEvent) bool { return collectorTakes(e.Object) },
-		UpdateFunc: func(e event.UpdateEvent) bool {
-			return collectorTakes(e.ObjectOld) || collectorTakes(e.ObjectNew)
-		},
-	}
+	return predicate.NewPredicateFuncs(func(o client.Object) bool {
+		c, ok := o.(*configv1alpha1.Collector)
+		return ok && r.takes(c.Role())
+	})
 }
 
 // collectorChanged passes the changes of a Collector that the deployer reconciles: a new generation, and a new value of

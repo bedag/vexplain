@@ -1998,6 +1998,29 @@ func TestTheDeployerLeavesACollectorOfAnotherRoleAlone(t *testing.T) {
 	require.Zero(t, rt.synces)
 }
 
+// The finalizer is the manager of the Collector's role to remove: another manager finalizing it would forget the
+// Collector in the wrong process and let it go before the right one's runtimes did.
+func TestTheDeployerDoesNotFinalizeACollectorOfAnotherRole(t *testing.T) {
+	e := newGraceEnv(t)
+	obj := e.collectorObject()
+	obj.Finalizers = []string{evidenceFinalizer}
+	require.NoError(t, e.client.Update(t.Context(), obj))
+	require.NoError(t, e.client.Delete(t.Context(), obj))
+	r := e.start()
+	r.Runs = func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }
+	rt := &recordingRuntime{}
+	r.Runtimes = []configcontroller.CollectorRuntime{rt}
+	before := e.collectorObject()
+	require.False(t, before.DeletionTimestamp.IsZero())
+
+	result, err := r.Reconcile(t.Context(), e.request)
+
+	require.NoError(t, err)
+	require.Zero(t, result)
+	require.Equal(t, before, e.collectorObject(), "no write, the finalizer stays")
+	require.Empty(t, rt.forgot)
+}
+
 func TestTheDeployerTakesOnlyTheCollectorsOfTheRolesItRuns(t *testing.T) {
 	hubOnly := &configcontroller.CollectorReconciler{
 		Runs: func(role configv1alpha1.CollectorRole) bool { return role == configv1alpha1.CollectorRoleHub }}
@@ -2010,6 +2033,4 @@ func TestTheDeployerTakesOnlyTheCollectorsOfTheRolesItRuns(t *testing.T) {
 	require.False(t, taken.Create(event.CreateEvent{Object: of(configv1alpha1.CollectorRoleSpoke)}))
 	require.False(t, taken.Create(event.CreateEvent{Object: of("")}), "no role is the spoke role")
 	require.False(t, taken.Update(event.UpdateEvent{ObjectOld: of(""), ObjectNew: of(configv1alpha1.CollectorRoleSpoke)}))
-	require.True(t, taken.Update(event.UpdateEvent{ObjectOld: of(configv1alpha1.CollectorRoleHub),
-		ObjectNew: of(configv1alpha1.CollectorRoleSpoke)}), "a Collector that left the role is told of")
 }
