@@ -3,7 +3,7 @@
 - **Status:** approved by the owner on 2026-12-04, from the owner's design session. The amendments of 2026-12-10,
   from the owner's data-plane design session, were approved by the owner that day: the heartbeat and the declaration move into
   the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15). Those of 2026-12-11, from
-  the owner's remote-spokes design session, await the owner's approval of that write-up: a Collector's role (sections
+  the owner's remote-spokes design session, were approved by the owner that day: a Collector's role (sections
   4 and 5).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the

@@ -3,7 +3,7 @@
 - **Status:** approved by the owner on 2026-11-27. It replaces the earlier designs as the source of truth for V1. The
   amendments of 2026-12-10, from the owner's data-plane design session, were approved by the owner that day: the names of the
   kinds in section 8, the hub's reading of the spokes' Collectors in section 5, and section 11. The amendments of
-  2026-12-11, from the owner's remote-spokes design session, await the owner's approval of this write-up: sections 4,
+  2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections 4,
   5, 6 and 11.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract

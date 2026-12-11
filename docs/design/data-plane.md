@@ -4,7 +4,7 @@
   those of 2026-12-04 were approved with the [collector API](collector-api.md). Those of 2026-12-10, from the owner's
   data-plane design session, were approved by the owner that day: the kinds' names (sections 2.1, 7.1 and 8.1), a collector out
   of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9). Those
-  of 2026-12-11, from the owner's remote-spokes design session, await the owner's approval of this write-up: sections
+  of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
   4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11.
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
