@@ -28,6 +28,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -41,6 +42,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
+	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
 )
 
@@ -146,13 +148,9 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		return own
 	}
 
-	// rewrite writes data into the admin's Secret, and changes the Spoke's labels. The controller reads the Secret at
-	// each check, every minute, since the manager's cache holds no Secret, and a change of the Spoke brings a check at
-	// once.
-	rewrite := func(name string, secret *corev1.Secret, data map[string][]byte) {
+	// touch changes the labels of the Spoke of the name, which brings a check at once.
+	touch := func(name string) {
 		GinkgoHelper()
-		secret.Data = data
-		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
 		Eventually(func() error {
 			var obj configv1alpha1.Spoke
 			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &obj); err != nil {
@@ -163,6 +161,16 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			}
 			return k8sClient.Update(ctx, &obj)
 		}, waitTimeout, waitPoll).Should(Succeed())
+	}
+
+	// rewrite writes data into the admin's Secret, and changes the Spoke's labels. The controller reads the Secret at
+	// each check, every minute, since the manager's cache holds no Secret, and a change of the Spoke brings a check at
+	// once.
+	rewrite := func(name string, secret *corev1.Secret, data map[string][]byte) {
+		GinkgoHelper()
+		secret.Data = data
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		touch(name)
 	}
 
 	// expectConnected waits until the controller has acted on the Spoke's generation with the Connected condition of
@@ -218,12 +226,11 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(got.Finalizers).To(BeEmpty())
 		Expect(kstatusOf(expectReady(name))).To(Equal(status.CurrentStatus))
 
-		// The Secret now points at the hub's own API server, with a token that works there: another cluster, and the
-		// hub's own, which the hub refuses as such, rather than as a changed identity that an admin may accept.
+		// The Secret now points at the hub's own API server, with a token that works there: another cluster.
 		hubCfg := k8sManager.GetConfig()
 		rewrite(name, secret, credentials(hubCfg.Host, hubCfg.CAData, tokenOf(k8sClient)))
 
-		got = expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonOwnCluster)
+		got = expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonIdentityChanged)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)), "the identity of the first contact stays")
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
@@ -453,45 +460,135 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		}, waitTimeout, waitPoll).Should(Satisfy(apierrors.IsNotFound))
 	})
 
-	// A Spoke named like the hub's own cluster would act under the name that the hub's own records carry: the hub refuses
-	// it, and contacts its spoke not at all. A change of the OperatorConfig brings a check of every Spoke, so renaming
-	// the hub's own cluster onto a Spoke's name refuses that Spoke at once, well within the regular check of a minute.
-	It("marks a Spoke named like the hub's own cluster NameInUse, at once when the hub takes its name", func() {
-		own := apiName("cluster-q")
-		hubConfig := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName},
-			Spec: configv1alpha1.OperatorConfigSpec{ClusterName: ptr.To(own)}}
-		Expect(k8sClient.Create(ctx, hubConfig)).To(Succeed())
+	// nameHub has the hub's own cluster name itself so, in its OperatorConfig, as an install that names its cluster does.
+	// The hub's own Spoke takes the cluster's name. The name goes when the spec ends.
+	nameHub := func(name string) {
+		GinkgoHelper()
+		nameCluster(k8sClient, name)
 		DeferCleanup(func() {
-			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, hubConfig))).To(Succeed())
-			Eventually(func() bool {
-				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(hubConfig),
-					&configv1alpha1.OperatorConfig{}))
-			}, waitTimeout, waitPoll).Should(BeTrue())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &configv1alpha1.OperatorConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}))).To(Succeed())
 		})
-		// The controller reads the hub's own name through the manager's cache, so the Spoke comes once the cache has it.
-		Eventually(func(g Gomega) {
-			var cached configv1alpha1.OperatorConfig
-			g.Expect(k8sManager.GetClient().Get(ctx, client.ObjectKeyFromObject(hubConfig), &cached)).To(Succeed())
-			g.Expect(cached.Spec.ClusterName).To(HaveValue(Equal(own)))
-		}, waitTimeout, waitPoll).Should(Succeed())
+	}
 
-		newSpoke(own, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		got := expectConnected(own, metav1.ConditionFalse, configv1alpha1.ReasonNameInUse)
+	// ownSpoke creates the Spoke of the hub's own cluster, which the hub reaches in-cluster with the token of account,
+	// as the install declares it, names the hub's own cluster as the Spoke, and returns the Spoke's name. The Spoke goes
+	// when the spec ends, and so does the hub's own Secret of it, which envtest runs no garbage collector to delete.
+	ownSpoke := func(account string) string {
+		GinkgoHelper()
+		name := apiName("cluster-a")
+		nameHub(name)
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				Namespace: operatorNamespace, Name: remote.TokenSecretName(name)}}))).To(Succeed())
+		})
+		createObject(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: configv1alpha1.SpokeSpec{InCluster: configv1alpha1.SpokeInCluster{
+				ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: operatorNamespace, Name: account}}}})
+		return name
+	}
+
+	// ownTokenOf returns the token in the hub's own Secret of the Spoke of the name, and the Secret.
+	ownTokenOf := func(name string) (string, *corev1.Secret) {
+		GinkgoHelper()
+		own := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: remote.TokenSecretName(name)},
+			own)).To(Succeed())
+		return string(own.Data[remote.TokenKey]), own
+	}
+
+	// The hub reaches its own cluster as a spoke like any other, with a token that it requests itself, at the address
+	// and with the CA bundle of its in-cluster config, for the account that the Spoke names.
+	It("connects the hub's own cluster with a token that it requests for vexplain-hub", func() {
+		hubID, err := settings.ClusterID(ctx, k8sClient)
+		Expect(err).NotTo(HaveOccurred())
+		name := ownSpoke(testenv.HubAccount)
+
+		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Expect(kstatusOf(expectReady(name))).To(Equal(status.CurrentStatus))
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(hubID)))
+		Expect(got.Status.TokenExpirationTime).NotTo(BeNil())
+		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~",
+			time.Now().Add(setup.DefaultSpokeTokenLifetime), time.Minute), "a token of the hub's lifetime")
+
+		token, own := ownTokenOf(name)
+		Expect(metav1.IsControlledBy(own, got)).To(BeTrue(), "the Spoke owns the hub's Secret")
+		local := localConfig.Load()
+		Expect(string(own.Data[remote.ServerKey])).To(Equal(local.Host))
+		Expect(string(own.Data[remote.CAHashKey])).To(Equal(remote.CAHash(local.CAData)))
+		asToken := rest.AnonymousClientConfig(local)
+		asToken.BearerToken = token
+		c, err := client.New(asToken, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		review := &authenticationv1.SelfSubjectReview{}
+		Expect(c.Create(ctx, review)).To(Succeed())
+		Expect(review.Status.UserInfo.Username).To(Equal(
+			"system:serviceaccount:" + operatorNamespace + ":" + testenv.HubAccount))
+		expectNoToken(got, token)
+	})
+
+	// The hub's manager may request the token of vexplain-hub alone, as the install grants it: a Spoke that names
+	// another account, which exists, gets the refusal of the hub's own API server, and the hub holds no token of it.
+	It("refuses an inCluster Spoke whose account the hub may not request a token of", func() {
+		createObject(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace,
+			Name: "vexplain-other"}})
+		name := ownSpoke("vexplain-other")
+
+		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
+		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-		Expect(got.Status.ClusterID).To(BeNil(), "the hub doesn't contact the spoke")
+		message := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message
+		Expect(message).To(ContainSubstring(operatorNamespace + "/vexplain-other"))
+		Expect(message).To(ContainSubstring("may request tokens of vexplain-hub alone"))
+		Expect(got.Status.ClusterID).To(BeNil(), "the hub reached no cluster")
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: remote.TokenSecretName(name)},
+			&corev1.Secret{})).To(Satisfy(apierrors.IsNotFound))
+	})
 
-		By("renaming the hub's own cluster onto the name of a connected Spoke")
-		name := apiName("cluster-r")
+	It("renews the hub's own cluster's token at half its lifetime", func() {
+		name := ownSpoke(testenv.HubAccount)
+		first := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected).Status.TokenExpirationTime
+		issued, _ := ownTokenOf(name)
+
+		By("moving the clock of the hub's tokens past half their lifetime")
+		tokenClockAhead.Store(int64(setup.DefaultSpokeTokenLifetime/2 + time.Hour))
+		DeferCleanup(func() { tokenClockAhead.Store(0) })
+		// Each check renews the token now; one at least a second after the first moves its expiry, which the API keeps
+		// in whole seconds.
+		Eventually(func(g Gomega) {
+			touch(name)
+			var got configv1alpha1.Spoke
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &got)).To(Succeed())
+			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionConnected)).To(BeTrue())
+			g.Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally(">", first.Time))
+		}, waitTimeout, time.Second).Should(Succeed())
+		renewed, _ := ownTokenOf(name)
+		Expect(renewed).NotTo(Equal(issued), "the hub's own Secret holds a new token")
+	})
+
+	// The hub's own cluster is reached through its Spoke alone, and nothing marks another way there: a Spoke whose
+	// Secret reaches it, under the name that the cluster gives itself, is a Spoke like any other.
+	It("connects a Spoke whose Secret reaches the hub's own cluster", func() {
+		hubID, err := settings.ClusterID(ctx, k8sClient)
+		Expect(err).NotTo(HaveOccurred())
+		name := apiName("cluster-a")
+		nameHub(name)
+		hubCfg := k8sManager.GetConfig()
+		newSpoke(name, credentials(hubCfg.Host, hubCfg.CAData, tokenOf(k8sClient)))
+
+		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(hubID)))
+	})
+
+	// The hub's own records carry no name of their own any more: its cluster is a Spoke like any other, so another
+	// cluster may have the name that the hub's OperatorConfig gives.
+	It("connects a Spoke that has the hub's own cluster's name", func() {
+		name := apiName("cluster-q")
+		nameHub(name)
 		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
-		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
-		Eventually(func() error {
-			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(hubConfig), hubConfig); err != nil {
-				return err
-			}
-			hubConfig.Spec.ClusterName = ptr.To(name)
-			return k8sClient.Update(ctx, hubConfig)
-		}, waitTimeout, waitPoll).Should(Succeed())
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonNameInUse)
+
+		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
 	})
 
 	// An admin accepts another cluster behind a Spoke by clearing status.clusterID: until then, a Secret that points at

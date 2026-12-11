@@ -36,20 +36,15 @@ const (
 	ReasonConnected = "Connected"
 	// ReasonUnreachable means the hub can't reach the spoke's endpoint.
 	ReasonUnreachable = "Unreachable"
-	// ReasonCredentialsInvalid means the spoke rejected the credentials, or the Secret that holds them can't be used, as
-	// when the endpoint that it names answers no identity that a Kubernetes API server gives: a UUID.
+	// ReasonCredentialsInvalid means the spoke rejected the credentials, or they can't be used: the Secret that holds
+	// them, as when the endpoint that it names answers no identity that a Kubernetes API server gives, a UUID, or, for
+	// the hub's own cluster, the account whose token the hub may not request.
 	ReasonCredentialsInvalid = "CredentialsInvalid"
 	// ReasonIdentityChanged means the cluster behind the spoke's endpoint is not the one the hub first recorded in
 	// status.clusterID, so the hub pulls nothing from it.
 	ReasonIdentityChanged = "IdentityChanged"
 	// ReasonTokenExpired means the token in the credentials has expired.
 	ReasonTokenExpired = "TokenExpired"
-	// ReasonNameInUse means the hub's own cluster has the Spoke's name, so the hub copies nothing under it: the copies
-	// would take the keys of the hub's own records, and their deletion delete them.
-	ReasonNameInUse = "NameInUse"
-	// ReasonOwnCluster means the spoke's endpoint belongs to the hub's own cluster, so the hub copies nothing from it:
-	// the copies would carry the hub's own identity, and they and the hub's own entries would replace each other.
-	ReasonOwnCluster = "OwnCluster"
 	// ReasonClusterNameMismatch means the spoke names its cluster otherwise than the Spoke is named, in its
 	// OperatorConfig or by the default name, so the hub copies nothing from it:
 	// the spoke's records carry the other name, and the hub would read their absence under the Spoke's as "runs nothing".

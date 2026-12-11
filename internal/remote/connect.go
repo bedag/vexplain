@@ -14,10 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package remote connects the hub to the API servers of its spokes. Config, with AdminConfig
-// for when a spoke refuses the hub's own token, is the one seam that turns a Spoke into a client's config, where a
-// tunnel or another source of tokens fits in later. The Renewer renews the hub's token for a spoke into a Secret of the
-// hub's own, so that the admin's Secret is never written.
+// Package remote connects the hub to the API servers of its spokes. SpokeConfig is the one seam that turns a Spoke into
+// a client's config, where a tunnel or another source of tokens fits in later: Config for a remote spoke, with
+// AdminConfig for when the spoke refuses the hub's own token, and InClusterConfig for the hub's own cluster. The Renewer
+// renews the hub's token for a spoke into a Secret of the hub's own, so that the admin's Secret is never written.
 package remote
 
 import (
@@ -61,13 +61,76 @@ const (
 const SpokeLabel = "vexplain.bedag.ch/spoke"
 
 // ErrTokenExpired says that the hub holds no valid token for a spoke: its own expired before it could renew it, or it
-// never had one, and the admin's has expired too. An admin puts a new bootstrap token into the admin's Secret.
+// never had one, and the admin's has expired too. An admin puts a new bootstrap token into the admin's Secret. For the
+// hub's own cluster, which has no admin's Secret, the hub requests a token itself.
 var ErrTokenExpired = errors.New("no valid token for the spoke")
 
 // TokenSecretName is the name of the hub's own Secret of the spoke, in the operator's namespace, where the hub keeps
 // the token that it renews.
 func TokenSecretName(spoke string) string {
 	return "spoke-" + spoke + "-token"
+}
+
+// SpokeConfig returns the config of a client of the spoke's API server, as the Spoke's credential says: Config's for a
+// Spoke whose spec names credentialsSecretRef, and InClusterConfig's, with the config that local gives, for one whose
+// spec names inCluster. It calls local only then, so that a hub that runs outside a cluster still reaches its remote
+// spokes. A Spoke that names neither gives no config.
+func SpokeConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
+	local func() (*rest.Config, error)) (*rest.Config, error) {
+	switch {
+	case spoke.Spec.CredentialsSecretRef.Name != "":
+		return Config(ctx, c, namespace, spoke)
+	case spoke.Spec.InCluster.ServiceAccountRef.Name != "":
+		own, err := local()
+		if err != nil {
+			return nil, fmt.Errorf("read the hub's own in-cluster config: %w", err)
+		}
+		return InClusterConfig(ctx, c, namespace, spoke, own)
+	}
+	return nil, errors.New("the Spoke names no credential: neither credentialsSecretRef nor inCluster")
+}
+
+// InClusterConfig returns the config of the hub's own cluster for spoke, whose spec names inCluster: local's address
+// and CA bundle, and the hub's own token from its own Secret while it is valid and was issued for that address and
+// bundle; ErrTokenExpired otherwise, as when the hub has requested none yet. local's CA comes from its CAData, or from
+// its CAFile (rest.LoadTLSFiles), as the pod's in-cluster config names it. local's own credentials, the hub manager's,
+// never go into the config. It refuses a Secret of that name that the Spoke doesn't own, as Config does, and reads it
+// quietly.
+func InClusterConfig(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
+	local *rest.Config) (*rest.Config, error) {
+	ca, err := caOf(local)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &rest.Config{Host: local.Host, TLSClientConfig: rest.TLSClientConfig{CAData: ca},
+		WarningHandlerWithContext: rest.NoWarnings{}}
+	token, err := ownToken(Quiet(ctx), c, namespace, spoke, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if token == "" {
+		return nil, fmt.Errorf("%w: the hub holds no valid token of the ServiceAccount %s/%s of its own cluster",
+			ErrTokenExpired, spoke.Spec.InCluster.ServiceAccountRef.Namespace, spoke.Spec.InCluster.ServiceAccountRef.Name)
+	}
+	cfg.BearerToken = token
+	return cfg, nil
+}
+
+// caOf returns the CA bundle of the hub's own in-cluster config: its CAData, or what its CAFile holds. Like a Secret
+// without a certificate, a config without one gives no CA bundle, rather than one that trusts the system's roots, and a
+// server that isn't https gives none either, so that no token travels in the clear.
+func caOf(local *rest.Config) ([]byte, error) {
+	if u, err := url.Parse(local.Host); err != nil || u.Scheme != "https" {
+		return nil, errors.New("the hub's own in-cluster config names no https URL")
+	}
+	loaded := rest.CopyConfig(local)
+	if err := rest.LoadTLSFiles(loaded); err != nil {
+		return nil, fmt.Errorf("read the CA bundle of the hub's own in-cluster config: %w", err)
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(loaded.CAData) {
+		return nil, errors.New("the hub's own in-cluster config holds no PEM certificate")
+	}
+	return loaded.CAData, nil
 }
 
 // Config returns the config of a client of the spoke's API server. It reads the admin's Secret, which spoke names, and
@@ -140,27 +203,44 @@ func config(ctx context.Context, c client.Reader, namespace string, spoke *confi
 // the hub's own Secret either way, since the hub renews into it.
 func tokenFor(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke,
 	admin *corev1.Secret, cfg *rest.Config, useOwn bool) (string, error) {
-	now := time.Now()
-	var own corev1.Secret
-	key := client.ObjectKey{Namespace: namespace, Name: TokenSecretName(spoke.Name)}
-	switch err := c.Get(ctx, key, &own); {
-	case apierrors.IsNotFound(err):
-	case err != nil:
-		return "", fmt.Errorf("read the Secret %s: %w", key.Name, err)
-	case !metav1.IsControlledBy(&own, spoke):
-		return "", fmt.Errorf("the Secret %s isn't the hub's own: the Spoke doesn't own it", key.Name)
-	case useOwn && normalServer(string(own.Data[ServerKey])) == normalServer(cfg.Host) &&
-		string(own.Data[CAHashKey]) == CAHash(cfg.CAData) && expiresAfter(string(own.Data[TokenKey]), now):
-		return string(own.Data[TokenKey]), nil
+	own, err := ownToken(ctx, c, namespace, spoke, cfg)
+	if err != nil {
+		return "", err
+	}
+	if useOwn && own != "" {
+		return own, nil
 	}
 	token := strings.TrimSpace(string(admin.Data[TokenKey]))
 	if token == "" {
 		return "", fmt.Errorf("the Secret %s holds no token under %s", admin.Name, TokenKey)
 	}
 	// A token whose claims can't be read, or say no expiry, may be valid all the same: the spoke tells.
-	if claimed, err := claimsOf(token); err == nil && claimed.Expiry != 0 && !expiresAfter(token, now) {
+	if claimed, err := claimsOf(token); err == nil && claimed.Expiry != 0 && !expiresAfter(token, time.Now()) {
 		return "", fmt.Errorf("%w: the token in the Secret %s expired at %s", ErrTokenExpired, admin.Name,
 			time.Unix(claimed.Expiry, 0).UTC().Format(time.RFC3339))
+	}
+	return token, nil
+}
+
+// ownToken returns the hub's own token for spoke, from its own Secret, while it is valid and was issued for cfg's
+// server and CA bundle, and "" otherwise. A Secret of that name that the Spoke doesn't own is an error: the hub writes
+// its own Secret, and must never write another.
+func ownToken(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke, cfg *rest.Config) (
+	string, error) {
+	var own corev1.Secret
+	key := client.ObjectKey{Namespace: namespace, Name: TokenSecretName(spoke.Name)}
+	switch err := c.Get(ctx, key, &own); {
+	case apierrors.IsNotFound(err):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("read the Secret %s: %w", key.Name, err)
+	case !metav1.IsControlledBy(&own, spoke):
+		return "", fmt.Errorf("the Secret %s isn't the hub's own: the Spoke doesn't own it", key.Name)
+	}
+	token := string(own.Data[TokenKey])
+	if normalServer(string(own.Data[ServerKey])) != normalServer(cfg.Host) ||
+		string(own.Data[CAHashKey]) != CAHash(cfg.CAData) || !expiresAfter(token, time.Now()) {
+		return "", nil
 	}
 	return token, nil
 }
@@ -201,13 +281,17 @@ func normalServer(server string) string {
 }
 
 // Tokens returns the tokens that the hub holds for the spoke: the admin's, in the Secret that spoke names, and its own,
-// in its own Secret, where they are. The spoke issued both, so its text can echo either. It reads quietly, and leaves
-// out a Secret that it can't read, whose error it returns.
+// in its own Secret, where they are. The spoke issued both, so its text can echo either. The Spoke of the hub's own
+// cluster names no admin's Secret, so the hub's own is all there is. It reads quietly, and leaves out a Secret that it
+// can't read, whose error it returns.
 func Tokens(ctx context.Context, c client.Reader, namespace string, spoke *configv1alpha1.Spoke) ([]string, error) {
 	ctx = Quiet(ctx)
 	var tokens []string
 	var errs []error
 	for _, name := range []string{spoke.Spec.CredentialsSecretRef.Name, TokenSecretName(spoke.Name)} {
+		if name == "" {
+			continue
+		}
 		var secret corev1.Secret
 		err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &secret)
 		switch {

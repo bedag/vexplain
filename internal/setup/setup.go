@@ -39,6 +39,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -176,6 +177,13 @@ type Options struct {
 	// SpokeTokenLifetime is how long a token that the hub asks a spoke for lives; the hub renews it at half its
 	// lifetime. Zero means DefaultSpokeTokenLifetime.
 	SpokeTokenLifetime time.Duration
+	// SpokeTokenClock is the clock by which a token of the hub for a spoke is due for renewal. Nil means time.Now. A
+	// test passes its own, to make a token due.
+	SpokeTokenClock func() time.Time
+	// LocalConfig gives the config of the hub's own cluster as its pod reaches it: the address and the CA bundle at
+	// which the hub reaches its own cluster's spoke, and the hub manager's credentials, with which it requests the token
+	// of that spoke's account. Nil means the pod's in-cluster config. A test passes its API server's.
+	LocalConfig func() (*rest.Config, error)
 	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
 	// It matters where the mode runs the hub role.
 	MCPURL string
@@ -252,8 +260,9 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			Scheme:            mgr.GetScheme(),
 			APIReader:         mgr.GetAPIReader(),
 			OperatorNamespace: opts.OperatorNamespace,
+			Local:             opts.LocalConfig,
 			Renewer: &remote.Renewer{Client: mgr.GetClient(), Namespace: opts.OperatorNamespace,
-				Lifetime: orDefault(opts.SpokeTokenLifetime, DefaultSpokeTokenLifetime)},
+				Lifetime: orDefault(opts.SpokeTokenLifetime, DefaultSpokeTokenLifetime), Now: opts.SpokeTokenClock},
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}

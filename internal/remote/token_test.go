@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -194,4 +196,71 @@ func TestATokenThatNamesNoServiceAccountIsNotRenewed(t *testing.T) {
 		require.ErrorIs(t, err, remote.ErrNotRenewable)
 		require.NotContains(t, err.Error(), token, "the error holds no token")
 	}
+}
+
+// The hub requests the token of its own cluster itself: through its in-cluster config, with the hub manager's own
+// credentials, for the account that the Spoke names, when it holds none, when the one it holds has lived half its
+// lifetime, or at once. It writes the token into its own Secret, pinned to the in-cluster address and CA bundle, and
+// owned by the Spoke.
+func TestRenewInClusterAsksForTheNamedAccountThroughTheHubsCredentials(t *testing.T) {
+	obj := inClusterSpoke(t, testenv.HubAccount)
+	local := spoke.cfg
+	issued := time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)
+	now := issued
+	var asked []string
+	renewer := &remote.Renewer{Client: hub.client, Namespace: namespace, Lifetime: 24 * time.Hour,
+		Now: func() time.Time { return now },
+		Request: func(_ context.Context, got *rest.Config, ns, account string, seconds int64) (string, time.Time, error) {
+			require.Same(t, local, got, "the request goes with the hub manager's own credentials")
+			asked = append(asked, fmt.Sprintf("%s/%s for %ds", ns, account, seconds))
+			return fmt.Sprintf("token-%d", len(asked)), now.Add(24 * time.Hour), nil
+		}}
+
+	expires, err := renewer.RenewInCluster(ctx, obj, local, nil, false)
+	require.NoError(t, err)
+	require.WithinDuration(t, now.Add(24*time.Hour), expires, 0)
+	require.Equal(t, []string{"vexplain-system/vexplain-hub for 86400s"}, asked)
+	own := ownSecret(t, obj)
+	require.Equal(t, "token-1", string(own.Data[remote.TokenKey]))
+	require.Equal(t, local.Host, string(own.Data[remote.ServerKey]))
+	require.Equal(t, remote.CAHash(local.CAData), string(own.Data[remote.CAHashKey]))
+	require.Equal(t, obj.Name, own.Labels[remote.SpokeLabel])
+	require.True(t, metav1.IsControlledBy(own, obj), "the Spoke owns the hub's Secret")
+
+	held := &rest.Config{BearerToken: testenv.UnsignedToken(namespace, testenv.HubAccount, issued, issued.Add(2*time.Hour))}
+	now = issued.Add(time.Hour - time.Second)
+	expires, err = renewer.RenewInCluster(ctx, obj, local, held, false)
+	require.NoError(t, err)
+	require.WithinDuration(t, issued.Add(2*time.Hour), expires, 0, "the token in use")
+	require.Len(t, asked, 1)
+	_, err = renewer.RenewInCluster(ctx, obj, local, held, true)
+	require.NoError(t, err)
+	require.Len(t, asked, 2, "at once")
+	now = issued.Add(time.Hour)
+	_, err = renewer.RenewInCluster(ctx, obj, local, held, false)
+	require.NoError(t, err)
+	require.Len(t, asked, 3, "at half its lifetime")
+	require.Equal(t, "token-3", string(ownSecret(t, obj).Data[remote.TokenKey]))
+}
+
+// The hub's role on its own cluster lets it request tokens of vexplain-hub alone, so a Spoke that names another
+// account gets a refusal, which names the account and says why, and the hub writes no Secret.
+func TestRenewInClusterIsRefusedAnotherAccount(t *testing.T) {
+	obj := inClusterSpoke(t, "vexplain-other")
+	renewer := &remote.Renewer{Client: hub.client, Namespace: namespace, Lifetime: time.Hour,
+		Request: func(_ context.Context, _ *rest.Config, _, account string, _ int64) (string, time.Time, error) {
+			if account == testenv.HubAccount {
+				return "token-a", time.Now().Add(time.Hour), nil
+			}
+			return "", time.Time{}, apierrors.NewForbidden(schema.GroupResource{Resource: "serviceaccounts"}, account,
+				errors.New("the role grants the token of vexplain-hub alone"))
+		}}
+
+	_, err := renewer.RenewInCluster(ctx, obj, spoke.cfg, nil, true)
+	require.True(t, apierrors.IsForbidden(err), "%v", err)
+	require.ErrorContains(t, err, namespace+"/vexplain-other")
+	require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
+	err = hub.client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: remote.TokenSecretName(obj.Name)},
+		&corev1.Secret{})
+	require.True(t, apierrors.IsNotFound(err), "no Secret of the hub's: %v", err)
 }

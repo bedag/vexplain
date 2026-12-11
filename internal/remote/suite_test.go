@@ -266,3 +266,36 @@ func spokeID(t *testing.T) string {
 	require.NoError(t, err)
 	return id
 }
+
+// inClusterSpoke creates a Spoke of the hub's own cluster, which names account in the operator's namespace, and returns
+// it. It goes when the test ends, with the hub's own Secret of it. The tests take the spoke's API server for the hub's
+// own cluster, where the hub's ServiceAccount is.
+func inClusterSpoke(t *testing.T, account string) *configv1alpha1.Spoke {
+	t.Helper()
+	obj := &configv1alpha1.Spoke{
+		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("cluster-%d", spokes.Add(1))},
+		Spec: configv1alpha1.SpokeSpec{InCluster: configv1alpha1.SpokeInCluster{
+			ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: namespace, Name: account}}},
+	}
+	require.NoError(t, hub.client.Create(ctx, obj))
+	t.Cleanup(func() {
+		own := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: remote.TokenSecretName(obj.Name)}}
+		for _, o := range []client.Object{obj, own} {
+			require.NoError(t, client.IgnoreNotFound(hub.client.Delete(ctx, o)))
+		}
+	})
+	return obj
+}
+
+// writeOwnToken writes token into the hub's own Secret of obj, pinned to server and the CA bundle ca, as if the hub had
+// renewed it there.
+func writeOwnToken(t *testing.T, obj *configv1alpha1.Spoke, token, server string, ca []byte) {
+	t.Helper()
+	own := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: remote.TokenSecretName(obj.Name)}}
+	_, err := controllerutil.CreateOrUpdate(ctx, hub.client, own, func() error {
+		own.Data = map[string][]byte{remote.TokenKey: []byte(token), remote.ServerKey: []byte(server),
+			remote.CAHashKey: []byte(remote.CAHash(ca))}
+		return controllerutil.SetControllerReference(obj, own, hub.client.Scheme())
+	})
+	require.NoError(t, err)
+}

@@ -96,33 +96,82 @@ func (r *Renewer) renew(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *r
 	if !atOnce && r.now().Before(c.renewal()) {
 		return time.Unix(c.Expiry, 0), nil
 	}
+	token, expires, err := r.request(ctx, cfg, namespace, account)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("ask the spoke for a token of the ServiceAccount %s/%s: %w", namespace, account, err)
+	}
+	if err := r.store(ctx, spoke, token, cfg.Host, cfg.CAData); err != nil {
+		return time.Time{}, err
+	}
+	return expires, nil
+}
+
+// RenewInCluster asks the cluster, through local and so with the hub manager's own credentials, for a token of
+// spoke.Spec.InCluster.ServiceAccountRef, when cfg is nil, its token is due at half its lifetime, or atOnce. It writes
+// the token into the hub's own Secret of the spoke, pinned to local's address and CA bundle and owned by the Spoke, and
+// returns when the token expires. The hub's role lets it request the token of one account alone, so the cluster
+// refuses any other, and the error says so. Its calls are quiet, as Renew's, and its errors hold no token.
+func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spoke, local, cfg *rest.Config,
+	atOnce bool) (time.Time, error) {
+	ctx = Quiet(ctx)
+	if cfg != nil && !atOnce {
+		// A token whose claims can't be read says no lifetime, and is due at once.
+		if c, err := claimsOf(cfg.BearerToken); err == nil && r.now().Before(c.renewal()) {
+			return time.Unix(c.Expiry, 0), nil
+		}
+	}
+	ca, err := caOf(local)
+	if err != nil {
+		return time.Time{}, err
+	}
+	account := spoke.Spec.InCluster.ServiceAccountRef
+	token, expires, err := r.request(ctx, local, account.Namespace, account.Name)
+	if apierrors.IsForbidden(err) {
+		return time.Time{}, fmt.Errorf("the hub's own cluster refuses the hub a token of the ServiceAccount %s/%s: the "+
+			"hub may request tokens of vexplain-hub alone: %w", account.Namespace, account.Name, err)
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("ask the hub's own cluster for a token of the ServiceAccount %s/%s: %w",
+			account.Namespace, account.Name, err)
+	}
+	if err := r.store(ctx, spoke, token, local.Host, ca); err != nil {
+		return time.Time{}, err
+	}
+	return expires, nil
+}
+
+// request asks the cluster that cfg reaches for a token of the ServiceAccount namespace/account of the renewer's
+// lifetime.
+func (r *Renewer) request(ctx context.Context, cfg *rest.Config, namespace, account string) (string, time.Time,
+	error) {
 	request := r.Request
 	if request == nil {
 		request = requestToken
 	}
-	token, expires, err := request(ctx, cfg, namespace, account, int64(r.Lifetime/time.Second))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("ask the spoke for a token of the ServiceAccount %s/%s: %w", namespace, account, err)
-	}
+	return request(ctx, cfg, namespace, account, int64(r.Lifetime/time.Second))
+}
+
+// store writes token into the hub's own Secret of the spoke, with the server and the hash of the CA bundle that it was
+// issued for, labelled with the Spoke's name and owned by the Spoke, so that the token goes nowhere else.
+func (r *Renewer) store(ctx context.Context, spoke *configv1alpha1.Spoke, token, server string, ca []byte) error {
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: TokenSecretName(spoke.Name),
 			Labels: map[string]string{SpokeLabel: spoke.Name}},
 		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{TokenKey: []byte(token), ServerKey: []byte(cfg.Host),
-			CAHashKey: []byte(CAHash(cfg.CAData))},
+		Data: map[string][]byte{TokenKey: []byte(token), ServerKey: []byte(server), CAHashKey: []byte(CAHash(ca))},
 	}
 	if err := controllerutil.SetControllerReference(spoke, secret, r.Client.Scheme()); err != nil {
-		return time.Time{}, fmt.Errorf("own the Secret %s: %w", secret.Name, err)
+		return fmt.Errorf("own the Secret %s: %w", secret.Name, err)
 	}
 	// An update without a resource version replaces the Secret as it stands, so no read of it is needed.
-	err = r.Client.Create(ctx, secret)
+	err := r.Client.Create(ctx, secret)
 	if apierrors.IsAlreadyExists(err) {
 		err = r.Client.Update(ctx, secret)
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("write the token into the Secret %s: %w", secret.Name, err)
+		return fmt.Errorf("write the token into the Secret %s: %w", secret.Name, err)
 	}
-	return expires, nil
+	return nil
 }
 
 // now returns the time on the renewer's clock.
