@@ -152,6 +152,50 @@ func TestWriterMirrorsEachCollector(t *testing.T) {
 	require.True(t, h.Streams[0].RenewTime.Equal(&metav1.Time{Time: renewed.Add(time.Minute)}))
 }
 
+// After a package change the deployer records the new version's declaration at once, while the status keeps the old
+// version's last renewal until the new version's worker renews: the heartbeat keeps the version, the declaration and the
+// feeds that the renewal it holds belongs to, and copies the streams as they are. A later renewal brings the new ones,
+// and so does a status without streams, which has no renewal to pair them with.
+func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
+	e := newEnv(t)
+	c := e.collector("workloads", renewed)
+	e.reconcile("workloads")
+	c.Status.Version = ptr.To("0.4.0")
+	c.Status.Capabilities.Produces = c.Status.Capabilities.Produces[:1]
+	c.Status.Feeds = []configv1alpha1.CollectorFeed{{Name: "db", Version: "8"}}
+	c.Status.Streams[0].State = configv1alpha1.CollectorStreamDown
+	require.NoError(t, e.collectors.Update(t.Context(), c))
+
+	e.reconcile("workloads")
+
+	h, err := e.heartbeat("cluster-a.workloads")
+	require.NoError(t, err)
+	require.Equal(t, "0.3.1", *h.Version, "the renewal is still the old version's")
+	require.Len(t, h.Declaration.Produces, 2)
+	require.Equal(t, "7", h.Feeds[0].Version)
+	require.Equal(t, configv1alpha1.CollectorStreamDown, h.Streams[0].State, "the streams are copied as they are")
+
+	c.Status.Streams[0].RenewTime = metav1.NewTime(renewed.Add(time.Minute))
+	require.NoError(t, e.collectors.Update(t.Context(), c))
+	e.reconcile("workloads")
+
+	h, err = e.heartbeat("cluster-a.workloads")
+	require.NoError(t, err)
+	require.Equal(t, "0.4.0", *h.Version)
+	require.Len(t, h.Declaration.Produces, 1)
+	require.Equal(t, "8", h.Feeds[0].Version)
+
+	c.Status.Version = ptr.To("0.5.0")
+	c.Status.Streams = nil
+	require.NoError(t, e.collectors.Update(t.Context(), c))
+	e.reconcile("workloads")
+
+	h, err = e.heartbeat("cluster-a.workloads")
+	require.NoError(t, err)
+	require.Equal(t, "0.5.0", *h.Version)
+	require.Empty(t, h.Streams)
+}
+
 func TestWriterWritesOnlyWhatDiffers(t *testing.T) {
 	e := newEnv(t)
 	e.collector("workloads", renewed)

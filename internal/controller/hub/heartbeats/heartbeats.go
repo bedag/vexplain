@@ -68,14 +68,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	case err != nil:
 		return ctrl.Result{}, fmt.Errorf("read the Collector: %w", err)
 	}
-	want := heartbeatOf(&c, cluster)
 	var have fleetv1alpha1.CollectorHeartbeat
 	switch err := r.HubReader.Get(ctx, client.ObjectKey{Name: name}, &have); {
 	case apierrors.IsNotFound(err):
-		return ctrl.Result{}, r.Hub.Create(ctx, want)
+		return ctrl.Result{}, r.Hub.Create(ctx, heartbeatOf(&c, cluster, nil))
 	case err != nil:
 		return ctrl.Result{}, fmt.Errorf("read the heartbeat %s: %w", name, err)
 	}
+	want := heartbeatOf(&c, cluster, &have)
 	// An unlabelled heartbeat of the name that the hub needs is taken over, as the report builder takes over a report.
 	maps.Copy(want.Labels, labelsWithout(have.Labels, want.Labels))
 	if equality.Semantic.DeepEqual(have.Labels, want.Labels) && equality.Semantic.DeepEqual(contentOf(&have), contentOf(want)) {
@@ -180,20 +180,29 @@ func contentOf(h *fleetv1alpha1.CollectorHeartbeat) content {
 	return content{h.Cluster, h.Collector, h.Version, h.GraceSeconds, h.Declaration, h.Feeds, h.Streams}
 }
 
-// heartbeatOf returns the heartbeat that the Collector c of cluster gives.
-func heartbeatOf(c *configv1alpha1.Collector, cluster string) *fleetv1alpha1.CollectorHeartbeat {
+// heartbeatOf returns the heartbeat that the Collector c of cluster gives, where the hub holds held, or nil for none.
+//
+// The status takes a new version's declaration at once, while its streams keep the old version's last renewal until
+// the new version's worker renews. So the version, the declaration and the feeds of held stand until the status brings a
+// renewal newer than any that held has, or no stream at all: the old version's records aren't judged by the new
+// declaration meanwhile. The streams are the status's as they are.
+func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha1.CollectorHeartbeat) *fleetv1alpha1.CollectorHeartbeat {
 	labels := managedLabels(cluster)
 	labels[fleetv1alpha1.LabelSource] = c.Name
 	h := &fleetv1alpha1.CollectorHeartbeat{}
 	h.Name, h.Labels = fleetv1alpha1.HeartbeatName(cluster, c.Name), labels
 	h.Cluster, h.Collector = cluster, c.Name
-	h.Version = c.Status.Version
+	version, declaration, feeds := c.Status.Version, c.Status.Capabilities, c.Status.Feeds
+	if held != nil && len(c.Status.Streams) > 0 && !lastRenewal(c.Status.Streams).After(lastRenewal(held.Streams)) {
+		version, declaration, feeds = held.Version, held.Declaration, held.Feeds
+	}
+	h.Version = version
 	h.GraceSeconds = records.DefaultGraceSeconds
 	if c.Spec.GraceSeconds != nil {
 		h.GraceSeconds = *c.Spec.GraceSeconds
 	}
-	if c.Status.Capabilities != nil {
-		h.Declaration = c.Status.Capabilities.DeepCopy()
+	if declaration != nil {
+		h.Declaration = declaration.DeepCopy()
 		for i, p := range h.Declaration.Produces {
 			for _, o := range c.Spec.Produces {
 				if o.Type == p.Type {
@@ -203,11 +212,22 @@ func heartbeatOf(c *configv1alpha1.Collector, cluster string) *fleetv1alpha1.Col
 			}
 		}
 	}
-	for _, f := range c.Status.Feeds {
+	for _, f := range feeds {
 		h.Feeds = append(h.Feeds, *f.DeepCopy())
 	}
 	for _, s := range c.Status.Streams {
 		h.Streams = append(h.Streams, *s.DeepCopy())
 	}
 	return h
+}
+
+// lastRenewal returns the newest renewal of streams, or the zero time for none.
+func lastRenewal(streams []configv1alpha1.CollectorStream) time.Time {
+	var last time.Time
+	for _, s := range streams {
+		if s.RenewTime.After(last) {
+			last = s.RenewTime.Time
+		}
+	}
+	return last
 }
