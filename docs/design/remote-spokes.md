@@ -7,8 +7,8 @@
   [data plane](data-plane.md)'s sections 4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11, and the
   [collector API](collector-api.md)'s sections 4 and 5.
 - **Decisions:** [0024](../decisions/0024-reach-through-kube-apiserver.md),
-  [0025](../decisions/0025-a-spoke-for-every-cluster.md), [0026](../decisions/0026-workers-per-spoke.md),
-  [0027](../decisions/0027-the-hub-scans-every-image.md), and the rewritten
+  [0025](../decisions/0025-a-spoke-for-every-cluster.md), [0026](../decisions/0026-workers-per-spoke.md), and the
+  rewritten
   [0010](../decisions/0010-one-report-per-resource.md), [0012](../decisions/0012-hub-and-spoke.md) and
   [0022](../decisions/0022-collector-status-and-hub-heartbeats.md).
 
@@ -35,7 +35,7 @@ first-time adopter applies one install.
 **Non-goals for phase 6**
 
 - Reaching the spoke API servers directly, sending reports as patches, sharding the hub, a tunnel for clusters that
-  allow no connection in, scanning on a spoke, and alerting on the hub's metrics. Each has its trigger in section 13.
+  allow no connection in, and alerting on the hub's metrics. Each has its trigger in section 12.
 - A library for multi-cluster controllers: the code isn't shaped for `multicluster-runtime`; if it or another pattern
   becomes the CNCF standard, the owner looks at moving to it then.
 
@@ -213,13 +213,7 @@ deployment-shop-821af51496   Deployment   shop   31     4      2      0       1 
 - **Written whole,** with an update, as Kyverno and Trivy Operator write theirs. A patch of the changed rows waits until
   a fleet shows the traffic hurts.
 
-## 10. Scanning
-
-The hub scans every image of the fleet once, with the logins its admin gives the scanner, `adminPullSecrets`. A pod's
-own pull secrets serve only for the hub's own cluster's pods; a remote cluster's Secrets never leave it. An image the
-hub can't pull ends in an error, never a pass ([0027](../decisions/0027-the-hub-scans-every-image.md)).
-
-## 11. Installs
+## 10. Installs
 
 | Install | On | Ships |
 |---|---|---|
@@ -251,12 +245,14 @@ cluster-a   True    Connected   Available    5/5         1m
 - **Namespaces are the admin's,** one setting per install, `vexplain-hub` and `vexplain-system` by default. The same
   name for both puts everything in one namespace, where the spoke's manager can read the hub's Secrets.
 - **Adding a cluster:** install `config/spoke` there, create a one-hour token for `vexplain-hub`, put it into a Secret
-  on the hub with the cluster's address and CA bundle, and create the Spoke.
+  on the hub with the cluster's address and CA bundle, and create the Spoke. The hub's scanner pulls the cluster's
+  images itself, so a private registry of that cluster needs a login in the scanner's `adminPullSecrets` on the hub:
+  the cluster's own pull secrets stay on it.
 - **The cluster's name is chosen at install;** renaming means applying the install again and deleting the old Spoke.
 - **Uninstalling deletes the Spokes before the managers,** since a Spoke's finalizer needs the hub's manager.
 - **An install from before phase 6** is installed again.
 
-## 12. Approaches
+## 11. Approaches
 
 | Question | Options | Chosen, and why |
 |---|---|---|
@@ -271,19 +267,18 @@ cluster-a   True    Connected   Available    5/5         1m
 | Namespaces | one; two; the admin's choice | **the admin's,** two by default, as OCM, Istio and Karmada let the admin choose |
 | Which manager deploys a Collector | learned from the package; a label; a field | **`spec.role`,** as `ingressClassName` names its controller |
 
-## 13. Later, with their triggers
+## 12. Later, with their triggers
 
 | What | When |
 |---|---|
 | Direct reach to the spoke API servers | when larger rollouts need it, the owner's call |
 | Reports sent as patches | when a fleet shows the traffic hurts |
 | Alerts on stuck workers | phase 8, metrics |
-| Scanning on a spoke | when a fleet has a registry that only one cluster reaches |
 | Sharding the hub | when one process can't carry the clusters |
 | A tunnel | when a cluster allows no connection in |
 | `multicluster-runtime` or its successor | if it becomes the CNCF standard |
 
-## 14. Testing and what's left to the builder
+## 13. Testing and what's left to the builder
 
 - **End to end, on two kind clusters with their own kubeconfigs** (data plane, section 9): a remote cluster's reports
   and results; the hub's own cluster through its Spoke; a remote API server that stops and comes back; a deleted Spoke

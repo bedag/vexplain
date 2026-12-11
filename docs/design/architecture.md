@@ -167,8 +167,7 @@ flowchart TB
 - **The hub decides.** It runs every playbook, so each subject is judged once for the fleet and the engine runs in one
   place.
 - **Collectors run where their data is:** stream collectors on each spoke, watching its cluster; operation
-  collectors that pull images or query databases on the hub, once for the fleet. The hub scans every image of the
-  fleet with the logins its admin gives it ([0027](../decisions/0027-the-hub-scans-every-image.md)). The
+  collectors that pull images or query databases on the hub, once for the fleet. The
   [collector API](collector-api.md) settles the details.
 
 When the hub is down, owners still read their reports from their spoke; the reports stop changing until it is back.
