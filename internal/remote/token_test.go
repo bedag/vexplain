@@ -243,24 +243,40 @@ func TestRenewInClusterAsksForTheNamedAccountThroughTheHubsCredentials(t *testin
 	require.Equal(t, "token-3", string(ownSecret(t, obj).Data[remote.TokenKey]))
 }
 
-// The hub's role on its own cluster lets it request tokens of vexplain-hub alone, so a Spoke that names another
-// account gets a refusal, which names the account and says why, and the hub writes no Secret.
-func TestRenewInClusterIsRefusedAnotherAccount(t *testing.T) {
-	obj := inClusterSpoke(t, "vexplain-other")
+// The hub requests the token of vexplain-hub alone, whatever its manager's roles grant: they grant the token of the
+// manager's own account too, which no Spoke may take. A Spoke that names another account is refused before any request,
+// though the hub holds a token of it that isn't due, with a refusal that names the account and says why, and the hub
+// writes no Secret. The cluster's own refusal of vexplain-hub's token reads the same.
+func TestRenewInClusterRequestsNoTokenOfAnotherAccount(t *testing.T) {
+	var asked []string
 	renewer := &remote.Renewer{Client: hub.client, Namespace: namespace, Lifetime: time.Hour,
 		Request: func(_ context.Context, _ *rest.Config, _, account string, _ int64) (string, time.Time, error) {
+			asked = append(asked, account)
 			if account == testenv.HubAccount {
-				return "token-a", time.Now().Add(time.Hour), nil
+				return "", time.Time{}, apierrors.NewForbidden(schema.GroupResource{Resource: "serviceaccounts"}, account,
+					errors.New("the role is missing"))
 			}
-			return "", time.Time{}, apierrors.NewForbidden(schema.GroupResource{Resource: "serviceaccounts"}, account,
-				errors.New("the role grants the token of vexplain-hub alone"))
+			return "token-a", time.Now().Add(time.Hour), nil
 		}}
+	held := &rest.Config{BearerToken: testenv.UnsignedToken(namespace, "vexplain-hub-controller-manager", time.Now(),
+		time.Now().Add(time.Hour))}
 
-	_, err := renewer.RenewInCluster(ctx, obj, spoke.cfg, nil, true)
+	for _, account := range []string{"vexplain-hub-controller-manager", "vexplain-other"} {
+		obj := inClusterSpoke(t, account)
+		for _, cfg := range []*rest.Config{nil, held} {
+			_, err := renewer.RenewInCluster(ctx, obj, spoke.cfg, cfg, false)
+			require.True(t, apierrors.IsForbidden(err), "%v", err)
+			require.ErrorContains(t, err, namespace+"/"+account)
+			require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
+		}
+		err := hub.client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: remote.TokenSecretName(obj.Name)},
+			&corev1.Secret{})
+		require.True(t, apierrors.IsNotFound(err), "no Secret of the hub's: %v", err)
+	}
+	require.Empty(t, asked, "the hub asked for a token of another account")
+
+	_, err := renewer.RenewInCluster(ctx, inClusterSpoke(t, testenv.HubAccount), spoke.cfg, nil, true)
 	require.True(t, apierrors.IsForbidden(err), "%v", err)
-	require.ErrorContains(t, err, namespace+"/vexplain-other")
 	require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
-	err = hub.client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: remote.TokenSecretName(obj.Name)},
-		&corev1.Secret{})
-	require.True(t, apierrors.IsNotFound(err), "no Secret of the hub's: %v", err)
+	require.Equal(t, []string{testenv.HubAccount}, asked)
 }

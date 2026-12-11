@@ -20,5 +20,10 @@ limitations under the License.
 // that declares the hub's own Spoke grants it: it makes the role `hub-own-token` in config/rbac/own-token.
 package owntoken
 
+// Account is the hub's account on its own cluster, the only ServiceAccount whose token the hub requests there. The
+// marker below grants its token, and the Renewer refuses every other account before it asks, since the hub's manager
+// holds the token of its own account too.
+const Account = "vexplain-hub"
+
 // The token of the hub's account on its own cluster, and no other.
 // +kubebuilder:rbac:groups="",resources=serviceaccounts/token,resourceNames=vexplain-hub,verbs=create,namespace=vexplain-system

@@ -77,8 +77,9 @@ const (
 // hold apart by cluster. The hub's own cluster is a Spoke like any other, whose spec names inCluster: the hub
 // reaches it at the address and with the CA bundle of its own in-cluster config, with a token of the account that the
 // Spoke names, which it requests there itself, with its manager's credentials, when it holds none, when the cluster
-// refuses the one it holds, and at half its lifetime. The hub's role lets it request the token of vexplain-hub alone:
-// the refusal of any other is CredentialsInvalid.
+// refuses the one it holds, and at half its lifetime. It requests the token of vexplain-hub alone, whatever its
+// manager's roles grant, which include the token of the manager's own account: a Spoke that names any other account is
+// CredentialsInvalid.
 //
 // The first contact records the spoke's identity, the UID of its kube-system namespace, in status.clusterID. A later
 // contact that finds another UID stops there, with Connected False and IdentityChanged, until an admin clears the

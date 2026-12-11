@@ -33,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -66,9 +67,11 @@ var (
 	// suiteLog holds every line that the suite logs, the manager's included.
 	suiteLog *logRecorder
 	// localConfig is the config with which the hub's manager reaches its own cluster, as its pod's in-cluster config:
-	// the API server's address and CA bundle, and the token of an account that holds what the install grants the hub's
-	// manager there, the Role of config/rbac/own-token.
+	// the API server's address and CA bundle, and the token of hubManager, which holds what the install grants the
+	// hub's manager there.
 	localConfig atomic.Pointer[rest.Config]
+	// hubManager is the account of the hub's manager, as the install's binding of config/rbac/own-token names it.
+	hubManager rbacv1.Subject
 	// tokenClockAhead is how far the clock by which the hub's tokens are due runs ahead of the real one. A spec moves it
 	// past half a token's lifetime, and back.
 	tokenClockAhead atomic.Int64
@@ -104,33 +107,53 @@ var _ = BeforeSuite(func() {
 	})).To(Succeed())
 
 	By("granting the hub's manager what the install grants it on its own cluster")
-	localConfig.Store(grantOwnToken())
+	localConfig.Store(grantHubManager())
 })
 
-// grantOwnToken creates the Role and the RoleBinding of config/rbac/own-token as the install creates them, with the
-// account of the hub's manager that the binding names, and returns the config of the suite's API server with that
-// account's token: the address and the CA bundle that the hub reaches its own cluster at, and credentials that may
-// request the token of vexplain-hub alone.
-func grantOwnToken() *rest.Config {
+// grantHubManager creates the Role and the RoleBinding of config/rbac/own-token as the install creates them, with the
+// account of the hub's manager that the binding names, and binds that account to the roles of config/rbac/hub too, the
+// manager's own, as the install does. It returns the config of the suite's API server with that account's token: the
+// address and the CA bundle that the hub reaches its own cluster at, and the manager's combined rights, which grant the
+// tokens of vexplain-hub and of the manager's own account.
+func grantHubManager() *rest.Config {
 	GinkgoHelper()
+	repository := filepath.Join("..", "..", "..", "..")
 	role, binding := &rbacv1.Role{}, &rbacv1.RoleBinding{}
 	for file, obj := range map[string]any{"role.yaml": role, "role_binding.yaml": binding} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "rbac", "own-token", file))
+		raw, err := os.ReadFile(filepath.Join(repository, "config", "rbac", "own-token", file))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(yaml.Unmarshal(raw, obj)).To(Succeed())
 	}
 	Expect(role.Namespace).To(Equal(operatorNamespace))
-	manager := binding.Subjects[0]
-	if manager.Namespace != operatorNamespace {
-		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: manager.Namespace}})).
+	hubManager = binding.Subjects[0]
+	if hubManager.Namespace != operatorNamespace {
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: hubManager.Namespace}})).
 			To(Succeed())
 	}
-	for _, obj := range []client.Object{
-		role, binding, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: manager.Namespace, Name: manager.Name}},
-	} {
+	objects := []client.Object{role, binding,
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: hubManager.Namespace, Name: hubManager.Name}}}
+	// The install's bindings of config/rbac/hub name the manager's account by kustomize's names, so the suite binds
+	// each role itself.
+	raw, err := os.ReadFile(filepath.Join(repository, "config", "rbac", "hub", "role.yaml"))
+	Expect(err).NotTo(HaveOccurred())
+	for doc := range strings.SplitSeq(strings.TrimPrefix(string(raw), "---\n"), "\n---\n") {
+		hubRole := &unstructured.Unstructured{}
+		Expect(yaml.Unmarshal([]byte(doc), &hubRole.Object)).To(Succeed())
+		ref := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: hubRole.GetKind(), Name: hubRole.GetName()}
+		subjects := []rbacv1.Subject{hubManager}
+		objects = append(objects, hubRole)
+		if hubRole.GetKind() == "ClusterRole" {
+			objects = append(objects, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: hubRole.GetName()},
+				RoleRef: ref, Subjects: subjects})
+		} else {
+			objects = append(objects, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
+				Namespace: hubRole.GetNamespace(), Name: hubRole.GetName()}, RoleRef: ref, Subjects: subjects})
+		}
+	}
+	for _, obj := range objects {
 		Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 	}
-	token, err := testenv.Token(ctx, k8sClient, manager.Namespace, manager.Name, 3600)
+	token, err := testenv.Token(ctx, k8sClient, hubManager.Namespace, hubManager.Name, 3600)
 	Expect(err).NotTo(HaveOccurred())
 	admin := k8sManager.GetConfig()
 	return &rest.Config{Host: admin.Host, TLSClientConfig: rest.TLSClientConfig{CAData: admin.CAData}, BearerToken: token}

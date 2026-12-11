@@ -30,6 +30,7 @@ import (
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -471,10 +472,11 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		})
 	}
 
-	// ownSpoke creates the Spoke of the hub's own cluster, which the hub reaches in-cluster with the token of account,
-	// as the install declares it, names the hub's own cluster as the Spoke, and returns the Spoke's name. The Spoke goes
-	// when the spec ends, and so does the hub's own Secret of it, which envtest runs no garbage collector to delete.
-	ownSpoke := func(account string) string {
+	// ownSpoke creates the Spoke of the hub's own cluster, which the hub reaches in-cluster with the token of the account
+	// namespace/account, as the install declares it, names the hub's own cluster as the Spoke, and returns the Spoke's
+	// name. The Spoke goes when the spec ends, and so does the hub's own Secret of it, which envtest runs no garbage
+	// collector to delete.
+	ownSpoke := func(namespace, account string) string {
 		GinkgoHelper()
 		name := apiName("cluster-a")
 		nameHub(name)
@@ -484,7 +486,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		})
 		createObject(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
 			Spec: configv1alpha1.SpokeSpec{InCluster: configv1alpha1.SpokeInCluster{
-				ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: operatorNamespace, Name: account}}}})
+				ServiceAccountRef: configv1alpha1.ServiceAccountReference{Namespace: namespace, Name: account}}}})
 		return name
 	}
 
@@ -502,7 +504,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	It("connects the hub's own cluster with a token that it requests for vexplain-hub", func() {
 		hubID, err := settings.ClusterID(ctx, k8sClient)
 		Expect(err).NotTo(HaveOccurred())
-		name := ownSpoke(testenv.HubAccount)
+		name := ownSpoke(operatorNamespace, testenv.HubAccount)
 
 		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
 		Expect(kstatusOf(expectReady(name))).To(Equal(status.CurrentStatus))
@@ -527,26 +529,52 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		expectNoToken(got, token)
 	})
 
-	// The hub's manager may request the token of vexplain-hub alone, as the install grants it: a Spoke that names
-	// another account, which exists, gets the refusal of the hub's own API server, and the hub holds no token of it.
+	// The hub requests the token of vexplain-hub alone, though its manager's roles grant the token of the manager's own
+	// account too: a Spoke that names another account, which exists, is refused, as is one that names the manager's own,
+	// and the hub holds no token of either.
 	It("refuses an inCluster Spoke whose account the hub may not request a token of", func() {
 		createObject(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace,
 			Name: "vexplain-other"}})
-		name := ownSpoke("vexplain-other")
+		for _, account := range []rbacv1.Subject{{Namespace: operatorNamespace, Name: "vexplain-other"}, hubManager} {
+			name := ownSpoke(account.Namespace, account.Name)
 
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
-		Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
-		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-		message := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message
-		Expect(message).To(ContainSubstring(operatorNamespace + "/vexplain-other"))
-		Expect(message).To(ContainSubstring("may request tokens of vexplain-hub alone"))
-		Expect(got.Status.ClusterID).To(BeNil(), "the hub reached no cluster")
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: remote.TokenSecretName(name)},
-			&corev1.Secret{})).To(Satisfy(apierrors.IsNotFound))
+			got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonCredentialsInvalid)
+			Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+			Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+			message := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message
+			Expect(message).To(ContainSubstring(account.Namespace + "/" + account.Name))
+			Expect(message).To(ContainSubstring("may request tokens of vexplain-hub alone"))
+			Expect(got.Status.ClusterID).To(BeNil(), "the hub reached no cluster")
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: operatorNamespace,
+				Name: remote.TokenSecretName(name)}, &corev1.Secret{})).To(Satisfy(apierrors.IsNotFound))
+		}
+	})
+
+	// A token whose claims are valid may still be refused, as once vexplain-hub is made anew: the hub requests a new one
+	// at once, rather than wait for the old one to be due.
+	It("requests a new token at once when its own cluster refuses the one that the hub holds", func() {
+		name := ownSpoke(operatorNamespace, testenv.HubAccount)
+		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+
+		By("putting a token into the hub's own Secret that its claims say is valid, and the cluster refuses")
+		refused := testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))
+		_, own := ownTokenOf(name)
+		local := localConfig.Load()
+		own.Data = map[string][]byte{remote.TokenKey: []byte(refused), remote.ServerKey: []byte(local.Host),
+			remote.CAHashKey: []byte(remote.CAHash(local.CAData))}
+		Expect(k8sClient.Update(ctx, own)).To(Succeed())
+		touch(name)
+
+		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		renewed, _ := ownTokenOf(name)
+		Expect(renewed).NotTo(Equal(refused), "the hub's own Secret holds a new token")
+		Expect(got.Status.TokenExpirationTime.Time).To(BeTemporally("~",
+			time.Now().Add(setup.DefaultSpokeTokenLifetime), time.Minute), "the new token")
+		expectNoToken(got, refused, renewed)
 	})
 
 	It("renews the hub's own cluster's token at half its lifetime", func() {
-		name := ownSpoke(testenv.HubAccount)
+		name := ownSpoke(operatorNamespace, testenv.HubAccount)
 		first := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected).Status.TokenExpirationTime
 		issued, _ := ownTokenOf(name)
 

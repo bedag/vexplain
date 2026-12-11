@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/remote/owntoken"
 )
 
 // ErrNotRenewable says that the hub can't renew a token, since it can't learn from it which ServiceAccount to renew:
@@ -109,10 +110,21 @@ func (r *Renewer) renew(ctx context.Context, spoke *configv1alpha1.Spoke, cfg *r
 // RenewInCluster asks the cluster, through local and so with the hub manager's own credentials, for a token of
 // spoke.Spec.InCluster.ServiceAccountRef, when cfg is nil, its token is due at half its lifetime, or atOnce. It writes
 // the token into the hub's own Secret of the spoke, pinned to local's address and CA bundle and owned by the Spoke, and
-// returns when the token expires. The hub's role lets it request the token of one account alone, so the cluster
-// refuses any other, and the error says so. Its calls are quiet, as Renew's, and its errors hold no token.
+// returns when the token expires. It requests the token of owntoken.Account alone, whatever the roles of the hub's
+// manager grant: they grant the token of the manager's own account too, which no Spoke may take. It refuses any other
+// account before it asks, with a Forbidden that says so, as the cluster's own refusal does. Its calls are quiet, as
+// Renew's, and its errors hold no token.
 func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spoke, local, cfg *rest.Config,
 	atOnce bool) (time.Time, error) {
+	account := spoke.Spec.InCluster.ServiceAccountRef
+	refused := func(err error) error {
+		return fmt.Errorf("the hub gets no token of the ServiceAccount %s/%s: the hub may request tokens of %s "+
+			"alone: %w", account.Namespace, account.Name, owntoken.Account, err)
+	}
+	if account.Name != owntoken.Account {
+		return time.Time{}, refused(apierrors.NewForbidden(corev1.Resource("serviceaccounts/token"), account.Name,
+			errors.New("the hub requests the token of no other account")))
+	}
 	ctx = Quiet(ctx)
 	if cfg != nil && !atOnce {
 		// A token whose claims can't be read says no lifetime, and is due at once.
@@ -124,11 +136,9 @@ func (r *Renewer) RenewInCluster(ctx context.Context, spoke *configv1alpha1.Spok
 	if err != nil {
 		return time.Time{}, err
 	}
-	account := spoke.Spec.InCluster.ServiceAccountRef
 	token, expires, err := r.request(ctx, local, account.Namespace, account.Name)
 	if apierrors.IsForbidden(err) {
-		return time.Time{}, fmt.Errorf("the hub's own cluster refuses the hub a token of the ServiceAccount %s/%s: the "+
-			"hub may request tokens of vexplain-hub alone: %w", account.Namespace, account.Name, err)
+		return time.Time{}, refused(err)
 	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("ask the hub's own cluster for a token of the ServiceAccount %s/%s: %w",
