@@ -250,7 +250,8 @@ cluster-a   True    Connected   Available    5/5         1m
 ```
 
 - **Namespaces are the admin's,** one setting per install, `vexplain-hub` and `vexplain-system` by default. The same
-  name for both puts everything in one namespace, where the spoke's manager can read the hub's Secrets.
+  name for both puts everything in one namespace, where the spoke's manager can also write the hub's Secrets; on the
+  hub's cluster it can read them in either layout, through the collectors' ceiling, which takes in the scanner's.
 - **Adding a cluster:** install `config/spoke` there, create a one-hour token for `vexplain-hub`, put it into a Secret
   on the hub with the cluster's address and CA bundle, and create the Spoke. The hub's scanner pulls the cluster's
   images itself, so a private registry of that cluster needs a login in the scanner's `adminPullSecrets` on the hub:

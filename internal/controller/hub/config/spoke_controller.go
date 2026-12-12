@@ -77,8 +77,8 @@ const (
 
 // SpokeReconciler connects the hub to the spoke that each Spoke records: it builds the spoke's config through the seam,
 // remote.SpokeConfig, checks the cluster's identity, renews the hub's token at half its lifetime, and records what it
-// found in the Spoke's status. The hub copies no spoke's records yet; the checks below already keep what a copy would
-// hold apart by cluster. The hub's own cluster is a Spoke like any other, whose spec names inCluster: the hub
+// found in the Spoke's status. The workers controller copies a Ready Spoke's records; the checks below keep what a copy
+// holds apart by cluster. The hub's own cluster is a Spoke like any other, whose spec names inCluster: the hub
 // reaches it at the address and with the CA bundle of its own in-cluster config, with a token of the account that the
 // Spoke names, which it requests there itself, with its manager's credentials, when it holds none, when the cluster
 // refuses the one it holds, and at half its lifetime. It requests the token of vexplain-hub alone, whatever its

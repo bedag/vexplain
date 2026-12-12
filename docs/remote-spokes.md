@@ -66,7 +66,10 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
 
 ## Namespaces
 
-- **Two, by default:** `vexplain-hub` for the hub and `vexplain-system` for the spoke.
+- **Two, by default:** `vexplain-hub` for the hub and `vexplain-system` for the spoke. On the hub's cluster the spoke's
+  manager can still `get` any Secret by name, the hub's among them, in either layout: both managers hold the
+  collectors' ceiling `vexplain-collector`, which takes in the scanner's `get` on Secrets there. A cluster with the
+  spoke alone runs no scanner, and its ceiling grants nothing on Secrets.
 - **One, shared:** an overlay of the install that sets one namespace, drops the second Namespace, and sets again the
   two namespaces that the install takes from its accounts. The repository's render tests check this overlay on
   `config/default`, as `internal/setup/testdata/one-namespace`:
@@ -108,10 +111,10 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
       - subjects.0.namespace
   ```
 
-  It costs the separation: the spoke manager's Role in the namespace lets it create, update and delete the hub's
-  Secrets, the clusters' credentials among them; both managers' network policies for the collectors select every
-  collector of the namespace, so each manager's pods may reach every collector's API port; and both ServiceMonitors,
-  once you enable them, select every collector, so each is scraped twice.
+  It costs this: the spoke manager's Role in the namespace adds create, update and delete on the hub's Secrets, the
+  clusters' credentials among them, to the read that the ceiling gives it already; both managers' network policies for
+  the collectors select every collector of the namespace, so each manager's pods may reach every collector's API
+  port; and both ServiceMonitors, once you enable them, select every collector, so each is scraped twice.
 - **Two of your own:** compose the parts, each in an overlay that sets its namespace, with the CRDs, `config/shared`
   and the component `config/components/own-cluster`. The component declares the `Spoke` `local` and grants the hub's
   manager its token, and takes both namespaces from the parts' accounts:
