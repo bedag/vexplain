@@ -345,6 +345,45 @@ func TestTwoWritersOfOneClusterSweepOnlyTheirOwnRole(t *testing.T) {
 	}
 }
 
+// The hub is one, so the heartbeats of its own Collectors that it wrote under another cluster name are left from before
+// the cluster's rename: its writer's sweep deletes them, and leaves the Spoke-role heartbeats of that name, whose Spoke's
+// set or clean-up keeps them, and those that someone else wrote.
+func TestTheHubWriterSweepsItsHeartbeatsOfAnotherClusterName(t *testing.T) {
+	e := newEnv(t)
+	e.hubCollector("scanner")
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
+	labelled := func(name, cluster string, role configv1alpha1.CollectorRole) *fleetv1alpha1.CollectorHeartbeat {
+		return &fleetv1alpha1.CollectorHeartbeat{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster + "." + name, Labels: map[string]string{
+				fleetv1alpha1.LabelCluster: cluster, fleetv1alpha1.LabelSource: name, managedBy: vexplain,
+				fleetv1alpha1.LabelRole: string(role)}},
+			Cluster: cluster, Collector: name, GraceSeconds: 300,
+		}
+	}
+	renamed := labelled("scanner", "cluster-old", configv1alpha1.CollectorRoleHub)
+	spokeRole := labelled("workloads", "cluster-old", configv1alpha1.CollectorRoleSpoke)
+	foreign := labelled("vulnerabilities", "cluster-old", configv1alpha1.CollectorRoleHub)
+	delete(foreign.Labels, managedBy)
+	for _, h := range []*fleetv1alpha1.CollectorHeartbeat{renamed, spokeRole, foreign} {
+		require.NoError(t, e.hub.Create(t.Context(), h))
+	}
+
+	require.NoError(t, hubWriter.Sweep(t.Context()))
+	for name, deleted := range map[string]bool{
+		"cluster-old.scanner": true, "cluster-a.scanner": false, "cluster-old.workloads": false,
+		"cluster-old.vulnerabilities": false,
+	} {
+		_, err := e.heartbeat(name)
+		require.Equal(t, deleted, apierrors.IsNotFound(err), name)
+	}
+
+	// A Spoke's writer sweeps its own cluster alone.
+	require.NoError(t, e.r.Sweep(t.Context()))
+	_, err := e.heartbeat("cluster-old.workloads")
+	require.NoError(t, err)
+}
+
 func TestDeleteClusterDeletesOnlyThatRolesHeartbeats(t *testing.T) {
 	e := newEnv(t)
 	e.hubCollector("scanner")

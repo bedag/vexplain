@@ -29,31 +29,37 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 )
 
-// sweepEvery is how often the sweep looks for the copies of clusters that no Spoke names.
+// sweepEvery is how often the sweep looks for the copies and heartbeats of clusters that no Spoke names.
 const sweepEvery = 10 * time.Minute
 
 // sweep deletes every record of the hub that carries a cluster label naming no Spoke in the cache, such as the copies
-// that a set wrote after its Spoke's clean-up, or that the hub's own copier wrote under another name before. A Spoke
+// that a set wrote after its Spoke's clean-up, or that the hub's own copier wrote under another name before, and the
+// Spoke-role heartbeats that the hub wrote for such a cluster, as when a Spoke's finalizer was removed by hand. A Spoke
 // that is being deleted still names its cluster, whose clean-up is its own. The hub's own records carry no cluster
-// label, and stay. It looks a Spoke up right before it deletes, so that the copies of a Spoke made during the sweep stay:
-// its set starts only once the cache holds it.
+// label, and stay, and so do its own Hub-role heartbeats, which its own writer sweeps. It looks a Spoke up right before
+// it deletes, so that what a Spoke's set writes during the sweep stays: its set starts only once the cache holds it.
 func (r *Reconciler) sweep(ctx context.Context) {
 	labelled, err := labels.NewRequirement(fleetv1alpha1.LabelCluster, selection.Exists, nil)
 	if err != nil {
 		panic(err) // the label is a constant, which is a valid label key
 	}
+	gone := func(cluster string) (bool, error) {
+		err := r.Get(ctx, client.ObjectKey{Name: cluster}, &configv1alpha1.Spoke{})
+		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+	}
 	err = eachCopy(ctx, r.Hub, labels.NewSelector().Add(*labelled), func(m metav1.PartialObjectMetadata) error {
-		cluster := m.Labels[fleetv1alpha1.LabelCluster]
-		switch err := r.Get(ctx, client.ObjectKey{Name: cluster}, &configv1alpha1.Spoke{}); {
-		case apierrors.IsNotFound(err):
-			return deleteCopy(ctx, r.Hub, m.Name)
-		default:
+		if ok, err := gone(m.Labels[fleetv1alpha1.LabelCluster]); !ok {
 			return err
 		}
+		return deleteCopy(ctx, r.Hub, m.Name)
 	})
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "Could not sweep the copies of clusters that no Spoke names, trying again later")
+	}
+	if err := heartbeats.DeleteGone(ctx, r.Hub, r.Hub, configv1alpha1.CollectorRoleSpoke, gone); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not sweep the heartbeats of clusters that no Spoke names, trying again later")
 	}
 }

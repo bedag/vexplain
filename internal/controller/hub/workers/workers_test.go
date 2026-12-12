@@ -227,6 +227,34 @@ var _ = Describe("The workers of the Spokes", func() {
 		Expect(hub.Get(ctx, client.ObjectKeyFromObject(&named), &fleetv1alpha1.HubEvidence{})).To(Succeed())
 	})
 
+	It("sweeps the Spoke-role heartbeats of a cluster that no Spoke names, and leaves the others", func() {
+		b := newCluster("cluster-b")
+		newSpoke(b.name)
+		ready(b.name)
+		name := apiName("workloads")
+		newCollector(name, configv1alpha1.CollectorRoleSpoke)
+		Eventually(heartbeatOf(b.name, name), waitTimeout, waitPoll).ShouldNot(BeNil())
+		gone := apiName("cluster-gone")
+		heartbeat := func(collector string, role configv1alpha1.CollectorRole, managed bool) {
+			labels := map[string]string{fleetv1alpha1.LabelCluster: gone, fleetv1alpha1.LabelRole: string(role)}
+			if managed {
+				labels[reports.ManagedByLabel] = reports.ManagedBy
+			}
+			Expect(hub.Create(ctx, &fleetv1alpha1.CollectorHeartbeat{ObjectMeta: metav1.ObjectMeta{
+				Name: fleetv1alpha1.HeartbeatName(gone, collector), Labels: labels},
+				Cluster: gone, Collector: collector, GraceSeconds: 300})).To(Succeed())
+		}
+		heartbeat("workloads", configv1alpha1.CollectorRoleSpoke, true)
+		heartbeat("scanner", configv1alpha1.CollectorRoleHub, true)
+		heartbeat("stand-in", configv1alpha1.CollectorRoleSpoke, false)
+
+		workers.Sweep(ctx, reconciler)
+		Expect(heartbeatOf(gone, "workloads")()).To(BeNil(), "a Spoke-role heartbeat of a cluster without a Spoke")
+		Expect(heartbeatOf(gone, "scanner")()).NotTo(BeNil(), "a Hub-role heartbeat, which the hub's own writer keeps")
+		Expect(heartbeatOf(gone, "stand-in")()).NotTo(BeNil(), "a heartbeat that someone else wrote")
+		Expect(heartbeatOf(b.name, name)()).NotTo(BeNil(), "a heartbeat of a cluster that a Spoke names")
+	})
+
 	It("writes every set through the one hub client", func() {
 		b, c := newCluster("cluster-b"), newCluster("cluster-c")
 		for _, cluster := range []*testCluster{b, c} {

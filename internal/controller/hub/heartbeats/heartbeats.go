@@ -188,7 +188,8 @@ func (w *Writer) reconcile(ctx context.Context, name string) error {
 
 // Sweep deletes the heartbeats of this cluster and Role that the hub wrote for Collectors that are gone, which a hub
 // that was down when a Collector went missed. It deletes only what carries the hub's labels of that role, so that the
-// heartbeat of another cluster or role and one that someone else wrote stay.
+// heartbeat of another role and one that someone else wrote stay, and of another cluster too, but for the Role Hub:
+// the hub is one, so its heartbeats of that role under another cluster name are left from before a rename.
 func (w *Writer) Sweep(ctx context.Context) error {
 	cluster, err := w.opts.Cluster(ctx)
 	if err != nil {
@@ -202,24 +203,43 @@ func (w *Writer) Sweep(ctx context.Context) error {
 	for _, c := range collectors.Items {
 		live[fleetv1alpha1.HeartbeatName(cluster, c.Name)] = true
 	}
-	return deleteManagedWhere(ctx, w.opts.Hub, w.opts.HubReader, cluster, w.opts.Role, func(name string) bool { return !live[name] })
+	matching := managedLabels(cluster, w.opts.Role)
+	if w.opts.Role == configv1alpha1.CollectorRoleHub {
+		delete(matching, fleetv1alpha1.LabelCluster)
+	}
+	return deleteWhere(ctx, w.opts.Hub, w.opts.HubReader, matching,
+		func(h *fleetv1alpha1.CollectorHeartbeat) (bool, error) { return !live[h.Name], nil })
 }
 
 // DeleteCluster deletes the heartbeats that the hub wrote for cluster's Collectors of role.
 func DeleteCluster(ctx context.Context, hub client.Client, hubReader client.Reader, cluster string,
 	role configv1alpha1.CollectorRole) error {
-	return deleteManagedWhere(ctx, hub, hubReader, cluster, role, func(string) bool { return true })
+	return deleteWhere(ctx, hub, hubReader, managedLabels(cluster, role),
+		func(*fleetv1alpha1.CollectorHeartbeat) (bool, error) { return true, nil })
 }
 
-// deleteManagedWhere deletes the heartbeats of cluster and role that carry the hub's labels, and whose name want says.
-func deleteManagedWhere(ctx context.Context, hub client.Client, hubReader client.Reader, cluster string,
-	role configv1alpha1.CollectorRole, want func(name string) bool) error {
+// DeleteGone deletes the heartbeats that the hub wrote for Collectors of role of each cluster that gone says is gone.
+func DeleteGone(ctx context.Context, hub client.Client, hubReader client.Reader, role configv1alpha1.CollectorRole,
+	gone func(cluster string) (bool, error)) error {
+	matching := managedLabels("", role)
+	delete(matching, fleetv1alpha1.LabelCluster)
+	return deleteWhere(ctx, hub, hubReader, matching, func(h *fleetv1alpha1.CollectorHeartbeat) (bool, error) {
+		return gone(h.Labels[fleetv1alpha1.LabelCluster])
+	})
+}
+
+// deleteWhere deletes the heartbeats that carry the labels matching, and that want says.
+func deleteWhere(ctx context.Context, hub client.Client, hubReader client.Reader, matching map[string]string,
+	want func(*fleetv1alpha1.CollectorHeartbeat) (bool, error)) error {
 	var held fleetv1alpha1.CollectorHeartbeatList
-	if err := hubReader.List(ctx, &held, client.MatchingLabels(managedLabels(cluster, role))); err != nil {
+	if err := hubReader.List(ctx, &held, client.MatchingLabels(matching)); err != nil {
 		return fmt.Errorf("list the heartbeats: %w", err)
 	}
 	for _, h := range held.Items {
-		if want(h.Name) {
+		switch ok, err := want(&h); {
+		case err != nil:
+			return err
+		case ok:
 			if err := client.IgnoreNotFound(hub.Delete(ctx, &h)); err != nil {
 				return fmt.Errorf("delete the heartbeat %s: %w", h.Name, err)
 			}
