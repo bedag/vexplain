@@ -56,23 +56,17 @@ import (
 )
 
 const (
-	// kubeSystemPath is the path of the kube-system namespace, which the hub reads for a spoke's identity, and
-	// operatorConfigPath the path of the OperatorConfig, which it reads for the name that the spoke gives its cluster.
-	kubeSystemPath     = "/api/v1/namespaces/kube-system"
-	operatorConfigPath = "/apis/config.vexplain.bedag.ch/v1alpha1/operatorconfigs/default"
+	// kubeSystemPath is the path of the kube-system namespace, which the hub reads for a spoke's identity.
+	kubeSystemPath = "/api/v1/namespaces/kube-system"
 )
 
 // answerCheck answers what the check of a spoke reads, as the spoke's API server would, and reports whether r asked for
-// it: the kube-system namespace, with the UID uid, and the OperatorConfig, which names the cluster.
-func answerCheck(w http.ResponseWriter, r *http.Request, uid, cluster string) bool {
+// it: the kube-system namespace, with the UID uid.
+func answerCheck(w http.ResponseWriter, r *http.Request, uid string) bool {
 	switch r.URL.Path {
 	case kubeSystemPath:
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"kube-system","uid":%q}}`, uid)
-	case operatorConfigPath:
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"kind":"OperatorConfig","apiVersion":"config.vexplain.bedag.ch/v1alpha1",`+
-			`"metadata":{"name":"default"},"spec":{"clusterName":%q}}`, cluster)
 	default:
 		return false
 	}
@@ -116,8 +110,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		return map[string][]byte{remote.ServerKey: []byte(server), remote.CAKey: ca, remote.TokenKey: []byte(token)}
 	}
 
-	// nameCluster has the cluster that c writes name itself so, in its OperatorConfig, as a spoke's install names its
-	// cluster for its Spoke: the hub copies a spoke only under the name that the spoke gives itself.
+	// nameCluster has the cluster that c writes name itself so, in its OperatorConfig, as an install names it.
 	nameCluster := func(c client.Client, name string) {
 		GinkgoHelper()
 		obj := &configv1alpha1.OperatorConfig{ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}
@@ -129,10 +122,9 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	}
 
 	// newSpoke creates the admin's Secret with data, and a Spoke of the name that names it, and returns the Secret.
-	// Both go when the spec ends. The spoke names its cluster as the Spoke.
+	// Both go when the spec ends.
 	newSpoke := func(name string, data map[string][]byte) *corev1.Secret {
 		GinkgoHelper()
-		nameCluster(spokeK8s, name)
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: name + "-credentials"},
 			Data: data}
 		createObject(secret)
@@ -405,7 +397,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		const uid = "00000000-0000-4000-8000-00000000000a"
 		name := apiName("cluster-g")
 		server, ca := fakeSpoke(func(w http.ResponseWriter, r *http.Request) {
-			if !answerCheck(w, r, uid, name) {
+			if !answerCheck(w, r, uid) {
 				http.NotFound(w, r)
 			}
 		})
@@ -421,7 +413,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 	It("marks a Spoke whose API server answers an identity that is no UUID CredentialsInvalid, and records none", func() {
 		name := apiName("cluster-l")
 		server, ca := fakeSpoke(func(w http.ResponseWriter, r *http.Request) {
-			if !answerCheck(w, r, "uid-of-no-api-server", name) {
+			if !answerCheck(w, r, "uid-of-no-api-server") {
 				http.NotFound(w, r)
 			}
 		})
@@ -433,27 +425,6 @@ var _ = Describe("Spoke controller", Ordered, func() {
 			To(ContainSubstring("no UUID"))
 		Expect(got.Status.ClusterID).To(BeNil())
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
-	})
-
-	// The name that a spoke gives its cluster is what its records carry. A check that can't read it fails as any call
-	// to the spoke does, and is no ClusterNameMismatch: the hub stops copying, and keeps its copies.
-	It("marks a Spoke whose OperatorConfig the hub can't read Unreachable, not ClusterNameMismatch", func() {
-		const uid = "00000000-0000-4000-8000-00000000000b"
-		name := apiName("cluster-m")
-		server, ca := fakeSpoke(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == operatorConfigPath {
-				http.Error(w, "the store is down", http.StatusInternalServerError)
-				return
-			}
-			if !answerCheck(w, r, uid, name) {
-				http.NotFound(w, r)
-			}
-		})
-		newSpoke(name, credentials(server, ca,
-			testenv.UnsignedToken(operatorNamespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))))
-
-		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
-		Expect(got.Status.ClusterID).To(BeNil(), "the check didn't end")
 	})
 
 	// expectNoToken checks that no condition of got, and no line that the suite logged, holds a part of the tokens.
@@ -504,7 +475,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		server, ca := fakeSpoke(func(w http.ResponseWriter, r *http.Request) {
 			echoed(w, r)
 			switch {
-			case r.Method == http.MethodGet && answerCheck(w, r, "00000000-0000-4000-8000-00000000000c", name):
+			case r.Method == http.MethodGet && answerCheck(w, r, "00000000-0000-4000-8000-00000000000c"):
 			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/serviceaccounts/"+testenv.HubAccount+"/token"):
 				_, _ = fmt.Fprintf(w, `{"kind":"TokenRequest","apiVersion":"authentication.k8s.io/v1",`+
 					`"status":{"token":"a-renewed-token","expirationTimestamp":%q}}`,
@@ -742,7 +713,6 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		otherID, err := settings.ClusterID(ctx, otherK8s)
 		Expect(err).NotTo(HaveOccurred())
 		name := apiName("cluster-s")
-		nameCluster(otherK8s, name)
 		// The Spoke goes before the other API server stops.
 		DeferCleanup(func() {
 			Eventually(func() bool {
@@ -792,36 +762,39 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
 	})
 
-	// The name that a spoke gives its cluster is the name that its records carry, so it must be the Spoke's. A spoke left
-	// at the default name is refused, and records no identity, until it takes the Spoke's name; a renamed one is refused
-	// again.
-	It("marks a Spoke whose spoke names its cluster otherwise ClusterNameMismatch, until it takes the Spoke's name", func() {
+	// The Spoke's name is the cluster's name on the hub: the hub reads no OperatorConfig of a spoke, so a spoke that
+	// names its cluster otherwise, or by the default name, connects.
+	It("connects a Spoke whose spoke names its cluster otherwise", func() {
 		name := apiName("cluster-p")
-		By("leaving the spoke at the default name")
-		Expect(client.IgnoreNotFound(spokeK8s.Delete(ctx, &configv1alpha1.OperatorConfig{
-			ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}))).To(Succeed())
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: name + "-credentials"},
-			Data: credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s))}
-		createObject(secret)
-		createObject(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: secret.Name}}})
+		nameCluster(spokeK8s, name+"-elsewhere")
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(spokeK8s.Delete(ctx, &configv1alpha1.OperatorConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: settings.ConfigName}}))).To(Succeed())
+		})
+		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 
+		got := expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
+	})
+
+	// The hub's own collectors use the clusterName of the hub's own OperatorConfig, which the scanner matches its own
+	// cluster's pods by, so the hub's own Spoke must carry it.
+	It("marks the hub's own Spoke ClusterNameMismatch until it is named as the hub's OperatorConfig names the cluster", func() {
+		name := ownSpoke(operatorNamespace, testenv.HubAccount)
+		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
+
+		By("naming the cluster otherwise in the hub's OperatorConfig")
+		nameCluster(k8sClient, name+"-renamed")
+		touch(name)
 		got := expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonClusterNameMismatch)
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected).Message).
-			To(ContainSubstring(`"` + settings.DefaultClusterName + `"`))
-		Expect(got.Status.ClusterID).To(BeNil(), "the hub records no identity")
+			To(ContainSubstring(`"` + name + `-renamed"`))
 
-		By("naming the spoke's cluster as its Spoke")
-		nameCluster(spokeK8s, name)
-		rewrite(name, secret, secret.Data)
-		got = expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
-		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)))
-
-		By("renaming the spoke's cluster")
-		nameCluster(spokeK8s, name+"-renamed")
-		rewrite(name, secret, secret.Data)
-		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonClusterNameMismatch)
+		By("naming the cluster as the Spoke")
+		nameCluster(k8sClient, name)
+		touch(name)
+		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
 	})
 
 	// A spoke refuses every token of a ServiceAccount that was made anew, whatever their expiry says, so a token that

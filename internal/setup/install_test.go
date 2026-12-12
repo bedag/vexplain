@@ -139,7 +139,7 @@ const (
 var readVerbs = []string{verbGet, verbList, verbWatch}
 
 // On a spoke the hub's access is what its data plane lists, and renewing its own token: reads of the namespaces, the
-// OperatorConfigs, the Collectors and the evidence, the reports' writes, and the creation of the token of its own
+// Collectors and the evidence, the reports' writes, and the creation of the token of its own
 // ServiceAccount alone. The manager's role has no part in it.
 func TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists(t *testing.T) {
 	roles := rolesIn(t, filepath.Join("hub-access", "role.yaml"))
@@ -153,8 +153,7 @@ func TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists(t *testing.T) {
 		{APIGroups: []string{"cluster.vexplain.bedag.ch"}, Resources: []string{"clusterresourcereports", "resourcereports"},
 			Verbs: writes},
 		{APIGroups: []string{"cluster.vexplain.bedag.ch"}, Resources: []string{"spokeevidences"}, Verbs: readVerbs},
-		{APIGroups: []string{"config.vexplain.bedag.ch"}, Resources: []string{"collectors", "operatorconfigs"},
-			Verbs: readVerbs},
+		{APIGroups: []string{"config.vexplain.bedag.ch"}, Resources: []string{"collectors"}, Verbs: readVerbs},
 	}, cluster.Rules)
 
 	require.Equal(t, "vexplain-system", namespaced.Namespace)

@@ -20,9 +20,7 @@ limitations under the License.
 // the manager of a spoke has no need of them: they make the role `hub-reader` in config/rbac/hub-access.
 package hubaccess
 
-// What the hub's check of a spoke reads: the namespaces, for the cluster's identity, and the OperatorConfigs, for the
-// name that the spoke gives its cluster.
-// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=operatorconfigs,verbs=get;list;watch
+// What the hub's check of a spoke reads: the namespaces, for the cluster's identity.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 
 // What the hub's data plane lists on a spoke: the evidence it copies, the reports it writes and removes, and the

@@ -628,8 +628,7 @@ the cluster's kube-apiserver, the hub's own cluster's included
 [0025](../decisions/0025-a-spoke-for-every-cluster.md)). It allows:
 
 - Get, list and watch on the spoke's `SpokeEvidence` and its reports, and create, update and delete on its reports.
-- Get, list and watch on its Namespaces, for their labels, and on its OperatorConfig, for the name the cluster gives
-  itself.
+- Get, list and watch on its Namespaces, for their labels and the cluster's identity.
 - Get, list and watch on its Collectors, whose status says what each collector declares and whether its streams are
   alive ([decision 0022](../decisions/0022-collector-status-and-hub-heartbeats.md)). The hub never writes them.
 - Renewing its own token.

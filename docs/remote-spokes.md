@@ -23,7 +23,7 @@ cluster as it reaches any other, with a token of `vexplain-hub` that it requests
 hand. A release's `install.yaml` is this install ([installing](../README.md#installing)).
 
 The install names the cluster `local`, in the `OperatorConfig default` and in the `Spoke`. To name it otherwise, patch
-both alike in an overlay; a `Spoke` named otherwise than its cluster stays `ClusterNameMismatch`:
+both alike in an overlay; the hub's own `Spoke` named otherwise than the hub's `OperatorConfig` stays `ClusterNameMismatch`:
 
 ```yaml
 # my-vexplain/kustomization.yaml
@@ -161,6 +161,9 @@ The hub's manager must reach the cluster's kube-apiserver at its address, direct
          value: cluster-b
    ```
 
+   A remote spoke's `clusterName` only labels its own metrics and its collectors' context. The hub names the cluster
+   by its `Spoke`, so set it to the `Spoke`'s name, `cluster-b`, for the dashboards to match.
+
    In the checkout, with kubectl's current context on cluster-b:
 
    ```sh
@@ -209,8 +212,7 @@ The hub's manager must reach the cluster's kube-apiserver at its address, direct
    ```
 
 The hub checks each `Spoke` every minute. At the first check it records the cluster's identity, the UID of its
-`kube-system` namespace, in `status.clusterID`, and checks that the cluster names itself `cluster-b`. The `Spoke` then
-turns Ready, and its set of workers starts:
+`kube-system` namespace, in `status.clusterID`. The `Spoke` then turns Ready, and its set of workers starts:
 
 ```console
 $ kubectl get spokes
@@ -227,7 +229,7 @@ never logs or shows a token.
 **What the hub may do on the cluster.** The role `vexplain-hub-reader` grants the hub's account this, and nothing else
 ([data plane, section 8.3](design/data-plane.md#83-what-the-hubs-credential-on-a-spoke-allows)):
 
-- get, list and watch on the cluster's `SpokeEvidence`, its reports, its Namespaces, its `OperatorConfig` and its
+- get, list and watch on the cluster's `SpokeEvidence`, its reports, its Namespaces and its
   Collectors;
 - create, update and delete on its reports, `ResourceReport` and `ClusterResourceReport`;
 - create on `serviceaccounts/token` for `vexplain-hub` alone, to renew its token.
@@ -286,7 +288,7 @@ The `Spoke`'s `READY` and `REASON` say why:
 | `TokenExpired` | The hub holds no valid token. | Put a new token into the Secret, as in steps 2 and 3. |
 | `IdentityChanged` | The Secret reaches another cluster than the one in `status.clusterID`. | Point the Secret back, or accept the other cluster, below. |
 | `IdentityInUse` | Another `Spoke` records that cluster already. A cluster has one `Spoke`. | Point the Secret at this `Spoke`'s cluster, or delete the other `Spoke`. |
-| `ClusterNameMismatch` | The cluster names itself otherwise than the `Spoke`, in its `OperatorConfig`. | Give the cluster's overlay the `Spoke`'s name. |
+| `ClusterNameMismatch` | The hub's own `Spoke` is named otherwise than the hub's `OperatorConfig` names the cluster. | Name both alike in your overlay. |
 
 **A token can expire** during an outage, or while the hub refuses a `Spoke`, since it renews no token then. A token
 lives a day, and the hub renews it at half its lifetime, so an outage of more than half a day can outlast it. The
@@ -313,7 +315,8 @@ kubectl patch spoke cluster-b --subresource=status --type=merge -p '{"status":{"
   invalidates no token: the hub's token, and any stolen copy, works again once the bindings come back, as when the
   install is applied again. Either way the `Spoke` turns `CredentialsInvalid`. Granting the access again after deleting
   the ServiceAccount takes the install applied again and a new token, as in steps 2 and 3.
-- **Renaming a cluster:** change its name in your overlay's patches, and apply it again. For the hub's own cluster
+- **Renaming a cluster:** change its name in your overlay's patches, and apply it again. The hub's own `Spoke` must
+  carry the hub's `clusterName`, and both are `local` by default, so rename both. For the hub's own cluster
   that creates the `Spoke` of the new name; for a remote one, create it on the hub, with a new token in its Secret, as
   in steps 2 to 4. Then delete the old `Spoke`. The new one stays `IdentityInUse` until then, and takes the cluster
   over at its next check. Renaming the hub's own cluster leaves the heartbeats of the hub's collectors under the old

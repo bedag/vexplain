@@ -93,10 +93,11 @@ const (
 // with CredentialsInvalid when the credential can't be used or the spoke refuses every token that the hub holds, and
 // with Unreachable when the call fails otherwise. A first contact with a cluster whose identity another Spoke records
 // is Connected False with IdentityInUse, and records none: the two Spokes' copies of one cluster would replace each
-// other's entries. A spoke that names its cluster otherwise than the Spoke, in its OperatorConfig or by the default
-// name, is Connected False with ClusterNameMismatch: its records carry the other name, and a copier that copies under
-// the Spoke's would read their absence as "runs nothing". A check that can't read the spoke's OperatorConfig finds the
-// spoke unreached, as for any failed call.
+// other's entries. The Spoke's name is the cluster's name on the hub, and the hub reads
+// no OperatorConfig of a spoke. Only the hub's own Spoke is checked for its name: the hub's own collectors use the
+// clusterName of the hub's own OperatorConfig, which the manager reads with its own client, so a hub's own Spoke
+// named otherwise is Connected False with ClusterNameMismatch. A hub's own OperatorConfig that can't be read is an
+// error, and the check is tried again.
 //
 // Ready follows Connected. Unreachable is Reconciling within the grace, and Stalled after it; each other failure needs
 // a change of the credential, of the spoke or of the Spoke, and is Stalled at once. A deleted Spoke needs nothing of
@@ -255,14 +256,16 @@ func (r *SpokeReconciler) connect(ctx context.Context, obj *configv1alpha1.Spoke
 				"belongs to the cluster %s, which the Spoke %s records already: a cluster has one Spoke", id, other)), nil
 		}
 	}
-	name, err := r.clusterName(ctx, cfg)
-	if err != nil {
-		return unreached(err), nil
-	}
-	if name != obj.Name {
-		return failure(configv1alpha1.ReasonClusterNameMismatch, fmt.Errorf("the spoke names its cluster %q, as its "+
-			"OperatorConfig gives it or by default, and its records carry that name, not the Spoke's: give the spoke's "+
-			"OperatorConfig the clusterName %q", name, obj.Name)), nil
+	if local != nil { // the hub's own Spoke alone
+		own, err := settings.Load(ctx, r.Client)
+		if err != nil {
+			return contact{}, err
+		}
+		if own.ClusterName != obj.Name {
+			return failure(configv1alpha1.ReasonClusterNameMismatch, fmt.Errorf("the hub's own Spoke is named %q, but "+
+				"the hub's OperatorConfig names the cluster %q, which the hub's own collectors use: name them alike",
+				obj.Name, own.ClusterName)), nil
+		}
 	}
 	expires, err := ctrlutil.Within(ctx, func(ctx context.Context) (time.Time, error) {
 		return renew(ctx, obj, cfg)
@@ -297,13 +300,11 @@ func (r *SpokeReconciler) renewInCluster(ctx context.Context, obj *configv1alpha
 	return cfg, contact{}, nil
 }
 
-// checked maps the kinds that the check of a spoke reads: the namespaces, for the cluster's identity, and the
-// OperatorConfig, for its name. A client with it needs no discovery, whose requests client-go sends with no context,
+// checked maps the kind that the check of a spoke reads: the namespaces, for the cluster's identity. A client with it needs no discovery, whose requests client-go sends with no context,
 // so that the timeout of ctrlutil.Within bounds the whole check.
 var checked = func() meta.RESTMapper {
 	mapper := meta.NewDefaultRESTMapper(nil)
 	mapper.Add(corev1.SchemeGroupVersion.WithKind("Namespace"), meta.RESTScopeRoot)
-	mapper.Add(configv1alpha1.GroupVersion.WithKind("OperatorConfig"), meta.RESTScopeRoot)
 	return mapper
 }()
 
@@ -327,19 +328,6 @@ func (r *SpokeReconciler) clusterID(ctx context.Context, cfg *rest.Config) (stri
 			return "", errNoUUID
 		}
 		return id, err
-	})
-}
-
-// clusterName reads the name that the cluster that cfg reaches gives itself, which its records carry: as its
-// OperatorConfig names it, and the default name where it has none. It reads quietly, as every call to a spoke.
-func (r *SpokeReconciler) clusterName(ctx context.Context, cfg *rest.Config) (string, error) {
-	return ctrlutil.Within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
-		spoke, err := client.New(cfg, client.Options{Scheme: r.Scheme, Mapper: checked})
-		if err != nil {
-			return "", err
-		}
-		effective, err := settings.Load(ctx, spoke)
-		return effective.ClusterName, err
 	})
 }
 

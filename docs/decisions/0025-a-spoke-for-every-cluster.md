@@ -7,8 +7,8 @@
 
 ## Decision
 
-- **A `Spoke` (config group, cluster-scoped) stands for one cluster,** and its name is the cluster's name, as the
-  cluster's OperatorConfig gives it:
+- **A `Spoke` (config group, cluster-scoped) stands for one cluster,** and its name is the cluster's name on the hub, as
+  the hub-side object names the member in Karmada's `Cluster`, Argo CD's cluster Secret and OCM's `ManagedCluster`:
   - `spec.labels`, the cluster's labels for a playbook's cluster match, set on the hub so that no cluster chooses the
     lenient playbook;
   - one credential: `spec.credentialsSecretRef` for a remote cluster, or `spec.inCluster` for the hub's own;
@@ -24,7 +24,8 @@
   `local` as its OperatorConfig ships it, with `spec.inCluster.serviceAccountRef` naming `vexplain-hub` in the spoke
   side's namespace. An admin who names the cluster patches the OperatorConfig's `clusterName` and the Spoke's name
   alike: kustomize can't derive one from the other in the admin's overlay, since a replacement in `config/default` runs
-  before the overlay's patches, and a Spoke whose name differs says so with `ClusterNameMismatch`. The Spoke controller
+  before the overlay's patches, and the hub's own Spoke, whose name differs from the hub's OperatorConfig's, says so with `ClusterNameMismatch`: the
+  hub's own collectors use that name, and the hub reads no spoke's OperatorConfig. The Spoke controller
   requests that account's token itself, takes the address and CA bundle of its own pod's in-cluster config, and
   requests every renewal the same way, through the manager's grant, where a remote cluster's renewal goes through the
   Spoke's own token. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names another
@@ -36,7 +37,7 @@
 
 - The hub treats its own cluster like any other: the same client, credential, workers and reports. The guards that
   kept a Spoke off the hub's own cluster, `NameInUse` and `OwnCluster`, go; `IdentityInUse` still stops a second Spoke
-  for one cluster, and `ClusterNameMismatch` a Spoke whose name the cluster disagrees with.
+  for one cluster, and `ClusterNameMismatch` the hub's own Spoke whose name the hub's OperatorConfig disagrees with.
 - The hub's own cluster gets labels of its own, so a playbook's cluster match treats it like any cluster.
 - A first-time adopter applies one install and adds no Spoke, token or Secret by hand.
 - The cluster's name is chosen at install: renaming it means applying the install again and deleting the old Spoke.

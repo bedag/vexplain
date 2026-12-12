@@ -127,7 +127,9 @@ spec:
   pod's in-cluster config. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names another
   account gets a refusal.
 - **Identity:** the first contact records the UID of the cluster's `kube-system` namespace. `IdentityChanged`,
-  `IdentityInUse` and `ClusterNameMismatch` stay; `NameInUse` and `OwnCluster` go.
+  `IdentityInUse` stays, and so does `ClusterNameMismatch`, for the hub's own Spoke alone, against the hub's own
+  OperatorConfig, which the hub's own collectors use; `NameInUse` and `OwnCluster` go. The hub reads no OperatorConfig
+  of a spoke: the Spoke's name is the cluster's name on the hub.
 - **Nothing recreates a deleted Spoke.** `config/hub` alone ships none for its own cluster.
 
 ## 6. A set of workers per Spoke
@@ -267,8 +269,8 @@ cluster-a   True    Connected   Available    5/5         1m
   the cluster's own pull secrets stay on it.
 - **The cluster's name is chosen at install,** `local` unless the admin names it in the OperatorConfig and the hub's
   own Spoke alike, as above. Kustomize can't derive one from the other in the admin's overlay: a replacement in
-  `config/default` runs before the overlay's patches. A Spoke whose name differs from its cluster's says so with
-  `ClusterNameMismatch`. Renaming means applying the install again and deleting the old Spoke.
+  `config/default` runs before the overlay's patches. The hub's own Spoke whose name differs from the hub's
+  OperatorConfig's says so with `ClusterNameMismatch`. Renaming means applying the install again and deleting the old Spoke.
 - **Uninstalling deletes the Spokes before the managers,** since a Spoke's finalizer needs the hub's manager.
 - **An install from before phase 6** is installed again.
 
