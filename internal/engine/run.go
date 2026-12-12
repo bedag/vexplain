@@ -68,7 +68,8 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 	for i, v := range j.Verdicts {
 		results[i] = resultOf(plan, k.Subject, v, now)
 	}
-	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results, e.kept(k.Subject, waiting, records, now), now); err != nil {
+	keep := e.kept(k.Subject, waiting, records, now)
+	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results, keep, now); err != nil {
 		return 0, err
 	}
 	if j.NextExpiry.IsZero() {
@@ -88,7 +89,11 @@ func (e *Engine) kept(subject playbook.Ref, waiting []playbook.Ref, records []pl
 	for _, w := range waiting {
 		listed := func(r playbook.Record) bool { return w == subject || slices.Contains(r.Resources, w) }
 		current := slices.ContainsFunc(records, func(r playbook.Record) bool { return listed(r) && e.current(r, now) })
-		kept = append(kept, Kept{Resource: w, HoldOpen: !current})
+		k := Kept{Resource: w}
+		if !current {
+			k.HeldOpen = heldOpen
+		}
+		kept = append(kept, k)
 	}
 	return kept
 }

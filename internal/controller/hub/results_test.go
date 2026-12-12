@@ -243,6 +243,8 @@ func TestReplaceKeepsTheResultsOfTheResourcesItKeeps(t *testing.T) {
 	require.Equal(t, stay, versions(held(t, c)), "a is deleted, b is as it was")
 }
 
+const heldOpen = "held open: test"
+
 func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	c := newHub(t)
 	r := newResults(c, c)
@@ -265,7 +267,7 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 
 	later := made.Add(time.Hour)
 	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
-		[]engine.Kept{{Resource: other, HoldOpen: true}}, later))
+		[]engine.Kept{{Resource: other, HeldOpen: heldOpen}}, later))
 	now := map[string]fleetv1alpha1.Result{}
 	for _, res := range held(t, c) {
 		now[res.Name] = res
@@ -276,7 +278,7 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 		require.Equal(t, warn, got.Outcome)
 		require.Nil(t, got.Rule)
 		require.Empty(t, got.Properties)
-		require.Equal(t, engine.HeldOpen, *got.Message)
+		require.Equal(t, heldOpen, *got.Message)
 		require.True(t, got.Time.Time.Equal(later), "the run's time")
 		require.Equal(t, res.Labels, got.Labels)
 		require.Equal(t, res.OwnerReferences, got.OwnerReferences)
@@ -288,10 +290,10 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	// A second run finds them held open already, and writes nothing.
 	held2 := versions(held(t, c))
 	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
-		[]engine.Kept{{Resource: other, HoldOpen: true}}, later.Add(time.Hour)))
+		[]engine.Kept{{Resource: other, HeldOpen: heldOpen}}, later.Add(time.Hour)))
 	require.Equal(t, held2, versions(held(t, c)))
 
-	// Without hold-open, a kept resource is as it was.
+	// Without a message to hold open with, a kept resource is as it was.
 	c2 := newHub(t)
 	r2 := newResults(c2, c2)
 	require.NoError(t, r2.Replace(t.Context(), cves, image, all, nil, made))

@@ -542,7 +542,33 @@ func TestARunLeavesTheResultsOfAWaitingResource(t *testing.T) {
 
 	r.run(t, imageCVEs)
 	calls := r.results.Calls()
-	require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HoldOpen: false}}, calls[len(calls)-1].Keep)
+	require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HeldOpen: ""}}, calls[len(calls)-1].Keep)
+}
+
+// A subject that is itself a waiting resource is listed by every record of its run: it is held open only when none of
+// them is current.
+func TestARunHoldsOpenAWaitingSubjectOnlyWhenNoRecordIsCurrent(t *testing.T) {
+	prod := labels.Set{"zone": "inner"}
+	for name, inReach := range map[string]bool{"only a stale record": false, "a current record": true} {
+		t.Run(name, func(t *testing.T) {
+			inProduction := playbooktest.RoleReview()
+			inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+			catalog := playbooktest.NewCatalog()
+			catalog.SetFresh("test", clusterB, inReach)
+			// cluster-b's labels aren't known yet.
+			r := newRigWith(t, engine.Options{Catalog: catalog,
+				Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+			admin := ref(clusterB, playbooktest.Role, teamA, "admin")
+			r.put(withData(t, record("grants-admin", playbooktest.Grants, admin), `{}`))
+			r.MarkSynced()
+
+			r.run(t, engine.Key{Playbook: roleReview, Subject: admin})
+			keep := r.results.Calls()[0].Keep
+			require.Len(t, keep, 1)
+			require.Equal(t, admin, keep[0].Resource)
+			require.Equal(t, !inReach, keep[0].HeldOpen != "")
+		})
+	}
 }
 
 // A waiting resource is held open once no current record lists it; a covered resource is never kept.
@@ -570,7 +596,9 @@ func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
 
 			results := r.run(t, imageCVEs)
 			call := r.results.Calls()[0]
-			require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HoldOpen: tc.holdOpen}}, call.Keep)
+			require.Len(t, call.Keep, 1)
+			require.Equal(t, deployment(clusterB, shop), call.Keep[0].Resource)
+			require.Equal(t, tc.holdOpen, call.Keep[0].HeldOpen != "", "the message to hold open with")
 			require.Equal(t, now, call.Time)
 			require.NotEmpty(t, results, "shop in cluster-a, which is covered, is judged as before")
 			for _, result := range results {

@@ -48,14 +48,14 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 }
 
 // Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates, in
-// name order, before it deletes, and leaves the results of the resources in keep as they are, but for the pass or skip of one to hold open; the first error ends it.
-// It writes one result at a time, so that the hub's run worker holds at most one of its four mutating requests in
-// flight; client-go retries a 429 on its Retry-After up to ten times, and then the run fails and is requeued. A paged
-// list is not a snapshot on this server, where a page can read newer data than the first: a result that is gone by its
-// update is created, a NotFound on a delete is not an error, and an AlreadyExists on a create adopts the result that
-// the list missed.
-func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result, keep []engine.Kept,
-	now time.Time) error {
+// name order, before it deletes, and leaves the results of the resources in keep as they are, but for the pass or skip
+// of one to hold open; the first error ends it. It writes one result at a time, so that the hub's run worker holds at
+// most one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten times, and
+// then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can read newer data
+// than the first: a result that is gone by its update is created, a NotFound on a delete is not an error, and an
+// AlreadyExists on a create adopts the result that the list missed.
+func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
+	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
 	if err != nil {
 		return err
@@ -67,11 +67,11 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 				continue
 			}
 			delete(stored, n) // a waiting resource's result is never deleted, nor updated but to hold it open
-			if k.HoldOpen && (s.Outcome == fleetv1alpha1.OutcomePass || s.Outcome == fleetv1alpha1.OutcomeSkip) {
+			if k.HeldOpen != "" && (s.Outcome == fleetv1alpha1.OutcomePass || s.Outcome == fleetv1alpha1.OutcomeSkip) {
 				// A held-open verdict keeps no rule or properties that could contradict the open finding.
 				held := s.DeepCopy()
 				held.Outcome, held.Rule, held.Properties = fleetv1alpha1.OutcomeWarn, nil, nil
-				held.Message, held.Time = ptr.To(engine.HeldOpen), metav1.NewTime(now)
+				held.Message, held.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
 				if err := r.update(ctx, s, held); err != nil {
 					return err
 				}
