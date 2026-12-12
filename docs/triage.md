@@ -68,7 +68,7 @@ spec:
 ```
 
 - **`agentProfileRef`** names the AgentProfile: the runner, its model, its MCP servers and its limits.
-- **`instructions`** are the use case's procedure, inline up to 16 KiB or from a ConfigMap in vexplain's namespace. The
+- **`instructions`** are the use case's procedure, inline up to 16 KiB or from a ConfigMap in the hub's namespace. The
   sample's [instructions](../config/samples/config_v1alpha1_playbook_instructions.yaml) are a ConfigMap, and a profile's
   take the same form. The agent reads vexplain's contract first, then the playbook's, then the profile's, and the
   Investigation's note last: the later ones can't change the contract.
@@ -99,14 +99,14 @@ vexplain's runner drives a model that speaks the OpenAI API with tool calls. It 
 a Secret.
 
 ```sh
-kubectl create secret generic llm-api-key -n vexplain-system --from-file=api-key=./api-key
-kubectl label secret llm-api-key -n vexplain-system vexplain.bedag.ch/llm-api-key=true
+kubectl create secret generic llm-api-key -n vexplain-hub --from-file=api-key=./api-key
+kubectl label secret llm-api-key -n vexplain-hub vexplain.bedag.ch/llm-api-key=true
 kubectl apply -f config/samples/config_v1alpha1_modelconfig.yaml
 ```
 
-- **The Secret** is in vexplain's namespace and carries the label `vexplain.bedag.ch/llm-api-key: "true"`. Only
-  `vexplain-agent` reads it, and the manager never does. A ModelConfig that names a Secret without the label reports
-  `SecretNotFound`.
+- **The Secret** is in the hub's namespace, `vexplain-hub` in the default install, and carries the label
+  `vexplain.bedag.ch/llm-api-key: "true"`. Only `vexplain-agent` reads it, and the manager never does. A ModelConfig
+  that names a Secret without the label reports `SecretNotFound`.
 - **The ModelConfig** names the endpoint (HTTPS only), the model exactly as the endpoint's `/models` lists it, and the
   model's `contextWindowTokens`, which compaction and the limits depend on. It reports `Ready` once the endpoint
   answers with the key. `caBundle` holds the PEM certificates that check the endpoint's certificate, and then they
@@ -407,13 +407,13 @@ since that server asks its callers for nothing.
 - **HTTPS only,** no redirects, and an answer past 4 MiB is an error, never a cut answer. `caBundle` holds the PEM
   certificates that check the server's certificate, and then they alone; without it, the system's roots and vexplain's
   own authority check it.
-- **Header values** come from Secrets in vexplain's namespace that carry the label `vexplain.bedag.ch/mcp-headers:
+- **Header values** come from Secrets in the hub's namespace that carry the label `vexplain.bedag.ch/mcp-headers:
   "true"`; only `vexplain-mcp` reads them, and it removes them from every output and error. A server that needs none
   names none.
 
   ```sh
-  kubectl create secret generic tickets-token -n vexplain-system --from-file=token=./token
-  kubectl label secret tickets-token -n vexplain-system vexplain.bedag.ch/mcp-headers=true
+  kubectl create secret generic tickets-token -n vexplain-hub --from-file=token=./token
+  kubectl label secret tickets-token -n vexplain-hub vexplain.bedag.ch/mcp-headers=true
   ```
 
 - **Its status** lists the tools that the server offers. `Ready` is False with `HeaderSecretNotLabelled` when a header's
@@ -540,10 +540,11 @@ its claims cite entries that nobody can read.
   reads it. The MCP servers' header values are in Secrets that carry `vexplain.bedag.ch/mcp-headers: "true"`, and only
   `vexplain-mcp` reads them. No part of the triage plane holds a collector's credentials.
 - **RBAC can't select Secrets by label,** so the Roles of `vexplain-mcp` and `vexplain-agent` reach every Secret of
-  vexplain's namespace, while the processes load only the labelled ones. Narrowing the reach is left for later: a
-  namespace of their own for the triage plane, or Secrets named in the Roles. Until then, treat vexplain's namespace as
-  the place for what the triage plane may read, and nothing else.
-- **The manager's role reaches the Secrets of vexplain's namespace too:** it gets, creates, updates and deletes them,
+  the hub's namespace, while the processes load only the labelled ones. Narrowing the reach is left for later: a
+  namespace of their own for the triage plane, or Secrets named in the Roles. Until then, the triage plane can read
+  what the hub's namespace holds, the clusters' credentials and the hub's tokens for them among them
+  ([remote spokes](remote-spokes.md)), so put nothing else there.
+- **The hub manager's roles reach the Secrets of the hub's namespace too:** it gets, creates, updates and deletes them,
   for its authority's key and the certificates that it issues. So it could read the model's key and the MCP servers'
   headers, though it holds no cache of Secrets and loads neither.
 - **Secret values and environment-variable values** never reach the model, the ledger, a status or a log: collectors

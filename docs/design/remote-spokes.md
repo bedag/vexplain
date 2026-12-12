@@ -1,7 +1,8 @@
 # vexplain: remote spokes
 
 - **Status:** designed in the owner's remote-spokes design session of 2026-12-10 and 2026-12-11; approved by the owner on 2026-12-11; the naming of the hub's own Spoke (section 10) settled by the owner on
-  2026-12-11, from the review of the phase 6 plan.
+  2026-12-11, from the review of the phase 6 plan. Phase 6 built it, by the plan in
+  [docs/plans](../plans/2026-12-11-v1-phase6-remote-spokes.md).
 - **Part of:** the [architecture](architecture.md). It brings together what phase 6 builds; the details live in the
   sections it names, which it amends: the architecture's sections 4, 5, 6 and 11, the
   [data plane](data-plane.md)'s sections 4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11, and the

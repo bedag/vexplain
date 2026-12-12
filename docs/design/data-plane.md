@@ -434,10 +434,10 @@ Phase 6 shows each cluster's collectors on that cluster's Spoke, as a summary of
 
 ```console
 $ kubectl get spokes
-NAME        READY   COLLECTORS    AVAILABLE   AGE
-cluster-a   True    Available     4/4         40d
-cluster-b   True    Unavailable   3/4         40d
-cluster-c   False   Unknown       0/0         2d
+NAME        READY   REASON        COLLECTORS    AVAILABLE   AGE
+cluster-a   True    Connected     Available     4/4         40d
+cluster-b   True    Connected     Unavailable   3/4         40d
+cluster-c   False   Unreachable   Unknown       0/0         2d
 ```
 
 ```yaml
@@ -455,7 +455,7 @@ status:
   - name: workloads
     version: 0.3.1
     roles:
-    - {role: Spoke, state: Live, renewTime: "2026-12-10T09:12:00Z", available: false}
+    - {role: Spoke, state: Live, renewTime: "2026-12-10T09:12:00Z", available: "False"}   # True | False | Unknown
 ```
 
 - **`COLLECTORS`** is the reason of `CollectorsAvailable`, **`AVAILABLE`** how many are, and `kubectl get spokes -o wide`
@@ -666,7 +666,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before: a
    set of workers per Spoke, the hub's own cluster as a Spoke declared by the install, the hub's and the spoke's
    managers as two Deployments in namespaces their admin chooses, and the guide for admins,
-   [`docs/remote-spokes.md`](../remote-spokes.md), rewritten.
+   [`docs/remote-spokes.md`](../remote-spokes.md), rewritten: built.
 7. **The triage plane,** after [its design](triage-plane.md): built.
 8. **Metrics.**
 

@@ -36,7 +36,7 @@ flowchart LR
     SR -->|renewals| CS[Collector's status]
   end
   subgraph hub[The hub]
-    CP[vexplain: copier] -->|its own cluster's records| HA[(hub API server)]
+    CP[vexplain: copier] -->|each cluster's records| HA[(hub API server)]
     HB[vexplain: heartbeats] -->|CollectorHeartbeats| HA
     HA -->|heartbeats| CAT[catalog]
     CAT --> ENG[engine]
@@ -50,10 +50,11 @@ flowchart LR
 ```
 
 In each cluster, vexplain writes the records of the collectors' streams into the cluster's spoke API server. On the
-hub, it copies its own cluster's records into the hub API server, writes there the streams of the collectors that take
-the hub role, and asks the collectors' operations, whose answers go there too. What the collectors declare shows in
-each Collector's status, with the renewals of its streams, and reaches the hub's **catalog** through the heartbeats
-that the hub keeps of them; the engine, the Playbook controller and the operations read the catalog.
+hub, it copies every cluster's records into the hub API server, through the cluster's `Spoke`, writes there the streams
+of the collectors that take the hub role, and asks the collectors' operations, whose answers go there too. What the
+collectors declare shows in each Collector's status, with the renewals of its streams, and reaches the hub's
+**catalog** through the heartbeats that the hub keeps of them; the engine, the Playbook controller and the operations
+read the catalog.
 
 ## The collector API
 
@@ -123,19 +124,21 @@ the age; `-o wide` adds the last success and the package.
   `RuntimeConfigInvalid`, with a message. vexplain streams from and asks only a collector that is Ready.
 - **`Conflicted`** is True with `TypeConflict` while a type that the collector declares is declared by a Collector of
   another name too, or a kind that it introduces is introduced with another key or scope, and its message says which
-  ([the catalog](#the-catalog)). It is False with `NoConflict` otherwise. A Collector in conflict stays Ready. Only a
-  manager that runs the hub sets the condition, since the catalog is the hub's.
+  ([the catalog](#the-catalog)). It is False with `NoConflict` otherwise. A Collector in conflict stays Ready. Only the
+  hub's manager sets the condition, on the Collectors of the role `Hub` that it deploys, since the catalog is the
+  hub's; a Collector of the role `Spoke` carries none.
 - **A refusal is missing evidence,** never a pass, and the status says why ([the record](#the-record)).
 - **Deleting a `Collector` removes the collector,** what vexplain made for it, and every record that it delivered:
   its streams' and its operations' answers.
-- **vexplain runs one Deployment for each `Collector`,** which serves every role that the collector takes, in
-  vexplain's namespace, with a Service and a service account named `vexplain-collector-<name>`, a TLS Secret
-  `vexplain-collector-<name>-tls` and the label `vexplain.bedag.ch/collector: <name>`. So a Collector's name is a DNS
-  label of at most 44 characters.
+- **vexplain runs one Deployment for each `Collector`,** in the namespace of the manager that deploys it, with a
+  Service and a service account named `vexplain-collector-<name>`, a TLS Secret `vexplain-collector-<name>-tls` and the
+  label `vexplain.bedag.ch/collector: <name>`. So a Collector's name is a DNS label of at most 44 characters.
 - **Roles and modes.** A collector takes the role `Spoke`, to run in each cluster next to its workloads, `Hub`, or
-  both. The manager's `--mode`, `HubAndSpoke` by default, `Spoke` or `Hub`, says which roles it runs, and a Collector
-  whose roles it runs none of is `WrongRole`. A spoke role's stream writes into its cluster's spoke API server, and a
-  hub role's into the hub API server. Operations run on the hub, so a collector with operations takes the role `Hub`.
+  both. A Collector's `spec.role`, `Spoke` by default and immutable, says which manager deploys it: the spoke's
+  manager, in the mode `Spoke`, or the hub's, in the mode `Hub`. Only that manager writes its status and its finalizer,
+  and a Collector whose package doesn't declare the role that it names is `WrongRole`. A spoke role's stream writes
+  into its cluster's spoke API server, and a hub role's into the hub API server. Operations run on the hub, so a
+  collector with operations takes the role `Hub`.
 
 ### Permissions
 
@@ -237,8 +240,8 @@ The columns are the type, the subject, the source, the coverage and the age of t
 
 ## Streams
 
-A stream is the collector's `Watch`, one for each role that the collector takes and that the manager runs, while its
-Collector is Ready ([the design's section 7](design/collector-api.md#7-streams)).
+A stream is the collector's `Watch`, for the role that its Collector's `spec.role` names, while its Collector is
+Ready ([the design's section 7](design/collector-api.md#7-streams)).
 
 ```mermaid
 sequenceDiagram
@@ -272,7 +275,7 @@ sequenceDiagram
 ### The heartbeat
 
 - **A collector's heartbeat is in its Collector's status,** on its cluster: what the collector declares, under
-  `capabilities` with the types' schemas, and under `streams` an entry for each of its roles that the manager runs,
+  `capabilities` with the types' schemas, and under `streams` an entry for the role that `spec.role` names,
   with the stream's state, `None` for a collector that doesn't watch, `Starting`, `Live` or `Down`, since when, and its
   `renewTime`. `kubectl get collectors` shows the first entry's state and when it was renewed.
 - **vexplain renews each entry every minute** while the stream is live and has sent a bookmark within the last minute,
@@ -281,9 +284,12 @@ sequenceDiagram
   record past its maximum age, until the entry is renewed. So a stream that stopped, a collector that died, or a
   cluster's vexplain that died while its API server kept serving can't keep a pass alive
   ([data plane, section 6.7](design/data-plane.md#67-a-collector-out-of-reach)).
-- **The hub keeps a `CollectorHeartbeat` of each Collector of its own cluster,** in the hub API server, named
-  `<cluster>.<collector>`: the declaration, with the maximum ages after `spec.produces`, the grace, the feeds and the
-  streams. It writes it again at each change of the Collector's status, and deletes it with the Collector. The hub's
+- **The hub keeps a `CollectorHeartbeat` of each Collector of every cluster,** in the hub API server, named
+  `<cluster>.<collector>` and labelled with its cluster and its role, `fleet.vexplain.bedag.ch/role`: the declaration,
+  with the maximum ages after `spec.produces`, the grace, the feeds and the streams. The hub's manager writes those of
+  its own Collectors of the role `Hub`, and each Ready `Spoke`'s set of workers those of its cluster's Collectors of the
+  role `Spoke`. It writes one again at each change of the Collector's status, and deletes it with the Collector, or
+  with the `Spoke`. The hub's
   catalog reads the declarations there, so a collector without a stream, such as the scanner, has one too, renewed while
   it is Ready. `kubectl get collectorheartbeats` on the hub shows each one's streams, whether they are available, and
   when they were renewed.
@@ -502,7 +508,7 @@ and the ledger get the SBOM's packages, and not its documents.
 ### The catalog
 
 - **On the hub, vexplain gathers the declarations of every Collector** from the fresh heartbeats in the hub API
-  server, its `CollectorHeartbeat`s, which are the hub's own cluster's. The engine learns each type's subject kinds and
+  server, its `CollectorHeartbeat`s, which are every cluster's. The engine learns each type's subject kinds and
   maximum age from it, the Playbook controller type-checks the rules against its schemas, and the operations learn
   which operation answers a type for a kind, and when to ask it. A playbook needs a producer of its findings type to be
   Ready.

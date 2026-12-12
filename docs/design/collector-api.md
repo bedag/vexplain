@@ -485,7 +485,8 @@ open finding or an error, never as a false pass.
 - The end-to-end suite on kind runs the real collectors: workloads, the scanner and vulnerability matching on a test
   image, and the secrets collector on a ConfigMap whose credential the test builds at run time, so that no
   credential-like text sits in the repository.
-- Remote spokes stay fakes until phase 6.
+- Remote spokes run end to end on two kind clusters, each with its own kubeconfig
+  ([data plane, section 9](data-plane.md#9-testing)).
 
 ## 17. What changes elsewhere
 
