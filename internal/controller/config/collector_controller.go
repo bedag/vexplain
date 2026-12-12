@@ -33,7 +33,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,7 +43,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -53,6 +51,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
@@ -83,8 +82,6 @@ const (
 	// certificate again, and a collector refuses the operator until the kubelet has updated its mounted Secret, within
 	// about a minute, and it has loaded the files, within 10 seconds more.
 	healthGrace = 2 * time.Minute
-	// callTimeout bounds each call of a collector, so that one that doesn't answer holds the deployer up no longer.
-	callTimeout = 10 * time.Second
 	// maxShownProblems is how many problems of the settings a condition's message gives.
 	maxShownProblems = 3
 	// lastSuccessRefresh is how old the last success time that a healthy collector's status holds may grow before the
@@ -447,7 +444,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
+	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
 	if err != nil {
@@ -461,7 +458,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
+	answer, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {
@@ -511,7 +508,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 			"The service account %s lacks permissions that the collector declares: %s.", account, strings.Join(missing, "; ")).
 			of(found), nil
 	}
-	if _, err := Within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
+	if _, err := ctrlutil.Within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
 		return found.with(r.unreachable(name, err)), nil
 	}
 	now := r.now()
@@ -525,14 +522,6 @@ func (found finding) with(condition finding) finding {
 	found.status, found.reason, found.message, found.progress = condition.status, condition.reason, condition.message,
 		condition.progress
 	return found
-}
-
-// Within runs call with a context that ends after callTimeout. The controllers that call another server, a collector or
-// a spoke, call it through Within, so that a server that doesn't answer holds them up no longer.
-func Within[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return call(ctx)
 }
 
 // firstOf returns the first problems, joined, and how many more there are.
@@ -594,7 +583,7 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 		Type:               configv1alpha1.ConditionReady,
 		Status:             found.status,
 		Reason:             found.reason,
-		Message:            Truncate(text.Printable(found.message)),
+		Message:            text.TruncateBytes(text.Printable(found.message)),
 		ObservedGeneration: obj.Generation,
 	}
 	before := obj.Status.DeepCopy()
@@ -728,7 +717,7 @@ func (r *CollectorReconciler) recordConflict(obj *configv1alpha1.Collector) {
 		ObservedGeneration: obj.Generation}
 	if message := r.Conflicts(obj.Name); message != "" {
 		conflicted.Status, conflicted.Reason, conflicted.Message = metav1.ConditionTrue, configv1alpha1.ReasonTypeConflict,
-			Truncate(text.Printable(message))
+			text.TruncateBytes(text.Printable(message))
 	}
 	meta.SetStatusCondition(&obj.Status.Conditions, conflicted)
 }
@@ -872,21 +861,6 @@ func (r *CollectorReconciler) inGrace(collector string) bool {
 	return r.now().Before(since.Add(healthGrace))
 }
 
-// firstRetry is how long the deployer waits before it tries a failed reconcile again, the first time, as
-// controller-runtime does: a conflict with another write passes at once.
-const firstRetry = 5 * time.Millisecond
-
-// RetryLimiter returns how long a controller that resyncs, such as the deployer, waits before it tries a failed
-// reconcile again: controller-runtime's back-off, which doubles from firstRetry, but never longer than resync. A failed
-// reconcile schedules no resync, and the back-off alone grows to 16 minutes, so a run of errors that turns a collector
-// failing, and the end of it, would show late. Without a resync, it is controller-runtime's own back-off.
-func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
-	if resync <= 0 {
-		return workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]()
-	}
-	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](firstRetry, resync)
-}
-
 // ofRoleRun passes the events of the Collectors whose spec.role the manager runs. The role is immutable, so a
 // Collector's events are the same manager's throughout.
 func (r *CollectorReconciler) ofRoleRun() predicate.Predicate {
@@ -941,7 +915,7 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Role != "" {
 		name += "-" + strings.ToLower(string(r.Role))
 	}
-	return b.WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
+	return b.WithOptions(controller.Options{RateLimiter: ctrlutil.Limiter(r.Resync)}).
 		Named(name).
 		Complete(r)
 }

@@ -16,6 +16,5 @@ limitations under the License.
 
 // Package clusters holds what the hub last read of its clusters, in a Registry: the labels of their namespaces and a
 // snapshot of their discovery, which the sets of the Spokes keep, and which stay while a cluster is out of reach. The
-// Playbook controller asks through Kinds whether one of them serves a kind. NewClient builds the clients of the hub API
-// server and of a spoke API server.
+// Playbook controller asks through Kinds whether one of them serves a kind.
 package clusters

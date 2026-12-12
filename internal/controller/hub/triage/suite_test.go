@@ -46,8 +46,8 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
-	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
 )
@@ -124,7 +124,7 @@ var _ = BeforeSuite(func() {
 
 	By("starting a hub API server in the process")
 	var err error
-	hub, err = clusters.NewClient(servertest.Start(suiteT, server.ModeHub,
+	hub, err = fleetclient.New(servertest.Start(suiteT, server.ModeHub,
 		store.NewMemory(store.Options{History: 100, Buffer: 100})), hubMapper())
 	Expect(err).NotTo(HaveOccurred())
 

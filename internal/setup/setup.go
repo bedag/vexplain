@@ -67,6 +67,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
@@ -264,7 +265,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 		c := opts.HubClient
 		if c == nil {
 			var err error
-			if c, err = clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper()); err != nil {
+			if c, err = fleetclient.New(mgr.GetConfig(), mgr.GetRESTMapper()); err != nil {
 				return fmt.Errorf("build the client of the hub's own cluster: %w", err)
 			}
 		}

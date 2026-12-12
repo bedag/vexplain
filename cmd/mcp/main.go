@@ -48,7 +48,7 @@ import (
 	ledgerapi "github.com/bedag/vexplain/internal/agent/ledger/api"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/serving"
-	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
@@ -158,7 +158,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	// One client of the hub API server, uncached: a cache would hold every entry of every run's ledger, and a run
 	// must read its own entries as soon as they are written.
-	hub, err := clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
+	hub, err := fleetclient.New(mgr.GetConfig(), mgr.GetRESTMapper())
 	if err != nil {
 		return fmt.Errorf("build the client of the hub API server: %w", err)
 	}

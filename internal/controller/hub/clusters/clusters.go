@@ -25,35 +25,15 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
-	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
 )
-
-// NewClient returns an uncached client of the API at config, with mapper as its RESTMapper, whose scheme holds the
-// kinds of the fleet and cluster groups at v1alpha1 alone: the report builder reads and writes the Results and the
-// reports through it, the copier watches the spoke's evidence and the CollectorHeartbeats through it, and vexplain-mcp
-// reads the hub's evidence, the heartbeats and the ledger. The API servers' own scheme also holds the internal version,
-// from which a typed client can't tell an object's version.
-func NewClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
-	scheme := runtime.NewScheme()
-	if err := fleetv1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	if err := clusterv1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
-}
 
 // Kinds returns the playbook.Kinds of the hub's clusters: the Spokes that spokes, the manager's cache, holds, and the
 // snapshots of their discovery that r holds. A kind is a Kubernetes kind when one of them serves it, not necessarily

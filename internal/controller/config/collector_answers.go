@@ -36,6 +36,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -545,7 +546,7 @@ func (r *CollectorReconciler) settingsProblems(ctx context.Context, obj *configv
 	if problems := schemaProblems(compiled, settings); len(problems) > 0 {
 		return problems, nil
 	}
-	return Within(ctx, func(ctx context.Context) ([]string, error) {
+	return ctrlutil.Within(ctx, func(ctx context.Context) ([]string, error) {
 		return r.Pool.ValidateSettings(ctx, obj.Name, settings)
 	})
 }

@@ -1361,22 +1361,6 @@ func TestATransientErrorThatLastsPastTheGraceIsAFailure(t *testing.T) {
 	require.Equal(t, configv1alpha1.ReasonHealthy, ready.Reason)
 }
 
-// A reconcile that fails isn't tried again later than the resync, whatever controller-runtime's back-off would wait,
-// up to 16 minutes: a run of errors that turns a collector failing shows within the grace and a resync, and so does
-// its end.
-func TestAnErrorIsTriedAgainAtLeastAsOftenAsTheDeployerResyncs(t *testing.T) {
-	limiter := configcontroller.RetryLimiter(30 * time.Second)
-	request := ctrl.Request{NamespacedName: client.ObjectKey{Name: graceCollector}}
-
-	require.Equal(t, 5*time.Millisecond, limiter.When(request), "a conflict is tried again at once")
-	var last time.Duration
-	for range 30 {
-		last = limiter.When(request)
-	}
-
-	require.Equal(t, 30*time.Second, last)
-}
-
 // A write of what the runtime config shapes that the API server refuses, as invalid, as a bad request, or as
 // forbidden by admission or a quota, is RuntimeConfigInvalid with the API server's message: no retry changes it.
 func TestAWriteThatTheAPIServerRefusesIsRuntimeConfigInvalid(t *testing.T) {

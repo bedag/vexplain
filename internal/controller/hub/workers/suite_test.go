@@ -35,9 +35,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -56,6 +58,7 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/setup"
@@ -127,7 +130,7 @@ var _ = BeforeSuite(func() {
 
 	By("starting a hub API server in the process")
 	var err error
-	hub, err = clusters.NewClient(servertest.Start(suiteT, server.ModeHub,
+	hub, err = fleetclient.New(servertest.Start(suiteT, server.ModeHub,
 		store.NewMemory(store.Options{History: 100, Buffer: 100})), hubMapper())
 	Expect(err).NotTo(HaveOccurred())
 	hubWrites = &recordingHub{WithWatch: hub, clusters: map[string]string{}}
@@ -227,7 +230,7 @@ type testCluster struct {
 // newCluster starts the spoke API server of a cluster named after prefix, and has Connect reach it.
 func newCluster(prefix string) *testCluster {
 	GinkgoHelper()
-	spoke, err := clusters.NewClient(servertest.Start(suiteT, server.ModeSpoke,
+	spoke, err := spokeClient(servertest.Start(suiteT, server.ModeSpoke,
 		store.NewMemory(store.Options{History: 100, Buffer: 100})), spokeMapper())
 	Expect(err).NotTo(HaveOccurred())
 	c := &testCluster{name: apiName(prefix), spoke: spoke}
@@ -542,3 +545,12 @@ func putResult(cluster string) string {
 
 // errDial stands for a cluster whose API server can't be dialled.
 var errDial = errors.New("dial tcp 192.0.2.1:443: connect: connection refused")
+
+// spokeClient returns an uncached client of the spoke API server at config, whose scheme holds the cluster group alone.
+func spokeClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
+	scheme := runtime.NewScheme()
+	if err := clusterv1alpha1.AddToScheme(scheme); err != nil {
+		return nil, err
+	}
+	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
+}

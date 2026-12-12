@@ -26,7 +26,6 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/text"
 )
 
@@ -86,7 +85,7 @@ func summarize(heartbeats []fleetv1alpha1.CollectorHeartbeat, ready bool, now ti
 		cond.Status, cond.Reason = metav1.ConditionTrue, configv1alpha1.ReasonCollectorsAvailable
 	default:
 		cond.Status, cond.Reason = metav1.ConditionFalse, configv1alpha1.ReasonCollectorsUnavailable
-		cond.Message = configcontroller.Truncate(strings.Join(down, "; "))
+		cond.Message = text.TruncateBytes(strings.Join(down, "; "))
 	}
 	available := 0
 	if ready {

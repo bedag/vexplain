@@ -88,3 +88,30 @@ func CutBytes(s string, n int) string {
 	}
 	return s[:n]
 }
+
+const (
+	// MaxMessageBytes is the longest condition message, and event note, that a controller writes. The events API takes a
+	// note of 1 kB at most, and an error is text that no schema bounds.
+	MaxMessageBytes = 1024
+	// MaxMessageChars is the most characters of a Playbook's condition message: the engine cuts the results of a
+	// playbook that isn't Ready, which repeat the message, to as many.
+	MaxMessageChars = 1024
+)
+
+// TruncateBytes shortens s to at most MaxMessageBytes. It cuts between characters, and ends the text with "..." when
+// it cuts.
+func TruncateBytes(s string) string {
+	if len(s) <= MaxMessageBytes {
+		return s
+	}
+	return CutBytes(s, MaxMessageBytes-len("...")) + "..."
+}
+
+// TruncateChars shortens s to at most MaxMessageChars characters, and ends the text with "..." when it cuts, as the
+// engine cuts the message of a Result.
+func TruncateChars(s string) string {
+	if utf8.RuneCountInString(s) <= MaxMessageChars {
+		return s
+	}
+	return CutChars(s, MaxMessageChars-len("...")) + "..."
+}

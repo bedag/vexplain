@@ -33,10 +33,10 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
 )
@@ -131,7 +131,7 @@ func (r *Reconciler) run(ctx, parent context.Context, spoke *configv1alpha1.Spok
 // sameCluster says, with an error, when the cluster that kube reaches isn't the one that spoke recorded at its first
 // contact, by the UID of its kube-system namespace, or can't say which it is.
 func sameCluster(ctx context.Context, kube client.Reader, spoke *configv1alpha1.Spoke) error {
-	id, err := configcontroller.Within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
+	id, err := ctrlutil.Within(remote.Quiet(ctx), func(ctx context.Context) (string, error) {
 		return settings.ClusterID(ctx, kube)
 	})
 	switch {

@@ -29,9 +29,9 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/remote"
 )
 
@@ -98,14 +98,14 @@ type bounded struct {
 }
 
 func (b bounded) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	_, err := configcontroller.Within(ctx, func(ctx context.Context) (struct{}, error) {
+	_, err := ctrlutil.Within(ctx, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, b.Client.List(ctx, list, opts...)
 	})
 	return err
 }
 
 func (b bounded) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
-	_, err := configcontroller.Within(ctx, func(ctx context.Context) (struct{}, error) {
+	_, err := ctrlutil.Within(ctx, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, b.Client.Delete(ctx, obj, opts...)
 	})
 	return err

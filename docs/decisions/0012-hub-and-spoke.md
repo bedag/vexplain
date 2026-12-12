@@ -11,9 +11,11 @@
   Kubernetes API, with that cluster's Spoke and credential ([0024](0024-reach-through-kube-apiserver.md),
   [0025](0025-a-spoke-for-every-cluster.md)).
 - **Hub and spoke are separate controllers, in two Deployments,** each with its own API server and store. The hub's
-  manager runs in mode `Hub`, the spoke's in mode `Spoke`, and `HubAndSpoke` goes. Hub code never imports spoke code,
-  and a lint rule checks it. vexplain's versioned APIs are the only contract between them: the spoke's `cluster`
-  group, and the status of the spoke's Collectors, which the hub reads and never writes.
+  manager runs in mode `Hub`, the spoke's in mode `Spoke`, and `HubAndSpoke` goes. Two lint rules check it: the hub's
+  controllers import neither the spoke's API server nor `internal/controller/config`, the package that the spoke's
+  manager runs, and what every mode runs imports no hub controller. vexplain's versioned APIs are the only contract
+  between them: the spoke's `cluster` group, and the status of the spoke's Collectors, which the hub reads and never
+  writes.
 - **A Collector names the role it runs as on its cluster:** `spec.role`, `Spoke` by default, and immutable. The
   manager that runs that role deploys it and is the only writer of its status and its finalizer: the hub's manager the
   Hub-role Collectors, such as the scanner, the spoke's manager the Spoke-role ones. Both run one and the same

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package config
+package conditions
 
 import (
 	"context"
@@ -22,8 +22,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-
-	"github.com/bedag/vexplain/internal/conditions"
 )
 
 // WriteReady sets ready, with progress, and generation as observed, in conds and observed, which are obj's, and writes
@@ -31,9 +29,9 @@ import (
 // call. A NotFound means the object went since it was read, and is no error. Any other error, a conflict included, is
 // returned, and controller-runtime retries with a back-off.
 func WriteReady(ctx context.Context, c client.Client, obj client.Object, conds *[]metav1.Condition, observed **int64,
-	generation int64, ready metav1.Condition, progress conditions.Progress, changed bool) error {
-	changed = conditions.SetReady(conds, ready, progress) || changed
-	changed = conditions.Observe(observed, generation) || changed
+	generation int64, ready metav1.Condition, progress Progress, changed bool) error {
+	changed = SetReady(conds, ready, progress) || changed
+	changed = Observe(observed, generation) || changed
 	if !changed {
 		return nil
 	}

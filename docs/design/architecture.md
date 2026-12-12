@@ -148,8 +148,10 @@ flowchart TB
   Spoke of the hub's own cluster, whose token the hub requests itself
   ([0025](../decisions/0025-a-spoke-for-every-cluster.md)).
 - **Hub and spoke are separate controllers, in two Deployments,** each with its own API server and store: the hub's
-  manager in mode `Hub`, the spoke's in mode `Spoke`. Hub code never imports spoke code; a lint rule checks it. The
-  versioned API of the spoke's group, and the status of its Collectors, are the only contract between them.
+  manager in mode `Hub`, the spoke's in mode `Spoke`. Lint rules keep the hub's controllers from importing the
+  spoke's API server and `internal/controller/config`, and keep what every mode runs from importing the hub's
+  controllers. The versioned API of the spoke's group, and the status of its Collectors, are the only contract between
+  them.
 - **Each install has a namespace that its admin chooses,** `vexplain-hub` and `vexplain-system` by default, so that
   `vexplain-system` looks the same on every cluster and the spoke's manager can't read the hub's Secrets. One name
   for both puts them together, at that cost.

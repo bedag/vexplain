@@ -25,8 +25,8 @@ import (
 	"k8s.io/client-go/discovery"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 )
 
 // discoveryRefresh is how often a set reads its cluster's discovery anew.
@@ -52,7 +52,7 @@ func (d discoveryReader) Start(ctx context.Context) error {
 // shortcut: a read that fails waits for the next refresh, so a cluster whose first read fails has no snapshot for five
 // minutes; try again sooner if a live run shows it.
 func (d discoveryReader) read(ctx context.Context) {
-	m, err := configcontroller.Within(ctx, func(ctx context.Context) (meta.RESTMapper, error) {
+	m, err := ctrlutil.Within(ctx, func(ctx context.Context) (meta.RESTMapper, error) {
 		return clusters.Snapshot(ctx, d.discovery)
 	})
 	if err != nil {
