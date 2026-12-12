@@ -1587,7 +1587,6 @@ var (
 		groupConfig + "/collectorruntimeconfigs":        {verbCreate, verbGet, verbList, verbWatch},
 		groupConfig + "/operatorconfigs":                readVerbs,
 		groupConfig + "/operatorconfigs/status":         {verbGet, verbPatch, verbUpdate},
-		"/namespaces":                                   {verbGet}, // the settings package's, which reads the cluster's ID
 		"authorization.k8s.io/subjectaccessreviews":     {verbCreate},
 		"events.k8s.io/events":                          {verbCreate, verbPatch},
 		"rbac.authorization.k8s.io/clusterroles":        grantWrites,

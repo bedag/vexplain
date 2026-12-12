@@ -5,12 +5,6 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
-  - ""
-  resources:
-  - namespaces
-  verbs:
-  - get
-- apiGroups:
   - apiregistration.k8s.io
   resourceNames:
   - v1alpha1.cluster.vexplain.bedag.ch
