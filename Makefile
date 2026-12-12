@@ -397,18 +397,19 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 # undeploy deletes the Spokes first, while the hub's manager and both API servers run: a Spoke keeps the hub's
 # finalizer until the hub has cleaned up after it, which needs them.
 #
-# The Collectors go next, while the managers run: each keeps its manager's finalizer until the manager has deleted its
-# TLS Secret, and deleting the rest deletes the managers' namespaces, and with them the managers, first. A Collector
-# left behind would hold the deletion of its CRD for ever. When a delete fails, as without the CRD, or takes longer than
-# the timeout, as when a manager doesn't run, the delete of the rest goes ahead, and waits for what is left.
+# The Collectors go next, while the managers and the API servers run: each keeps its manager's finalizer until the
+# manager has deleted its TLS Secret and its records, which it deletes through its API server, and deleting the rest
+# deletes the managers' namespaces, and with them the managers, first. A Collector left behind would hold the deletion
+# of its CRD for ever. When a delete fails, as without the CRD, or takes longer than the timeout, as when a manager
+# doesn't run, the delete of the rest goes ahead, and waits for what is left.
 #
-# The APIServices go before the Collectors: while one names a server that is gone, discovery fails, and the deletion of
-# every namespace waits, the install's own included.
+# The APIServices go after the Collectors, and before the rest: while one names a server that is gone, discovery fails,
+# and the deletion of every namespace waits, the install's own included.
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
-	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
+	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
 ##@ Dependencies
