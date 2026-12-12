@@ -17,7 +17,7 @@
   collector is never more available than its cluster. The Spoke's `Ready` stays about reaching the cluster.
 - **A Spoke's finalizer cleans up:** the workers controller stops the set, deletes the reports the hub wrote into the
   cluster while it can reach it, then the cluster's copies and heartbeats on the hub, and lets the Spoke go. A sweep
-  deletes the copies of any cluster that no Spoke names.
+  deletes the copies and Spoke-role heartbeats of any cluster that no Spoke names.
 - **Every set writes the hub through the manager's one hub client,** so that all of them share its rate limit, and the
   burst after a restart, when every set compares its copies at once, stays within it.
 - **Each set's queues carry the cluster in their names,** such as `copier-cluster-b`, so that client-go's work-queue
@@ -33,8 +33,8 @@
 ## Consequences
 
 - A slow or unreachable cluster holds up only its own set.
-- Watches, cached metadata and goroutines grow with the number of clusters: about a dozen goroutines and two watches
-  on each cluster, its connection shared by client-go.
+- Watches, cached metadata and goroutines grow with the number of clusters: about a dozen goroutines and three
+  watches on each cluster, its connection shared by client-go, and two watches on the hub, filtered by the cluster.
 - A cluster that comes back costs one paged list for its copier and one for its report builder; unchanged records
   write nothing.
 - A cluster out of reach keeps its results and its reports; the fleet view shows its findings open, naming the

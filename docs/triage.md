@@ -443,6 +443,10 @@ vexplain ships an MCP server with one tool, `fetch`, in the default and the hub 
   HTTPS to public addresses: an install behind a proxy adds a policy that lets the pod reach the proxy.
 - **Only `vexplain-mcp` may reach it,** by the same NetworkPolicy; the server asks its callers for nothing and holds no
   secret and no right in the cluster.
+- **`vexplain-mcp` reaches it by the bare name `vexplain-advisories`,** in the namespace that the two share. When
+  `vexplain-mcp` runs behind an `HTTPS_PROXY`, to reach MCP servers outside the cluster, its `NO_PROXY` must name
+  `vexplain-advisories`: a usual `NO_PROXY`, such as `.svc,.cluster.local`, doesn't cover a bare name, and the proxy
+  can't resolve it, so `fetch` fails.
 - **A page explains and proves nothing by itself.** It is external evidence, and the playbook's validations decide
   whether a pass may rest on it.
 

@@ -147,14 +147,16 @@ stateDiagram-v2
 - **A workers controller** reconciles Spokes on the hub's leader: it adds the finalizer, starts a set when its Spoke is
   Ready, stops it when it isn't, starts it again when the token is renewed, and on deletion stops it and cleans up.
 - **Clean-up:** the reports the hub wrote into the cluster, while it can reach it, then the cluster's copies and
-  heartbeats on the hub. A sweep deletes the copies of any cluster that no Spoke names.
+  heartbeats on the hub. A sweep deletes the copies and Spoke-role heartbeats of any cluster that no Spoke names.
 - **One hub client for all sets,** so that they share its rate limit, also in the burst after a restart.
 - **Queues named per cluster,** such as `copier-cluster-b`, so that client-go's work-queue metrics show a stuck worker.
 - **The hub's own collectors** are no Spoke's: the hub's manager deploys them and writes their heartbeats itself, so
   its scans never depend on its own cluster's Spoke.
 
-A slow cluster holds up only its own set. A set costs about a dozen goroutines and two watches on its cluster; a
-cluster that comes back costs one paged list for its copier and one for its report builder.
+A slow cluster holds up only its own set. A set costs about a dozen goroutines, three watches on its cluster, of its
+`SpokeEvidence`, its Collectors and its Namespaces, and two watches on the hub, of the cluster's heartbeats and
+results, each filtered by the cluster's label; a cluster that comes back costs one paged list for its copier and one
+for its report builder.
 
 ## 7. A cluster out of reach
 

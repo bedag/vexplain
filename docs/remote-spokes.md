@@ -315,7 +315,8 @@ kubectl patch spoke cluster-b --subresource=status --type=merge -p '{"status":{"
 - **Renaming a cluster:** change its name in your overlay's patches, and apply it again. For the hub's own cluster
   that creates the `Spoke` of the new name; for a remote one, create it on the hub, with a new token in its Secret, as
   in steps 2 to 4. Then delete the old `Spoke`. The new one stays `IdentityInUse` until then, and takes the cluster
-  over at its next check.
+  over at its next check. Renaming the hub's own cluster leaves the heartbeats of the hub's collectors under the old
+  name, stale, until the hub's manager starts again and deletes them.
 
 ## Uninstalling
 
