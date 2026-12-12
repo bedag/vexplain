@@ -184,6 +184,9 @@ type Options struct {
 	// which the hub reaches its own cluster's spoke, and the hub manager's credentials, with which it requests the token
 	// of that spoke's account. Nil means the pod's in-cluster config. A test passes its API server's.
 	LocalConfig func() (*rest.Config, error)
+	// HubClient is the uncached client of the hub API server. Nil means one of the hub's own cluster's API server. A
+	// test passes the client of an API server that it runs in its process.
+	HubClient client.WithWatch
 	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
 	// It matters where the mode runs the hub role.
 	MCPURL string
@@ -255,23 +258,28 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	}
 	// The connection to the spokes that the Spokes record, whose tokens the hub renews there, is the hub's.
 	if runsHub {
+		// One client of the hub API server, uncached, so that no result and no record enters the manager's cache, which
+		// every Spoke's set of workers writes the hub through, and one registry of what the sets last read of their
+		// clusters, which the engine judges by and the Playbook controller asks whether a kind exists.
+		c := opts.HubClient
+		if c == nil {
+			var err error
+			if c, err = clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper()); err != nil {
+				return fmt.Errorf("build the client of the hub's own cluster: %w", err)
+			}
+		}
 		if err := (&hubconfig.SpokeReconciler{
 			Client:            mgr.GetClient(),
 			Scheme:            mgr.GetScheme(),
 			APIReader:         mgr.GetAPIReader(),
 			OperatorNamespace: opts.OperatorNamespace,
 			Local:             opts.LocalConfig,
+			// The heartbeats are the hub API server's, which the manager's cache holds none of.
+			Heartbeats: c,
 			Renewer: &remote.Renewer{Client: mgr.GetClient(), Namespace: opts.OperatorNamespace,
 				Lifetime: orDefault(opts.SpokeTokenLifetime, DefaultSpokeTokenLifetime), Now: opts.SpokeTokenClock},
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
-		}
-		// One client of the hub API server, uncached, so that no result and no record enters the manager's cache, which
-		// every Spoke's set of workers writes the hub through, and one registry of what the sets last read of their
-		// clusters, which the engine judges by and the Playbook controller asks whether a kind exists.
-		c, err := clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
-		if err != nil {
-			return fmt.Errorf("build the client of the hub's own cluster: %w", err)
 		}
 		registry := clusters.NewRegistry()
 		engine, ops, err := registerEngine(mgr, registry, pool, clusterContext)

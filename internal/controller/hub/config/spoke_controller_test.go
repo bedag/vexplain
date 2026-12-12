@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
@@ -236,6 +237,41 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		got = expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonIdentityChanged)
 		Expect(got.Status.ClusterID).To(HaveValue(Equal(spokeID)), "the identity of the first contact stays")
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
+	})
+
+	It("shows its cluster's collectors on a Spoke", func() {
+		name := apiName("cluster-b")
+		beat := func(collector string, age time.Duration) {
+			GinkgoHelper()
+			hb := &fleetv1alpha1.CollectorHeartbeat{
+				ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(name, collector),
+					Labels: map[string]string{fleetv1alpha1.LabelCluster: name,
+						fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleSpoke)}},
+				Cluster: name, Collector: collector, GraceSeconds: 300, Version: ptr.To("0.3.1"),
+				Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+					State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(time.Now().Add(-time.Hour)),
+					RenewTime: metav1.NewTime(time.Now().Add(-age))}}}
+			Expect(hub.Create(ctx, hb)).To(Succeed())
+			DeferCleanup(func() { Expect(client.IgnoreNotFound(hub.Delete(ctx, hb))).To(Succeed()) })
+		}
+		beat("rbac", time.Minute)
+		beat("workloads", 19*time.Minute)
+		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
+
+		got := &configv1alpha1.Spoke{}
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
+			g.Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("1/2")))
+		}, waitTimeout, waitPoll).Should(Succeed())
+		cond := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionCollectorsAvailable)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal(configv1alpha1.ReasonCollectorsUnavailable))
+		Expect(cond.Message).To(Equal("workloads: no heartbeat for 19m (grace 5m), stream was Live"))
+		Expect(got.Status.Collectors).To(HaveLen(2))
+		Expect(got.Status.Collectors[0].Name).To(Equal("rbac"))
+		Expect(got.Status.Collectors[0].Roles[0].Available).To(Equal(metav1.ConditionTrue))
+		Expect(got.Status.Collectors[1].Roles[0].Available).To(Equal(metav1.ConditionFalse))
 	})
 
 	It("marks a Spoke whose token expired before the hub could renew it TokenExpired, until an admin puts a new one", func() {

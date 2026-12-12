@@ -32,8 +32,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -42,6 +44,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/yaml"
 
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/server"
+	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
+	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
 )
@@ -75,10 +82,16 @@ var (
 	// tokenClockAhead is how far the clock by which the hub's tokens are due runs ahead of the real one. A spec moves it
 	// past half a token's lifetime, and back.
 	tokenClockAhead atomic.Int64
+	// hub is the client of the hub API server that the suite runs in its process, where the Spoke controller reads the
+	// heartbeats.
+	hub client.WithWatch
+	// suiteT is the suite's test, which the in-process API server needs.
+	suiteT *testing.T
 )
 
 func TestControllers(t *testing.T) {
 	RegisterFailHandler(Fail)
+	suiteT = t
 
 	RunSpecs(t, "Hub Config Controller Suite")
 }
@@ -90,7 +103,15 @@ var _ = BeforeSuite(func() {
 	// client-go logs through klog where its context carries no logger, so the suite records klog's lines too.
 	klog.SetLogger(logger)
 
-	env := testenv.Start(setup.Options{OperatorNamespace: operatorNamespace, Mode: setup.ModeHub,
+	By("starting a hub API server in the process")
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{fleetv1alpha1.SchemeGroupVersion})
+	mapper.Add(fleetv1alpha1.SchemeGroupVersion.WithKind("CollectorHeartbeat"), meta.RESTScopeRoot)
+	var err error
+	hub, err = clusters.NewClient(servertest.Start(suiteT, server.ModeHub,
+		store.NewMemory(store.Options{History: 100, Buffer: 100})), mapper)
+	Expect(err).NotTo(HaveOccurred())
+
+	env := testenv.Start(setup.Options{OperatorNamespace: operatorNamespace, HubClient: hub, Mode: setup.ModeHub,
 		LocalConfig: func() (*rest.Config, error) {
 			if cfg := localConfig.Load(); cfg != nil {
 				return cfg, nil

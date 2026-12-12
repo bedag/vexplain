@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -97,6 +98,33 @@ var _ = Describe("Spoke API", func() {
 			{"Message", collectors + ".message", 1},
 			{"Age", ".metadata.creationTimestamp", 0},
 		}))
+	})
+
+	It("keeps the status that summarises the Spoke's collectors", func() {
+		obj := spokeNamed(apiName("cluster-a"))
+		createObject(obj)
+		renewed := metav1.NewTime(time.Date(2026, 12, 10, 9, 12, 0, 0, time.Local))
+		want := []configv1alpha1.SpokeCollector{{Name: "workloads", Version: ptr.To("0.3.1"),
+			Roles: []configv1alpha1.SpokeCollectorRole{{Role: configv1alpha1.CollectorRoleSpoke,
+				State: configv1alpha1.CollectorStreamLive, RenewTime: &renewed, Available: metav1.ConditionFalse}}}}
+
+		// The API server's answer to the update holds what it stored, so a pruned field is missing from it. The
+		// retry is for the Spoke controller's own status writes, which this suite's manager runs.
+		var got configv1alpha1.Spoke
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
+			got.Status.AvailableCollectors = ptr.To("3/4")
+			got.Status.Collectors = want
+			got.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionCollectorsAvailable,
+				Status: metav1.ConditionFalse, Reason: configv1alpha1.ReasonCollectorsUnavailable,
+				Message: "workloads: late", LastTransitionTime: renewed}}
+			g.Expect(k8sClient.Status().Update(ctx, &got)).To(Succeed())
+		}).Should(Succeed())
+
+		Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("3/4")))
+		Expect(got.Status.Collectors).To(Equal(want))
+		Expect(got.Status.Conditions).To(HaveLen(1))
+		Expect(got.Status.Conditions[0].Reason).To(Equal(configv1alpha1.ReasonCollectorsUnavailable))
 	})
 
 	It("accepts a Spoke with labels", func() {

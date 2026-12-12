@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
 	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/remote"
@@ -50,6 +51,9 @@ import (
 // The controller reads the Spokes, and writes their status.
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=spokes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=spokes/status,verbs=update
+
+// The controller lists the cluster's heartbeats in the hub API server.
+// +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=get;list
 
 // The hub's own Secret of a spoke names its Spoke as its owner, which blocks the Spoke's deletion until the garbage
 // collector has deleted it. A cluster that enforces the permissions of owner references allows that only to whoever may
@@ -102,6 +106,9 @@ type SpokeReconciler struct {
 	Scheme *runtime.Scheme
 	// APIReader reads the admin's Secret of each spoke and the hub's own, which the manager's cache doesn't hold.
 	APIReader client.Reader
+	// Heartbeats reads the CollectorHeartbeats of the hub API server, uncached: a read of the hub API server stays out
+	// of the manager's cache, whose watch would hold every heartbeat of the fleet.
+	Heartbeats client.Reader
 	// OperatorNamespace is where both Secrets are.
 	OperatorNamespace string
 	// Renewer renews the hub's token for each spoke into the hub's own Secret.
@@ -141,9 +148,14 @@ func (r *SpokeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// The heartbeats are the hub's own, so they are read whether or not the cluster is reached.
+	var heartbeats fleetv1alpha1.CollectorHeartbeatList
+	if err := r.Heartbeats.List(ctx, &heartbeats, client.MatchingLabels{fleetv1alpha1.LabelCluster: obj.Name}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("list the heartbeats of the cluster %s: %w", obj.Name, err)
+	}
 	// NotFound means the Spoke was deleted since it was read. Any other error, a conflict included, is returned, and
 	// controller-runtime retries with a back-off.
-	if err := r.record(ctx, &obj, found); err != nil {
+	if err := r.record(ctx, &obj, found, heartbeats.Items); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	return ctrl.Result{RequeueAfter: spokeCheck}, nil
@@ -381,8 +393,10 @@ func unreached(err error) contact {
 }
 
 // record writes what found says into the status of obj, when that changes it: Connected, Ready as Connected makes it,
-// the generation that the check acted on, the cluster's identity at the first contact, and when the token expires.
-func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke, found contact) error {
+// the generation that the check acted on, the cluster's identity at the first contact, when the token expires, and a
+// summary of the cluster's collectors from heartbeats.
+func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke, found contact,
+	heartbeats []fleetv1alpha1.CollectorHeartbeat) error {
 	connected := metav1.Condition{
 		Type:   configv1alpha1.ConditionConnected,
 		Status: found.status,
@@ -405,6 +419,10 @@ func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke,
 	if obj.Status.ClusterID == nil && found.clusterID != nil {
 		obj.Status.ClusterID = found.clusterID
 	}
+	cond, available, collectors := summarize(heartbeats, found.status == metav1.ConditionTrue, r.now())
+	cond.ObservedGeneration = obj.Generation
+	meta.SetStatusCondition(&obj.Status.Conditions, cond)
+	obj.Status.AvailableCollectors, obj.Status.Collectors = &available, collectors
 	// The API keeps whole seconds.
 	if found.expires != nil {
 		expires := metav1.NewTime(found.expires.Truncate(time.Second))
