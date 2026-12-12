@@ -38,7 +38,7 @@ import (
 const (
 	// pageSize is how many of the hub's records one list reads, by their metadata.
 	pageSize = 500
-	// cleanUpCap bounds the clean-up of a deleted Spoke's cluster as a whole; each of its calls has a timeout of its own.
+	// cleanUpCap bounds the clean-up of a deleted Spoke's cluster as a whole; each call has a timeout of its own.
 	cleanUpCap = time.Minute
 )
 

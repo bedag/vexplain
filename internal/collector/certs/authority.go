@@ -140,9 +140,9 @@ type keyPair struct {
 }
 
 // NewAuthority returns the Authority of the collectors in namespace, the operator's, whose CA is in the Secret
-// secretName: each manager of a namespace has its own. reader is the
-// manager's API reader, which reads the TLS Secrets of the collectors, and c writes them. now is the
-// clock that every decision about validity reads: time.Now, except in tests.
+// secretName: each manager of a namespace has its own. reader is the manager's API reader, which reads the TLS Secrets
+// of the collectors, and c writes them. now is the clock that every decision about validity reads: time.Now, except in
+// tests.
 func NewAuthority(c client.Client, reader client.Reader, namespace, secretName string,
 	now func() time.Time) *Authority {
 	return &Authority{writer: c, reader: reader, namespace: namespace, secretName: secretName, now: now}

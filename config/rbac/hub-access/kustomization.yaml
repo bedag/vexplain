@@ -1,4 +1,5 @@
-# The hub's read-only access on a spoke, which the spoke's part includes, on the hub's own cluster too.
+# The hub's access on a spoke, which the spoke's part includes, on the hub's own cluster too: it reads the namespaces,
+# the OperatorConfigs, the Collectors and the evidence, writes the reports, and requests the token of vexplain-hub.
 resources:
 - service_account.yaml
 - role.yaml

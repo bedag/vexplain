@@ -49,10 +49,11 @@ type Bodies interface {
 
 // Results holds what the runs store.
 type Results interface {
-	// Replace makes the stored results of the playbook and subject exactly results: it creates the missing, updates the
-	// changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an unchanged one,
-	// which keeps its time.
-	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []playbook.Ref) error // name: the playbook's; keep: resources whose stored results stay as they are
+	// Replace makes the stored results of the playbook name and subject exactly results: it creates the missing,
+	// updates the changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an
+	// unchanged one, which keeps its time. The stored results of the resources in keep stay as they are.
+	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result,
+		keep []playbook.Ref) error
 }
 
 // Options are what an engine reads and writes through.

@@ -179,8 +179,9 @@ func (r *Runtime) launch(w *worker) {
 	r.running.Go(func() { w.run(ctx) })
 }
 
-// Sync runs a worker for the role that spec.role of the Collector c names, if d declares it and it has a store, while d,
-// what it declared, says that it is Ready, and stops its other workers: all of them for a nil d. A worker that runs takes c and d.
+// Sync runs a worker for the role that spec.role of the Collector c names, if d declares it and it has a store, while
+// d, what it declared, says that it is Ready, and stops its other workers: all of them for a nil d. A worker that runs
+// takes c and d.
 func (r *Runtime) Sync(c *configv1alpha1.Collector, d *records.Declared) {
 	stores := map[collector.Role]Store{}
 	if d != nil {
