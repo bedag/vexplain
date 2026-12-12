@@ -146,23 +146,16 @@ func TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists(t *testing.T) {
 	require.Len(t, roles, 2)
 	cluster, namespaced := roles["ClusterRole/hub-reader"], roles["Role/hub-reader"]
 
-	got := map[string][]string{}
-	for _, rule := range cluster.Rules {
-		for _, group := range rule.APIGroups {
-			for _, resource := range rule.Resources {
-				got[group+"/"+resource] = rule.Verbs
-			}
-		}
-	}
+	// The rules whole, as controller-gen orders them: a repeated resource, an extra rule or a name fails the test.
 	writes := []string{verbCreate, verbDelete, verbGet, verbList, verbUpdate, verbWatch}
-	require.Equal(t, map[string][]string{
-		"/namespaces": readVerbs,
-		"config.vexplain.bedag.ch/operatorconfigs":         readVerbs,
-		"config.vexplain.bedag.ch/collectors":              readVerbs,
-		"cluster.vexplain.bedag.ch/spokeevidences":         readVerbs,
-		"cluster.vexplain.bedag.ch/resourcereports":        writes,
-		"cluster.vexplain.bedag.ch/clusterresourcereports": writes,
-	}, got)
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: readVerbs},
+		{APIGroups: []string{"cluster.vexplain.bedag.ch"}, Resources: []string{"clusterresourcereports", "resourcereports"},
+			Verbs: writes},
+		{APIGroups: []string{"cluster.vexplain.bedag.ch"}, Resources: []string{"spokeevidences"}, Verbs: readVerbs},
+		{APIGroups: []string{"config.vexplain.bedag.ch"}, Resources: []string{"collectors", "operatorconfigs"},
+			Verbs: readVerbs},
+	}, cluster.Rules)
 
 	require.Equal(t, "vexplain-system", namespaced.Namespace)
 	require.Equal(t, []rbacv1.PolicyRule{{
@@ -454,7 +447,8 @@ func TestNoTwoObjectsOfAnInstallShareANamespaceKindAndName(t *testing.T) {
 // namespace, the collectors' two ceilings, its leader election and the review of its metrics' callers. The hub's
 // manager holds manager-hub besides, a ClusterRole and a Role of its namespace, and in the installs that declare its
 // own Spoke the grant of that Spoke's token. The installs that run the hub ship the scanner's defaults of the ceilings,
-// and a spoke's doesn't, so that a spoke's manager holds no right of the hub's.
+// and the spoke's alone doesn't. The test checks what each install binds and ships, not what a manager may do: the
+// ceilings aggregate the scanner's defaults, so on the hub's cluster the spoke's manager holds them too.
 func TestEachManagerHoldsWhatItsInstallGivesIt(t *testing.T) {
 	everyMode := func(prefix string) []string {
 		return []string{"ClusterRole/vexplain-collector", "ClusterRole/vexplain-collector-namespaced",
