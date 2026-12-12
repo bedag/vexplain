@@ -246,7 +246,8 @@ func (c *Copier) work(ctx context.Context) {
 		if shutdown {
 			return
 		}
-		if err := c.reconcile(ctx, name); err != nil {
+		// After the set's stop the queue still drains, and each reconcile fails on the ended context: no line for those.
+		if err := c.reconcile(ctx, name); err != nil && ctx.Err() == nil {
 			logf.FromContext(ctx).Error(err, "Could not copy a record, trying again", "record", name)
 			c.queue.AddRateLimited(name)
 		} else {
