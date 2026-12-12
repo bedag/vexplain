@@ -1,4 +1,4 @@
-# The kind cluster of the e2e tests (make setup-test-e2e).
+# The kind clusters of the e2e tests (make setup-test-e2e).
 #
 # The nodes' containerd reads one hosts.toml per registry from /etc/containerd/certs.d. The target
 # writes the one for the local registry, localhost:5001, so that a node pulls the images that the

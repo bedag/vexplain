@@ -55,8 +55,24 @@ spec:
 `
 )
 
-// managerPods are the labels of the manager's pods.
-var managerPods = client.MatchingLabels{"control-plane": "controller-manager"}
+// hubManager and spokeManager are the Deployments of the hub's manager, in hubNamespace, and of the spoke's, in
+// spokeNamespace, and hubManagerPods and spokeManagerPods the labels of their pods.
+const (
+	hubManager   = "vexplain-hub-controller-manager"
+	spokeManager = "vexplain-controller-manager"
+)
+
+var (
+	hubManagerPods   = client.MatchingLabels{componentLabel: "hub"}
+	spokeManagerPods = client.MatchingLabels{componentLabel: "spoke"}
+)
+
+// managerLogs returns the last lines of both managers' logs, for the report of a spec that failed.
+func managerLogs() string {
+	hub, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+hubManager, "--tail=200")
+	spoke, _ := kubectl("", "logs", "-n", spokeNamespace, "deployment/"+spokeManager, "--tail=200")
+	return "hub:\n" + hub + "\nspoke:\n" + spoke
+}
 
 // kubectl runs kubectl with the suite's kubeconfig, which the Makefile exports, and feeds it stdin.
 func kubectl(stdin string, args ...string) (string, error) {
@@ -67,12 +83,12 @@ func kubectl(stdin string, args ...string) (string, error) {
 	return utils.Run(cmd)
 }
 
-// requireNoRestarts fails if no pod in the namespace of the install has one of the sets of labels, or if a container of
-// such a pod has restarted: a spec misses a crash that a restart recovered from, such as one out of memory.
+// requireNoRestarts fails if no pod of the hub's cluster has one of the sets of labels, or if a container of such a pod
+// has restarted: a spec misses a crash that a restart recovered from, such as one out of memory.
 func requireNoRestarts(sets ...client.MatchingLabels) {
 	for _, labels := range sets {
 		var pods corev1.PodList
-		Expect(k8s.List(context.Background(), &pods, client.InNamespace(namespace), labels)).To(Succeed())
+		Expect(k8s.List(context.Background(), &pods, labels)).To(Succeed())
 		Expect(pods.Items).NotTo(BeEmpty(), "no pod has the labels %v", labels)
 		for _, p := range pods.Items {
 			for _, c := range p.Status.ContainerStatuses {
@@ -86,18 +102,20 @@ func requireNoRestarts(sets ...client.MatchingLabels) {
 var _ = Describe("Phase 1", Ordered, func() {
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			logs, _ := kubectl("", "logs", "-n", namespace, "-l", "control-plane=controller-manager", "--tail=200")
-			AddReportEntry("manager logs", logs)
+			AddReportEntry("manager logs", managerLogs())
 		}
 	})
 
-	It("starts the manager", func() {
-		Eventually(func(g Gomega) {
-			var d appsv1.Deployment
-			g.Expect(k8s.Get(context.Background(),
-				client.ObjectKey{Namespace: namespace, Name: "vexplain-controller-manager"}, &d)).To(Succeed())
-			g.Expect(d.Status.AvailableReplicas).To(BeEquivalentTo(1))
-		}).Should(Succeed())
+	It("starts the hub's manager and the spoke's", func() {
+		for _, key := range []client.ObjectKey{
+			{Namespace: hubNamespace, Name: hubManager}, {Namespace: spokeNamespace, Name: spokeManager},
+		} {
+			Eventually(func(g Gomega) {
+				var d appsv1.Deployment
+				g.Expect(k8s.Get(context.Background(), key, &d)).To(Succeed())
+				g.Expect(d.Status.AvailableReplicas).To(BeEquivalentTo(1), "the Deployment %s", key)
+			}).Should(Succeed())
+		}
 	})
 
 	It("serves no resource named evidence or report", func() {

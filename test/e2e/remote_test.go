@@ -1,0 +1,557 @@
+//go:build e2e
+
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/copier"
+	"github.com/bedag/vexplain/internal/controller/hub/reports"
+	"github.com/bedag/vexplain/internal/remote"
+	"github.com/bedag/vexplain/internal/remote/owntoken"
+	"github.com/bedag/vexplain/sdk/evidence"
+	"github.com/bedag/vexplain/test/internal/localcluster"
+	"github.com/bedag/vexplain/test/utils"
+)
+
+// What the specs of remote spokes create and look for.
+const (
+	spokes = "spokes.config.vexplain.bedag.ch"
+	// remoteCredentials is the admin's Secret of cluster-b on the hub, which its Spoke names.
+	remoteCredentials = remoteCluster + "-credentials"
+	// remoteTeam holds the Deployment shop on cluster-b, where deployment puts it, and hubTeam a ConfigMap on the hub's
+	// own cluster: both are in the collectors' scope, and no other spec uses either on its cluster.
+	remoteTeam = "team-a"
+	hubTeam    = "team-h"
+	// The playbooks of the specs, and their Rules: the CVEs of the images that run, whose fails the reports show; the
+	// workloads that run an image, as its findings, so that its own result rests on the records of each cluster that
+	// runs it; and the ConfigMaps of the clusters labelled env=hub.
+	remoteCVEs     = "e2e-remote-cves"
+	remoteAffected = "e2e-remote-affected"
+	remoteRunning  = "e2e-remote-running"
+	remoteJudged   = "e2e-remote-judged"
+	remoteMatched  = "e2e-remote-matched"
+	// remoteConfigMap is the ConfigMap that the spec of matching writes on each cluster.
+	remoteConfigMap = "e2e-remote"
+	// remoteType is the type of the record that a spec writes on cluster-b, which no playbook reads.
+	remoteType = "example.remote.v1alpha1"
+)
+
+// The remote kind cluster and its kubeconfig, which make test-e2e sets up besides the hub's.
+var (
+	remoteKindCluster = os.Getenv("KIND_REMOTE_CLUSTER")
+	remoteKubeconfig  = os.Getenv("E2E_REMOTE_KUBECONFIG")
+)
+
+// remoteShop is the Deployment shop in team-a on cluster-b, as a result names it.
+var remoteShop = func() fleetv1alpha1.ObjectRef {
+	d := deployment(shop)
+	d.Cluster = ptr.To(remoteCluster)
+	return d
+}()
+
+// The hub's own cluster is a Spoke that the install declares, and a remote cluster one that an admin adds, as
+// docs/remote-spokes.md has it: the remote cluster runs config/spoke, and the hub reaches its kube-apiserver at its
+// node's name on kind's Docker network. Its specs run in the order written, on what the ones before them left: the
+// Deployment that the second starts runs until the end, and the last deletes the Spoke.
+var _ = Describe("Phase 6: remote spokes", Ordered, func() {
+	var (
+		// clusterB talks to the remote cluster, which localcluster.ConnectTo has checked; nil until it has.
+		clusterB client.WithWatch
+		// adminExpiry is when the admin's token of cluster-b expires, as the Spoke said once it was Ready.
+		adminExpiry time.Time
+	)
+
+	BeforeAll(func() {
+		ctx := context.Background()
+		requireSpokeCluster()
+		var err error
+		clusterB, err = localcluster.ConnectTo(remoteKubeconfig, k8s.Scheme())
+		Expect(err).NotTo(HaveOccurred(), "the specs run only on a local kind cluster with its own kubeconfig")
+
+		for _, variable := range []string{"IMG", "APISERVER_IMG", "WORKLOADS_IMG", "NETWORK_REACH_IMG",
+			"CONFIG_SECRETS_IMG"} {
+			By("loading " + loadedImages[variable] + " into cluster-b")
+			Expect(utils.LoadImageToNamedKindCluster(loadedImages[variable], remoteKindCluster)).To(Succeed())
+		}
+		// The install holds Collectors and an OperatorConfig, which kubectl can apply only once their CRDs are there.
+		By("installing the CRDs, and then a spoke's install, on cluster-b")
+		apply("config/crd", onSpoke()...)
+		out, err := kubectl("", onSpoke("wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")...)
+		Expect(err).NotTo(HaveOccurred(), out)
+		apply("test/e2e/config-b", onSpoke()...)
+		out, err = kubectl("", onSpoke("wait", "--for=condition=Available",
+			"apiservice/v1alpha1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("putting cluster-b's address, CA bundle and a token of " + owntoken.Account + " there into the admin's " +
+			"Secret on the hub")
+		DeferCleanup(kubectl, "", "delete", "secret", remoteCredentials, "-n", hubNamespace, "--ignore-not-found")
+		createRemoteCredentials()
+
+		By("creating the Spoke of cluster-b, and waiting for it to be Ready")
+		Expect(k8s.Create(ctx, &configv1alpha1.Spoke{
+			ObjectMeta: metav1.ObjectMeta{Name: remoteCluster},
+			Spec: configv1alpha1.SpokeSpec{Labels: map[string]configv1alpha1.LabelValue{"env": "test"},
+				CredentialsSecretRef: configv1alpha1.SecretReference{Name: remoteCredentials}},
+		})).To(Succeed())
+		Eventually(func(g Gomega) {
+			found := getSpoke(g, remoteCluster)
+			g.Expect(found.Status.Conditions).To(ContainElement(haveCondition(configv1alpha1.ConditionReady,
+				metav1.ConditionTrue, configv1alpha1.ReasonConnected)))
+			g.Expect(found.Status.TokenExpirationTime).NotTo(BeNil())
+			adminExpiry = found.Status.TokenExpirationTime.Time
+		}).WithTimeout(5 * time.Minute).Should(Succeed())
+
+		By("labelling " + hubTeam + " on the hub's own cluster for the collectors")
+		DeferCleanup(kubectl, "", "delete", "namespace", hubTeam, "--ignore-not-found", "--wait=false")
+		Expect(k8s.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: hubTeam,
+			Labels: map[string]string{collectLabel: labelOn}}})).To(Succeed())
+
+		By("creating the Rules and the playbooks of the images that run")
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", remoteAffected,
+			remoteJudged)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", remoteCVEs,
+			remoteRunning)
+		for name, spec := range map[string]configv1alpha1.RuleSpec{
+			remoteAffected: ruleSpec(nil, "true", configv1alpha1.RuleOutcomeFail, "'the image holds ' + finding.packageID"),
+			remoteJudged:   ruleSpec(nil, "true", configv1alpha1.RuleOutcomePass, "'judged'"),
+		} {
+			Expect(k8s.Create(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec})).
+				To(Succeed())
+		}
+		images := groupKind(evidence.KindImage.Group, evidence.KindImage.Kind)
+		deployments := []configv1alpha1.GroupKind{groupKind("apps", "Deployment")}
+		for _, pb := range []*configv1alpha1.Playbook{{
+			ObjectMeta: metav1.ObjectMeta{Name: remoteCVEs},
+			Spec: configv1alpha1.PlaybookSpec{Subject: images, Report: deployments,
+				Findings: &configv1alpha1.PlaybookFindings{Type: evidence.TypeVulnerablePackages, Each: reportsEach,
+					Key: []string{reportsVulnerabilityID, reportsPackageID}},
+				Rules: entries(remoteAffected)},
+		}, {
+			// A workload is a finding by its UID. The workloads collector states no coverage of an image's workloads, so
+			// the playbook asks for none.
+			ObjectMeta: metav1.ObjectMeta{Name: remoteRunning},
+			Spec: configv1alpha1.PlaybookSpec{Subject: images, Report: deployments,
+				Findings: &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+					Key: []string{"uid"}, MinCoveragePercent: ptr.To[int32](0)},
+				Rules: entries(remoteJudged)},
+		}} {
+			Expect(k8s.Create(ctx, pb)).To(Succeed())
+		}
+		for _, name := range []string{remoteCVEs, remoteRunning} {
+			out, err := kubectl("", "wait", "--for=condition=Ready", "playbook/"+name, "--timeout=120s")
+			Expect(err).NotTo(HaveOccurred(), out)
+		}
+	})
+
+	// As the guide removes a cluster: the Spoke goes first, while the hub's manager removes its finalizer, and then
+	// cluster-b's install. A Spoke that keeps its finalizer would hold the deletion of its CRD, so the finalizer goes
+	// when the manager can't remove it. Nothing touches cluster-b before requireSpokeCluster has checked it.
+	AfterAll(func() {
+		if _, err := kubectl("", "delete", spokes, remoteCluster, "--ignore-not-found", "--timeout=2m"); err != nil {
+			_, _ = kubectl("", "patch", spokes, remoteCluster, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
+		}
+		if clusterB == nil {
+			return
+		}
+		_, _ = kubectl("", onSpoke("delete", "namespace", remoteTeam, "--ignore-not-found", "--timeout=2m")...)
+		_, _ = utils.Run(exec.Command("make", "undeploy", "DEPLOY_CONFIG=test/e2e/config-b",
+			"KUBECONFIG="+remoteKubeconfig, "ignore-not-found=true"))
+	})
+
+	// Neither a Spoke, an event nor a manager's log holds a token, so the suite may print them.
+	AfterEach(func() {
+		if !CurrentSpecReport().Failed() {
+			return
+		}
+		AddReportEntry("manager logs", managerLogs())
+		dump := func(args ...string) {
+			out, _ := kubectl("", args...)
+			AddReportEntry("kubectl "+strings.Join(args, " "), out)
+		}
+		dump("get", spokes, "-o", "yaml")
+		dump("get", "events", "-n", hubNamespace, "--sort-by=.lastTimestamp")
+		if clusterB != nil {
+			dump(onSpoke("get", "pods", "-A")...)
+			dump(onSpoke("get", "collectors.config.vexplain.bedag.ch", "-o", "yaml")...)
+			dump(onSpoke("logs", "-n", spokeNamespace, "deployment/"+spokeManager, "--tail=200")...)
+		}
+	})
+
+	It("reaches the hub's own cluster through the Spoke that the install declares", func() {
+		Eventually(func(g Gomega) {
+			own := getSpoke(g, hubCluster)
+			g.Expect(own.Spec.InCluster.ServiceAccountRef).To(Equal(configv1alpha1.ServiceAccountReference{
+				Namespace: spokeNamespace, Name: owntoken.Account}))
+			g.Expect(own.Status.Conditions).To(ContainElements(
+				haveCondition(configv1alpha1.ConditionReady, metav1.ConditionTrue, configv1alpha1.ReasonConnected),
+				haveCondition(configv1alpha1.ConditionCollectorsAvailable, metav1.ConditionTrue,
+					configv1alpha1.ReasonCollectorsAvailable)))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		// A failure would print the token only if there were none.
+		var held corev1.Secret
+		Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: hubNamespace,
+			Name: remote.TokenSecretName(hubCluster)}, &held)).To(Succeed())
+		Expect(held.Data[remote.TokenKey]).NotTo(BeEmpty(), "the hub's own Secret of its cluster holds no token")
+	})
+
+	It("copies a remote cluster's records into the hub, and writes its reports there", func() {
+		ctx := context.Background()
+		By("running the planted image linked in the Deployment shop in team-a on cluster-b")
+		Expect(clusterB.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: remoteTeam,
+			Labels: map[string]string{collectLabel: labelOn}}})).To(Succeed())
+		running := linkedDeployment(shop)
+		running.Namespace = remoteTeam
+		Expect(clusterB.Create(ctx, running)).To(Succeed())
+
+		By("waiting for the hub's copy of cluster-b's presence of linked, and for the image's vulnerable packages")
+		image := linkedImage()
+		var libxml2 []string
+		Eventually(func(g Gomega) {
+			var presence evidence.Presence
+			g.Expect(json.Unmarshal(hubRecordOf(g, evidence.TypePresence, image, workloads, ptr.To(remoteCluster)),
+				&presence)).To(Succeed())
+			g.Expect(presence.Workloads).To(ContainElement(And(HaveField("Namespace", remoteTeam),
+				HaveField("Name", shop))))
+			libxml2 = libxml2Of(g, image)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("waiting for shop's fail by " + remoteAffected + " on a vulnerability of libxml2")
+		var failed []verdict
+		Eventually(func(g Gomega) {
+			g.Expect(verdicts(resultsOf(g, remoteCVEs))).To(ContainElement(And(
+				HaveField("Subject", image), HaveField("Resource", remoteShop),
+				HaveField("Outcome", fleetv1alpha1.OutcomeFail), HaveField("Rule", remoteAffected),
+				HaveField("Finding", HaveKeyWithValue(reportsPackageID, BeElementOf(libxml2))),
+			), &failed))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		fail := failed[0]
+
+		By("finding that fail in shop's report on cluster-b, as its owner finds it, by the Deployment's kind and name")
+		Eventually(func(g Gomega) {
+			out, err := utils.RunStdout(exec.Command("kubectl", onSpoke("get", "rr", "-n", remoteTeam,
+				"--field-selector", "scope.kind=Deployment,scope.name="+shop, "-o", "json")...))
+			g.Expect(err).NotTo(HaveOccurred())
+			var found clusterv1alpha1.ResourceReportList
+			g.Expect(json.Unmarshal([]byte(out), &found)).To(Succeed())
+			g.Expect(found.Items).To(HaveLen(1))
+			_, view := reportsViewOf(found.Items[0].ObjectMeta, found.Items[0].Scope, found.Items[0].Summary,
+				found.Items[0].Results)
+			g.Expect(view.ManagedBy).To(Equal(reports.ManagedBy))
+			g.Expect(view.Rows).To(ContainElement(reportsRow{Source: reports.Source, Policy: remoteCVEs,
+				Rule: remoteAffected, Result: clusterv1alpha1.ResultFail, Message: fail.Message,
+				Properties: reportsProperties("Image.vexplain.bedag.ch/"+linkedDigest, fail.Finding)}))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+	})
+
+	It("matches the hub's own cluster by its Spoke's labels", func() {
+		ctx := context.Background()
+		By("labelling the Spoke of the hub's own cluster env=hub")
+		DeferCleanup(kubectl, "", "patch", spokes, hubCluster, "--type=merge", "-p", `{"spec":{"labels":{"env":null}}}`)
+		out, err := kubectl("", "patch", spokes, hubCluster, "--type=merge", "-p", `{"spec":{"labels":{"env":"hub"}}}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("writing a ConfigMap in a namespace of each cluster that the collectors read")
+		for _, c := range []struct {
+			cluster client.Client
+			ns      string
+		}{{k8s, hubTeam}, {clusterB, remoteTeam}} {
+			Expect(c.cluster.Create(ctx, &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Namespace: c.ns, Name: remoteConfigMap},
+				Data:       map[string]string{"log_level": "info"},
+			})).To(Succeed())
+		}
+
+		By("creating a playbook of ConfigMaps that matches the clusters labelled env=hub")
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", remoteMatched)
+		configMaps := configv1alpha1.GroupKind{Kind: "ConfigMap"}
+		Expect(k8s.Create(ctx, &configv1alpha1.Playbook{
+			ObjectMeta: metav1.ObjectMeta{Name: remoteMatched},
+			Spec: configv1alpha1.PlaybookSpec{Subject: configMaps, Report: []configv1alpha1.GroupKind{configMaps},
+				Rules: entries(remoteJudged),
+				Match: &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"env": "hub"}}}},
+		})).To(Succeed())
+
+		// The hub holds cluster-b's ConfigMap too, which the playbook would judge if it matched cluster-b.
+		onlyTheHubs := HaveEach(HaveField("Resource.Cluster", HaveValue(Equal(hubCluster))))
+		Eventually(func(g Gomega) {
+			var copies fleetv1alpha1.HubEvidenceList
+			g.Expect(k8s.List(ctx, &copies, client.MatchingLabels{fleetv1alpha1.LabelCluster: remoteCluster,
+				fleetv1alpha1.LabelSource: configSecrets})).To(Succeed())
+			g.Expect(copies.Items).To(ContainElement(HaveField("Subject", And(HaveField("Kind", "ConfigMap"),
+				HaveField("Namespace", HaveValue(Equal(remoteTeam))), HaveField("Name", remoteConfigMap)))))
+			results := resultsOf(g, remoteMatched)
+			g.Expect(results).To(ContainElement(HaveField("Resource", And(HaveField("Cluster", HaveValue(Equal(hubCluster))),
+				HaveField("Namespace", HaveValue(Equal(hubTeam))), HaveField("Name", remoteConfigMap)))))
+			g.Expect(results).To(onlyTheHubs)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		Consistently(func(g Gomega) {
+			g.Expect(resultsOf(g, remoteMatched)).To(onlyTheHubs)
+		}).WithTimeout(15 * time.Second).WithPolling(time.Second).Should(Succeed())
+	})
+
+	It("shows each cluster's collectors with kubectl get spokes -o wide", func() {
+		available := regexp.MustCompile(`^([1-9][0-9]*)/([0-9]+)$`)
+		Eventually(func(g Gomega) {
+			out, err := utils.RunStdout(exec.Command("kubectl", "get", spokes, "-o", "wide"))
+			g.Expect(err).NotTo(HaveOccurred())
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			g.Expect(strings.Fields(lines[0])).To(Equal(strings.Fields("NAME READY REASON COLLECTORS AVAILABLE MESSAGE AGE")))
+			rows := map[string][]string{}
+			for _, line := range lines[1:] {
+				fields := strings.Fields(line)
+				rows[fields[0]] = fields
+			}
+			for _, name := range []string{hubCluster, remoteCluster} {
+				g.Expect(rows).To(HaveKey(name), out)
+				// MESSAGE, between AVAILABLE and AGE, may be empty or of several words.
+				g.Expect(rows[name][1:4]).To(Equal([]string{"True", "Connected", "Available"}), out)
+				counts := available.FindStringSubmatch(rows[name][4])
+				g.Expect(counts).NotTo(BeNil(), out)
+				g.Expect(counts[1]).To(Equal(counts[2]), out)
+			}
+		}).WithTimeout(collectTimeout).Should(Succeed())
+	})
+
+	It("starts a remote cluster's set again when its token is renewed", func() {
+		ctx := context.Background()
+		By("waiting for the hub to renew the admin's token, of 10 minutes, into its own at half its lifetime")
+		Eventually(func(g Gomega) {
+			g.Expect(getSpoke(g, remoteCluster).Status.TokenExpirationTime).To(HaveValue(HaveField("Time",
+				BeTemporally(">", adminExpiry))))
+		}).WithTimeout(7 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("writing a record on cluster-b, which the set that the new token started copies into the hub")
+		written := &clusterv1alpha1.SpokeEvidence{Type: remoteType, Source: e2eSource, Time: metav1.Now(),
+			Subject: clusterv1alpha1.ObjectRef{Group: remoteShop.Group, Kind: remoteShop.Kind,
+				Namespace: remoteShop.Namespace, Name: remoteShop.Name},
+			Data: runtime.RawExtension{Raw: []byte(`{}`)}}
+		written.Identify()
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(clusterB.Delete(ctx, written))).To(Succeed()) })
+		Expect(clusterB.Create(ctx, written)).To(Succeed())
+		Eventually(func(g Gomega) {
+			var copies fleetv1alpha1.HubEvidenceList
+			g.Expect(k8s.List(ctx, &copies, client.MatchingLabels{fleetv1alpha1.LabelCluster: remoteCluster,
+				fleetv1alpha1.LabelSource: e2eSource})).To(Succeed())
+			g.Expect(copies.Items).To(ContainElement(HaveField("Annotations",
+				HaveKeyWithValue(copier.AnnotationCopyOf, written.Name))))
+		}).Should(Succeed())
+	})
+
+	It("holds a remote cluster's findings open while its API server is down, and recovers once it is back", func() {
+		ctx := context.Background()
+		ownOnShop := And(HaveField("Resource", remoteShop), HaveField("Finding", BeNil()))
+		By("waiting for shop's own result of " + remoteRunning + " to pass, and for its report to show it")
+		var before verdict
+		Eventually(func(g Gomega) {
+			var own []verdict
+			g.Expect(verdicts(resultsOf(g, remoteRunning))).To(ContainElement(ownOnShop, &own))
+			g.Expect(own[0].Outcome).To(Equal(fleetv1alpha1.OutcomePass))
+			before = own[0]
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		report := client.ObjectKey{Namespace: remoteTeam, Name: reports.Name("apps", "Deployment", shop)}
+		var shown clusterv1alpha1.ResourceReport
+		Eventually(func(g Gomega) {
+			g.Expect(clusterB.Get(ctx, report, &shown)).To(Succeed())
+			g.Expect(shown.Results).To(ContainElement(And(HaveField("Policy", remoteRunning),
+				HaveField("Rule", BeNil()), HaveField("Result", clusterv1alpha1.ResultPass))))
+		}).Should(Succeed())
+
+		// The node starts again as the spec ends, whether it passes or not, so that no failure leaves it paused.
+		nodes := remoteNodes()
+		DeferCleanup(func() {
+			for _, node := range nodes {
+				_, _ = utils.Run(exec.Command("docker", "unpause", node))
+			}
+		})
+		By("pausing cluster-b's node, and with it its API server")
+		for _, node := range nodes {
+			_, err := utils.Run(exec.Command("docker", "pause", node))
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		By("waiting for the Spoke to turn Unreachable, its collectors Unknown")
+		Eventually(func(g Gomega) {
+			g.Expect(getSpoke(g, remoteCluster).Status.Conditions).To(ContainElements(
+				haveCondition(configv1alpha1.ConditionReady, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable),
+				haveCondition(configv1alpha1.ConditionCollectorsAvailable, metav1.ConditionUnknown,
+					configv1alpha1.ReasonCollectorsUnknown)))
+		}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("waiting for shop's own result to be held, once the grace of workloads, 120 seconds, has passed")
+		Eventually(func(g Gomega) {
+			var own []verdict
+			g.Expect(verdicts(resultsOf(g, remoteRunning))).To(ContainElement(ownOnShop, &own))
+			g.Expect(own[0].Outcome).NotTo(Equal(fleetv1alpha1.OutcomePass))
+			g.Expect(own[0].Message).To(ContainSubstring(remoteCluster))
+		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		// The hub writes cluster-b's reports again only once its Spoke is Ready, which its next check, within a minute,
+		// finds: the report is read before.
+		By("starting cluster-b's node again, and finding shop's report as the hub left it")
+		for _, node := range nodes {
+			_, err := utils.Run(exec.Command("docker", "unpause", node))
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Eventually(func(g Gomega) {
+			var after clusterv1alpha1.ResourceReport
+			g.Expect(clusterB.Get(ctx, report, &after)).To(Succeed())
+			g.Expect(after.ResourceVersion).To(Equal(shown.ResourceVersion), "the hub rewrote shop's report")
+		}).WithTimeout(30 * time.Second).Should(Succeed())
+
+		By("waiting for the Spoke to be Ready, and shop's own result to be what it was before the pause")
+		Eventually(func(g Gomega) {
+			g.Expect(getSpoke(g, remoteCluster).Status.Conditions).To(ContainElement(
+				haveCondition(configv1alpha1.ConditionReady, metav1.ConditionTrue, configv1alpha1.ReasonConnected)))
+		}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(verdicts(resultsOf(g, remoteRunning))).To(ContainElement(before))
+		}).WithTimeout(5 * time.Minute).Should(Succeed())
+	})
+
+	It("deletes a Spoke's copies, heartbeats and reports with it", func() {
+		ctx := context.Background()
+		// left counts what the hub holds of cluster-b, and the reports that it wrote there.
+		left := func(g Gomega) (copies, heartbeats, written int) {
+			ofCluster := client.MatchingLabels{fleetv1alpha1.LabelCluster: remoteCluster}
+			var e fleetv1alpha1.HubEvidenceList
+			g.Expect(k8s.List(ctx, &e, ofCluster)).To(Succeed())
+			var h fleetv1alpha1.CollectorHeartbeatList
+			g.Expect(k8s.List(ctx, &h, ofCluster)).To(Succeed())
+			var r clusterv1alpha1.ResourceReportList
+			g.Expect(clusterB.List(ctx, &r, client.MatchingLabels{reports.ManagedByLabel: reports.ManagedBy})).
+				To(Succeed())
+			return len(e.Items), len(h.Items), len(r.Items)
+		}
+		By("checking that there are copies and heartbeats of cluster-b on the hub, and reports of the hub on cluster-b")
+		copies, heartbeats, written := left(Default)
+		Expect([]int{copies, heartbeats, written}).To(HaveEach(BeNumerically(">", 0)), "copies, heartbeats, reports")
+
+		By("deleting the Spoke")
+		out, err := kubectl("", "delete", spokes, remoteCluster, "--timeout=2m")
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(apierrors.IsNotFound(k8s.Get(ctx, client.ObjectKey{Name: remoteCluster}, &configv1alpha1.Spoke{}))).
+			To(BeTrue(), "the Spoke is still there")
+		Eventually(func(g Gomega) {
+			copies, heartbeats, written := left(g)
+			g.Expect([]int{copies, heartbeats, written}).To(HaveEach(BeZero()), "copies, heartbeats, reports")
+		}).WithTimeout(2 * time.Minute).Should(Succeed())
+	})
+})
+
+// requireSpokeCluster stops the specs of remote spokes unless E2E_REMOTE_KUBECONFIG is set to the kind cluster
+// KIND_REMOTE_CLUSTER, which isn't the hub's: the specs install vexplain there, and pause its node.
+func requireSpokeCluster() {
+	ExpectWithOffset(1, remoteKubeconfig).NotTo(BeEmpty(),
+		"E2E_REMOTE_KUBECONFIG is not set: run the suite with make test-e2e, which sets up the remote kind cluster")
+	ExpectWithOffset(1, remoteKindCluster).NotTo(BeElementOf("", utils.KindCluster()),
+		"KIND_REMOTE_CLUSTER names no kind cluster of its own")
+	current, err := utils.RunStdout(exec.Command("kubectl", onSpoke("config", "current-context")...))
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	ExpectWithOffset(1, strings.TrimSpace(current)).To(Equal("kind-"+remoteKindCluster),
+		"E2E_REMOTE_KUBECONFIG is not set to the remote kind cluster")
+}
+
+// onSpoke returns the arguments of kubectl after the flag that points it at the remote cluster.
+func onSpoke(args ...string) []string {
+	return append([]string{"--kubeconfig", remoteKubeconfig}, args...)
+}
+
+// createRemoteCredentials creates the admin's Secret of cluster-b on the hub, as the guide has an admin create it: the
+// address and the CA bundle of cluster-b's API server, as the hub's pods reach it on kind's network, and a token of
+// vexplain-hub there. The token lives 10 minutes, the least that a token may, so that the hub renews it into its own
+// within the specs. It goes from kubectl's output into a file, and from there into the Secret, so that it is in no
+// process's arguments, and in no output of the suite.
+func createRemoteCredentials() {
+	internal, err := utils.RunStdout(exec.Command(utils.KindBinary(), "get", "kubeconfig", "--internal",
+		"--name", remoteKindCluster))
+	Expect(err).NotTo(HaveOccurred())
+	config, err := clientcmd.Load([]byte(internal))
+	Expect(err).NotTo(HaveOccurred())
+	current := config.Contexts[config.CurrentContext]
+	Expect(current).NotTo(BeNil(), "the internal kubeconfig of cluster-b has no current context")
+	cluster := config.Clusters[current.Cluster]
+	Expect(cluster).NotTo(BeNil(), "the internal kubeconfig of cluster-b has no cluster of its context")
+
+	dir, err := os.MkdirTemp("", "vexplain-e2e-remote-")
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = os.RemoveAll(dir) }()
+	caFile, tokenFile := filepath.Join(dir, remote.CAKey), filepath.Join(dir, remote.TokenKey)
+	Expect(os.WriteFile(caFile, cluster.CertificateAuthorityData, 0o600)).To(Succeed())
+	token, err := os.OpenFile(tokenFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	Expect(err).NotTo(HaveOccurred())
+	create := exec.Command("kubectl", onSpoke("create", "token", owntoken.Account, "-n", spokeNamespace,
+		"--duration=10m")...)
+	var stderr bytes.Buffer
+	create.Stdout, create.Stderr = token, &stderr
+	err = create.Run()
+	Expect(token.Close()).To(Succeed())
+	Expect(err).NotTo(HaveOccurred(), stderr.String())
+	out, err := kubectl("", "create", "secret", "generic", remoteCredentials, "-n", hubNamespace,
+		"--from-literal="+remote.ServerKey+"="+cluster.Server, "--from-file="+remote.CAKey+"="+caFile,
+		"--from-file="+remote.TokenKey+"="+tokenFile)
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
+// remoteNodes returns the nodes of the remote cluster: the containers that make up its control plane.
+func remoteNodes() []string {
+	out, err := utils.RunStdout(exec.Command(utils.KindBinary(), "get", "nodes", "--name", remoteKindCluster))
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	nodes := strings.Fields(out)
+	ExpectWithOffset(1, nodes).NotTo(BeEmpty(), "cluster-b has no node")
+	return nodes
+}
+
+// getSpoke reads the Spoke name, and fails g while there is none.
+func getSpoke(g Gomega, name string) *configv1alpha1.Spoke {
+	var found configv1alpha1.Spoke
+	g.ExpectWithOffset(1, k8s.Get(context.Background(), client.ObjectKey{Name: name}, &found)).To(Succeed(),
+		"the Spoke %s", name)
+	return &found
+}
+
+// haveCondition matches a condition of the type with the status and the reason.
+func haveCondition(conditionType string, status metav1.ConditionStatus, reason string) types.GomegaMatcher {
+	return And(HaveField("Type", conditionType), HaveField("Status", status), HaveField("Reason", reason))
+}

@@ -6,27 +6,27 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: e2e-model
-  namespace: vexplain-system
+  namespace: vexplain-hub
 ---
 # The foreign agent's own identity, which its AgentProfile names, and with which it calls vexplain-mcp.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: e2e-foreign-agent
-  namespace: vexplain-system
+  namespace: vexplain-hub
 ---
 # The person whose read-only call of vexplain-mcp's people's view a spec makes.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: e2e-reviewer
-  namespace: vexplain-system
+  namespace: vexplain-hub
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: e2e-triage-scripts
-  namespace: vexplain-system
+  namespace: vexplain-hub
 rules:
 - apiGroups: [""]
   resources: [configmaps]
@@ -37,7 +37,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: e2e-triage-scripts
-  namespace: vexplain-system
+  namespace: vexplain-hub
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -45,10 +45,10 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: e2e-model
-  namespace: vexplain-system
+  namespace: vexplain-hub
 - kind: ServiceAccount
   name: e2e-foreign-agent
-  namespace: vexplain-system
+  namespace: vexplain-hub
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -70,13 +70,13 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: e2e-reviewer
-  namespace: vexplain-system
+  namespace: vexplain-hub
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-model
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   replicas: 1
   selector:
@@ -131,7 +131,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-foreign-agent
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   replicas: 1
   selector:
@@ -199,7 +199,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: e2e-advisories
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   replicas: 1
   selector:
@@ -250,7 +250,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-model
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   selector:
     app.kubernetes.io/component: e2e-model
@@ -263,7 +263,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-foreign-agent
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   selector:
     app.kubernetes.io/component: e2e-foreign-agent
@@ -276,7 +276,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: e2e-advisories
-  namespace: vexplain-system
+  namespace: vexplain-hub
 spec:
   selector:
     app.kubernetes.io/component: e2e-advisories

@@ -8,6 +8,16 @@ resources:
 components:
 - scope
 - ../offline
+# The hub's own tokens live 20 minutes rather than a day, so that the suite renews them, its own cluster's every 10
+# minutes, and each still outlasts the pause of the remote cluster's API server that a spec makes.
+patches:
+- target:
+    kind: Deployment
+    name: vexplain-hub-controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --spoke-token-lifetime=20m
 # The images that the suite builds, which the Makefile's set-images would name here: kind loads them, but the
 # scanner's, which the suite pushes to its registry.
 # shortcut: the scanner goes by its tag, and the node of a cluster that outlived a failed run keeps that run's build

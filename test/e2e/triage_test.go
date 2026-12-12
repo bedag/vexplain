@@ -76,7 +76,7 @@ const (
 	// The scripts' ConfigMap, which the scripted model and the foreign agent read through the API, and the scripted
 	// model's Service, whose kept requests and gate the suite reaches through the API server's service proxy.
 	scriptsConfigMap = "e2e-triage-scripts"
-	modelProxy       = "/api/v1/namespaces/" + namespace + "/services/https:e2e-model:443/proxy/e2e/"
+	modelProxy       = "/api/v1/namespaces/" + hubNamespace + "/services/https:e2e-model:443/proxy/e2e/"
 	// triageTimeout bounds a case's way from its Investigation to its Assessment's outcome.
 	triageTimeout = 5 * time.Minute
 	// scripted is the ModelConfig of the scripted model and the AgentProfile of vexplain's runner against it, and
@@ -142,8 +142,8 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		}
 
 		By("writing the suite's certificate, the model's API key and the advisories stand-in's header")
-		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey("e2e-model."+namespace+".svc", nil,
-			[]string{"e2e-foreign-agent." + namespace + ".svc", "e2e-advisories." + namespace + ".svc"})
+		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey("e2e-model."+hubNamespace+".svc", nil,
+			[]string{"e2e-foreign-agent." + hubNamespace + ".svc", "e2e-advisories." + hubNamespace + ".svc"})
 		Expect(err).NotTo(HaveOccurred())
 		authority := lastPEMBlock(certPEM)
 		for _, s := range []*corev1.Secret{
@@ -156,11 +156,11 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 				Labels: map[string]string{configv1alpha1.LabelMCPHeaders: labelOn}},
 				StringData: map[string]string{secretKey: "Bearer " + rand.Text()}},
 		} {
-			s.Namespace = namespace
+			s.Namespace = hubNamespace
 			DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, s))).To(Succeed()) })
 			Expect(k8s.Create(ctx, s)).To(Succeed())
 		}
-		scripts := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: scriptsConfigMap, Namespace: namespace},
+		scripts := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: scriptsConfigMap, Namespace: hubNamespace},
 			Data: map[string]string{}}
 		DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, scripts))).To(Succeed()) })
 		Expect(k8s.Create(ctx, scripts)).To(Succeed())
@@ -184,7 +184,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 			Expect(k8s.Patch(ctx, obj, client.MergeFrom(before))).To(Succeed())
 		}
 		for _, d := range []string{"e2e-model", "e2e-foreign-agent", "e2e-advisories"} {
-			out, err := kubectl("", "rollout", "status", "deployment/"+d, "-n", namespace, "--timeout=300s")
+			out, err := kubectl("", "rollout", "status", "deployment/"+d, "-n", hubNamespace, "--timeout=300s")
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
 
@@ -233,11 +233,10 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
 			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model"} {
-				logs, _ := kubectl("", "logs", "-n", namespace, "deployment/"+d, "--tail=200")
+				logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+d, "--tail=200")
 				AddReportEntry(d+" logs", logs)
 			}
-			logs, _ := kubectl("", "logs", "-n", namespace, "-l", "control-plane=controller-manager", "--tail=200")
-			AddReportEntry("manager logs", logs)
+			AddReportEntry("manager logs", managerLogs())
 			out, _ := kubectl("", "get", "assessments.triage.vexplain.bedag.ch", "-o", "yaml")
 			AddReportEntry("assessments", out)
 		}
@@ -490,15 +489,15 @@ spec:
 			g.Expect(kept).To(ContainSubstring(vuln))
 		}).WithTimeout(triageTimeout).Should(Succeed())
 
-		By("deleting the manager's pod, whose logs go with it, so they are read first")
+		By("deleting the hub's manager's pod, whose logs go with it, so they are read first")
 		requireNoForbidden()
 		var old corev1.PodList
-		Expect(k8s.List(ctx, &old, client.InNamespace(namespace), managerPods)).To(Succeed())
-		out, err := kubectl("", "delete", "pod", "-n", namespace, "-l", "control-plane=controller-manager")
+		Expect(k8s.List(ctx, &old, client.InNamespace(hubNamespace), hubManagerPods)).To(Succeed())
+		out, err := kubectl("", "delete", "pod", "-n", hubNamespace, "-l", componentLabel+"=hub")
 		Expect(err).NotTo(HaveOccurred(), out)
 		Eventually(func(g Gomega) {
 			var pods corev1.PodList
-			g.Expect(k8s.List(ctx, &pods, client.InNamespace(namespace), managerPods)).To(Succeed())
+			g.Expect(k8s.List(ctx, &pods, client.InNamespace(hubNamespace), hubManagerPods)).To(Succeed())
 			g.Expect(pods.Items).To(HaveLen(1))
 			g.Expect(old.Items).NotTo(ContainElement(HaveField("UID", pods.Items[0].UID)))
 			g.Expect(pods.Items[0].Status.Conditions).To(ContainElement(And(
@@ -529,12 +528,12 @@ spec:
 
 		By("stopping the hub API server, and removing its store.db with a Job that mounts its volume")
 		hub := "deployment/" + hubServer.deployment
-		DeferCleanup(kubectl, "", "scale", hub, "-n", namespace, "--replicas=1")
-		out, err := kubectl("", "scale", hub, "-n", namespace, "--replicas=0")
+		DeferCleanup(kubectl, "", "scale", hub, "-n", hubNamespace, "--replicas=1")
+		out, err := kubectl("", "scale", hub, "-n", hubNamespace, "--replicas=0")
 		Expect(err).NotTo(HaveOccurred(), out)
 		Eventually(func(g Gomega) {
 			var pods corev1.PodList
-			g.Expect(k8s.List(ctx, &pods, client.InNamespace(namespace), hubServer.pods)).To(Succeed())
+			g.Expect(k8s.List(ctx, &pods, client.InNamespace(hubNamespace), hubServer.pods)).To(Succeed())
 			g.Expect(pods.Items).To(BeEmpty())
 		}).WithTimeout(3 * time.Minute).Should(Succeed())
 		wipe := wipeJob()
@@ -550,7 +549,7 @@ spec:
 		}).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		By("starting the hub API server again on its kept store alone")
-		out, err = kubectl("", "scale", hub, "-n", namespace, "--replicas=1")
+		out, err = kubectl("", "scale", hub, "-n", hubNamespace, "--replicas=1")
 		Expect(err).NotTo(HaveOccurred(), out)
 		waitForTheAPIService(hubServer.apiService, hubServer.evidences)
 		Expect(firstRunOf(ctx, a.Name)).To(HaveLen(len(before)))
@@ -629,7 +628,7 @@ func setScript(name string, markers []string, steps ...scriptStep) {
 	Expect(err).NotTo(HaveOccurred())
 	Eventually(func(g Gomega) {
 		var cm corev1.ConfigMap
-		g.Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: scriptsConfigMap}, &cm)).
+		g.Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: hubNamespace, Name: scriptsConfigMap}, &cm)).
 			To(Succeed())
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
@@ -763,15 +762,15 @@ func firstRunOf(ctx context.Context, assessment string) []fleetv1alpha1.LedgerEn
 // peopleRead reads the Assessment with vexplain-mcp's people's tool get_assessment, as the ServiceAccount e2e-reviewer,
 // which the suite lets get Assessments, and returns the answer's text.
 func peopleRead(ctx context.Context, name string) string {
-	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", namespace,
+	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", hubNamespace,
 		"--audience", identity.AudienceMCP))
 	Expect(err).NotTo(HaveOccurred())
 	var published corev1.ConfigMap
-	Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
+	Expect(k8s.Get(ctx, client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
 	roots := x509.NewCertPool()
 	Expect(roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key]))).To(BeTrue())
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
-		RootCAs: roots, ServerName: mcpName + "." + namespace + ".svc", MinVersion: tls.VersionTLS12}}
+		RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 	DeferCleanup(transport.CloseIdleConnections)
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: "https://" + forwardTo(mcpName) + "/mcp", DisableStandaloneSSE: true,
@@ -791,12 +790,12 @@ func peopleRead(ctx context.Context, name string) string {
 	return text.String()
 }
 
-// requireNoForbidden reads the logs of vexplain-mcp, vexplain-agent and the manager, and fails on a line that says that
-// the cluster refused one of them something: each holds exactly the rights that its code uses.
+// requireNoForbidden reads the logs of vexplain-mcp, vexplain-agent and the hub's manager, and fails on a line that
+// says that the cluster refused one of them something: each holds exactly the rights that its code uses.
 func requireNoForbidden() {
 	for _, from := range [][]string{{"deployment/" + mcpName}, {"deployment/" + agentName},
-		{"-l", "control-plane=controller-manager"}} {
-		logs, err := kubectl("", append([]string{"logs", "-n", namespace, "--tail=-1"}, from...)...)
+		{"deployment/" + hubManager}} {
+		logs, err := kubectl("", append([]string{"logs", "-n", hubNamespace, "--tail=-1"}, from...)...)
 		Expect(err).NotTo(HaveOccurred())
 		var refused []string
 		for line := range strings.Lines(logs) {
@@ -812,7 +811,7 @@ func requireNoForbidden() {
 // once it has checked that kept.db is beside it.
 func wipeJob() *batchv1.Job {
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "e2e-wipe-the-data-plane"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: "e2e-wipe-the-data-plane"},
 		Spec: batchv1.JobSpec{
 			BackoffLimit: ptr.To[int32](0),
 			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{

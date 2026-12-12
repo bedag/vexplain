@@ -32,7 +32,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -166,18 +165,18 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		ee55, cc33, dd44 := reportsImage("sha256:ee55"), reportsImage("sha256:cc33"), reportsImage("sha256:dd44")
 		clusterRole := fleetv1alpha1.ObjectRef{Cluster: ptr.To(reportsCluster), Group: ptr.To("rbac.authorization.k8s.io"),
 			Kind: "ClusterRole", Name: "e2e-reader"}
-		presenceOfCC33 = inSpoke(reportsRecord(reportsPresenceType, cc33, map[string]any{},
+		presenceOfCC33 = inSpoke(record(reportsPresenceType, cc33, map[string]any{},
 			reportsStatefulSet("team-a", "legacy")))
 		packagesOfDD44 = inSpoke(reportsFindings(dd44, 50, []any{}))
 		for _, e := range []*clusterv1alpha1.SpokeEvidence{
-			inSpoke(reportsRecord(reportsPresenceType, ee55, map[string]any{},
+			inSpoke(record(reportsPresenceType, ee55, map[string]any{},
 				reportsStatefulSet("team-a", "scanned"), reportsStatefulSet("team-b", "scanned"))),
 			inSpoke(reportsFindings(ee55, 100, []any{finding})),
 			presenceOfCC33,
-			inSpoke(reportsRecord(reportsPresenceType, dd44, map[string]any{},
+			inSpoke(record(reportsPresenceType, dd44, map[string]any{},
 				reportsStatefulSet("team-a", "partial"))),
 			packagesOfDD44,
-			inSpoke(reportsRecord(reportsGrantsType, clusterRole,
+			inSpoke(record(reportsGrantsType, clusterRole,
 				json.RawMessage(`{"rules": [{"verbs": ["get", "list"], "resources": ["pods"]}]}`))),
 		} {
 			Expect(k8s.Create(ctx, e)).To(Succeed())
@@ -222,8 +221,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			logs, _ := kubectl("", "logs", "-n", namespace, "-l", "control-plane=controller-manager", "--tail=200")
-			AddReportEntry("manager logs", logs)
+			AddReportEntry("manager logs", managerLogs())
 		}
 	})
 
@@ -291,18 +289,18 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		ctx := context.Background()
 		// The scaling replaces the pods and their restart counts: these pods are checked now, the new ones at the
 		// suite's end.
-		requireNoRestarts(managerPods, hubServer.pods)
+		requireNoRestarts(hubManagerPods, hubServer.pods)
 		versions := map[client.ObjectKey]string{}
 		for _, key := range five {
 			versions[key], _ = reportsRead(Default, key)
 		}
 
-		By("stopping the manager and the hub API server")
-		manager, hubAPIServer := "deployment/vexplain-controller-manager", "deployment/"+hubServer.deployment
-		DeferCleanup(kubectl, "", "scale", "--replicas=1", "-n", namespace, manager, hubAPIServer)
-		out, err := kubectl("", "scale", "--replicas=0", "-n", namespace, manager, hubAPIServer)
+		By("stopping the hub's manager and the hub API server")
+		manager, hubAPIServer := "deployment/"+hubManager, "deployment/"+hubServer.deployment
+		DeferCleanup(kubectl, "", "scale", "--replicas=1", "-n", hubNamespace, manager, hubAPIServer)
+		out, err := kubectl("", "scale", "--replicas=0", "-n", hubNamespace, manager, hubAPIServer)
 		Expect(err).NotTo(HaveOccurred(), out)
-		Eventually(reportsNoPods(managerPods, hubServer.pods)).Should(Succeed())
+		Eventually(reportsNoPods(hubManagerPods, hubServer.pods)).Should(Succeed())
 
 		By("reading team-a's reports as their owner")
 		Eventually(func(g Gomega) {
@@ -314,10 +312,10 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}).Should(Succeed())
 
 		By("starting both again, and changing how much of its image the findings of partial cover")
-		out, err = kubectl("", "scale", "--replicas=1", "-n", namespace, manager, hubAPIServer)
+		out, err = kubectl("", "scale", "--replicas=1", "-n", hubNamespace, manager, hubAPIServer)
 		Expect(err).NotTo(HaveOccurred(), out)
 		for _, d := range []string{manager, hubAPIServer} {
-			out, err = kubectl("", "rollout", "status", d, "-n", namespace, "--timeout=180s")
+			out, err = kubectl("", "rollout", "status", d, "-n", hubNamespace, "--timeout=180s")
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
 		waitForTheAPIService(hubServer.apiService, hubServer.evidences)
@@ -356,16 +354,16 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		spoke := "deployment/" + spokeServer.deployment
 		// The install brings the server back with a new, empty claim, also when the spec fails on the way.
 		DeferCleanup(applyTheInstall)
-		out, err := kubectl("", "scale", "--replicas=0", "-n", namespace, spoke)
+		out, err := kubectl("", "scale", "--replicas=0", "-n", spokeServer.namespace, spoke)
 		Expect(err).NotTo(HaveOccurred(), out)
 		Eventually(reportsNoPods(spokeServer.pods)).Should(Succeed())
 		// The render names the claim as it names the server.
-		out, err = kubectl("", "delete", "pvc/vexplain-spoke-apiserver", "-n", namespace, "--timeout=120s")
+		out, err = kubectl("", "delete", "pvc/vexplain-spoke-apiserver", "-n", spokeServer.namespace, "--timeout=120s")
 		Expect(err).NotTo(HaveOccurred(), out)
 
 		By("installing it again")
 		applyTheInstall()
-		out, err = kubectl("", "rollout", "status", spoke, "-n", namespace, "--timeout=180s")
+		out, err = kubectl("", "rollout", "status", spoke, "-n", spokeServer.namespace, "--timeout=180s")
 		Expect(err).NotTo(HaveOccurred(), out)
 		waitForTheAPIService(spokeServer.apiService, spokeServer.evidences)
 
@@ -482,7 +480,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
 			clusterv1alpha1.LabelSource+"="+e2eSource)
 		for _, e := range []*clusterv1alpha1.SpokeEvidence{
-			inSpoke(reportsRecord(reportsPresenceType, ff66, map[string]any{},
+			inSpoke(record(reportsPresenceType, ff66, map[string]any{},
 				reportsStatefulSet(absent, "scanned"), reportsStatefulSet(ending, "scanned"),
 				reportsStatefulSet("team-a", "fresh"))),
 			inSpoke(reportsFindings(ff66, 100, []any{})),
@@ -557,6 +555,12 @@ func reportsRead(g Gomega, key client.ObjectKey) (string, reportsView) {
 		g.Expect(k8s.Get(context.Background(), key, &r)).To(Succeed())
 		metadata, scope, summary, results = r.ObjectMeta, r.Scope, r.Summary, r.Results
 	}
+	return reportsViewOf(metadata, scope, summary, results)
+}
+
+// reportsViewOf returns the resource version of a report with metadata, and what its scope, summary and results say.
+func reportsViewOf(metadata metav1.ObjectMeta, scope clusterv1alpha1.ReportScope, summary clusterv1alpha1.ReportSummary,
+	results []clusterv1alpha1.ReportResult) (string, reportsView) {
 	view := reportsView{
 		ManagedBy:  metadata.Labels[reports.ManagedByLabel],
 		APIVersion: scope.APIVersion, Kind: scope.Kind, Namespace: ptr.Deref(scope.Namespace, ""), Name: scope.Name,
@@ -603,12 +607,12 @@ func reportsKey(ns, name string) client.ObjectKey {
 	return client.ObjectKey{Namespace: ns, Name: reports.Name("apps", "StatefulSet", name)}
 }
 
-// reportsNoPods returns a check that no pod in the namespace of the install has one of the sets of labels.
+// reportsNoPods returns a check that no pod of the hub's cluster has one of the sets of labels.
 func reportsNoPods(sets ...client.MatchingLabels) func(Gomega) {
 	return func(g Gomega) {
 		for _, labels := range sets {
 			var pods corev1.PodList
-			g.Expect(k8s.List(context.Background(), &pods, client.InNamespace(namespace), labels)).To(Succeed())
+			g.Expect(k8s.List(context.Background(), &pods, labels)).To(Succeed())
 			g.Expect(pods.Items).To(BeEmpty(), "the pods with the labels %v", labels)
 		}
 	}
@@ -646,30 +650,11 @@ func inSpoke(e *fleetv1alpha1.HubEvidence) *clusterv1alpha1.SpokeEvidence {
 	return s
 }
 
-// reportsRecord returns an Evidence of evidenceType that the collector e2e delivered from the hub's own cluster about
-// subject, with data, naming resources.
-func reportsRecord(evidenceType string, subject fleetv1alpha1.ObjectRef, data any,
-	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.HubEvidence {
-	raw, err := json.Marshal(data)
-	Expect(err).NotTo(HaveOccurred())
-	e := &fleetv1alpha1.HubEvidence{
-		Cluster:   ptr.To(reportsCluster),
-		Type:      evidenceType,
-		Source:    e2eSource,
-		Time:      metav1.Now(),
-		Subject:   subject,
-		Resources: resources,
-		Data:      runtime.RawExtension{Raw: raw},
-	}
-	e.Identify()
-	return e
-}
-
 // reportsFindings returns the findings of subject, an image, as e2e-reports-images reads them: a record that covers
 // coverage percent of the image, and lists vulnerabilities.
 func reportsFindings(subject fleetv1alpha1.ObjectRef, coverage int32,
 	vulnerabilities []any) *fleetv1alpha1.HubEvidence {
-	r := reportsRecord(reportsPackagesType, subject, map[string]any{reportsEach: vulnerabilities})
+	r := record(reportsPackagesType, subject, map[string]any{reportsEach: vulnerabilities})
 	r.CoveragePercent = ptr.To(coverage)
 	return r
 }
