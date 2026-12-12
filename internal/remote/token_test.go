@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/testenv"
@@ -279,4 +280,30 @@ func TestRenewInClusterRequestsNoTokenOfAnotherAccount(t *testing.T) {
 	require.True(t, apierrors.IsForbidden(err), "%v", err)
 	require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
 	require.Equal(t, []string{testenv.HubAccount}, asked)
+}
+
+// A write of the hub's own Secret can fail with a text that echoes what it was sent, as an admission webhook's denial
+// can: the error of a renewal never carries the token that the cluster just issued, whichever cluster issued it.
+func TestARenewalWhoseWriteFailsHoldsNoNewToken(t *testing.T) {
+	const issued = "a-token-that-the-cluster-just-issued"
+	hubClient, err := client.NewWithWatch(hub.cfg, client.Options{Scheme: scheme})
+	require.NoError(t, err)
+	echoing := interceptor.NewClient(hubClient, interceptor.Funcs{
+		Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+			return fmt.Errorf("denied the Secret holding %s", obj.(*corev1.Secret).Data[remote.TokenKey])
+		}})
+	renewer := &remote.Renewer{Client: echoing, Namespace: namespace, Lifetime: time.Hour,
+		Request: func(context.Context, *rest.Config, string, string, int64) (string, time.Time, error) {
+			return issued, time.Now().Add(time.Hour), nil
+		}}
+	held := &rest.Config{Host: spoke.cfg.Host, TLSClientConfig: rest.TLSClientConfig{CAData: spoke.cfg.CAData},
+		BearerToken: testenv.UnsignedToken(namespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))}
+
+	_, err = renewer.RenewNow(ctx, newSpoke(t, nil), held)
+	require.ErrorContains(t, err, "denied the Secret", "a remote spoke")
+	_, inCluster := renewer.RenewInCluster(ctx, inClusterSpoke(t, testenv.HubAccount), spoke.cfg, nil, true)
+	require.ErrorContains(t, inCluster, "denied the Secret", "the hub's own cluster")
+	for _, err := range []error{err, inCluster} {
+		require.NotContains(t, err.Error(), issued)
+	}
 }

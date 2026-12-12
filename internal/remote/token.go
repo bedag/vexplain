@@ -175,7 +175,8 @@ func (r *Renewer) request(ctx context.Context, cfg *rest.Config, namespace, acco
 }
 
 // store writes token into the hub's own Secret of the spoke, with the server and the hash of the CA bundle that it was
-// issued for, labelled with the Spoke's name and owned by the Spoke, so that the token goes nowhere else.
+// issued for, labelled with the Spoke's name and owned by the Spoke, so that the token goes nowhere else. Its error
+// holds no token.
 func (r *Renewer) store(ctx context.Context, spoke *configv1alpha1.Spoke, token, server string, ca []byte) error {
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: TokenSecretName(spoke.Name),
@@ -192,7 +193,9 @@ func (r *Renewer) store(ctx context.Context, spoke *configv1alpha1.Spoke, token,
 		err = r.Client.Update(ctx, secret)
 	}
 	if err != nil {
-		return fmt.Errorf("write the token into the Secret %s: %w", secret.Name, err)
+		// The text of a failed write can echo what it was sent, as an admission webhook's denial can.
+		return errors.New(Withhold(fmt.Sprintf("write the token into the Secret %s: %v", secret.Name, err),
+			[]string{token}))
 	}
 	return nil
 }
