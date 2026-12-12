@@ -180,6 +180,8 @@ func (r *Reconciler) start(parent context.Context, name string, key credential, 
 	r.mu.Lock()
 	r.sets[name] = s
 	r.mu.Unlock()
+	// The line says when a cluster's set starts, as on a renewed token, which nothing else shows.
+	log.Info("Started the workers of the Spoke's cluster")
 }
 
 // retry queues the Spoke named again once delay, its back-off, has passed, unless parent ends first.

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -190,8 +191,13 @@ func TestASetWithholdsTheSpokesTokensFromItsWorkersLogs(t *testing.T) {
 	receive(t, logged)
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, lines, 1)
-	require.Contains(t, lines[0], "[withheld]")
-	require.Contains(t, lines[0], testSpoke, "the line names its Spoke")
-	require.NotContains(t, lines[0], "payload-of-the-token")
+	// The set's start, and the worker's line, in either order.
+	require.Len(t, lines, 2)
+	for _, line := range lines {
+		require.Contains(t, line, testSpoke, "the line names its Spoke")
+		require.NotContains(t, line, "payload-of-the-token")
+	}
+	all := strings.Join(lines, "\n")
+	require.Contains(t, all, "Started the workers of the Spoke's cluster")
+	require.Contains(t, all, "[withheld]")
 }
