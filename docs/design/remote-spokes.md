@@ -188,6 +188,10 @@ cluster-b   False   Unreachable   Unknown      0/3         40d
   HTTP/2 health check, so nothing else watches a copy's progress. A worker a bug wedges shows in the queue metrics.
 - **After the hub's restart,** a resource the hub knows nothing of yet waits, and a run leaves its results as they
   are while a current record lists it, and holds a stored pass or skip open once only stale records do.
+- **After a hub outage longer than a collector's grace,** the stored heartbeats are past it when the hub starts, so a
+  result judged before the clusters' workers renew them, within about a second, can show as held open and then pass
+  again. Measured on kind: one result, for 0.1 s, two writes, and no case reacted. There is no restart clock, as
+  Kubernetes' node controller has, which would trust old heartbeats for one more grace.
 - **A token can expire** if the outage outlasts half a day; the Spoke then ends at `TokenExpired`, and the admin puts
   in a new one.
 
