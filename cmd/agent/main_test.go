@@ -53,8 +53,8 @@ import (
 )
 
 const (
-	operatorNamespace = "vexplain-system"
-	mcpURL            = "https://vexplain-mcp.vexplain-system.svc/mcp"
+	operatorNamespace = "vexplain-hub"
+	mcpURL            = "https://vexplain-mcp.vexplain-hub.svc/mcp"
 	// labelled is the value with which a Secret carries a label that lets a part of vexplain read it.
 	labelled = "true"
 )
@@ -85,7 +85,7 @@ func TestEveryOptionIsCheckedBeforeTheClusterIsAsked(t *testing.T) {
 		"--authority-bundle-file": func(o *options) { o.authorityFile = "" },
 		"--operator-namespace":    func(o *options) { o.operatorNamespace = "" },
 		"--mcp-token-file":        func(o *options) { o.mcpTokenFile = "" },
-		"--mcp-url":               func(o *options) { o.mcpURL = "http://vexplain-mcp.vexplain-system.svc/mcp" },
+		"--mcp-url":               func(o *options) { o.mcpURL = "http://vexplain-mcp.vexplain-hub.svc/mcp" },
 	} {
 		o := valid()
 		o.bindAddress = freeAddress(t)

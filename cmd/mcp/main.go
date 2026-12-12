@@ -80,7 +80,7 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.keyFile, "tls-private-key-file", "", "The file of the serving certificate's key. Required.")
 	flags.StringVar(&o.authorityFile, "authority-bundle-file", "", "The file of the PEM bundle of vexplain's own "+
 		"authority. With it, an MCPServer that names no caBundle is checked against the bundle beside the system's roots.")
-	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-system", "The operator's namespace, which "+
+	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-hub", "The operator's namespace, which "+
 		"holds the ConfigMaps of instructions, the Secrets of the MCP servers' headers and vexplain's own runner.")
 	flags.StringVar(&o.builtinRunner, "builtin-runner", "vexplain-agent",
 		"The ServiceAccount of vexplain's own runner, in the operator's namespace.")

@@ -83,7 +83,7 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.keyFile, "tls-private-key-file", "", "The file of the serving certificate's key. Required.")
 	flags.StringVar(&o.authorityFile, "authority-bundle-file", "", "The file of the PEM bundle of vexplain's own "+
 		"authority, which alone checks vexplain-mcp's certificate. Required.")
-	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-system", "The operator's namespace, which "+
+	flags.StringVar(&o.operatorNamespace, "operator-namespace", "vexplain-hub", "The operator's namespace, which "+
 		"holds the Secrets of the models' API keys and the manager's ServiceAccount.")
 	flags.StringVar(&o.mcpTokenFile, "mcp-token-file", "", "The file of the projected ServiceAccount token for the "+
 		"audience vexplain-mcp, which the kubelet renews. Required.")

@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	operatorNamespace = "vexplain-system"
+	operatorNamespace = "vexplain-hub"
 	builtinRunner     = "vexplain-agent"
 	// labelled is the value with which a Secret carries a label that lets a part of vexplain read it.
 	labelled = "true"
