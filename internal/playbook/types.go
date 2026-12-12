@@ -81,12 +81,17 @@ type Catalog interface {
 
 // Kinds says whether a kind is a Kubernetes kind: one that the API of at least one of the hub's clusters serves.
 type Kinds interface {
-	Kubernetes(gk schema.GroupKind) (bool, error) // an error that wraps ErrNoCluster: the hub has no cluster to ask
+	// An error that wraps ErrNoCluster: the hub has no cluster to ask; ErrUnread: it can't say yet.
+	Kubernetes(gk schema.GroupKind) (bool, error)
 }
 
 // ErrNoCluster says that the hub has no cluster to ask, since it has no Spoke: no Kubernetes kind is known to exist, so
 // a playbook that names one isn't Ready. A cluster that the hub can't ask yet, as right after a restart, is no reason.
 var ErrNoCluster = errors.New("the hub has no Spoke")
+
+// ErrUnread says that no cluster that the hub has read serves a kind, and that it hasn't read yet what other clusters
+// serve, as since its start: whether the kind exists can't be said yet.
+var ErrUnread = errors.New("the hub hasn't read yet what these clusters serve")
 
 // Places knows the labels of clusters and namespaces; false: not known yet.
 type Places interface {

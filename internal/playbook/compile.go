@@ -86,8 +86,8 @@ const (
 )
 
 // Compile compiles pb with the rules it names, found in byName, and catalog as it answers at catalogGeneration: a
-// number that moves with each change of the catalog that can change a plan. Its error is only Kinds', but for one that
-// wraps ErrNoCluster, which makes a plan that isn't Ready.
+// number that moves with each change of the catalog that can change a plan. Its error is only Kinds', such as one that
+// wraps ErrUnread, but for one that wraps ErrNoCluster, which makes a plan that isn't Ready.
 func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule, catalog Catalog,
 	catalogGeneration uint64, kinds Kinds) (*Plan, error) {
 	p := &Plan{

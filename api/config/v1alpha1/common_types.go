@@ -105,6 +105,10 @@ const (
 	// ReasonCatalogLoading means the engine hasn't loaded the hub's evidence yet, so it can't tell yet which types the
 	// collectors produce, and a playbook that the operator hasn't checked before waits. Ready is Unknown.
 	ReasonCatalogLoading = "CatalogLoading"
+	// ReasonClustersLoading means the hub hasn't read yet what the cluster of a Spoke serves, as since its start, so it
+	// can't tell yet whether a kind that a playbook names exists, and a playbook that the operator hasn't checked before
+	// waits. Ready is Unknown, and the message names the clusters.
+	ReasonClustersLoading = "ClustersLoading"
 	// ReasonHealthy means the collector answers its standard gRPC health check with SERVING, and
 	// nothing keeps it from being used. Ready is True.
 	ReasonHealthy = "Healthy"

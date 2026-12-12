@@ -144,12 +144,14 @@ func TestKindsAsksTheLastKnownDiscoveryOfEveryCluster(t *testing.T) {
 
 // A Spoke whose discovery the registry hasn't read since the hub started, as right after a restart, or because its
 // cluster has been out of reach since, says nothing of a kind: the kind is one when another cluster serves it, and else
-// Kubernetes returns an error, never false, and never that the hub has no cluster.
+// Kubernetes returns an error that wraps playbook.ErrUnread and names the clusters unread, never false, and never that
+// the hub has no cluster. A failed discovery of a cluster that was read is the error then, since it is a failure.
 func TestASpokeNotReadYetSaysNothingOfAKind(t *testing.T) {
 	r := NewRegistry()
-	kinds := Kinds(r, spokesOf(t, clusterA, clusterB))
+	kinds := Kinds(r, spokesOf(t, clusterB, clusterA))
 	_, err := kinds.Kubernetes(role.GroupKind())
-	require.ErrorContains(t, err, clusterA, "a fresh registry")
+	require.ErrorIs(t, err, playbook.ErrUnread, "a fresh registry")
+	require.ErrorContains(t, err, ": "+clusterA+", "+clusterB+", which may serve the kind Role.rbac.authorization.k8s.io")
 	require.NotErrorIs(t, err, playbook.ErrNoCluster)
 
 	r.SetMapper(clusterA, mapperOf(role))
@@ -157,8 +159,15 @@ func TestASpokeNotReadYetSaysNothingOfAKind(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok, "a cluster that the registry read serves it")
 	_, err = kinds.Kubernetes(deployment.GroupKind())
-	require.ErrorContains(t, err, clusterB, "only the cluster not read yet could serve it")
+	require.ErrorIs(t, err, playbook.ErrUnread, "only the cluster not read yet could serve it")
+	require.ErrorContains(t, err, ": "+clusterB+", which may")
 	require.NotErrorIs(t, err, playbook.ErrNoCluster)
+
+	r.SetMapper(clusterA, failingMapper{err: errDiscovery})
+	_, err = kinds.Kubernetes(deployment.GroupKind())
+	require.ErrorIs(t, err, errDiscovery, "a failed discovery, beside a cluster not read yet")
+	require.NotErrorIs(t, err, playbook.ErrUnread)
+	r.SetMapper(clusterA, mapperOf(role))
 
 	r.SetMapper(clusterB, mapperOf(deployment))
 	ok, err = kinds.Kubernetes(deployment.GroupKind())

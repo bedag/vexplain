@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -73,9 +75,10 @@ type kinds struct {
 // Kubernetes says whether a cluster of the hub serves gk: true when one cluster's snapshot maps gk, false when every
 // Spoke's snapshot answers a NoMatch, and an error that wraps playbook.ErrNoCluster when there is no Spoke, since a hub
 // with no cluster to ask can't say that a kind exists. It returns an error too when none maps gk and one cluster can't
-// say: a Spoke whose discovery the registry hasn't read since the hub started, as right after a restart, or a failed
-// discovery. Only a NoMatch of a mapper's own says that a cluster doesn't serve gk; a failed discovery can unwrap to a
-// NoMatch, as for an aggregated API that is restarting, and is a failure like any other.
+// say: a failed discovery, or else one that wraps playbook.ErrUnread and names, in order, the Spokes whose discovery the
+// registry hasn't read since the hub started, as right after a restart. Only a NoMatch of a mapper's own says that a
+// cluster doesn't serve gk; a failed discovery can unwrap to a NoMatch, as for an aggregated API that is restarting,
+// and is a failure like any other.
 func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 	// playbook.Kinds takes no context; the manager's cache needs no deadline.
 	var spokes configv1alpha1.SpokeList
@@ -95,13 +98,18 @@ func (k kinds) Kubernetes(gk schema.GroupKind) (bool, error) {
 			failures = append(failures, fmt.Errorf("discover the kind %s in the cluster %s: %w", gk, name, err))
 		}
 	}
+	var unread []string
 	for _, spoke := range spokes.Items {
 		if _, read := mappers[spoke.Name]; !read {
-			failures = append(failures, fmt.Errorf("the hub hasn't read the discovery of the cluster %s yet, which may "+
-				"serve the kind %s", spoke.Name, gk))
+			unread = append(unread, spoke.Name)
 		}
 	}
-	return false, errors.Join(failures...)
+	// A failed discovery is a cluster's own text, which goes into no status: it comes first.
+	if len(failures) > 0 || len(unread) == 0 {
+		return false, errors.Join(failures...)
+	}
+	slices.Sort(unread)
+	return false, fmt.Errorf("%w: %s, which may serve the kind %s", playbook.ErrUnread, strings.Join(unread, ", "), gk)
 }
 
 // Snapshot reads the whole discovery of a cluster through d, and returns it as a RESTMapper that calls no cluster. A
