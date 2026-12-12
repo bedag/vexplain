@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package heartbeats keeps the hub's CollectorHeartbeats equal to the Collectors of the hub's own cluster, so that
+// Package heartbeats keeps the hub's CollectorHeartbeats equal to the Collectors of a cluster, one writer for each cluster and
+// role, so that
 // everything on the hub reads a collector's declaration and its streams from one place, the hub API server.
 package heartbeats

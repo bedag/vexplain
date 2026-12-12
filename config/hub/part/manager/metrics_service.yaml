@@ -1,3 +1,4 @@
+# The same as the spoke's part's, config/spoke/part/manager, which kustomize cannot reach from here.
 apiVersion: v1
 kind: Service
 metadata:

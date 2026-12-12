@@ -1,0 +1,38 @@
+# The hub's manager: the manager's base in Hub mode, with the role of the controllers that only the hub runs,
+# manager-hub, its network policies and its metrics. Its objects carry the label app.kubernetes.io/component: hub,
+# which its Deployment, its metrics Service and its network policies select by, so that none of them takes the spoke's
+# manager in a namespace that the two share.
+#
+# The prefix is vexplain-hub- in one step, where the rest of the install has vexplain-. kustomize resolves the account
+# that a binding names across the whole install, by the prefixes that the binding and the account were given: hub-
+# under vexplain- would end as the spoke's manager's vexplain- does, and its bindings could not tell the two managers
+# apart. manager-hub's bindings are here for the same reason.
+namePrefix: vexplain-hub-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: hub
+  includeSelectors: true
+
+resources:
+- ../../../manager
+- ../../../rbac/hub
+# Only the manager's pods may call the collectors' API.
+- ../../../network-policy
+- metrics_service.yaml
+# [PROMETHEUS] To enable prometheus monitor, uncomment all sections with 'PROMETHEUS'.
+#- ../../../prometheus
+
+patches:
+# [METRICS] The metrics endpoint, over HTTPS on :8443.
+# More info: https://book.kubebuilder.io/reference/metrics
+- target:
+    kind: Deployment
+    name: controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/0
+      value: --metrics-bind-address=:8443
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mode=Hub

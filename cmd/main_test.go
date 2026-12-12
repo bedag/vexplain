@@ -40,20 +40,20 @@ func TestOptionsComeFromTheEnvironmentOfTheManager(t *testing.T) {
 		"no_proxy":    "10.0.0.0/8,.cluster.local",
 	}
 
-	opts, err := optionsFromEnvironment(func(name string) string { return environment[name] }, "",
+	opts, err := optionsFromEnvironment(func(name string) string { return environment[name] }, "Spoke",
 		setup.DefaultSpokeTokenLifetime, "", "")
 
 	require.NoError(t, err)
-	require.Equal(t, setup.Options{OperatorNamespace: "vexplain-ops", Mode: setup.ModeHubAndSpoke,
+	require.Equal(t, setup.Options{OperatorNamespace: "vexplain-ops", Mode: setup.ModeSpoke,
 		SpokeTokenLifetime: setup.DefaultSpokeTokenLifetime}, opts)
 }
 
 // Outside the cluster, nothing is set: the operator runs in its default namespace.
 func TestOptionsOfAnEmptyEnvironment(t *testing.T) {
-	opts, err := optionsFromEnvironment(func(string) string { return "" }, "", setup.DefaultSpokeTokenLifetime, "", "")
+	opts, err := optionsFromEnvironment(func(string) string { return "" }, "Hub", setup.DefaultSpokeTokenLifetime, "", "")
 
 	require.NoError(t, err)
-	require.Equal(t, setup.Options{OperatorNamespace: "vexplain-system", Mode: setup.ModeHubAndSpoke,
+	require.Equal(t, setup.Options{OperatorNamespace: "vexplain-system", Mode: setup.ModeHub,
 		SpokeTokenLifetime: setup.DefaultSpokeTokenLifetime}, opts)
 }
 
@@ -66,28 +66,34 @@ func TestTheModeFlagPicksTheRoles(t *testing.T) {
 	require.Equal(t, setup.Options{OperatorNamespace: "vexplain-system", Mode: setup.ModeSpoke,
 		SpokeTokenLifetime: setup.DefaultSpokeTokenLifetime}, opts)
 
-	_, err = optionsFromEnvironment(func(string) string { return "" }, "spoke", setup.DefaultSpokeTokenLifetime, "", "")
-	require.ErrorContains(t, err, "unknown mode")
+	_, err = optionsFromEnvironment(func(string) string { return "" }, "", setup.DefaultSpokeTokenLifetime, "", "")
+	require.EqualError(t, err, "the mode is required: Hub or Spoke")
 }
 
 // --spoke-token-lifetime sets how long the hub's tokens for its spokes live, from 10 minutes, the least that
 // TokenRequest gives: a shorter one stops the start.
 func TestTheSpokeTokenLifetimeFlagTakesTenMinutesAtLeast(t *testing.T) {
-	opts, err := optionsFromEnvironment(func(string) string { return "" }, "", 10*time.Minute, "", "")
+	opts, err := optionsFromEnvironment(func(string) string { return "" }, "Spoke", 10*time.Minute, "", "")
 
 	require.NoError(t, err)
 	require.Equal(t, 10*time.Minute, opts.SpokeTokenLifetime)
 
-	_, err = optionsFromEnvironment(func(string) string { return "" }, "", 10*time.Minute-time.Second, "", "")
+	_, err = optionsFromEnvironment(func(string) string { return "" }, "Spoke", 10*time.Minute-time.Second, "", "")
 	require.ErrorContains(t, err, "--spoke-token-lifetime")
 }
 
 // --mcp-url and --agent-url give the addresses that the hub's triage controller hands cases out with.
 func TestTheAddressesOfTheTriagePlaneComeFromFlags(t *testing.T) {
-	opts, err := optionsFromEnvironment(func(string) string { return "" }, "", setup.DefaultSpokeTokenLifetime,
+	opts, err := optionsFromEnvironment(func(string) string { return "" }, "Spoke", setup.DefaultSpokeTokenLifetime,
 		"https://vexplain-mcp.vexplain-ops.svc/mcp", "https://vexplain-agent.vexplain-ops.svc")
 
 	require.NoError(t, err)
 	require.Equal(t, "https://vexplain-mcp.vexplain-ops.svc/mcp", opts.MCPURL)
 	require.Equal(t, "https://vexplain-agent.vexplain-ops.svc", opts.AgentURL)
+}
+
+// The hub's and the spoke's managers may share a namespace, and each leads on a Lease of its own.
+func TestEachModeLeadsWithALeaseOfItsOwn(t *testing.T) {
+	require.Equal(t, "hub.vexplain.bedag.ch", leaderElectionID(setup.ModeHub))
+	require.Equal(t, "spoke.vexplain.bedag.ch", leaderElectionID(setup.ModeSpoke))
 }

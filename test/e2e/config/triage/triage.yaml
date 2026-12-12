@@ -9,7 +9,7 @@ metadata:
   name: e2e-scripted
 spec:
   provider: OpenAICompatible
-  endpoint: https://e2e-model.vexplain-system.svc/v1
+  endpoint: https://e2e-model.vexplain-hub.svc/v1
   model: e2e-scripted
   apiKeySecretRef:
     name: e2e-model-key
@@ -24,7 +24,7 @@ metadata:
   name: e2e-advisories
 spec:
   description: Returns a canned advisory page for the address of a case.
-  url: https://e2e-advisories.vexplain-system.svc/mcp
+  url: https://e2e-advisories.vexplain-hub.svc/mcp
   headersFrom:
   - name: Authorization
     valueFrom:
@@ -71,10 +71,10 @@ spec:
   runner:
     type: External
     external:
-      url: https://e2e-foreign-agent.vexplain-system.svc
+      url: https://e2e-foreign-agent.vexplain-hub.svc
       audience: e2e-foreign-agent
       serviceAccountRef:
-        namespace: vexplain-system
+        namespace: vexplain-hub
         name: e2e-foreign-agent
   mcpServers:
   - name: e2e-advisories
@@ -84,7 +84,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: e2e-triage-instructions
-  namespace: vexplain-system
+  namespace: vexplain-hub
 data:
   instructions.md: |
     Judge whether the image is affected by the finding's vulnerability. Read the SBOM, and fetch the advisory of the

@@ -18,6 +18,7 @@ package playbook
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -85,7 +86,8 @@ const (
 )
 
 // Compile compiles pb with the rules it names, found in byName, and catalog as it answers at catalogGeneration: a
-// number that moves with each change of the catalog that can change a plan. Its error is only Kinds'.
+// number that moves with each change of the catalog that can change a plan. Its error is only Kinds', such as one that
+// wraps ErrUnread, but for one that wraps ErrNoCluster, which makes a plan that isn't Ready.
 func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule, catalog Catalog,
 	catalogGeneration uint64, kinds Kinds) (*Plan, error) {
 	p := &Plan{
@@ -167,10 +169,13 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 }
 
 // kindNotFound returns why a kind that the playbook names doesn't exist: a subject kind is a Kubernetes kind or one
-// that a collector introduces, and a report kind a Kubernetes kind, since reports go into the clusters.
+// that a collector introduces, and a report kind a Kubernetes kind, since reports go into the clusters. While the hub
+// has no Spoke, no Kubernetes kind exists.
 func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, kinds Kinds) (string, error) {
 	if !catalog.Introduced(p.subject) {
 		switch ok, err := kinds.Kubernetes(p.subject); {
+		case errors.Is(err, ErrNoCluster):
+			return noCluster("subject", p.subject), nil
 		case err != nil:
 			return "", err
 		case !ok:
@@ -181,6 +186,8 @@ func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, 
 	for _, kind := range report {
 		gk := groupKind(kind)
 		switch ok, err := kinds.Kubernetes(gk); {
+		case errors.Is(err, ErrNoCluster):
+			return noCluster("report", gk), nil
 		case err != nil:
 			return "", err
 		case !ok:
@@ -188,6 +195,11 @@ func (p *Plan) kindNotFound(report []configv1alpha1.GroupKind, catalog Catalog, 
 		}
 	}
 	return "", nil
+}
+
+// noCluster says why the kind gk, the playbook's of role, isn't found while the hub has no Spoke.
+func noCluster(role string, gk schema.GroupKind) string {
+	return fmt.Sprintf("no cluster serves the %s kind %s: the hub has no Spoke", role, kindName(gk))
 }
 
 // setMatch sets the selectors of m, and returns why one doesn't parse.
@@ -400,11 +412,11 @@ func (p *Plan) MatchesClusters() bool { return p.matchesClusters }
 // MatchesNamespaces says whether match.namespaces is set, so that the labels of a namespace can change the resources.
 func (p *Plan) MatchesNamespaces() bool { return p.matchesNamespaces }
 
-// ResourcesOf returns the resources that subject is reported on: those of its records' resources, and the subject
-// itself, that are of a report kind, name a cluster and are within match; sorted, each once. A plan that isn't Ready
-// because of its match ignores it, so that no resource falls silent.
-func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) []Ref {
-	var out []Ref
+// ResourcesOf returns the resources that subject is reported on within match (covered), and those whose cluster or
+// namespace labels places doesn't know yet (waiting), each sorted and once. A resource outside match is in neither. The
+// resources are those of its records, and the subject itself, that are of a report kind and name a cluster. A plan that
+// isn't Ready because of its match ignores it, so that no resource falls silent.
+func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) (covered, waiting []Ref) {
 	seen := map[Ref]bool{}
 	consider := func(r Ref) {
 		// A Result needs the cluster of its resource, which the hub names for every Kubernetes object.
@@ -412,8 +424,11 @@ func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) []Ref {
 			return
 		}
 		seen[r] = true
-		if p.covers(r, places) {
-			out = append(out, r)
+		switch in, known := p.covers(r, places); {
+		case !known:
+			waiting = append(waiting, r)
+		case in:
+			covered = append(covered, r)
 		}
 	}
 	consider(subject)
@@ -422,17 +437,21 @@ func (p *Plan) ResourcesOf(subject Ref, records []Record, places Places) []Ref {
 			consider(r)
 		}
 	}
-	slices.SortFunc(out, compareRefs)
-	return out
+	slices.SortFunc(covered, compareRefs)
+	slices.SortFunc(waiting, compareRefs)
+	return covered, waiting
 }
 
-// covers says whether r is within match, by the labels of its cluster and its namespace that places knows. A resource
-// whose labels aren't known yet waits until they are.
-func (p *Plan) covers(r Ref, places Places) bool {
+// covers says whether r is within match, by the labels of its cluster and its namespace that places knows; known is
+// false while a label set that decides it isn't known yet, so that the resource waits until it is.
+func (p *Plan) covers(r Ref, places Places) (in, known bool) {
 	if p.clusters != nil {
 		set, ok := places.ClusterLabels(r.Cluster)
-		if !ok || !p.clusters.Matches(set) {
-			return false
+		if !ok {
+			return false, false
+		}
+		if !p.clusters.Matches(set) {
+			return false, true
 		}
 	}
 	namespace := r.Namespace
@@ -442,10 +461,13 @@ func (p *Plan) covers(r Ref, places Places) bool {
 	// A cluster-scoped resource is never left out by match.namespaces, as an admission webhook's namespaceSelector
 	// never skips one.
 	if p.namespaces == nil || namespace == "" {
-		return true
+		return true, true
 	}
 	set, ok := places.NamespaceLabels(r.Cluster, namespace)
-	return ok && p.namespaces.Matches(set)
+	if !ok {
+		return false, false
+	}
+	return p.namespaces.Matches(set), true
 }
 
 // compareRefs orders refs by cluster, group, kind, namespace and name.

@@ -21,6 +21,10 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,9 +35,12 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/remote"
+	"github.com/bedag/vexplain/internal/testenv"
 )
 
 // A call to a spoke runs with a context whose logger drops the lines past V(3), whatever the logger's verbosity:
@@ -61,6 +68,29 @@ func TestQuietDropsTheDebugLinesOfACall(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, quiet.Err(), context.Canceled)
 	require.False(t, logr.FromContextOrDiscard(remote.Quiet(context.Background())).Enabled())
+}
+
+// A worker's log lines carry a spoke's text, which can echo what the hub sent: the message, the error and the values
+// come out with the tokens withheld, also through a name and values added on the way, and the rest stays as it was.
+func TestWithholdLogsWithholdsTheTokensFromEveryLine(t *testing.T) {
+	const token = "header.payload-of-the-token.signature-of-the-token"
+	var lines []string
+	logger := funcr.New(func(prefix, args string) { lines = append(lines, prefix+" "+args) }, funcr.Options{})
+	withheld := logr.FromContextOrDiscard(remote.WithholdLogs(logr.NewContext(ctx, logger), []string{token}))
+
+	withheld.WithName("copier").WithValues("sent", token).Info("echoed "+token, "answer", errors.New("bad "+token),
+		"count", 3)
+	withheld.Error(fmt.Errorf("refused %s", token), "failed", "url", &url.URL{Scheme: "https", Host: "a.example",
+		Path: "/" + token})
+
+	require.Len(t, lines, 2)
+	for _, line := range lines {
+		require.NotContains(t, line, "payload-of-the-token", line)
+		require.Contains(t, line, "[withheld]", line)
+	}
+	require.Contains(t, lines[0], "copier")
+	require.Contains(t, lines[0], `"count"=3`)
+	require.False(t, logr.FromContextOrDiscard(remote.WithholdLogs(context.Background(), []string{token})).Enabled())
 }
 
 // TLS to a spoke is verified against the ca.crt of the admin's Secret, and nothing turns that off: a ca.crt of another
@@ -275,4 +305,142 @@ func TestTheSeamTakesNoOtherSecretForTheHubsOwn(t *testing.T) {
 	obj.Spec.CredentialsSecretRef.Name = foreign.Name
 	_, err = remote.Config(ctx, hub.client, namespace, obj)
 	require.ErrorContains(t, err, "can't be the admin's")
+}
+
+// The hub reaches its own cluster at the address and with the CA bundle of its pod's in-cluster config, which names the
+// CA bundle by its file, and with the token of the Spoke's account from its own Secret, never with the manager's own
+// credentials.
+func TestInClusterConfigTakesTheLocalAddressAndCA(t *testing.T) {
+	obj := inClusterSpoke(t, testenv.HubAccount)
+	token := bootstrapToken(t)
+	writeOwnToken(t, obj, token, spoke.cfg.Host, spoke.cfg.CAData)
+	file := filepath.Join(t.TempDir(), "ca.crt")
+	require.NoError(t, os.WriteFile(file, spoke.cfg.CAData, 0o600))
+	fromFile := rest.CopyConfig(spoke.cfg)
+	fromFile.CAData, fromFile.CAFile = nil, file
+
+	for _, local := range []*rest.Config{spoke.cfg, fromFile} {
+		cfg, err := remote.InClusterConfig(ctx, hub.client, namespace, obj, local)
+		require.NoError(t, err)
+		require.Equal(t, spoke.cfg.Host, cfg.Host)
+		require.Equal(t, spoke.cfg.CAData, cfg.CAData)
+		require.Equal(t, token, cfg.BearerToken)
+		require.Empty(t, cfg.CertData, "the manager's own credentials")
+		require.Empty(t, cfg.KeyData, "the manager's own credentials")
+		id, err := clusterID(cfg)
+		require.NoError(t, err)
+		require.Equal(t, spokeID(t), id)
+	}
+}
+
+// The hub holds a valid token of its own cluster only while its own Secret holds one that was issued at the address
+// and with the CA bundle of its in-cluster config. Otherwise it holds none, and requests one: a Secret of that name
+// that the Spoke doesn't own is no token of the hub's, and is never taken for one.
+func TestInClusterConfigIsExpiredWithoutAValidOwnToken(t *testing.T) {
+	obj := inClusterSpoke(t, testenv.HubAccount)
+	_, err := remote.InClusterConfig(ctx, hub.client, namespace, obj, spoke.cfg)
+	require.ErrorIs(t, err, remote.ErrTokenExpired, "no Secret of the hub's")
+
+	valid := testenv.UnsignedToken(namespace, testenv.HubAccount, time.Now(), time.Now().Add(time.Hour))
+	for name, own := range map[string]struct {
+		token, server string
+		ca            []byte
+	}{
+		"an expired token":                      {expiredToken(), spoke.cfg.Host, spoke.cfg.CAData},
+		"a token issued at another address":     {valid, hub.cfg.Host, spoke.cfg.CAData},
+		"a token issued with another CA bundle": {valid, spoke.cfg.Host, hub.cfg.CAData},
+	} {
+		writeOwnToken(t, obj, own.token, own.server, own.ca)
+		_, err := remote.InClusterConfig(ctx, hub.client, namespace, obj, spoke.cfg)
+		require.ErrorIs(t, err, remote.ErrTokenExpired, name)
+	}
+
+	foreign := inClusterSpoke(t, testenv.HubAccount)
+	require.NoError(t, hub.client.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: remote.TokenSecretName(foreign.Name)},
+		Data: map[string][]byte{remote.TokenKey: []byte(valid), remote.ServerKey: []byte(spoke.cfg.Host),
+			remote.CAHashKey: []byte(remote.CAHash(spoke.cfg.CAData))},
+	}))
+	_, err = remote.InClusterConfig(ctx, hub.client, namespace, foreign, spoke.cfg)
+	require.ErrorContains(t, err, "doesn't own it")
+	require.NotErrorIs(t, err, remote.ErrTokenExpired)
+}
+
+// One seam picks a Spoke's credential: the admin's Secret for a remote spoke, and the hub's own in-cluster config for
+// the hub's own cluster, which it reads only then, so that a hub that runs outside a cluster still reaches its remote
+// spokes. A Spoke that names neither, which the API refuses, gives no config.
+func TestSpokeConfigTakesTheSpokesCredential(t *testing.T) {
+	asked := 0
+	local := func() (*rest.Config, error) {
+		asked++
+		return spoke.cfg, nil
+	}
+
+	remoteSpoke := newSpoke(t, spokeCredentials(t))
+	cfg, err := remote.SpokeConfig(ctx, hub.client, namespace, remoteSpoke, local)
+	require.NoError(t, err)
+	require.Equal(t, string(adminSecret(t, remoteSpoke).Data[remote.TokenKey]), cfg.BearerToken)
+	require.Zero(t, asked, "a remote spoke needs no in-cluster config")
+
+	own := inClusterSpoke(t, testenv.HubAccount)
+	token := bootstrapToken(t)
+	writeOwnToken(t, own, token, spoke.cfg.Host, spoke.cfg.CAData)
+	cfg, err = remote.SpokeConfig(ctx, hub.client, namespace, own, local)
+	require.NoError(t, err)
+	require.Equal(t, token, cfg.BearerToken)
+	require.Equal(t, 1, asked)
+	_, err = remote.SpokeConfig(ctx, hub.client, namespace, own, func() (*rest.Config, error) {
+		return nil, rest.ErrNotInCluster
+	})
+	require.ErrorIs(t, err, rest.ErrNotInCluster, "a hub outside a cluster")
+	_, err = remote.Config(ctx, hub.client, namespace, own)
+	require.ErrorContains(t, err, "no credentialsSecretRef")
+
+	_, err = remote.SpokeConfig(ctx, hub.client, namespace,
+		&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: "cluster-without-credential"}}, local)
+	require.ErrorContains(t, err, "names no credential")
+	require.Equal(t, 1, asked)
+}
+
+// The hub uses the token of vexplain-hub alone in its own cluster, whatever its own Secret holds: a Spoke that names
+// another account gets no config, though the Secret holds a valid token of that account issued for the in-cluster
+// address and CA bundle, so that no caller of the seam ever sends it.
+func TestSpokeConfigGivesNoConfigForAnotherAccount(t *testing.T) {
+	obj := inClusterSpoke(t, "vexplain-hub-controller-manager")
+	held := testenv.UnsignedToken(namespace, "vexplain-hub-controller-manager", time.Now(), time.Now().Add(time.Hour))
+	writeOwnToken(t, obj, held, spoke.cfg.Host, spoke.cfg.CAData)
+
+	cfg, err := remote.SpokeConfig(ctx, hub.client, namespace, obj, func() (*rest.Config, error) { return spoke.cfg, nil })
+	require.Nil(t, cfg)
+	require.ErrorIs(t, err, remote.ErrNotRenewable)
+	require.ErrorContains(t, err, namespace+"/vexplain-hub-controller-manager")
+	require.ErrorContains(t, err, "may request tokens of vexplain-hub alone")
+	require.NotContains(t, err.Error(), held)
+}
+
+// The Spoke of the hub's own cluster names no admin's Secret, so the tokens that the hub holds for it are its own.
+func TestTheTokensOfTheHubsOwnClusterAreItsOwn(t *testing.T) {
+	obj := inClusterSpoke(t, testenv.HubAccount)
+	token := bootstrapToken(t)
+	writeOwnToken(t, obj, token, spoke.cfg.Host, spoke.cfg.CAData)
+
+	tokens, err := remote.Tokens(ctx, hub.client, namespace, obj)
+	require.NoError(t, err)
+	require.Equal(t, []string{token}, tokens)
+}
+
+// The cluster's API Priority and Fairness limits the hub's calls to a spoke, as it limits the manager's own calls:
+// neither config of the seam throttles them on the hub's side, where client-go's default of 5 a second would hold a
+// cluster's first reports back for minutes.
+func TestTheSeamLeavesTheLimitOfItsCallsToTheCluster(t *testing.T) {
+	remoteSpoke, err := remote.Config(ctx, hub.client, namespace, newSpoke(t, spokeCredentials(t)))
+	require.NoError(t, err)
+	own := inClusterSpoke(t, testenv.HubAccount)
+	writeOwnToken(t, own, bootstrapToken(t), spoke.cfg.Host, spoke.cfg.CAData)
+	ownCluster, err := remote.InClusterConfig(ctx, hub.client, namespace, own, spoke.cfg)
+	require.NoError(t, err)
+
+	for name, cfg := range map[string]*rest.Config{"a remote spoke": remoteSpoke, "the hub's own cluster": ownCluster} {
+		require.Equal(t, float32(-1), cfg.QPS, name)
+	}
 }

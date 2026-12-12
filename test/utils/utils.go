@@ -86,7 +86,12 @@ func KindBinary() string {
 
 // LoadImageToKindClusterWithName loads a local docker image to the kind cluster
 func LoadImageToKindClusterWithName(name string) error {
-	_, err := Run(exec.Command(KindBinary(), "load", "docker-image", name, "--name", KindCluster()))
+	return LoadImageToNamedKindCluster(name, KindCluster())
+}
+
+// LoadImageToNamedKindCluster loads a local docker image to the kind cluster of the name cluster.
+func LoadImageToNamedKindCluster(name, cluster string) error {
+	_, err := Run(exec.Command(KindBinary(), "load", "docker-image", name, "--name", cluster))
 	return err
 }
 

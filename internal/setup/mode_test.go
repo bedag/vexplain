@@ -25,28 +25,25 @@ import (
 	"github.com/bedag/vexplain/internal/setup"
 )
 
-func TestParseMode(t *testing.T) {
-	for in, want := range map[string]setup.Mode{
-		"": setup.ModeHubAndSpoke, "Hub": setup.ModeHub, "Spoke": setup.ModeSpoke, "HubAndSpoke": setup.ModeHubAndSpoke,
-	} {
+func TestParseModeRequiresHubOrSpoke(t *testing.T) {
+	for in, want := range map[string]setup.Mode{"Hub": setup.ModeHub, "Spoke": setup.ModeSpoke} {
 		got, err := setup.ParseMode(in)
 		require.NoError(t, err, in)
 		require.Equal(t, want, got, in)
 	}
-
-	_, err := setup.ParseMode("hub")
-	require.ErrorContains(t, err, `unknown mode "hub"`)
+	for _, in := range []string{"", "HubAndSpoke", "hub"} {
+		_, err := setup.ParseMode(in)
+		require.EqualError(t, err, "the mode is required: Hub or Spoke", in)
+	}
 }
 
-func TestEachModeRunsItsRoles(t *testing.T) {
-	hub, spoke := configv1alpha1.CollectorRoleHub, configv1alpha1.CollectorRoleSpoke
-	require.True(t, setup.ModeHub.Runs(hub))
-	require.False(t, setup.ModeHub.Runs(spoke))
-	require.False(t, setup.ModeSpoke.Runs(hub))
-	require.True(t, setup.ModeSpoke.Runs(spoke))
-	require.True(t, setup.ModeHubAndSpoke.Runs(hub))
-	require.True(t, setup.ModeHubAndSpoke.Runs(spoke))
-	// The zero mode is the default.
-	require.True(t, setup.Mode("").Runs(hub))
-	require.True(t, setup.Mode("").Runs(spoke))
+func TestEachModeRunsTheRoleOfItsOwn(t *testing.T) {
+	require.Equal(t, configv1alpha1.CollectorRoleHub, setup.ModeHub.Role())
+	require.Equal(t, configv1alpha1.CollectorRoleSpoke, setup.ModeSpoke.Role())
+}
+
+// Two managers in one namespace rotate no CA together: each keeps the Secret of its own.
+func TestEachModeKeepsItsAuthorityInASecretOfItsOwn(t *testing.T) {
+	require.Equal(t, "vexplain-hub-collector-ca", setup.AuthoritySecretName(setup.ModeHub))
+	require.Equal(t, "vexplain-collector-ca", setup.AuthoritySecretName(setup.ModeSpoke))
 }

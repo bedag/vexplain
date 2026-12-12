@@ -25,6 +25,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -47,12 +48,27 @@ type Bodies interface {
 	Envelope(ctx context.Context, name string) (playbook.Record, bool, error)
 }
 
+// heldOpen is the message of a stored pass or skip that a run holds open as a warn.
+const heldOpen = "held open: only stale records list the resource, " +
+	"and the hub doesn't know its cluster's or namespace's labels yet"
+
+// Kept is a resource that a run can't place yet, whose stored results Replace leaves.
+type Kept struct {
+	Resource playbook.Ref
+	// HeldOpen is the message of the warn that Replace makes of the stored pass or skip of the resource, when no
+	// current record lists it. Empty keeps them as they are.
+	HeldOpen string
+}
+
 // Results holds what the runs store.
 type Results interface {
-	// Replace makes the stored results of the playbook and subject exactly results: it creates the missing, updates the
-	// changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an unchanged one,
-	// which keeps its time.
-	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result) error // name: the playbook's
+	// Replace makes the stored results of the playbook name and subject exactly results: it creates the missing,
+	// updates the changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an
+	// unchanged one, which keeps its time. The stored results of the resources in keep stay as they are, but for the
+	// pass or skip of one with a Kept.HeldOpen, which becomes a warn that says it, made at now; nothing of a kept
+	// resource is deleted.
+	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []Kept,
+		now time.Time) error
 }
 
 // Options are what an engine reads and writes through.
@@ -175,13 +191,30 @@ func (e *Engine) ClusterChanged(cluster string) []Key {
 	return e.subjects(e.plansBy((*playbook.Plan).MatchesClusters))
 }
 
-// NamespaceChanged returns the key of every subject of every plan that matches namespaces, since the labels of a
-// namespace decide which resources such a plan covers. It queues them whichever namespace changed, as ClusterChanged
-// does for clusters.
-func (e *Engine) NamespaceChanged() []Key {
+// NamespaceChanged returns the key of every subject of every plan that matches namespaces with a record from cluster, or
+// one that names a resource in it, since the labels of the cluster's namespaces decide which of its resources such a
+// plan covers. It queues them whichever of the cluster's namespaces changed, as ClusterChanged does for clusters.
+func (e *Engine) NamespaceChanged(cluster string) []Key {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.subjects(e.plansBy((*playbook.Plan).MatchesNamespaces))
+	var keys []Key
+	for _, k := range e.subjects(e.plansBy((*playbook.Plan).MatchesNamespaces)) {
+		if e.touches(k.Subject, cluster) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// touches says whether a record about subject comes from cluster, or names a resource in it. e.mu is held.
+func (e *Engine) touches(subject playbook.Ref, cluster string) bool {
+	for _, r := range e.about(subject) {
+		if r.Cluster == cluster || r.Subject.Cluster == cluster ||
+			slices.ContainsFunc(r.Resources, func(res playbook.Ref) bool { return res.Cluster == cluster }) {
+			return true
+		}
+	}
+	return false
 }
 
 // SourceChanged returns the runs that a change of each record of the collector source from cluster asks for, "" for

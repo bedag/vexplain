@@ -1,0 +1,22 @@
+# What both parts of an install need, once: the cluster-wide roles of config/rbac, manager-role, the collectors'
+# ceilings, the metrics' roles and the admin, editor and viewer roles of the kinds, under the prefix vexplain-, and the
+# OperatorConfig default, which keeps its name. Each part's manager holds the Role manager-role in its own namespace,
+# from config/manager.
+resources:
+- ../rbac
+
+# name-prefix gives the roles the prefix vexplain-, and operator-config then adds the OperatorConfig under its own name.
+components:
+- ../default/name-prefix
+- operator-config
+
+patches:
+- target:
+    kind: Role
+    name: manager-role
+  patch: |-
+    $patch: delete
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: removed

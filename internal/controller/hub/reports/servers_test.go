@@ -19,7 +19,6 @@ package reports
 import (
 	"cmp"
 	"context"
-	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -30,7 +29,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -42,7 +43,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
-	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 const (
@@ -99,9 +100,9 @@ func fixtures() []fleetv1alpha1.Result {
 func servers(t *testing.T) (hub, spoke client.WithWatch) {
 	t.Helper()
 	newStore := func() store.Store { return store.NewMemory(store.Options{History: 100, Buffer: 100}) }
-	hub, err := clusters.NewClient(servertest.Start(t, server.ModeHub, newStore()), mapper())
+	hub, err := fleetclient.New(servertest.Start(t, server.ModeHub, newStore()), mapper())
 	require.NoError(t, err)
-	spoke, err = clusters.NewClient(servertest.Start(t, server.ModeSpoke, newStore(), func(o *server.Options) {
+	spoke, err = spokeClient(servertest.Start(t, server.ModeSpoke, newStore(), func(o *server.Options) {
 		o.MaxRequestBytes = 44 << 20
 	}), mapper())
 	require.NoError(t, err)
@@ -124,18 +125,6 @@ func mapper() *meta.DefaultRESTMapper {
 	m.Add(role, meta.RESTScopeNamespace)
 	m.Add(rbacV1.WithKind("ClusterRole"), meta.RESTScopeRoot)
 	return m
-}
-
-// fixed is a Clusters of a fixed map.
-type fixed map[string]client.Client
-
-func (f fixed) Clients(context.Context) (map[string]client.Client, error) { return f, nil }
-
-// unreachable is a Clusters whose Clients fails.
-type unreachable struct{}
-
-func (unreachable) Clients(context.Context) (map[string]client.Client, error) {
-	return nil, errors.New("the clusters can't be read")
 }
 
 // mapped is a client whose RESTMapper, which the builder asks for a cluster's discovery, is mapper. The client's own
@@ -185,11 +174,11 @@ func counting(c client.WithWatch, writes *int) client.WithWatch {
 	})
 }
 
-// newBuilder returns a builder of the hub's results and of the clusters that of gives, whose queue shuts down when the
-// test ends.
-func newBuilder(t *testing.T, hub client.WithWatch, of clusters.Clusters) *Builder {
+// newBuilder returns a builder of the hub's results of cluster-a and of its reports, which c reaches, whose queue shuts
+// down when the test ends.
+func newBuilder(t *testing.T, hub client.WithWatch, c client.Client) *Builder {
 	t.Helper()
-	b := New(Options{Results: hub, Clusters: of})
+	b := New(Options{Results: hub, Cluster: clusterA, Client: c})
 	t.Cleanup(b.queue.ShutDown)
 	return b
 }
@@ -267,4 +256,13 @@ func queued(t *testing.T, b *Builder) string {
 	cluster, _ := b.queue.Get()
 	b.queue.Done(cluster)
 	return cluster
+}
+
+// spokeClient returns an uncached client of the spoke API server at config, whose scheme holds the cluster group alone.
+func spokeClient(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) {
+	scheme := runtime.NewScheme()
+	if err := clusterv1alpha1.AddToScheme(scheme); err != nil {
+		return nil, err
+	}
+	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
 }

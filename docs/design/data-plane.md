@@ -3,7 +3,9 @@
 - **Status:** approved by the owner on 2026-11-27; its amendments of 2026-11-28 await the owner's confirmation, and
   those of 2026-12-04 were approved with the [collector API](collector-api.md). Those of 2026-12-10, from the owner's
   data-plane design session, were approved by the owner that day: the kinds' names (sections 2.1, 7.1 and 8.1), a collector out
-  of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9).
+  of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9). Those
+  of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
+  4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11.
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -249,10 +251,13 @@ spec:
 - **Which resources a subject is reported on** comes from its evidence: the `resources` of its records, of the
   playbook's report kinds. A subject that is itself of a report kind is reported on itself.
 - **`match`** narrows the clusters and namespaces whose resources the playbook covers, by label selectors. Cluster
-  labels come from the Spoke objects on the hub; the hub's own cluster has no labels until it becomes a cluster entry
-  of its own, so `match.clusters: {}` covers it and a selector that requires a label does not. Namespace labels come
-  from the hub's watch of each spoke's Namespaces and, for the hub's own cluster, from the manager's own cache. A
-  resource whose namespace the hub doesn't know yet waits until it does **[call]**.
+  labels come from the Spoke objects on the hub, the hub's own cluster's included. Namespace labels come from the
+  hub's watch of each cluster's Namespaces, one of the workers of its Spoke
+  ([decision 0026](../decisions/0026-workers-per-spoke.md)). While a cluster's Spoke isn't Ready, the hub keeps the
+  labels it last read. A resource whose namespace the hub doesn't know, as after its restart, waits until it does,
+  and a run leaves its results as they are while a current record lists the resource, and holds a stored pass or skip
+  open once only stale records do (section 6.3) **[call]**. A Namespace's labels that change queue again only the subjects
+  with resources in that cluster.
 - **`match.namespaces` never leaves out a cluster-scoped resource,** such as a ClusterRole, as an admission webhook's
   `namespaceSelector` never skips one. A Namespace is matched on its own labels.
 
@@ -362,6 +367,11 @@ Results by the cluster label.
   or none settles it: warn, naming that rule and the input it lacked (section 6.4).
 - **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
   the message `held open: the finding comes only from stale records of <type>`.
+- **A resource the hub can't place yet, that only stale records list,** such as after the hub's restart while its
+  cluster is out of reach: its stored pass or skip becomes warn, with the message `held open: only stale records list
+  the resource, and the hub doesn't know its cluster's or namespace's labels yet`, and its other results stay. Taking
+  back a pass never waits on the playbook's match, as Kubernetes' node lifecycle controller marks a lost node's pods
+  NotReady by their `spec.nodeName` alone.
 - **A source has only stale records beside fresh ones:** the subject's own result is warn, naming the source,
   unless the subject's own result is an error (section 4.2).
 - **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
@@ -383,7 +393,8 @@ Results by the cluster label.
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
   type. Each of its report kinds, and a subject kind that is a Kubernetes kind, must be served by at least one of the
-  hub's clusters, not necessarily by the hub's own. Its status lists the rules no installed collector feeds, without
+  hub's clusters, not necessarily by the hub's own, as the hub last read their discovery: a cluster out of reach still
+  counts. A hub with no Spoke has no playbook Ready. Its status lists the rules no installed collector feeds, without
   turning it red.
 
 ### 6.5 Removal
@@ -398,9 +409,22 @@ Results by the cluster label.
 
 ### 6.6 A cluster out of reach
 
-When the hub can't reach a spoke for longer than the grace its Spoke object sets, the hub treats that cluster's
-copies as stale: the cluster's results turn to error in the fleet view, saying since when. The spoke's own reports
-keep their last state and time until the hub reaches it again **[call]**.
+A cluster is out of reach while its Spoke isn't `Ready`, for any reason: its API server doesn't answer, its credential
+is refused or expired, or it answers as another cluster. Its Spoke's workers then stop
+([decision 0026](../decisions/0026-workers-per-spoke.md)): nothing of the cluster is read or written, its heartbeats
+stop renewing, and once each collector's grace has passed, its records count as stale (section 6.7). The hub keeps
+the namespace labels and the API discovery it last read of the cluster, so its resources keep being judged: the
+findings that rest on stale records are held open, never passed, and their results stay. After the hub's restart the
+labels are gone until the hub reaches the cluster again: its resources then wait, and a stored pass or skip that only
+stale records list is held open all the same. The cluster's own reports
+keep their last state and time until the hub reaches it again.
+
+- **No grace of its own:** the Spoke sets none; each Collector's grace decides, as for a collector out of reach.
+- **A short failure costs little:** a probe that fails for a minute pauses the renewals for a minute, the workers
+  list their cluster once when they start again, and records go stale only after the grace.
+- **A watch that hangs** ends within client-go's watch timeout, and a dead connection within its HTTP/2 health check,
+  so no separate check watches the copy's progress. A worker that a bug wedges shows in the work-queue metrics of its
+  cluster's queues.
 
 ### 6.7 A collector out of reach
 
@@ -418,10 +442,10 @@ Phase 6 shows each cluster's collectors on that cluster's Spoke, as a summary of
 
 ```console
 $ kubectl get spokes
-NAME        READY   COLLECTORS    AVAILABLE   AGE
-cluster-a   True    Available     4/4         40d
-cluster-b   True    Unavailable   3/4         40d
-cluster-c   False   Unknown       0/0         2d
+NAME        READY   REASON        COLLECTORS    AVAILABLE   AGE
+cluster-a   True    Connected     Available     4/4         40d
+cluster-b   True    Connected     Unavailable   3/4         40d
+cluster-c   False   Unreachable   Unknown       0/0         2d
 ```
 
 ```yaml
@@ -439,7 +463,7 @@ status:
   - name: workloads
     version: 0.3.1
     roles:
-    - {role: Spoke, state: Live, renewTime: "2026-12-10T09:12:00Z", available: false}
+    - {role: Spoke, state: Live, renewTime: "2026-12-10T09:12:00Z", available: "False"}   # True | False | Unknown
 ```
 
 - **`COLLECTORS`** is the reason of `CollectorsAvailable`, **`AVAILABLE`** how many are, and `kubectl get spokes -o wide`
@@ -448,8 +472,11 @@ status:
   `Ready` says why. **None** is a cluster without Collectors.
 - **A Spoke's `Ready` stays about reaching the cluster.** An unavailable collector makes part of the cluster's evidence
   stale; it doesn't make the cluster unreachable.
-- **Until phase 6,** the hub's own cluster has no Spoke, and the hub reads no remote cluster's Collectors: the hub's
-  collectors show on `kubectl get collectors` and `kubectl get collectorheartbeats`.
+- **The heartbeats of a cluster renew only while its Spoke is `Ready`,** so a collector is never more available than
+  its cluster, and a Spoke that isn't Ready shows its collectors as `Unknown`.
+- **Each Collector has one heartbeat writer:** the hub's manager for the Collectors it deploys, its Hub-role ones,
+  with no Spoke in between, and a Spoke's workers for its cluster's Spoke-role Collectors. Both run the same writer.
+  So the hub's scans never depend on its own cluster's Spoke.
 
 ## 7. Results and reports
 
@@ -538,9 +565,13 @@ The report builder compares one cluster at a time **[call]**:
   becomes one error row that names the refusal, so that it neither keeps a stale pass nor falls silent; one changed
   since it was read is written at the next comparison. A report whose namespace is gone or ending is left out until the
   namespace is back.
-- **One way into every cluster:** it reaches each cluster through one interface. Until remote spokes are built on this
-  path, the hub's own cluster is the only one, under the name that the OperatorConfig's `clusterName` gives it, and the
-  results of other clusters wait.
+- **One builder per cluster:** each Ready Spoke's workers include a report builder, which reaches its cluster through
+  that Spoke's clients ([decision 0026](../decisions/0026-workers-per-spoke.md)). The results of a cluster without a
+  Ready Spoke wait. When a Spoke is deleted, its finalizer deletes the reports the hub wrote into the cluster, if it
+  can still reach it; reports left on a cluster it can't reach carry the managed-by label, for its admin to delete.
+- **Written whole:** a report is written with an update, as Kyverno and Trivy Operator write theirs. Sending only the
+  changed rows as a patch waits until a fleet shows that the traffic hurts
+  ([decision 0010](../decisions/0010-one-report-per-resource.md)).
 
 ### 7.3 The fleet view
 
@@ -591,13 +622,20 @@ Their columns stay as built: type, subject, source, coverage and age, and on the
 
 ### 8.3 What the hub's credential on a spoke allows
 
+The credential is the token of the ServiceAccount `vexplain-hub` in the spoke's namespace, which the hub uses through
+the cluster's kube-apiserver, the hub's own cluster's included
+([decision 0024](../decisions/0024-reach-through-kube-apiserver.md),
+[0025](../decisions/0025-a-spoke-for-every-cluster.md)). It allows:
+
 - Get, list and watch on the spoke's `SpokeEvidence` and its reports, and create, update and delete on its reports.
-- Get, list and watch on its Namespaces, for their labels.
+- Get, list and watch on its Namespaces, for their labels and the cluster's identity.
 - Get, list and watch on its Collectors, whose status says what each collector declares and whether its streams are
   alive ([decision 0022](../decisions/0022-collector-status-and-hub-heartbeats.md)). The hub never writes them.
 - Renewing its own token.
 
-Nothing else in the spoke.
+Nothing else in the spoke. On the hub's own cluster, the hub's manager may also request that one account's token,
+and every token of the Spoke of its own cluster comes that way, its first and its renewals alike: the Spoke
+controller asks for each new token through the manager's grant, with no routine renewal through the Spoke's own token.
 
 ## 9. Testing
 
@@ -614,7 +652,13 @@ Nothing else in the spoke.
   - a priority changes which rule decides;
   - with the hub stopped, owners still read their reports;
   - a spoke whose store is wiped gets its reports back;
-  - a namespace's users read only their own namespace's reports.
+  - a namespace's users read only their own namespace's reports;
+  - on two kind clusters, each with its own kubeconfig: a remote cluster's reports are written by the hub, and its
+    records reach the hub's results;
+  - the hub's own cluster is reached through its own Spoke, declared by the install;
+  - a remote cluster whose API server stops: its Spoke turns `Unreachable`, its records go stale and its findings are
+    held open; once it is back, its Spoke turns Ready and its results recover;
+  - a deleted Spoke takes its copies, heartbeats and reports with it.
 
 ## 10. Build phases
 
@@ -627,9 +671,10 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 3. **Collectors on the new contract,** after the collector API's design.
 4. **Rules, playbooks and the engine.**
 5. **Reports;** the fleet view follows its short design.
-6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before. The
-   hub's controllers run as their own Deployment beside the spoke's, and the hub's own cluster becomes a cluster entry
-   like any other, with labels of its own.
+6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before: a
+   set of workers per Spoke, the hub's own cluster as a Spoke declared by the install, the hub's and the spoke's
+   managers as two Deployments in namespaces their admin chooses, and the guide for admins,
+   [`docs/remote-spokes.md`](../remote-spokes.md), rewritten: built.
 7. **The triage plane,** after [its design](triage-plane.md): built.
 8. **Metrics.**
 
@@ -643,3 +688,10 @@ goes in phase 1.
   it as section 7.1 says).
 - How results are cached between runs, so that rules on a subject's evidence aren't evaluated again for an unchanged
   subject.
+- How a Spoke's workers take a renewed token: starting the set again, as decision 0026 has it, or a transport that
+  reads the token anew.
+- How many failed probes turn a Spoke's `Ready` False, should the live tests show it flapping.
+- Where the hub keeps a cluster's last namespace labels and discovery, and how a run tells a resource that waits from
+  one that is gone.
+- How the kustomize installs set their namespaces, and grant the hub's manager the token of `vexplain-hub` across the
+  two namespaces.

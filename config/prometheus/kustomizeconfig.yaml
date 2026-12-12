@@ -10,3 +10,10 @@ nameReference:
   fieldSpecs:
   - kind: Secret
     path: metadata/annotations/kubernetes.io\/service-account.name
+# A part's label reaches the selector of its manager's ServiceMonitor, so that each part scrapes its own manager in a
+# namespace that both share. The collectors' ServiceMonitor selects by an expression alone, which it leaves as it is.
+commonLabels:
+- kind: ServiceMonitor
+  group: monitoring.coreos.com
+  path: spec/selector/matchLabels
+  create: false

@@ -62,7 +62,7 @@ func widget(name string) fleetv1alpha1.ObjectRef {
 func TestResultsBecomeReportsInTheirCluster(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	require.NoError(t, newBuilder(t, hub, fixed{clusterA: spoke}).compare(t.Context(), clusterA))
+	require.NoError(t, newBuilder(t, hub, spoke).compare(t.Context()))
 
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke))
 	for key, scope := range map[client.ObjectKey]clusterv1alpha1.ReportScope{
@@ -84,13 +84,13 @@ func TestAnUnchangedReportIsNotWrittenAgain(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
 	var writes int
-	b := newBuilder(t, hub, fixed{clusterA: counting(spoke, &writes)})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, counting(spoke, &writes))
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, 3, writes)
 	held := versionsOn(t, spoke)
 
 	writes = 0
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, held, versionsOn(t, spoke))
 	require.Zero(t, writes)
 }
@@ -98,12 +98,12 @@ func TestAnUnchangedReportIsNotWrittenAgain(t *testing.T) {
 func TestAReportIsRebuiltWholeFromEveryPlaybookAndSubject(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 
 	put(t, hub, result(cves, otherImage, "", pass))
 	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	_, c := reportAt(t, spoke, shopKey)
 	require.Equal(t, []string{aa11Row, aa11Row + " " + cve1, "cves Image.vexplain.bedag.ch/sha256:bb22"}, names(c.Results))
 	require.Equal(t, summary(3, 0, 0, 0, 0), c.Summary)
@@ -114,23 +114,23 @@ func TestAReportIsRebuiltWholeFromEveryPlaybookAndSubject(t *testing.T) {
 func TestAReportIsDeletedOnlyOnTheSecondLook(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
+	b := newBuilder(t, hub, spoke)
 	b.opts.Quiet = 10 * time.Millisecond
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.Contains(t, versionsOn(t, spoke), viewerKey, "after one look")
-	require.Empty(t, b.drifted(t.Context()), "a remembered orphan is a report that the cluster keeps")
+	require.False(t, b.drifted(t.Context()), "a remembered orphan is a report that the cluster keeps")
 	require.Equal(t, clusterA, queued(t, b), "the second look comes once the results have been quiet")
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.NotContains(t, versionsOn(t, spoke), viewerKey, "after the second")
 
 	remove(t, hub, adminWarned)
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	put(t, hub, adminWarned)
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
+	require.NoError(t, b.compare(t.Context()))
 	require.Contains(t, versionsOn(t, spoke), adminKey, "the result came back between the looks")
 }
 
@@ -139,26 +139,26 @@ func TestAReportIsDeletedOnlyOnTheSecondLook(t *testing.T) {
 func TestAFailedComparisonKeepsOnlyTheOrphansItFindsAgain(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 
 	// viewer's result comes back and admin's goes, in a comparison in which shop's update fails.
 	put(t, hub, viewerPassed)
 	remove(t, hub, adminWarned)
 	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
 	failure := errors.New("the spoke API server is gone")
-	b.opts.Clusters = fixed{clusterA: failing(spoke, shopKey, failure)}
-	require.ErrorIs(t, b.compare(t.Context(), clusterA), failure)
+	b.opts.Client = failing(spoke, shopKey, failure)
+	require.ErrorIs(t, b.compare(t.Context()), failure)
 
-	b.opts.Clusters = fixed{clusterA: spoke}
+	b.opts.Client = spoke
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.Contains(t, versionsOn(t, spoke), viewerKey, "found with its result after its first look")
 	require.Contains(t, versionsOn(t, spoke), adminKey, "first found without its result in the failed comparison")
-	require.Equal(t, map[client.ObjectKey]bool{viewerKey: true, adminKey: true}, b.orphans[clusterA], "both marked now")
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.Equal(t, map[client.ObjectKey]bool{viewerKey: true, adminKey: true}, b.orphans, "both marked now")
+	require.NoError(t, b.compare(t.Context()))
 	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the second look")
 	require.NotContains(t, versionsOn(t, spoke), adminKey)
 }
@@ -166,22 +166,22 @@ func TestAFailedComparisonKeepsOnlyTheOrphansItFindsAgain(t *testing.T) {
 func TestNothingIsWrittenWhenTheResultsCantBeRead(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 	held := versionsOn(t, spoke)
 
 	failure := errors.New("the hub API server is gone")
 	b.opts.Results = interceptor.NewClient(hub, interceptor.Funcs{
 		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return failure },
 	})
-	require.ErrorIs(t, b.compare(t.Context(), clusterA), failure)
+	require.ErrorIs(t, b.compare(t.Context()), failure)
 	require.Equal(t, held, versionsOn(t, spoke), "a list that failed said nothing")
-	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "a failed comparison leaves the cluster to compare again")
+	require.True(t, b.drifted(t.Context()), "a failed comparison leaves the cluster to compare again")
 
 	b.opts.Results = hub
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the next comparison that reads is the second look")
 }
 
@@ -212,9 +212,9 @@ func TestAComparisonReadsEveryPageOfItsClustersResults(t *testing.T) {
 		},
 	})
 
-	b := newBuilder(t, recorded, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, recorded, spoke)
+	require.NoError(t, b.compare(t.Context()))
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, []client.ObjectKey{shopKey, viewerKey, keyOf(refOf(statefulSet))}, keysOn(t, spoke))
 	page := fleetv1alpha1.LabelCluster + "=" + clusterA + ", 500"
 	require.Equal(t, []string{page, page, page, page}, lists, "two pages in each comparison")
@@ -234,7 +234,7 @@ func TestAResultOfAnotherClusterStaysOutWhenTheStoreLetsItThrough(t *testing.T) 
 		},
 	})
 
-	require.NoError(t, newBuilder(t, unfiltered, fixed{clusterA: spoke}).compare(t.Context(), clusterA))
+	require.NoError(t, newBuilder(t, unfiltered, spoke).compare(t.Context()))
 
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke))
 	_, c := reportAt(t, spoke, shopKey)
@@ -259,22 +259,22 @@ func TestAComparisonReadsEveryPageOfReports(t *testing.T) {
 		results = append(results, on(clusterRole, adminWarned))
 	}
 	put(t, hub, results...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	require.Len(t, versionsOn(t, spoke), len(results))
-	require.Empty(t, b.drifted(t.Context()), "right after a comparison")
+	require.False(t, b.drifted(t.Context()), "right after a comparison")
 
 	lastShop, lastAdmin := results[metadataPage], results[len(results)-1]
 	remove(t, hub, lastShop)
 	remove(t, hub, lastAdmin)
 	orphans := []client.ObjectKey{keyOf(refOf(lastShop.Resource)), keyOf(refOf(lastAdmin.Resource))}
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	held := versionsOn(t, spoke)
 	for _, key := range orphans {
 		require.Contains(t, held, key, "after one look")
 	}
-	require.Empty(t, b.drifted(t.Context()), "right after a comparison that found orphans")
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.False(t, b.drifted(t.Context()), "right after a comparison that found orphans")
+	require.NoError(t, b.compare(t.Context()))
 	held = versionsOn(t, spoke)
 	require.Len(t, held, len(results)-len(orphans))
 	for _, key := range orphans {
@@ -285,10 +285,10 @@ func TestAComparisonReadsEveryPageOfReports(t *testing.T) {
 func TestNothingIsWrittenWhenDiscoveryFails(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 	// admin's report, of a kind that discovery places, comes before shop's in key order.
 	change(t, hub, on(admin, result(roleReview, admin, "", fail)))
 	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
@@ -301,13 +301,13 @@ func TestNothingIsWrittenWhenDiscoveryFails(t *testing.T) {
 		},
 	} {
 		discovery := &asking{RESTMapper: mapper(), failing: map[string]error{appsV1.Group: err}}
-		b.opts.Clusters = fixed{clusterA: mapped{Client: spoke, mapper: discovery}}
-		require.ErrorIs(t, b.compare(t.Context(), clusterA), err, name)
+		b.opts.Client = mapped{Client: spoke, mapper: discovery}
+		require.ErrorIs(t, b.compare(t.Context()), err, name)
 		require.Equal(t, held, versionsOn(t, spoke), name)
 	}
 
-	b.opts.Clusters = fixed{clusterA: spoke}
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b.opts.Client = spoke
+	require.NoError(t, b.compare(t.Context()))
 	written := versionsOn(t, spoke)
 	require.NotEqual(t, held[adminKey], written[adminKey], "what the failed comparisons held back")
 	require.NotEqual(t, held[shopKey], written[shopKey])
@@ -322,8 +322,8 @@ func TestDiscoveryIsAskedOncePerKind(t *testing.T) {
 	put(t, hub, on(widget("w1"), shopPassed), on(widget("w2"), shopPassed), shopPassed, on(shopInTeamB, shopPassed))
 
 	discovery := &asking{RESTMapper: mapper()}
-	b := newBuilder(t, hub, fixed{clusterA: mapped{Client: spoke, mapper: discovery}})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, mapped{Client: spoke, mapper: discovery})
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, map[schema.GroupKind]int{refOf(widget("w1")).GroupKind(): 1, refOf(shop).GroupKind(): 1},
 		discovery.asked)
 }
@@ -354,8 +354,8 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	put(t, hub, append(fixtures(), on(w1, shopPassed), on(shopX, shopPassed), on(adminInTeamA, shopPassed))...)
 	discovery := mapper()
 	var writes int
-	b := newBuilder(t, hub, fixed{clusterA: mapped{Client: counting(spoke, &writes), mapper: discovery}})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, mapped{Client: counting(spoke, &writes), mapper: discovery})
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "no report of any of them")
 
 	// Labelled reports of each, from before, with a pass.
@@ -370,7 +370,7 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 			Results: []clusterv1alpha1.ReportResult{{Source: Source, Policy: cves, Result: clusterv1alpha1.ResultPass}},
 		})))
 	}
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	for key, reason := range map[client.ObjectKey]string{
 		w1Key:           "the kind Widget.example.com isn't served by the cluster's API",
 		shopXKey:        "the kind Deployment.apps is namespaced, and the resource names no namespace",
@@ -386,12 +386,12 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	}
 	held := versionsOn(t, spoke)
 	writes = 0
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, held, versionsOn(t, spoke), "the error row stays the same")
 	require.Zero(t, writes)
 
 	discovery.Add(exampleV1.WithKind(w1.Kind), meta.RESTScopeNamespace)
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	_, c := reportAt(t, spoke, w1Key)
 	require.Equal(t, Build(w1, exampleV1.String(), []fleetv1alpha1.Result{on(w1, shopPassed)}), c)
 }
@@ -401,7 +401,7 @@ func TestTwoResourcesOfOneKindAndNameInTwoGroupsGetTwoReports(t *testing.T) {
 	other.Group = ptr.To(exampleV1.Group)
 	hub, spoke := servers(t)
 	put(t, hub, shopPassed, on(other, shopFailed))
-	require.NoError(t, newBuilder(t, hub, fixed{clusterA: spoke}).compare(t.Context(), clusterA))
+	require.NoError(t, newBuilder(t, hub, spoke).compare(t.Context()))
 
 	_, c := reportAt(t, spoke, shopKey)
 	require.Equal(t, Build(shop, "apps/v1", []fleetv1alpha1.Result{shopPassed}), c)
@@ -419,8 +419,8 @@ func TestTwoResourcesOfOneReportNameGetNone(t *testing.T) {
 	require.Equal(t, key, keyOf(refOf(other)), "the two share a report's name")
 	hub, spoke := servers(t)
 	put(t, hub, on(sliced, result(roleReview, image, "", pass)), on(other, shopPassed))
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	require.Empty(t, keysOn(t, spoke), "never one report of both")
 
 	scope := clusterv1alpha1.ReportScope{APIVersion: exampleV1.String(), Kind: sliced.Kind, Namespace: sliced.Namespace, Name: sliced.Name}
@@ -428,7 +428,7 @@ func TestTwoResourcesOfOneReportNameGetNone(t *testing.T) {
 		Scope: scope, Summary: summary(1, 0, 0, 0, 0),
 		Results: []clusterv1alpha1.ReportResult{{Source: Source, Policy: roleReview, Result: clusterv1alpha1.ResultPass}},
 	})))
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	_, c := reportAt(t, spoke, key)
 	require.Equal(t, Content{
 		Scope: scope, Summary: summary(0, 0, 0, 1, 0),
@@ -450,10 +450,31 @@ func TestAReportWithoutTheLabelIsLeftAlone(t *testing.T) {
 	}
 	require.NoError(t, spoke.Create(t.Context(), handWritten))
 
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, handWritten.ResourceVersion, versionsOn(t, spoke)[client.ObjectKeyFromObject(handWritten)])
+}
+
+// A deleted Spoke's clean-up deletes the reports that the builder wrote into its cluster, Reports and ClusterReports, and
+// leaves a report without the label, which isn't the hub's.
+func TestDeleteManagedDeletesOnlyTheLabelledReports(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	handWritten := &clusterv1alpha1.ResourceReport{
+		ObjectMeta: metav1.ObjectMeta{Namespace: shopKey.Namespace, Name: "deployment-shop"},
+		Scope:      shopScope,
+		Summary:    summary(0, 1, 0, 0, 0),
+		Results:    []clusterv1alpha1.ReportResult{{Source: Source, Policy: cves, Result: clusterv1alpha1.ResultFail}},
+	}
+	require.NoError(t, spoke.Create(t.Context(), handWritten))
+	require.NoError(t, newBuilder(t, hub, spoke).compare(t.Context()))
+	require.Equal(t, []client.ObjectKey{adminKey, client.ObjectKeyFromObject(handWritten), shopKey, viewerKey},
+		keysOn(t, spoke))
+
+	require.NoError(t, DeleteManaged(t.Context(), spoke))
+	require.Equal(t, []client.ObjectKey{client.ObjectKeyFromObject(handWritten)}, keysOn(t, spoke))
+	require.NoError(t, DeleteManaged(t.Context(), spoke), "nothing left to delete")
 }
 
 // A report without the label whose name the hub needs is adopted, so that its create doesn't fail for ever; one that
@@ -477,8 +498,8 @@ func TestAReportOfAWantedNameIsAdopted(t *testing.T) {
 			require.NoError(t, spoke.Create(t.Context(), unlabelled.DeepCopy()))
 
 			var writes int
-			b := newBuilder(t, hub, fixed{clusterA: counting(spoke, &writes)})
-			require.NoError(t, b.compare(t.Context(), clusterA))
+			b := newBuilder(t, hub, counting(spoke, &writes))
+			require.NoError(t, b.compare(t.Context()))
 			metadata, c := reportAt(t, spoke, shopKey)
 			require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, "example.com/owner": "team-a"}, metadata.Labels)
 			require.Equal(t, unlabelled.Annotations, metadata.Annotations)
@@ -486,7 +507,7 @@ func TestAReportOfAWantedNameIsAdopted(t *testing.T) {
 
 			written := versionsOn(t, spoke)
 			writes = 0
-			require.NoError(t, b.compare(t.Context(), clusterA))
+			require.NoError(t, b.compare(t.Context()))
 			require.Equal(t, written, versionsOn(t, spoke))
 			require.Zero(t, writes)
 		})
@@ -496,8 +517,8 @@ func TestAReportOfAWantedNameIsAdopted(t *testing.T) {
 func TestAnEditedReportIsOverwritten(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 
 	var edited clusterv1alpha1.ResourceReport
 	require.NoError(t, spoke.Get(t.Context(), shopKey, &edited))
@@ -506,7 +527,7 @@ func TestAnEditedReportIsOverwritten(t *testing.T) {
 	edited.Annotations = map[string]string{"example.com/note": "edited by hand"}
 	require.NoError(t, spoke.Update(t.Context(), &edited))
 
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	metadata, c := reportAt(t, spoke, shopKey)
 	require.Equal(t, Build(shop, "apps/v1", []fleetv1alpha1.Result{shopPassed, shopFailed}), c)
 	require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, "team": "a"}, metadata.Labels)
@@ -535,11 +556,11 @@ func TestAGoneNamespaceSkipsOnlyItsReport(t *testing.T) {
 		},
 	})
 
-	b := newBuilder(t, hub, fixed{clusterA: lifecycle})
+	b := newBuilder(t, hub, lifecycle)
 	b.opts.Quiet, b.opts.Drift = time.Hour, 10*time.Millisecond // only a drift can queue the cluster again in time
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke))
-	require.Empty(t, b.drifted(t.Context()), "the cluster holds what its comparison left")
+	require.False(t, b.drifted(t.Context()), "the cluster holds what its comparison left")
 	require.Equal(t, clusterA, queued(t, b), "compared again within a drift")
 }
 
@@ -574,10 +595,10 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hub, spoke := servers(t)
 			put(t, hub, shopPassed, viewerPassed, adminWarned)
-			b := newBuilder(t, hub, fixed{clusterA: spoke})
-			require.NoError(t, b.compare(t.Context(), clusterA))
+			b := newBuilder(t, hub, spoke)
+			require.NoError(t, b.compare(t.Context()))
 			remove(t, hub, viewerPassed)
-			require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+			require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 
 			// shop's report holds a pass, under the scope of an older version of its kind, and is to hold a fail: its
 			// update is refused, and admin's comes after it. The report of shop in team-b is to be created and is
@@ -599,7 +620,7 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 				return (key == shopKey || key == inTeamBKey) && (tc.refusesErrorRow || !errorRow)
 			}
 			var writes int // that the spoke takes
-			b.opts.Clusters = fixed{clusterA: interceptor.NewClient(counting(spoke, &writes), interceptor.Funcs{
+			b.opts.Client = interceptor.NewClient(counting(spoke, &writes), interceptor.Funcs{
 				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 					if refuses(obj) {
 						return tc.refusal
@@ -612,8 +633,8 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 					}
 					return c.Update(ctx, obj, opts...)
 				},
-			})}
-			err := b.compare(t.Context(), clusterA)
+			})
+			err := b.compare(t.Context())
 			require.True(t, tc.refused(err), "%v", err)
 			_, c := reportAt(t, spoke, adminKey)
 			require.Equal(t, Build(admin, rbacV1.String(), []fleetv1alpha1.Result{adminFails}), c, "the update after the refused one")
@@ -639,12 +660,12 @@ func TestOneRefusedReportDoesNotStopTheOthers(t *testing.T) {
 			}
 
 			writes = 0
-			err = b.compare(t.Context(), clusterA)
+			err = b.compare(t.Context())
 			require.True(t, tc.refused(err), "%v", err)
 			require.Zero(t, writes, "a report that holds what its refusal leaves is written no more")
 
-			b.opts.Clusters = fixed{clusterA: spoke}
-			require.NoError(t, b.compare(t.Context(), clusterA))
+			b.opts.Client = spoke
+			require.NoError(t, b.compare(t.Context()))
 			_, c = reportAt(t, spoke, shopKey)
 			require.Equal(t, Build(shop, appsV1.String(), []fleetv1alpha1.Result{shopFails}), c)
 			_, c = reportAt(t, spoke, inTeamBKey)
@@ -665,22 +686,22 @@ func TestAnOrphanGoesAfterTwoLooksThoughTheSpokeRefusesAReport(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			hub, spoke := servers(t)
 			put(t, hub, fixtures()...)
-			b := newBuilder(t, hub, fixed{clusterA: spoke})
-			require.NoError(t, b.compare(t.Context(), clusterA))
+			b := newBuilder(t, hub, spoke)
+			require.NoError(t, b.compare(t.Context()))
 			remove(t, hub, shopPassed)
 			remove(t, hub, shopFailed)
-			require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at shop's report
+			require.NoError(t, b.compare(t.Context())) // the first look at shop's report
 
 			// shop's own pass comes back, which its report is to hold alone; viewer's result goes.
 			put(t, hub, shopPassed)
 			remove(t, hub, viewerPassed)
-			b.opts.Clusters = fixed{clusterA: failing(spoke, shopKey, refusal)}
-			require.ErrorIs(t, b.compare(t.Context(), clusterA), refusal)
+			b.opts.Client = failing(spoke, shopKey, refusal)
+			require.ErrorIs(t, b.compare(t.Context()), refusal)
 			require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "after one look at viewer's")
-			require.Equal(t, map[client.ObjectKey]bool{viewerKey: true}, b.orphans[clusterA],
+			require.Equal(t, map[client.ObjectKey]bool{viewerKey: true}, b.orphans,
 				"its own orphans alone: shop's mark goes with its results' return")
-			require.NotContains(t, b.seen, clusterA, "the cluster is left to compare again")
-			require.ErrorIs(t, b.compare(t.Context(), clusterA), refusal)
+			require.Nil(t, b.seen, "the cluster is left to compare again")
+			require.ErrorIs(t, b.compare(t.Context()), refusal)
 			require.Equal(t, []client.ObjectKey{adminKey, shopKey}, keysOn(t, spoke), "after the second")
 		})
 	}
@@ -691,22 +712,22 @@ func TestAnOrphanGoesAfterTwoLooksThoughTheSpokeRefusesAReport(t *testing.T) {
 func TestAFailedWriteDeletesNothingThoughTheSpokeRefusedAReport(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 
 	// shop's update, which the spoke refuses, comes before admin's, which fails.
 	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
 	change(t, hub, on(admin, result(roleReview, admin, "", fail)))
 	refusal := apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified"))
 	failure := errors.New("the spoke API server is gone")
-	b.opts.Clusters = fixed{clusterA: failing(failing(spoke, shopKey, refusal), adminKey, failure)}
-	require.ErrorIs(t, b.compare(t.Context(), clusterA), failure)
+	b.opts.Client = failing(failing(spoke, shopKey, refusal), adminKey, failure)
+	require.ErrorIs(t, b.compare(t.Context()), failure)
 	require.Contains(t, versionsOn(t, spoke), viewerKey)
 
-	b.opts.Clusters = fixed{clusterA: spoke}
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b.opts.Client = spoke
+	require.NoError(t, b.compare(t.Context()))
 	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the next comparison is the second look")
 }
 
@@ -715,12 +736,12 @@ func TestAFailedWriteDeletesNothingThoughTheSpokeRefusedAReport(t *testing.T) {
 func TestAReportChangedBeforeItsDeleteStays(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 
-	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
+	b.opts.Client = interceptor.NewClient(spoke, interceptor.Funcs{
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 			var taken clusterv1alpha1.ResourceReport
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(obj), &taken))
@@ -728,21 +749,21 @@ func TestAReportChangedBeforeItsDeleteStays(t *testing.T) {
 			require.NoError(t, c.Update(ctx, &taken))
 			return c.Delete(ctx, obj, opts...)
 		},
-	})}
-	err := b.compare(t.Context(), clusterA)
+	})
+	err := b.compare(t.Context())
 	require.True(t, apierrors.IsConflict(err), "%v", err)
-	b.opts.Clusters = fixed{clusterA: spoke}
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b.opts.Client = spoke
+	require.NoError(t, b.compare(t.Context()))
 	require.Contains(t, versionsOn(t, spoke), viewerKey, "a report without the label is left alone")
 }
 
 func TestAClusterThatCantBeReadKeepsItsReports(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
 	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
+	require.NoError(t, b.compare(t.Context())) // the first look at viewer's report
 	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
 	change(t, hub, on(admin, result(roleReview, admin, "", fail)))
 	put(t, hub, on(shopTeamB, shopPassed))
@@ -752,39 +773,20 @@ func TestAClusterThatCantBeReadKeepsItsReports(t *testing.T) {
 	// nothing, whatever the other held.
 	failure := errors.New("the spoke API server is gone")
 	for _, failed := range []client.ObjectList{&clusterv1alpha1.ResourceReportList{}, &clusterv1alpha1.ClusterResourceReportList{}} {
-		b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
+		b.opts.Client = interceptor.NewClient(spoke, interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 				if reflect.TypeOf(list) == reflect.TypeOf(failed) {
 					return failure
 				}
 				return c.List(ctx, list, opts...)
 			},
-		})}
-		require.ErrorIs(t, b.compare(t.Context(), clusterA), failure, "%T", failed)
+		})
+		require.ErrorIs(t, b.compare(t.Context()), failure, "%T", failed)
 		require.Equal(t, held, versionsOn(t, spoke), "nothing created, updated or deleted when %T fails", failed)
 	}
-	b.opts.Clusters = fixed{clusterA: spoke}
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	b.opts.Client = spoke
+	require.NoError(t, b.compare(t.Context()))
 	require.NotContains(t, versionsOn(t, spoke), viewerKey, "the next comparison that reads them is the second look")
-}
-
-func TestAClusterThatIsntThereKeepsItsReports(t *testing.T) {
-	hub, spoke := servers(t)
-	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	remove(t, hub, viewerPassed)
-	require.NoError(t, b.compare(t.Context(), clusterA)) // the first look at viewer's report
-	change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
-	held := versionsOn(t, spoke)
-
-	require.NoError(t, b.compare(t.Context(), clusterB), "a cluster that Clusters doesn't give")
-	require.Equal(t, held, versionsOn(t, spoke), "its results wait, and another cluster's reports stay as they are")
-	b.opts.Clusters = fixed{}
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.Equal(t, held, versionsOn(t, spoke))
-	require.NotContains(t, b.seen, clusterA, "its state is dropped")
-	require.NotContains(t, b.orphans, clusterA)
 }
 
 // The spoke allows a request 44 MiB, and the builder writes a report of at most 10000 rows and 8 MiB of them.
@@ -834,36 +836,31 @@ func TestTheSpokeTakesTheLargestReportTheBuilderWrites(t *testing.T) {
 func TestADriftCheckQueuesAClusterWhoseReportsChanged(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := newBuilder(t, hub, fixed{clusterA: spoke})
-	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "before any comparison")
-	require.NoError(t, b.compare(t.Context(), clusterA))
-	require.Empty(t, b.drifted(t.Context()), "after one")
+	b := newBuilder(t, hub, spoke)
+	require.True(t, b.drifted(t.Context()), "before any comparison")
+	require.NoError(t, b.compare(t.Context()))
+	require.False(t, b.drifted(t.Context()), "after one")
 
 	require.NoError(t, spoke.Delete(t.Context(), &clusterv1alpha1.ResourceReport{
 		ObjectMeta: metav1.ObjectMeta{Namespace: viewerKey.Namespace, Name: viewerKey.Name},
 	}))
-	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "a managed report deleted")
-	require.NoError(t, b.compare(t.Context(), clusterA))
+	require.True(t, b.drifted(t.Context()), "a managed report deleted")
+	require.NoError(t, b.compare(t.Context()))
 	require.Contains(t, versionsOn(t, spoke), viewerKey, "the next comparison writes it again")
-	require.Empty(t, b.drifted(t.Context()))
+	require.False(t, b.drifted(t.Context()))
 
 	var relabelled clusterv1alpha1.ClusterResourceReport
 	require.NoError(t, spoke.Get(t.Context(), adminKey, &relabelled))
 	relabelled.Labels["example.com/reviewed"] = "yes"
 	require.NoError(t, spoke.Update(t.Context(), &relabelled))
-	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "a managed report given another label")
+	require.True(t, b.drifted(t.Context()), "a managed report given another label")
 
-	b.opts.Clusters = fixed{clusterA: interceptor.NewClient(spoke, interceptor.Funcs{
+	b.opts.Client = interceptor.NewClient(spoke, interceptor.Funcs{
 		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
 			return errors.New("the spoke API server is gone")
 		},
-	})}
-	require.Equal(t, []string{clusterA}, b.drifted(t.Context()), "a list that fails")
-	b.opts.Clusters = unreachable{}
-	require.Empty(t, b.drifted(t.Context()), "Clients failing")
-	b.opts.Clusters = fixed{}
-	require.Empty(t, b.drifted(t.Context()), "a cluster that isn't there")
-	require.NotContains(t, b.seen, clusterA, "its state is dropped")
+	})
+	require.True(t, b.drifted(t.Context()), "a list that fails")
 }
 
 // failing returns a client of c whose creates and updates of the report of key fail with err.

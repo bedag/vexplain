@@ -33,12 +33,12 @@ kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,sco
 
 Each kind's name says whose server holds it, so `kubectl get evidence` or `kubectl get report` finds nothing of vexplain's. A report that would be too large
 for the spoke keeps the most cautious results, failures first, and its summary still counts every result. The hub
-writes the reports of its own cluster; remote spokes' come with phase 6. It needs Kubernetes 1.34 or later: from 1.34
-the garbage collector never deletes a result that the engine has just given to a re-created playbook.
+writes each cluster's reports into that cluster. It needs Kubernetes 1.34 or later: from 1.34 the garbage collector
+never deletes a result that the engine has just given to a re-created playbook.
 
 Phase 3 moved the collectors to the collector API `vexplain.collector.v1alpha2`, and they deliver the evidence now.
 vexplain checks each record that a collector delivers against what the collector declared, and writes it into the
-spoke API server of the collector's cluster. The hub copies its own cluster's records into the hub API server, and asks
+spoke API server of the collector's cluster. The hub copies every cluster's records into the hub API server, and asks
 the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the
 engine and the Playbook controller read, comes from the collectors' heartbeats: each Collector's status, which the hub
 keeps as a `CollectorHeartbeat`, and which turns unavailable once the collector is out of reach, its records stale
@@ -53,18 +53,33 @@ kubectl get spokeevidences -l cluster.vexplain.bedag.ch/source=workloads
 On the hub, `hubevidences` holds the fleet's evidence, with each record's cluster. [How to write a collector](docs/collectors.md) describes the
 contract and the built-in collectors.
 
-- In every mode, the manager runs the controllers of `OperatorConfig` and `Collector`, which reads
-  `CollectorRuntimeConfig`, and the collectors' streams, with the role `manager-role`. In the modes that run the hub,
-  the default `HubAndSpoke` and `Hub`, it also runs the controllers of `Spoke`, `Rule`, `Playbook` and `AgentProfile`,
-  the engine, the report builder, the copier of its own cluster's evidence, the collectors' operations and the triage
-  controller, with the role `manager-hub`. The default and hub installs bind the manager both roles, and the spoke
-  install only `manager-role`, so a spoke's manager holds no hub rights but one: `manager-role` grants nothing on the
-  `fleet` and `triage` groups, nor on Rules, Playbooks, Spokes, ModelConfigs and AgentProfiles, and until phase 6 it
-  still grants get and patch on the APIServices of both API groups by name, the hub's
-  `v1alpha1.fleet.vexplain.bedag.ch` among them.
+- The manager runs in one of two modes, `Hub` or `Spoke`, which its `--mode` names; there is no default. In both it
+  runs the controller of `Collector`, which reads `CollectorRuntimeConfig`, and the collectors' streams, for the
+  Collectors of its own role, with the role `manager-role`. In `Spoke` it also runs the controller of `OperatorConfig`.
+  In `Hub` it also runs the controllers of `Spoke`, `Rule`, `Playbook` and `AgentProfile`, the workers of each Spoke,
+  the engine, the collectors' operations and the triage controller, with the role `manager-hub` besides.
+  `manager-role` grants nothing on the `fleet` and `triage` groups, nor on Rules, Playbooks, Spokes, ModelConfigs and
+  AgentProfiles, and gets and patches the APIService `v1alpha1.cluster.vexplain.bedag.ch` alone; `manager-hub` gets and
+  patches `v1alpha1.fleet.vexplain.bedag.ch`.
 - A `Rule` reports Ready once it compiles, and a `Playbook` once the engine has loaded the hub's evidence and compiled
   it.
-- [`docs/remote-spokes.md`](docs/remote-spokes.md) describes the system as it was before V1, and phase 6 rewrites it.
+
+Phase 6 added remote spokes. Every cluster, the hub's own included, runs a spoke: a manager in the mode `Spoke`, which
+deploys the cluster's Collectors of the role `Spoke`, and the spoke API server. The hub runs a manager in the mode
+`Hub`, with the hub API server, the Collectors of the role `Hub`, the engine and the triage plane. The hub has a `Spoke`
+for each cluster, named after it, and reaches the cluster only through its kube-apiserver, with the token of the
+ServiceAccount `vexplain-hub` there, which the hub renews itself. For each Ready Spoke it runs a set of workers, which
+copy the cluster's records into the hub, keep its collectors' heartbeats, read its namespaces and write its reports.
+The default install puts both managers on one cluster, the hub in `vexplain-hub` and the spoke in `vexplain-system`,
+with the Spoke `local` of that cluster:
+
+```sh
+kubectl get spokes
+```
+
+A cluster out of reach keeps its reports and its results, and its records go stale, so the findings that rest on them
+are held open, never passed. [Remote spokes](docs/remote-spokes.md) walks through installing, adding a cluster and
+removing one.
 
 Phase 7 added the triage plane. A playbook with a `triage` section sends the findings that its rules leave open to an
 agent, once an Investigation selects them. The agent works through `vexplain-mcp`, which gives it the case, reads
@@ -125,12 +140,13 @@ You need Go 1.26, docker, kind and kubectl.
 make test                      # unit and envtest tests
 make lint                      # golangci-lint and the comment check
 make test-postgres             # the SQL store's and the API server's tests against a throwaway PostgreSQL in docker
-make test-e2e                  # end-to-end tests on their own kind cluster
+make test-e2e                  # end-to-end tests on two kind clusters of their own
 make deploy IMG=<image> APISERVER_IMG=<image>   # deploy vexplain to the current cluster
 ```
 
-The default and hub installs run both API servers, and the spoke install runs the spoke's. Each has a volume claim of
-10 GiB. `make undeploy` removes the APIServices first.
+The default install runs both API servers, the hub install the hub's, and the spoke install the spoke's. Each has a
+volume claim of 10 GiB. `make undeploy` removes the Spokes first, then the Collectors, then the APIServices, and then
+the rest.
 
 `make deploy` also deploys the five built-in Collectors, under their default image names such as `scanner:latest`
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which
@@ -139,16 +155,19 @@ the collector fills by download and updates every six hours.
 The default and hub installs also deploy the triage plane's `vexplain-mcp`, `vexplain-agent` and advisories server, under
 `mcp:latest`, `agent:latest` and `advisories:latest` unless `MCP_IMG`, `AGENT_IMG` and `ADVISORIES_IMG` name others.
 
-`make test-e2e` runs on a kind cluster of its own, with its own kubeconfig, `bin/kind-e2e.kubeconfig`, and a local
-registry, `vexplain-e2e-registry` on `127.0.0.1:5001`. A passing run deletes the cluster, the kubeconfig and the
+`make test-e2e` runs on two kind clusters of its own, the hub's `vexplain-test-e2e` and a remote one,
+`vexplain-test-e2e-b`, each with its own kubeconfig, `bin/kind-e2e.kubeconfig` and `bin/kind-e2e-b.kubeconfig`, and a
+local registry, `vexplain-e2e-registry` on `127.0.0.1:5001`. A passing run deletes the clusters, the kubeconfigs and the
 registry, and `make cleanup-test-e2e` deletes them after a failing one. `KIND_CLUSTER` and `E2E_KUBECONFIG` name another
-cluster and kubeconfig, to run a second checkout's suite beside this one. Run `make help` for every target.
+cluster and kubeconfig, to run a second checkout's suite beside this one, and the remote cluster's names follow them
+with `-b`. Run `make help` for every target.
 
 ## Documentation
 
 - [Architecture](docs/design/architecture.md) and the [data plane](docs/design/data-plane.md)
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
+- [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
 - [Decision records](docs/decisions/README.md)
 - [Implementation plans](docs/plans/), one per phase
 - [AGENTS.md](AGENTS.md), the conventions for contributors and coding agents

@@ -17,16 +17,22 @@ limitations under the License.
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 )
+
+const inClusterField = "inCluster"
 
 // These specs check the schema of the Spoke against the API server. Its name is the cluster's name, so the name is
 // checked too.
@@ -41,10 +47,84 @@ var _ = Describe("Spoke API", func() {
 		}
 	}
 
-	It("refuses a Spoke without credentialsSecretRef", func() {
-		err := k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"), map[string]any{}))
+	It("takes a Spoke with inCluster alone, and refuses none or both credentials", func() {
+		inCluster := map[string]any{"serviceAccountRef": map[string]any{"namespace": "vexplain-system", nameField: "vexplain-hub"}}
+		secret := map[string]any{nameField: "spoke-credentials"}
+		const message = "exactly one credential"
 
-		Expect(err).To(refusedWith("spec.credentialsSecretRef"))
+		createObject(rawObject("Spoke", apiName("cluster-a"), map[string]any{inClusterField: inCluster}))
+		Expect(k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"), map[string]any{}))).To(refusedWith(message))
+		Expect(k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"),
+			map[string]any{inClusterField: inCluster, "credentialsSecretRef": secret}))).To(refusedWith(message))
+	})
+
+	It("refuses an inCluster account whose namespace is no DNS label", func() {
+		err := k8sClient.Create(ctx, rawObject("Spoke", apiName("cluster-a"), map[string]any{
+			inClusterField: map[string]any{"serviceAccountRef": map[string]any{"namespace": "Team_A", nameField: "vexplain-hub"}}}))
+
+		Expect(err).To(refusedWith("spec.inCluster.serviceAccountRef.namespace"))
+	})
+
+	It("prints the Spoke's collectors", func() {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "crd", "bases", "config.vexplain.bedag.ch_spokes.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var crd struct {
+			Spec struct {
+				Versions []struct {
+					Columns []struct {
+						Name     string `json:"name"`
+						JSONPath string `json:"jsonPath"`
+						Priority int    `json:"priority"`
+					} `json:"additionalPrinterColumns"`
+				} `json:"versions"`
+			} `json:"spec"`
+		}
+		Expect(yaml.Unmarshal(data, &crd)).To(Succeed())
+
+		type column struct {
+			Name, JSONPath string
+			Priority       int
+		}
+		got := make([]column, 0, len(crd.Spec.Versions[0].Columns))
+		for _, c := range crd.Spec.Versions[0].Columns {
+			got = append(got, column{c.Name, c.JSONPath, c.Priority})
+		}
+		const collectors = `.status.conditions[?(@.type=="CollectorsAvailable")]`
+		Expect(got).To(Equal([]column{
+			{"Ready", `.status.conditions[?(@.type=="Ready")].status`, 0},
+			{"Reason", `.status.conditions[?(@.type=="Ready")].reason`, 0},
+			{"Collectors", collectors + ".reason", 0},
+			{"Available", ".status.availableCollectors", 0},
+			{"Message", collectors + ".message", 1},
+			{"Age", ".metadata.creationTimestamp", 0},
+		}))
+	})
+
+	It("keeps the status that summarises the Spoke's collectors", func() {
+		obj := spokeNamed(apiName("cluster-a"))
+		createObject(obj)
+		renewed := metav1.NewTime(time.Date(2026, 12, 10, 9, 12, 0, 0, time.Local))
+		want := []configv1alpha1.SpokeCollector{{Name: "workloads", Version: ptr.To("0.3.1"),
+			Roles: []configv1alpha1.SpokeCollectorRole{{Role: configv1alpha1.CollectorRoleSpoke,
+				State: configv1alpha1.CollectorStreamLive, RenewTime: &renewed, Available: metav1.ConditionFalse}}}}
+
+		// The API server's answer to the update holds what it stored, so a pruned field is missing from it. The
+		// retry is for the Spoke controller's own status writes, which this suite's manager runs.
+		var got configv1alpha1.Spoke
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
+			got.Status.AvailableCollectors = ptr.To("3/4")
+			got.Status.Collectors = want
+			got.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionCollectorsAvailable,
+				Status: metav1.ConditionFalse, Reason: configv1alpha1.ReasonCollectorsUnavailable,
+				Message: "workloads: late", LastTransitionTime: renewed}}
+			g.Expect(k8sClient.Status().Update(ctx, &got)).To(Succeed())
+		}).Should(Succeed())
+
+		Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("3/4")))
+		Expect(got.Status.Collectors).To(Equal(want))
+		Expect(got.Status.Conditions).To(HaveLen(1))
+		Expect(got.Status.Conditions[0].Reason).To(Equal(configv1alpha1.ReasonCollectorsUnavailable))
 	})
 
 	It("accepts a Spoke with labels", func() {

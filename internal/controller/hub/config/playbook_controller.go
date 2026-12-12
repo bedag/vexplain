@@ -18,6 +18,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -25,6 +26,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,8 +39,8 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
-	configcontroller "github.com/bedag/vexplain/internal/controller/config"
 	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/internal/text"
 )
 
 const (
@@ -73,6 +75,9 @@ type PlaybookReconciler struct {
 	Kinds   playbook.Kinds
 	Plans   PlanSink
 	Changes <-chan event.GenericEvent // playbooks to compile again, since the catalog changed; nil: none
+	// Clusters receives when the clusters whose discovery Kinds knows changed, which can change any playbook's kinds:
+	// every playbook compiles again then; nil: never.
+	Clusters <-chan struct{}
 }
 
 // The controller reads Playbooks and the Rules that they name, and writes only the Playbooks' status.
@@ -90,8 +95,11 @@ type PlaybookReconciler struct {
 // Until the catalog has loaded, it compiles nothing and looks again after catalogWait, since a type that the catalog
 // doesn't know yet reads as one that nothing produces. Meanwhile a Playbook without a status gets Ready Unknown, with
 // reason CatalogLoading, and Reconciling, since kstatus reads an object without a status as current; one that has a
-// status keeps it, so that a start of the manager changes no status. An error of Kinds, such as a failed discovery of a
-// cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again.
+// status keeps it, so that a start of the manager changes no status. While Kinds can't say yet whether a kind exists,
+// since the hub hasn't read yet what a Spoke's cluster serves, it sets no plan and looks again after kindWait, alike,
+// with reason ClustersLoading and the clusters' names. Another error of Kinds, such as a failed discovery of a
+// cluster's API, says nothing of the kinds, so it is returned, and the playbook compiled again; one that says that the
+// hub has no Spoke makes a plan that isn't Ready, which says so.
 func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pb configv1alpha1.Playbook
 	if err := r.Get(ctx, req.NamespacedName, &pb); err != nil {
@@ -101,17 +109,8 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !r.Catalog.Synced() {
-		if pb.Status.ObservedGeneration == nil {
-			loading := metav1.Condition{
-				Status: metav1.ConditionUnknown, Reason: configv1alpha1.ReasonCatalogLoading,
-				Message: "the engine hasn't loaded the hub's evidence yet", ObservedGeneration: pb.Generation,
-			}
-			if err := configcontroller.WriteReady(ctx, r.Client, &pb, &pb.Status.Conditions,
-				&pb.Status.ObservedGeneration, pb.Generation, loading, conditions.Reconciling, false); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{RequeueAfter: catalogWait}, nil
+		return r.wait(ctx, &pb, configv1alpha1.ReasonCatalogLoading, "the engine hasn't loaded the hub's evidence yet",
+			catalogWait)
 	}
 	generation := r.Plans.CatalogGeneration()
 	byName := make(map[string]*configv1alpha1.Rule, len(pb.Spec.Rules))
@@ -125,6 +124,10 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		}
 	}
 	plan, err := playbook.Compile(&pb, byName, r.Catalog, generation, r.Kinds)
+	if errors.Is(err, playbook.ErrUnread) {
+		// A Spoke that is never Ready leaves its cluster unread for as long.
+		return r.wait(ctx, &pb, configv1alpha1.ReasonClustersLoading, err.Error(), kindWait)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -134,7 +137,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	readiness := plan.Readiness()
 	ready := metav1.Condition{
-		Status: metav1.ConditionFalse, Reason: readiness.Reason, Message: configcontroller.CutChars(readiness.Message),
+		Status: metav1.ConditionFalse, Reason: readiness.Reason, Message: text.TruncateChars(readiness.Message),
 		ObservedGeneration: pb.Generation,
 	}
 	if readiness.Ready {
@@ -144,7 +147,7 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	pb.Status.UnfedRules = readiness.Unfed
 	// A playbook that isn't Ready can't run until it, a Rule that it names or the collectors change: the controller is
 	// stalled.
-	if err := configcontroller.WriteReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
+	if err := conditions.WriteReady(ctx, r.Client, &pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
 		pb.Generation, ready, conditions.Stalled, unfedChanged); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -158,6 +161,21 @@ func (r *PlaybookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		wait = catalogWait
 	}
 	return ctrl.Result{RequeueAfter: wait}, nil
+}
+
+// wait gives a Playbook without a status Ready Unknown, with reason and message, and Reconciling, while the controller
+// can't compile it yet, and looks again after the time given.
+func (r *PlaybookReconciler) wait(ctx context.Context, pb *configv1alpha1.Playbook, reason, message string,
+	after time.Duration) (ctrl.Result, error) {
+	if pb.Status.ObservedGeneration == nil {
+		waiting := metav1.Condition{Status: metav1.ConditionUnknown, Reason: reason,
+			Message: text.TruncateChars(message), ObservedGeneration: pb.Generation}
+		if err := conditions.WriteReady(ctx, r.Client, pb, &pb.Status.Conditions, &pb.Status.ObservedGeneration,
+			pb.Generation, waiting, conditions.Reconciling, false); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: after}, nil
 }
 
 // playbooksNaming maps a Rule to the playbooks that name it.
@@ -201,5 +219,32 @@ func (r *PlaybookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Changes != nil {
 		b = b.WatchesRawSource(source.Channel(r.Changes, &handler.EnqueueRequestForObject{}))
 	}
+	if r.Clusters != nil {
+		b = b.WatchesRawSource(source.Func(r.watchClusters))
+	}
 	return b.Complete(r)
+}
+
+// watchClusters queues every Playbook into q each time Clusters receives, until ctx ends. A playbook under way when it
+// receives is compiled again after, so none keeps kinds read before the change.
+func (r *PlaybookReconciler) watchClusters(ctx context.Context,
+	q workqueue.TypedRateLimitingInterface[reconcile.Request]) error {
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.Clusters:
+			}
+			var list configv1alpha1.PlaybookList
+			if err := r.List(ctx, &list); err != nil {
+				logf.FromContext(ctx).Error(err, "Could not list the Playbooks to compile again for a change of the clusters")
+				continue
+			}
+			for i := range list.Items {
+				q.Add(reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+			}
+		}
+	}()
+	return nil
 }

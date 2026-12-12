@@ -2,7 +2,9 @@
 
 - **Status:** approved by the owner on 2026-11-27. It replaces the earlier designs as the source of truth for V1. The
   amendments of 2026-12-10, from the owner's data-plane design session, were approved by the owner that day: the names of the
-  kinds in section 8, the hub's reading of the spokes' Collectors in section 5, and section 11.
+  kinds in section 8, the hub's reading of the spokes' Collectors in section 5, and section 11. The amendments of
+  2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections 4,
+  5, 6 and 11.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract
   between collectors and vexplain. The triage plane and metrics follow as designs of their own.
@@ -95,11 +97,11 @@ playbooks, to be read when the triage plane is designed.
 | Part | Plane | Runs on | Does |
 |---|---|---|---|
 | Collectors | data | spokes or hub | Packages called over gRPC that deliver evidence, which vexplain writes; they offer no tools to the agent. Stream collectors watch a cluster; operation collectors are asked for one subject, such as an image to scan |
-| Spoke controller | data | every cluster | Runs its cluster's collectors and keeps their evidence in the spoke API server |
+| Spoke manager | data | every cluster | Runs its cluster's Spoke-role collectors and keeps their evidence in the spoke API server |
 | Spoke API server | data | every cluster | Serves that cluster's evidence and its reports (`cluster.vexplain.bedag.ch`) |
-| Hub controller | data | hub | Copies each spoke's evidence, runs operation collectors such as the scanner, runs the engine, writes reports into each spoke |
-| Engine | data | hub, in the hub controller | Runs each playbook once per subject and stores the results |
-| Report builder | data | hub, in the hub controller | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
+| Hub manager | data | hub | Runs a set of workers per Spoke, which copies that cluster's evidence and writes its reports; runs the Hub-role collectors, such as the scanner, and the engine |
+| Engine | data | hub, in the hub manager | Runs each playbook once per subject and stores the results |
+| Report builder | data | hub, in each Spoke's workers | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
 | Hub API server | data | hub | Serves the fleet's evidence, the results and the fleet view (`fleet.vexplain.bedag.ch`) |
 | Triage controller | triage | hub, in the hub's manager | Selects open cases for Investigations, hands them to runners over A2A, and records each run's outcome in an Assessment |
 | `vexplain-mcp` | triage | hub | The agent's only way to evidence and tools; writes the ledger and checks every proposal |
@@ -109,55 +111,66 @@ playbooks, to be read when the triage plane is designed.
 The spoke and hub API servers are one binary in two modes. Both are Kubernetes aggregated API servers: kubectl, RBAC
 and watch work as for any resource, while their data stays out of etcd.
 
-The controllers only the hub runs, which are Rule, Playbook, Spoke, the engine and the report builder, have a package
-tree and a role of their own, `manager-hub`; section 5 says why.
+The hub manager and the spoke manager are two Deployments, each with a package tree, a role and a namespace of its
+own; section 5 says why.
 
 ## 5. Where it runs: hub and spokes
 
 ```mermaid
 flowchart TB
   subgraph hubcluster[Hub cluster]
-    HC[Hub controller and engine] --> HA[(Hub API server)]
-    SC0[Spoke controller] --> SA0[(Spoke API server)]
-    HC -->|pull evidence, write reports| SA0
+    subgraph hubns[vexplain-hub]
+      HC[Hub manager: engine, workers per Spoke] --> HA[(Hub API server)]
+    end
+    K0[kube-apiserver]
+    subgraph spokens0[vexplain-system]
+      SC0[Spoke manager] --> SA0[(Spoke API server)]
+    end
+    HC -->|Spoke of its own cluster| K0 --> SA0
   end
   subgraph remote[Remote cluster]
-    SC1[Spoke controller] --> SA1[(Spoke API server)]
+    K1[kube-apiserver]
+    subgraph spokens1[vexplain-system]
+      SC1[Spoke manager] --> SA1[(Spoke API server)]
+    end
+    K1 --> SA1
   end
-  HC -->|pull evidence, write reports| SA1
+  HC -->|Spoke of the remote cluster| K1
 ```
 
-The diagram shows the target, which phase 6 builds. Until then the hub pulls evidence from no spoke, writes its own
-cluster's reports from the manager, as the bullet on the manager's credential says, and writes none into a remote
-cluster.
-
-- **Every cluster runs a spoke,** the hub's own cluster included. The hub reaches each cluster's spoke the same way:
-  through that cluster's Kubernetes API, with the same client and the same credential. Red Hat ACM's `local-cluster`
-  and RHACS's secured cluster beside Central work the same way. This is the target; it lands in phase 6, and the bullet
-  on the manager's credential says what holds until then.
-- **Hub and spoke are separate controllers,** each with its own API server and store. Hub code never imports spoke
-  code; a lint rule checks it. The versioned API of the spoke's group is the only contract between them. Today they
-  are separate packages with separate roles in one manager process by default; in phase 6 they become separate
-  Deployments.
-- **The hub's controllers have a package tree and a role of their own.** The controllers only the hub runs (Rule,
-  Playbook, Spoke, the engine and the report builder) live apart, with the role `manager-hub`. What every mode runs,
-  the OperatorConfig controller and the Collector deployer (a hub runs collectors too), keeps the manager's role, so
-  a spoke-only manager holds no hub rights but one: until phase 6, the manager's role still grants get and patch on
-  both APIServices, the spoke's and the hub's, by name, since the code that sets the APIServices' CA bundles runs in
-  every mode and names both. In phase 6 they run as two Deployments, and the hub's own cluster becomes a cluster entry like any other, with
-  labels of its own **[call]**.
+- **Every cluster runs a spoke and has a `Spoke` on the hub,** the hub's own included. The hub reaches each through
+  that cluster's kube-apiserver, with that Spoke's credential: the same client, the same workers and the same reports
+  for every cluster ([decision 0012](../decisions/0012-hub-and-spoke.md),
+  [0024](../decisions/0024-reach-through-kube-apiserver.md)). Red Hat ACM's `local-cluster` and RHACS's secured cluster
+  beside Central work the same way.
+- **A Spoke's credential is a narrow ServiceAccount's token,** `vexplain-hub` on its cluster, which lives a day and
+  which the hub renews at half its lifetime. A remote cluster's admin gives the first token; the install declares the
+  Spoke of the hub's own cluster, whose token the hub requests itself
+  ([0025](../decisions/0025-a-spoke-for-every-cluster.md)).
+- **Hub and spoke are separate controllers, in two Deployments,** each with its own API server and store: the hub's
+  manager in mode `Hub`, the spoke's in mode `Spoke`. Lint rules keep the hub's controllers from importing the
+  spoke's API server and `internal/controller/config`, and keep what every mode runs from importing the hub's
+  controllers. The versioned API of the spoke's group, and the status of its Collectors, are the only contract between
+  them.
+- **Each install has a namespace that its admin chooses,** `vexplain-hub` and `vexplain-system` by default, so that
+  `vexplain-system` looks the same on every cluster and the spoke's manager can't read the hub's Secrets. One name
+  for both puts them together, at that cost.
+- **The hub's controllers have a package tree and a role of their own.** Rule, Playbook, Spoke, the engine, the
+  workers of each Spoke and the triage controller live apart, with the role `manager-hub`. The spoke's manager runs
+  the OperatorConfig controller and the Collector deployer under `manager-role`, and holds no hub rights. Each
+  manager deploys the Collectors whose `spec.role` it runs, with one and the same deployer.
+- **The hub runs a set of workers per Spoke, while the Spoke is Ready:** the copier, the heartbeat writer, the report
+  builder and the Namespace watch of that cluster. A cluster out of reach holds up only its own set, and its records
+  go stale once its collectors' grace has passed ([0026](../decisions/0026-workers-per-spoke.md)).
 - **The hub connects out; spokes never call the hub.** The hub watches each spoke's evidence, reports, namespaces and
   Collectors, whose status says what each collector declares and whether its streams are alive, and writes each
   spoke's reports. Its credential on a spoke allows exactly that. No spoke holds a credential for the
   hub.
-- **Until phase 6 builds remote spokes on this path,** the hub writes its own cluster's reports with the manager's
-  credential, whose role `manager-hub` holds the report writes and is bound only by the installs that run the hub, not
-  by a spoke's, and lists those reports to compare them rather than watching them **[call]**.
 - **The hub decides.** It runs every playbook, so each subject is judged once for the fleet and the engine runs in one
   place.
 - **Collectors run where their data is:** stream collectors on each spoke, watching its cluster; operation
-  collectors that pull images or query databases on the hub, once for the fleet. The [collector API](collector-api.md)
-  settles the details.
+  collectors that pull images or query databases on the hub, once for the fleet. The
+  [collector API](collector-api.md) settles the details.
 
 When the hub is down, owners still read their reports from their spoke; the reports stop changing until it is back.
 
@@ -170,6 +183,7 @@ When the hub is down, owners still read their reports from their spoke; the repo
 | A spoke's reports | spoke API server | the hub, which writes them again |
 | Copies of every spoke's evidence, and the evidence the hub produces (scans, SBOMs) | hub API server | the spokes, and scanning again |
 | What each cluster's collectors declare, and whether they are available: in each Collector's status, and on the hub as `CollectorHeartbeat`s | Collector CRDs; hub API server | each cluster's manager asking its collectors |
+| The hub's token for each cluster | a Secret in the hub's namespace, which the cluster's Spoke owns | a remote cluster's admin; for the hub's own cluster, its TokenRequest API |
 | Results and the fleet view | hub API server | running the playbooks again |
 | Investigations, Assessments, Verdicts | CRDs | can't be rebuilt without model calls and reviews |
 | The agent's ledger | hub API server, kept store | can't be rebuilt |
@@ -266,6 +280,11 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
   own Deployments; the `default` CollectorRuntimeConfig, or the one a Collector names, places each collector's
   Deployment; the scanner's `scanPod` setting places its scan Jobs. vexplain ships no node selector, since a node pool's
   label is the platform's own.
+- **Three installs** ([0012](../decisions/0012-hub-and-spoke.md)): `config/default` on the hub's cluster, with both
+  managers and the Spoke of the hub's own cluster, under the cluster's name, which an admin who changes it patches in
+  the OperatorConfig and the Spoke alike; `config/spoke` on
+  every other cluster; `config/hub` alone for a hub that doesn't watch its own cluster. Each install's namespace is its
+  admin's to choose. Uninstalling deletes the Spokes before the managers, since a Spoke's finalizer needs the hub's.
 - **Every sample rule and playbook turns Ready on a plain install:** they read only evidence that the built-in
   collectors make. The other samples, such as a Spoke or a ModelConfig, are examples to fill in with an admin's own
   endpoints and keys.
@@ -277,4 +296,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Data plane](data-plane.md) | Evidence, rules, playbooks, the engine, results, reports, the API servers |
 | [Collector API](collector-api.md) | The collector contract: the package, streams, operations, schedules, feeds, the record, kinds and the catalog |
 | [Triage plane](triage-plane.md) | Investigations, Cases, Assessments, Verdicts, `vexplain-mcp`, A2A runners and review |
+| [Remote spokes](remote-spokes.md) | Phase 6: every cluster as a Spoke, the hub's workers per Spoke, a cluster out of reach, the two Deployments and the installs |
 | Metrics | What the fleet's metrics count, once the fleet view exists |

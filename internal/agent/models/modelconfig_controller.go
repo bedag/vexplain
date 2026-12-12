@@ -357,7 +357,7 @@ func (r *ModelConfigReconciler) clientConfig(ctx context.Context, obj *configv1a
 // carry the label, so the rule is a Role in that namespace, and the cache lists and watches and sends no get. A rule
 // can't name a label, so the role reaches every Secret of the namespace, and the cache's selector keeps the others out
 // of the process.
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=list;watch,namespace=vexplain-hub
 
 // apiKey reads the API key that ref names from its Secret in the operator's namespace. The key is
 // an llm.Secret from the moment it is read, so that it never enters a log line, a condition, an

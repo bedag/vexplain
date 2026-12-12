@@ -41,6 +41,25 @@ import (
 // These specs check what the deployer makes for a Collector, through the manager that the suite starts: the objects
 // of the collector's contract and their hardened defaults. envtest runs no controller of Deployments, so no pod runs.
 var _ = Describe("Deploying a collector", func() {
+	It("leaves the other role's Collectors alone when two managers share a cluster", func() {
+		deployedIn := func(name, namespace string) bool {
+			err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: certs.ServiceName(name)}, &appsv1.Deployment{})
+			return err == nil
+		}
+		hubSpec := helloSpec("")
+		hubSpec.Role = configv1alpha1.CollectorRoleHub
+		hubName := newCollector(hubSpec)
+		spokeName := newCollector(helloSpec(""))
+
+		Eventually(func() bool { return deployedIn(hubName, hubNamespace) }, deployTimeout, deployPoll).Should(BeTrue(),
+			"the hub's deployer runs the Hub-role Collector")
+		Eventually(func() bool { return deployedIn(spokeName, operatorNamespace) }, deployTimeout, deployPoll).Should(BeTrue(),
+			"the spoke's deployer runs the Spoke-role one")
+		Consistently(func() bool {
+			return deployedIn(hubName, operatorNamespace) || deployedIn(spokeName, hubNamespace)
+		}, 3*time.Second, deployPoll).Should(BeFalse(), "neither deployer runs the other role's Collector")
+	})
+
 	It("keeps a TLS Secret, a service account, a Service and a Deployment for the Collector, labelled and owned by it", func() {
 		name := newCollector(helloSpec(""))
 		var collector configv1alpha1.Collector

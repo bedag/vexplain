@@ -33,7 +33,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -62,6 +61,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -560,7 +560,7 @@ func startGuarded(t *testing.T, invoker operations.Invoker, clk clock.WithTicker
 			Produces: []string{playbooktest.KnownExploited}, When: sdkcollector.WhenOnRequest}},
 	}}
 	kev := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: knownExploited},
-		Spec: configv1alpha1.CollectorSpec{GraceSeconds: ptr.To[int32](3600)}}
+		Spec: configv1alpha1.CollectorSpec{Role: configv1alpha1.CollectorRoleHub, GraceSeconds: ptr.To[int32](3600)}}
 	// The heartbeat of the hub's collector declares as declared does, with its stream of the hub.
 	vulnerability := playbooktest.APIKind(playbooktest.Vulnerability)
 	hubsOwn := heartbeatOf(knownExploited, 3600, configv1alpha1.CollectorCapabilities{
@@ -768,8 +768,8 @@ func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
 	config, c := serveBeating(t)
 	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
 	spokes := controllertest.NewFakeInformer()
-	h := startWithSpokes(t, config, Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: production}}},
-		spokes, controllertest.NewFakeInformer(controllertest.Synced))
+	h, _ := startWithSpokes(t, config, Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: production}}},
+		spokes)
 	h.SetPlan(compile(t, inProduction(playbooktest.RoleReview()), playbooktest.NewCatalog()))
 	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
 		"a run starts before the Spokes' informer has synced")
@@ -785,97 +785,51 @@ func TestTheRunsWaitForTheSpokesAndFollowTheirChanges(t *testing.T) {
 		"the relabelled cluster queues the role review")
 }
 
-// Without places of its own, the hub reads the labels of its own cluster's Namespaces from the manager's cache: a
-// Namespace that appears, goes or changes its labels queues the playbooks that match namespaces. Any other change of a
-// Namespace changes no label, and a playbook that doesn't match namespaces is queued by none.
-func TestAChangedNamespaceQueuesThePlaybooksThatMatchNamespaces(t *testing.T) {
+// NamespacesChanged queues the subjects of the playbooks that match namespaces whose records come from the cluster, and
+// no other: a playbook that doesn't match namespaces is queued by none.
+func TestNamespacesChangedQueuesThePlaybooksThatMatchNamespaces(t *testing.T) {
 	config, _ := serveHub(t)
-	h := idleHub(t, config, Options{})
+	h := idleHub(t, config, Options{Registry: clusters.NewRegistry()})
 	h.engine.SetPlan(compile(t, inProductionNamespaces(playbooktest.CVEs()), playbooktest.NewCatalog()))
 	h.engine.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	h.engine.Put(playbook.Record{Name: "presence", Type: playbooktest.Presence, Cluster: clusterA, Subject: image})
 	h.engine.Put(playbook.Record{Name: "grants-" + viewer, Type: playbooktest.Grants, Cluster: clusterA, Subject: role(viewer)})
-	created := namespaceOf(teamA, nil)
-	relabelled := namespaceOf(teamA, production)
-	annotated := relabelled.DeepCopy()
-	annotated.Annotations = map[string]string{"example.com/note": "annotated"}
-	moved := annotated.DeepCopy()
-	moved.ResourceVersion = "2" // a change of its status, which a watch of its metadata shows by the version alone
-	events := h.namespaceEvents()
-	for _, tc := range []struct {
-		name   string
-		event  func()
-		queued bool
-	}{
-		{"a new Namespace", func() { events.OnAdd(created, false) }, true},
-		{"a changed label", func() { events.OnUpdate(created, relabelled) }, true},
-		{"a changed annotation", func() { events.OnUpdate(relabelled, annotated) }, false},
-		{"a changed status", func() { events.OnUpdate(annotated, moved) }, false},
-		{"a deleted Namespace", func() { events.OnDelete(moved) }, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.event()
-			if !tc.queued {
-				require.Zero(t, h.runs.Len())
-				return
-			}
-			require.Equal(t, 1, h.runs.Len(), "the role review matches no namespace")
-			k, _ := h.runs.Get()
-			h.runs.Done(k)
-			require.Equal(t, engine.Key{Playbook: cves, Subject: image}, k)
-		})
-	}
+
+	h.NamespacesChanged("cluster-b")
+	require.Zero(t, h.runs.Len(), "another cluster's Namespaces")
+	h.NamespacesChanged(clusterA)
+	require.Equal(t, 1, h.runs.Len(), "the role review matches no namespace")
+	k, _ := h.runs.Get()
+	h.runs.Done(k)
+	require.Equal(t, engine.Key{Playbook: cves, Subject: image}, k)
 }
 
-// The production default reads the labels of the hub's own cluster's Namespaces from the manager's cache: no run starts
-// before the Namespaces' informer has synced, and a Namespace whose labels come to match queues the subjects of the
-// playbooks that match namespaces.
-func TestTheRunsWaitForTheNamespacesAndFollowTheirChanges(t *testing.T) {
-	const auditor = "auditor" // a Role in team-b
+// Review Focus 4: after a restart the hub knows nothing of a cluster's Namespaces until the set of its Spoke reads them,
+// and a cluster out of reach has no set. Its resources wait, so a run leaves their results as they are, whatever the
+// records say meanwhile; once the registry knows the Namespaces, NamespacesChanged judges them again.
+func TestAfterARestartTheResultsOfAClusterOutOfReachStayAsTheyAre(t *testing.T) {
 	config, c := serveBeating(t)
-	inTeamB := playbook.Ref{Cluster: clusterA, Group: playbooktest.Role.Group, Kind: playbooktest.Role.Kind, Namespace: teamB, Name: auditor}
-	for _, e := range []*fleetv1alpha1.HubEvidence{
-		grantsOf(viewer, viewerGrants), recordOf(playbooktest.Grants, inTeamB, readOnlyGrants),
-	} {
-		require.NoError(t, c.Create(t.Context(), e))
-	}
-	cached := cacheOf(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamA, Labels: production}},
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamB}}, operatorConfigOf(clusterA))
-	namespaces := controllertest.NewFakeInformer()
-	h := startWithSpokes(t, config, Options{Places: newSpokes(cached)}, controllertest.NewFakeInformer(controllertest.Synced),
-		namespaces)
-	h.SetPlan(compile(t, inProductionNamespaces(playbooktest.RoleReview()), playbooktest.NewCatalog()))
-	require.Never(t, func() bool { return h.RunsStarted() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
-		"a run starts before the Namespaces' informer has synced")
-
-	namespaces.Synced()
+	viewerRecord := grantsOf(viewer, viewerGrants)
+	require.NoError(t, c.Create(t.Context(), viewerRecord))
+	inProductionTeams := func() *configv1alpha1.Playbook { return inProductionNamespaces(playbooktest.RoleReview()) }
+	read := clusters.NewRegistry()
+	read.SetNamespaces(clusterA, map[string]map[string]string{teamA: production})
+	first, stop := startWithSpokes(t, config, Options{Registry: read}, controllertest.NewFakeInformer(controllertest.Synced))
+	first.SetPlan(compile(t, inProductionTeams(), playbooktest.NewCatalog()))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
-	settledRuns(t, h)
-	requireVerdicts(t, c, map[string]verdict{viewer: readOnly}) // team-b's Role has no result, as its run settled
+	stop()
 
-	var labelled corev1.Namespace
-	require.NoError(t, cached.Get(t.Context(), client.ObjectKey{Name: teamB}, &labelled))
-	labelled.Labels = production
-	require.NoError(t, cached.Update(t.Context(), &labelled))
-	namespaces.Update(namespaceOf(teamB, nil), namespaceOf(teamB, production))
-	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, auditor: readOnly})
-}
-
-// The hub's own cluster has no Spoke, and no labels: a playbook whose match.clusters is {} covers its resources, and one
-// whose selector requires a label covers none of them.
-func TestAPlaybookThatMatchesClustersCoversTheHubsOwnCluster(t *testing.T) {
-	config, c := serveBeating(t)
-	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
-	h, _ := startHub(t, config, Options{Places: newSpokes(cacheOf(t, operatorConfigOf(clusterA)))})
-	everyCluster := playbooktest.RoleReview()
-	everyCluster.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{}}
-	h.SetPlan(compile(t, everyCluster, playbooktest.NewCatalog()))
+	viewerRecord.Data.Raw = []byte(broadGrants)
+	require.NoError(t, c.Update(t.Context(), viewerRecord))
+	fresh := clusters.NewRegistry()
+	second, _ := startWithSpokes(t, config, Options{Registry: fresh}, controllertest.NewFakeInformer(controllertest.Synced))
+	second.SetPlan(compile(t, inProductionTeams(), playbooktest.NewCatalog()))
+	require.Positive(t, settledRuns(t, second), "the restarted hub ran the role review")
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
 
-	labelled := inProduction(playbooktest.RoleReview())
-	labelled.Generation = 1 // the changed spec has a new generation, as the API server gives it
-	h.SetPlan(compile(t, labelled, playbooktest.NewCatalog()))
-	requireVerdicts(t, c, map[string]verdict{})
+	fresh.SetNamespaces(clusterA, map[string]map[string]string{teamA: production})
+	second.NamespacesChanged(clusterA)
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
 }
 
 // The load waits for each record at the version that the hub lists, also when the index holds an earlier one: on a
@@ -886,7 +840,7 @@ func TestTheLoadWaitsForTheListedVersion(t *testing.T) {
 	require.NoError(t, c.Create(t.Context(), grants))
 	bodies := &tapped{Bodies: NewBodies(c)}
 	spokes := controllertest.NewFakeInformer() // until it syncs, the hub doesn't list
-	h := startWithSpokes(t, config, Options{Bodies: bodies}, spokes, controllertest.NewFakeInformer(controllertest.Synced))
+	h, _ := startWithSpokes(t, config, Options{Bodies: bodies, Registry: clusters.NewRegistry()}, spokes)
 	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	require.Eventually(t, func() bool {
 		version, _ := h.engine.Version(grants.Name)
@@ -1061,14 +1015,6 @@ func inProductionNamespaces(pb *configv1alpha1.Playbook) *configv1alpha1.Playboo
 	return pb
 }
 
-// namespaceOf returns the Namespace name labelled set, as the hub's cache holds it: its metadata alone.
-func namespaceOf(name string, set labels.Set) *metav1.PartialObjectMetadata {
-	return &metav1.PartialObjectMetadata{
-		TypeMeta:   metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "Namespace"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: set},
-	}
-}
-
 // The load waits for each record that the hub listed, unless it is gone. A record that the cache lacks can still come,
 // as one that changed while a watch-list sent its state, so only the hub says that a record is gone.
 func TestARecordIsGoneOnlyWhenTheHubLacksIt(t *testing.T) {
@@ -1112,11 +1058,12 @@ func startHub(t *testing.T, config *rest.Config, opts Options, prepare ...func(*
 }
 
 // startOn runs mgr with a Hub of opts until the test ends, and returns the Hub and a function that stops the manager,
-// which the test's end calls too. The Hub has playbooktest's places unless opts names others, since the hub API server
-// holds no Spokes. prepare changes the Hub before the manager starts it. A test that fails shows what was logged since.
+// which the test's end calls too. The Hub has playbooktest's places unless opts names others, or a Registry for the
+// default ones, since the hub API server holds no Spokes. prepare changes the Hub before the manager starts it. A test
+// that fails shows what was logged since.
 func startOn(t *testing.T, mgr ctrl.Manager, opts Options, prepare ...func(*Hub)) (*Hub, func()) {
 	t.Helper()
-	if opts.Places == nil {
+	if opts.Places == nil && opts.Registry == nil {
 		opts.Places = playbooktest.Places{}
 	}
 	h := New(mgr, opts)
@@ -1144,29 +1091,25 @@ func startOn(t *testing.T, mgr ctrl.Manager, opts Options, prepare ...func(*Hub)
 	return h, stop
 }
 
-// startWithSpokes runs a Hub of opts as startHub does, with the production default of watching the Spokes and the
-// Namespaces, whose informers are spokes and namespaces, since a manager on the hub API server can watch neither.
-func startWithSpokes(t *testing.T, config *rest.Config, opts Options, spokes, namespaces cache.Informer) *Hub {
+// startWithSpokes runs a Hub of opts as startHub does, with the production default of watching the Spokes, whose
+// informer is spokes, since a manager on the hub API server can't watch them, and returns it and what stops it.
+func startWithSpokes(t *testing.T, config *rest.Config, opts Options, spokes cache.Informer) (*Hub, func()) {
 	t.Helper()
-	h, _ := startHub(t, config, opts, func(h *Hub) {
-		h.cache = withSpokes{Cache: h.cache, spokes: spokes, namespaces: namespaces}
+	return startHub(t, config, opts, func(h *Hub) {
+		h.cache = withSpokes{Cache: h.cache, spokes: spokes}
 		h.watchSpokes = true
 	})
-	return h
 }
 
-// withSpokes is a cache whose informers of the Spokes and of the Namespaces' metadata are spokes and namespaces.
+// withSpokes is a cache whose informer of the Spokes is spokes.
 type withSpokes struct {
 	cache.Cache
-	spokes, namespaces cache.Informer
+	spokes cache.Informer
 }
 
 func (c withSpokes) GetInformer(ctx context.Context, obj client.Object, opts ...cache.InformerGetOption) (cache.Informer, error) {
 	if _, spoke := obj.(*configv1alpha1.Spoke); spoke {
 		return c.spokes, nil
-	}
-	if _, metadata := obj.(*metav1.PartialObjectMetadata); metadata && obj.GetObjectKind().GroupVersionKind().Kind == "Namespace" {
-		return c.namespaces, nil
 	}
 	return c.Cache.GetInformer(ctx, obj, opts...)
 }

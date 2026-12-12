@@ -1,0 +1,36 @@
+# The install of the remote cluster of the end-to-end suite, cluster-b: a spoke's install, which the specs of remote
+# spokes apply there and join to the hub with a Spoke. It needs none of test/e2e/offline's settings, which are those
+# of the scanner and the vulnerabilities collector, the hub's: the hub's scanner pulls the cluster's images.
+resources:
+- ../../../config/spoke
+patches:
+- path: operator-config.yaml
+# The least grace, 120 seconds, so that the records of workloads from cluster-b turn stale soon after the hub loses the
+# cluster.
+- target:
+    kind: Collector
+    name: workloads
+  patch: |-
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: workloads
+    spec:
+      graceSeconds: 120
+# The images that the suite builds and loads into the cluster, as test/e2e/config names them.
+images:
+- name: controller
+  newName: example.com/vexplain-manager
+  newTag: e2e
+- name: apiserver
+  newName: example.com/vexplain-apiserver
+  newTag: e2e
+- name: workloads
+  newName: example.com/vexplain-workloads
+  newTag: e2e
+- name: network-reach
+  newName: example.com/vexplain-network-reach
+  newTag: e2e
+- name: config-secrets
+  newName: example.com/vexplain-config-secrets
+  newTag: e2e

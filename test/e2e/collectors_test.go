@@ -101,10 +101,14 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			logs, _ := kubectl("", "logs", "-n", namespace, "-l", "control-plane=controller-manager", "--tail=200")
-			AddReportEntry("manager logs", logs)
+			AddReportEntry("manager logs", managerLogs())
 			for _, c := range builtInCollectors {
-				logs, _ := kubectl("", "logs", "-n", namespace, "-l", configcontroller.CollectorLabel+"="+c, "--tail=200")
+				// The hub's manager deploys its collectors in its namespace, and the spoke's in its own.
+				ns := spokeNamespace
+				if c == scanner || c == vulnerabilities {
+					ns = hubNamespace
+				}
+				logs, _ := kubectl("", "logs", "-n", ns, "-l", configcontroller.CollectorLabel+"="+c, "--tail=200")
 				AddReportEntry(c+" logs", logs)
 			}
 		}
@@ -178,23 +182,14 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		By("running the planted image linked in the Deployment linked")
 		Expect(k8s.Create(ctx, linkedDeployment("linked"))).To(Succeed())
 
-		By("waiting for the hub to hold the image's presence, copied from local, its SBOM and its vulnerable packages")
+		By("waiting for the hub to hold the image's presence, copied from the hub's own cluster, its SBOM and its " +
+			"vulnerable packages")
 		image := linkedImage()
-		// libxml2 are the IDs of the package libxml2 in the image's SBOM, by which a match names its package.
 		var libxml2 []string
 		Eventually(func(g Gomega) {
 			hubRecordOf(g, evidence.TypePresence, image, workloads, ptr.To(hubCluster))
 			hubRecordOf(g, evidence.TypeSBOM, image, scanner, nil)
-			var packages evidence.VulnerablePackages
-			g.Expect(json.Unmarshal(hubRecordOf(g, evidence.TypeVulnerablePackages, image, vulnerabilities, nil),
-				&packages)).To(Succeed())
-			libxml2 = nil
-			for _, m := range packages.Vulnerabilities {
-				if m.PackageName == "libxml2" {
-					libxml2 = append(libxml2, m.PackageID)
-				}
-			}
-			g.Expect(libxml2).NotTo(BeEmpty(), "the image's vulnerable packages hold no match of libxml2")
+			libxml2 = libxml2Of(g, image)
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		By("waiting for the Deployment's fail by " + collectedAffected + " on a vulnerability of libxml2")
@@ -394,6 +389,22 @@ func hubRecordOf(g Gomega, evidenceType string, subject fleetv1alpha1.ObjectRef,
 	data, err := records.Data(e.Data, e.BinaryData, string(ptr.Deref(e.DataContentEncoding, "")))
 	g.Expect(err).NotTo(HaveOccurred())
 	return data
+}
+
+// libxml2Of returns the IDs of the package libxml2 in the SBOM of image, by which a match of the hub's vulnerable
+// packages of image names its package, and fails g while they hold none.
+func libxml2Of(g Gomega, image fleetv1alpha1.ObjectRef) []string {
+	var packages evidence.VulnerablePackages
+	g.ExpectWithOffset(1, json.Unmarshal(hubRecordOf(g, evidence.TypeVulnerablePackages, image, vulnerabilities, nil),
+		&packages)).To(Succeed())
+	var libxml2 []string
+	for _, m := range packages.Vulnerabilities {
+		if m.PackageName == "libxml2" {
+			libxml2 = append(libxml2, m.PackageID)
+		}
+	}
+	g.ExpectWithOffset(1, libxml2).NotTo(BeEmpty(), "the image's vulnerable packages hold no match of libxml2")
+	return libxml2
 }
 
 // deploymentInTeamC returns the Deployment name in team-c of the hub's own cluster, as a result names it.

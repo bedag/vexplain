@@ -10,6 +10,7 @@ metadata:
   # collector reports which workloads run which image digests.
   name: workloads
 spec:
+  role: Spoke
   # package is the OCI image that holds the collector, by tag or by digest. Upgrading the collector
   # means changing it, and changing it back is the rollback.
   package: artifacts.example/vexplain/workloads:0.1.0

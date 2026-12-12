@@ -305,10 +305,33 @@ func TestNamespaceChangedKeysThePlansThatMatchNamespaces(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEngine(t, tc.pbs...)
 			e.Put(record("grants", playbooktest.Grants, admin))
-			e.Put(record("presence", playbooktest.Presence, image))
-			require.ElementsMatch(t, tc.want, e.NamespaceChanged())
+			presence := record("presence", playbooktest.Presence, image)
+			presence.Cluster = clusterA
+			e.Put(presence)
+			require.ElementsMatch(t, tc.want, e.NamespaceChanged(clusterA))
 		})
 	}
+}
+
+// A change of a cluster's namespaces can change only which of its own resources a plan covers: it queues the subjects
+// with a record from the cluster, or one that names a resource in it, and no other cluster's.
+func TestNamespaceChangedQueuesOnlyTheSubjectsWithResourcesInThatCluster(t *testing.T) {
+	scanned := playbooktest.CVEs()
+	scanned.Spec.Match = &configv1alpha1.PlaybookMatch{
+		Namespaces: &metav1.LabelSelector{MatchLabels: map[string]string{"scan": "enabled"}},
+	}
+	e := newEngine(t, playbooktest.RoleReview(), scanned)
+	e.Put(record("grants", playbooktest.Grants, admin))
+	fromA := record("presence-a", playbooktest.Presence, image)
+	fromA.Cluster, fromA.Resources = clusterA, []playbook.Ref{deployment(clusterA, shop)}
+	e.Put(fromA)
+	namingB := record("presence-b", playbooktest.Presence, otherImage) // the hub's own, about cluster-b's Deployment
+	namingB.Resources = []playbook.Ref{deployment(clusterB, shop)}
+	e.Put(namingB)
+
+	require.ElementsMatch(t, []engine.Key{{Playbook: cves, Subject: otherImage}}, e.NamespaceChanged(clusterB))
+	require.ElementsMatch(t, []engine.Key{{Playbook: cves, Subject: image}}, e.NamespaceChanged(clusterA))
+	require.Empty(t, e.NamespaceChanged("cluster-c"))
 }
 
 func TestPlaybooksReadingNamesThePlansThatReadATypes(t *testing.T) {
@@ -446,7 +469,7 @@ func TestTheEngineServesWorkersAtOnce(t *testing.T) {
 				e.SourceChanged("test", clusterA)
 				e.PlaybooksReading([]string{playbooktest.Grants})
 				e.ClusterChanged(clusterA)
-				e.NamespaceChanged()
+				e.NamespaceChanged(clusterA)
 				e.MarkSynced()
 				e.Delete(name)
 				e.DeletePlan(cves)

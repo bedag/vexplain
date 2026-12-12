@@ -1,4 +1,4 @@
-# Binds the namespaced Role that controller-gen generates from vexplain-agent's markers with namespace=vexplain-system:
+# Binds the namespaced Role that controller-gen generates from vexplain-agent's markers with namespace=vexplain-hub:
 # the Secrets of the models' API keys, which its cache lists and watches in the operator's namespace alone, narrowed to
 # their label, and the lease of its leader. Markers generate no bindings, and cluster_role_binding.yaml binds only the
 # ClusterRole.
@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/component: agent
     app.kubernetes.io/managed-by: kustomize
   name: agent
-  namespace: vexplain-system
+  namespace: vexplain-hub
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

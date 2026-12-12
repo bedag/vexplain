@@ -20,15 +20,19 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
-	ctrl "sigs.k8s.io/controller-runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -42,74 +46,201 @@ import (
 // sweepRetry is how long the start-up sweep waits before it tries again, while the hub API server doesn't answer.
 const sweepRetry = 10 * time.Second
 
-// Reconciler writes a CollectorHeartbeat for each Collector of the hub's own cluster: its status, with the grace and
-// the maximum ages that its spec gives, as the engine's catalog and the readers of the triage plane need them. It
-// deletes the heartbeat of a Collector that is gone.
-type Reconciler struct {
-	Collectors client.Reader // the hub's own cluster's Collectors, from the manager's cache
-	Hub        client.Client // writes the hub API server
+// Options are what a Writer needs.
+type Options struct {
+	Collectors client.WithWatch // the cluster's Collectors, listed and watched
+	Hub        client.Client    // writes the hub API server
 	// HubReader reads it uncached, so that each write starts from what the hub API server holds, and not from a cache
 	// that may lag behind the writer's own last write.
 	HubReader client.Reader
-	// Cluster is the hub's own cluster's name, as clusters.Local gives it.
+	// Cluster is the cluster's name.
 	Cluster func(ctx context.Context) (string, error)
+	// Role is the role of the Collectors whose heartbeats the writer writes and deletes: each Collector has the one
+	// writer of its role, and a Collector of another role is left alone.
+	Role configv1alpha1.CollectorRole
+	// Queue is the work queue's name, which tells the writers' metrics apart.
+	Queue string
 }
 
-// Reconcile makes the heartbeat of the Collector in req equal to the Collector, or deletes it once the Collector is
-// gone.
-func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	cluster, err := r.Cluster(ctx)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("name the hub's own cluster: %w", err)
+// Writer writes a CollectorHeartbeat for each Collector of a cluster that has its Role: its status, with the grace and
+// the maximum ages that its spec gives, as the engine's catalog and the readers of the triage plane need them. It
+// deletes the heartbeat of a Collector that is gone.
+type Writer struct {
+	opts  Options
+	queue workqueue.TypedRateLimitingInterface[string] // the names of the Collectors to write
+}
+
+// New returns a Writer of opts.
+func New(opts Options) *Writer {
+	return &Writer{opts: opts, queue: workqueue.NewTypedRateLimitingQueueWithConfig(
+		workqueue.DefaultTypedControllerRateLimiter[string](),
+		workqueue.TypedRateLimitingQueueConfig[string]{Name: opts.Queue})}
+}
+
+// NeedLeaderElection says that the Writer runs on the leader only: two would write each heartbeat twice.
+func (w *Writer) NeedLeaderElection() bool { return true }
+
+// Start queues each Collector on every change of it, its status included, since each renewal of a stream is one, and
+// writes them one at a time. Once the informer holds the Collectors it sweeps, until the hub API server answers. It
+// returns nil when ctx ends.
+func (w *Writer) Start(ctx context.Context) error {
+	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("collector-heartbeats"))
+	var running sync.WaitGroup
+	defer running.Wait()
+	defer w.queue.ShutDown()
+	informer := cache.NewSharedIndexInformer(w.listWatch(), &configv1alpha1.Collector{}, 0, cache.Indexers{})
+	enqueue := func(obj any) {
+		if c, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = c.Obj
+		}
+		if o, ok := obj.(client.Object); ok {
+			w.queue.Add(o.GetName())
+		}
 	}
-	name := fleetv1alpha1.HeartbeatName(cluster, req.Name)
+	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: enqueue, UpdateFunc: func(_, obj any) { enqueue(obj) }, DeleteFunc: enqueue,
+	}); err != nil {
+		return fmt.Errorf("watch the Collectors: %w", err)
+	}
+	running.Go(func() { informer.RunWithContext(ctx) })
+	running.Go(func() { w.work(ctx) })
+	if cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
+		_ = wait.PollUntilContextCancel(ctx, sweepRetry, true, func(ctx context.Context) (bool, error) {
+			err := w.Sweep(ctx)
+			if err != nil {
+				logf.FromContext(ctx).Error(err, "Sweeping the heartbeats of Collectors that are gone failed; trying again")
+			}
+			return err == nil, nil
+		})
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// listWatch lists and watches the cluster's Collectors. A list carries the reflector's limit and continue token as its
+// own, since a client's list options would otherwise replace them with none.
+func (w *Writer) listWatch() *cache.ListWatch {
+	return &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			list := &configv1alpha1.CollectorList{}
+			err := w.opts.Collectors.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit,
+				Continue: options.Continue})
+			return list, err
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			return w.opts.Collectors.Watch(ctx, &configv1alpha1.CollectorList{}, &client.ListOptions{Raw: &options})
+		},
+	}
+}
+
+// work writes each queued Collector until the queue shuts down, and queues one whose write failed again, after a
+// back-off.
+func (w *Writer) work(ctx context.Context) {
+	for {
+		name, shutdown := w.queue.Get()
+		if shutdown {
+			return
+		}
+		if err := w.reconcile(ctx, name); err != nil && ctx.Err() == nil {
+			logf.FromContext(ctx).Error(err, "Writing the heartbeat failed; trying again", "collector", name)
+			w.queue.AddRateLimited(name)
+		} else {
+			w.queue.Forget(name)
+		}
+		w.queue.Done(name)
+	}
+}
+
+// reconcile makes the heartbeat of the Collector name equal to the Collector, or deletes it once the Collector is gone.
+// It reads the Collector anew: the informer's event says that it changed, and one read of the cluster is cheap beside
+// the write.
+func (w *Writer) reconcile(ctx context.Context, name string) error {
+	cluster, err := w.opts.Cluster(ctx)
+	if err != nil {
+		return fmt.Errorf("name the cluster: %w", err)
+	}
+	hb := fleetv1alpha1.HeartbeatName(cluster, name)
 	var c configv1alpha1.Collector
-	switch err := r.Collectors.Get(ctx, req.NamespacedName, &c); {
+	switch err := w.opts.Collectors.Get(ctx, client.ObjectKey{Name: name}, &c); {
 	case apierrors.IsNotFound(err):
-		return ctrl.Result{}, r.deleteManaged(ctx, name, cluster)
+		return w.deleteManaged(ctx, hb, cluster)
 	case err != nil:
-		return ctrl.Result{}, fmt.Errorf("read the Collector: %w", err)
+		return fmt.Errorf("read the Collector: %w", err)
+	case c.Role() != w.opts.Role:
+		return nil
 	}
 	var have fleetv1alpha1.CollectorHeartbeat
-	switch err := r.HubReader.Get(ctx, client.ObjectKey{Name: name}, &have); {
+	switch err := w.opts.HubReader.Get(ctx, client.ObjectKey{Name: hb}, &have); {
 	case apierrors.IsNotFound(err):
-		return ctrl.Result{}, r.Hub.Create(ctx, heartbeatOf(&c, cluster, nil))
+		return w.opts.Hub.Create(ctx, heartbeatOf(&c, cluster, nil))
 	case err != nil:
-		return ctrl.Result{}, fmt.Errorf("read the heartbeat %s: %w", name, err)
+		return fmt.Errorf("read the heartbeat %s: %w", hb, err)
 	}
 	want := heartbeatOf(&c, cluster, &have)
 	// An unlabelled heartbeat of the name that the hub needs is taken over, as the report builder takes over a report.
 	maps.Copy(want.Labels, labelsWithout(have.Labels, want.Labels))
 	if equality.Semantic.DeepEqual(have.Labels, want.Labels) && equality.Semantic.DeepEqual(contentOf(&have), contentOf(want)) {
-		return ctrl.Result{}, nil
+		return nil
 	}
 	want.ResourceVersion = have.ResourceVersion
-	return ctrl.Result{}, r.Hub.Update(ctx, want)
+	return w.opts.Hub.Update(ctx, want)
 }
 
-// Sweep deletes the heartbeats of this cluster that the hub wrote for Collectors that are gone, which a hub that was down
-// when a Collector went missed. It deletes only what carries the hub's labels, so that the heartbeat of another cluster
-// and one that someone else wrote stay.
-func (r *Reconciler) Sweep(ctx context.Context) error {
-	cluster, err := r.Cluster(ctx)
+// Sweep deletes the heartbeats of this cluster and Role that the hub wrote for Collectors that are gone, which a hub
+// that was down when a Collector went missed. It deletes only what carries the hub's labels of that role, so that the
+// heartbeat of another role and one that someone else wrote stay, and of another cluster too, but for the Role Hub:
+// the hub is one, so its heartbeats of that role under another cluster name are left from before a rename.
+func (w *Writer) Sweep(ctx context.Context) error {
+	cluster, err := w.opts.Cluster(ctx)
 	if err != nil {
-		return fmt.Errorf("name the hub's own cluster: %w", err)
+		return fmt.Errorf("name the cluster: %w", err)
 	}
 	var collectors configv1alpha1.CollectorList
-	if err := r.Collectors.List(ctx, &collectors); err != nil {
+	if err := w.opts.Collectors.List(ctx, &collectors); err != nil {
 		return fmt.Errorf("list the Collectors: %w", err)
 	}
 	live := map[string]bool{}
 	for _, c := range collectors.Items {
 		live[fleetv1alpha1.HeartbeatName(cluster, c.Name)] = true
 	}
+	matching := managedLabels(cluster, w.opts.Role)
+	if w.opts.Role == configv1alpha1.CollectorRoleHub {
+		delete(matching, fleetv1alpha1.LabelCluster)
+	}
+	return deleteWhere(ctx, w.opts.Hub, w.opts.HubReader, matching,
+		func(h *fleetv1alpha1.CollectorHeartbeat) (bool, error) { return !live[h.Name], nil })
+}
+
+// DeleteCluster deletes the heartbeats that the hub wrote for cluster's Collectors of role.
+func DeleteCluster(ctx context.Context, hub client.Client, hubReader client.Reader, cluster string,
+	role configv1alpha1.CollectorRole) error {
+	return deleteWhere(ctx, hub, hubReader, managedLabels(cluster, role),
+		func(*fleetv1alpha1.CollectorHeartbeat) (bool, error) { return true, nil })
+}
+
+// DeleteGone deletes the heartbeats that the hub wrote for Collectors of role of each cluster that gone says is gone.
+func DeleteGone(ctx context.Context, hub client.Client, hubReader client.Reader, role configv1alpha1.CollectorRole,
+	gone func(cluster string) (bool, error)) error {
+	matching := managedLabels("", role)
+	delete(matching, fleetv1alpha1.LabelCluster)
+	return deleteWhere(ctx, hub, hubReader, matching, func(h *fleetv1alpha1.CollectorHeartbeat) (bool, error) {
+		return gone(h.Labels[fleetv1alpha1.LabelCluster])
+	})
+}
+
+// deleteWhere deletes the heartbeats that carry the labels matching, and that want says.
+func deleteWhere(ctx context.Context, hub client.Client, hubReader client.Reader, matching map[string]string,
+	want func(*fleetv1alpha1.CollectorHeartbeat) (bool, error)) error {
 	var held fleetv1alpha1.CollectorHeartbeatList
-	if err := r.HubReader.List(ctx, &held, client.MatchingLabels(managedLabels(cluster))); err != nil {
+	if err := hubReader.List(ctx, &held, client.MatchingLabels(matching)); err != nil {
 		return fmt.Errorf("list the heartbeats: %w", err)
 	}
 	for _, h := range held.Items {
-		if !live[h.Name] {
-			if err := client.IgnoreNotFound(r.Hub.Delete(ctx, &h)); err != nil {
+		switch ok, err := want(&h); {
+		case err != nil:
+			return err
+		case ok:
+			if err := client.IgnoreNotFound(hub.Delete(ctx, &h)); err != nil {
 				return fmt.Errorf("delete the heartbeat %s: %w", h.Name, err)
 			}
 		}
@@ -117,46 +248,27 @@ func (r *Reconciler) Sweep(ctx context.Context) error {
 	return nil
 }
 
-// SetupWithManager reconciles each Collector, on every change of it, its status included, since each renewal of a
-// stream is one. It also sweeps once the cache holds the Collectors, until the hub API server answers.
-func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
-	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		if !mgr.GetCache().WaitForCacheSync(ctx) {
-			return nil
-		}
-		return wait.PollUntilContextCancel(ctx, sweepRetry, true, func(ctx context.Context) (bool, error) {
-			err := r.Sweep(ctx)
-			if err != nil {
-				logf.FromContext(ctx).Error(err, "Sweeping the heartbeats of Collectors that are gone failed; trying again")
-			}
-			return err == nil, nil
-		})
-	})); err != nil {
-		return fmt.Errorf("add the sweep of the heartbeats: %w", err)
-	}
-	return ctrl.NewControllerManagedBy(mgr).For(&configv1alpha1.Collector{}).Named("hub-collector-heartbeats").Complete(r)
-}
-
-// deleteManaged deletes the heartbeat name when it carries the hub's labels of cluster.
-func (r *Reconciler) deleteManaged(ctx context.Context, name, cluster string) error {
+// deleteManaged deletes the heartbeat name when it carries the hub's labels of cluster and the Writer's role.
+func (w *Writer) deleteManaged(ctx context.Context, name, cluster string) error {
 	var h fleetv1alpha1.CollectorHeartbeat
-	switch err := r.HubReader.Get(ctx, client.ObjectKey{Name: name}, &h); {
+	switch err := w.opts.HubReader.Get(ctx, client.ObjectKey{Name: name}, &h); {
 	case apierrors.IsNotFound(err):
 		return nil
 	case err != nil:
 		return fmt.Errorf("read the heartbeat %s: %w", name, err)
 	}
-	for k, v := range managedLabels(cluster) {
+	for k, v := range managedLabels(cluster, w.opts.Role) {
 		if h.Labels[k] != v {
 			return nil
 		}
 	}
-	return client.IgnoreNotFound(r.Hub.Delete(ctx, &h))
+	return client.IgnoreNotFound(w.opts.Hub.Delete(ctx, &h))
 }
 
-// managedLabels are the labels that mark the heartbeats of cluster that the hub wrote.
-func managedLabels(cluster string) map[string]string {
-	return map[string]string{reports.ManagedByLabel: reports.ManagedBy, fleetv1alpha1.LabelCluster: cluster}
+// managedLabels are the labels that mark the heartbeats of cluster and role that the hub wrote.
+func managedLabels(cluster string, role configv1alpha1.CollectorRole) map[string]string {
+	return map[string]string{reports.ManagedByLabel: reports.ManagedBy, fleetv1alpha1.LabelCluster: cluster,
+		fleetv1alpha1.LabelRole: string(role)}
 }
 
 // labelsWithout returns the labels of have whose keys want doesn't set, which the hub leaves as they are.
@@ -189,7 +301,7 @@ func contentOf(h *fleetv1alpha1.CollectorHeartbeat) content {
 // renewal newer than any that held has, or no stream at all: the old version's records aren't judged by the new
 // declaration meanwhile. The streams are the status's as they are.
 func heartbeatOf(c *configv1alpha1.Collector, cluster string, held *fleetv1alpha1.CollectorHeartbeat) *fleetv1alpha1.CollectorHeartbeat {
-	labels := managedLabels(cluster)
+	labels := managedLabels(cluster, c.Role())
 	labels[fleetv1alpha1.LabelSource] = c.Name
 	h := &fleetv1alpha1.CollectorHeartbeat{}
 	h.Name, h.Labels = fleetv1alpha1.HeartbeatName(cluster, c.Name), labels

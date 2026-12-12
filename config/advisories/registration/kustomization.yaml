@@ -1,6 +1,6 @@
 # The registration of the advisories server, as a component, so that its MCPServer keeps the name that it has here:
-# an agent calls the tool as advisories__fetch, and an AgentProfile allows it under that name. An install that includes
-# config/triage names this component after name-prefix, as it names the defaults.
+# an agent calls the tool as advisories__fetch, and an AgentProfile allows it under that name. The hub's part, which
+# includes config/triage, names this component once its objects have their prefixes, as it names the defaults.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

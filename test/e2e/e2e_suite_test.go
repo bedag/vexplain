@@ -52,7 +52,13 @@ import (
 const (
 	managerImage   = "example.com/vexplain-manager:e2e"
 	apiServerImage = "example.com/vexplain-apiserver:e2e"
-	namespace      = "vexplain-system"
+	// hubNamespace holds the hub's part of the install, and spokeNamespace the spoke's, on each cluster.
+	hubNamespace   = "vexplain-hub"
+	spokeNamespace = "vexplain-system"
+	// hubCluster is the hub's own cluster, as the suite's install names it in its OperatorConfig and its Spoke, and
+	// remoteCluster the cluster that the specs of remote spokes join to the hub.
+	hubCluster    = "cluster-a"
+	remoteCluster = "cluster-b"
 	// registry is the suite's local registry, which make setup-test-e2e starts. The nodes pull from it, and
 	// test/e2e/offline tells the scanner where a scan pod reaches it.
 	registry = "localhost:5001"
@@ -78,14 +84,14 @@ var loadedImages = map[string]string{
 }
 
 var (
-	// k8s talks to the kind cluster of the suite, which localcluster.Connect has checked.
+	// k8s talks to the hub's kind cluster, which localcluster.Connect has checked.
 	k8s client.WithWatch
 	// linkedDigest is the digest of the planted image linked, which BeforeSuite pushes to the registry: Alpine 3.12 with
 	// libxml2 and a command that links it, and packages enough besides for an SBOM above 64 KiB.
 	linkedDigest string
 )
 
-// TestE2E runs the end-to-end suite on the kind cluster that the Makefile creates, with its own kubeconfig.
+// TestE2E runs the end-to-end suite on the kind clusters that the Makefile creates, each with its own kubeconfig.
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
 	SetDefaultEventuallyTimeout(2 * time.Minute)
@@ -148,17 +154,17 @@ var _ = BeforeSuite(func() {
 	startStandIns()
 })
 
-// createTheRegistryLogin creates the login of the suite's registry in vexplain's namespace, as an admin provides one,
-// which test/e2e/offline names in the scanner's adminPullSecrets. The registry asks for none, so a scan never sends it,
-// but every scan Job gets it in its Secret, as one of a registry that asks for a login does. Its password is drawn at
-// run time, so that the repository holds no credential.
+// createTheRegistryLogin creates the login of the suite's registry in the hub's namespace, the scanner's, as an admin
+// provides one, which test/e2e/offline names in the scanner's adminPullSecrets. The registry asks for none, so a scan
+// never sends it, but every scan Job gets it in its Secret, as one of a registry that asks for a login does. Its
+// password is drawn at run time, so that the repository holds no credential.
 func createTheRegistryLogin() {
 	auths, err := json.Marshal(map[string]any{"auths": map[string]any{
 		"vexplain-e2e-registry:5000": map[string]string{"username": "e2e-puller", "password": rand.Text()},
 	}})
 	Expect(err).NotTo(HaveOccurred())
 	login := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "e2e-registry-login", Namespace: namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "e2e-registry-login", Namespace: hubNamespace},
 		Type:       corev1.SecretTypeDockerConfigJson,
 		Data:       map[string][]byte{corev1.DockerConfigJsonKey: auths},
 	}
@@ -169,15 +175,16 @@ func createTheRegistryLogin() {
 // where a spec has taken part of it away.
 func applyTheInstall() { apply("test/e2e/config") }
 
-// apply renders the kustomization in dir with kustomize, and applies it with kubectl.
-func apply(dir string) {
+// apply renders the kustomization in dir with kustomize, and applies it with kubectl, given args first, such as the
+// kubeconfig of another cluster.
+func apply(dir string, args ...string) {
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
 		kustomize = "bin/kustomize"
 	}
 	rendered, err := utils.RunStdout(exec.Command(kustomize, "build", dir))
 	Expect(err).NotTo(HaveOccurred())
-	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd := exec.Command("kubectl", append(args, "apply", "-f", "-")...)
 	cmd.Stdin = strings.NewReader(rendered)
 	_, err = utils.Run(cmd)
 	Expect(err).NotTo(HaveOccurred())
@@ -202,7 +209,8 @@ var _ = AfterSuite(func() {
 		return // BeforeSuite refused the cluster, which is never touched
 	}
 	stopStandIns()
-	pods := []client.MatchingLabels{managerPods, spokeServer.pods, hubServer.pods, mcpPods, agentPods, advisoriesPods}
+	pods := []client.MatchingLabels{hubManagerPods, spokeManagerPods, spokeServer.pods, hubServer.pods, mcpPods, agentPods,
+		advisoriesPods}
 	for _, c := range builtInCollectors {
 		pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c})
 	}

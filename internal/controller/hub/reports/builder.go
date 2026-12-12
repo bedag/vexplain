@@ -24,8 +24,6 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 )
 
 // The defaults of Options.
@@ -38,45 +36,45 @@ const (
 
 // Options are what a Builder reads and writes through, and how often it compares.
 type Options struct {
-	Results  client.WithWatch // the hub's results: listed whole, and watched
-	Clusters clusters.Clusters
-	Quiet    time.Duration // how long a cluster's results stay unchanged before a comparison; 0: 5 seconds
-	MaxWait  time.Duration // the longest a change waits for its comparison; 0: one minute
-	Drift    time.Duration // how often each cluster's reports are listed by their metadata; 0: one minute
-	APIPoll  time.Duration // how often Start probes for the hub API server before it starts; 0: 10 seconds
+	Results client.WithWatch // the hub's results; the builder lists and watches only those labelled with Cluster
+	Cluster string           // the cluster's name, its Spoke's
+	Client  client.Client    // the cluster's cluster-group client, whose RESTMapper answers from its discovery
+	Quiet   time.Duration    // how long the cluster's results stay unchanged before a comparison; 0: 5 seconds
+	MaxWait time.Duration    // the longest a change waits for its comparison; 0: one minute
+	Drift   time.Duration    // how often the cluster's reports are listed by their metadata; 0: one minute
+	APIPoll time.Duration    // how often Start probes for the hub API server before it starts; 0: 10 seconds
 }
 
-// span is a cluster's changes not yet compared: the first and the last.
+// span is the changes of the cluster's results not yet compared: the first and the last.
 type span struct{ first, last time.Time }
 
-// Builder keeps the reports of each cluster equal to what the hub's results say.
+// Builder keeps the reports of one cluster equal to what the hub's results say.
 type Builder struct {
 	opts  Options
-	queue workqueue.TypedRateLimitingInterface[string] // the names of the clusters to compare
+	queue workqueue.TypedRateLimitingInterface[string] // the cluster's name, while its reports are to be compared
 
 	mu sync.Mutex
-	// seen holds, by cluster, each report that the cluster's last successful comparison left, by key, at its version.
-	seen map[string]map[client.ObjectKey]string
-	// orphans holds, by cluster, the marked orphans: the reports that the cluster's last look found without results, and
-	// that each failed comparison since that read the cluster's reports found so again.
-	orphans map[string]map[client.ObjectKey]bool
-	// changes holds, by cluster, the changes of its results since its last comparison started.
-	changes map[string]span
+	// seen holds each report that the last successful comparison left, by key, at its version; nil before one.
+	seen map[client.ObjectKey]string
+	// orphans holds the marked orphans: the reports that the last look found without results, and that each failed
+	// comparison since that read the cluster's reports found so again.
+	orphans map[client.ObjectKey]bool
+	// changes holds the changes of the cluster's results since its last comparison started; nil when there are none.
+	changes *span
 	// informer watches the hub's results, from Start on.
 	informer cache.SharedIndexInformer
 }
 
-// New returns a Builder of opts, with its rate-limited queue of cluster names.
+// New returns a Builder of opts, with its rate-limited queue, named reports-<cluster> so that the work-queue metrics
+// tell the clusters apart.
 func New(opts Options) *Builder {
 	opts.Quiet = cmp.Or(opts.Quiet, defaultQuiet)
 	opts.MaxWait = cmp.Or(opts.MaxWait, defaultMaxWait)
 	opts.Drift = cmp.Or(opts.Drift, defaultDrift)
 	opts.APIPoll = cmp.Or(opts.APIPoll, defaultAPIPoll)
 	return &Builder{
-		opts:    opts,
-		queue:   workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
-		seen:    map[string]map[client.ObjectKey]string{},
-		orphans: map[string]map[client.ObjectKey]bool{},
-		changes: map[string]span{},
+		opts: opts,
+		queue: workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](),
+			workqueue.TypedRateLimitingQueueConfig[string]{Name: "reports-" + opts.Cluster}),
 	}
 }

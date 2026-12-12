@@ -146,7 +146,7 @@ func writerOf(api client.WithWatch, create func(context.Context, client.WithWatc
 // restart gives e a new Authority over its API server and its clock, as a new process of the operator
 // has: with nothing in memory.
 func (e *env) restart() {
-	e.authority = certs.NewAuthority(e.writer, e.api, namespace, e.clock.Now)
+	e.authority = certs.NewAuthority(e.writer, e.api, namespace, certs.CASecretName, e.clock.Now)
 }
 
 // secret reads a Secret of the namespace from the API server.
@@ -537,7 +537,7 @@ func TestTwoManagersStartingAtOnceShareOneAuthority(t *testing.T) {
 			created = e.secret(t, certs.CASecretName).ResourceVersion
 		}
 		return c.Create(ctx, obj, opts...)
-	}), e.api, namespace, e.clock.Now)
+	}), e.api, namespace, certs.CASecretName, e.clock.Now)
 
 	require.NoError(t, first.EnsureCA(e.ctx))
 	require.NotEmpty(t, created, "the second created the Secret before the first")
@@ -856,7 +856,7 @@ func TestClientTLSLoadsTheAuthority(t *testing.T) {
 	require.Equal(t, written, e.versions(t), "nothing is written")
 
 	// An Authority that can't read the authority's Secret has no TLS to give.
-	_, err := certs.NewAuthority(e.writer, writerOf(e.api, nil), namespace, e.clock.Now).ClientTLS(e.ctx)
+	_, err := certs.NewAuthority(e.writer, writerOf(e.api, nil), namespace, certs.CASecretName, e.clock.Now).ClientTLS(e.ctx)
 	require.ErrorIs(t, err, errReadThroughWriter)
 }
 
@@ -997,7 +997,7 @@ func TestEnsureAPIServerIssuesAServingCertificateForTheService(t *testing.T) {
 		cert = parseCert(t, s.Data[certKey])
 	}
 	name := service + "." + namespace + ".svc"
-	require.Equal(t, []string{name, name + ".cluster.local"}, cert.DNSNames)
+	require.Equal(t, []string{service, name, name + ".cluster.local"}, cert.DNSNames)
 	require.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, cert.ExtKeyUsage, "for a server only")
 	ca := parseCert(t, s.Data[caKey])
 	require.NoError(t, verify(cert, ca, name, x509.ExtKeyUsageServerAuth, t0))
@@ -1011,4 +1011,18 @@ func TestEnsureAPIServerIssuesAServingCertificateForTheService(t *testing.T) {
 	bundle, err := e.authority.CABundle(e.ctx)
 	require.NoError(t, err)
 	require.Equal(t, s.Data[caKey], bundle)
+}
+
+// vexplain-mcp calls the advisories server, in its own namespace, by the bare name of its Service, so that the
+// MCPServer that names it holds no namespace: the certificate names it.
+func TestAnAPIServersCertificateNamesItsBareServiceName(t *testing.T) {
+	e := newEnv(t)
+	const service = "vexplain-advisories"
+	_, err := e.authority.EnsureAPIServer(e.ctx, service)
+	require.NoError(t, err)
+
+	s := e.secret(t, service+"-tls")
+	cert := parseCert(t, s.Data[certKey])
+	require.Contains(t, cert.DNSNames, service)
+	require.NoError(t, verify(cert, parseCert(t, s.Data[caKey]), service, x509.ExtKeyUsageServerAuth, t0))
 }

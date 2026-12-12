@@ -18,18 +18,21 @@ package heartbeats_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/utils/ptr"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -40,9 +43,19 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 )
 
+// TestMain turns client-go's watch-list off: the fake client that the Collectors come from doesn't send its bookmark.
+func TestMain(m *testing.M) {
+	_ = os.Setenv("KUBE_FEATURE_WatchListClient", "false")
+	os.Exit(m.Run())
+}
+
 const (
-	clusterA     = "cluster-a"
-	presenceType = "ch.bedag.vexplain.presence.v1alpha1"
+	managedBy          = "app.kubernetes.io/managed-by"
+	vexplain           = "vexplain"
+	workloadsHeartbeat = "cluster-a.workloads"
+	goneHub            = "cluster-a.gone-hub"
+	clusterA           = "cluster-a"
+	presenceType       = "ch.bedag.vexplain.presence.v1alpha1"
 )
 
 // env is a reconciler of the Collectors of a fake cluster, writing a hub API server.
@@ -50,7 +63,7 @@ type env struct {
 	t          *testing.T
 	collectors client.Client // the hub's own cluster
 	hub        client.Client // the hub API server
-	r          *heartbeats.Reconciler
+	r          *heartbeats.Writer
 }
 
 func newEnv(t *testing.T) *env {
@@ -62,10 +75,15 @@ func newEnv(t *testing.T) *env {
 	hub, err := client.New(config, client.Options{Scheme: hubScheme})
 	require.NoError(t, err)
 	collectors := fake.NewClientBuilder().WithScheme(cfgScheme).Build()
-	return &env{t: t, collectors: collectors, hub: hub, r: &heartbeats.Reconciler{
-		Collectors: collectors, Hub: hub, HubReader: hub,
-		Cluster: func(context.Context) (string, error) { return clusterA, nil },
-	}}
+	return &env{t: t, collectors: collectors, hub: hub, r: writer(collectors, hub, clusterA,
+		configv1alpha1.CollectorRoleSpoke, "heartbeats-"+clusterA)}
+}
+
+// writer returns the writer of the Collectors of role in collectors, as cluster.
+func writer(collectors client.WithWatch, hub client.Client, cluster string, role configv1alpha1.CollectorRole,
+	queue string) *heartbeats.Writer {
+	return heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: hub, HubReader: hub, Role: role, Queue: queue,
+		Cluster: func(context.Context) (string, error) { return cluster, nil }})
 }
 
 var renewed = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -106,8 +124,7 @@ func (e *env) setStatus(c *configv1alpha1.Collector, renew time.Time) {
 
 func (e *env) reconcile(name string) {
 	e.t.Helper()
-	_, err := e.r.Reconcile(e.t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
-	require.NoError(e.t, err)
+	require.NoError(e.t, e.r.Reconcile(e.t.Context(), name))
 }
 
 func (e *env) heartbeat(name string) (*fleetv1alpha1.CollectorHeartbeat, error) {
@@ -123,10 +140,11 @@ func TestWriterMirrorsEachCollector(t *testing.T) {
 	e.reconcile("workloads")
 	e.reconcile("scanner")
 
-	h, err := e.heartbeat("cluster-a.workloads")
+	h, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{
-		fleetv1alpha1.LabelCluster: clusterA, fleetv1alpha1.LabelSource: "workloads", "app.kubernetes.io/managed-by": "vexplain",
+		fleetv1alpha1.LabelCluster: clusterA, fleetv1alpha1.LabelSource: "workloads", managedBy: vexplain,
+		fleetv1alpha1.LabelRole: "Spoke",
 	}, h.Labels)
 	require.Equal(t, clusterA, h.Cluster)
 	require.Equal(t, "workloads", h.Collector)
@@ -146,7 +164,7 @@ func TestWriterMirrorsEachCollector(t *testing.T) {
 	require.NoError(t, e.collectors.Update(t.Context(), workloads))
 	e.setStatus(workloads, renewed.Add(time.Minute))
 	e.reconcile("workloads")
-	h, err = e.heartbeat("cluster-a.workloads")
+	h, err = e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.EqualValues(t, 120, h.GraceSeconds)
 	require.True(t, h.Streams[0].RenewTime.Equal(&metav1.Time{Time: renewed.Add(time.Minute)}))
@@ -168,7 +186,7 @@ func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
 
 	e.reconcile("workloads")
 
-	h, err := e.heartbeat("cluster-a.workloads")
+	h, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, "0.3.1", *h.Version, "the renewal is still the old version's")
 	require.Len(t, h.Declaration.Produces, 2)
@@ -179,7 +197,7 @@ func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
 	require.NoError(t, e.collectors.Update(t.Context(), c))
 	e.reconcile("workloads")
 
-	h, err = e.heartbeat("cluster-a.workloads")
+	h, err = e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, "0.4.0", *h.Version)
 	require.Len(t, h.Declaration.Produces, 1)
@@ -190,7 +208,7 @@ func TestWriterPairsADeclarationWithItsRenewal(t *testing.T) {
 	require.NoError(t, e.collectors.Update(t.Context(), c))
 	e.reconcile("workloads")
 
-	h, err = e.heartbeat("cluster-a.workloads")
+	h, err = e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, "0.5.0", *h.Version)
 	require.Empty(t, h.Streams)
@@ -200,10 +218,10 @@ func TestWriterWritesOnlyWhatDiffers(t *testing.T) {
 	e := newEnv(t)
 	e.collector("workloads", renewed)
 	e.reconcile("workloads")
-	before, err := e.heartbeat("cluster-a.workloads")
+	before, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	e.reconcile("workloads")
-	after, err := e.heartbeat("cluster-a.workloads")
+	after, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
 	require.Equal(t, before.ResourceVersion, after.ResourceVersion)
 }
@@ -223,12 +241,12 @@ func TestWriterAdoptsAnUnlabelledHeartbeatOfItsName(t *testing.T) {
 	e := newEnv(t)
 	e.collector("workloads", renewed)
 	require.NoError(t, e.hub.Create(t.Context(), &fleetv1alpha1.CollectorHeartbeat{
-		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.workloads"}, Cluster: clusterA, Collector: "workloads", GraceSeconds: 1,
+		ObjectMeta: metav1.ObjectMeta{Name: workloadsHeartbeat}, Cluster: clusterA, Collector: "workloads", GraceSeconds: 1,
 	}))
 	e.reconcile("workloads")
-	h, err := e.heartbeat("cluster-a.workloads")
+	h, err := e.heartbeat(workloadsHeartbeat)
 	require.NoError(t, err)
-	require.Equal(t, "vexplain", h.Labels["app.kubernetes.io/managed-by"])
+	require.Equal(t, "vexplain", h.Labels[managedBy])
 	require.EqualValues(t, records.DefaultGraceSeconds, h.GraceSeconds)
 }
 
@@ -238,7 +256,7 @@ func TestWriterDeletesWithTheCollector(t *testing.T) {
 	e.reconcile("workloads")
 	require.NoError(t, e.collectors.Delete(t.Context(), c))
 	e.reconcile("workloads")
-	_, err := e.heartbeat("cluster-a.workloads")
+	_, err := e.heartbeat(workloadsHeartbeat)
 	require.True(t, apierrors.IsNotFound(err), err)
 	e.reconcile("workloads") // nothing left to delete
 }
@@ -250,7 +268,8 @@ func TestWriterCleansUpAtStart(t *testing.T) {
 	managed := func(name, cluster string) *fleetv1alpha1.CollectorHeartbeat {
 		return &fleetv1alpha1.CollectorHeartbeat{
 			ObjectMeta: metav1.ObjectMeta{Name: cluster + "." + name, Labels: map[string]string{
-				fleetv1alpha1.LabelCluster: cluster, fleetv1alpha1.LabelSource: name, "app.kubernetes.io/managed-by": "vexplain"}},
+				fleetv1alpha1.LabelCluster: cluster, fleetv1alpha1.LabelSource: name, managedBy: vexplain,
+				fleetv1alpha1.LabelRole: "Spoke"}},
 			Cluster: cluster, Collector: name, GraceSeconds: 300,
 		}
 	}
@@ -267,4 +286,154 @@ func TestWriterCleansUpAtStart(t *testing.T) {
 		_, err := e.heartbeat(name)
 		require.Equal(t, deleted, apierrors.IsNotFound(err), name)
 	}
+}
+
+// hubCollector puts the Hub-role Collector name into the cluster, renewed at renewed.
+func (e *env) hubCollector(name string) {
+	e.t.Helper()
+	c := e.collector(name, renewed)
+	c.Spec.Role = configv1alpha1.CollectorRoleHub
+	require.NoError(e.t, e.collectors.Update(e.t.Context(), c))
+}
+
+func TestTheWriterWritesTheHeartbeatsOfItsRoleAlone(t *testing.T) {
+	e := newEnv(t)
+	e.hubCollector("scanner")
+	e.collector("workloads", renewed)
+
+	e.reconcile("scanner")
+	e.reconcile("workloads")
+	_, err := e.heartbeat("cluster-a.scanner")
+	require.True(t, apierrors.IsNotFound(err), "a Spoke writer leaves a Hub-role Collector alone")
+	h, err := e.heartbeat(workloadsHeartbeat)
+	require.NoError(t, err)
+	require.Equal(t, "Spoke", h.Labels[fleetv1alpha1.LabelRole])
+
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
+	require.NoError(t, hubWriter.Reconcile(t.Context(), "workloads"))
+	h, err = e.heartbeat("cluster-a.scanner")
+	require.NoError(t, err)
+	require.Equal(t, "Hub", h.Labels[fleetv1alpha1.LabelRole])
+	h, err = e.heartbeat(workloadsHeartbeat)
+	require.NoError(t, err)
+	require.Equal(t, "Spoke", h.Labels[fleetv1alpha1.LabelRole], "the Hub writer doesn't touch a Spoke-role heartbeat")
+}
+
+func TestTwoWritersOfOneClusterSweepOnlyTheirOwnRole(t *testing.T) {
+	e := newEnv(t)
+	e.collector("workloads", renewed)
+	e.reconcile("workloads")
+	for _, name := range []string{goneHub, "cluster-a.gone-spoke"} {
+		role := configv1alpha1.CollectorRoleSpoke
+		if name == goneHub {
+			role = configv1alpha1.CollectorRoleHub
+		}
+		require.NoError(t, e.hub.Create(t.Context(), &fleetv1alpha1.CollectorHeartbeat{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{
+				fleetv1alpha1.LabelCluster: clusterA, managedBy: vexplain,
+				fleetv1alpha1.LabelRole: string(role)}},
+			Cluster: clusterA, Collector: name[len("cluster-a."):], GraceSeconds: 300,
+		}))
+	}
+
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	require.NoError(t, hubWriter.Sweep(t.Context()))
+	for name, deleted := range map[string]bool{goneHub: true, "cluster-a.gone-spoke": false, workloadsHeartbeat: false} {
+		_, err := e.heartbeat(name)
+		require.Equal(t, deleted, apierrors.IsNotFound(err), name)
+	}
+}
+
+// The hub is one, so the heartbeats of its own Collectors that it wrote under another cluster name are left from before
+// the cluster's rename: its writer's sweep deletes them, and leaves the Spoke-role heartbeats of that name, whose Spoke's
+// set or clean-up keeps them, and those that someone else wrote.
+func TestTheHubWriterSweepsItsHeartbeatsOfAnotherClusterName(t *testing.T) {
+	e := newEnv(t)
+	e.hubCollector("scanner")
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
+	labelled := func(name, cluster string, role configv1alpha1.CollectorRole) *fleetv1alpha1.CollectorHeartbeat {
+		return &fleetv1alpha1.CollectorHeartbeat{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster + "." + name, Labels: map[string]string{
+				fleetv1alpha1.LabelCluster: cluster, fleetv1alpha1.LabelSource: name, managedBy: vexplain,
+				fleetv1alpha1.LabelRole: string(role)}},
+			Cluster: cluster, Collector: name, GraceSeconds: 300,
+		}
+	}
+	renamed := labelled("scanner", "cluster-old", configv1alpha1.CollectorRoleHub)
+	spokeRole := labelled("workloads", "cluster-old", configv1alpha1.CollectorRoleSpoke)
+	foreign := labelled("vulnerabilities", "cluster-old", configv1alpha1.CollectorRoleHub)
+	delete(foreign.Labels, managedBy)
+	for _, h := range []*fleetv1alpha1.CollectorHeartbeat{renamed, spokeRole, foreign} {
+		require.NoError(t, e.hub.Create(t.Context(), h))
+	}
+
+	require.NoError(t, hubWriter.Sweep(t.Context()))
+	for name, deleted := range map[string]bool{
+		"cluster-old.scanner": true, "cluster-a.scanner": false, "cluster-old.workloads": false,
+		"cluster-old.vulnerabilities": false,
+	} {
+		_, err := e.heartbeat(name)
+		require.Equal(t, deleted, apierrors.IsNotFound(err), name)
+	}
+
+	// A Spoke's writer sweeps its own cluster alone.
+	require.NoError(t, e.r.Sweep(t.Context()))
+	_, err := e.heartbeat("cluster-old.workloads")
+	require.NoError(t, err)
+}
+
+func TestDeleteClusterDeletesOnlyThatRolesHeartbeats(t *testing.T) {
+	e := newEnv(t)
+	e.hubCollector("scanner")
+	e.collector("workloads", renewed)
+	e.collector("other", renewed)
+	hubWriter := writer(e.collectors.(client.WithWatch), e.hub, clusterA, configv1alpha1.CollectorRoleHub, "hub-heartbeats")
+	require.NoError(t, hubWriter.Reconcile(t.Context(), "scanner"))
+	e.reconcile("workloads")
+	remote := writer(e.collectors.(client.WithWatch), e.hub, "cluster-b", configv1alpha1.CollectorRoleSpoke, "x")
+	require.NoError(t, remote.Reconcile(t.Context(), "workloads"))
+
+	require.NoError(t, heartbeats.DeleteCluster(t.Context(), e.hub, e.hub, clusterA, configv1alpha1.CollectorRoleSpoke))
+	for name, deleted := range map[string]bool{
+		workloadsHeartbeat: true, "cluster-a.scanner": false, "cluster-b.workloads": false,
+	} {
+		_, err := e.heartbeat(name)
+		require.Equal(t, deleted, apierrors.IsNotFound(err), name)
+	}
+}
+
+func TestTheWritersQueueCarriesItsName(t *testing.T) {
+	e := newEnv(t)
+	e.collector("workloads", renewed)
+	w := writer(e.collectors.(client.WithWatch), e.hub, "cluster-b", configv1alpha1.CollectorRoleSpoke, "heartbeats-cluster-b")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error)
+	go func() { done <- w.Start(ctx) }()
+	defer func() { cancel(); require.NoError(t, <-done) }()
+
+	// The informer finds the Collector, and the writer writes its heartbeat under the cluster's name.
+	require.Eventually(t, func() bool { _, err := e.heartbeat("cluster-b.workloads"); return err == nil },
+		10*time.Second, 50*time.Millisecond)
+
+	// client-go takes one metrics provider for its work queues: controller-runtime's registry, or component-base's, which
+	// the in-process API server links too and which can come first.
+	require.Eventually(t, func() bool {
+		for _, g := range []prometheus.Gatherer{metrics.Registry, legacyregistry.DefaultGatherer} {
+			families, err := g.Gather()
+			require.NoError(t, err)
+			for _, f := range families {
+				for _, m := range f.GetMetric() {
+					for _, l := range m.GetLabel() {
+						if f.GetName() == "workqueue_adds_total" && l.GetName() == "name" &&
+							l.GetValue() == "heartbeats-cluster-b" && m.GetCounter().GetValue() > 0 {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return false
+	}, 10*time.Second, 50*time.Millisecond)
 }

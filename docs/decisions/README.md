@@ -31,3 +31,6 @@ One short file per decision, numbered in order.
 | [0021](0021-no-is-an-answer.md) | An operation answers "no" with a record; a failure is a gRPC status |
 | [0022](0022-collector-status-and-hub-heartbeats.md) | Each cluster's Collectors answer in their status; the hub alone keeps CollectorHeartbeats |
 | [0023](0023-names-say-whose-server.md) | Each kind of vexplain's API servers has a name of its own |
+| [0024](0024-reach-through-kube-apiserver.md) | The hub reaches each cluster through its Kubernetes API, behind one seam |
+| [0025](0025-a-spoke-for-every-cluster.md) | A Spoke on the hub stands for every cluster, the hub's own included |
+| [0026](0026-workers-per-spoke.md) | The hub runs a set of workers per Spoke, while the Spoke is Ready |

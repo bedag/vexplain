@@ -22,6 +22,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
@@ -128,3 +129,6 @@ func (s *Scheduler) Fired(c *configv1alpha1.Collector) (map[string]Fire, string)
 	}
 	return fires, handled
 }
+
+// OfRoleRun is the predicate that keeps the deployer to the Collectors of the roles that r runs.
+func OfRoleRun(r *CollectorReconciler) predicate.Predicate { return r.ofRoleRun() }

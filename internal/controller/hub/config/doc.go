@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 // Package config holds the controllers of the config group that only the hub runs: the Rule and Playbook controllers,
-// which compile what the engine runs, and the Spoke controller, which connects the hub to its spokes. What every mode
-// runs, the OperatorConfig controller and the Collector deployer, is in internal/controller/config.
+// which compile what the engine runs, and the Spoke controller, which connects the hub to its spokes. The Collector
+// deployer, which both managers run, and the OperatorConfig controller, which the spoke's manager runs, are in
+// internal/controller/config.
 package config

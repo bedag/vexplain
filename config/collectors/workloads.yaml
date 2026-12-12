@@ -7,6 +7,7 @@ metadata:
     app.kubernetes.io/name: vexplain
     app.kubernetes.io/managed-by: kustomize
 spec:
+  role: Spoke
   # The workloads collector reports which workloads run which image digests in the cluster, as presence. It has no
   # settings: what it reports follows the scope of the OperatorConfig.
   package: workloads:latest

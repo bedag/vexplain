@@ -1,0 +1,48 @@
+# The hub's part of an install, in the namespace vexplain-hub: the hub's manager in Hub mode, the hub API server, the
+# triage plane, and the Collectors of the role Hub, the scanner and the vulnerabilities collector, with the runtime
+# config and the volume claim of the latter. config/hub and config/default include it.
+namespace: vexplain-hub
+
+# Each directory gives its objects their prefix: manager vexplain-hub-, servers vexplain-.
+resources:
+- manager
+- servers
+
+# Components run in their order, once the resources above are gathered: defaults adds the built-in collectors under
+# their own names, registration the MCPServer of the advisories server under its own, and manager-urls gives the
+# manager the addresses of vexplain-mcp and vexplain-agent. The namespace above, and the patches below, apply to all.
+components:
+- ../../default/defaults
+- ../../advisories/registration
+- ../../triage/manager-urls
+
+# The Collectors of the role Spoke run in the spoke's part, by name, so that a new default has to be named here to
+# stay out.
+patches:
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: removed
+  target:
+    kind: Collector
+    name: workloads
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: removed
+  target:
+    kind: Collector
+    name: network-reach
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: removed
+  target:
+    kind: Collector
+    name: config-secrets

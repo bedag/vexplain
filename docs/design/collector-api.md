@@ -2,7 +2,9 @@
 
 - **Status:** approved by the owner on 2026-12-04, from the owner's design session. The amendments of 2026-12-10,
   from the owner's data-plane design session, were approved by the owner that day: the heartbeat and the declaration move into
-  the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15).
+  the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15). Those of 2026-12-11, from
+  the owner's remote-spokes design session, were approved by the owner that day: a Collector's role (sections
+  4 and 5).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
   first candidates to revisit.
@@ -86,7 +88,10 @@ flowchart LR
 ```
 
 - **A collector takes a role:** `Spoke`, on every cluster where a Collector resource names it, or `Hub`, on the hub.
-  A collector declares the roles it can take, as today.
+  A collector declares the roles it can take, as today, and a Collector names the one it runs as on its cluster,
+  `spec.role`, `Spoke` by default and immutable. The manager that runs that role deploys it and alone writes its
+  status; the hub's manager and the spoke's run the same deployer
+  ([decision 0012](../decisions/0012-hub-and-spoke.md)).
 - **The collector runtime** is the part of vexplain's manager that deploys collectors, calls them, and writes their
   records. On a cluster it writes into that cluster's spoke API server, and the hub copies those records into the hub
   API server, as it copies every spoke's evidence (architecture, section 4). On the hub it writes into the hub API
@@ -113,6 +118,8 @@ Kept from today:
 
 New:
 
+- **`spec.role`** says which role the Collector runs as on its cluster, and so which manager deploys it (section 4).
+  A package that doesn't declare that role makes the Collector `WrongRole`.
 - **The status shows refusals:** per type, how many records vexplain refused, the last reason and when **[call]**.
 - **The status holds the declaration and the heartbeat:** what the collector declares, its types' schemas included,
   and the state of each of its streams (sections 7 and 11).
@@ -478,7 +485,8 @@ open finding or an error, never as a false pass.
 - The end-to-end suite on kind runs the real collectors: workloads, the scanner and vulnerability matching on a test
   image, and the secrets collector on a ConfigMap whose credential the test builds at run time, so that no
   credential-like text sits in the repository.
-- Remote spokes stay fakes until phase 6.
+- Remote spokes run end to end on two kind clusters, each with its own kubeconfig
+  ([data plane, section 9](data-plane.md#9-testing)).
 
 ## 17. What changes elsewhere
 

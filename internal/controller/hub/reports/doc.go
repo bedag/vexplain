@@ -15,5 +15,6 @@ limitations under the License.
 */
 
 // Package reports keeps each cluster's reports equal to the hub's results: it reads the results through the hub API
-// server, and reaches each cluster's reports through that cluster's spoke API server, behind clusters.Clusters.
+// server, and reaches each cluster's reports through that cluster's spoke API server. Each Spoke's set of workers runs
+// a report builder of its cluster.
 package reports

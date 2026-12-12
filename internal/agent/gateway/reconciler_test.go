@@ -60,7 +60,7 @@ func TestMCPServerReconciler(t *testing.T) {
 var _ = BeforeSuite(func() {
 	logf.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
 
-	env := testenv.Start(setup.Options{OperatorNamespace: namespace})
+	env := testenv.Start(setup.Options{OperatorNamespace: namespace, Mode: setup.ModeSpoke})
 	k8sClient = env.Client
 	// No binary runs the reconciler yet, so it runs on a manager of its own.
 	env.StartManager(cache.Options{}, func(mgr ctrl.Manager) error {

@@ -5,38 +5,20 @@ metadata:
   name: manager-hub
 rules:
 - apiGroups:
-  - ""
+  - apiregistration.k8s.io
+  resourceNames:
+  - v1alpha1.fleet.vexplain.bedag.ch
   resources:
-  - namespaces
+  - apiservices
   verbs:
   - get
-  - list
-  - watch
+  - patch
 - apiGroups:
   - authentication.k8s.io
   resources:
   - tokenreviews
   verbs:
   - create
-- apiGroups:
-  - cluster.vexplain.bedag.ch
-  resources:
-  - clusterresourcereports
-  - resourcereports
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-- apiGroups:
-  - cluster.vexplain.bedag.ch
-  resources:
-  - spokeevidences
-  verbs:
-  - get
-  - list
-  - watch
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
@@ -62,7 +44,6 @@ rules:
   - operatorconfigs
   - playbooks
   - rules
-  - spokes
   verbs:
   - get
   - list
@@ -76,6 +57,16 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - spokes
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
@@ -138,7 +129,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: manager-hub
-  namespace: vexplain-system
+  namespace: vexplain-hub
 rules:
 - apiGroups:
   - ""
@@ -169,7 +160,7 @@ rules:
 - apiGroups:
   - ""
   resourceNames:
-  - vexplain-controller-manager
+  - vexplain-hub-controller-manager
   resources:
   - serviceaccounts/token
   verbs:

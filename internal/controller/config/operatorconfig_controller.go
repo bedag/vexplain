@@ -29,6 +29,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/text"
 	"github.com/bedag/vexplain/sdk/scope"
 )
 
@@ -85,7 +86,7 @@ func readyCondition(operatorConfig *configv1alpha1.OperatorConfig) metav1.Condit
 	if _, err := scope.New((*scope.Scope)(operatorConfig.Spec.Scope)); err != nil {
 		ready.Status = metav1.ConditionFalse
 		ready.Reason = configv1alpha1.ReasonInvalid
-		ready.Message = Truncate(err.Error())
+		ready.Message = text.TruncateBytes(err.Error())
 		return ready
 	}
 	ready.Status = metav1.ConditionTrue

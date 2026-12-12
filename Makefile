@@ -81,6 +81,9 @@ SUBMODULES = $(shell go list -m -f '{{if ne .Path "$(ROOT_MODULE)"}}{{.Dir}}{{en
 # The hub's access on a spoke has a role of its own too, which the manager doesn't hold: the hub reads a spoke with a
 # ServiceAccount of its own there, and a spoke's manager needs none of that access.
 HUB_ACCESS_PACKAGES = ./internal/remote/hubaccess
+# So has the hub's access to its own cluster: the token of vexplain-hub there, which only the install that declares the
+# hub's own Spoke grants the hub's manager, in config/rbac/own-token.
+OWN_TOKEN_PACKAGES = ./internal/remote/owntoken
 # The API servers run with a ServiceAccount of their own, so their markers make their own role too, apiserver in
 # config/apiserver/base, which the manager doesn't hold.
 APISERVER_PACKAGES = ./internal/apiserver/...
@@ -94,7 +97,7 @@ MCP_PACKAGES = ./cmd/mcp ./internal/agent/mcpserver ./internal/agent/gateway
 # So does vexplain-agent: the markers of its binary, of the ModelConfig controller that it runs and of its runner make
 # its own role, agent in config/agent, which the manager doesn't hold, so that no other part reads the model's key.
 AGENT_PACKAGES = ./cmd/agent ./internal/agent/models ./internal/agent/runner
-MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
+MANAGER_PACKAGES = $(shell go list ./... | grep -vxF "$$(go list $(HUB_ACCESS_PACKAGES) $(OWN_TOKEN_PACKAGES) $(APISERVER_PACKAGES) $(HUB_PACKAGES) $(MCP_PACKAGES) $(AGENT_PACKAGES))" | paste -sd ';' -)
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
@@ -102,6 +105,7 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 		output:crd:artifacts:config=config/crd/bases
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-hub paths="$(shell go list $(HUB_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/rbac/hub
 	"$(CONTROLLER_GEN)" rbac:roleName=hub-reader paths="$(HUB_ACCESS_PACKAGES)" output:rbac:artifacts:config=config/rbac/hub-access
+	"$(CONTROLLER_GEN)" rbac:roleName=hub-own-token paths="$(OWN_TOKEN_PACKAGES)" output:rbac:artifacts:config=config/rbac/own-token
 	"$(CONTROLLER_GEN)" rbac:roleName=apiserver paths="$(APISERVER_PACKAGES)" output:rbac:artifacts:config=config/apiserver/base
 	"$(CONTROLLER_GEN)" rbac:roleName=mcp paths="$(shell go list $(MCP_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/mcp
 	"$(CONTROLLER_GEN)" rbac:roleName=agent paths="$(shell go list $(AGENT_PACKAGES) | paste -sd ';' -)" output:rbac:artifacts:config=config/agent
@@ -159,35 +163,61 @@ test-postgres: ## Run the SQL store's suite and the API server's tests against a
 	VEXPLAIN_TEST_POSTGRES_DSN="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
 		go test -race -count=3 -run '$(POSTGRES_TESTS)' ./internal/apiserver/sqlstore/ ./internal/apiserver/server/
 
-# The e2e suite runs on one kind cluster, KIND_CLUSTER, beside a local registry, E2E_REGISTRY, which setup-test-e2e
-# starts and cleanup-test-e2e removes, with the cluster's kubeconfig. It builds the images of the manager, the API
-# servers, vexplain-mcp, vexplain-agent, the advisories server and the built-in collectors, the vulnerabilities
-# collector's with its database, since nothing in the cluster reaches the internet, and loads them into kind, but the
-# scanner's, which it pushes to the registry with the images that its specs run. It installs the CRDs, the RBAC, the
-# manager, both API servers, vexplain-mcp, vexplain-agent, the advisories server and the built-in collectors from
-# test/e2e/config, and its own aggregated
-# API server from test/aggregation, and runs the scenarios of the current phase.
+# The e2e suite runs on two kind clusters, KIND_CLUSTER, the hub's, and KIND_REMOTE_CLUSTER, a remote cluster, beside
+# a local registry, E2E_REGISTRY, which setup-test-e2e starts and cleanup-test-e2e removes, each cluster with its own
+# kubeconfig. It builds the images of the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories server
+# and the built-in collectors, the vulnerabilities collector's with its database, since nothing in the clusters reaches
+# the internet, and loads them into kind, but the scanner's, which it pushes to the registry with the images that its
+# specs run. It installs the default install from test/e2e/config on the hub's cluster, and its own aggregated API
+# server from test/aggregation; the specs of remote spokes install config/spoke from test/e2e/config-b on the remote
+# cluster, and join it to the hub with a Spoke. It runs the scenarios of the current phase.
 # kubectl kuberc is disabled by default for test isolation; enable with:
 # - KUBECTL_KUBERC=true
 KIND_CLUSTER ?= vexplain-test-e2e
-# The e2e targets work on a kubeconfig of their own, so that a developer's ~/.kube/config is neither used nor
-# changed (AGENTS.md). The other targets keep using the one of the shell.
+# The hub's pods reach the remote cluster's API server by the name of its node, kind putting both clusters on its
+# Docker network, kind.
+KIND_REMOTE_CLUSTER ?= $(KIND_CLUSTER)-b
+# The e2e targets work on kubeconfigs of their own, so that a developer's ~/.kube/config is neither used nor
+# changed (AGENTS.md). The other targets keep using the one of the shell. KUBECONFIG is the hub's cluster's, and the
+# specs reach the remote cluster with E2E_REMOTE_KUBECONFIG.
 E2E_KUBECONFIG ?= $(LOCALBIN)/kind-e2e.kubeconfig
+# The remote cluster's kubeconfig follows E2E_KUBECONFIG, as kind-e2e-b.kubeconfig beside kind-e2e.kubeconfig, so that
+# a second run that names its own E2E_KUBECONFIG never shares it.
+E2E_REMOTE_KUBECONFIG ?= $(basename $(E2E_KUBECONFIG))-b$(suffix $(E2E_KUBECONFIG))
 setup-test-e2e test-e2e cleanup-test-e2e: export KUBECONFIG = $(E2E_KUBECONFIG)
-# The local registry of the e2e cluster follows https://kind.sigs.k8s.io/docs/user/local-registry/. It listens on
+# The local registry of the e2e clusters follows https://kind.sigs.k8s.io/docs/user/local-registry/. It listens on
 # localhost:5001, which test/e2e/e2e_suite_test.go, test/e2e/config and test/e2e/offline use as well. Its name is not
 # kind's default, so that cleanup can only remove the registry that this setup made.
 E2E_REGISTRY ?= vexplain-e2e-registry
 E2E_REGISTRY_PORT ?= 5001
 E2E_REGISTRY_IMAGE ?= registry:3.1.2@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3
+# E2E_KIND_CONFIG is the kind config of the clusters that e2e-cluster creates.
+E2E_KIND_CONFIG ?= test/e2e/kind-config.yaml
 
-# setup-test-e2e starts the local registry, and creates the kind cluster KIND_CLUSTER with test/e2e/kind-config.yaml
-# and the kubeconfig E2E_KUBECONFIG, or writes its kubeconfig when it exists. The nodes pull
-# localhost:$(E2E_REGISTRY_PORT) from the registry container, which they reach by its name on the kind network. kind
-# copies the proxy variables of the shell that creates the cluster into its nodes, where a proxy on localhost would be
-# the node itself. Nothing in the e2e cluster needs the internet, so it gets none.
+# e2e-cluster creates the kind cluster of the name $(1) with the kubeconfig $(2), or writes its kubeconfig when it
+# exists, and has its nodes pull localhost:$(E2E_REGISTRY_PORT) from the registry container, which they reach by its
+# name on the kind network. kind copies the proxy variables of the shell that creates the cluster into its nodes, where
+# a proxy on localhost would be the node itself. Nothing in the e2e clusters needs the internet, so they get none.
+define e2e-cluster
+@if $(KIND) get clusters | grep -qx "$(1)"; then \
+	echo "Kind cluster '$(1)' already exists. Skipping creation."; \
+	$(KIND) export kubeconfig --name $(1) --kubeconfig $(2); \
+else \
+	echo "Creating Kind cluster '$(1)'..."; \
+	env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy \
+		$(KIND) create cluster --name $(1) --config $(E2E_KIND_CONFIG) --kubeconfig $(2) --wait 120s; \
+fi
+@for node in $$($(KIND) get nodes --name $(1)); do \
+	$(CONTAINER_TOOL) exec $$node mkdir -p /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT); \
+	printf '[host."http://%s:5000"]\n' $(E2E_REGISTRY) | \
+		$(CONTAINER_TOOL) exec -i $$node tee /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT)/hosts.toml >/dev/null; \
+done
+endef
+
+# setup-test-e2e starts the local registry, and creates the kind clusters KIND_CLUSTER and KIND_REMOTE_CLUSTER with
+# their kubeconfigs, E2E_KUBECONFIG and E2E_REMOTE_KUBECONFIG.
 .PHONY: setup-test-e2e
-setup-test-e2e: ## Set up the Kind cluster and the local registry for e2e tests if they do not exist
+setup-test-e2e: ## Set up the Kind clusters and the local registry for e2e tests if they do not exist
 	@command -v $(KIND) >/dev/null 2>&1 || { \
 		echo "Kind is not installed. Please install Kind manually."; \
 		exit 1; \
@@ -199,36 +229,28 @@ setup-test-e2e: ## Set up the Kind cluster and the local registry for e2e tests 
 	elif [ "$$($(CONTAINER_TOOL) container inspect -f '{{.State.Running}}' $(E2E_REGISTRY))" != true ]; then \
 		$(CONTAINER_TOOL) start $(E2E_REGISTRY) >/dev/null; \
 	fi
-	@if $(KIND) get clusters | grep -qx "$(KIND_CLUSTER)"; then \
-		echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation."; \
-		$(KIND) export kubeconfig --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG); \
-	else \
-		echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
-		env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy \
-			$(KIND) create cluster --name $(KIND_CLUSTER) --config test/e2e/kind-config.yaml \
-			--kubeconfig $(E2E_KUBECONFIG) --wait 120s; \
-	fi
-	@for node in $$($(KIND) get nodes --name $(KIND_CLUSTER)); do \
-		$(CONTAINER_TOOL) exec $$node mkdir -p /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT); \
-		printf '[host."http://%s:5000"]\n' $(E2E_REGISTRY) | \
-			$(CONTAINER_TOOL) exec -i $$node tee /etc/containerd/certs.d/localhost:$(E2E_REGISTRY_PORT)/hosts.toml >/dev/null; \
-	done
+	$(call e2e-cluster,$(KIND_CLUSTER),$(E2E_KUBECONFIG))
+	$(call e2e-cluster,$(KIND_REMOTE_CLUSTER),$(E2E_REMOTE_KUBECONFIG))
 	@if [ "$$($(CONTAINER_TOOL) container inspect -f '{{json .NetworkSettings.Networks.kind}}' $(E2E_REGISTRY))" = null ]; then \
 		$(CONTAINER_TOOL) network connect kind $(E2E_REGISTRY); \
 	fi
 
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KUSTOMIZE="$(KUSTOMIZE)" go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 90m
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KIND_REMOTE_CLUSTER=$(KIND_REMOTE_CLUSTER) \
+		E2E_REMOTE_KUBECONFIG=$(E2E_REMOTE_KUBECONFIG) KUSTOMIZE="$(KUSTOMIZE)" \
+		go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 120m
 	$(MAKE) cleanup-test-e2e
 
+# cleanup-test-e2e removes the registry once both clusters are gone.
 .PHONY: cleanup-test-e2e
-cleanup-test-e2e: ## Tear down the Kind cluster of the e2e tests, its kubeconfig, and the local registry
+cleanup-test-e2e: ## Tear down the Kind clusters of the e2e tests, their kubeconfigs, and the local registry
 	@$(KIND) delete cluster --name $(KIND_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+	@$(KIND) delete cluster --name $(KIND_REMOTE_CLUSTER) --kubeconfig $(E2E_REMOTE_KUBECONFIG)
 	@if $(CONTAINER_TOOL) container inspect $(E2E_REGISTRY) >/dev/null 2>&1; then \
 		$(CONTAINER_TOOL) rm -f -v $(E2E_REGISTRY) >/dev/null; \
 	fi
-	@rm -f $(E2E_KUBECONFIG)
+	@rm -f $(E2E_KUBECONFIG) $(E2E_REMOTE_KUBECONFIG)
 
 .PHONY: lint
 lint: check-comments golangci-lint ## Run golangci-lint linter and the comment check
@@ -390,18 +412,22 @@ deploy: manifests kustomize ## Deploy the controller to the K8s cluster specifie
 	$(set-images)
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" apply -f -
 
-# undeploy deletes the Collectors first, while the manager runs: each keeps the manager's finalizer until the manager
-# has deleted its TLS Secret, and deleting the rest deletes the manager's namespace, and with it the manager, first. A
-# Collector left behind would hold the deletion of its CRD for ever. When the delete fails, as without the CRD, or takes
-# longer than the timeout, as when the manager doesn't run, the delete of the rest goes ahead, and waits for what is
-# left.
+# undeploy deletes the Spokes first, while the hub's manager and both API servers run: a Spoke keeps the hub's
+# finalizer until the hub has cleaned up after it, which needs them.
 #
-# The APIServices go before that: while one names a server that is gone, discovery fails, and the deletion of every
-# namespace waits, the install's own included.
+# The Collectors go next, while the managers and the API servers run: each keeps its manager's finalizer until the
+# manager has deleted its TLS Secret and its records, which it deletes through its API server, and deleting the rest
+# deletes the managers' namespaces, and with them the managers, first. A Collector left behind would hold the deletion
+# of its CRD for ever. When a delete fails, as without the CRD, or takes longer than the timeout, as when a manager
+# doesn't run, the delete of the rest goes ahead, and waits for what is left.
+#
+# The APIServices go after the Collectors, and before the rest: while one names a server that is gone, discovery fails,
+# and the deletion of every namespace waits, the install's own included.
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy the controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
+	-"$(KUBECTL)" delete spokes.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
 	-"$(KUBECTL)" delete collectors.config.vexplain.bedag.ch --all --ignore-not-found --timeout=2m
+	-"$(KUBECTL)" delete apiservices.apiregistration.k8s.io v1alpha1.cluster.vexplain.bedag.ch v1alpha1.fleet.vexplain.bedag.ch --ignore-not-found
 	"$(KUSTOMIZE)" build $(DEPLOY_CONFIG) | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
 ##@ Dependencies

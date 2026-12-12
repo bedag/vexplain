@@ -1,6 +1,6 @@
-# What a Prometheus Operator needs to scrape the manager and the collectors. The ServiceMonitor kind
-# comes with the Prometheus Operator's CRDs, so config/default names this directory in its [PROMETHEUS] section,
-# commented out: where the Prometheus Operator runs, uncomment that line.
+# What a Prometheus Operator needs to scrape a manager and its collectors. The ServiceMonitor kind comes with the
+# Prometheus Operator's CRDs, so each part's manager names this directory in its [PROMETHEUS] section, commented out
+# (config/hub/part/manager, config/spoke/part/manager): where the Prometheus Operator runs, uncomment those lines.
 resources:
 - service_account.yaml
 - token_secret.yaml

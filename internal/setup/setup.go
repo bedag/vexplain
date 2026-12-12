@@ -39,6 +39,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -62,13 +63,14 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
-	"github.com/bedag/vexplain/internal/controller/hub/copier"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
-	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
+	"github.com/bedag/vexplain/internal/controller/hub/workers"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/remote"
+	"github.com/bedag/vexplain/internal/settings"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
 )
@@ -76,9 +78,9 @@ import (
 // defaultCollectorResync is how often the Collector controller checks each collector when Options does not say.
 const defaultCollectorResync = 30 * time.Second
 
-// managerServiceAccount is the manager's own ServiceAccount, whose tokens the triage controller hands cases out with:
-// the name that the install gives it, and that the hub's role lets the manager issue tokens of.
-const managerServiceAccount = "vexplain-controller-manager"
+// managerServiceAccount is the hub's manager's own ServiceAccount, whose tokens the triage controller hands cases out
+// with: the name that the hub's part of an install gives it, and that the hub's role lets the manager issue tokens of.
+const managerServiceAccount = "vexplain-hub-controller-manager"
 
 // eventSource is the name that the operator's events carry as their reporting controller.
 const eventSource = "vexplain"
@@ -171,11 +173,21 @@ type Options struct {
 	// them. Nil means the real clock. A test passes its own, so that no schedule fires at a time of
 	// day that the test happens to run at, unless the test moves the clock.
 	ScheduleClock clock.Clock
-	// Mode says which roles the manager runs. The zero value means ModeHubAndSpoke.
+	// Mode says which role the manager runs. It is required.
 	Mode Mode
 	// SpokeTokenLifetime is how long a token that the hub asks a spoke for lives; the hub renews it at half its
 	// lifetime. Zero means DefaultSpokeTokenLifetime.
 	SpokeTokenLifetime time.Duration
+	// SpokeTokenClock is the clock by which a token of the hub for a spoke is due for renewal. Nil means time.Now. A
+	// test passes its own, to make a token due.
+	SpokeTokenClock func() time.Time
+	// LocalConfig gives the config of the hub's own cluster as its pod reaches it: the address and the CA bundle at
+	// which the hub reaches its own cluster's spoke, and the hub manager's credentials, with which it requests the token
+	// of that spoke's account. Nil means the pod's in-cluster config. A test passes its API server's.
+	LocalConfig func() (*rest.Config, error)
+	// HubClient is the uncached client of the hub API server. Nil means one of the hub's own cluster's API server. A
+	// test passes the client of an API server that it runs in its process.
+	HubClient client.WithWatch
 	// MCPURL is the address of vexplain-mcp, which the hub's triage controller tells a runner to read its case from.
 	// It matters where the mode runs the hub role.
 	MCPURL string
@@ -194,9 +206,9 @@ const (
 // Register sets up the controllers of the manager that its mode runs (Mode): the OperatorConfig controller, the
 // Collector controller with its scheduler and the collectors' streams, and, with the hub role, the Spoke controller,
 // the engine, which judges the hub's evidence with the playbooks, with the Rule and Playbook controllers that compile
-// them, the collectors' operations, which answer what the engine's runs miss, the copier of the hub's own cluster's
-// evidence into the hub API server, and the report builder, which writes each resource's report from the engine's
-// results, the AgentProfile controller, and the triage controller, which selects the cases that an Investigation asks
+// them, the collectors' operations, which answer what the engine's runs miss, the workers controller, which runs for
+// each Ready Spoke the copier of its cluster's evidence into the hub API server and the builder of its cluster's
+// reports from the engine's results, the AgentProfile controller, and the triage controller, which selects the cases that an Investigation asks
 // the agent to judge. Those of the hub role are the code of internal/controller/hub, of internal/agent/profile and the
 // packages below them, whose rights are the role manager-hub, which only the installs that run the hub bind. It creates
 // no Collector: the install does. It runs no ModelConfig controller, which vexplain-agent runs. It checks opts before it
@@ -209,7 +221,7 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	if _, err := ParseMode(string(opts.Mode)); err != nil {
 		return err
 	}
-	runsHub := opts.Mode.Runs(configv1alpha1.CollectorRoleHub)
+	runsHub := opts.Mode == ModeHub
 	// What of a collector's declaration conflicts in the hub's catalog; nil where no hub runs.
 	var conflicts func(collector string) string
 	// The runtimes that the deployer tells of each Collector beside the streams: the operations where the hub runs.
@@ -226,7 +238,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	// certificate that the authority issues. Whatever calls the collectors uses the pool. The authority
 	// reads its Secret and the collectors' TLS Secrets through the API reader, since the manager's cache
 	// doesn't hold them.
-	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace, time.Now)
+	authority := certs.NewAuthority(mgr.GetClient(), mgr.GetAPIReader(), opts.OperatorNamespace,
+		AuthoritySecretName(opts.Mode), time.Now)
 	pool := collectorclient.NewPool(authority.ClientTLS, opts.OperatorNamespace)
 	if opts.CollectorDialer != nil {
 		pool.Dialer = opts.CollectorDialer
@@ -235,51 +248,69 @@ func Register(mgr ctrl.Manager, opts Options) error {
 	// carries.
 	clusterContext := collectorclient.ClusterContext(mgr.GetClient(), opts.OperatorNamespace)
 
-	if err := (&configcontroller.OperatorConfigReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-	}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the OperatorConfig controller: %w", err)
+	// The OperatorConfig is the spoke's; the hub's manager runs beside a spoke's, which keeps it.
+	if !runsHub {
+		if err := (&configcontroller.OperatorConfigReconciler{
+			Client: mgr.GetClient(),
+			Scheme: mgr.GetScheme(),
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up the OperatorConfig controller: %w", err)
+		}
 	}
 	// The connection to the spokes that the Spokes record, whose tokens the hub renews there, is the hub's.
 	if runsHub {
+		// One client of the hub API server, uncached, so that no result and no record enters the manager's cache, which
+		// every Spoke's set of workers writes the hub through, and one registry of what the sets last read of their
+		// clusters, which the engine judges by and the Playbook controller asks whether a kind exists.
+		c := opts.HubClient
+		if c == nil {
+			var err error
+			if c, err = fleetclient.New(mgr.GetConfig(), mgr.GetRESTMapper()); err != nil {
+				return fmt.Errorf("build the client of the hub's own cluster: %w", err)
+			}
+		}
 		if err := (&hubconfig.SpokeReconciler{
 			Client:            mgr.GetClient(),
 			Scheme:            mgr.GetScheme(),
 			APIReader:         mgr.GetAPIReader(),
 			OperatorNamespace: opts.OperatorNamespace,
+			Local:             opts.LocalConfig,
+			// The heartbeats are the hub API server's, which the manager's cache holds none of.
+			Heartbeats: c,
 			Renewer: &remote.Renewer{Client: mgr.GetClient(), Namespace: opts.OperatorNamespace,
-				Lifetime: orDefault(opts.SpokeTokenLifetime, DefaultSpokeTokenLifetime)},
+				Lifetime: orDefault(opts.SpokeTokenLifetime, DefaultSpokeTokenLifetime), Now: opts.SpokeTokenClock},
 		}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the Spoke controller: %w", err)
 		}
-		// One client of the hub's own cluster, uncached, so that no result and no report enters the manager's cache,
-		// and one provider of the hub's clusters over it, which the report builder writes the reports through and the
-		// Playbook controller asks whether a kind exists.
-		c, err := clusters.NewClient(mgr.GetConfig(), mgr.GetRESTMapper())
-		if err != nil {
-			return fmt.Errorf("build the client of the hub's own cluster: %w", err)
-		}
-		local := clusters.Local{Settings: mgr.GetClient(), Client: c}
-		engine, ops, err := registerEngine(mgr, local, pool, clusterContext)
+		registry := clusters.NewRegistry()
+		engine, ops, err := registerEngine(mgr, registry, pool, clusterContext)
 		if err != nil {
 			return err
 		}
 		conflicts = engine.Catalog().Conflict
 		runtimes = append(runtimes, ops)
 		feeds = ops.Feed
-		if err := registerReports(mgr, c, local); err != nil {
-			return err
-		}
-		if err := mgr.Add(copier.New(copier.Options{
-			Spoke: c, Hub: mgr.GetClient(), HubReader: c, Cluster: local.Name,
-		})); err != nil {
-			return fmt.Errorf("add the copier of the hub's own cluster: %w", err)
-		}
-		if err := (&heartbeats.Reconciler{
-			Collectors: mgr.GetClient(), Hub: mgr.GetClient(), HubReader: mgr.GetAPIReader(), Cluster: local.Name,
+		if err := (&workers.Reconciler{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), OperatorNamespace: opts.OperatorNamespace,
+			Hub: c, Local: opts.LocalConfig, Registry: registry, NamespacesChanged: engine.NamespacesChanged,
 		}).SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("set up the heartbeats of the hub's own cluster: %w", err)
+			return fmt.Errorf("set up the workers of the Spokes: %w", err)
+		}
+		// The hub's Hub-role Collectors are the hub's own, deployed and read by it: no Spoke stands between, so that the
+		// hub's own heartbeats and scans never wait for the Spoke of its cluster.
+		collectors, err := client.NewWithWatch(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme(),
+			Mapper: mgr.GetRESTMapper(), HTTPClient: mgr.GetHTTPClient()})
+		if err != nil {
+			return fmt.Errorf("build the client of the hub's own Collectors: %w", err)
+		}
+		// The hub's own cluster's name, as its OperatorConfig gives it: a failed read is the error, never the default name.
+		ownName := func(ctx context.Context) (string, error) {
+			s, err := settings.Load(ctx, mgr.GetClient())
+			return s.ClusterName, err
+		}
+		if err := mgr.Add(heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: c, HubReader: c,
+			Cluster: ownName, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats"})); err != nil {
+			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {
 			return err
@@ -304,11 +335,10 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error),
 	feeds func(source string, feed sdkcollector.Feed, subjects []sdkcollector.Ref)) (*streams.Runtime, error) {
 	stores := map[configv1alpha1.CollectorRole]streams.Store{}
-	if opts.Mode.Runs(configv1alpha1.CollectorRoleSpoke) {
-		stores[configv1alpha1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
-	}
-	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
+	if opts.Mode == ModeHub {
 		stores[configv1alpha1.CollectorRoleHub] = hub.NewStore(mgr.GetClient(), mgr.GetAPIReader())
+	} else {
+		stores[configv1alpha1.CollectorRoleSpoke] = streams.SpokeStore(mgr.GetClient(), mgr.GetAPIReader())
 	}
 	collectorStreams := streams.New(streams.Options{Pool: pool, Stores: stores, Context: clusterContext, Feeds: feeds})
 	if err := mgr.Add(collectorStreams); err != nil {
@@ -320,19 +350,22 @@ func registerStreams(mgr ctrl.Manager, opts Options, pool *collectorclient.Pool,
 // registerEngine adds the engine, which runs on the leader and waits for the hub API server, the collectors'
 // operations, which run on the leader, ask the collectors through pool with what clusterContext builds, and answer
 // what the engine's runs miss, the Rule controller, and the Playbook controller, which hands the engine each playbook's
-// plan and compiles again the playbooks that a change of the engine's catalog concerns. A kind exists for the Playbook
-// controller when one of provider's clusters serves it. It returns the engine, whose catalog the deployer asks for
-// conflicts, and the operations, which the deployer tells of each Collector.
-func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collectorclient.Pool,
+// plan and compiles again the playbooks that a change of the engine's catalog concerns. The engine reads the labels of
+// the clusters' namespaces from registry, and a kind exists for the Playbook controller when the discovery of one of
+// the Spokes' clusters in registry serves it; every playbook compiles again when a cluster's discovery comes or goes.
+// It returns the engine, whose catalog the deployer asks for conflicts, and the operations, which the deployer tells of
+// each Collector.
+func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collectorclient.Pool,
 	clusterContext func(context.Context) (*collectorv1alpha2.Context, error)) (*hub.Hub, *operations.Runtime, error) {
 	// The engine and the operations call each other: a run asks for what it misses and why it is missing, and an answer
 	// queues the runs that read it. Each reaches the other once both exist.
 	var ops *operations.Runtime
 	engine := hub.New(mgr, hub.Options{
-		Observe: func(name string, r *playbook.Record) { ops.Observe(name, r) },
-		Beat:    func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
-		Ask:     func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
-		Why:     func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
+		Registry: registry,
+		Observe:  func(name string, r *playbook.Record) { ops.Observe(name, r) },
+		Beat:     func(source, cluster string, at time.Time) { ops.Beat(source, cluster, at) },
+		Ask:      func(evidenceType string, subject playbook.Ref) { ops.Ask(evidenceType, subject) },
+		Why:      func(evidenceType string, about playbook.Ref) string { return ops.Why(evidenceType, about) },
 	})
 	ops = operations.New(operations.Options{
 		Pool: pool, Catalog: engine.Catalog(), Bodies: hub.NewBodies(mgr.GetAPIReader()),
@@ -352,25 +385,17 @@ func registerEngine(mgr ctrl.Manager, provider clusters.Clusters, pool *collecto
 		return nil, nil, fmt.Errorf("set up the Rule controller: %w", err)
 	}
 	if err := (&hubconfig.PlaybookReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Catalog: engine.Catalog(),
-		Kinds:   clusters.Kinds(provider),
-		Plans:   engine,
-		Changes: engine.PlaybookChanges(),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Catalog:  engine.Catalog(),
+		Kinds:    clusters.Kinds(registry, mgr.GetClient()),
+		Plans:    engine,
+		Changes:  engine.PlaybookChanges(),
+		Clusters: registry.Changed(),
 	}).SetupWithManager(mgr); err != nil {
 		return nil, nil, fmt.Errorf("set up the Playbook controller: %w", err)
 	}
 	return engine, ops, nil
-}
-
-// registerReports adds the report builder, which runs on the leader and waits for the hub API server: it keeps the
-// reports of provider's clusters equal to the hub's results, which it reads through results.
-func registerReports(mgr ctrl.Manager, results client.WithWatch, provider clusters.Clusters) error {
-	if err := mgr.Add(reports.New(reports.Options{Results: results, Clusters: provider})); err != nil {
-		return fmt.Errorf("add the report builder: %w", err)
-	}
-	return nil
 }
 
 // registerTriage sets up the AgentProfile controller and the triage controller, which read the hub's results and the
@@ -427,22 +452,20 @@ const apiServerResync = time.Minute
 
 // registerAPIServers adds the runnable that issues the API servers' certificates and sets their APIServices'
 // caBundle, at once and every minute, and with them the certificates of the triage plane's servers, whose callers
-// trust the bundle that it publishes. It runs on the leader. Every cluster runs a spoke server, and the hub
-// install includes the default one; the hub server, and the triage plane's servers, only where the mode runs the hub
-// role.
+// trust the bundle that it publishes. It runs on the leader. A spoke's manager sets its own API server's bundle, the
+// hub's manager the hub server's, and with it the triage plane's servers' certificates.
 func registerAPIServers(mgr ctrl.Manager, opts Options, authority *certs.Authority) error {
-	servers := []APIServer{SpokeAPIServer}
-	if opts.Mode.Runs(configv1alpha1.CollectorRoleHub) {
-		servers = append(servers, HubAPIServer)
-	}
+	servers := APIServersOf(opts.Mode)
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		wait.UntilWithContext(ctx, func(ctx context.Context) {
 			if err := EnsureAPIServers(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, servers); err != nil {
 				logf.FromContext(ctx).Error(err, "ensure the API servers' certificates and APIServices, trying again")
 			}
-			if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
-				ServingOf(opts.Mode)); err != nil {
-				logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
+			if opts.Mode == ModeHub {
+				if err := EnsureServing(ctx, mgr.GetClient(), mgr.GetAPIReader(), authority, opts.OperatorNamespace,
+					ServingOf(opts.Mode)); err != nil {
+					logf.FromContext(ctx).Error(err, "ensure the certificates of the triage plane's servers, trying again")
+				}
 			}
 		}, apiServerResync)
 		return nil
@@ -482,7 +505,7 @@ func registerDeployer(mgr ctrl.Manager, opts Options, resync time.Duration, auth
 		Resync:            resync,
 		Now:               opts.CollectorClock,
 		Scheduler:         scheduler,
-		Runs:              opts.Mode.Runs,
+		Role:              opts.Mode.Role(),
 		Runtimes:          runtimes,
 		Conflicts:         conflicts,
 	}).SetupWithManager(mgr); err != nil {

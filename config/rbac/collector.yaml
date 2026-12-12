@@ -1,10 +1,11 @@
 # The ceilings of what the operator grants a collector of the permissions that it declares (decision 0041). Each is an
 # aggregated ClusterRole, whose rules the API server gathers from the ClusterRoles that carry its label: an admin
 # extends a ceiling with a ClusterRole of their own that carries the label, and narrows it by changing or deleting one.
-# The manager holds both ceilings, and neither escalate nor bind, so the API server's escalation check refuses it any
-# role beyond what it holds: the ceilings, and its own rights, such as its writes on ClusterRoles in the whole cluster
-# and on Secrets in its namespace. The operator checks against the ceilings first, and for the manager's own rights
-# that check is the only guard. The deny list of the OperatorConfig applies on top.
+# Each manager holds both ceilings, through the bindings of config/manager, and neither escalate nor bind, so the API
+# server's escalation check refuses it any role beyond what it holds: the ceilings, and its own rights, such as its
+# writes on ClusterRoles in the whole cluster and on Secrets in its namespace. The operator checks against the ceilings
+# first, and for the manager's own rights that check is the only guard. The deny list of the OperatorConfig applies on
+# top.
 #
 # vexplain-collector covers what a collector may get in the whole cluster, and the manager holds it there.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -19,25 +20,9 @@ aggregationRule:
   - matchLabels:
       rbac.vexplain.bedag.ch/aggregate-to-collector: "true"
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: collector
-  labels:
-    app.kubernetes.io/name: vexplain
-    app.kubernetes.io/managed-by: kustomize
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: collector
-subjects:
-- kind: ServiceAccount
-  name: controller-manager
-  namespace: system
----
-# vexplain-collector-namespaced covers what a collector declares for its own namespace, the operator's, such as the
-# scanner's Jobs and their Secrets. The manager holds it there alone, through a RoleBinding, so that it holds none of
-# it in another namespace. A rule for a collector's own namespace may fall under either ceiling, and a rule for the
+# vexplain-collector-namespaced covers what a collector declares for its own namespace, its manager's, such as the
+# scanner's Jobs and their Secrets. A manager holds it there alone, through a RoleBinding, so that it holds none of it
+# in another namespace. A rule for a collector's own namespace may fall under either ceiling, and a rule for the
 # whole cluster only under vexplain-collector.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -51,28 +36,12 @@ aggregationRule:
   - matchLabels:
       rbac.vexplain.bedag.ch/aggregate-to-collector-namespaced: "true"
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: collector-namespaced
-  labels:
-    app.kubernetes.io/name: vexplain
-    app.kubernetes.io/managed-by: kustomize
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: collector-namespaced
-subjects:
-- kind: ServiceAccount
-  name: controller-manager
-  namespace: system
----
 # The defaults of vexplain-collector: exactly what the built-in collectors declare for the whole cluster, and no more.
 # The workloads collector and the network-reach collector list and watch the pods and the objects that place, own and
 # expose them; the network-reach collector reads the Gateway API's and Cilium's kinds only where the cluster serves
 # them, and RBAC grants rules for API groups that a cluster doesn't serve. The config-secrets collector reads the
 # ConfigMaps and the pods that read them, and the namespaces, ReplicaSets and Jobs that the others read too. The
-# scanner's own are in scanner/roles.yaml, which a spoke's install leaves out.
+# scanner's own are in scanner/roles.yaml, which the spoke's part leaves out.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

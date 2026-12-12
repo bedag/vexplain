@@ -1,0 +1,12 @@
+# The cluster is cluster-b, as its Spoke on the hub is named. The collectors read only the namespaces that the specs
+# label, as on the hub's cluster, so that the hub's scanner gets no image of the cluster's own to pull.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: OperatorConfig
+metadata:
+  name: default
+spec:
+  clusterName: cluster-b
+  scope:
+    includeNamespaces:
+      matchLabels:
+        e2e.vexplain.bedag.ch/collect: "true"

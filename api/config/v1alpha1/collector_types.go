@@ -51,6 +51,11 @@ type CollectorSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Package string `json:"package,omitempty"`
+	// role is the role that the Collector runs as on its cluster, and so which manager deploys it. Absent, it is Spoke.
+	// +optional
+	// +kubebuilder:default=Spoke
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable: delete the Collector and create it again"
+	Role CollectorRole `json:"role,omitempty"`
 	// graceSeconds is how long the records that the collector delivered stay current once the renewals of its streams
 	// stop, in seconds, from 120 to 3600. Absent, it is 300.
 	// +optional
@@ -94,6 +99,14 @@ type CollectorSpec struct {
 	// +listMapKey=type
 	// +kubebuilder:validation:MaxItems=16
 	Produces []ProducedTypeOverride `json:"produces,omitempty"`
+}
+
+// Role returns spec.role, Spoke where it is empty.
+func (c *Collector) Role() CollectorRole {
+	if c.Spec.Role == "" {
+		return CollectorRoleSpoke
+	}
+	return c.Spec.Role
 }
 
 // ProducedTypeOverride is what an admin changes of a type that a collector produces.

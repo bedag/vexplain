@@ -1,30 +1,23 @@
-# The install of the end-to-end suite, in the namespace of the default install: the CRDs, the RBAC, with the role of the
-# controllers that only the hub runs and the scanner's defaults of the collectors' ceilings, the manager, both API
-# servers, the spoke's and the hub's, the triage plane's vexplain-mcp, vexplain-agent and advisories server, and the
-# built-in collectors, as the default install runs them, with the settings of a cluster that has no internet and a
-# registry of its own.
-namespace: vexplain-system
+# The install of the end-to-end suite: the default install, both parts with the hub's own Spoke, with the settings of a
+# cluster that has no internet and a registry of its own.
 resources:
-- ../../../config/crd
-- ../../../config/rbac
-- ../../../config/rbac/hub
-- ../../../config/rbac/scanner
-- ../../../config/manager
-- ../../../config/apiserver/spoke
-- ../../../config/apiserver/hub
-- ../../../config/triage
-# Components run in their order: name-prefix gives the resources above the prefix vexplain-, as in config/default;
-# defaults then adds the built-in collectors under their own names, registration the MCPServer of the advisories server
-# under its own, manager-urls the addresses of vexplain-mcp and vexplain-agent for the manager, and scope the
-# OperatorConfig, which puts only the namespaces that phase 3's specs label in the collectors' scope; offline gives the
-# vulnerabilities collector and the scanner their settings.
+- ../../../config/default
+# Components run in their order: scope names the cluster cluster-a, in its OperatorConfig and its Spoke, and puts only
+# the namespaces that the specs label in the collectors' scope; offline gives the vulnerabilities collector and the
+# scanner their settings.
 components:
-- ../../../config/default/name-prefix
-- ../../../config/default/defaults
-- ../../../config/advisories/registration
-- ../../../config/triage/manager-urls
 - scope
 - ../offline
+# The hub's own tokens live 20 minutes rather than a day, so that the suite renews them, its own cluster's every 10
+# minutes, and each still outlasts the pause of the remote cluster's API server that a spec makes.
+patches:
+- target:
+    kind: Deployment
+    name: vexplain-hub-controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --spoke-token-lifetime=20m
 # The images that the suite builds, which the Makefile's set-images would name here: kind loads them, but the
 # scanner's, which the suite pushes to its registry.
 # shortcut: the scanner goes by its tag, and the node of a cluster that outlived a failed run keeps that run's build

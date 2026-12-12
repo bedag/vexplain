@@ -4,12 +4,21 @@ metadata:
   labels:
     app.kubernetes.io/name: vexplain
     app.kubernetes.io/managed-by: kustomize
-  # The name is the cluster's name: a DNS label of at most 63 characters.
-  name: cluster-a
+  # The name is the cluster's name, as the cluster's OperatorConfig gives it in clusterName: a DNS label of at most 63
+  # characters.
+  name: cluster-b
 spec:
-  # labels describe the cluster.
+  # labels describe the cluster, for the playbooks that apply to clusters with certain labels.
   labels:
     env: prod
-  # credentialsSecretRef names the Secret, in the operator's namespace, with the credentials for the spoke.
+  # A Spoke holds exactly one credential. A remote cluster's is credentialsSecretRef: the Secret, in the hub's
+  # namespace, with the keys server, the address of the cluster's kube-apiserver, ca.crt, its CA bundle, and token, a
+  # token of the cluster's ServiceAccount vexplain-hub. The hub renews the token itself, into a Secret of its own.
   credentialsSecretRef:
-    name: cluster-a-credentials
+    name: cluster-b-credentials
+  # The hub's own cluster's is inCluster, in place of credentialsSecretRef: the ServiceAccount vexplain-hub of the
+  # spoke's namespace, whose token the hub requests itself. config/default declares that Spoke, named local.
+  # inCluster:
+  #   serviceAccountRef:
+  #     namespace: vexplain-system
+  #     name: vexplain-hub

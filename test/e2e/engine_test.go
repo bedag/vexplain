@@ -32,6 +32,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
@@ -46,10 +47,10 @@ const (
 	broken            = "e2e-broken"
 	mitigatedByConfig = "e2e-mitigated-by-config"
 	affected          = "e2e-affected"
-	// The Deployments in team-a of cluster-a that run the image.
+	// The Deployments in team-a of the hub's own cluster that run the image.
 	shop       = "shop"
 	shopCanary = "shop-canary"
-	// The evidence types of the fixtures, which the collector e2e of cluster-a declares.
+	// The evidence types of the fixtures, which the collector e2e of the hub's own cluster declares.
 	grantsType         = "example.grants.v1alpha1"
 	presenceType       = "example.presence.v1alpha1"
 	findingsType       = "example.vulnerable-packages.v1alpha1"
@@ -63,27 +64,32 @@ const (
 var cve = map[string]string{"vulnerabilityID": "CVE-2026-1111", "packageID": "pkg:deb/debian/openssl@3.0.13"}
 
 // The engine runs in the hub controller from the install: it reads the hub's Evidence, judges each subject with the
-// playbooks, and keeps the results in the hub API server. Its specs run in the order written, on what the ones before
-// them left: the role review gains and loses rules as they go.
+// playbooks, and keeps the results in the hub API server. The fixtures are records of the hub's own cluster, which the
+// specs write into its spoke API server, whence the copier brings them into the hub: the hub's copies of a cluster's
+// records are the copier's, which deletes one that copies no record of the cluster. Its specs run in the order written,
+// on what the ones before them left: the role review gains and loses rules as they go.
 var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 	// grantsOfBroad is the record of the grants of the broad Role, which a spec deletes.
-	var grantsOfBroad *fleetv1alpha1.HubEvidence
+	var grantsOfBroad *clusterv1alpha1.SpokeEvidence
 
 	BeforeAll(func() {
 		ctx := context.Background()
 		// The manager and the servers outlast these specs, so what the specs write goes once the last of them has
-		// run: the playbooks first, whose results go with them, then the Rules, the records and last the heartbeat,
-		// without which the records would turn stale while they go.
-		DeferCleanup(standInGone, e2eSource, clusterA)
+		// run: the playbooks first, whose results go with them, then the Rules, the records and their copies, and last
+		// the heartbeat, without which the records would turn stale while they go.
+		DeferCleanup(standInGone, e2eSource, hubCluster)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "-l",
 			fleetv1alpha1.LabelSource+"="+e2eSource)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
+			clusterv1alpha1.LabelSource+"="+e2eSource)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "rules.config.vexplain.bedag.ch", platformDefault,
 			readOnly, readsSecrets, broken, mitigatedByConfig, affected)
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", roleReview,
 			containerCVEs)
 
-		By("playing the collector e2e of cluster-a, which introduces the images and declares the records' types")
-		standIn(e2eSource, clusterA, configv1alpha1.CollectorCapabilities{
+		By("playing the collector e2e of the hub's own cluster, which introduces the images and declares the records' " +
+			"types")
+		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
 			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind},
 			Produces: []configv1alpha1.ProducedType{
 				declaring(grantsType, groupKind("rbac.authorization.k8s.io", "Role")),
@@ -93,7 +99,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			},
 		})
 
-		By("writing the records into the hub")
+		By("writing the records into the spoke API server of the hub's own cluster")
 		grants := func(byPlatform bool, verbs, resources []string) map[string]any {
 			if verbs == nil {
 				return map[string]any{"platformDefault": byPlatform, "rules": []any{}}
@@ -101,19 +107,19 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			return map[string]any{"platformDefault": byPlatform,
 				"rules": []any{map[string]any{"verbs": verbs, "resources": resources}}}
 		}
-		grantsOfBroad = record(grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"}))
+		grantsOfBroad = inSpoke(record(grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"})))
 		findings := record(findingsType, image, map[string]any{"vulnerabilities": []any{cve}})
 		findings.CoveragePercent = ptr.To[int32](100)
-		for _, e := range []*fleetv1alpha1.HubEvidence{
-			record(grantsType, role("viewer"),
-				grants(false, []string{"get", "list"}, []string{"pods", "secrets"})),
-			record(grantsType, role("platform-view"), grants(true, nil, nil)),
+		for _, e := range []*clusterv1alpha1.SpokeEvidence{
+			inSpoke(record(grantsType, role("viewer"),
+				grants(false, []string{"get", "list"}, []string{"pods", "secrets"}))),
+			inSpoke(record(grantsType, role("platform-view"), grants(true, nil, nil))),
 			grantsOfBroad,
-			record(presenceType, image, map[string]any{}, deployment(shop), deployment(shopCanary)),
-			findings,
-			record(workloadConfigType, deployment(shop), map[string]any{"featureDisabled": true}),
-			record(workloadConfigType, deployment(shopCanary),
-				map[string]any{"featureDisabled": false}),
+			inSpoke(record(presenceType, image, map[string]any{}, deployment(shop), deployment(shopCanary))),
+			inSpoke(findings),
+			inSpoke(record(workloadConfigType, deployment(shop), map[string]any{"featureDisabled": true})),
+			inSpoke(record(workloadConfigType, deployment(shopCanary),
+				map[string]any{"featureDisabled": false})),
 		} {
 			Expect(k8s.Create(ctx, e)).To(Succeed())
 		}
@@ -146,8 +152,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			logs, _ := kubectl("", "logs", "-n", namespace, "-l", "control-plane=controller-manager", "--tail=200")
-			AddReportEntry("manager logs", logs)
+			AddReportEntry("manager logs", managerLogs())
 		}
 	})
 
@@ -174,7 +179,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 					fleetv1alpha1.LabelPlaybook: roleReview,
 					fleetv1alpha1.LabelSubject:  ref.LabelValue(),
 					fleetv1alpha1.LabelResource: ref.LabelValue(),
-					fleetv1alpha1.LabelCluster:  clusterA,
+					fleetv1alpha1.LabelCluster:  hubCluster,
 				}))
 				g.Expect(r.OwnerReferences).To(ConsistOf(owner))
 			}
@@ -250,8 +255,9 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 	})
 
 	It("removes the results of a subject whose last record goes", func() {
+		// The copier deletes the record's copy, whose deletion the engine hears of.
 		Expect(k8s.Delete(context.Background(),
-			&fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: grantsOfBroad.Name}})).To(Succeed())
+			&clusterv1alpha1.SpokeEvidence{ObjectMeta: metav1.ObjectMeta{Name: grantsOfBroad.Name}})).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, roleReview))).To(ConsistOf(
 				HaveField("Resource", role("viewer")), HaveField("Resource", role("platform-view"))))
@@ -386,30 +392,31 @@ func groupKind(group, name string) configv1alpha1.GroupKind {
 // cluster.
 var image = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 
-// role returns the Role name in team-a of cluster-a.
+// role returns the Role name in team-a of the hub's own cluster.
 func role(name string) fleetv1alpha1.ObjectRef {
 	return inTeamA("rbac.authorization.k8s.io", "Role", name)
 }
 
-// deployment returns the Deployment name in team-a of cluster-a.
+// deployment returns the Deployment name in team-a of the hub's own cluster.
 func deployment(name string) fleetv1alpha1.ObjectRef { return inTeamA("apps", "Deployment", name) }
 
-// inTeamA returns the object of group and kind named name in team-a of cluster-a: a resource that names no cluster
-// gets no result.
+// inTeamA returns the object of group and kind named name in team-a of the hub's own cluster: a resource that names no
+// cluster gets no result.
 func inTeamA(group, kind, name string) fleetv1alpha1.ObjectRef {
 	return fleetv1alpha1.ObjectRef{
-		Cluster: ptr.To("cluster-a"), Group: ptr.To(group), Kind: kind, Namespace: ptr.To("team-a"), Name: name,
+		Cluster: ptr.To(hubCluster), Group: ptr.To(group), Kind: kind, Namespace: ptr.To("team-a"), Name: name,
 	}
 }
 
-// record returns an Evidence of evidenceType that the collector e2e delivered from cluster-a about subject, with data,
-// naming resources, with the name and the labels that its fields give it.
+// record returns an Evidence of evidenceType that the collector e2e delivered from the hub's own cluster about subject,
+// with data, naming resources, with the name and the labels that its fields give it: the hub's copy of the record that
+// inSpoke gives.
 func record(evidenceType string, subject fleetv1alpha1.ObjectRef, data any,
 	resources ...fleetv1alpha1.ObjectRef) *fleetv1alpha1.HubEvidence {
 	raw, err := json.Marshal(data)
 	Expect(err).NotTo(HaveOccurred())
 	e := &fleetv1alpha1.HubEvidence{
-		Cluster:   ptr.To(clusterA),
+		Cluster:   ptr.To(hubCluster),
 		Type:      evidenceType,
 		Source:    e2eSource,
 		Time:      metav1.Now(),

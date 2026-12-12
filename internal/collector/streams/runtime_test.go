@@ -148,8 +148,10 @@ func newEnvWith(t *testing.T, pool streams.Watcher) *env {
 	}
 	e.cluster.Store(&collectorv1alpha2.Context{Cluster: "cluster-a", OperatorNamespace: namespace})
 	e.runtime = streams.New(streams.Options{
-		Pool:   pool,
-		Stores: map[configv1alpha1.CollectorRole]streams.Store{configv1alpha1.CollectorRoleSpoke: e.store},
+		Pool: pool,
+		// The hub's role has a store as well, to show that a Collector of the spoke role doesn't run a stream of it.
+		Stores: map[configv1alpha1.CollectorRole]streams.Store{
+			configv1alpha1.CollectorRoleSpoke: e.store, configv1alpha1.CollectorRoleHub: e.store},
 		Context: func(context.Context) (*collectorv1alpha2.Context, error) {
 			e.contexts.Add(1)
 			return e.cluster.Load(), nil
@@ -496,6 +498,29 @@ func TestAStreamWritesItsRecordsAndDeletesWhatItsInitialEventsLeftOut(t *testing
 		e.nameOf(keys("c", 0)): string(keys("c", 4).Data),
 	}, e.data())
 	require.Len(t, e.evidenceOf(scan), 2, "the records alone")
+}
+
+func TestACollectorRunsNoStreamOfARoleItDoesntName(t *testing.T) {
+	e := newEnv(t)
+	both := declared(true)
+	both.Capabilities.Roles = []collector.Role{collector.RoleSpoke, collector.RoleHub}
+
+	e.runtime.Sync(collectorNamed(scan), both)
+	e.watcher.stream(t, 0).send(t, synced())
+
+	e.waitStream(scan, "Live", t0, t0)
+	require.Len(t, e.runtime.Streams(scan), 1, "the stream of the spoke role alone")
+	require.Never(t, func() bool { return len(e.runtime.Streams(scan)) > 1 }, 200*time.Millisecond, poll)
+
+	hub := collectorNamed(scan + "-hub")
+	hub.Spec.Role = configv1alpha1.CollectorRoleHub
+	e.runtime.Sync(hub, both)
+	e.watcher.stream(t, 1).send(t, synced())
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		reported := e.runtime.Streams(scan + "-hub")
+		require.Len(c, reported, 1)
+		assert.Equal(c, configv1alpha1.CollectorRoleHub, reported[0].Role)
+	}, wait, poll)
 }
 
 // A new stream sends every record again, as after the collector restarted: what didn't change isn't written again, so
@@ -985,7 +1010,7 @@ func (keysCollector) Watch(ctx context.Context, _ collector.WatchRequest, sink c
 // deployer's pool: its records land in the spoke API server.
 func TestASDKCollectorStreamsThroughThePool(t *testing.T) {
 	api := fake.NewClientBuilder().Build()
-	authority := certs.NewAuthority(api, api, namespace, time.Now)
+	authority := certs.NewAuthority(api, api, namespace, certs.CASecretName, time.Now)
 	_, err := authority.EnsureServer(t.Context(), scan)
 	require.NoError(t, err)
 	var secret corev1.Secret

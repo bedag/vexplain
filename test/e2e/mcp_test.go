@@ -46,12 +46,12 @@ import (
 )
 
 const (
-	// mcpName is vexplain-mcp's Deployment and its Service, in the namespace of the install.
+	// mcpName is vexplain-mcp's Deployment and its Service, in the hub's namespace.
 	mcpName = "vexplain-mcp"
 	// builtinRunner is the ServiceAccount that vexplain-mcp takes for vexplain's own runner, which the install runs
 	// vexplain-agent with.
 	builtinRunner = agentName
-	// advisoriesName is the advisories server's Deployment and its Service, in the namespace of the install, and
+	// advisoriesName is the advisories server's Deployment and its Service, in the hub's namespace, and
 	// advisoriesServer the MCPServer that registers it.
 	advisoriesName   = "vexplain-advisories"
 	advisoriesServer = "advisories"
@@ -68,7 +68,7 @@ var forwardedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
 // forwardTo forwards a local port to the Service until the spec ends, and returns its address.
 func forwardTo(service string) string {
-	forward := exec.Command("kubectl", "port-forward", "-n", namespace, "service/"+service, ":443")
+	forward := exec.Command("kubectl", "port-forward", "-n", hubNamespace, "service/"+service, ":443")
 	stdout, err := forward.StdoutPipe()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(forward.Start()).To(Succeed())
@@ -105,23 +105,23 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 var _ = Describe("Phase 7: vexplain-mcp", func() {
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			logs, _ := kubectl("", "logs", "-n", namespace, "deployment/"+mcpName, "--tail=200")
+			logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+mcpName, "--tail=200")
 			AddReportEntry("vexplain-mcp logs", logs)
-			logs, _ = kubectl("", "logs", "-n", namespace, "deployment/"+advisoriesName, "--tail=200")
+			logs, _ = kubectl("", "logs", "-n", hubNamespace, "deployment/"+advisoriesName, "--tail=200")
 			AddReportEntry("advisories server logs", logs)
 		}
 	})
 
 	It("serves no tool without a token, and the case tools to the runner's ServiceAccount", func(ctx SpecContext) {
 		By("waiting for vexplain-mcp, whose pod starts once the manager has issued its certificate")
-		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", namespace, "--timeout=300s")
+		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", hubNamespace, "--timeout=300s")
 		Expect(err).NotTo(HaveOccurred(), out)
 
 		// The install runs the runner under the ServiceAccount that vexplain-mcp takes for it.
 		// tokenOf asks the cluster for a token of the ServiceAccount, for the audience. RunStdout logs the command and
 		// never its output.
 		tokenOf := func(account, audience string) string {
-			token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", account, "-n", namespace,
+			token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", account, "-n", hubNamespace,
 				"--audience", audience))
 			Expect(err).NotTo(HaveOccurred())
 			return strings.TrimSpace(token)
@@ -129,11 +129,11 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 
 		By("trusting the bundle that the manager publishes, for the name of vexplain-mcp's Service")
 		var published corev1.ConfigMap
-		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
 		roots := x509.NewCertPool()
 		Expect(roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key]))).To(BeTrue())
 		transport := &http.Transport{TLSClientConfig: &tls.Config{
-			RootCAs: roots, ServerName: mcpName + "." + namespace + ".svc", MinVersion: tls.VersionTLS12}}
+			RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 		DeferCleanup(transport.CloseIdleConnections)
 		endpoint := "https://" + forwardTo(mcpName) + "/mcp"
 		// status is the answer to a request that lists the tools, with the token.
@@ -202,7 +202,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 	// says that vexplain-mcp's pod trusted that certificate, passed the server's NetworkPolicy and listed its tools.
 	It("lists the tool of the advisories server, which the install registers", func(ctx SpecContext) {
 		By("waiting for the advisories server, whose pod starts once the manager has issued its certificate")
-		out, err := kubectl("", "rollout", "status", "deployment/"+advisoriesName, "-n", namespace, "--timeout=300s")
+		out, err := kubectl("", "rollout", "status", "deployment/"+advisoriesName, "-n", hubNamespace, "--timeout=300s")
 		Expect(err).NotTo(HaveOccurred(), out)
 
 		By("waiting until vexplain-mcp has listed the server's tools")
@@ -223,7 +223,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 	// and opens no connection to it.
 	It("lets no pod but vexplain-mcp's reach the advisories server", func(ctx SpecContext) {
 		By("waiting for the advisories server")
-		out, err := kubectl("", "rollout", "status", "deployment/"+advisoriesName, "-n", namespace, "--timeout=300s")
+		out, err := kubectl("", "rollout", "status", "deployment/"+advisoriesName, "-n", hubNamespace, "--timeout=300s")
 		Expect(err).NotTo(HaveOccurred(), out)
 
 		By("connecting from a pod without vexplain-mcp's labels")
@@ -238,7 +238,7 @@ except OSError:
     print("no connection")
 `
 		probe := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "e2e-advisories-probe", Namespace: namespace},
+			ObjectMeta: metav1.ObjectMeta{Name: "e2e-advisories-probe", Namespace: hubNamespace},
 			Spec: corev1.PodSpec{
 				RestartPolicy: corev1.RestartPolicyNever,
 				// The namespace enforces the restricted Pod Security Standard.
@@ -257,7 +257,7 @@ except OSError:
 			g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(probe), probe)).To(Succeed())
 			g.Expect(probe.Status.Phase).To(Equal(corev1.PodSucceeded))
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
-		out, err = kubectl("", "logs", "-n", namespace, probe.Name)
+		out, err = kubectl("", "logs", "-n", hubNamespace, probe.Name)
 		Expect(err).NotTo(HaveOccurred(), out)
 		Expect(strings.Fields(out)).To(Equal([]string{"resolved", "no", "connection"}))
 	}, SpecTimeout(10*time.Minute))

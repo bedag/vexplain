@@ -29,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/certs"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
 )
@@ -45,9 +44,10 @@ var (
 	HubAPIServer = APIServer{Service: "vexplain-hub-apiserver", APIService: "v1alpha1.fleet.vexplain.bedag.ch"}
 )
 
-// The manager gets and patches its two APIServices only. The Secrets of the certificates are in its namespace, where
-// the Role of the authority already creates and updates them.
-// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1alpha1.cluster.vexplain.bedag.ch;v1alpha1.fleet.vexplain.bedag.ch
+// manager-role gets and patches the spoke's APIService alone: a spoke's manager holds no right on the hub's, which
+// manager-hub names (internal/controller/hub). The Secrets of the certificates are in its namespace, where the Role of
+// the authority already creates and updates them.
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;patch,resourceNames=v1alpha1.cluster.vexplain.bedag.ch
 
 // EnsureAPIServers issues each server's certificate, and sets its APIService's spec.caBundle to the authority's
 // certificate where it differs. reader reads the APIServices; c patches them. An APIService that isn't installed is skipped.
@@ -106,10 +106,19 @@ type Serving struct{ Service string }
 // and the advisories server. Each serves HTTPS alone, and its callers check its certificate.
 var TriageServing = []Serving{{"vexplain-mcp"}, {"vexplain-agent"}, {"vexplain-advisories"}}
 
+// APIServersOf returns the API server whose APIService a manager of the mode sets the bundle of: each sets its own
+// and no other, since each has an authority of its own.
+func APIServersOf(m Mode) []APIServer {
+	if m == ModeHub {
+		return []APIServer{HubAPIServer}
+	}
+	return []APIServer{SpokeAPIServer}
+}
+
 // ServingOf returns the servers whose certificates a manager of the mode issues: the triage plane's where it runs the
-// hub role, and none on a spoke.
+// hub, and none on a spoke.
 func ServingOf(mode Mode) []Serving {
-	if mode.Runs(configv1alpha1.CollectorRoleHub) {
+	if mode == ModeHub {
 		return TriageServing
 	}
 	return nil

@@ -187,7 +187,7 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 			Playbook:   roleReview, Subject: admin.ObjectRef(), Resource: admin.ObjectRef(),
 			Outcome: fleetv1alpha1.OutcomePass, Rule: ptr.To(playbooktest.ReadOnly), Message: ptr.To("only get, list and watch"),
 			Time: metav1.NewTime(now),
-		}}}}, r.results.Calls())
+		}}, Time: now}}, r.results.Calls())
 		require.Equal(t, 1, r.bodies.Calls("Record"), "the grants, read whole once, though both rules read them")
 		require.Zero(t, r.bodies.Calls("Envelope"), "a run never reads an envelope from the hub")
 	})
@@ -526,6 +526,85 @@ func TestARunReportsOnTheResourcesWithinMatch(t *testing.T) {
 	require.Len(t, results, 2, "the image's own result and its finding, on shop in cluster-a alone")
 	for _, result := range results {
 		require.Equal(t, deployment(clusterA, shop).ObjectRef(), result.Resource)
+	}
+}
+
+func TestARunLeavesTheResultsOfAWaitingResource(t *testing.T) {
+	prod := labels.Set{"tier": "live"}
+	inProduction := playbooktest.CVEs()
+	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+	// cluster-b's labels aren't known yet.
+	r := newRigWith(t, engine.Options{Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+	inB := record("presence-b", playbooktest.Presence, image)
+	inB.Cluster, inB.Resources = clusterB, []playbook.Ref{deployment(clusterB, shop)}
+	r.put(presenceOf(shop), inB, findingsOf(t, vulnerable(cve1, pkgA)))
+	r.MarkSynced()
+
+	r.run(t, imageCVEs)
+	calls := r.results.Calls()
+	require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HeldOpen: ""}}, calls[len(calls)-1].Keep)
+}
+
+// A subject that is itself a waiting resource is listed by every record of its run: it is held open only when none of
+// them is current.
+func TestARunHoldsOpenAWaitingSubjectOnlyWhenNoRecordIsCurrent(t *testing.T) {
+	prod := labels.Set{"zone": "inner"}
+	for name, inReach := range map[string]bool{"only a stale record": false, "a current record": true} {
+		t.Run(name, func(t *testing.T) {
+			inProduction := playbooktest.RoleReview()
+			inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+			catalog := playbooktest.NewCatalog()
+			catalog.SetFresh("test", clusterB, inReach)
+			// cluster-b's labels aren't known yet.
+			r := newRigWith(t, engine.Options{Catalog: catalog,
+				Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+			admin := ref(clusterB, playbooktest.Role, teamA, "admin")
+			r.put(withData(t, record("grants-admin", playbooktest.Grants, admin), `{}`))
+			r.MarkSynced()
+
+			r.run(t, engine.Key{Playbook: roleReview, Subject: admin})
+			keep := r.results.Calls()[0].Keep
+			require.Len(t, keep, 1)
+			require.Equal(t, admin, keep[0].Resource)
+			require.Equal(t, !inReach, keep[0].HeldOpen != "")
+		})
+	}
+}
+
+// A waiting resource is held open once no current record lists it; a covered resource is never kept.
+func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
+	prod := labels.Set{"tier": "live"}
+	for _, tc := range []struct {
+		name     string
+		inReach  bool // whether cluster-b's collector is
+		holdOpen bool
+	}{
+		{"only stale records list it", false, true},
+		{"a current record lists it", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inProduction := playbooktest.CVEs()
+			inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+			catalog := playbooktest.NewCatalog()
+			catalog.SetFresh("test", clusterB, tc.inReach)
+			r := newRigWith(t, engine.Options{Catalog: catalog,
+				Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+			inB := record("presence-b", playbooktest.Presence, image)
+			inB.Cluster, inB.Resources = clusterB, []playbook.Ref{deployment(clusterB, shop)}
+			r.put(presenceOf(shop), inB, findingsOf(t, vulnerable(cve1, pkgA)))
+			r.MarkSynced()
+
+			results := r.run(t, imageCVEs)
+			call := r.results.Calls()[0]
+			require.Len(t, call.Keep, 1)
+			require.Equal(t, deployment(clusterB, shop), call.Keep[0].Resource)
+			require.Equal(t, tc.holdOpen, call.Keep[0].HeldOpen != "", "the message to hold open with")
+			require.Equal(t, now, call.Time)
+			require.NotEmpty(t, results, "shop in cluster-a, which is covered, is judged as before")
+			for _, result := range results {
+				require.Equal(t, deployment(clusterA, shop).ObjectRef(), result.Resource)
+			}
+		})
 	}
 }
 

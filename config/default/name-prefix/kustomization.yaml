@@ -1,7 +1,7 @@
 # The name prefix of the operator's own objects, as a component: it gives the prefix to the objects that the
 # kustomization that names it holds when the component runs, those of its resources, and not to the defaults that a
-# later component adds. Note that it should also match with the prefix (text before '-') of the namespace of that
-# kustomization.
+# later component adds. config/shared and the spoke's part name it; the hub's part gives its objects their prefixes in
+# its own directories.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

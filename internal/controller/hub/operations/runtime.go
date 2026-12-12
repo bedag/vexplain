@@ -222,10 +222,18 @@ func (r *Runtime) loaded(ctx context.Context) bool {
 
 // Sync takes the Collector c as the deployer left it: while d, what it declared, says that it is Ready, it is asked
 // what it is wanted for, and its answers are checked against d, and compared again when d reports other feeds; while d
-// is nil, its asks stop.
+// is nil, its asks stop. A Collector of another role than Hub is never asked, since the hub's manager doesn't run it,
+// and the asks of a Hub-role Collector of its name that the runtime still holds, one deleted and made anew, stop.
 func (r *Runtime) Sync(c *configv1alpha1.Collector, d *records.Declared) {
 	r.mu.Lock()
 	st := r.collectors[c.Name]
+	if c.Role() != configv1alpha1.CollectorRoleHub {
+		d = nil
+		if st == nil {
+			r.mu.Unlock()
+			return
+		}
+	}
 	if st == nil {
 		st = &collectorState{freed: make(chan struct{})}
 		r.collectors[c.Name] = st

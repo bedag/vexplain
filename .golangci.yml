@@ -70,11 +70,11 @@ linters:
             - pkg: sort
               desc: Should be replaced with slices package
         # Hub and spoke stay separate: the fleet and cluster packages never import each other, and
-        # the spoke's versioned API is the only contract between them. The hub's controllers,
-        # internal/controller/hub and the packages below it, join the hub's rule; the spoke's
-        # controller package joins the spoke's rule when it exists. What every mode runs,
-        # internal/controller/config and internal/collector, never imports the hub's controllers, so
-        # that the code a spoke runs never reaches into the hub's.
+        # the spoke's versioned API is the only contract between them. The first rule keeps the spoke's
+        # API server from importing the hub's code. The second keeps the hub's controllers, internal/controller/hub
+        # and the packages below it, from importing the spoke's API server and the package that the spoke's
+        # manager runs. The third keeps what every mode runs, internal/controller/config and internal/collector,
+        # from importing the hub's controllers.
         spoke-imports-no-hub-code:
           files:
             - "**/internal/apiserver/cluster/**"
@@ -90,6 +90,8 @@ linters:
           deny:
             - pkg: github.com/bedag/vexplain/internal/apiserver/cluster
               desc: the hub reaches the spoke only through the spoke's versioned API
+            - pkg: github.com/bedag/vexplain/internal/controller/config
+              desc: the hub's controllers don't import what the spoke's manager runs; shared helpers live in neutral packages
         every-mode-imports-no-hub-code:
           files:
             - "**/internal/controller/config/**"
@@ -130,8 +132,7 @@ linters:
             - pkg: github.com/bedag/vexplain/internal/collectorclient
               desc: it holds the collectors' clients, and the engine reaches collectors only through its interfaces
         # The report builder shares nothing with the engine but the results, which it reads through the hub API
-        # server, and reaches the hub's clusters, with the OperatorConfig that names the hub's own, only through
-        # internal/controller/hub/clusters.
+        # server, and writes one cluster's reports through the client that the cluster's set of workers hands it.
         the-report-builder-shares-only-the-results:
           files:
             - "**/internal/controller/hub/reports/**"
@@ -143,7 +144,7 @@ linters:
             - pkg: github.com/bedag/vexplain/internal/engine
               desc: the report builder shares nothing with the engine but the results
             - pkg: github.com/bedag/vexplain/internal/settings
-              desc: the report builder reaches the hub's clusters only through internal/controller/hub/clusters
+              desc: the report builder learns its cluster from its Spoke's set of workers, not from the OperatorConfig
             - pkg: github.com/bedag/vexplain/internal/controller/hub/config
               desc: the report builder shares nothing with the controllers that compile what the engine runs
     revive:
@@ -173,6 +174,12 @@ linters:
       - linters:
           - kubeapilinter
         text: "(optionalfields|requiredfields): field (AgentProfile|OperatorConfig|Collector|CollectorRuntimeConfig|Playbook|Rule|ModelConfig|Spoke|MCPServer|Investigation|Assessment|Verdict)\\.(Spec|Status) "
+      # A Spoke holds one credential, which a CEL rule checks with has(): the zero value of the two credential fields is
+      # absent on the wire, a Collector's role has a default, and a role entry's state and available are empty until the hub has seen the stream.
+      - linters:
+          - kubeapilinter
+        path: ^api/config/
+        text: 'optionalfields: field (CollectorSpec\.Role|SpokeSpec\.(CredentialsSecretRef|InCluster)|SpokeCollectorRole\.(State|Available)) '
       # A report keeps OpenReports' names, so that a move to OpenReports changes only the group.
       - linters:
           - kubeapilinter

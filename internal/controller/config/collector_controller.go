@@ -33,7 +33,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,7 +43,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -53,6 +51,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/streams"
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
@@ -83,8 +82,6 @@ const (
 	// certificate again, and a collector refuses the operator until the kubelet has updated its mounted Secret, within
 	// about a minute, and it has loaded the files, within 10 seconds more.
 	healthGrace = 2 * time.Minute
-	// callTimeout bounds each call of a collector, so that one that doesn't answer holds the deployer up no longer.
-	callTimeout = 10 * time.Second
 	// maxShownProblems is how many problems of the settings a condition's message gives.
 	maxShownProblems = 3
 	// lastSuccessRefresh is how old the last success time that a healthy collector's status holds may grow before the
@@ -169,9 +166,10 @@ type CollectorReconciler struct {
 	// Scheduler runs the collectors' schedules. The deployer tells it of each Collector after each reconcile, and
 	// writes what it recorded of the collector's fires into the status, when its events ask for a reconcile.
 	Scheduler *Scheduler
-	// Runs says whether the manager runs a role. A collector that takes none of the roles that it runs is WrongRole,
-	// and isn't used. Nil means that every role runs.
-	Runs func(configv1alpha1.CollectorRole) bool
+	// Role is the role that the manager runs. It touches only the Collectors whose spec.role it is: no finalizer,
+	// Deployment, grant, status or stream for the others, which the manager of their role deploys. A Collector whose
+	// package doesn't declare the role that it names is WrongRole. Empty means that every role runs.
+	Role configv1alpha1.CollectorRole
 	// Runtimes run the collectors' work besides their Deployments, such as their streams and operations.
 	Runtimes []CollectorRuntime
 	// Conflicts says what of a collector's declaration conflicts with another Collector's in the catalog, as a
@@ -207,6 +205,11 @@ func (r *CollectorReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			r.Scheduler.Forget(req.Name)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	// A Collector of another role is the other manager's, deletion included: its finalizer is that manager's to remove,
+	// after its runtimes forgot the Collector.
+	if !r.takes(obj.Role()) {
+		return ctrl.Result{}, nil
 	}
 	r.noteStart()
 	if !obj.DeletionTimestamp.IsZero() {
@@ -441,7 +444,7 @@ func (r *CollectorReconciler) deploy(ctx context.Context, obj *configv1alpha1.Co
 func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Collector, account string,
 	policy permissionPolicy) (finding, error) {
 	name := obj.Name
-	info, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
+	info, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetInfoResponse, error) {
 		return r.Pool.Info(ctx, name)
 	})
 	if err != nil {
@@ -455,7 +458,7 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 	if refused != nil {
 		return refused.of(finding{}), nil
 	}
-	answer, err := Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
+	answer, err := ctrlutil.Within(ctx, func(ctx context.Context) (*collectorv1alpha2.GetCapabilitiesResponse, error) {
 		return r.Pool.Capabilities(ctx, name)
 	})
 	if err != nil {
@@ -505,7 +508,9 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 			"The service account %s lacks permissions that the collector declares: %s.", account, strings.Join(missing, "; ")).
 			of(found), nil
 	}
-	if _, err := Within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
+	if _, err := ctrlutil.Within(ctx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, r.Pool.Health(ctx, name)
+	}); err != nil {
 		return found.with(r.unreachable(name, err)), nil
 	}
 	now := r.now()
@@ -519,14 +524,6 @@ func (found finding) with(condition finding) finding {
 	found.status, found.reason, found.message, found.progress = condition.status, condition.reason, condition.message,
 		condition.progress
 	return found
-}
-
-// Within runs call with a context that ends after callTimeout. The controllers that call another server, a collector or
-// a spoke, call it through Within, so that a server that doesn't answer holds them up no longer.
-func Within[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	return call(ctx)
 }
 
 // firstOf returns the first problems, joined, and how many more there are.
@@ -557,22 +554,27 @@ func (r *CollectorReconciler) unreachable(collector string, err error) finding {
 		progress: conditions.Stalled}
 }
 
+// takes says whether the role is the manager's.
+func (r *CollectorReconciler) takes(role configv1alpha1.CollectorRole) bool {
+	return r.Role == "" || r.Role == role
+}
+
 // wrongRole returns found with Ready False and WrongRole, when the capabilities that the status holds, or that found
-// records now, name roles that the manager runs none of: whatever else a check found, nothing here can use the
+// records now, don't name the role that spec.role of obj names: whatever else a check found, nothing here can use the
 // collector. Without capabilities, nothing says yet.
 func (r *CollectorReconciler) wrongRole(obj *configv1alpha1.Collector, found finding) finding {
 	caps := found.capabilities
 	if caps == nil {
 		caps = obj.Status.Capabilities
 	}
-	if r.Runs == nil || caps == nil || len(caps.Roles) == 0 || slices.ContainsFunc(caps.Roles, r.Runs) {
+	if caps == nil || len(caps.Roles) == 0 || slices.Contains(caps.Roles, obj.Role()) {
 		return found
 	}
 	// A collector that is never used has no success to record: one would move at each resync.
 	found.succeeded = nil
 	return found.with(finding{status: metav1.ConditionFalse, reason: configv1alpha1.ReasonWrongRole, message: fmt.Sprintf(
-		"The collector takes only the roles %v, which this manager does not run. The manager of the cluster with "+
-			"such a role runs it.", caps.Roles), progress: conditions.Stalled})
+		"The collector's package doesn't declare the role %s that the Collector names; it declares %v.",
+		obj.Role(), caps.Roles), progress: conditions.Stalled})
 }
 
 // record writes what found says, and what the scheduler recorded of the collector's fires, into the status of obj,
@@ -583,7 +585,7 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 		Type:               configv1alpha1.ConditionReady,
 		Status:             found.status,
 		Reason:             found.reason,
-		Message:            Truncate(text.Printable(found.message)),
+		Message:            text.TruncateBytes(text.Printable(found.message)),
 		ObservedGeneration: obj.Generation,
 	}
 	before := obj.Status.DeepCopy()
@@ -664,11 +666,11 @@ func (r *CollectorReconciler) refusals(collector string) []configv1alpha1.Refuse
 	return list[:min(len(list), streams.MaxRefusedTypes)]
 }
 
-// streams returns the streams of the collector of obj, one for each role that the capabilities of its status list and
-// that the manager runs: as a runtime reports it, or else as the status holds it, so that a manager that restarted
-// keeps the last renewal until its worker renews again. An entry of a role that the manager doesn't run, as after a
-// change of its mode, goes: nothing here renews it, and it would age into an unavailable stream. The times are whole
-// seconds, as the API keeps them, so that a report that doesn't change leaves the status as it is.
+// streams returns the stream of the collector of obj, of the role that spec.role names, if the capabilities of its
+// status list the role: as a runtime reports it, or else as the status holds it, so that a manager that restarted
+// keeps the last renewal until its worker renews again. An entry of another role goes: nothing here renews it, and it
+// would age into an unavailable stream. The times are whole seconds, as the API keeps them, so that a report that
+// doesn't change leaves the status as it is.
 func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1alpha1.CollectorStream {
 	if obj.Status.Capabilities == nil {
 		return nil
@@ -686,7 +688,7 @@ func (r *CollectorReconciler) streams(obj *configv1alpha1.Collector) []configv1a
 	}
 	var list []configv1alpha1.CollectorStream
 	for _, role := range obj.Status.Capabilities.Roles {
-		if s, ok := byRole[role]; ok && (r.Runs == nil || r.Runs(role)) {
+		if s, ok := byRole[role]; ok && role == obj.Role() {
 			list = append(list, s)
 		}
 	}
@@ -717,7 +719,7 @@ func (r *CollectorReconciler) recordConflict(obj *configv1alpha1.Collector) {
 		ObservedGeneration: obj.Generation}
 	if message := r.Conflicts(obj.Name); message != "" {
 		conflicted.Status, conflicted.Reason, conflicted.Message = metav1.ConditionTrue, configv1alpha1.ReasonTypeConflict,
-			Truncate(text.Printable(message))
+			text.TruncateBytes(text.Printable(message))
 	}
 	meta.SetStatusCondition(&obj.Status.Conditions, conflicted)
 }
@@ -861,19 +863,13 @@ func (r *CollectorReconciler) inGrace(collector string) bool {
 	return r.now().Before(since.Add(healthGrace))
 }
 
-// firstRetry is how long the deployer waits before it tries a failed reconcile again, the first time, as
-// controller-runtime does: a conflict with another write passes at once.
-const firstRetry = 5 * time.Millisecond
-
-// RetryLimiter returns how long a controller that resyncs, such as the deployer, waits before it tries a failed
-// reconcile again: controller-runtime's back-off, which doubles from firstRetry, but never longer than resync. A failed
-// reconcile schedules no resync, and the back-off alone grows to 16 minutes, so a run of errors that turns a collector
-// failing, and the end of it, would show late. Without a resync, it is controller-runtime's own back-off.
-func RetryLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
-	if resync <= 0 {
-		return workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]()
-	}
-	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](firstRetry, resync)
+// ofRoleRun passes the events of the Collectors whose spec.role the manager runs. The role is immutable, so a
+// Collector's events are the same manager's throughout.
+func (r *CollectorReconciler) ofRoleRun() predicate.Predicate {
+	return predicate.NewPredicateFuncs(func(o client.Object) bool {
+		c, ok := o.(*configv1alpha1.Collector)
+		return ok && r.takes(c.Role())
+	})
 }
 
 // collectorChanged passes the changes of a Collector that the deployer reconciles: a new generation, and a new value of
@@ -898,7 +894,7 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	b := ctrl.NewControllerManagedBy(mgr).
 		// A change of health starts no reconcile: the resync follows it.
-		For(&configv1alpha1.Collector{}, builder.WithPredicates(collectorChanged)).
+		For(&configv1alpha1.Collector{}, builder.WithPredicates(collectorChanged, r.ofRoleRun())).
 		// A Deployment that becomes available, and anything that someone deletes, start one. What the deployer grants
 		// starts none: its own write would start a check before the API server's authorizer has learnt of the grant,
 		// which the check after grantReview reviews, and the resync restores a grant that someone deleted.
@@ -916,7 +912,12 @@ func (r *CollectorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			b = b.WatchesRawSource(source.Channel(asked, &handler.EnqueueRequestForObject{}))
 		}
 	}
-	return b.WithOptions(controller.Options{RateLimiter: RetryLimiter(r.Resync)}).
-		Named("config-collector").
+	// Two deployers can share a process, and a controller's name is unique in it.
+	name := "config-collector"
+	if r.Role != "" {
+		name += "-" + strings.ToLower(string(r.Role))
+	}
+	return b.WithOptions(controller.Options{RateLimiter: ctrlutil.Limiter(r.Resync)}).
+		Named(name).
 		Complete(r)
 }

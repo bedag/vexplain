@@ -82,7 +82,7 @@ var bothServers = []setup.APIServer{setup.SpokeAPIServer, setup.HubAPIServer}
 
 func TestEnsureAPIServersSetsTheBundleOfEachAPIService(t *testing.T) {
 	c := apiServers(t, setup.SpokeAPIServer.APIService, setup.HubAPIServer.APIService)
-	authority := certs.NewAuthority(c, c, operatorNamespace, time.Now)
+	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
 
 	bundle, err := authority.CABundle(t.Context())
@@ -97,7 +97,7 @@ func TestEnsureAPIServersSetsTheBundleOfEachAPIService(t *testing.T) {
 
 func TestEnsureAPIServersSetsARemovedBundleBack(t *testing.T) {
 	c := apiServers(t, setup.SpokeAPIServer.APIService, setup.HubAPIServer.APIService)
-	authority := certs.NewAuthority(c, c, operatorNamespace, time.Now)
+	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
 	spoke, hub := apiService(t, c, setup.SpokeAPIServer.APIService), apiService(t, c, setup.HubAPIServer.APIService)
 
@@ -131,7 +131,7 @@ func leafOf(t *testing.T, c client.Client, name string) (*x509.Certificate, core
 // publishes, under the name of the server's Service.
 func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 	c := apiServers(t)
-	authority := certs.NewAuthority(c, c, operatorNamespace, time.Now)
+	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.TriageServing))
 
 	var published corev1.ConfigMap
@@ -174,11 +174,10 @@ func TestEnsureServingIssuesACertificateForTheServicesNames(t *testing.T) {
 // and doesn't so much as create an authority for them.
 func TestASpokeIssuesNoTriageCertificates(t *testing.T) {
 	require.Equal(t, setup.TriageServing, setup.ServingOf(setup.ModeHub))
-	require.Equal(t, setup.TriageServing, setup.ServingOf(setup.ModeHubAndSpoke))
 	require.Empty(t, setup.ServingOf(setup.ModeSpoke))
 
 	c := apiServers(t)
-	authority := certs.NewAuthority(c, c, operatorNamespace, time.Now)
+	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureServing(t.Context(), c, c, authority, operatorNamespace, setup.ServingOf(setup.ModeSpoke)))
 	var secrets corev1.SecretList
 	require.NoError(t, c.List(t.Context(), &secrets))
@@ -188,9 +187,14 @@ func TestASpokeIssuesNoTriageCertificates(t *testing.T) {
 	require.Empty(t, configMaps.Items)
 }
 
+func TestEachModeEnsuresOnlyItsOwnAPIServer(t *testing.T) {
+	require.Equal(t, []setup.APIServer{setup.HubAPIServer}, setup.APIServersOf(setup.ModeHub))
+	require.Equal(t, []setup.APIServer{setup.SpokeAPIServer}, setup.APIServersOf(setup.ModeSpoke))
+}
+
 func TestEnsureAPIServersSkipsAnAPIServiceThatIsNotInstalled(t *testing.T) {
 	c := apiServers(t, setup.SpokeAPIServer.APIService)
-	authority := certs.NewAuthority(c, c, operatorNamespace, time.Now)
+	authority := certs.NewAuthority(c, c, operatorNamespace, certs.CASecretName, time.Now)
 	require.NoError(t, setup.EnsureAPIServers(t.Context(), c, c, authority, bothServers))
 	bundle, err := authority.CABundle(t.Context())
 	require.NoError(t, err)

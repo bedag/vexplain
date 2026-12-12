@@ -1,0 +1,53 @@
+# The spoke's manager: the manager's base in Spoke mode, with its network policies and its metrics. Its objects carry
+# the label app.kubernetes.io/component: spoke, which its Deployment, its metrics Service and its network policies
+# select by, so that none of them takes the hub's manager in a namespace that the two share. The spoke's part gives it
+# the prefix vexplain-.
+labels:
+- pairs:
+    app.kubernetes.io/component: spoke
+  includeSelectors: true
+
+resources:
+- ../../../manager
+# Only the manager's pods may call the collectors' API.
+- ../../../network-policy
+- metrics_service.yaml
+# [PROMETHEUS] To enable prometheus monitor, uncomment all sections with 'PROMETHEUS'.
+#- ../../../prometheus
+
+patches:
+# [METRICS] The metrics endpoint, over HTTPS on :8443.
+# More info: https://book.kubebuilder.io/reference/metrics
+- target:
+    kind: Deployment
+    name: controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/0
+      value: --metrics-bind-address=:8443
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --mode=Spoke
+# The spoke's manager runs no engine, whose runs set the manager's memory in config/manager, so it keeps the limits it
+# had before the engine: 512Mi, with the runtime's soft limit at 400MiB.
+- target:
+    kind: Deployment
+    name: controller-manager
+  patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: controller-manager
+    spec:
+      template:
+        spec:
+          containers:
+          - name: manager
+            env:
+            - name: GOMEMLIMIT
+              value: 400MiB
+            resources:
+              limits:
+                memory: 512Mi
+              requests:
+                memory: 512Mi

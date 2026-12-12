@@ -28,8 +28,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/workers"
 )
 
 // The specs share these helpers, as those of internal/controller/config do. A Spoke is cluster-scoped and its Secrets
@@ -52,7 +54,27 @@ func createObject(obj client.Object) {
 	Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 	DeferCleanup(func() {
 		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+		if _, spoke := obj.(*configv1alpha1.Spoke); spoke {
+			letGo(obj.GetName())
+		}
 	})
+}
+
+// letGo removes the workers' finalizer from the deleted Spoke of the name, as their clean-up does once it has deleted
+// the cluster's copies in the hub API server, which the suite doesn't run: what holds the Spoke then is the Spoke
+// controller's.
+func letGo(name string) {
+	GinkgoHelper()
+	Eventually(func() error {
+		var held configv1alpha1.Spoke
+		if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, &held); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !controllerutil.RemoveFinalizer(&held, workers.Finalizer) {
+			return nil
+		}
+		return k8sClient.Update(ctx, &held)
+	}, waitTimeout, waitPoll).Should(Succeed())
 }
 
 // kstatusOf computes the status that kstatus gives obj, as Flux, kpt and Config Sync compute it.

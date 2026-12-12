@@ -62,7 +62,7 @@ func TestAComparisonWaitsForTheResultsToSettle(t *testing.T) {
 
 func TestTheBuilderFollowsTheResults(t *testing.T) {
 	hub, spoke := servers(t)
-	stop := start(t.Context(), t, New(Options{Results: hub, Clusters: fixed{clusterA: spoke},
+	stop := start(t.Context(), t, New(Options{Results: hub, Cluster: clusterA, Client: spoke,
 		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond, MaxWait: time.Second, Drift: 100 * time.Millisecond}))
 
 	put(t, hub, fixtures()...)
@@ -104,7 +104,7 @@ func TestTheBuilderWaitsForTheHubAPIServer(t *testing.T) {
 	}
 	t.Run("a context that ends while it waits ends it without an error", func(t *testing.T) {
 		results, _ := failing(1 << 30)
-		b := New(Options{Results: results, Clusters: fixed{clusterA: spoke}, APIPoll: 10 * time.Millisecond})
+		b := New(Options{Results: results, Cluster: clusterA, Client: spoke, APIPoll: 10 * time.Millisecond})
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
 		require.NoError(t, b.Start(ctx))
@@ -120,7 +120,7 @@ func TestTheBuilderWaitsForTheHubAPIServer(t *testing.T) {
 			failures.Add(1)
 		}
 	}, funcr.Options{})
-	start(logf.IntoContext(t.Context(), logger), t, New(Options{Results: results, Clusters: fixed{clusterA: spoke},
+	start(logf.IntoContext(t.Context(), logger), t, New(Options{Results: results, Cluster: clusterA, Client: spoke,
 		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond}))
 	require.Eventually(t, func() bool { return lists.Load() > 3 }, 10*time.Second, 5*time.Millisecond,
 		"three lists that fail, and one that answers")
@@ -135,7 +135,7 @@ func TestTheBuilderWaitsForTheHubAPIServer(t *testing.T) {
 func TestABurstOfChangesWritesEachReportOnce(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := New(Options{Results: hub, Clusters: fixed{clusterA: spoke},
+	b := New(Options{Results: hub, Cluster: clusterA, Client: spoke,
 		APIPoll: 10 * time.Millisecond, Quiet: 200 * time.Millisecond, MaxWait: 5 * time.Second, Drift: time.Hour})
 	start(t.Context(), t, b)
 	requireReports(t, spoke, adminKey, shopKey, viewerKey)
@@ -193,7 +193,7 @@ func TestAFailedComparisonComesAgain(t *testing.T) {
 			failures.Add(1)
 		}
 	}, funcr.Options{})
-	start(logf.IntoContext(t.Context(), logger), t, New(Options{Results: hub, Clusters: fixed{clusterA: away},
+	start(logf.IntoContext(t.Context(), logger), t, New(Options{Results: hub, Cluster: clusterA, Client: away,
 		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond, Drift: time.Hour}))
 	requireReports(t, spoke, adminKey, shopKey, viewerKey)
 	require.EqualValues(t, 2, failures.Load(), "each failed comparison is logged")
@@ -201,7 +201,7 @@ func TestAFailedComparisonComesAgain(t *testing.T) {
 
 // A worker whose context ended compares no more: each comparison would only fail, as the builder stops.
 func TestTheWorkerStopsQuietlyOnceTheContextEnds(t *testing.T) {
-	b := newBuilder(t, nil, unreachable{})
+	b := newBuilder(t, nil, nil)
 	b.queue.Add(clusterA)
 	b.queue.ShutDown() // it still hands out what it holds
 	var logged atomic.Int32
@@ -228,30 +228,30 @@ func TestAComparisonCutShortAsTheBuilderStopsIsNeitherLoggedNorQueued(t *testing
 			return c.List(ctx, list, opts...)
 		},
 	})
-	b := newBuilder(t, stopping, fixed{clusterA: spoke})
-	b.process(ctx, clusterA)
+	b := newBuilder(t, stopping, spoke)
+	b.process(ctx)
 	require.Zero(t, logged.Load())
 	require.Zero(t, b.queue.NumRequeues(clusterA), "not queued again")
 	require.Zero(t, b.queue.Len())
 }
 
-// An informer that missed a delete, as over a watch that broke, hands its handler a tombstone, whose object is the
-// result as the informer last held it.
-func TestATombstoneQueuesTheClusterOfItsResult(t *testing.T) {
-	b := newBuilder(t, nil, fixed{})
+// An informer that missed a delete, as over a watch that broke, hands its handler a tombstone, which is a change of the
+// cluster's results as any other.
+func TestATombstoneQueuesTheCluster(t *testing.T) {
+	b := newBuilder(t, nil, nil)
 	b.opts.Quiet = 10 * time.Millisecond
-	held, err := trim(shopBFailed.DeepCopy())
+	held, err := trim(shopFailed.DeepCopy())
 	require.NoError(t, err)
-	b.changed(cache.DeletedFinalStateUnknown{Key: nameOf(shopBFailed), Obj: held})
-	require.Equal(t, clusterB, queued(t, b))
+	b.changed(cache.DeletedFinalStateUnknown{Key: nameOf(shopFailed), Obj: held})
+	require.Equal(t, clusterA, queued(t, b))
 }
 
-// Between its lists, the builder keeps of each result what tells which cluster changed, so that the results don't stay
-// in the manager's memory whole.
+// The builder watches its own cluster's results alone, and between its lists keeps of each only its name and version,
+// so that the results don't stay in the manager's memory whole.
 func TestTheInformerKeepsNoResultBody(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	b := New(Options{Results: hub, Clusters: fixed{clusterA: spoke}, APIPoll: 10 * time.Millisecond})
+	b := New(Options{Results: hub, Cluster: clusterA, Client: spoke, APIPoll: 10 * time.Millisecond})
 	start(t.Context(), t, b)
 	store := func() []any {
 		b.mu.Lock()
@@ -261,23 +261,29 @@ func TestTheInformerKeepsNoResultBody(t *testing.T) {
 		}
 		return b.informer.GetStore().List()
 	}
-	require.Eventually(t, func() bool { return len(store()) == len(fixtures()) }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(store()) == len(ofClusterA()) }, 10*time.Second, 10*time.Millisecond)
 
-	clusters := map[string]string{}
-	for _, obj := range store() {
+	held := store()
+	names := make([]string, 0, len(held))
+	for _, obj := range held {
 		r := obj.(*fleetv1alpha1.Result)
 		require.NotEmpty(t, r.ResourceVersion, r.Name)
-		require.Equal(t, fleetv1alpha1.Result{
-			ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion},
-			Resource:   fleetv1alpha1.ObjectRef{Cluster: r.Resource.Cluster},
-		}, *r, "no playbook, subject, outcome, message or properties")
-		clusters[r.Name] = ptr.Deref(r.Resource.Cluster, "")
+		require.Equal(t, fleetv1alpha1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}},
+			*r, "no playbook, subject, resource, outcome, message or properties")
+		names = append(names, r.Name)
 	}
-	want := map[string]string{}
+	require.ElementsMatch(t, ofClusterA(), names, "cluster-b's result stays out")
+}
+
+// ofClusterA returns the names of the fixtures' results of cluster-a.
+func ofClusterA() []string {
+	names := make([]string, 0, len(fixtures()))
 	for _, r := range fixtures() {
-		want[nameOf(r)] = ptr.Deref(r.Resource.Cluster, "")
+		if ptr.Deref(r.Resource.Cluster, "") == clusterA {
+			names = append(names, nameOf(r))
+		}
 	}
-	require.Equal(t, want, clusters)
+	return names
 }
 
 // The informer streams a watch-list; on its fallback, it lists in the pages that its reflector asks for, so that its
@@ -286,7 +292,7 @@ func TestTheInformerKeepsNoResultBody(t *testing.T) {
 func TestTheInformersListsKeepTheirPages(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	lw := newBuilder(t, hub, fixed{clusterA: spoke}).listWatch()
+	lw := newBuilder(t, hub, spoke).listWatch()
 	var names []string
 	options := metav1.ListOptions{Limit: 2}
 	for {
@@ -301,11 +307,7 @@ func TestTheInformersListsKeepTheirPages(t *testing.T) {
 			break
 		}
 	}
-	want := make([]string, 0, len(fixtures()))
-	for _, r := range fixtures() {
-		want = append(want, nameOf(r))
-	}
-	require.ElementsMatch(t, want, names, "each result once")
+	require.ElementsMatch(t, ofClusterA(), names, "each of the cluster's results once")
 }
 
 // start runs b until the test ends, or until stop, which returns what Start returned; ctx gives Start its logger.

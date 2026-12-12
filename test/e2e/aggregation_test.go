@@ -57,8 +57,6 @@ const (
 	maxRequestBytes = 64 << 20
 	// e2eSource is the source of the fixtures' records, and of the rows of the reports that a spec writes by hand.
 	e2eSource = "e2e"
-	// clusterA is the cluster that the hub's fixtures come from.
-	clusterA = "cluster-a"
 	// sbomType is the type of the Evidence that bigEvidence makes.
 	sbomType = "example.sbom.v1alpha1"
 )
@@ -198,8 +196,10 @@ func evidenceIdentity(groupVersion, subject string, fields map[string]any) (stri
 		e.Identify()
 		return e.Name, e.Labels
 	case fleetv1alpha1.SchemeGroupVersion.String():
-		cluster, _ := fields["cluster"].(string)
-		e := fleetv1alpha1.HubEvidence{Cluster: &cluster, Type: sbomType, Source: e2eSource, Subject: about}
+		e := fleetv1alpha1.HubEvidence{Type: sbomType, Source: e2eSource, Subject: about}
+		if cluster, ok := fields["cluster"].(string); ok {
+			e.Cluster = &cluster
+		}
 		e.Identify()
 		return e.Name, e.Labels
 	}

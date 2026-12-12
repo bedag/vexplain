@@ -36,12 +36,8 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 )
 
-const (
-	// hubCluster is the hub's own cluster, under its default name, since the suite's OperatorConfig names none.
-	hubCluster = "local"
-	// standInRenewal is how often the suite renews the heartbeats that it plays: well within a collector's grace.
-	standInRenewal = 30 * time.Second
-)
+// standInRenewal is how often the suite renews the heartbeats that it plays: well within a collector's grace.
+const standInRenewal = 30 * time.Second
 
 // standInState holds the collectors that the suite plays, and stops the goroutine that renews their heartbeats.
 var standInState struct {

@@ -78,8 +78,8 @@ subjects:
 
 // apiServer is one of vexplain's API servers, as the suite installs it, and the Evidence of its group.
 type apiServer struct {
-	// deployment is the server's Deployment, in the namespace of the install.
-	deployment string
+	// deployment is the server's Deployment, in namespace, its part's.
+	deployment, namespace string
 	// pods are the labels of its pods.
 	pods         client.MatchingLabels
 	apiService   string
@@ -100,6 +100,7 @@ const componentLabel = "app.kubernetes.io/component"
 var (
 	spokeServer = apiServer{
 		deployment:   "vexplain-spoke-apiserver",
+		namespace:    spokeNamespace,
 		pods:         client.MatchingLabels{componentLabel: "spoke-apiserver"},
 		apiService:   "apiservice/v1alpha1.cluster.vexplain.bedag.ch",
 		groupVersion: clusterv1alpha1.SchemeGroupVersion.String(),
@@ -109,15 +110,17 @@ var (
 	}
 	hubServer = apiServer{
 		deployment:   "vexplain-hub-apiserver",
+		namespace:    hubNamespace,
 		pods:         client.MatchingLabels{componentLabel: "hub-apiserver"},
 		apiService:   "apiservice/v1alpha1.fleet.vexplain.bedag.ch",
 		groupVersion: fleetv1alpha1.SchemeGroupVersion.String(),
 		evidences:    "hubevidences.fleet.vexplain.bedag.ch",
 		listKind:     "HubEvidenceList",
 		list:         &fleetv1alpha1.HubEvidenceList{},
-		// The hub holds what each cluster delivered: here, what cluster-a delivered about an image that a Deployment
-		// there runs.
-		fields: map[string]any{"cluster": clusterA, "resources": []any{deployment(shop)}},
+		// Records that the hub produces, which name no cluster but may name a cluster's resources, as a hub collector's
+		// do: here a Deployment that runs the image. A record of a cluster is its copier's, which deletes one that copies
+		// no record of the cluster.
+		fields: map[string]any{"resources": []any{deployment(shop)}},
 	}
 	// apiServers are both servers, which the suite installs, as the default install does.
 	apiServers = []apiServer{spokeServer, hubServer}
@@ -137,17 +140,15 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	BeforeAll(func() {
 		// The servers outlast these specs, so what the specs store goes once the last of them has run.
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, nameOf(spokeServer, "sbom"),
-			nameOf(spokeServer, "sbom-30mib"), nameOf(spokeServer, "sbom-32mib-gzipped"), nameOf(spokeServer, applied),
-			nameOf(spokeServer, "e2e-shown"))
+			nameOf(spokeServer, "sbom-30mib"), nameOf(spokeServer, "sbom-32mib-gzipped"), nameOf(spokeServer, applied))
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, nameOf(hubServer, "sbom"),
-			nameOf(hubServer, "sbom-48mib"), nameOf(hubServer, "sbom-50mib-gzipped"), nameOf(hubServer, applied),
-			nameOf(hubServer, "e2e-shown"))
+			nameOf(hubServer, "sbom-48mib"), nameOf(hubServer, "sbom-50mib-gzipped"), nameOf(hubServer, applied))
 	})
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
 			for _, s := range apiServers {
-				logs, _ := kubectl("", "logs", "-n", namespace, "deployment/"+s.deployment, "--tail=200")
+				logs, _ := kubectl("", "logs", "-n", s.namespace, "deployment/"+s.deployment, "--tail=200")
 				AddReportEntry(s.deployment+" logs", logs)
 			}
 		}
@@ -180,9 +181,9 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			// suite's end.
 			requireNoRestarts(s.pods)
 			By("restarting " + s.deployment)
-			out, err := kubectl("", "rollout", "restart", "deployment/"+s.deployment, "-n", namespace)
+			out, err := kubectl("", "rollout", "restart", "deployment/"+s.deployment, "-n", s.namespace)
 			Expect(err).NotTo(HaveOccurred(), out)
-			out, err = kubectl("", "rollout", "status", "deployment/"+s.deployment, "-n", namespace, "--timeout=180s")
+			out, err = kubectl("", "rollout", "status", "deployment/"+s.deployment, "-n", s.namespace, "--timeout=180s")
 			Expect(err).NotTo(HaveOccurred(), out)
 			waitForTheAPIService(s.apiService, s.evidences)
 			Expect(reflect.DeepEqual(getData(s.evidences, nameOf(s, "sbom")), sbom)).To(BeTrue(),
@@ -276,35 +277,48 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	})
 
 	It("shows each record's type, subject, source, coverage and age, and on the hub its cluster", func() {
+		// One record, written into the spoke API server of the hub's own cluster, which the copier copies into the hub
+		// under that cluster: the hub's record of a cluster is a copy, as the copier deletes any other. The cleanups run
+		// in reverse, so that the record goes before its copy.
+		copied := map[string]any{"cluster": hubCluster}
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences,
+			evidenceNameOf(hubServer.groupVersion, "e2e-shown", copied))
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, nameOf(spokeServer, "e2e-shown"))
+		By("writing a record that covers its subject into " + spokeServer.deployment)
+		manifest, _ := bigEvidence(spokeServer.groupVersion, "e2e-shown", 0, spokeServer.fields)
+		var record map[string]any
+		Expect(json.Unmarshal([]byte(manifest), &record)).To(Succeed())
+		record["coveragePercent"] = 100
+		covered, err := json.Marshal(record)
+		Expect(err).NotTo(HaveOccurred())
+		createEvidence(string(covered))
+
 		for _, tc := range []struct {
 			server  apiServer
+			fields  map[string]any
 			columns []string
 			cells   []string // the cells after the name, but the age
 		}{
-			{spokeServer, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "COVERAGE", "AGE"},
+			{spokeServer, spokeServer.fields, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "COVERAGE", "AGE"},
 				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, "100%"}},
-			{hubServer, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "CLUSTER", "COVERAGE", "AGE"},
-				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, clusterA, "100%"}},
+			{hubServer, copied, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "CLUSTER", "COVERAGE", "AGE"},
+				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, hubCluster, "100%"}},
 		} {
-			By("reading a record of " + tc.server.deployment + " with kubectl get")
-			manifest, _ := bigEvidence(tc.server.groupVersion, "e2e-shown", 0, tc.server.fields)
-			var record map[string]any
-			Expect(json.Unmarshal([]byte(manifest), &record)).To(Succeed())
-			record["coveragePercent"] = 100
-			covered, err := json.Marshal(record)
-			Expect(err).NotTo(HaveOccurred())
-			createEvidence(string(covered))
-
-			name := nameOf(tc.server, "e2e-shown")
-			out, err := kubectl("", "get", tc.server.evidences, name)
-			Expect(err).NotTo(HaveOccurred(), out)
-			lines := strings.Split(strings.TrimSpace(out), "\n")
-			Expect(lines).To(HaveLen(2), out)
-			Expect(strings.Fields(lines[0])).To(Equal(tc.columns))
-			cells := strings.Fields(lines[1])
-			Expect(cells).To(HaveLen(len(tc.columns)), out)
-			Expect(cells[:len(cells)-1]).To(Equal(append([]string{name}, tc.cells...)), out)
-			Expect(cells[len(cells)-1]).To(MatchRegexp(`^[0-9]+[smhdy]`), "the age")
+			By("reading the record in " + tc.server.deployment + " with kubectl get")
+			name := evidenceNameOf(tc.server.groupVersion, "e2e-shown", tc.fields)
+			// The copy is there once the copier has taken the image for a kind that belongs to no cluster, as the
+			// heartbeat of the workloads collector declares it.
+			Eventually(func(g Gomega) {
+				out, err := kubectl("", "get", tc.server.evidences, name)
+				g.Expect(err).NotTo(HaveOccurred(), out)
+				lines := strings.Split(strings.TrimSpace(out), "\n")
+				g.Expect(lines).To(HaveLen(2), out)
+				g.Expect(strings.Fields(lines[0])).To(Equal(tc.columns))
+				cells := strings.Fields(lines[1])
+				g.Expect(cells).To(HaveLen(len(tc.columns)), out)
+				g.Expect(cells[:len(cells)-1]).To(Equal(append([]string{name}, tc.cells...)), out)
+				g.Expect(cells[len(cells)-1]).To(MatchRegexp(`^[0-9]+[smhdy]`), "the age")
+			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
 	})
 

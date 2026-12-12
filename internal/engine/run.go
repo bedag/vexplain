@@ -48,11 +48,12 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 		return 0, err
 	}
 	if len(records) == 0 || k.Subject.GroupKind() != plan.Subject() {
-		return 0, e.opts.Results.Replace(ctx, plan.Name(), k.Subject, nil)
+		return 0, e.opts.Results.Replace(ctx, plan.Name(), k.Subject, nil, nil, now)
 	}
+	covered, waiting := plan.ResourcesOf(k.Subject, records, e.opts.Places)
 	j, err := plan.Judge(ctx, playbook.Input{
 		Subject:   k.Subject,
-		Resources: plan.ResourcesOf(k.Subject, records, e.opts.Places),
+		Resources: covered,
 		Evidence:  &evidence{e: e, k: k, now: now, bodies: map[string]*playbook.Record{}},
 		Now:       now,
 		MaxAge:    e.opts.Catalog.MaxAge,
@@ -67,13 +68,42 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 	for i, v := range j.Verdicts {
 		results[i] = resultOf(plan, k.Subject, v, now)
 	}
-	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results); err != nil {
+	keep := e.kept(k.Subject, waiting, records, now)
+	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results, keep, now); err != nil {
 		return 0, err
 	}
 	if j.NextExpiry.IsZero() {
 		return 0, nil
 	}
 	return j.NextExpiry.Sub(now), nil
+}
+
+// kept returns the waiting resources, each to be held open when no current record lists it: the records of the run
+// list the resource they name, and the subject itself, which they are all about. It needs no match, as a lost node's
+// pods are marked NotReady by their node alone.
+func (e *Engine) kept(subject playbook.Ref, waiting []playbook.Ref, records []playbook.Record, now time.Time) []Kept {
+	if len(waiting) == 0 {
+		return nil
+	}
+	kept := make([]Kept, 0, len(waiting))
+	for _, w := range waiting {
+		listed := func(r playbook.Record) bool { return w == subject || slices.Contains(r.Resources, w) }
+		current := slices.ContainsFunc(records, func(r playbook.Record) bool { return listed(r) && e.current(r, now) })
+		k := Kept{Resource: w}
+		if !current {
+			k.HeldOpen = heldOpen
+		}
+		kept = append(kept, k)
+	}
+	return kept
+}
+
+// current says whether r is current at now, as the judgement reads it.
+func (e *Engine) current(r playbook.Record, now time.Time) bool {
+	catalog := e.opts.Catalog
+	current, _ := playbook.Current(r.Type, r, now, catalog.MaxAge,
+		func(source, cluster string) bool { return catalog.Fresh(source, cluster, now) })
+	return current
 }
 
 // begin forgets what the last run of k read, so that the index routes by what this run reads alone, and returns the
@@ -126,12 +156,7 @@ func (ev *evidence) Keyed(ctx context.Context, evidenceType string, kind schema.
 }
 
 // fresh says whether r is current at the run's time, as the judgement reads it.
-func (ev *evidence) fresh(r playbook.Record) bool {
-	catalog := ev.e.opts.Catalog
-	current, _ := playbook.Current(r.Type, r, ev.now, catalog.MaxAge,
-		func(source, cluster string) bool { return catalog.Fresh(source, cluster, ev.now) })
-	return current
-}
+func (ev *evidence) fresh(r playbook.Record) bool { return ev.e.current(r, ev.now) }
 
 // find returns the records that rd matches and that about accepts, as the hub holds them now, and reads no other
 // record. One that the hub no longer holds, or that changed since the index took it so that it no longer matches, is

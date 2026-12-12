@@ -14,6 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package copier keeps the hub API server's copy of its own cluster's evidence equal to the records that the cluster's
-// spoke API server holds, where the hub's engine reads them.
+// Package copier keeps the hub API server's copy of a cluster's evidence equal to the records that the cluster's spoke
+// API server holds, where the hub's engine reads them. Each Spoke's set of workers runs a copier of its cluster.
 package copier

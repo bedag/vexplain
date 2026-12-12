@@ -71,7 +71,7 @@ type AgentProfileReconciler struct {
 // The instructions are read from a cache that holds the ConfigMaps of the operator's namespace only, as CacheOptions has it,
 // so the rule is a Role in that namespace. The hub's manager runs the controller, so its role, manager-hub, holds these
 // rights, and setup.CacheOptions holds the ConfigMap entry of CacheOptions.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch,namespace=vexplain-system
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch,namespace=vexplain-hub
 
 // Reconcile checks the AgentProfile and records the result in its Ready condition. A profile that isn't Ready is Stalled: each reason needs a change of the profile, of its ModelConfig or of its
 // ConfigMap, which the controller watches, so it asks for no requeue.
