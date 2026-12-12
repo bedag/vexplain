@@ -25,6 +25,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -47,13 +48,25 @@ type Bodies interface {
 	Envelope(ctx context.Context, name string) (playbook.Record, bool, error)
 }
 
+// HeldOpen is the message of a stored pass or skip that a run holds open as a warn.
+const HeldOpen = "held open: only stale records list the resource, and the hub doesn't know its cluster's or namespace's labels yet"
+
+// Kept is a resource that a run can't place yet, whose stored results Replace leaves.
+type Kept struct {
+	Resource playbook.Ref
+	// HoldOpen says that no current record lists the resource: Replace makes its stored pass or skip a warn.
+	HoldOpen bool
+}
+
 // Results holds what the runs store.
 type Results interface {
 	// Replace makes the stored results of the playbook name and subject exactly results: it creates the missing,
 	// updates the changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an
-	// unchanged one, which keeps its time. The stored results of the resources in keep stay as they are.
-	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result,
-		keep []playbook.Ref) error
+	// unchanged one, which keeps its time. The stored results of the resources in keep stay as they are, but for the
+	// pass or skip of one that is to be held open, which becomes a warn that says HeldOpen, made at now; nothing of
+	// a kept resource is deleted.
+	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []Kept,
+		now time.Time) error
 }
 
 // Options are what an engine reads and writes through.

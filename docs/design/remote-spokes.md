@@ -165,7 +165,9 @@ A cluster is out of reach while its Spoke isn't Ready, whatever the reason (data
 1. its workers stop, and nothing of it is read or written;
 2. its heartbeats stop renewing, and once each collector's grace has passed, its records count as stale;
 3. the hub keeps the namespace labels and the API discovery it last read of the cluster, so its resources keep being
-   judged, and the findings that rest on stale records are held open, never passed;
+   judged, and the findings that rest on stale records are held open, never passed; after the hub's restart the labels
+   are gone until the hub reaches the cluster again, its resources then wait, and a stored pass or skip that only
+   stale records list is held open all the same;
 4. its reports on the cluster keep their last state, and its results stay on the hub;
 5. once its Spoke is Ready again, its workers list the cluster once, and everything catches up.
 
@@ -180,7 +182,8 @@ cluster-b   False   Unreachable   Unknown      0/3         40d
 - **A collector is never more available than its cluster,** as a pod is never healthier than its node.
 - **A watch that hangs** ends within client-go's watch timeout, 5 to 10 minutes, and a dead connection within its
   HTTP/2 health check, so nothing else watches a copy's progress. A worker a bug wedges shows in the queue metrics.
-- **After the hub's restart,** a resource the hub knows nothing of yet waits, and a run leaves its results as they are.
+- **After the hub's restart,** a resource the hub knows nothing of yet waits, and a run leaves its results as they are while a current record lists
+  it, and holds a stored pass or skip open once only stale records do.
 - **A token can expire** if the outage outlasts half a day; the Spoke then ends at `TokenExpired`, and the admin puts
   in a new one.
 

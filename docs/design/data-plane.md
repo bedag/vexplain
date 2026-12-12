@@ -255,7 +255,8 @@ spec:
   hub's watch of each cluster's Namespaces, one of the workers of its Spoke
   ([decision 0026](../decisions/0026-workers-per-spoke.md)). While a cluster's Spoke isn't Ready, the hub keeps the
   labels it last read. A resource whose namespace the hub doesn't know, as after its restart, waits until it does,
-  and a run leaves its results as they are **[call]**. A Namespace's labels that change queue again only the subjects
+  and a run leaves its results as they are while a current record lists the resource, and holds a stored pass or skip
+  open once only stale records do (section 6.3) **[call]**. A Namespace's labels that change queue again only the subjects
   with resources in that cluster.
 - **`match.namespaces` never leaves out a cluster-scoped resource,** such as a ClusterRole, as an admission webhook's
   `namespaceSelector` never skips one. A Namespace is matched on its own labels.
@@ -366,6 +367,11 @@ Results by the cluster label.
   or none settles it: warn, naming that rule and the input it lacked (section 6.4).
 - **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
   the message `held open: the finding comes only from stale records of <type>`.
+- **A resource the hub can't place yet** only stale records list, such as after the hub's restart while its cluster
+  is out of reach: its stored pass or skip becomes warn, with the message `held open: only stale records list the
+  resource, and the hub doesn't know its cluster's or namespace's labels yet`, and its other results stay. Taking back
+  a pass never waits on the playbook's match, as Kubernetes' node lifecycle controller marks a lost node's pods
+  NotReady by their `spec.nodeName` alone.
 - **A source has only stale records beside fresh ones:** the subject's own result is warn, naming the source,
   unless the subject's own result is an error (section 4.2).
 - **The findings source is missing** for the subject, as for an image that can't be scanned: the subject's own result
@@ -408,7 +414,9 @@ is refused or expired, or it answers as another cluster. Its Spoke's workers the
 ([decision 0026](../decisions/0026-workers-per-spoke.md)): nothing of the cluster is read or written, its heartbeats
 stop renewing, and once each collector's grace has passed, its records count as stale (section 6.7). The hub keeps
 the namespace labels and the API discovery it last read of the cluster, so its resources keep being judged: the
-findings that rest on stale records are held open, never passed, and their results stay. The cluster's own reports
+findings that rest on stale records are held open, never passed, and their results stay. After the hub's restart the
+labels are gone until the hub reaches the cluster again: its resources then wait, and a stored pass or skip that only
+stale records list is held open all the same. The cluster's own reports
 keep their last state and time until the hub reaches it again.
 
 - **No grace of its own:** the Spoke sets none; each Collector's grace decides, as for a collector out of reach.

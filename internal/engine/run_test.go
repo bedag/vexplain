@@ -187,7 +187,7 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 			Playbook:   roleReview, Subject: admin.ObjectRef(), Resource: admin.ObjectRef(),
 			Outcome: fleetv1alpha1.OutcomePass, Rule: ptr.To(playbooktest.ReadOnly), Message: ptr.To("only get, list and watch"),
 			Time: metav1.NewTime(now),
-		}}}}, r.results.Calls())
+		}}, Time: now}}, r.results.Calls())
 		require.Equal(t, 1, r.bodies.Calls("Record"), "the grants, read whole once, though both rules read them")
 		require.Zero(t, r.bodies.Calls("Envelope"), "a run never reads an envelope from the hub")
 	})
@@ -542,7 +542,42 @@ func TestARunLeavesTheResultsOfAWaitingResource(t *testing.T) {
 
 	r.run(t, imageCVEs)
 	calls := r.results.Calls()
-	require.Equal(t, []playbook.Ref{deployment(clusterB, shop)}, calls[len(calls)-1].Keep)
+	require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HoldOpen: false}}, calls[len(calls)-1].Keep)
+}
+
+// A waiting resource is held open once no current record lists it; a covered resource is never kept.
+func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
+	prod := labels.Set{"tier": "live"}
+	for _, tc := range []struct {
+		name     string
+		inReach  bool // whether cluster-b's collector is
+		holdOpen bool
+	}{
+		{"only stale records list it", false, true},
+		{"a current record lists it", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inProduction := playbooktest.CVEs()
+			inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+			catalog := playbooktest.NewCatalog()
+			catalog.SetFresh("test", clusterB, tc.inReach)
+			r := newRigWith(t, engine.Options{Catalog: catalog,
+				Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+			inB := record("presence-b", playbooktest.Presence, image)
+			inB.Cluster, inB.Resources = clusterB, []playbook.Ref{deployment(clusterB, shop)}
+			r.put(presenceOf(shop), inB, findingsOf(t, vulnerable(cve1, pkgA)))
+			r.MarkSynced()
+
+			results := r.run(t, imageCVEs)
+			call := r.results.Calls()[0]
+			require.Equal(t, []engine.Kept{{Resource: deployment(clusterB, shop), HoldOpen: tc.holdOpen}}, call.Keep)
+			require.Equal(t, now, call.Time)
+			require.NotEmpty(t, results, "shop in cluster-a, which is covered, is judged as before")
+			for _, result := range results {
+				require.Equal(t, deployment(clusterA, shop).ObjectRef(), result.Resource)
+			}
+		})
+	}
 }
 
 func TestAResourceReadsItsOwnRecordsAlone(t *testing.T) {
