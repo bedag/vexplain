@@ -428,3 +428,19 @@ func TestTheTokensOfTheHubsOwnClusterAreItsOwn(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{token}, tokens)
 }
+
+// The cluster's API Priority and Fairness limits the hub's calls to a spoke, as it limits the manager's own calls:
+// neither config of the seam throttles them on the hub's side, where client-go's default of 5 a second would hold a
+// cluster's first reports back for minutes.
+func TestTheSeamLeavesTheLimitOfItsCallsToTheCluster(t *testing.T) {
+	remoteSpoke, err := remote.Config(ctx, hub.client, namespace, newSpoke(t, spokeCredentials(t)))
+	require.NoError(t, err)
+	own := inClusterSpoke(t, testenv.HubAccount)
+	writeOwnToken(t, own, bootstrapToken(t), spoke.cfg.Host, spoke.cfg.CAData)
+	ownCluster, err := remote.InClusterConfig(ctx, hub.client, namespace, own, spoke.cfg)
+	require.NoError(t, err)
+
+	for name, cfg := range map[string]*rest.Config{"a remote spoke": remoteSpoke, "the hub's own cluster": ownCluster} {
+		require.Equal(t, float32(-1), cfg.QPS, name)
+	}
+}

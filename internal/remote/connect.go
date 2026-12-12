@@ -65,6 +65,9 @@ const SpokeLabel = "vexplain.bedag.ch/spoke"
 // hub's own cluster, which has no admin's Secret, the hub requests a token itself.
 var ErrTokenExpired = errors.New("no valid token for the spoke")
 
+// unthrottled is a spoke config's QPS: the cluster's API Priority and Fairness limits us, as for the manager's client.
+const unthrottled = -1
+
 // TokenSecretName is the name of the hub's own Secret of the spoke, in the operator's namespace, where the hub keeps
 // the token that it renews.
 func TokenSecretName(spoke string) string {
@@ -106,7 +109,7 @@ func InClusterConfig(ctx context.Context, c client.Reader, namespace string, spo
 	if err != nil {
 		return nil, err
 	}
-	cfg := &rest.Config{Host: local.Host, TLSClientConfig: rest.TLSClientConfig{CAData: ca},
+	cfg := &rest.Config{Host: local.Host, TLSClientConfig: rest.TLSClientConfig{CAData: ca}, QPS: unthrottled,
 		WarningHandlerWithContext: rest.NoWarnings{}}
 	token, err := ownToken(Quiet(ctx), c, namespace, spoke, cfg)
 	if err != nil {
@@ -191,7 +194,7 @@ func config(ctx context.Context, c client.Reader, namespace string, spoke *confi
 	if !x509.NewCertPool().AppendCertsFromPEM(ca) {
 		return nil, fmt.Errorf("the Secret %s holds no PEM certificate under %s", name, CAKey)
 	}
-	cfg := &rest.Config{Host: server, TLSClientConfig: rest.TLSClientConfig{CAData: ca},
+	cfg := &rest.Config{Host: server, TLSClientConfig: rest.TLSClientConfig{CAData: ca}, QPS: unthrottled,
 		// A spoke's warnings are its own text, which can carry what the hub sent, its token included: none is logged.
 		WarningHandlerWithContext: rest.NoWarnings{}}
 	token, err := tokenFor(ctx, c, namespace, spoke, &admin, cfg, useOwn)
