@@ -148,15 +148,17 @@ func (r *SpokeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// The heartbeats are the hub's own, so they are read whether or not the cluster is reached.
+	// The heartbeats are the hub's own, so they are read whether or not the cluster is reached. A failed read leaves
+	// the check's result as it is, since Ready is about reaching the cluster, and is tried again.
 	var heartbeats fleetv1alpha1.CollectorHeartbeatList
-	if err := r.Heartbeats.List(ctx, &heartbeats, client.MatchingLabels{fleetv1alpha1.LabelCluster: obj.Name}); err != nil {
-		return ctrl.Result{}, fmt.Errorf("list the heartbeats of the cluster %s: %w", obj.Name, err)
-	}
+	listErr := r.Heartbeats.List(ctx, &heartbeats, client.MatchingLabels{fleetv1alpha1.LabelCluster: obj.Name})
 	// NotFound means the Spoke was deleted since it was read. Any other error, a conflict included, is returned, and
 	// controller-runtime retries with a back-off.
-	if err := r.record(ctx, &obj, found, heartbeats.Items); err != nil {
+	if err := r.record(ctx, &obj, found, heartbeats.Items, listErr); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if listErr != nil {
+		return ctrl.Result{}, fmt.Errorf("list the heartbeats of the cluster %s: %w", obj.Name, listErr)
 	}
 	return ctrl.Result{RequeueAfter: spokeCheck}, nil
 }
@@ -396,7 +398,7 @@ func unreached(err error) contact {
 // the generation that the check acted on, the cluster's identity at the first contact, when the token expires, and a
 // summary of the cluster's collectors from heartbeats.
 func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke, found contact,
-	heartbeats []fleetv1alpha1.CollectorHeartbeat) error {
+	heartbeats []fleetv1alpha1.CollectorHeartbeat, listErr error) error {
 	connected := metav1.Condition{
 		Type:   configv1alpha1.ConditionConnected,
 		Status: found.status,
@@ -419,10 +421,18 @@ func (r *SpokeReconciler) record(ctx context.Context, obj *configv1alpha1.Spoke,
 	if obj.Status.ClusterID == nil && found.clusterID != nil {
 		obj.Status.ClusterID = found.clusterID
 	}
-	cond, available, collectors := summarize(heartbeats, found.status == metav1.ConditionTrue, r.now())
-	cond.ObservedGeneration = obj.Generation
-	meta.SetStatusCondition(&obj.Status.Conditions, cond)
-	obj.Status.AvailableCollectors, obj.Status.Collectors = &available, collectors
+	if listErr != nil {
+		// What the status holds of the collectors stays, but it is no longer known to be current.
+		meta.SetStatusCondition(&obj.Status.Conditions, metav1.Condition{Type: configv1alpha1.ConditionCollectorsAvailable,
+			Status: metav1.ConditionUnknown, Reason: configv1alpha1.ReasonCollectorsUnknown,
+			Message:            "The hub couldn't read the cluster's heartbeats from its API server; it tries again.",
+			ObservedGeneration: obj.Generation})
+	} else {
+		cond, available, collectors := summarize(heartbeats, found.status == metav1.ConditionTrue, r.now())
+		cond.ObservedGeneration = obj.Generation
+		meta.SetStatusCondition(&obj.Status.Conditions, cond)
+		obj.Status.AvailableCollectors, obj.Status.Collectors = &available, collectors
+	}
 	// The API keeps whole seconds.
 	if found.expires != nil {
 		expires := metav1.NewTime(found.expires.Truncate(time.Second))

@@ -17,7 +17,9 @@ limitations under the License.
 package config_test
 
 import (
+	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -37,11 +39,15 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cli-utils/pkg/kstatus/status"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
@@ -239,23 +245,25 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(kstatusOf(got)).To(Equal(status.FailedStatus))
 	})
 
+	// beat creates the heartbeat of the Collector of the cluster name that renewed age ago, in the hub API server.
+	beat := func(name, collector string, age time.Duration) {
+		GinkgoHelper()
+		hb := &fleetv1alpha1.CollectorHeartbeat{
+			ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(name, collector),
+				Labels: map[string]string{fleetv1alpha1.LabelCluster: name,
+					fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleSpoke)}},
+			Cluster: name, Collector: collector, GraceSeconds: 300, Version: ptr.To("0.3.1"),
+			Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+				State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(time.Now().Add(-time.Hour)),
+				RenewTime: metav1.NewTime(time.Now().Add(-age))}}}
+		Expect(hub.Create(ctx, hb)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(hub.Delete(ctx, hb))).To(Succeed()) })
+	}
+
 	It("shows its cluster's collectors on a Spoke", func() {
 		name := apiName("cluster-b")
-		beat := func(collector string, age time.Duration) {
-			GinkgoHelper()
-			hb := &fleetv1alpha1.CollectorHeartbeat{
-				ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(name, collector),
-					Labels: map[string]string{fleetv1alpha1.LabelCluster: name,
-						fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleSpoke)}},
-				Cluster: name, Collector: collector, GraceSeconds: 300, Version: ptr.To("0.3.1"),
-				Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
-					State: configv1alpha1.CollectorStreamLive, Since: metav1.NewTime(time.Now().Add(-time.Hour)),
-					RenewTime: metav1.NewTime(time.Now().Add(-age))}}}
-			Expect(hub.Create(ctx, hb)).To(Succeed())
-			DeferCleanup(func() { Expect(client.IgnoreNotFound(hub.Delete(ctx, hb))).To(Succeed()) })
-		}
-		beat("rbac", time.Minute)
-		beat("workloads", 19*time.Minute)
+		beat(name, "rbac", time.Minute)
+		beat(name, "workloads", 19*time.Minute)
 		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, tokenOf(spokeK8s)))
 
 		got := &configv1alpha1.Spoke{}
@@ -272,6 +280,52 @@ var _ = Describe("Spoke controller", Ordered, func() {
 		Expect(got.Status.Collectors[0].Name).To(Equal("rbac"))
 		Expect(got.Status.Collectors[0].Roles[0].Available).To(Equal(metav1.ConditionTrue))
 		Expect(got.Status.Collectors[1].Roles[0].Available).To(Equal(metav1.ConditionFalse))
+	})
+
+	It("shows the collectors of a Spoke that isn't Ready as Unknown", func() {
+		name := apiName("cluster-b")
+		beat(name, "workloads", time.Minute)
+		expired := testenv.UnsignedToken(operatorNamespace, testenv.HubAccount,
+			time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+		newSpoke(name, credentials(spokeCfg.Host, spokeCfg.CAData, expired))
+
+		expectConnected(name, metav1.ConditionFalse, configv1alpha1.ReasonTokenExpired)
+		got := &configv1alpha1.Spoke{}
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, got)).To(Succeed())
+			g.Expect(got.Status.AvailableCollectors).To(HaveValue(Equal("0/1")))
+		}, waitTimeout, waitPoll).Should(Succeed())
+		cond := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionCollectorsAvailable)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionUnknown))
+		Expect(cond.Reason).To(Equal(configv1alpha1.ReasonCollectorsUnknown))
+		Expect(got.Status.Collectors[0].Roles[0].Available).To(Equal(metav1.ConditionUnknown))
+	})
+
+	It("records what it found of a cluster, and says its collectors are unknown, when it can't read the heartbeats", func() {
+		scheme := k8sClient.Scheme()
+		spoke := &configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: "cluster-b"},
+			Spec: configv1alpha1.SpokeSpec{CredentialsSecretRef: configv1alpha1.SecretReference{Name: "missing"}}}
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(spoke).
+			WithStatusSubresource(&configv1alpha1.Spoke{}).Build()
+		failing := interceptor.NewClient(kube, interceptor.Funcs{List: func(context.Context, client.WithWatch,
+			client.ObjectList, ...client.ListOption) error {
+			return errors.New("the hub API server is down")
+		}})
+		reconciler := &hubconfig.SpokeReconciler{Client: kube, Scheme: scheme, APIReader: kube, Heartbeats: failing,
+			OperatorNamespace: operatorNamespace, Renewer: &remote.Renewer{}}
+
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(spoke)})
+
+		Expect(err).To(MatchError(ContainSubstring("the hub API server is down")))
+		var got configv1alpha1.Spoke
+		Expect(kube.Get(ctx, client.ObjectKeyFromObject(spoke), &got)).To(Succeed())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionConnected)).NotTo(BeNil(),
+			"the check's own result is written")
+		cond := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionCollectorsAvailable)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionUnknown))
+		Expect(cond.Message).To(ContainSubstring("heartbeats"))
 	})
 
 	It("marks a Spoke whose token expired before the hub could renew it TokenExpired, until an admin puts a new one", func() {
