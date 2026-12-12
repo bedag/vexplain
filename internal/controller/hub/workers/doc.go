@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Package workers runs a set of workers for each Ready Spoke: the copier of its cluster's records into the hub API
-// server and the builder of its cluster's reports, each with its own watches, queues and goroutines, reaching the
-// cluster only through the Spoke's clients. A Spoke's finalizer lets the controller clean up after its cluster, and a
+// server, the builder of its cluster's reports, the writer of its cluster's heartbeats, the watch of its Namespaces
+// and the reader of its discovery, each with its own watches, queues and goroutines, reaching the cluster only through
+// the Spoke's clients. A Spoke's finalizer lets the controller clean up after its cluster, and a
 // sweep deletes the copies of any cluster that no Spoke names.
 package workers

@@ -367,7 +367,7 @@ Results by the cluster label.
   or none settles it: warn, naming that rule and the input it lacked (section 6.4).
 - **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
   the message `held open: the finding comes only from stale records of <type>`.
-- **A resource the hub can't place yet** only stale records list, such as after the hub's restart while its cluster
+- **A resource the hub can't place yet, that only stale records list,** such as after the hub's restart while its cluster
   is out of reach: its stored pass or skip becomes warn, with the message `held open: only stale records list the
   resource, and the hub doesn't know its cluster's or namespace's labels yet`, and its other results stay. Taking back
   a pass never waits on the playbook's match, as Kubernetes' node lifecycle controller marks a lost node's pods
@@ -635,7 +635,8 @@ the cluster's kube-apiserver, the hub's own cluster's included
 - Renewing its own token.
 
 Nothing else in the spoke. On the hub's own cluster, the hub's manager may also request that one account's token,
-which is how the Spoke of its own cluster gets its first one.
+and every token of the Spoke of its own cluster comes that way, its first and its renewals alike: the Spoke
+controller asks for each new token through the manager's grant, with no routine renewal through the Spoke's own token.
 
 ## 9. Testing
 

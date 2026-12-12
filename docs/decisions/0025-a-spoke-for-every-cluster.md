@@ -26,7 +26,8 @@
   alike: kustomize can't derive one from the other in the admin's overlay, since a replacement in `config/default` runs
   before the overlay's patches, and a Spoke whose name differs says so with `ClusterNameMismatch`. The Spoke controller
   requests that account's token itself, takes the address and CA bundle of its own pod's in-cluster config, and
-  renews it like any other. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names another
+  requests every renewal the same way, through the manager's grant, where a remote cluster's renewal goes through the
+  Spoke's own token. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names another
   account gets a refusal, never its token.
 - **A CEL rule allows exactly one credential** on a Spoke.
 - **Nothing recreates a deleted Spoke.** An install of `config/hub` alone ships no Spoke for its own cluster.

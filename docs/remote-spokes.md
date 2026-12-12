@@ -131,8 +131,9 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager | grep "
   ```
 
 - **A hub that doesn't watch its own cluster:** `config/hub` installs the hub's part alone, with no `Spoke`. Nothing
-  writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's manager; the hub
-  reads only its `clusterName`, which names the cluster of the hub's own collectors' heartbeats.
+  writes the status of its `OperatorConfig default` there, since that controller runs in the spoke's manager; both
+  managers read the cluster's OperatorConfig. The hub reads it for the cluster of its Hub-role heartbeats, its
+  collectors' context, the permission policy and the deny list for its collectors' grants, and the agent's state.
 
 The hub's namespace holds its Secrets: the clusters' credentials, the hub's tokens, the scanner's registry logins and
 the triage plane's keys. The triage plane's roles reach every Secret there
@@ -316,7 +317,8 @@ kubectl patch spoke cluster-b --subresource=status --type=merge -p '{"status":{"
   that creates the `Spoke` of the new name; for a remote one, create it on the hub, with a new token in its Secret, as
   in steps 2 to 4. Then delete the old `Spoke`. The new one stays `IdentityInUse` until then, and takes the cluster
   over at its next check. Renaming the hub's own cluster leaves the heartbeats of the hub's collectors under the old
-  name, stale, until the hub's manager starts again and deletes them.
+  name, stale, until the hub's manager starts again and deletes them. The cluster's reports are gone from the old
+  `Spoke`'s clean-up until the new set's first comparison, usually within a minute.
 
 ## Uninstalling
 

@@ -81,7 +81,7 @@ flowchart TB
 | Role | `manager-hub` | `manager-role`, with no hub rights |
 
 `HubAndSpoke` goes: each Deployment runs one mode ([0012](../decisions/0012-hub-and-spoke.md)). Both run the same
-Collector deployer and the same heartbeat writer, given the role they run.
+Collector deployer, given the role they run; the hub's manager runs the heartbeat writer of each role.
 
 ## 4. Reaching a cluster
 
@@ -148,7 +148,9 @@ stateDiagram-v2
   Ready, stops it when it isn't, starts it again when the token is renewed, and on deletion stops it and cleans up.
 - **Clean-up:** the reports the hub wrote into the cluster, while it can reach it, then the cluster's copies and
   heartbeats on the hub. A sweep deletes the copies and Spoke-role heartbeats of any cluster that no Spoke names.
-- **One hub client for all sets,** so that they share its rate limit, also in the burst after a restart.
+- **One hub client and connection for all sets,** with no client-side limit: the hub API server bounds itself (its
+  write budget; a 429 with Retry-After, which client-go retries), and the hub's kube-apiserver's API Priority and
+  Fairness bounds the rest, also in the burst after a restart.
 - **Queues named per cluster,** such as `copier-cluster-b`, so that client-go's work-queue metrics show a stuck worker.
 - **The hub's own collectors** are no Spoke's: the hub's manager deploys them and writes their heartbeats itself, so
   its scans never depend on its own cluster's Spoke.
@@ -182,8 +184,8 @@ cluster-b   False   Unreachable   Unknown      0/3         40d
 - **A collector is never more available than its cluster,** as a pod is never healthier than its node.
 - **A watch that hangs** ends within client-go's watch timeout, 5 to 10 minutes, and a dead connection within its
   HTTP/2 health check, so nothing else watches a copy's progress. A worker a bug wedges shows in the queue metrics.
-- **After the hub's restart,** a resource the hub knows nothing of yet waits, and a run leaves its results as they are while a current record lists
-  it, and holds a stored pass or skip open once only stale records do.
+- **After the hub's restart,** a resource the hub knows nothing of yet waits, and a run leaves its results as they
+  are while a current record lists it, and holds a stored pass or skip open once only stale records do.
 - **A token can expire** if the outage outlasts half a day; the Spoke then ends at `TokenExpired`, and the admin puts
   in a new one.
 
@@ -226,6 +228,8 @@ deployment-shop-821af51496   Deployment   shop   31     4      2      0       1 
 | `config/default` | the hub's cluster | both managers, the Hub- and Spoke-role Collectors, the hub's own Spoke, the grant that lets the hub's manager request `vexplain-hub`'s token |
 | `config/spoke` | every other cluster | the spoke manager, its Collectors, the ServiceAccount `vexplain-hub` and its role |
 | `config/hub` | a hub that doesn't watch its own cluster | the hub manager and its Collectors, no Spoke |
+
+The OperatorConfig is the cluster's, and both managers read it.
 
 A first-time adopter on one cluster:
 

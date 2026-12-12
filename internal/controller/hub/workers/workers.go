@@ -67,7 +67,7 @@ type Reconciler struct {
 	client.Client                   // the hub's cluster: Spokes, from the cache
 	APIReader         client.Reader // the hub's Secrets
 	OperatorNamespace string
-	Hub               client.WithWatch // the hub API server: one client, so one rate limit, for every set
+	Hub               client.WithWatch // the hub API server: one client and connection for every set; it has no limit of its own
 	// Local gives the hub's own in-cluster config, for the Spoke of the hub's own cluster. Nil means
 	// rest.InClusterConfig.
 	Local func() (*rest.Config, error)

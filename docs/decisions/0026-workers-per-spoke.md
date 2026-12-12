@@ -18,8 +18,10 @@
 - **A Spoke's finalizer cleans up:** the workers controller stops the set, deletes the reports the hub wrote into the
   cluster while it can reach it, then the cluster's copies and heartbeats on the hub, and lets the Spoke go. A sweep
   deletes the copies and Spoke-role heartbeats of any cluster that no Spoke names.
-- **Every set writes the hub through the manager's one hub client,** so that all of them share its rate limit, and the
-  burst after a restart, when every set compares its copies at once, stays within it.
+- **Every set writes the hub through the manager's one hub client and connection.** It has no client-side
+  limit of its own: the hub API server bounds itself, with its write budget and a 429 with Retry-After, which
+  client-go retries, and the hub's kube-apiserver's API Priority and Fairness bounds the rest, also in the burst after
+  a restart, when every set compares its copies at once.
 - **Each set's queues carry the cluster in their names,** such as `copier-cluster-b`, so that client-go's work-queue
   metrics show a worker that is stuck. Alerting on them is the metrics phase's.
 - **A Spoke's workers write the heartbeats of its cluster's Spoke-role Collectors only.** The hub's manager writes
