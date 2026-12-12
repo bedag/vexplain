@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,7 @@ import (
 	"github.com/onsi/gomega/types"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd"
@@ -73,6 +75,8 @@ const (
 	remoteConfigMap = "e2e-remote"
 	// remoteType is the type of the record that a spec writes on cluster-b, which no playbook reads.
 	remoteType = "example.remote.v1alpha1"
+	// setStarted is the line that the hub's manager logs when it starts the set of a Spoke's cluster.
+	setStarted = "Started the workers of the Spoke's cluster"
 )
 
 // The remote kind cluster and its kubeconfig, which make test-e2e sets up besides the hub's.
@@ -96,8 +100,9 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 	var (
 		// clusterB talks to the remote cluster, which localcluster.ConnectTo has checked; nil until it has.
 		clusterB client.WithWatch
-		// adminExpiry is when the admin's token of cluster-b expires, as the Spoke said once it was Ready.
-		adminExpiry time.Time
+		// adminExpiry is when the admin's token of cluster-b expires, as the Spoke said once it was Ready, and
+		// firstStart when the hub started cluster-b's set then.
+		adminExpiry, firstStart time.Time
 	)
 
 	BeforeAll(func() {
@@ -140,6 +145,10 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(found.Status.TokenExpirationTime).NotTo(BeNil())
 			adminExpiry = found.Status.TokenExpirationTime.Time
 		}).WithTimeout(5 * time.Minute).Should(Succeed())
+		Eventually(func(g Gomega) {
+			firstStart = lastSetStart(g, remoteCluster)
+			g.Expect(firstStart).NotTo(BeZero(), "the hub's manager logged no start of cluster-b's set")
+		}).Should(Succeed())
 
 		By("labelling " + hubTeam + " on the hub's own cluster for the collectors")
 		DeferCleanup(kubectl, "", "delete", "namespace", hubTeam, "--ignore-not-found", "--wait=false")
@@ -194,8 +203,16 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			return
 		}
 		_, _ = kubectl("", onSpoke("delete", "namespace", remoteTeam, "--ignore-not-found", "--timeout=2m")...)
-		_, _ = utils.Run(exec.Command("make", "undeploy", "DEPLOY_CONFIG=test/e2e/config-b",
-			"KUBECONFIG="+remoteKubeconfig, "ignore-not-found=true"))
+		// Bounded, so that an undeploy that hangs, as on a Collector that keeps its finalizer, can't hold the suite.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		undeploy := exec.CommandContext(ctx, "make", "undeploy", "DEPLOY_CONFIG=test/e2e/config-b",
+			"KUBECONFIG="+remoteKubeconfig, "ignore-not-found=true")
+		// The kubectl that make starts can hold the output open once make is killed.
+		undeploy.WaitDelay = 10 * time.Second
+		if _, err := utils.Run(undeploy); err != nil {
+			_, _ = fmt.Fprintf(GinkgoWriter, "make undeploy on cluster-b: %v\n", err)
+		}
 	})
 
 	// Neither a Spoke, an event nor a manager's log holds a token, so the suite may print them.
@@ -345,7 +362,9 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			}
 			for _, name := range []string{hubCluster, remoteCluster} {
 				g.Expect(rows).To(HaveKey(name), out)
-				// MESSAGE, between AVAILABLE and AGE, may be empty or of several words.
+				// MESSAGE, between AVAILABLE and AGE, may be empty or of several words; a status not written yet leaves
+				// cells empty too.
+				g.Expect(len(rows[name])).To(BeNumerically(">=", 6), out)
 				g.Expect(rows[name][1:4]).To(Equal([]string{"True", "Connected", "Available"}), out)
 				counts := available.FindStringSubmatch(rows[name][4])
 				g.Expect(counts).NotTo(BeNil(), out)
@@ -361,6 +380,11 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(getSpoke(g, remoteCluster).Status.TokenExpirationTime).To(HaveValue(HaveField("Time",
 				BeTemporally(">", adminExpiry))))
 		}).WithTimeout(7 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("waiting for the hub's manager to log a start of cluster-b's set after the first")
+		Eventually(func(g Gomega) {
+			g.Expect(lastSetStart(g, remoteCluster)).To(BeTemporally(">", firstStart))
+		}).Should(Succeed())
 
 		By("writing a record on cluster-b, which the set that the new token started copies into the hub")
 		written := &clusterv1alpha1.SpokeEvidence{Type: remoteType, Source: e2eSource, Time: metav1.Now(),
@@ -427,8 +451,9 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(own[0].Message).To(ContainSubstring(remoteCluster))
 		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
-		// The hub writes cluster-b's reports again only once its Spoke is Ready, which its next check, within a minute,
-		// finds: the report is read before.
+		// The hub writes cluster-b's reports again only once its Spoke is Ready: a report read while the Spoke, read
+		// after it, still isn't Ready is as the hub left it before the pause. A read after that tells nothing, and the
+		// report's rows once the results have recovered say the rest.
 		By("starting cluster-b's node again, and finding shop's report as the hub left it")
 		for _, node := range nodes {
 			_, err := utils.Run(exec.Command("docker", "unpause", node))
@@ -437,6 +462,9 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 		Eventually(func(g Gomega) {
 			var after clusterv1alpha1.ResourceReport
 			g.Expect(clusterB.Get(ctx, report, &after)).To(Succeed())
+			if meta.IsStatusConditionTrue(getSpoke(g, remoteCluster).Status.Conditions, configv1alpha1.ConditionReady) {
+				return
+			}
 			g.Expect(after.ResourceVersion).To(Equal(shown.ResourceVersion), "the hub rewrote shop's report")
 		}).WithTimeout(30 * time.Second).Should(Succeed())
 
@@ -448,6 +476,13 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, remoteRunning))).To(ContainElement(before))
 		}).WithTimeout(5 * time.Minute).Should(Succeed())
+		_, was := reportsViewOf(shown.ObjectMeta, shown.Scope, shown.Summary, shown.Results)
+		Eventually(func(g Gomega) {
+			var after clusterv1alpha1.ResourceReport
+			g.Expect(clusterB.Get(ctx, report, &after)).To(Succeed())
+			_, is := reportsViewOf(after.ObjectMeta, after.Scope, after.Summary, after.Results)
+			g.Expect(is).To(Equal(was), "shop's report after the recovery")
+		}).Should(Succeed())
 	})
 
 	It("deletes a Spoke's copies, heartbeats and reports with it", func() {
@@ -532,6 +567,25 @@ func createRemoteCredentials() {
 		"--from-literal="+remote.ServerKey+"="+cluster.Server, "--from-file="+remote.CAKey+"="+caFile,
 		"--from-file="+remote.TokenKey+"="+tokenFile)
 	Expect(err).NotTo(HaveOccurred(), out)
+}
+
+// lastSetStart returns when the hub's manager last logged the start of cluster's set, as the kubelet stamped the line;
+// zero when it logged none. A time, unlike a count of lines, holds when the log rotates.
+func lastSetStart(g Gomega, cluster string) time.Time {
+	out, err := utils.RunStdout(exec.Command("kubectl", "logs", "-n", hubNamespace, "deployment/"+hubManager,
+		"--timestamps", "--tail=-1"))
+	g.ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	var last time.Time
+	for line := range strings.Lines(out) {
+		if !strings.Contains(line, setStarted) || !strings.Contains(line, `"`+cluster+`"`) {
+			continue
+		}
+		stamp, _, _ := strings.Cut(line, " ")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		g.ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		last = at
+	}
+	return last
 }
 
 // remoteNodes returns the nodes of the remote cluster: the containers that make up its control plane.

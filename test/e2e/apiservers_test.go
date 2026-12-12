@@ -277,10 +277,22 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	})
 
 	It("shows each record's type, subject, source, coverage and age, and on the hub its cluster", func() {
-		// The hub's record is one of a cluster, which shows its cluster: cluster-b, since the copy of the spoke's record
-		// takes the name that one of the hub's own cluster would. The sweep of the copies of clusters that no Spoke
-		// names may delete it, but not before the spec has read it.
-		ofCluster := map[string]any{"cluster": remoteCluster}
+		// One record, written into the spoke API server of the hub's own cluster, which the copier copies into the hub
+		// under that cluster: the hub's record of a cluster is a copy, as the copier deletes any other. The cleanups run
+		// in reverse, so that the record goes before its copy.
+		copied := map[string]any{"cluster": hubCluster}
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences,
+			evidenceNameOf(hubServer.groupVersion, "e2e-shown", copied))
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, nameOf(spokeServer, "e2e-shown"))
+		By("writing a record that covers its subject into " + spokeServer.deployment)
+		manifest, _ := bigEvidence(spokeServer.groupVersion, "e2e-shown", 0, spokeServer.fields)
+		var record map[string]any
+		Expect(json.Unmarshal([]byte(manifest), &record)).To(Succeed())
+		record["coveragePercent"] = 100
+		covered, err := json.Marshal(record)
+		Expect(err).NotTo(HaveOccurred())
+		createEvidence(string(covered))
+
 		for _, tc := range []struct {
 			server  apiServer
 			fields  map[string]any
@@ -289,29 +301,24 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		}{
 			{spokeServer, spokeServer.fields, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "COVERAGE", "AGE"},
 				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, "100%"}},
-			{hubServer, ofCluster, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "CLUSTER", "COVERAGE", "AGE"},
-				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, remoteCluster, "100%"}},
+			{hubServer, copied, []string{"NAME", "TYPE", "SUBJECT", "SOURCE", "CLUSTER", "COVERAGE", "AGE"},
+				[]string{sbomType, "Image.vexplain.bedag.ch/e2e-shown", e2eSource, hubCluster, "100%"}},
 		} {
-			By("reading a record of " + tc.server.deployment + " with kubectl get")
+			By("reading the record in " + tc.server.deployment + " with kubectl get")
 			name := evidenceNameOf(tc.server.groupVersion, "e2e-shown", tc.fields)
-			DeferCleanup(kubectl, "", "delete", "--ignore-not-found", tc.server.evidences, name)
-			manifest, _ := bigEvidence(tc.server.groupVersion, "e2e-shown", 0, tc.fields)
-			var record map[string]any
-			Expect(json.Unmarshal([]byte(manifest), &record)).To(Succeed())
-			record["coveragePercent"] = 100
-			covered, err := json.Marshal(record)
-			Expect(err).NotTo(HaveOccurred())
-			createEvidence(string(covered))
-
-			out, err := kubectl("", "get", tc.server.evidences, name)
-			Expect(err).NotTo(HaveOccurred(), out)
-			lines := strings.Split(strings.TrimSpace(out), "\n")
-			Expect(lines).To(HaveLen(2), out)
-			Expect(strings.Fields(lines[0])).To(Equal(tc.columns))
-			cells := strings.Fields(lines[1])
-			Expect(cells).To(HaveLen(len(tc.columns)), out)
-			Expect(cells[:len(cells)-1]).To(Equal(append([]string{name}, tc.cells...)), out)
-			Expect(cells[len(cells)-1]).To(MatchRegexp(`^[0-9]+[smhdy]`), "the age")
+			// The copy is there once the copier has taken the image for a kind that belongs to no cluster, as the
+			// heartbeat of the workloads collector declares it.
+			Eventually(func(g Gomega) {
+				out, err := kubectl("", "get", tc.server.evidences, name)
+				g.Expect(err).NotTo(HaveOccurred(), out)
+				lines := strings.Split(strings.TrimSpace(out), "\n")
+				g.Expect(lines).To(HaveLen(2), out)
+				g.Expect(strings.Fields(lines[0])).To(Equal(tc.columns))
+				cells := strings.Fields(lines[1])
+				g.Expect(cells).To(HaveLen(len(tc.columns)), out)
+				g.Expect(cells[:len(cells)-1]).To(Equal(append([]string{name}, tc.cells...)), out)
+				g.Expect(cells[len(cells)-1]).To(MatchRegexp(`^[0-9]+[smhdy]`), "the age")
+			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
 	})
 

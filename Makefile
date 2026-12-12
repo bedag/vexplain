@@ -181,7 +181,9 @@ KIND_REMOTE_CLUSTER ?= $(KIND_CLUSTER)-b
 # changed (AGENTS.md). The other targets keep using the one of the shell. KUBECONFIG is the hub's cluster's, and the
 # specs reach the remote cluster with E2E_REMOTE_KUBECONFIG.
 E2E_KUBECONFIG ?= $(LOCALBIN)/kind-e2e.kubeconfig
-E2E_REMOTE_KUBECONFIG ?= $(LOCALBIN)/kind-e2e-b.kubeconfig
+# The remote cluster's kubeconfig follows E2E_KUBECONFIG, as kind-e2e-b.kubeconfig beside kind-e2e.kubeconfig, so that
+# a second run that names its own E2E_KUBECONFIG never shares it.
+E2E_REMOTE_KUBECONFIG ?= $(basename $(E2E_KUBECONFIG))-b$(suffix $(E2E_KUBECONFIG))
 setup-test-e2e test-e2e cleanup-test-e2e: export KUBECONFIG = $(E2E_KUBECONFIG)
 # The local registry of the e2e clusters follows https://kind.sigs.k8s.io/docs/user/local-registry/. It listens on
 # localhost:5001, which test/e2e/e2e_suite_test.go, test/e2e/config and test/e2e/offline use as well. Its name is not
