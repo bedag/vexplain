@@ -508,7 +508,9 @@ func (r *CollectorReconciler) ask(ctx context.Context, obj *configv1alpha1.Colle
 			"The service account %s lacks permissions that the collector declares: %s.", account, strings.Join(missing, "; ")).
 			of(found), nil
 	}
-	if _, err := ctrlutil.Within(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, r.Pool.Health(ctx, name) }); err != nil {
+	if _, err := ctrlutil.Within(ctx, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, r.Pool.Health(ctx, name)
+	}); err != nil {
 		return found.with(r.unreachable(name, err)), nil
 	}
 	now := r.now()

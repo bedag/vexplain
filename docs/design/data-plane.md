@@ -367,10 +367,10 @@ Results by the cluster label.
   or none settles it: warn, naming that rule and the input it lacked (section 6.4).
 - **Only stale records list the finding:** it is held open, judged on their entries, and ends as warn at the best, with
   the message `held open: the finding comes only from stale records of <type>`.
-- **A resource the hub can't place yet, that only stale records list,** such as after the hub's restart while its cluster
-  is out of reach: its stored pass or skip becomes warn, with the message `held open: only stale records list the
-  resource, and the hub doesn't know its cluster's or namespace's labels yet`, and its other results stay. Taking back
-  a pass never waits on the playbook's match, as Kubernetes' node lifecycle controller marks a lost node's pods
+- **A resource the hub can't place yet, that only stale records list,** such as after the hub's restart while its
+  cluster is out of reach: its stored pass or skip becomes warn, with the message `held open: only stale records list
+  the resource, and the hub doesn't know its cluster's or namespace's labels yet`, and its other results stay. Taking
+  back a pass never waits on the playbook's match, as Kubernetes' node lifecycle controller marks a lost node's pods
   NotReady by their `spec.nodeName` alone.
 - **A source has only stale records beside fresh ones:** the subject's own result is warn, naming the source,
   unless the subject's own result is an error (section 4.2).

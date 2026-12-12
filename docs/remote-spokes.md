@@ -23,7 +23,8 @@ cluster as it reaches any other, with a token of `vexplain-hub` that it requests
 hand. A release's `install.yaml` is this install ([installing](../README.md#installing)).
 
 The install names the cluster `local`, in the `OperatorConfig default` and in the `Spoke`. To name it otherwise, patch
-both alike in an overlay; the hub's own `Spoke` named otherwise than the hub's `OperatorConfig` stays `ClusterNameMismatch`:
+both alike in an overlay; the hub's own `Spoke` named otherwise than the hub's `OperatorConfig` stays
+`ClusterNameMismatch`:
 
 ```yaml
 # my-vexplain/kustomization.yaml

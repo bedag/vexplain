@@ -267,10 +267,11 @@ cluster-a   True    Connected   Available    5/5         1m
   on the hub with the cluster's address and CA bundle, and create the Spoke. The hub's scanner pulls the cluster's
   images itself, so a private registry of that cluster needs a login in the scanner's `adminPullSecrets` on the hub:
   the cluster's own pull secrets stay on it.
-- **The cluster's name is chosen at install,** `local` unless the admin names it in the OperatorConfig and the hub's
-  own Spoke alike, as above. Kustomize can't derive one from the other in the admin's overlay: a replacement in
+- **The cluster's name is chosen at install,** `local` unless the admin names it in the OperatorConfig and the hub's own
+  Spoke alike, as above. Kustomize can't derive one from the other in the admin's overlay: a replacement in
   `config/default` runs before the overlay's patches. The hub's own Spoke whose name differs from the hub's
-  OperatorConfig's says so with `ClusterNameMismatch`. Renaming means applying the install again and deleting the old Spoke.
+  OperatorConfig's says so with `ClusterNameMismatch`. Renaming means applying the install again and deleting the old
+  Spoke.
 - **Uninstalling deletes the Spokes before the managers,** since a Spoke's finalizer needs the hub's manager.
 - **An install from before phase 6** is installed again.
 

@@ -779,7 +779,7 @@ var _ = Describe("Spoke controller", Ordered, func() {
 
 	// The hub's own collectors use the clusterName of the hub's own OperatorConfig, which the scanner matches its own
 	// cluster's pods by, so the hub's own Spoke must carry it.
-	It("marks the hub's own Spoke ClusterNameMismatch until it is named as the hub's OperatorConfig names the cluster", func() {
+	It("marks the hub's own Spoke ClusterNameMismatch until its name matches the hub's OperatorConfig", func() {
 		name := ownSpoke(operatorNamespace, testenv.HubAccount)
 		expectConnected(name, metav1.ConditionTrue, configv1alpha1.ReasonConnected)
 

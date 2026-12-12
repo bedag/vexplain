@@ -300,8 +300,9 @@ func (r *SpokeReconciler) renewInCluster(ctx context.Context, obj *configv1alpha
 	return cfg, contact{}, nil
 }
 
-// checked maps the kind that the check of a spoke reads: the namespaces, for the cluster's identity. A client with it needs no discovery, whose requests client-go sends with no context,
-// so that the timeout of ctrlutil.Within bounds the whole check.
+// checked maps the kind that the check of a spoke reads: the namespaces, for the cluster's identity. A client with it
+// needs no discovery, whose requests client-go sends with no context, so that the timeout of ctrlutil.Within bounds
+// the whole check.
 var checked = func() meta.RESTMapper {
 	mapper := meta.NewDefaultRESTMapper(nil)
 	mapper.Add(corev1.SchemeGroupVersion.WithKind("Namespace"), meta.RESTScopeRoot)

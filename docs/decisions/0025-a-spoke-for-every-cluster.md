@@ -24,12 +24,12 @@
   `local` as its OperatorConfig ships it, with `spec.inCluster.serviceAccountRef` naming `vexplain-hub` in the spoke
   side's namespace. An admin who names the cluster patches the OperatorConfig's `clusterName` and the Spoke's name
   alike: kustomize can't derive one from the other in the admin's overlay, since a replacement in `config/default` runs
-  before the overlay's patches, and the hub's own Spoke, whose name differs from the hub's OperatorConfig's, says so with `ClusterNameMismatch`: the
-  hub's own collectors use that name, and the hub reads no spoke's OperatorConfig. The Spoke controller
-  requests that account's token itself, takes the address and CA bundle of its own pod's in-cluster config, and
-  requests every renewal the same way, through the manager's grant, where a remote cluster's renewal goes through the
-  Spoke's own token. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names another
-  account gets a refusal, never its token.
+  before the overlay's patches, and the hub's own Spoke, whose name differs from the hub's OperatorConfig's, says so
+  with `ClusterNameMismatch`: the hub's own collectors use that name, and the hub reads no spoke's OperatorConfig. The
+  Spoke controller requests that account's token itself, takes the address and CA bundle of its own pod's in-cluster
+  config, and requests every renewal the same way, through the manager's grant, where a remote cluster's renewal goes
+  through the Spoke's own token. The hub's role may request tokens for `vexplain-hub` alone, so a Spoke that names
+  another account gets a refusal, never its token.
 - **A CEL rule allows exactly one credential** on a Spoke.
 - **Nothing recreates a deleted Spoke.** An install of `config/hub` alone ships no Spoke for its own cluster.
 
