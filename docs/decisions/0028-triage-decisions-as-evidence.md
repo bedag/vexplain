@@ -1,6 +1,6 @@
 # 0028 The triage collector brings what counts back as one record per subject
 
-- **Status:** Proposed on 2026-12-13, from the owner's design session on the triage collector. It refines
+- **Status:** Accepted on 2026-12-13, from the owner's design session on the triage collector. It refines
   [0017](0017-generic-verdicts.md), and builds on [0001](0001-two-planes.md),
   [0019](0019-vexplain-writes-every-record.md), [0021](0021-no-is-an-answer.md) and
   [0027](0027-rules-are-expressions.md).

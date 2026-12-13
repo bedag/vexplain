@@ -1,8 +1,8 @@
 # vexplain: the triage plane
 
 - **Status:** approved by the owner on 2026-12-04. Phase 7 builds it, by the plan in [docs/plans](../plans/2026-12-04-v1-phase7-triage-plane.md).
-  Its revision of 2026-12-13, from the owner's design session on the triage collector, awaits the owner's approval:
-  section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22.
+  Its revision of 2026-12-13, from the owner's design session on the triage collector, was approved by the owner that
+  day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.

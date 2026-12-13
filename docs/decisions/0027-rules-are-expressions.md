@@ -1,6 +1,6 @@
 # 0027 A rule states its outcome, message and properties in CEL
 
-- **Status:** Proposed on 2026-12-13, from the owner's design session on the triage collector. It refines
+- **Status:** Accepted on 2026-12-13, from the owner's design session on the triage collector. It refines
   [0007](0007-rule-order-and-priority.md) and [0008](0008-missing-evidence.md).
 - **Design:** [data plane](../design/data-plane.md), sections 3, 4.3 and 6.4.
 

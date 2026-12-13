@@ -6,7 +6,7 @@
   of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9). Those
   of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
   4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11. Those of 2026-12-13, from the owner's design session on the triage
-  collector, await the owner's approval: rules as expressions (sections 3, 4.3 and 6.4), the property
+  collector, were approved by the owner that day: rules as expressions (sections 3, 4.3 and 6.4), the property
   `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.

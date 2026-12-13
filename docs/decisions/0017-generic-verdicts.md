@@ -1,7 +1,7 @@
 # 0017 The agent proposes in an Assessment; a person's Verdict decides, for one Assessment or for many
 
 - **Status:** Accepted on 2026-12-04, with the triage plane's design. Refined by
-  [0028](0028-triage-decisions-as-evidence.md) on 2026-12-13 (proposed): what counts comes back through the triage
+  [0028](0028-triage-decisions-as-evidence.md) on 2026-12-13: what counts comes back through the triage
   collector, one record per subject.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3, 8, 9 and 10.
 
