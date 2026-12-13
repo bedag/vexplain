@@ -1,7 +1,8 @@
 # 0008 Missing evidence never settles; only the findings source is required
 
 - **Status:** Accepted on 2026-11-27, from the owner's design session; its amendments of 2026-11-28 await the owner's
-  confirmation.
+  confirmation. Refined by [0027](0027-rules-are-expressions.md) on 2026-12-13 (proposed): a rule whose outcome reads
+  evidence counts as towards fail while it can't run.
 - **Design:** [data plane](../design/data-plane.md), sections 6.3 and 6.4.
 
 ## Context
