@@ -243,11 +243,11 @@ func TestResultNamesAreStableDNSSubdomains(t *testing.T) {
 func TestWhatTheAPITakesIsCut(t *testing.T) {
 	// echo passes a Role with the message and the note that its grants hold.
 	echo := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "echo"}, Spec: configv1alpha1.RuleSpec{
-		Inputs:            []configv1alpha1.RuleInput{{Name: "role", Type: playbooktest.Grants}},
-		Condition:         "true",
-		Outcome:           ptr.To(configv1alpha1.RuleOutcomePass),
-		MessageExpression: ptr.To("role.message"),
-		Properties:        []configv1alpha1.RuleProperty{{Key: "note", ValueExpression: "role.note"}},
+		Inputs:               []configv1alpha1.RuleInput{{Name: "role", Type: playbooktest.Grants}},
+		Condition:            "true",
+		OutcomeExpression:    ptr.To("'Pass'"),
+		MessageExpression:    ptr.To("role.message"),
+		PropertiesExpression: ptr.To("{'note': role.note}"),
 	}}
 	echoes := playbooktest.RoleReview()
 	echoes.Name = "echoes"
@@ -638,7 +638,7 @@ func guardedRigWith(t *testing.T, opts engine.Options) *rig {
 			{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
 		},
 		Condition:         "kev.exploited",
-		Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
+		OutcomeExpression: ptr.To("'Warn'"),
 		MessageExpression: ptr.To("'known to be exploited'"),
 	}}
 	guarded := playbooktest.CVEs()

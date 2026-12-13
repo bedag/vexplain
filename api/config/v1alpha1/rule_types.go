@@ -103,12 +103,12 @@ type RuleProperty struct {
 }
 
 // RuleSpec answers one question about evidence, in CEL in the style of a ValidatingAdmissionPolicy: a
-// condition, a message expression and properties.
+// condition, an outcome expression, a message expression and a properties expression.
 //
 // The CEL sees each input by its name, meta.<input> for the record's envelope, finding, variables.<name>
 // and the standard CEL and Kubernetes libraries, and nothing else.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.outcome) || has(self.messageExpression)",message="a rule with an outcome needs a messageExpression"
+// +kubebuilder:validation:XValidation:rule="!has(self.outcomeExpression) || has(self.messageExpression)",message="a rule with an outcomeExpression needs a messageExpression"
 type RuleSpec struct {
 	// description says what the rule decides.
 	// +optional
@@ -132,21 +132,37 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	Condition string `json:"condition,omitempty"`
-	// outcome is what the rule concludes when its condition holds. A rule without one is a note: it
-	// settles nothing and only adds properties.
+	// outcome is replaced by outcomeExpression. A rule that sets it is refused.
+	//
+	// Deprecated: use outcomeExpression.
 	// +optional
 	Outcome *RuleOutcome `json:"outcome,omitempty"`
-	// messageExpression is CEL that gives the message of the result. A rule with an outcome needs it.
+	// outcomeExpression is CEL that gives what the rule concludes when its condition holds: Pass, Fail, Skip, Warn
+	// or '', a note for that finding alone. A rule without one is a note: it settles nothing and only adds
+	// properties. Any other value fails the rule.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	OutcomeExpression *string `json:"outcomeExpression,omitempty"`
+	// messageExpression is CEL that gives the message of the result. A rule with an outcomeExpression needs it.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	MessageExpression *string `json:"messageExpression,omitempty"`
-	// properties add keys to the result, each with a CEL value.
+	// properties is replaced by propertiesExpression. A rule that sets it is refused.
+	//
+	// Deprecated: use propertiesExpression.
 	// +optional
 	// +listType=map
 	// +listMapKey=key
 	// +kubebuilder:validation:MaxItems=16
 	Properties []RuleProperty `json:"properties,omitempty"`
+	// propertiesExpression is CEL that gives a map of strings to strings, at most 32 entries, which the result
+	// carries as its properties. A value that isn't a string fails the rule.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	PropertiesExpression *string `json:"propertiesExpression,omitempty"`
 }
 
 // RuleStatus is what the operator found when it checked the rule.
@@ -166,7 +182,7 @@ type RuleStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,categories=vexplain
-// +kubebuilder:printcolumn:name="Outcome",type=string,JSONPath=`.spec.outcome`
+// +kubebuilder:printcolumn:name="Outcome",type=string,JSONPath=`.spec.outcomeExpression`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="a Rule is named with a DNS-1123 label, which is at most 63 characters and has no dots"

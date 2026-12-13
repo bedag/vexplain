@@ -273,7 +273,8 @@ func field(s common.Schema, name string) common.Schema {
 // compileRule binds the inputs of a rule by the subject kinds of their types, and compiles its expressions with the
 // types' schemas. Its error is why the rule can't run in this playbook, such as an input of a type in conflict.
 func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Catalog, findingSchema common.Schema) (step, error) {
-	s := step{name: name, outcome: ptr.Deref(spec.Outcome, ""), once: true}
+	outcome, _ := rules.ConstantOutcome(spec)
+	s := step{name: name, outcome: outcome, once: true}
 	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil, FindingSchema: findingSchema}
 	var unbound error
 	for _, in := range spec.Inputs {

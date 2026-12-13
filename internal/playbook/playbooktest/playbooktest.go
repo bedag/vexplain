@@ -115,24 +115,24 @@ func Rules() map[string]*configv1alpha1.Rule {
 		PlatformDefault: rule(PlatformDefault, configv1alpha1.RuleSpec{
 			Inputs:            []configv1alpha1.RuleInput{role},
 			Condition:         "role.platformDefault",
-			Outcome:           ptr.To(configv1alpha1.RuleOutcomeSkip),
+			OutcomeExpression: ptr.To("'Skip'"),
 			MessageExpression: ptr.To("'a role that the platform puts into every namespace'"),
 		}),
 		ReadOnly: rule(ReadOnly, configv1alpha1.RuleSpec{
 			Inputs:            []configv1alpha1.RuleInput{role},
 			Condition:         "role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))",
-			Outcome:           ptr.To(configv1alpha1.RuleOutcomePass),
+			OutcomeExpression: ptr.To("'Pass'"),
 			MessageExpression: ptr.To("'only get, list and watch'"),
 		}),
 		MitigatedByConfig: rule(MitigatedByConfig, configv1alpha1.RuleSpec{
 			Inputs:            []configv1alpha1.RuleInput{{Name: "config", Type: WorkloadConfig}},
 			Condition:         "config.featureDisabled",
-			Outcome:           ptr.To(configv1alpha1.RuleOutcomePass),
+			OutcomeExpression: ptr.To("'Pass'"),
 			MessageExpression: ptr.To("'the vulnerable feature is turned off in this workload'"),
 		}),
 		Affected: rule(Affected, configv1alpha1.RuleSpec{
 			Condition:         "true",
-			Outcome:           ptr.To(configv1alpha1.RuleOutcomeFail),
+			OutcomeExpression: ptr.To("'Fail'"),
 			MessageExpression: ptr.To("'the image holds ' + finding.packageID"),
 		}),
 	}

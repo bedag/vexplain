@@ -82,17 +82,17 @@ var _ = Describe("Rule API", func() {
 		createObject(rule)
 	})
 
-	It("refuses an outcome outside Pass, Fail, Skip and Warn", func() {
+	It("refuses an outcomeExpression of more than 4096 characters", func() {
 		rule := ruleNamed(apiName("outcome"))
-		rule.Spec.Outcome = ptr.To(configv1alpha1.RuleOutcome("Affected"))
+		rule.Spec.OutcomeExpression = ptr.To(strings.Repeat("a", 4097))
 		rule.Spec.MessageExpression = ptr.To("'x'")
-		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.outcome", "Unsupported value"))
+		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.outcomeExpression", "4096"))
 	})
 
-	It("refuses an outcome without a messageExpression", func() {
+	It("refuses an outcomeExpression without a messageExpression", func() {
 		rule := ruleNamed(apiName("no-message"))
-		rule.Spec.Outcome = ptr.To(configv1alpha1.RuleOutcomePass)
-		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("a rule with an outcome needs a messageExpression"))
+		rule.Spec.OutcomeExpression = ptr.To("'Pass'")
+		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("a rule with an outcomeExpression needs a messageExpression"))
 	})
 
 	It("refuses an input with both key and keys", func() {
@@ -117,11 +117,5 @@ var _ = Describe("Rule API", func() {
 		rule := ruleNamed(apiName("variables"))
 		rule.Spec.Variables = []configv1alpha1.RuleVariable{{Name: "a", Expression: "1"}, {Name: "a", Expression: "2"}}
 		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.variables[1]", "Duplicate value"))
-	})
-
-	It("refuses a property keyed twice", func() {
-		rule := ruleNamed(apiName("properties"))
-		rule.Spec.Properties = []configv1alpha1.RuleProperty{{Key: "k", ValueExpression: "'a'"}, {Key: "k", ValueExpression: "'b'"}}
-		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.properties[1]", "Duplicate value"))
 	})
 })

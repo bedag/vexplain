@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/google/cel-go/cel"
+	celast "github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
 	"github.com/google/cel-go/common/types/traits"
@@ -48,6 +49,9 @@ const CostLimit = celconfig.PerCallLimit
 // ErrCostLimit is wrapped by the error of an evaluation that CostLimit stopped.
 var ErrCostLimit = errors.New("an expression hit the cost limit")
 
+// MaxProperties is the most entries that a propertiesExpression may give.
+const MaxProperties = 32
+
 // Declarations are what a rule's expressions may name besides its inputs, meta and variables.
 type Declarations struct {
 	Schemas       map[string]common.Schema // the schema of each input's data, by input name; without one, untyped
@@ -67,8 +71,9 @@ type Value struct {
 // Evaluation is what an evaluation of a rule gives.
 type Evaluation struct {
 	Held       bool
-	Message    string            // when held and the rule has a messageExpression
-	Properties map[string]string // when held
+	Outcome    configv1alpha1.RuleOutcome // when held; "" for a note
+	Message    string                     // when held and the rule has a messageExpression
+	Properties map[string]string          // when held
 }
 
 // Rule is a compiled Rule.
@@ -80,8 +85,9 @@ type Rule struct {
 	variablesType *apiservercel.DeclType
 	variables     []named
 	condition     expression
+	outcome       *expression
 	message       *expression
-	properties    []named
+	properties    *expression
 }
 
 // input is how a value binds: typed by its schema or untyped, and as a list for a keys input.
@@ -96,7 +102,7 @@ type expression struct {
 	program cel.Program
 }
 
-// named is a variable's expression with its name, or a property's with its key.
+// named is a variable's expression with its name.
 type named struct {
 	name string
 	expression
@@ -104,6 +110,12 @@ type named struct {
 
 // Compile compiles a rule's expressions as a ValidatingAdmissionPolicy compiles its own. Its error is one line.
 func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
+	if spec.Outcome != nil { //nolint:staticcheck // refusing the field is its use
+		return nil, errors.New("spec.outcome is replaced by spec.outcomeExpression")
+	}
+	if spec.Properties != nil { //nolint:staticcheck // refusing the field is its use
+		return nil, errors.New("spec.properties is replaced by spec.propertiesExpression")
+	}
 	r := &Rule{
 		inputs:        make(map[string]input, len(spec.Inputs)),
 		keys:          map[string]expression{},
@@ -171,6 +183,18 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 	if r.condition, _, err = compile(env, "spec.condition", spec.Condition, cel.BoolType); err != nil {
 		return nil, err
 	}
+	if spec.OutcomeExpression != nil {
+		outcome, _, err := compile(env, "spec.outcomeExpression", *spec.OutcomeExpression, cel.StringType)
+		if err != nil {
+			return nil, err
+		}
+		if c, ok := ConstantOutcome(spec); ok {
+			if err := checkOutcome(outcome.field, string(c)); err != nil {
+				return nil, err
+			}
+		}
+		r.outcome = &outcome
+	}
 	if spec.MessageExpression != nil {
 		message, _, err := compile(env, "spec.messageExpression", *spec.MessageExpression, cel.StringType)
 		if err != nil {
@@ -178,14 +202,48 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 		}
 		r.message = &message
 	}
-	for _, p := range spec.Properties {
-		e, _, err := compile(env, "spec.properties["+p.Key+"].valueExpression", p.ValueExpression, cel.StringType)
+	if spec.PropertiesExpression != nil {
+		properties, _, err := compile(env, "spec.propertiesExpression", *spec.PropertiesExpression,
+			cel.MapType(cel.StringType, cel.StringType))
 		if err != nil {
 			return nil, err
 		}
-		r.properties = append(r.properties, named{p.Key, e})
+		r.properties = &properties
 	}
 	return r, nil
+}
+
+// ConstantOutcome returns the outcome of a rule whose outcomeExpression is one string literal, such as 'Fail', and
+// true; "" and true for a rule without an outcomeExpression; "" and false for any other. It only parses the
+// expression, so it answers for a rule that doesn't compile too.
+func ConstantOutcome(spec configv1alpha1.RuleSpec) (configv1alpha1.RuleOutcome, bool) {
+	if spec.OutcomeExpression == nil {
+		return "", true
+	}
+	env, err := cel.NewEnv()
+	if err != nil {
+		return "", false
+	}
+	parsed, issues := env.Parse(*spec.OutcomeExpression)
+	if issues.Err() != nil {
+		return "", false
+	}
+	e := parsed.NativeRep().Expr()
+	if e.Kind() != celast.LiteralKind {
+		return "", false
+	}
+	s, ok := e.AsLiteral().(types.String)
+	return configv1alpha1.RuleOutcome(s), ok
+}
+
+// checkOutcome refuses what isn't an outcome. The empty one is a note.
+func checkOutcome(field, got string) error {
+	switch configv1alpha1.RuleOutcome(got) {
+	case "", configv1alpha1.RuleOutcomePass, configv1alpha1.RuleOutcomeFail, configv1alpha1.RuleOutcomeSkip,
+		configv1alpha1.RuleOutcomeWarn:
+		return nil
+	}
+	return fmt.Errorf("%s: gives %q, not one of Pass, Fail, Skip, Warn or ''", field, got)
 }
 
 // compile compiles one expression in env, and checks that it gives want.
@@ -265,20 +323,25 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 		return Evaluation{}, err
 	}
 	out := Evaluation{Held: true}
+	if r.outcome != nil {
+		o, err := ev.text(*r.outcome)
+		if err != nil {
+			return Evaluation{}, err
+		}
+		if err := checkOutcome(r.outcome.field, o); err != nil {
+			return Evaluation{}, err
+		}
+		out.Outcome = configv1alpha1.RuleOutcome(o)
+	}
 	if r.message != nil {
 		if out.Message, err = ev.text(*r.message); err != nil {
 			return Evaluation{}, err
 		}
 	}
-	for _, p := range r.properties {
-		value, err := ev.text(p.expression)
-		if err != nil {
+	if r.properties != nil {
+		if out.Properties, err = ev.properties(*r.properties); err != nil {
 			return Evaluation{}, err
 		}
-		if out.Properties == nil {
-			out.Properties = make(map[string]string, len(r.properties))
-		}
-		out.Properties[p.name] = value
 	}
 	return out, nil
 }
@@ -410,6 +473,39 @@ func (ev *evaluation) text(e expression) (string, error) {
 		return "", fmt.Errorf("%s: gives %s, not string", e.field, value.Type().TypeName())
 	}
 	return string(s), nil
+}
+
+// properties evaluates an expression that gives a map of strings to strings, of at most MaxProperties entries. Its
+// type, when dyn, is checked here.
+func (ev *evaluation) properties(e expression) (map[string]string, error) {
+	value, err := ev.eval(e, ev.act)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := value.(traits.Mapper)
+	if !ok {
+		return nil, fmt.Errorf("%s: gives %s, not map(string, string)", e.field, value.Type().TypeName())
+	}
+	if n := m.Size().(types.Int); n > MaxProperties {
+		return nil, fmt.Errorf("%s: gives %d entries, more than %d", e.field, n, MaxProperties)
+	}
+	out := map[string]string{}
+	for it := m.Iterator(); it.HasNext() == types.True; {
+		k := it.Next()
+		key, ok := k.(types.String)
+		if !ok {
+			return nil, fmt.Errorf("%s: gives a key of %s, not string", e.field, k.Type().TypeName())
+		}
+		switch v := m.Get(k).(type) {
+		case types.String:
+			out[string(key)] = string(v)
+		case *types.Err:
+			return nil, fmt.Errorf("%s: %w", e.field, v)
+		default:
+			return nil, fmt.Errorf("%s: gives %s for %q, not string", e.field, v.Type().TypeName(), string(key))
+		}
+	}
+	return out, nil
 }
 
 // texts evaluates an expression that gives a list of strings. Its type, when dyn, is checked here.

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,17 +134,25 @@ func viewerEvidence(t *testing.T) *playbooktest.Evidence {
 // ruleOf is a Rule towards outcome over inputs.
 func ruleOf(outcome configv1alpha1.RuleOutcome, condition, message string, inputs ...configv1alpha1.RuleInput) *configv1alpha1.Rule {
 	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
-		Inputs: inputs, Condition: condition, Outcome: &outcome, MessageExpression: &message,
+		Inputs: inputs, Condition: condition, OutcomeExpression: ptr.To("'" + string(outcome) + "'"), MessageExpression: &message,
 	}}
 }
 
 // noteOf is a note over inputs that sets properties when condition holds.
-func noteOf(inputs []configv1alpha1.RuleInput, condition string, properties ...configv1alpha1.RuleProperty) *configv1alpha1.Rule {
-	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{Inputs: inputs, Condition: condition, Properties: properties}}
+func noteOf(inputs []configv1alpha1.RuleInput, condition string, properties ...string) *configv1alpha1.Rule {
+	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
+		Inputs: inputs, Condition: condition, PropertiesExpression: propertiesOf(properties...),
+	}}
 }
 
-func property(key, value string) configv1alpha1.RuleProperty {
-	return configv1alpha1.RuleProperty{Key: key, ValueExpression: value}
+// property is one entry of a propertiesExpression.
+func property(key, value string) string {
+	return fmt.Sprintf("%q: %s", key, value)
+}
+
+// propertiesOf is the propertiesExpression that gives the entries.
+func propertiesOf(entries ...string) *string {
+	return ptr.To("{" + strings.Join(entries, ", ") + "}")
 }
 
 // The inputs of the rules below.
@@ -303,9 +312,9 @@ func TestARuleThatFailsSettlesAsErrorAndNoLaterRuleDecides(t *testing.T) {
 // key with its first value among the notes.
 func TestAFailingNoteEndsTheWalkAndKeepsOnlyTheNotesProperties(t *testing.T) {
 	f := review(urgent, playbooktest.ReadOnly, calm, "broken-note")
-	f.rules[playbooktest.ReadOnly].Spec.Properties = []configv1alpha1.RuleProperty{
+	f.rules[playbooktest.ReadOnly].Spec.PropertiesExpression = propertiesOf(
 		property("vex.status", "'not_affected'"), property(team, "'platform'"),
-	}
+	)
 	f.rules["broken-note"] = noteOf([]configv1alpha1.RuleInput{grantsInput}, "role.noSuchField == 'x'",
 		property("never", "'set'"))
 	require.Equal(t, playbook.Verdict{
@@ -404,7 +413,7 @@ func TestMissingEvidenceNeverMovesAnOutcomeTowardsPass(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f := review(tc.rules...)
-			f.rules[playbooktest.ReadOnly].Spec.Properties = []configv1alpha1.RuleProperty{property("review", "'not needed'")}
+			f.rules[playbooktest.ReadOnly].Spec.PropertiesExpression = propertiesOf(property("review", "'not needed'"))
 			f.catalog.SetMaxAge(playbooktest.Attest, time.Hour)
 			ev := viewerEvidence(t)
 			if tc.stale {
