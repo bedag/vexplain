@@ -625,19 +625,32 @@ func TestAWarnFromStaleFindingsIsMarked(t *testing.T) {
 	stale := findingsOf(t, "scanner-b", ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB)))
 	stale.Time = now.Add(-2 * time.Hour)
 	ev := &playbooktest.Evidence{}
+	// The config mitigates shop, so that CVE-2, which only the stale record lists, would pass: it is held open.
+	ev.Set(playbooktest.WorkloadConfig, record(t, shop, "config", `{"featureDisabled": true}`))
 	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", ptr.To[int32](100), one), stale)
+	waits := map[string]string{fleetv1alpha1.PropertyMissingEvidence: playbooktest.VulnerablePackages}
+	heldCVE2 := 0
 	for _, v := range f.judge(t, ev, image, shop).Verdicts {
 		_, marked := v.Properties[fleetv1alpha1.PropertyMissingEvidence]
-		own := v.Finding == nil
 		require.Equal(t, v.Outcome == warn, marked, "the warns are marked: %+v", v)
-		if own {
+		if v.Finding == nil {
 			require.Equal(t, playbooktest.VulnerablePackages, v.Properties[fleetv1alpha1.PropertyMissingEvidence])
+		} else if v.Finding["vulnerabilityID"] == cve2 {
+			heldCVE2++
+			require.Equal(t, warn, v.Outcome)
+			require.Equal(t, waits, v.Properties)
 		}
 	}
+	require.Equal(t, 1, heldCVE2, "CVE-2 is held open")
 
 	f.pb.Spec.Findings.MinCoveragePercent = ptr.To[int32](90)
 	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", ptr.To[int32](50), one))
 	own := f.judge(t, ev, image, shop).Verdicts[0]
 	require.Equal(t, warn, own.Outcome)
 	require.NotContains(t, own.Properties, fleetv1alpha1.PropertyMissingEvidence, "a low coverage is no missing record")
+
+	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", nil, one))
+	own = f.judge(t, ev, image, shop).Verdicts[0]
+	require.Equal(t, warn, own.Outcome)
+	require.NotContains(t, own.Properties, fleetv1alpha1.PropertyMissingEvidence, "an unstated coverage is no missing record")
 }
