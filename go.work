@@ -8,6 +8,7 @@ use (
 	./collectors/config-secrets
 	./collectors/network-reach
 	./collectors/scanner
+	./collectors/triage
 	./collectors/vulnerabilities
 	./collectors/workloads
 	./mcpservers/advisories
