@@ -486,7 +486,7 @@ without a verdict, and why.
 - **A new subject kind restarts it** **[call]**. The SDK fixes what a collector declares when it starts, so the
   collector exits when the set of its playbooks' subject kinds changes, its Deployment starts it again with the new
   set, and vexplain reads the new declaration at its next reconcile. A playbook gains or loses a `triage` section
-  rarely, and the SDK, which is moving to a repository of its own, stays as it is.
+  rarely, so the SDK's public API and its conformance kit stay as they are.
 - **One record per subject, "none" included.** vexplain asks it about every subject of those kinds, and it answers
   with the cases about that subject, an empty list when there are none: "no" is an answer
   ([0021](../decisions/0021-no-is-an-answer.md)), so the triage rule finds its input for every subject.
