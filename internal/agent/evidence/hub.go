@@ -46,6 +46,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
@@ -155,10 +156,10 @@ func metadataList() client.ObjectList {
 	return l
 }
 
-// listWatch lists and watches the hub's records into the lists that list returns. A list carries the reflector's limit
-// and continue token as its own, since a client's list options would otherwise replace them with none.
-func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption) *toolscache.ListWatch {
-	return &toolscache.ListWatch{
+// listWatch lists and watches the hub's records into the lists that list returns, in pages. A page carries its limit and
+// continue token as its own, since a client's list options would otherwise replace them with none.
+func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption) toolscache.ListerWatcher {
+	return fleetclient.InPages(&toolscache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			l := list()
 			err := h.hub.List(ctx, l, append(slices.Clip(opts),
@@ -168,7 +169,7 @@ func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			return h.hub.Watch(ctx, list(), append(slices.Clip(opts), &client.ListOptions{Raw: &options})...)
 		},
-	}
+	})
 }
 
 // beat takes a heartbeat into the catalog, an entry per stream, with the fields that its declaration's schemas mark, in
@@ -282,6 +283,9 @@ func nameOf(obj any) string {
 	return name
 }
 
+// recordPage is the most records that one list of Records reads.
+const recordPage = 500
+
 // Records returns the hub's records of the type about the subject, sorted by cluster, each with its data decoded and
 // without the details that the type's schemas mark, and, when it is stale, when it went stale: exactly when the engine
 // counts it as missing. Its error is ErrNotSynced until the Hub holds every heartbeat.
@@ -289,19 +293,27 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 	if !h.synced.Load() {
 		return nil, ErrNotSynced
 	}
-	var list fleetv1alpha1.HubEvidenceList
-	if err := h.hub.List(ctx, &list, client.MatchingLabels{
-		fleetv1alpha1.LabelSubject: subject.LabelValue(), fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(evidenceType),
-	}); err != nil {
-		return nil, err
+	// In pages: the hub API server builds the reply to a list without a limit whole, and a record can be large.
+	var items []fleetv1alpha1.HubEvidence
+	for next := ""; ; {
+		var page fleetv1alpha1.HubEvidenceList
+		if err := h.hub.List(ctx, &page, client.MatchingLabels{
+			fleetv1alpha1.LabelSubject: subject.LabelValue(), fleetv1alpha1.LabelType: fleetv1alpha1.TypeLabelValue(evidenceType),
+		}, client.Limit(recordPage), client.Continue(next)); err != nil {
+			return nil, err
+		}
+		items = append(items, page.Items...)
+		if next = page.Continue; next == "" {
+			break
+		}
 	}
 	now := h.clock.Now()
 	h.catalog.Tick(now)
 	h.mu.Lock()
 	details := h.marksOf(evidenceType).details
 	h.mu.Unlock()
-	out := make([]Record, 0, len(list.Items))
-	for _, e := range list.Items {
+	out := make([]Record, 0, len(items))
+	for _, e := range items {
 		// The labels hold digests, which two types or subjects could share.
 		if e.Type != evidenceType || !reflect.DeepEqual(e.Subject, subject) {
 			continue

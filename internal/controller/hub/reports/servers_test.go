@@ -43,6 +43,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -175,10 +176,10 @@ func counting(c client.WithWatch, writes *int) client.WithWatch {
 }
 
 // newBuilder returns a builder of the hub's results of cluster-a and of its reports, which c reaches, whose queue shuts
-// down when the test ends.
+// down when the test ends, and whose lists of the hub's results must be paged.
 func newBuilder(t *testing.T, hub client.WithWatch, c client.Client) *Builder {
 	t.Helper()
-	b := New(Options{Results: hub, Cluster: clusterA, Client: c})
+	b := New(Options{Results: apitest.Paged(hub), Cluster: clusterA, Client: c})
 	t.Cleanup(b.queue.ShutDown)
 	return b
 }

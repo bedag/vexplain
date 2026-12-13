@@ -31,11 +31,9 @@ import (
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/engine"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 )
-
-// pageSize is the most results that one list of Replace reads.
-const pageSize = 500
 
 // results keeps the runs' results in the hub API server: it lists them through reader, and writes them through writer.
 type results struct {
@@ -100,19 +98,14 @@ func (r results) list(ctx context.Context, name string, subject playbook.Ref) (m
 		fleetv1alpha1.LabelSubject:  subject.ObjectRef().LabelValue(),
 	}
 	stored := map[string]*fleetv1alpha1.Result{}
-	var next string
-	for {
-		var page fleetv1alpha1.ResultList
-		if err := r.reader.List(ctx, &page, selector, client.Limit(pageSize), client.Continue(next)); err != nil {
-			return nil, err
+	if err := fleetclient.ListResults(ctx, r.reader, func(page []fleetv1alpha1.Result) {
+		for i := range page {
+			stored[page[i].Name] = &page[i]
 		}
-		for i := range page.Items {
-			stored[page.Items[i].Name] = &page.Items[i]
-		}
-		if next = page.Continue; next == "" {
-			return stored, nil
-		}
+	}, selector); err != nil {
+		return nil, err
 	}
+	return stored, nil
 }
 
 // write creates want when old is nil, and updates old to want, at old's version, unless they say the same: a result

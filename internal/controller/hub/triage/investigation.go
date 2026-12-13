@@ -41,6 +41,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/schedule"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
@@ -167,11 +168,12 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	if err != nil {
 		return err
 	}
-	var results fleetv1alpha1.ResultList
-	if err := r.opts.Hub.List(ctx, &results, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb.Name}); err != nil {
+	groups := cases.NewGroups(pb.Name)
+	if err := fleetclient.ListResults(ctx, r.opts.Hub, groups.Add,
+		client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb.Name}); err != nil {
 		return fmt.Errorf("list the results of the playbook %s: %w", pb.Name, err)
 	}
-	selected, err := selectCases(ctx, r.opts, pb, inv, results.Items)
+	selected, err := selectCases(ctx, r.opts, pb, inv, groups)
 	var invalid conditionError
 	switch {
 	case errors.As(err, &invalid):

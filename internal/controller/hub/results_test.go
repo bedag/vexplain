@@ -41,6 +41,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/engine"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -186,14 +187,14 @@ func TestUnchangedComparesAllButTheTime(t *testing.T) {
 func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 	c := newHub(t)
 	r := newResults(c, c)
-	want := make([]fleetv1alpha1.Result, pageSize+1)
+	want := make([]fleetv1alpha1.Result, fleetclient.PageSize+1)
 	for i := range want {
 		want[i] = result(cves, image, fmt.Sprintf("CVE-2026-%05d", i), fail)
 		want[i].Properties = map[string]string{}
 	}
 	require.NoError(t, r.Replace(t.Context(), cves, image, want, nil, made))
 	before := versions(held(t, c))
-	require.Len(t, before, pageSize+1)
+	require.Len(t, before, fleetclient.PageSize+1)
 	for i := range want {
 		want[i].Time = metav1.NewTime(made.Add(time.Hour))
 	}
@@ -211,7 +212,7 @@ func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	c := hubOver(t, s)
 	r := newResults(c, c)
-	others := make([]fleetv1alpha1.Result, pageSize)
+	others := make([]fleetv1alpha1.Result, fleetclient.PageSize)
 	for i := range others {
 		others[i] = result(cves, otherImage, fmt.Sprintf("CVE-2026-%05d", i), fail)
 	}

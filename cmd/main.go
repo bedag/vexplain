@@ -37,6 +37,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/setup"
 	// +kubebuilder:scaffold:imports
 )
@@ -215,6 +216,8 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Before any informer starts: vexplain's API servers keep no watch cache, and its informers list in pages.
+	fleetclient.NoWatchList()
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
 		Cache:                  setup.CacheOptions(registerOptions.OperatorNamespace),

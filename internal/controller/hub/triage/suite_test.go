@@ -46,6 +46,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/setup"
@@ -139,7 +140,7 @@ var _ = BeforeSuite(func() {
 	k8sClient = env.Client
 	env.StartManager(setup.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
 		return triage.Register(mgr, triage.Options{
-			Hub: hub, Evidence: reader, Ledger: hubLedger, A2A: runner, MCPURL: mcpURL, AgentURL: agentURL,
+			Hub: apitest.Paged(hub), Evidence: reader, Ledger: hubLedger, A2A: runner, MCPURL: mcpURL, AgentURL: agentURL,
 			OperatorNamespace: operatorNamespace, Clock: fakeClock, RecordChanges: recordChanges,
 		})
 	})

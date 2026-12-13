@@ -44,6 +44,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/engine"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -499,7 +500,7 @@ func (h *Hub) versions(ctx context.Context, list *metav1.PartialObjectMetadataLi
 	var next string
 	for {
 		page := list.DeepCopy()
-		if err := h.reader.List(ctx, page, client.Limit(pageSize), client.Continue(next)); err != nil {
+		if err := h.reader.List(ctx, page, client.Limit(fleetclient.PageSize), client.Continue(next)); err != nil {
 			return nil, err
 		}
 		for _, m := range page.Items {
@@ -524,20 +525,14 @@ func (h *Hub) run(ctx context.Context, k engine.Key) (time.Duration, error) {
 // queueStored queues the run of each subject that the results of the playbook name in the hub, listed in pages through
 // the API reader.
 func (h *Hub) queueStored(ctx context.Context, name string) error {
-	var next string
-	for {
-		var page fleetv1alpha1.ResultList
-		if err := h.reader.List(ctx, &page, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: name},
-			client.Limit(pageSize), client.Continue(next)); err != nil {
-			return fmt.Errorf("list the results of the playbook %s: %w", name, err)
-		}
-		for _, r := range page.Items {
+	if err := fleetclient.ListResults(ctx, h.reader, func(page []fleetv1alpha1.Result) {
+		for _, r := range page {
 			h.runs.Add(engine.Key{Playbook: name, Subject: playbook.RefOf(r.Subject)})
 		}
-		if next = page.Continue; next == "" {
-			return nil
-		}
+	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: name}); err != nil {
+		return fmt.Errorf("list the results of the playbook %s: %w", name, err)
 	}
+	return nil
 }
 
 // work hands the items of q to do until q shuts down, or ctx ends, after which an item would only fail, and be logged,

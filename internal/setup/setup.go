@@ -40,6 +40,7 @@ import (
 	authenticationv1client "k8s.io/client-go/kubernetes/typed/authentication/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
+	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -115,6 +116,9 @@ var (
 // cluster, only because Kubernetes lets it grant no more than it holds, and it
 // reads nothing through them. Its own rights never include the escalate or the bind verb.
 //
+// Its informers read their lists in pages, as vexplain's API servers need: the engine watches the hub's records
+// through it.
+//
 // operatorNamespace must not be empty: to the cache, an empty namespace means every namespace.
 // Register refuses an empty one.
 func CacheOptions(operatorNamespace string) cache.Options {
@@ -135,6 +139,10 @@ func CacheOptions(operatorNamespace string) cache.Options {
 			&rbacv1.ClusterRoleBinding{}: granted,
 			&rbacv1.Role{}:               grantedInOperatorNamespace,
 			&rbacv1.RoleBinding{}:        grantedInOperatorNamespace,
+		},
+		NewInformer: func(lw toolscache.ListerWatcher, obj runtime.Object, resync time.Duration,
+			indexers toolscache.Indexers) toolscache.SharedIndexInformer {
+			return toolscache.NewSharedIndexInformer(fleetclient.InPages(lw), obj, resync, indexers)
 		},
 	}
 }

@@ -42,6 +42,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -212,10 +213,10 @@ func hubList() *metav1.PartialObjectMetadataList {
 }
 
 // listWatch lists and watches through c the objects of the lists that newList returns, such as the spoke's records
-// metadata-only, that selector selects, or all of them when it is nil. A list carries the reflector's limit and
-// continue token as its own, since a client's list options would otherwise replace them with none.
-func listWatch(c client.WithWatch, newList func() client.ObjectList, selector labels.Selector) *toolscache.ListWatch {
-	return &toolscache.ListWatch{
+// metadata-only, that selector selects, or all of them when it is nil, in pages. A page carries its limit and continue
+// token as its own, since a client's list options would otherwise replace them with none.
+func listWatch(c client.WithWatch, newList func() client.ObjectList, selector labels.Selector) toolscache.ListerWatcher {
+	return fleetclient.InPages(&toolscache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			list := newList()
 			err := c.List(ctx, list, &client.ListOptions{Raw: &options, LabelSelector: selector, Limit: options.Limit,
@@ -225,7 +226,7 @@ func listWatch(c client.WithWatch, newList func() client.ObjectList, selector la
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			return c.Watch(ctx, newList(), &client.ListOptions{Raw: &options, LabelSelector: selector})
 		},
-	}
+	})
 }
 
 func (c *Copier) enqueue(obj any) {

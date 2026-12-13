@@ -14,14 +14,23 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package fleetclient builds the client of the hub API server, for the hub's manager and for vexplain-mcp. It lives
-// apart from both, so that neither imports the other's packages for it.
+// Package fleetclient builds the client of the hub API server, and reads the hub's Results through it in pages, for the
+// hub's manager and for vexplain-mcp. For the informers of the processes that read vexplain's API servers, it turns
+// client-go's watch-list off, and reads their lists in pages. It lives apart from both, so that neither imports the
+// other's packages for it.
 package fleetclient
 
 import (
+	"context"
+	"slices"
+
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	clientfeatures "k8s.io/client-go/features"
 	"k8s.io/client-go/rest"
+	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -37,4 +46,108 @@ func New(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) 
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
+}
+
+// PageSize is the most objects that one page of a list reads.
+const PageSize = 500
+
+// ListResults lists the hub's Results that opts select, in pages, and hands each page to f as it comes. The hub API
+// server builds the reply to a list without a limit whole in its memory, so that a playbook's results on a fleet are
+// read only in pages, and folded into what the caller keeps of them.
+func ListResults(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), opts ...client.ListOption) error {
+	var next string
+	for {
+		var page fleetv1alpha1.ResultList
+		if err := r.List(ctx, &page, append(slices.Clip(opts), client.Limit(PageSize), client.Continue(next))...); err != nil {
+			return err
+		}
+		f(page.Items)
+		if next = page.Continue; next == "" {
+			return nil
+		}
+	}
+}
+
+// NoWatchList turns client-go's watch-list off in this process, for every informer made after it, so that each starts
+// with a list, which InPages reads in pages: vexplain's API servers keep no watch cache, and a watch-list that fails
+// falls back to a list that, at a version the informer knows, carries no limit.
+func NoWatchList() {
+	clientfeatures.ReplaceFeatureGates(noWatchList{clientfeatures.FeatureGates()})
+}
+
+// noWatchList are client-go's gates, but for its watch-list, which is off.
+type noWatchList struct{ clientfeatures.Gates }
+
+// Enabled implements clientfeatures.Gates.
+func (g noWatchList) Enabled(key clientfeatures.Feature) bool {
+	return key != clientfeatures.WatchListClient && g.Gates.Enabled(key)
+}
+
+// InPages returns lw, whose lists read lw's in pages of PageSize, whatever limit they are asked for, and answer whole.
+// An informer asks for none when it lists again at a version it knows, unless its first list took more than one page,
+// and its pager falls back to a list without one when a continue token expires, while vexplain's API servers build
+// a list without a limit whole in their memory. The answer has the first page's version, from which a watch sees every
+// change since, and no continue token, so that the pager never falls back: a continue token that expires fails the
+// list, and the informer lists again from the newest version.
+func InPages(lw toolscache.ListerWatcher) toolscache.ListerWatcher {
+	return inPages{toolscache.ToListerWatcherWithContext(lw)}
+}
+
+type inPages struct {
+	lw toolscache.ListerWatcherWithContext
+}
+
+// ListWithContext implements toolscache.ListerWithContext.
+func (p inPages) ListWithContext(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+	options.Limit = PageSize
+	var (
+		whole runtime.Object
+		first metav1.ListInterface
+		items []runtime.Object
+	)
+	for {
+		page, err := p.lw.ListWithContext(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		m, err := meta.ListAccessor(page)
+		if err != nil {
+			return nil, err
+		}
+		next := m.GetContinue()
+		if whole == nil && next == "" {
+			return page, nil
+		}
+		some, err := meta.ExtractList(page)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, some...)
+		if whole == nil {
+			whole, first = page, m
+		}
+		if next == "" {
+			first.SetContinue("")
+			first.SetRemainingItemCount(nil)
+			return whole, meta.SetList(whole, items)
+		}
+		options.Continue = next
+		// The server refuses a version beside a continue token, which carries the first page's.
+		options.ResourceVersion, options.ResourceVersionMatch = "", ""
+	}
+}
+
+// List implements toolscache.Lister.
+func (p inPages) List(options metav1.ListOptions) (runtime.Object, error) {
+	return p.ListWithContext(context.Background(), options)
+}
+
+// WatchWithContext implements toolscache.WatcherWithContext.
+func (p inPages) WatchWithContext(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+	return p.lw.WatchWithContext(ctx, options)
+}
+
+// Watch implements toolscache.Watcher.
+func (p inPages) Watch(options metav1.ListOptions) (watch.Interface, error) {
+	return p.lw.WatchWithContext(context.Background(), options)
 }
