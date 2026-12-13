@@ -156,8 +156,9 @@ func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs right, 
 // peopleTools returns the people's tools.
 func (s *Server) peopleTools() []personTool {
 	return []personTool{
-		personal(s, toolListOpenFindings, "List the open findings of a playbook: its cases with a result that warns, the most "+
-			"warnings first. Each case's name is that of its Assessment.", listOpenFindingsArg,
+		personal(s, toolListOpenFindings, "List the open findings of a playbook: its cases with a result that warns, other "+
+			"than a warn that only waits for missing or stale evidence, the most warnings first. Each case's name is that of "+
+			"its Assessment.", listOpenFindingsArg,
 			right{verbList, fleetGroup, "results"}, nil, s.listOpenFindings),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			right{verbGet, triageGroup, "assessments"}, func(a nameArgs) string { return a.Name }, s.getAssessment),
@@ -211,7 +212,7 @@ type listArgs struct {
 	Limit    *int   `json:"limit"`
 }
 
-// openFinding is a case whose results warn, as list_open_findings shows it. The counts are of the warn results.
+// openFinding is an open case, as list_open_findings shows it. The counts are of the warn results.
 type openFinding struct {
 	Name       string                 `json:"name"`
 	Subject    triagev1alpha1.Subject `json:"subject"`
@@ -223,7 +224,8 @@ type openFinding struct {
 	Since      time.Time              `json:"since"`
 }
 
-// listOpenFindings returns the playbook's warn results, grouped as cases, the case with the most warnings first.
+// listOpenFindings returns the playbook's open cases, grouped from its warn results, the case with the most warnings
+// first. A case whose warns only wait for evidence isn't open, as an Investigation doesn't select it.
 //
 // shortcut: it reads every result of the playbook, in pages, and keeps those that warn, since a Result has no label of
 // its outcome; give it one when a playbook's results show in the time of a call.
@@ -234,7 +236,7 @@ func (s *Server) listOpenFindings(ctx context.Context, args listArgs) (any, erro
 	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: args.Playbook}); err != nil {
 		return nil, s.unavailable(ctx, "read the results of the playbook", err)
 	}
-	open := groups.Cases()
+	open := slices.DeleteFunc(groups.Cases(), func(c cases.Case) bool { return !c.Open() })
 	cases.Order(open)
 	found := struct {
 		Findings []openFinding `json:"findings"`

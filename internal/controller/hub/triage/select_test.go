@@ -282,10 +282,18 @@ func TestACaseThatOnlyWaitsForEvidenceIsNotHandedOut(t *testing.T) {
 		[]fleetv1alpha1.Result{waiting})
 	require.NoError(t, err)
 	require.Empty(t, got.Matched)
+	require.Equal(t, 1, got.Waiting)
+
+	// A case that the conditions leave out doesn't wait for this Investigation.
+	got, err = triage.SelectCases(t.Context(), triage.Options{Evidence: &evidence.Fake{}}, pb,
+		investigationOf(condition("not-a", `case.subject.name != "a"`)), []fleetv1alpha1.Result{waiting})
+	require.NoError(t, err)
+	require.Zero(t, got.Waiting)
 
 	waiting.Properties = nil
 	got, err = triage.SelectCases(t.Context(), triage.Options{Evidence: &evidence.Fake{}}, pb, inv,
 		[]fleetv1alpha1.Result{waiting})
 	require.NoError(t, err)
 	require.Equal(t, []string{nameOfImage("a")}, names(got.Matched))
+	require.Zero(t, got.Waiting)
 }

@@ -35,6 +35,7 @@ import (
 // Selection is a selection with its fields open.
 type Selection struct {
 	Matched []cases.Case
+	Waiting int
 	Impact  triagev1alpha1.InvestigationImpact
 }
 
@@ -44,7 +45,7 @@ func SelectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 	groups := cases.NewGroups(pb.Name)
 	groups.Add(results)
 	s, err := selectCases(ctx, o, pb, inv, groups)
-	return Selection{Matched: s.matched, Impact: s.impact}, err
+	return Selection{Matched: s.matched, Waiting: s.waiting, Impact: s.impact}, err
 }
 
 // Labeller returns the labelsOf of a reconciler of its own, which remembers the fields that it said went without a label.

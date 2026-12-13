@@ -32,6 +32,9 @@ const (
 	// judgedMessage and proposedMessage are the messages of a judged case and of its proposal.
 	judgedMessage   = "Judged."
 	proposedMessage = "Proposed."
+	// vexStatus is a property that a proposal and a Verdict state, and statusFixed the value that a proposal gives it.
+	vexStatus   = "vex.status"
+	statusFixed = "fixed"
 
 	outcomePass = triagev1alpha1.OutcomePass
 	outcomeFail = triagev1alpha1.OutcomeFail
@@ -191,7 +194,7 @@ func TestTheDecidingVerdictsMessageAndPropertiesAreWritten(t *testing.T) {
 }
 
 func TestAConfirmingVerdictWithoutPropertiesKeepsTheProposals(t *testing.T) {
-	fixed := map[string]string{"vex.status": "fixed"}
+	fixed := map[string]string{vexStatus: statusFixed}
 	a := judgedWith(outcomePass)
 	a.Status.Proposal.Properties = fixed
 	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{verdictOf("v", outcomePass)}, true))
@@ -202,6 +205,15 @@ func TestAConfirmingVerdictWithoutPropertiesKeepsTheProposals(t *testing.T) {
 	a.Status.Proposal.Properties = fixed
 	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{verdictOf("v", outcomePass)}, true))
 	require.Empty(t, a.Status.Verdict.Properties)
+}
+
+func TestAConfirmingVerdictsOwnPropertiesWin(t *testing.T) {
+	a, v := judgedWith(outcomeFail), verdictOf("v", outcomeFail)
+	a.Status.Proposal.Properties = map[string]string{vexStatus: statusFixed, "vex.action": "none"}
+	v.Spec.Properties = map[string]string{vexStatus: "affected"}
+	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{v}, true))
+	// The Verdict's properties replace the proposal's: nothing of the proposal's stays beside them.
+	require.Equal(t, map[string]string{vexStatus: "affected"}, a.Status.Verdict.Properties)
 }
 
 func TestAChangedMessageIsWrittenAgain(t *testing.T) {

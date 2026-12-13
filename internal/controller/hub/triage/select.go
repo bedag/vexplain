@@ -32,6 +32,7 @@ import (
 // selection is what an Investigation matches now.
 type selection struct {
 	matched []cases.Case // open, and matching both sets of conditions, in the order of a hand-out
+	waiting int          // matching both sets of conditions, and not open only because their warns wait for evidence
 	impact  triagev1alpha1.InvestigationImpact
 }
 
@@ -42,8 +43,9 @@ type conditionError struct{ error }
 func (e conditionError) Unwrap() error { return e.error }
 
 // selectCases returns the open cases of the playbook's results that meet the playbook's match conditions and the
-// Investigation's, in the order of a hand-out, and what stands behind them. A condition that doesn't compile, or can't
-// be evaluated for a case, is a conditionError that names it, and selects nothing: no case is handed out on a condition
+// Investigation's, in the order of a hand-out, and what stands behind them. It counts the cases that meet them and
+// whose warns all wait for evidence, which open once it is back. A condition that doesn't compile, or can't be
+// evaluated for a case, is a conditionError that names it, and selects nothing: no case is handed out on a condition
 // whose answer nobody knows. A case whose finding a condition reads, and whose finding's record is gone or stale, isn't
 // selected, since nothing says whether the condition holds for it.
 func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
@@ -59,8 +61,9 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 		readsFinding(inv.Spec.MatchConditions))
 
 	var matched []cases.Case
+	var waiting int
 	for _, c := range groups.Cases() {
-		if !c.Open() {
+		if c.Results.Warn == 0 {
 			continue
 		}
 		if needsFinding {
@@ -76,14 +79,17 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 		if err != nil {
 			return selection{}, conditionError{fmt.Errorf("the case %s: %w", c.Name(), err)}
 		}
-		if held {
+		switch {
+		case held && c.Open():
 			matched = append(matched, c)
+		case held:
+			waiting++
 		}
 	}
 	cases.Order(matched)
 	// What the agent's judgement of the cases touches.
 	clusters, namespaces, resources := groups.Reach(matched)
-	return selection{matched: matched, impact: triagev1alpha1.InvestigationImpact{
+	return selection{matched: matched, waiting: waiting, impact: triagev1alpha1.InvestigationImpact{
 		Resources: ptr.To(int32(resources)), Namespaces: ptr.To(int32(namespaces)), Clusters: ptr.To(int32(clusters)),
 	}}, nil
 }

@@ -349,6 +349,36 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 2, 0, 2) })
 	})
 
+	It("stays open while a case waits for evidence, and hands it out once the evidence is back", func() {
+		s := newScene(nil, sbomType)
+		s.record(sbomType, "a", `{"packages":["a"]}`)
+		// The engine holds the case's one warn open for a record that a rule reads and that is missing.
+		r := resultOf(s.playbook, imageRef("a"), nil, workload(cluster1, "team-a", "shop"), fleetv1alpha1.OutcomeWarn)
+		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		r.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.presence.v1alpha1"}
+		Expect(hub.Create(ctx, &r)).To(Succeed())
+		inv := s.investigate(5)
+
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
+			counted(g, got, 0, 0, 0, 0)
+			g.Expect(got.Status.CompletionTime).To(BeNil())
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Message).To(ContainSubstring("1 wait for evidence"))
+		})
+		Expect(s.assessments()).To(BeEmpty())
+
+		// The record is back, and the warn no longer waits for it.
+		r.Properties = nil
+		Expect(hub.Update(ctx, &r)).To(Succeed())
+		tick(tickEach)
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
+			counted(g, got, 1, 1, 0, 1)
+			g.Expect(got.Status.CompletionTime).To(BeNil())
+		})
+		Expect(s.assessments()).To(HaveKey(s.caseName("a", nil)))
+	})
+
 	It("skips a case whose included record is too large for a case, and charges nothing for it", func() {
 		s := newScene(nil, sbomType)
 		s.open("a", 2)
