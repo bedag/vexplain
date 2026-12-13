@@ -149,7 +149,9 @@ func TestTheCatalogIsTheUnionOfFreshDeclarations(t *testing.T) {
 	require.False(t, ok, "a type that no collector declares")
 }
 
-func TestAStaleHeartbeatTakesItsDeclarationOut(t *testing.T) {
+// A stale heartbeat keeps its declaration: its collector still produces its types, whose records count as stale, so
+// nothing in the catalog's answers changes but its freshness. Only a deleted heartbeat takes the declaration out.
+func TestAStaleHeartbeatKeepsItsDeclaration(t *testing.T) {
 	ofWorkloads := catalog.Collector{Source: "workloads", Cluster: local}
 	ofScanner := catalog.Collector{Source: "scanner", Cluster: hub}
 	presenceAndImages := catalog.Changes{Types: []string{presence}, Kinds: []schema.GroupKind{image}}
@@ -169,18 +171,24 @@ func TestAStaleHeartbeatTakesItsDeclarationOut(t *testing.T) {
 	require.True(t, c.Fresh("workloads", local, edge))
 
 	later := t0.Add(grace) // workloads' heartbeat is as old as its grace: stale
+	generation := c.Generation()
 	changes, flipped = c.Tick(later)
-	require.Equal(t, presenceAndImages, changes)
+	require.Zero(t, changes, "a stale heartbeat changes no answer but its freshness")
+	require.Equal(t, generation, c.Generation())
 	require.Equal(t, []catalog.Collector{ofWorkloads}, flipped)
-	_, ok := c.Type(presence)
-	require.False(t, ok)
-	require.False(t, c.Introduced(image))
-	require.Zero(t, c.MaxAge(presence, "workloads"))
+	got, ok := c.Type(presence)
+	require.True(t, ok, "the stale heartbeat still produces its type")
+	require.Contains(t, got.Schema.Properties(), "running", "typed by the stale declaration")
+	require.True(t, c.Introduced(image))
+	require.Equal(t, time.Hour, c.MaxAge(presence, "workloads"))
 	require.False(t, c.Fresh("workloads", local, later))
 	require.True(t, c.Fresh("scanner", hub, later))
+	expiry, ok := c.Expiry("workloads", local)
+	require.True(t, ok)
+	require.Equal(t, later, expiry, "since when it is stale")
 
-	t.Run("a renewal brings it back", func(t *testing.T) {
-		require.Equal(t, presenceAndImages, c.Put(workloads(later), later))
+	t.Run("a renewal makes it fresh again", func(t *testing.T) {
+		require.Zero(t, c.Put(workloads(later), later), "the declaration it had")
 		_, ok := c.Type(presence)
 		require.True(t, ok)
 		require.True(t, c.Introduced(image))
@@ -223,13 +231,17 @@ func TestTheGenerationMovesWithADeclarationNeverWithARenewal(t *testing.T) {
 		{"a shorter maximum age", func() catalog.Changes { return c.Put(shorter, shorter.Time) }, true},
 		{"a collector with a feed alone", func() catalog.Changes { return c.Put(fed("v1", moreTypes.Time), moreTypes.Time) }, false},
 		{"its feed's new version", func() catalog.Changes { return c.Put(fed("v2", moreTypes.Time), moreTypes.Time) }, false},
-		{"a heartbeat past its grace", func() catalog.Changes { changes, _ := c.Tick(t0.Add(time.Hour)); return changes }, true},
-		{"its renewal, which brings it back", func() catalog.Changes {
+		// A heartbeat that goes stale, or fresh again, with the declaration that it had, keeps its declaration.
+		{"a heartbeat past its grace", func() catalog.Changes { changes, _ := c.Tick(t0.Add(time.Hour)); return changes }, false},
+		{"its renewal", func() catalog.Changes {
 			renewed := shorter
 			renewed.Time = t0.Add(time.Hour)
 			return c.Put(renewed, renewed.Time)
+		}, false},
+		{"the heartbeat as it was, stale", func() catalog.Changes { return c.Put(shorter, t0.Add(time.Hour)) }, false},
+		{"a stale heartbeat that declares one type less", func() catalog.Changes {
+			return c.Put(workloads(t0), t0.Add(time.Hour))
 		}, true},
-		{"the heartbeat as it was, stale", func() catalog.Changes { return c.Put(shorter, t0.Add(time.Hour)) }, true},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			was := c.Generation()
@@ -366,6 +378,44 @@ func TestOperationsAndFeedsComeFromFreshDeclarations(t *testing.T) {
 	c.Put(scanner(later), later)
 	require.Equal(t, []catalog.Operation{scan}, c.Operations(), "the vulnerabilities' heartbeat is stale")
 	require.Empty(t, c.Feeds("vulnerabilities"))
+	_, ok := c.Type(vulnerablePackages)
+	require.True(t, ok, "its type stays")
+}
+
+// A fresh declaration of a type or a kind wins over every stale one: a stale heartbeat, as of a cluster out of reach on
+// an older version, or of a collector since renamed, never makes a type untyped or in conflict.
+func TestAFreshDeclarationWinsOverAStaleOne(t *testing.T) {
+	v2 := `{"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}, ` +
+		`"advisory": {"type": "string"}}}`
+	later := t0.Add(grace)
+	c := catalog.New()
+	c.Put(declaring("grants-a", clusterB, t0, grantsSchema, 2*time.Hour, role, clusterRole), t0)
+	c.Put(declaring("grants-b", clusterB, t0, grantsSchema, 0, role), t0)
+	c.Put(introducing("inventory", clusterB, collector.KindScopeCluster), t0)
+	c.Put(declaring("grants-a", clusterA, later, v2, time.Hour, role), later)
+	images := introducing("workloads", local, collector.KindScopeFleet)
+	images.Time = later
+	c.Put(images, later)
+	c.Tick(later)
+
+	got, ok := c.Type(grants)
+	require.True(t, ok)
+	require.Empty(t, got.Conflict, "the stale grants-b is no second producer")
+	require.Equal(t, []schema.GroupKind{role}, got.Subjects, "the fresh declaration's alone")
+	require.Contains(t, got.Schema.Properties(), "advisory", "typed by the fresh declaration")
+	require.Equal(t, time.Hour, c.MaxAge(grants, "grants-a"), "the fresh declaration's")
+	require.Zero(t, c.MaxAge(grants, "grants-b"), "a stale source beside a fresh one gives none")
+	require.True(t, c.Introduced(image), "the stale inventory's other scope is no conflict")
+	for _, name := range []string{"grants-a", "grants-b", "inventory", images.Source} {
+		require.Empty(t, c.Conflict(name), name)
+	}
+
+	t.Run("once only stale declarations are left, they answer", func(t *testing.T) {
+		require.Zero(t, c.Delete(declaring("grants-a", clusterA, later, v2, time.Hour, role).Name, later).Kinds)
+		got, ok := c.Type(grants)
+		require.True(t, ok)
+		require.Equal(t, "produced by grants-a and grants-b, and a type has one producer", got.Conflict)
+	})
 }
 
 func TestTheCatalogIsntSyncedBeforeMarkSynced(t *testing.T) {
