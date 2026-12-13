@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package apitest holds the checks that the tests of the API groups share, over runtime.Object values, and a client that
-// checks that the hub's lists are paged.
+// Package apitest holds the checks that the tests of the API groups share, over runtime.Object values, a client that
+// checks that the hub's lists are paged, and a hub's results at scale with a measure of the live heap.
 package apitest
 
 import (

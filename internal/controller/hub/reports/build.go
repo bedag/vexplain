@@ -94,7 +94,7 @@ type row struct {
 	clusterv1alpha1.ReportResult
 	subject string // the subject, as the row names it
 	finding string // the JSON of the finding; empty for the subject's own result, which comes before its findings
-	encoded string // the row's JSON: the last key that orders it, and, with a comma, what it takes
+	encoded string // the row's JSON, once build has it: the last key that orders it, and, with a comma, what it takes
 	at      int    // the row's place in row order
 }
 
@@ -107,12 +107,22 @@ type row struct {
 // pointer with the results, since a client that decodes a server's reply into a report writes through the report's
 // pointers.
 func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv1alpha1.Result) Content {
-	counts := map[clusterv1alpha1.Result]int32{}
 	rows := make([]row, 0, len(results))
 	for _, r := range results {
-		next := newRow(r)
-		counts[next.Result]++
-		rows = append(rows, next)
+		rows = append(rows, newRow(r))
+	}
+	return build(resource, apiVersion, rows)
+}
+
+// build returns what Build does, from the rows of the resource's results, whose order it changes. It encodes each row
+// here, so that rows waiting for their report don't hold their JSON as well.
+func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Content {
+	counts := map[clusterv1alpha1.Result]int32{}
+	for i := range rows {
+		counts[rows[i].Result]++
+		// A row can't fail to marshal.
+		encoded, _ := json.Marshal(rows[i].ReportResult)
+		rows[i].encoded = string(encoded)
 	}
 	// Rows of one policy, subject and finding, as of two subjects that a row names alike, are settled by their JSON, so
 	// that the report depends on its results and not on the order of a list. The JSON is long, so only a tie compares it.
@@ -154,8 +164,9 @@ func reportResult(o fleetv1alpha1.Outcome) clusterv1alpha1.Result {
 	return clusterv1alpha1.ResultError
 }
 
-// newRow returns the row of r. Its properties are r's own, then the fields of r's finding over them, then the subject
-// over both, so that no property of a rule makes the row lie about which finding or subject it is.
+// newRow returns the row of r, without its JSON, which build adds. Its properties are r's own, then the fields of r's
+// finding over them, then the subject over both, so that no property of a rule makes the row lie about which finding or
+// subject it is.
 func newRow(r fleetv1alpha1.Result) row {
 	subject := Subject(r.Subject)
 	properties := make(map[string]string, len(r.Properties)+len(r.Finding)+1)
@@ -169,13 +180,11 @@ func newRow(r fleetv1alpha1.Result) row {
 		},
 		subject: subject,
 	}
-	// Neither a map of strings nor a row can fail to marshal.
+	// A map of strings can't fail to marshal.
 	if len(r.Finding) > 0 {
 		finding, _ := json.Marshal(r.Finding)
 		out.finding = string(finding)
 	}
-	encoded, _ := json.Marshal(out.ReportResult)
-	out.encoded = string(encoded)
 	return out
 }
 
