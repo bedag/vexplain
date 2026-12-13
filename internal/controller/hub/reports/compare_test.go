@@ -328,14 +328,14 @@ func TestDiscoveryIsAskedOncePerKind(t *testing.T) {
 		discovery.asked)
 }
 
-// A comparison's plan takes each resource's results out of their grouping as it builds the resource's report, so that
-// the comparison doesn't hold the results and the reports built of them together.
-func TestThePlanLetsGoOfEachResourcesResults(t *testing.T) {
-	resources := map[resourceRef][]fleetv1alpha1.Result{}
+// A comparison's plan takes each resource's rows out of their grouping as it builds the resource's report, so that the
+// comparison doesn't hold the rows and the reports built of them together.
+func TestThePlanLetsGoOfEachResourcesRows(t *testing.T) {
+	resources := map[resourceRef][]row{}
 	for _, r := range append(fixtures(), on(widget("w1"), shopPassed)) {
 		if ptr.Deref(r.Resource.Cluster, "") == clusterA {
 			ref := refOf(r.Resource)
-			resources[ref] = append(resources[ref], r)
+			resources[ref] = append(resources[ref], newRow(r))
 		}
 	}
 	p, err := newPlan(mapper(), resources)

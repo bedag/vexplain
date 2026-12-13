@@ -110,23 +110,44 @@ func present(s string) *string {
 	return &s
 }
 
-// grouped is a case while its results are counted.
+// grouped is a case while its results are counted. Its lists are sorted and distinct.
 type grouped struct {
 	Case
-	clusters, namespaces, resources sets.Set[string]
-	values                          map[string]sets.Set[string]
+	clusters, namespaces, resources []string
+	values                          map[string][]string // by property
 }
 
 // Groups groups a playbook's results into cases as they come, a page at a time. Of each case it keeps the counts and
-// the distinct clusters, namespaces, resources and property values, not the results.
+// the distinct clusters, namespaces, resources and property values, not the results. It keeps them in sorted lists,
+// and each distinct string once for all the cases, since a playbook's cases share most of them: a set of each in every
+// case took twice as much.
 type Groups struct {
 	playbook string
 	byName   map[string]*grouped
+	strings  map[string]string // the one copy of each string that the cases keep
 }
 
 // NewGroups returns the Groups of the playbook's results, without any yet.
 func NewGroups(playbook string) *Groups {
-	return &Groups{playbook: playbook, byName: map[string]*grouped{}}
+	return &Groups{playbook: playbook, byName: map[string]*grouped{}, strings: map[string]string{}}
+}
+
+// insert returns the sorted, distinct values with v among them, as the copy of v that g keeps.
+func (g *Groups) insert(values []string, v string) []string {
+	i, found := slices.BinarySearch(values, v)
+	if found {
+		return values
+	}
+	return slices.Insert(values, i, g.intern(v))
+}
+
+// intern returns the copy of s that g keeps, which is s when g keeps none yet.
+func (g *Groups) intern(s string) string {
+	if kept, ok := g.strings[s]; ok {
+		return kept
+	}
+	g.strings[s] = s
+	return s
 }
 
 // Group returns the cases of the playbook's results: one per subject and finding, in the order of their names.
@@ -145,8 +166,7 @@ func (g *Groups) Add(results []fleetv1alpha1.Result) {
 		}
 		k := g.byName[c.Name()]
 		if k == nil {
-			k = &grouped{Case: c, clusters: sets.New[string](), namespaces: sets.New[string](),
-				resources: sets.New[string](), values: map[string]sets.Set[string]{}}
+			k = &grouped{Case: c, values: map[string][]string{}}
 			g.byName[c.Name()] = k
 		}
 		switch r.Outcome {
@@ -165,31 +185,27 @@ func (g *Groups) Add(results []fleetv1alpha1.Result) {
 			k.Results.Error++
 		}
 		cluster := ptr.Deref(r.Resource.Cluster, "")
-		k.clusters.Insert(cluster)
+		k.clusters = g.insert(k.clusters, cluster)
 		if namespace := ptr.Deref(r.Resource.Namespace, ""); namespace != "" {
-			k.namespaces.Insert(cluster + "/" + namespace)
+			k.namespaces = g.insert(k.namespaces, cluster+"/"+namespace)
 		}
-		k.resources.Insert(r.Resource.LabelValue())
+		k.resources = g.insert(k.resources, r.Resource.LabelValue())
 		for property, value := range r.Properties {
-			if k.values[property] == nil {
-				k.values[property] = sets.New[string]()
-			}
-			k.values[property].Insert(value)
+			property = g.intern(property)
+			k.values[property] = g.insert(k.values[property], value)
 		}
 	}
 }
 
-// Cases returns the cases of the results added so far: one per subject and finding, in the order of their names.
+// Cases returns the cases of the results added so far: one per subject and finding, in the order of their names. The
+// cases share their property values with g, so that they aren't held twice: an Add after Cases changes them.
 func (g *Groups) Cases() []Case {
 	cases := make([]Case, 0, len(g.byName))
 	for _, name := range slices.Sorted(maps.Keys(g.byName)) {
 		k := g.byName[name]
 		c := k.Case
-		c.Results.Clusters, c.Results.Namespaces, c.Results.Resources = k.clusters.Len(), k.namespaces.Len(), k.resources.Len()
-		c.Results.PropertyValues = make(map[string][]string, len(k.values))
-		for property, values := range k.values {
-			c.Results.PropertyValues[property] = sets.List(values)
-		}
+		c.Results.Clusters, c.Results.Namespaces, c.Results.Resources = len(k.clusters), len(k.namespaces), len(k.resources)
+		c.Results.PropertyValues = k.values
 		cases = append(cases, c)
 	}
 	return cases
@@ -201,9 +217,9 @@ func (g *Groups) Reach(cs []Case) (clusters, namespaces, resources int) {
 	cl, ns, rs := sets.New[string](), sets.New[string](), sets.New[string]()
 	for _, c := range cs {
 		if k := g.byName[c.Name()]; k != nil {
-			maps.Copy(cl, k.clusters)
-			maps.Copy(ns, k.namespaces)
-			maps.Copy(rs, k.resources)
+			cl.Insert(k.clusters...)
+			ns.Insert(k.namespaces...)
+			rs.Insert(k.resources...)
 		}
 	}
 	return cl.Len(), ns.Len(), rs.Len()

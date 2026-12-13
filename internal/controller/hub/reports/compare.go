@@ -96,18 +96,20 @@ func (b *Builder) compare(ctx context.Context) error {
 	return nil
 }
 
-// results returns the hub's results about the cluster's resources, by resource, listed by their cluster label, which
-// the hub API server keeps equal to their resource's cluster. It keeps only those whose resource names the cluster,
-// since a store's label filter that let another cluster's result through would put it into this cluster's reports.
+// results returns the rows of the hub's results about the cluster's resources, by resource, listed by their cluster
+// label, which the hub API server keeps equal to their resource's cluster. It keeps only those whose resource names the
+// cluster, since a store's label filter that let another cluster's result through would put it into this cluster's
+// reports. It makes each result's row as the result's page comes, and keeps no result: a decoded result, with its
+// metadata, managed fields and maps, takes about three times its row.
 //
-// shortcut: a comparison holds its cluster's results at once, until it has built each resource's report; read one resource's at a time when a live run or remote clusters show it
-func (b *Builder) results(ctx context.Context) (map[resourceRef][]fleetv1alpha1.Result, error) {
+// shortcut: a comparison holds the rows of its cluster's results at once, as its plan holds every report before it writes one, about 200 MiB at 175,000 results; build and write one report at a time when a cluster outgrows that
+func (b *Builder) results(ctx context.Context) (map[resourceRef][]row, error) {
 	cluster := b.opts.Cluster
-	byResource := map[resourceRef][]fleetv1alpha1.Result{}
+	byResource := map[resourceRef][]row{}
 	if err := fleetclient.ListResults(ctx, b.opts.Results, func(page []fleetv1alpha1.Result) {
 		for _, r := range page {
 			if ref := refOf(r.Resource); ref.Cluster == cluster {
-				byResource[ref] = append(byResource[ref], r)
+				byResource[ref] = append(byResource[ref], newRow(r))
 			}
 		}
 	}, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}); err != nil {
@@ -263,9 +265,9 @@ func keyOf(ref resourceRef) client.ObjectKey {
 
 // newPlan builds the report of each of resources, whose kind and scope mapper, the cluster's discovery, gives. It asks
 // for each kind once, and returns the first error but a NoMatch, which says that the cluster doesn't serve the kind. It
-// takes each resource's results out of resources as it builds the resource's report, so that a comparison doesn't hold
-// the results and the reports built of them together.
-func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]fleetv1alpha1.Result) (plan, error) {
+// takes each resource's rows out of resources as it builds the resource's report, so that a comparison doesn't hold the
+// rows and the reports built of them together.
+func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]row) (plan, error) {
 	byKey := map[client.ObjectKey][]resourceRef{}
 	for ref := range resources {
 		key := keyOf(ref)
@@ -275,9 +277,9 @@ func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]fleetv1alpha1.R
 	d := discovery{mapper: mapper, known: map[schema.GroupKind]*meta.RESTMapping{}}
 	for _, key := range slices.SortedFunc(maps.Keys(byKey), compareKeys) {
 		refs := byKey[key]
-		var results []fleetv1alpha1.Result
+		var rows []row
 		for _, ref := range refs {
-			results = append(results, resources[ref]...)
+			rows = append(rows, resources[ref]...)
 			delete(resources, ref)
 		}
 		// Two resources can share a key, by a collision of 40 bits of SHA-256 or by a slash in a kind or a name: neither
@@ -290,10 +292,10 @@ func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]fleetv1alpha1.R
 			}
 		}
 		if reason == "" {
-			p.want[key] = Build(refs[0].ObjectRef(), apiVersion, results)
+			p.want[key] = build(refs[0].ObjectRef(), apiVersion, rows)
 			continue
 		}
-		p.unplaced[key] = errorRow(firstPlaybook(results), reason)
+		p.unplaced[key] = errorRow(firstPlaybook(rows), reason)
 		p.first = cmp.Or(p.first, Subject(refs[0].ObjectRef()))
 	}
 	return p, nil
@@ -343,11 +345,11 @@ func (d discovery) mapping(kind schema.GroupKind) (*meta.RESTMapping, error) {
 	return m, nil
 }
 
-// firstPlaybook returns the first playbook of results, which aren't empty, in name order.
-func firstPlaybook(results []fleetv1alpha1.Result) string {
-	policy := results[0].Playbook
-	for _, r := range results {
-		policy = min(policy, r.Playbook)
+// firstPlaybook returns the first playbook of rows, which aren't empty, in name order.
+func firstPlaybook(rows []row) string {
+	policy := rows[0].Policy
+	for _, r := range rows {
+		policy = min(policy, r.Policy)
 	}
 	return policy
 }
