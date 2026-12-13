@@ -524,6 +524,21 @@ and the ledger get the SBOM's packages, and not its documents.
   then reads untyped, with the union of their subject kinds and the shortest maximum age, until they agree again. A
   record that lacks a field that a rule reads makes that rule error for it, never pass.
 
+### Writing rules over a type
+
+A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`, `Skip`, `Warn` or `''`, and
+`propertiesExpression` gives a map of strings to strings.
+
+- **Upgrade:** a Rule that still sets `outcome` or `properties` stops compiling, and its playbooks turn not Ready until
+  it moves. `outcome: Fail` becomes `outcomeExpression: "'Fail'"`, and a property `key` with its `valueExpression`
+  becomes an entry of the map that `propertiesExpression` gives.
+- **A map literal's values must share one type** in Kubernetes' CEL. Over an input whose type has no schema, a value
+  read from evidence is dynamic, so it needs `string(...)` beside the literal strings. Inputs with a schema are typed.
+- **A property key is 1 to 63 letters, digits, `-`, `_` or `.`,** starting and ending with a letter or digit. A key
+  outside that, a value that isn't a string, or more than 32 entries fails the rule.
+- **A warn that the engine holds open for missing or stale evidence** carries the property `missingEvidence`, with the
+  type whose record is missing or stale.
+
 ## Limits
 
 | Limit | Is |
@@ -791,7 +806,7 @@ leaves out. None of their stream types has a maximum age.
     condition: >-
       presence.workloads.exists(w, has(w.pods) && w.pods.exists(p, has(p.platform) &&
       !sbom.platforms.exists(s, s.platform == p.platform)))
-    outcome: Warn
+    outcomeExpression: "'Warn'"
     messageExpression: "'the image runs on a platform that its SBOM did not scan'"
   ```
 

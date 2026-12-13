@@ -156,8 +156,9 @@ spec:
   **[call]**.
 - **`propertiesExpression`** gives a map of strings to strings, whose entries join the result's properties, and the
   report shows them as they are, as Kyverno's reports show a policy's annotations. Its keys may come from evidence,
-  so a rule can hand on a map that a collector delivers, or give one property per item it found. A value that isn't a
-  string, or more than 32 entries, fails the rule. VEX is a set of properties that the CVE rules add; the core knows
+  so a rule can hand on a map that a collector delivers, or give one property per item it found. A key is 1 to 63
+  letters, digits, `-`, `_` or `.`, starting and ending with a letter or digit; a key outside that, a value that isn't
+  a string, or more than 32 entries, fails the rule. VEX is a set of properties that the CVE rules add; the core knows
   nothing of VEX and checks no property's value. Their spelling is the rule author's.
 - **What the CEL sees,** and nothing else:
   - each input by its name, standing for its record's `data`;
