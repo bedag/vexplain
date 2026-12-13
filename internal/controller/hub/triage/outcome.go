@@ -47,6 +47,7 @@ import (
 	agentprofile "github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/proposal"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
 )
@@ -659,7 +660,7 @@ func (s *submissions) Start(ctx context.Context) error {
 	}) != nil {
 		return nil
 	}
-	informer := cache.NewSharedIndexInformer(&cache.ListWatch{
+	informer := cache.NewSharedIndexInformer(fleetclient.InPages(&cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			list := &fleetv1alpha1.LedgerEntryList{}
 			err := s.hub.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit, Continue: options.Continue},
@@ -669,7 +670,7 @@ func (s *submissions) Start(ctx context.Context) error {
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			return s.hub.Watch(ctx, &fleetv1alpha1.LedgerEntryList{}, &client.ListOptions{Raw: &options}, submitted)
 		},
-	}, &fleetv1alpha1.LedgerEntry{}, 0, cache.Indexers{})
+	}), &fleetv1alpha1.LedgerEntry{}, 0, cache.Indexers{})
 	// Of an entry, the watch keeps its name and its Assessment: the output is the ledger's to read.
 	if err := informer.SetTransform(func(obj any) (any, error) {
 		if e, ok := obj.(*fleetv1alpha1.LedgerEntry); ok {

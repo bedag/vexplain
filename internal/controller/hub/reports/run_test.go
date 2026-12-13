@@ -39,7 +39,7 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/apitest"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 func TestAComparisonWaitsForTheResultsToSettle(t *testing.T) {
@@ -287,14 +287,14 @@ func ofClusterA() []string {
 	return names
 }
 
-// The informer streams a watch-list. On its fallback, its list reads the cluster's results in pages, and answers them
-// whole and trimmed, whatever limit the reflector asks for: client-go asks for none on a relist at a known version,
-// unless its first list came paged, and after a continue token expired, and takes the answer as the whole list. The hub
-// API server would build a list without a limit whole in its memory.
+// The informer's list reads the cluster's results in pages, and answers them whole and trimmed, whatever limit the
+// reflector asks for: client-go asks for none on a relist at a known version, unless its first list took more than one
+// page, and after a continue token expired, and takes the answer as the whole list. The hub API server would build a
+// list without a limit whole in its memory.
 func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	more := make([]fleetv1alpha1.Result, resultPage)
+	more := make([]fleetv1alpha1.Result, fleetclient.PageSize)
 	for i := range more {
 		deployment := *shop.DeepCopy()
 		deployment.Name = fmt.Sprintf("shop-%03d", i)
@@ -305,7 +305,7 @@ func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 	for _, r := range more {
 		want = append(want, nameOf(r))
 	}
-	lw := newBuilder(t, apitest.Paged(hub), spoke).listWatch()
+	lw := cache.ToListerWithContext(newBuilder(t, hub, spoke).listWatch())
 
 	first, err := lw.ListWithContext(t.Context(), metav1.ListOptions{ResourceVersion: "0", Limit: 2})
 	require.NoError(t, err)

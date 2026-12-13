@@ -46,6 +46,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
@@ -155,10 +156,10 @@ func metadataList() client.ObjectList {
 	return l
 }
 
-// listWatch lists and watches the hub's records into the lists that list returns. A list carries the reflector's limit
-// and continue token as its own, since a client's list options would otherwise replace them with none.
-func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption) *toolscache.ListWatch {
-	return &toolscache.ListWatch{
+// listWatch lists and watches the hub's records into the lists that list returns, in pages. A page carries its limit and
+// continue token as its own, since a client's list options would otherwise replace them with none.
+func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption) toolscache.ListerWatcher {
+	return fleetclient.InPages(&toolscache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			l := list()
 			err := h.hub.List(ctx, l, append(slices.Clip(opts),
@@ -168,7 +169,7 @@ func (h *Hub) listWatch(list func() client.ObjectList, opts ...client.ListOption
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			return h.hub.Watch(ctx, list(), append(slices.Clip(opts), &client.ListOptions{Raw: &options})...)
 		},
-	}
+	})
 }
 
 // beat takes a heartbeat into the catalog, an entry per stream, with the fields that its declaration's schemas mark, in

@@ -37,12 +37,12 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
-// The most objects that one list reads: results, and reports by their metadata, in pages of 500; whole reports in
-// pages of 50, since one report can take 8 MiB, and a page of them would press on the spoke's server.
+// The most objects that one list of reports reads: by their metadata, in pages of 500; whole, in pages of 50, since one
+// report can take 8 MiB, and a page of them would press on the spoke's server.
 const (
-	resultPage   = 500
 	metadataPage = 500
 	reportPage   = 50
 )
@@ -104,22 +104,16 @@ func (b *Builder) compare(ctx context.Context) error {
 func (b *Builder) results(ctx context.Context) (map[resourceRef][]fleetv1alpha1.Result, error) {
 	cluster := b.opts.Cluster
 	byResource := map[resourceRef][]fleetv1alpha1.Result{}
-	var next string
-	for {
-		var page fleetv1alpha1.ResultList
-		if err := b.opts.Results.List(ctx, &page, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster},
-			client.Limit(resultPage), client.Continue(next)); err != nil {
-			return nil, fmt.Errorf("list the hub's results: %w", err)
-		}
-		for _, r := range page.Items {
+	if err := fleetclient.ListResults(ctx, b.opts.Results, func(page []fleetv1alpha1.Result) {
+		for _, r := range page {
 			if ref := refOf(r.Resource); ref.Cluster == cluster {
 				byResource[ref] = append(byResource[ref], r)
 			}
 		}
-		if next = page.Continue; next == "" {
-			return byResource, nil
-		}
+	}, client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}); err != nil {
+		return nil, fmt.Errorf("list the hub's results: %w", err)
 	}
+	return byResource, nil
 }
 
 // failed drops what the last successful comparison left, so that the drift check queues the cluster, and returns err.

@@ -17,13 +17,20 @@ limitations under the License.
 package fleetclient
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -34,17 +41,18 @@ import (
 	"github.com/bedag/vexplain/internal/apitest"
 )
 
-// ListResults reads a playbook's results in pages, and hands each page on as it comes: one more result than a page
-// holds takes two.
-func TestListResultsReadsInPages(t *testing.T) {
+// hubWith starts a hub API server that holds n warn results of the playbook cves, and returns a client of it, whose
+// lists of Results must be paged, and the results' names.
+func hubWith(t *testing.T, n int) (client.WithWatch, []string) {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
 	c, err := client.NewWithWatch(servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100})),
 		client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
-	want := make([]string, pageSize+1)
-	for i := range want {
+	names := make([]string, n)
+	for i := range names {
 		r := fleetv1alpha1.Result{
 			Playbook: "cves", Subject: image, Finding: map[string]string{"vulnerabilityID": fmt.Sprintf("CVE-2026-%05d", i)},
 			Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
@@ -53,17 +61,153 @@ func TestListResultsReadsInPages(t *testing.T) {
 		}
 		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 		require.NoError(t, c.Create(t.Context(), &r))
-		want[i] = r.Name
+		names[i] = r.Name
 	}
+	return apitest.Paged(c), names
+}
 
+// ListResults reads a playbook's results in pages, and hands each page on as it comes: one more result than a page
+// holds takes two.
+func TestListResultsReadsInPages(t *testing.T) {
+	hub, want := hubWith(t, PageSize+1)
 	var pages []int
 	var got []string
-	require.NoError(t, ListResults(t.Context(), apitest.Paged(c), func(page []fleetv1alpha1.Result) {
+	require.NoError(t, ListResults(t.Context(), hub, func(page []fleetv1alpha1.Result) {
 		pages = append(pages, len(page))
 		for _, r := range page {
 			got = append(got, r.Name)
 		}
 	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: "cves"}))
-	require.Equal(t, []int{pageSize, 1}, pages)
+	require.Equal(t, []int{PageSize, 1}, pages)
 	require.ElementsMatch(t, want, got)
+}
+
+// recorder lists and watches the hub's results, and records the lists that it sends: their options, and the errors of
+// those that the hub refuses. Its first watch fails when failWatch is set, which makes an informer list again at the
+// version it knows, and its first list with a continue token fails as expired when expire is set, as one does after
+// the server restarted.
+type recorder struct {
+	hub       client.WithWatch
+	failWatch bool
+	expire    bool
+
+	mu      sync.Mutex
+	lists   []metav1.ListOptions
+	failed  []error
+	watches []metav1.ListOptions
+}
+
+func (r *recorder) listWatch() *cache.ListWatch {
+	return &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			r.mu.Lock()
+			r.lists = append(r.lists, options)
+			expire := r.expire && options.Continue != ""
+			if expire {
+				r.expire = false
+			}
+			r.mu.Unlock()
+			if expire {
+				return nil, apierrors.NewResourceExpired("the continue token is older than the server")
+			}
+			list := &fleetv1alpha1.ResultList{}
+			err := r.hub.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit, Continue: options.Continue})
+			if err != nil {
+				r.mu.Lock()
+				r.failed = append(r.failed, err)
+				r.mu.Unlock()
+			}
+			return list, err
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			r.mu.Lock()
+			r.watches = append(r.watches, options)
+			fail := r.failWatch && len(r.watches) == 1
+			r.mu.Unlock()
+			if fail {
+				return nil, errors.New("the first watch fails, so that the informer lists again")
+			}
+			return r.hub.Watch(ctx, &fleetv1alpha1.ResultList{}, &client.ListOptions{Raw: &options})
+		},
+	}
+}
+
+// run runs an informer of the hub's results through lw until the test ends.
+func run(t *testing.T, lw cache.ListerWatcher) cache.SharedIndexInformer {
+	t.Helper()
+	informer := cache.NewSharedIndexInformer(lw, &fleetv1alpha1.Result{}, 0, cache.Indexers{})
+	go informer.RunWithContext(t.Context())
+	return informer
+}
+
+// watchedAgain waits until r's informer has listed again and watches again, or until the hub refused a list.
+func (r *recorder) watchedAgain(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.watches) > 1 || len(r.failed) > 0
+	}, 30*time.Second, 50*time.Millisecond, "the informer watches again after it listed again")
+}
+
+// relisted says whether one of lists, after the first, lists again at a version that the informer knows, in pages.
+func relisted(lists []metav1.ListOptions) bool {
+	return slices.ContainsFunc(lists[1:], func(o metav1.ListOptions) bool {
+		return o.ResourceVersion != "" && o.ResourceVersion != "0" && o.Limit == PageSize
+	})
+}
+
+// With the watch-list off, an informer starts with a list in pages, not with a watch that sends the initial events,
+// and once that list took more than one page, client-go lists again at a version it knows in pages too.
+func TestAnInformerWithoutTheWatchListListsAgainInPages(t *testing.T) {
+	NoWatchList()
+	hub, want := hubWith(t, PageSize+1)
+	r := &recorder{hub: hub, failWatch: true}
+	informer := run(t, r.listWatch())
+
+	r.watchedAgain(t)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, options := range r.watches {
+		require.False(t, ptr.Deref(options.SendInitialEvents, false), "a watch-list: %+v", options)
+	}
+	require.Empty(t, r.failed, "every list carries a limit")
+	require.Equal(t, metav1.ListOptions{ResourceVersion: "0", Limit: PageSize}, r.lists[0], "the first list")
+	require.True(t, relisted(r.lists), "a list again at the version it knows, in pages: %+v", r.lists)
+	require.ElementsMatch(t, want, informer.GetStore().ListKeys())
+}
+
+// An informer whose first list took one page lists again at a version it knows in pages through InPages, where
+// client-go asks for no limit.
+func TestInPagesListsAgainInPagesAfterAFirstListOfOnePage(t *testing.T) {
+	NoWatchList()
+	hub, want := hubWith(t, 3)
+	r := &recorder{hub: hub, failWatch: true}
+	informer := run(t, InPages(r.listWatch()))
+
+	r.watchedAgain(t)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.Empty(t, r.failed, "every list carries a limit")
+	require.True(t, relisted(r.lists), "a list again at the version it knows, in pages: %+v", r.lists)
+	require.ElementsMatch(t, want, informer.GetStore().ListKeys())
+}
+
+// A continue token that expires in the middle of a list fails that list through InPages, and the informer lists again
+// from the newest version, in pages: client-go's pager would fall back to a list without a limit.
+func TestInPagesListsAgainInPagesAfterAContinueTokenExpired(t *testing.T) {
+	NoWatchList()
+	hub, want := hubWith(t, PageSize+1)
+	r := &recorder{hub: hub, expire: true}
+	informer := run(t, InPages(r.listWatch()))
+
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), informer.HasSynced))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.False(t, r.expire, "a continue token expired")
+	require.Empty(t, r.failed, "every list carries a limit")
+	require.True(t, slices.ContainsFunc(r.lists[1:], func(o metav1.ListOptions) bool {
+		return o.ResourceVersion == "" && o.Continue == "" && o.Limit == PageSize
+	}), "a list again from the newest version, in pages: %+v", r.lists)
+	require.ElementsMatch(t, want, informer.GetStore().ListKeys())
 }

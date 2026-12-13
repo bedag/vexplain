@@ -147,6 +147,8 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	if err != nil {
 		return fmt.Errorf("read the cluster's configuration: %w", err)
 	}
+	// Before any informer starts: vexplain's API servers keep no watch cache, and its informers list in pages.
+	fleetclient.NoWatchList()
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme: scheme,
 		Cache:  cacheOptions(o.operatorNamespace),
