@@ -118,3 +118,8 @@ func AssessmentsOfVerdicts(r reconcile.Reconciler, verdicts ...client.Object) []
 func NewAssessmentReconciler(c client.WithWatch, o Options, wake func(name string)) reconcile.Reconciler {
 	return &assessments{Client: c, reader: c, opts: o, handouts: newHandouts(), wake: wake}
 }
+
+// Apply is apply over the decision that decide gives for a, and says whether it changed a.
+func Apply(a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict, current bool) bool {
+	return apply(a, decide(a, selecting, current), "")
+}

@@ -294,8 +294,9 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 			a = judged(g, triageCVEs, images[0], vuln)
 			g.Expect(inForce(a)).To(And(HaveField("Status", metav1.ConditionTrue),
 				HaveField("Reason", triagev1alpha1.ReasonVerdict)))
-			g.Expect(a.Status.Verdict).To(HaveValue(Equal(triagev1alpha1.DecidingVerdict{Name: "e2e-triage-pass",
-				Outcome: triagev1alpha1.OutcomePass})))
+			g.Expect(a.Status.Verdict).To(HaveValue(And(HaveField("Name", "e2e-triage-pass"),
+				HaveField("Outcome", triagev1alpha1.OutcomePass),
+				HaveField("Message", HavePrefix("Checked against the distribution's advisory")))))
 		}).WithTimeout(triageTimeout).Should(Succeed())
 	})
 

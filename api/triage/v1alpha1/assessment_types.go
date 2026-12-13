@@ -221,6 +221,18 @@ type DecidingVerdict struct {
 	// outcome is the Verdict's outcome.
 	// +required
 	Outcome Outcome `json:"outcome,omitempty"`
+	// message is the Verdict's message, which says why.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	Message string `json:"message,omitempty"`
+	// properties are the facts that count with the decision: the Verdict's own, or the proposal's where the Verdict
+	// confirms it and sets none.
+	// +optional
+	// +kubebuilder:validation:MaxProperties=16
+	// +kubebuilder:validation:XValidation:rule="self.all(k, size(k) <= 63 && k.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$'))",message="every key is a name of at most 63 characters"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, size(self[k]) <= 1024)",message="every value is at most 1024 characters"
+	Properties map[string]string `json:"properties,omitempty"`
 }
 
 // AssessmentUsage counts what a run used.

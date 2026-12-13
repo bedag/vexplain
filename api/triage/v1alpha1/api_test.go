@@ -152,6 +152,8 @@ status:
   verdict:
     name: cve-2026-0001-fixed-in-bookworm
     outcome: Pass
+    message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
+    properties: {vex.status: not_affected, vex.justification: vulnerable_code_not_present}
   agentProfile: default
   model: model-a
   usage: {steps: 5, inputTokens: 14200, outputTokens: 1850, durationSeconds: 42}

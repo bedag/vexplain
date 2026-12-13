@@ -181,3 +181,34 @@ func TestAnUnknownOutcomeNeverPasses(t *testing.T) {
 	require.Zero(t, triage.Cautious(unknown, outcomeWarn))
 	require.Positive(t, triage.Cautious(unknown, outcomeFail))
 }
+
+func TestTheDecidingVerdictsMessageAndPropertiesAreWritten(t *testing.T) {
+	a, v := judgedWith(outcomePass), verdictOf("v", outcomeFail)
+	v.Spec.Message, v.Spec.Properties = "m", map[string]string{"a": "b"}
+	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{v}, true))
+	require.Equal(t, &triagev1alpha1.DecidingVerdict{Name: "v", Outcome: outcomeFail, Message: "m",
+		Properties: map[string]string{"a": "b"}}, a.Status.Verdict)
+}
+
+func TestAConfirmingVerdictWithoutPropertiesKeepsTheProposals(t *testing.T) {
+	fixed := map[string]string{"vex.status": "fixed"}
+	a := judgedWith(outcomePass)
+	a.Status.Proposal.Properties = fixed
+	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{verdictOf("v", outcomePass)}, true))
+	require.Equal(t, fixed, a.Status.Verdict.Properties)
+
+	// A Verdict that overrules the proposal doesn't carry its facts.
+	a = judgedWith(outcomeFail)
+	a.Status.Proposal.Properties = fixed
+	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{verdictOf("v", outcomePass)}, true))
+	require.Empty(t, a.Status.Verdict.Properties)
+}
+
+func TestAChangedMessageIsWrittenAgain(t *testing.T) {
+	a, v := judgedWith(outcomePass), verdictOf("v", outcomePass)
+	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{v}, true))
+	require.False(t, triage.Apply(a, []triagev1alpha1.Verdict{v}, true))
+	v.Spec.Message = "Changed."
+	require.True(t, triage.Apply(a, []triagev1alpha1.Verdict{v}, true))
+	require.Equal(t, "Changed.", a.Status.Verdict.Message)
+}

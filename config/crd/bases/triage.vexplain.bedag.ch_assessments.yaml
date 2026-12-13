@@ -418,6 +418,11 @@ spec:
                 description: verdict is the Verdict that decides the Assessment, if
                   one does, and what it says.
                 properties:
+                  message:
+                    description: message is the Verdict's message, which says why.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
                   name:
                     description: name is the Verdict's name.
                     maxLength: 253
@@ -431,7 +436,21 @@ spec:
                     - Warn
                     - Skip
                     type: string
+                  properties:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      properties are the facts that count with the decision: the Verdict's own, or the proposal's where the Verdict
+                      confirms it and sets none.
+                    maxProperties: 16
+                    type: object
+                    x-kubernetes-validations:
+                    - message: every key is a name of at most 63 characters
+                      rule: self.all(k, size(k) <= 63 && k.matches('^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$'))
+                    - message: every value is at most 1024 characters
+                      rule: self.all(k, size(self[k]) <= 1024)
                 required:
+                - message
                 - name
                 - outcome
                 type: object
