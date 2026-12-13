@@ -37,6 +37,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/prompt"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // The parts of a case that get_case writes into the ledger, as the arguments of its entries name them.
@@ -292,18 +293,18 @@ func inputHash(r *run) (string, error) {
 // finding. It is errNoResult for a case without a result, such as one whose finding is gone: its counts would be zeros
 // that nobody counted, over which a validation such as "no result fails" would hold.
 //
-// shortcut: it lists every result of the playbook about the subject, of every finding, since a Result has no label of
-// its finding; give it one when a subject's results show in the time of a call.
+// shortcut: it reads every result of the playbook about the subject, of every finding, in pages, since a Result has no
+// label of its finding; give it one when a subject's results show in the time of a call.
 func (s *Server) counted(ctx context.Context, r *run) (cases.Case, error) {
 	spec := r.assessment.Spec
 	c := cases.Case{Playbook: r.playbook.Name, Subject: spec.Subject, FindingKey: spec.FindingKey}
-	var results fleetv1alpha1.ResultList
-	if err := s.o.Hub.List(ctx, &results, client.MatchingLabels{
+	groups := cases.NewGroups(c.Playbook)
+	if err := fleetclient.ListResults(ctx, s.o.Hub, groups.Add, client.MatchingLabels{
 		fleetv1alpha1.LabelPlaybook: c.Playbook, fleetv1alpha1.LabelSubject: cases.Ref(c.Subject).LabelValue(),
 	}); err != nil {
 		return cases.Case{}, s.unavailable(ctx, "read the results of the case", err)
 	}
-	for _, grouped := range cases.Group(c.Playbook, results.Items) {
+	for _, grouped := range groups.Cases() {
 		if grouped.Name() == r.assessment.Name {
 			c.Results, c.Since = grouped.Results, grouped.Since
 			return c, nil

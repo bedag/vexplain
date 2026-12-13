@@ -14,11 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package fleetclient builds the client of the hub API server, for the hub's manager and for vexplain-mcp. It lives
-// apart from both, so that neither imports the other's packages for it.
+// Package fleetclient builds the client of the hub API server, and reads the hub's Results through it in pages, for the
+// hub's manager and for vexplain-mcp. It lives apart from both, so that neither imports the other's packages for it.
 package fleetclient
 
 import (
+	"context"
+	"slices"
+
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
@@ -37,4 +40,24 @@ func New(config *rest.Config, mapper meta.RESTMapper) (client.WithWatch, error) 
 		return nil, err
 	}
 	return client.NewWithWatch(config, client.Options{Scheme: scheme, Mapper: mapper})
+}
+
+// pageSize is the most Results that one list of ListResults reads.
+const pageSize = 500
+
+// ListResults lists the hub's Results that opts select, in pages, and hands each page to f as it comes. The hub API
+// server builds the reply to a list without a limit whole in its memory, so that a playbook's results on a fleet are
+// read only in pages, and folded into what the caller keeps of them.
+func ListResults(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), opts ...client.ListOption) error {
+	var next string
+	for {
+		var page fleetv1alpha1.ResultList
+		if err := r.List(ctx, &page, append(slices.Clip(opts), client.Limit(pageSize), client.Continue(next))...); err != nil {
+			return err
+		}
+		f(page.Items)
+		if next = page.Continue; next == "" {
+			return nil
+		}
+	}
 }

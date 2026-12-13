@@ -41,7 +41,9 @@ type Selection struct {
 // SelectCases is selectCases.
 func SelectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
 	results []fleetv1alpha1.Result) (Selection, error) {
-	s, err := selectCases(ctx, o, pb, inv, results)
+	groups := cases.NewGroups(pb.Name)
+	groups.Add(results)
+	s, err := selectCases(ctx, o, pb, inv, groups)
 	return Selection{Matched: s.matched, Impact: s.impact}, err
 }
 

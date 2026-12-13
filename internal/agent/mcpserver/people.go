@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +35,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // The people's view: a caller that is no runner, a person or a person's assistant, gets these tools. Each asks the
@@ -223,20 +225,16 @@ type openFinding struct {
 
 // listOpenFindings returns the playbook's warn results, grouped as cases, the case with the most warnings first.
 //
-// shortcut: it lists every result of the playbook and keeps those that warn, since a Result has no label of its
-// outcome; give it one when a playbook's results show in the time of a call.
+// shortcut: it reads every result of the playbook, in pages, and keeps those that warn, since a Result has no label of
+// its outcome; give it one when a playbook's results show in the time of a call.
 func (s *Server) listOpenFindings(ctx context.Context, args listArgs) (any, error) {
-	var results fleetv1alpha1.ResultList
-	if err := s.o.Hub.List(ctx, &results, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: args.Playbook}); err != nil {
+	groups := cases.NewGroups(args.Playbook)
+	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+		groups.Add(slices.DeleteFunc(page, func(r fleetv1alpha1.Result) bool { return r.Outcome != fleetv1alpha1.OutcomeWarn }))
+	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: args.Playbook}); err != nil {
 		return nil, s.unavailable(ctx, "read the results of the playbook", err)
 	}
-	var warns []fleetv1alpha1.Result
-	for _, r := range results.Items {
-		if r.Outcome == fleetv1alpha1.OutcomeWarn {
-			warns = append(warns, r)
-		}
-	}
-	open := cases.Group(args.Playbook, warns)
+	open := groups.Cases()
 	cases.Order(open)
 	found := struct {
 		Findings []openFinding `json:"findings"`

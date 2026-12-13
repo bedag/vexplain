@@ -18,6 +18,7 @@ package cases_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -194,4 +195,24 @@ func TestPropertyValuesAreDistinctAndSorted(t *testing.T) {
 	})
 	require.Equal(t, map[string][]string{urgency: {"critical", high, medium}, "vex.status": {"affected"}},
 		cs[0].Results.PropertyValues)
+}
+
+// Results added a page at a time make the cases that they make all at once, and Reach counts each cluster, namespace
+// and resource of the cases once, however many of them reach it: both findings of the design are on the same 200
+// Deployments.
+func TestResultsAddedInPagesMakeTheSameCases(t *testing.T) {
+	all := append(designs(key), designs(other)...)
+	g := cases.NewGroups(playbook)
+	for page := range slices.Chunk(all, 7) {
+		g.Add(page)
+	}
+	cs := g.Cases()
+	require.Equal(t, cases.Group(playbook, all), cs)
+	require.Equal(t, 199, cs[0].Results.Warn)
+	require.Equal(t, start.Add(time.Minute), cs[0].Since)
+
+	clusters, namespaces, resources := g.Reach(cs)
+	require.Equal(t, []int{3, 14, 200}, []int{clusters, namespaces, resources})
+	clusters, namespaces, resources = g.Reach(nil)
+	require.Equal(t, []int{0, 0, 0}, []int{clusters, namespaces, resources})
 }

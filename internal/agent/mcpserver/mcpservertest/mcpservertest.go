@@ -51,6 +51,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
+	"github.com/bedag/vexplain/internal/apitest"
 )
 
 // What the case of Default is made of.
@@ -228,8 +229,9 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 		require.NoError(t, add(scheme))
 	}
 	objects := append([]client.Object{setup.Assessment, setup.Playbook, setup.Profile, setup.Investigation}, setup.Objects...)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 	s := &Served{
-		Client:     fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(),
+		Client:     c,
 		Ledger:     ledger.NewMemory(),
 		Evidence:   &evidence.Fake{},
 		Clock:      clocktesting.NewFakePassiveClock(Start),
@@ -245,7 +247,7 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 		s.Evidence.Serve(evidenceType, served)
 	}
 	options := mcpserver.Options{
-		Client: s.Client, Reader: s.Client, Hub: s.Client, Ledger: s.Ledger, Evidence: s.Evidence,
+		Client: s.Client, Reader: s.Client, Hub: apitest.Paged(c), Ledger: s.Ledger, Evidence: s.Evidence,
 		BuiltinRunner: BuiltinRunner, OperatorNamespace: Namespace, Clock: s.Clock,
 		Disabled: func(context.Context) (bool, error) { return s.Disabled.Load(), nil },
 	}

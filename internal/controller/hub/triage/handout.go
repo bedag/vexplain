@@ -39,6 +39,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/identity"
 	agentprofile "github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
 )
@@ -234,11 +235,12 @@ func (r *assessments) ordered(ctx context.Context, queued []*triagev1alpha1.Asse
 			continue
 		}
 		read[pb] = true
-		var results fleetv1alpha1.ResultList
-		if err := r.opts.Hub.List(ctx, &results, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb}); err != nil {
+		groups := cases.NewGroups(pb)
+		if err := fleetclient.ListResults(ctx, r.opts.Hub, groups.Add,
+			client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb}); err != nil {
 			return nil, fmt.Errorf("list the results of the playbook %s: %w", pb, err)
 		}
-		for _, c := range cases.Group(pb, results.Items) {
+		for _, c := range groups.Cases() {
 			byName[c.Name()] = c
 		}
 	}

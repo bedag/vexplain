@@ -40,6 +40,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -68,10 +69,10 @@ var (
 	otherImage = collector.Ref{Group: imageKind.Group, Kind: imageKind.Kind, Name: "sha256:bb22"}
 )
 
-// hubAPI starts a hub API server for the test, and returns a client of it.
+// hubAPI starts a hub API server for the test, and returns a client of it whose lists of records must be paged.
 func hubAPI(t *testing.T) client.WithWatch {
 	t.Helper()
-	return clientOf(t, servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100})))
+	return apitest.Paged(clientOf(t, servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}))))
 }
 
 // clientOf returns a new client of the hub API server of config, as each process has its own.

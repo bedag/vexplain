@@ -117,59 +117,96 @@ type grouped struct {
 	values                          map[string]sets.Set[string]
 }
 
+// Groups groups a playbook's results into cases as they come, a page at a time. Of each case it keeps the counts and
+// the distinct clusters, namespaces, resources and property values, not the results.
+type Groups struct {
+	playbook string
+	byName   map[string]*grouped
+}
+
+// NewGroups returns the Groups of the playbook's results, without any yet.
+func NewGroups(playbook string) *Groups {
+	return &Groups{playbook: playbook, byName: map[string]*grouped{}}
+}
+
 // Group returns the cases of the playbook's results: one per subject and finding, in the order of their names.
 func Group(playbook string, results []fleetv1alpha1.Result) []Case {
-	byName := map[string]*grouped{}
+	g := NewGroups(playbook)
+	g.Add(results)
+	return g.Cases()
+}
+
+// Add counts the results into their cases.
+func (g *Groups) Add(results []fleetv1alpha1.Result) {
 	for _, r := range results {
-		c := Case{Playbook: playbook, Subject: subjectOf(r.Subject), FindingKey: r.Finding}
+		c := Case{Playbook: g.playbook, Subject: subjectOf(r.Subject), FindingKey: r.Finding}
 		if len(c.FindingKey) == 0 {
 			c.FindingKey = nil
 		}
-		g := byName[c.Name()]
-		if g == nil {
-			g = &grouped{Case: c, clusters: sets.New[string](), namespaces: sets.New[string](),
+		k := g.byName[c.Name()]
+		if k == nil {
+			k = &grouped{Case: c, clusters: sets.New[string](), namespaces: sets.New[string](),
 				resources: sets.New[string](), values: map[string]sets.Set[string]{}}
-			byName[c.Name()] = g
+			g.byName[c.Name()] = k
 		}
 		switch r.Outcome {
 		case fleetv1alpha1.OutcomePass:
-			g.Results.Pass++
+			k.Results.Pass++
 		case fleetv1alpha1.OutcomeFail:
-			g.Results.Fail++
+			k.Results.Fail++
 		case fleetv1alpha1.OutcomeWarn:
-			g.Results.Warn++
-			if g.Since.IsZero() || r.Time.Time.Before(g.Since) {
-				g.Since = r.Time.Time
+			k.Results.Warn++
+			if k.Since.IsZero() || r.Time.Time.Before(k.Since) {
+				k.Since = r.Time.Time
 			}
 		case fleetv1alpha1.OutcomeSkip:
-			g.Results.Skip++
+			k.Results.Skip++
 		default: // error, and an outcome this version doesn't know, which must never count as a pass
-			g.Results.Error++
+			k.Results.Error++
 		}
 		cluster := ptr.Deref(r.Resource.Cluster, "")
-		g.clusters.Insert(cluster)
+		k.clusters.Insert(cluster)
 		if namespace := ptr.Deref(r.Resource.Namespace, ""); namespace != "" {
-			g.namespaces.Insert(cluster + "/" + namespace)
+			k.namespaces.Insert(cluster + "/" + namespace)
 		}
-		g.resources.Insert(r.Resource.LabelValue())
+		k.resources.Insert(r.Resource.LabelValue())
 		for property, value := range r.Properties {
-			if g.values[property] == nil {
-				g.values[property] = sets.New[string]()
+			if k.values[property] == nil {
+				k.values[property] = sets.New[string]()
 			}
-			g.values[property].Insert(value)
+			k.values[property].Insert(value)
 		}
 	}
-	cases := make([]Case, 0, len(byName))
-	for _, name := range slices.Sorted(maps.Keys(byName)) {
-		g := byName[name]
-		g.Results.Clusters, g.Results.Namespaces, g.Results.Resources = g.clusters.Len(), g.namespaces.Len(), g.resources.Len()
-		g.Results.PropertyValues = make(map[string][]string, len(g.values))
-		for property, values := range g.values {
-			g.Results.PropertyValues[property] = sets.List(values)
+}
+
+// Cases returns the cases of the results added so far: one per subject and finding, in the order of their names.
+func (g *Groups) Cases() []Case {
+	cases := make([]Case, 0, len(g.byName))
+	for _, name := range slices.Sorted(maps.Keys(g.byName)) {
+		k := g.byName[name]
+		c := k.Case
+		c.Results.Clusters, c.Results.Namespaces, c.Results.Resources = k.clusters.Len(), k.namespaces.Len(), k.resources.Len()
+		c.Results.PropertyValues = make(map[string][]string, len(k.values))
+		for property, values := range k.values {
+			c.Results.PropertyValues[property] = sets.List(values)
 		}
-		cases = append(cases, g.Case)
+		cases = append(cases, c)
 	}
 	return cases
+}
+
+// Reach counts the clusters, namespaces and resources of the results of the cases, each once, however many of the
+// cases reach it. A namespace is told by its cluster, and a cluster-scoped resource has none.
+func (g *Groups) Reach(cs []Case) (clusters, namespaces, resources int) {
+	cl, ns, rs := sets.New[string](), sets.New[string](), sets.New[string]()
+	for _, c := range cs {
+		if k := g.byName[c.Name()]; k != nil {
+			maps.Copy(cl, k.clusters)
+			maps.Copy(ns, k.namespaces)
+			maps.Copy(rs, k.resources)
+		}
+	}
+	return cl.Len(), ns.Len(), rs.Len()
 }
 
 // Order sorts cases as an Investigation hands them out: the most warn resources first, then those in the most

@@ -21,11 +21,9 @@ import (
 	"fmt"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
@@ -49,7 +47,7 @@ func (e conditionError) Unwrap() error { return e.error }
 // whose answer nobody knows. A case whose finding a condition reads, and whose finding's record is gone or stale, isn't
 // selected, since nothing says whether the condition holds for it.
 func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
-	results []fleetv1alpha1.Result) (selection, error) {
+	groups *cases.Groups) (selection, error) {
 	if pb.Spec.Triage == nil {
 		return selection{}, conditionError{fmt.Errorf("the playbook %s has no triage section", pb.Name)}
 	}
@@ -61,7 +59,7 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 		readsFinding(inv.Spec.MatchConditions))
 
 	var matched []cases.Case
-	for _, c := range cases.Group(pb.Name, results) {
+	for _, c := range groups.Cases() {
 		if !c.Open() {
 			continue
 		}
@@ -83,7 +81,11 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 		}
 	}
 	cases.Order(matched)
-	return selection{matched: matched, impact: impactOf(matched, results)}, nil
+	// What the agent's judgement of the cases touches.
+	clusters, namespaces, resources := groups.Reach(matched)
+	return selection{matched: matched, impact: triagev1alpha1.InvestigationImpact{
+		Resources: ptr.To(int32(resources)), Namespaces: ptr.To(int32(namespaces)), Clusters: ptr.To(int32(clusters)),
+	}}, nil
 }
 
 // readsFinding says whether one of the conditions' expressions names the case's finding.
@@ -124,45 +126,6 @@ func withFinding(ctx context.Context, reader evidence.Reader, findings *configv1
 	}
 	c.Finding = finding
 	return true, nil
-}
-
-// impactOf counts the resources, namespaces and clusters of the results of the matched cases, each once, however many
-// cases reach it: what the agent's judgement of the cases touches. A namespace is told by its cluster, and a
-// cluster-scoped resource has none.
-func impactOf(matched []cases.Case, results []fleetv1alpha1.Result) triagev1alpha1.InvestigationImpact {
-	names := sets.New[string]()
-	for _, c := range matched {
-		names.Insert(c.Name())
-	}
-	resources, namespaces, clusters := sets.New[string](), sets.New[string](), sets.New[string]()
-	for _, r := range results {
-		subject := cases.Case{Playbook: r.Playbook, FindingKey: r.Finding}
-		if len(subject.FindingKey) == 0 {
-			subject.FindingKey = nil
-		}
-		subject.Subject = subjectOf(r.Subject)
-		if !names.Has(subject.Name()) {
-			continue
-		}
-		cluster := ptr.Deref(r.Resource.Cluster, "")
-		clusters.Insert(cluster)
-		if namespace := ptr.Deref(r.Resource.Namespace, ""); namespace != "" {
-			namespaces.Insert(cluster + "/" + namespace)
-		}
-		resources.Insert(r.Resource.LabelValue())
-	}
-	return triagev1alpha1.InvestigationImpact{
-		Resources: ptr.To(int32(resources.Len())), Namespaces: ptr.To(int32(namespaces.Len())),
-		Clusters: ptr.To(int32(clusters.Len())),
-	}
-}
-
-// subjectOf returns the subject that a result's ref names.
-func subjectOf(r fleetv1alpha1.ObjectRef) triagev1alpha1.Subject {
-	return triagev1alpha1.Subject{
-		Group: ptr.Deref(r.Group, ""), Kind: r.Kind, Cluster: nonEmpty(ptr.Deref(r.Cluster, "")),
-		Namespace: nonEmpty(ptr.Deref(r.Namespace, "")), Name: r.Name,
-	}
 }
 
 // nonEmpty returns a pointer to s, or nil for "", which names nothing.
