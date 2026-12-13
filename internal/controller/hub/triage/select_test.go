@@ -272,3 +272,20 @@ func TestAFindingFieldThatIsNoLabelKeyGetsNoLabel(t *testing.T) {
 	require.NotEqual(t, long, triagev1alpha1.LabelValue(long))
 	require.Equal(t, 1, strings.Count(out.String(), "_internal"), out.String())
 }
+
+func TestACaseThatOnlyWaitsForEvidenceIsNotHandedOut(t *testing.T) {
+	waiting := resultOf("cves", imageRef("a"), nil, workload(cluster1, "team-a", "shop"), warn)
+	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "evidence.example"}
+	pb, inv := triagePlaybook("cves"), investigationOf()
+
+	got, err := triage.SelectCases(t.Context(), triage.Options{Evidence: &evidence.Fake{}}, pb, inv,
+		[]fleetv1alpha1.Result{waiting})
+	require.NoError(t, err)
+	require.Empty(t, got.Matched)
+
+	waiting.Properties = nil
+	got, err = triage.SelectCases(t.Context(), triage.Options{Evidence: &evidence.Fake{}}, pb, inv,
+		[]fleetv1alpha1.Result{waiting})
+	require.NoError(t, err)
+	require.Equal(t, []string{nameOfImage("a")}, names(got.Matched))
+}
