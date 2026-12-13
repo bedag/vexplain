@@ -524,7 +524,8 @@ func TestAnUnknownOutcomeFromEvidenceFails(t *testing.T) {
 	rule := mustCompile(t, configv1alpha1.RuleSpec{
 		Inputs: []configv1alpha1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
 	}, rules.Declarations{})
-	_, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{triageName: {Data: map[string]any{"outcome": "Accepted"}}})
+	_, err := rule.Evaluate(t.Context(), nil,
+		map[string]rules.Value{triageName: {Data: map[string]any{"outcome": "Accepted"}}})
 	require.ErrorContains(t, err, "spec.outcomeExpression")
 	require.ErrorContains(t, err, "Accepted")
 }
@@ -544,18 +545,29 @@ func TestPropertiesComeFromOneMap(t *testing.T) {
 	fromEvidence := mustCompile(t, configv1alpha1.RuleSpec{
 		Inputs: []configv1alpha1.RuleInput{in}, Condition: always, PropertiesExpression: ptr.To("input.v"),
 	}, rules.Declarations{})
-	many := map[string]any{}
-	for i := range rules.MaxProperties + 1 {
-		many[fmt.Sprintf("k%d", i)] = "v"
+	eval := func(v any) (rules.Evaluation, error) {
+		return fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": v}}})
 	}
-	_, err = fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": many}}})
+	entries := func(n int) map[string]any {
+		m := map[string]any{}
+		for i := range n {
+			m[fmt.Sprintf("k%d", i)] = "v"
+		}
+		return m
+	}
+	got, err = eval(entries(rules.MaxProperties))
+	require.NoError(t, err, "exactly the limit passes")
+	require.Len(t, got.Properties, rules.MaxProperties)
+	_, err = eval(entries(rules.MaxProperties + 1))
 	require.ErrorContains(t, err, "spec.propertiesExpression")
 
-	_, err = fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": map[string]any{"k": 1}}}})
+	_, err = eval(map[string]any{"k": 1})
 	require.ErrorContains(t, err, "spec.propertiesExpression")
 
-	for key, ok := range map[string]bool{strings.Repeat("k", 63): true, strings.Repeat("k", 64): false, "a b": false, "": false, "-a": false} {
-		_, err = fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": map[string]any{key: "x"}}}})
+	for key, ok := range map[string]bool{
+		strings.Repeat("k", 63): true, strings.Repeat("k", 64): false, "a b": false, "": false, "-a": false,
+	} {
+		_, err = eval(map[string]any{key: "x"})
 		if ok {
 			require.NoError(t, err, key)
 		} else {
@@ -563,13 +575,19 @@ func TestPropertiesComeFromOneMap(t *testing.T) {
 			require.ErrorContains(t, err, fmt.Sprintf("%q", key))
 		}
 	}
+
+	// Two bad keys give the same message every run, the first in sorted order, so that a Result isn't rewritten.
+	for range 20 {
+		_, err = eval(map[string]any{"b b": "x", "a a": "x", "c c": "x"})
+		require.ErrorContains(t, err, `"a a"`)
+	}
 }
 
 func TestTheOldFieldsAreRefused(t *testing.T) {
 	_, err := rules.Compile(configv1alpha1.RuleSpec{Condition: always, Outcome: ptr.To(configv1alpha1.RuleOutcomePass)},
 		rules.Declarations{})
-	require.ErrorContains(t, err, "spec.outcome is replaced by spec.outcomeExpression")
+	require.ErrorContains(t, err, "spec.outcome is replaced by spec.outcomeExpression: remove spec.outcome")
 	_, err = rules.Compile(configv1alpha1.RuleSpec{Condition: always,
 		Properties: []configv1alpha1.RuleProperty{{Key: "k", ValueExpression: "'v'"}}}, rules.Declarations{})
-	require.ErrorContains(t, err, "spec.properties is replaced by spec.propertiesExpression")
+	require.ErrorContains(t, err, "spec.properties is replaced by spec.propertiesExpression: remove spec.properties")
 }

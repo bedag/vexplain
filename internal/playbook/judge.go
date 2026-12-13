@@ -70,7 +70,7 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 		if err != nil {
 			return Judgement{}, err
 		}
-		return Judgement{Verdicts: found, NextExpiry: j.nextExpiry}, nil
+		return Judgement{Verdicts: withinLimit(found), NextExpiry: j.nextExpiry}, nil
 	}
 	once := map[int]result{} // for the one finding, which is the subject itself
 	for _, resource := range in.Resources {
@@ -80,7 +80,21 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 		}
 		verdicts = append(verdicts, v)
 	}
-	return Judgement{Verdicts: verdicts, NextExpiry: j.nextExpiry}, nil
+	return Judgement{Verdicts: withinLimit(verdicts), NextExpiry: j.nextExpiry}, nil
+}
+
+// withinLimit turns each verdict with more properties than a Result holds into an error with none: the API server
+// refuses such a Result on every retry, which would freeze the subject's other Results too. It runs once the
+// properties are final, after every rule and the engine's own additions.
+func withinLimit(verdicts []Verdict) []Verdict {
+	for i, v := range verdicts {
+		if len(v.Properties) > fleetv1alpha1.MaxResultProperties {
+			verdicts[i].Outcome, verdicts[i].Rule, verdicts[i].Properties = fleetv1alpha1.OutcomeError, "", nil
+			verdicts[i].Message = fmt.Sprintf("the finding has %d properties, more than the %d properties of a result",
+				len(v.Properties), fleetv1alpha1.MaxResultProperties)
+		}
+	}
+	return verdicts
 }
 
 // judgement is one call of Judge.

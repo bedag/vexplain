@@ -36,6 +36,10 @@ const (
 	LabelCluster = "fleet.vexplain.bedag.ch/cluster"
 )
 
+// MaxResultProperties is the most properties that a Result holds. The marker on Result.Properties can't read a
+// constant, so the two are kept equal by hand.
+const MaxResultProperties = 512
+
 // PropertyMissingEvidence is the property of a warn that the engine holds open for missing or stale evidence. Its value
 // is the type whose record is missing or stale. The engine's value wins over a rule's.
 const PropertyMissingEvidence = "missingEvidence"

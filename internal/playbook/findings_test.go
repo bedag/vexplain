@@ -199,7 +199,8 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 	f := cves()
 	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
 	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
-	f.rules[playbooktest.MitigatedByConfig].Spec.PropertiesExpression = propertiesOf(property("vex.status", "'not_affected'"))
+	f.rules[playbooktest.MitigatedByConfig].Spec.PropertiesExpression = propertiesOf(
+		property("vex.status", "'not_affected'"))
 	f.rules[notedRule] = noteOf(nil, "true", property("note", "'kept'"))
 	stale := func(r playbook.Record) playbook.Record {
 		r.Time = now.Add(-2 * time.Hour)

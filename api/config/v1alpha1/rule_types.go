@@ -132,7 +132,8 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	Condition string `json:"condition,omitempty"`
-	// outcome is replaced by outcomeExpression. A rule that sets it is refused.
+	// outcome is replaced by outcomeExpression. A rule that sets it doesn't compile, and its playbooks turn not
+	// Ready.
 	//
 	// Deprecated: use outcomeExpression.
 	// +optional
@@ -149,7 +150,8 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	MessageExpression *string `json:"messageExpression,omitempty"`
-	// properties is replaced by propertiesExpression. A rule that sets it is refused.
+	// properties is replaced by propertiesExpression. A rule that sets it doesn't compile, and its playbooks turn not
+	// Ready.
 	//
 	// Deprecated: use propertiesExpression.
 	// +optional

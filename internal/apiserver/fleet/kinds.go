@@ -141,7 +141,8 @@ func Kinds() []registry.Kind {
 				errs = append(errs, field.Invalid(field.NewPath("metadata", "name"), r.Name,
 					"must be the playbook's name, a dash and 40 lowercase hex digits"))
 			}
-			// openapi-gen writes no propertyNames, so the keys' bound, a rule's propertiesExpression and the Playbook's own, is held here.
+			// openapi-gen writes no propertyNames, so the keys' bound, a rule's propertiesExpression and the Playbook's
+			// own, is held here.
 			for name, m := range map[string]map[string]string{"properties": r.Properties, "finding": r.Finding} {
 				for k := range m {
 					if len(k) > maxKeyLength {

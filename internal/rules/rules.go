@@ -115,10 +115,10 @@ type named struct {
 // Compile compiles a rule's expressions as a ValidatingAdmissionPolicy compiles its own. Its error is one line.
 func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 	if spec.Outcome != nil { //nolint:staticcheck // refusing the field is its use
-		return nil, errors.New("spec.outcome is replaced by spec.outcomeExpression")
+		return nil, errors.New("spec.outcome is replaced by spec.outcomeExpression: remove spec.outcome")
 	}
 	if spec.Properties != nil { //nolint:staticcheck // refusing the field is its use
-		return nil, errors.New("spec.properties is replaced by spec.propertiesExpression")
+		return nil, errors.New("spec.properties is replaced by spec.propertiesExpression: remove spec.properties")
 	}
 	r := &Rule{
 		inputs:        make(map[string]input, len(spec.Inputs)),
@@ -493,9 +493,15 @@ func (ev *evaluation) properties(e expression) (map[string]string, error) {
 	if n := m.Size().(types.Int); n > MaxProperties {
 		return nil, fmt.Errorf("%s: gives %d entries, more than %d", e.field, n, MaxProperties)
 	}
-	out := map[string]string{}
+	// Sorted, so that a map with several bad entries names the same one every run: the message is part of a Result,
+	// which is rewritten whenever it changes.
+	var keys []ref.Val
 	for it := m.Iterator(); it.HasNext() == types.True; {
-		k := it.Next()
+		keys = append(keys, it.Next())
+	}
+	slices.SortFunc(keys, func(a, b ref.Val) int { return strings.Compare(fmt.Sprint(a.Value()), fmt.Sprint(b.Value())) })
+	out := map[string]string{}
+	for _, k := range keys {
 		key, ok := k.(types.String)
 		if !ok {
 			return nil, fmt.Errorf("%s: gives a key of %s, not string", e.field, k.Type().TypeName())

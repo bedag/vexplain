@@ -68,8 +68,8 @@ type Results interface {
 	// Replace makes the stored results of the playbook name and subject exactly results: it creates the missing,
 	// updates the changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an
 	// unchanged one, which keeps its time. The stored results of the resources in keep stay as they are, but for the
-	// pass or skip of one with a Kept.HeldOpen, which becomes a warn that says it, made at now; nothing of a kept
-	// resource is deleted.
+	// pass or skip of one with a Kept.HeldOpen, which becomes a warn that says it, with Kept.MissingEvidence as its
+	// property missingEvidence, made at now; nothing of a kept resource is deleted.
 	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []Kept,
 		now time.Time) error
 }

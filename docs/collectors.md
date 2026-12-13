@@ -537,7 +537,8 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
 - **A property key is 1 to 63 letters, digits, `-`, `_` or `.`,** starting and ending with a letter or digit. A key
   outside that, a value that isn't a string, or more than 32 entries fails the rule.
 - **A warn that the engine holds open for missing or stale evidence** carries the property `missingEvidence`, with the
-  type whose record is missing or stale.
+  type whose record is missing or stale. The key is the engine's: a rule's value for it is dropped or
+  overwritten.
 
 ## Limits
 

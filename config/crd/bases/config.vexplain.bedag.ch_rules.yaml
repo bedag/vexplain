@@ -125,7 +125,8 @@ spec:
                 type: string
               outcome:
                 description: |-
-                  outcome is replaced by outcomeExpression. A rule that sets it is refused.
+                  outcome is replaced by outcomeExpression. A rule that sets it doesn't compile, and its playbooks turn not
+                  Ready.
 
                   Deprecated: use outcomeExpression.
                 enum:
@@ -144,7 +145,8 @@ spec:
                 type: string
               properties:
                 description: |-
-                  properties is replaced by propertiesExpression. A rule that sets it is refused.
+                  properties is replaced by propertiesExpression. A rule that sets it doesn't compile, and its playbooks turn not
+                  Ready.
 
                   Deprecated: use propertiesExpression.
                 items:

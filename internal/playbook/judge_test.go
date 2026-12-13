@@ -134,7 +134,8 @@ func viewerEvidence(t *testing.T) *playbooktest.Evidence {
 // ruleOf is a Rule towards outcome over inputs.
 func ruleOf(outcome configv1alpha1.RuleOutcome, condition, message string, inputs ...configv1alpha1.RuleInput) *configv1alpha1.Rule {
 	return &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
-		Inputs: inputs, Condition: condition, OutcomeExpression: ptr.To("'" + string(outcome) + "'"), MessageExpression: &message,
+		Inputs: inputs, Condition: condition, OutcomeExpression: ptr.To("'" + string(outcome) + "'"),
+		MessageExpression: &message,
 	}}
 }
 
@@ -371,6 +372,26 @@ func TestAFailingNoteEndsTheWalkAndKeepsOnlyTheNotesProperties(t *testing.T) {
 		Message:    "the rule broken-note failed: spec.condition: no such key: noSuchField",
 		Properties: urgentThenCalm(),
 	}, f.verdict(t, viewerEvidence(t), viewer))
+}
+
+// A Result takes at most MaxResultProperties properties, and the API server refuses one with more on every retry, so a
+// verdict whose notes add up to more is an error, with no properties.
+func TestTooManyPropertiesAreAnError(t *testing.T) {
+	names := []string{playbooktest.ReadOnly}
+	f := review(names...)
+	for i := range fleetv1alpha1.MaxResultProperties/32 + 1 { // 17 notes of 32 keys each, none alike
+		entries := make([]string, 32)
+		for k := range entries {
+			entries[k] = property(fmt.Sprintf("note%d.key%d", i, k), "'x'")
+		}
+		name := fmt.Sprintf("note-%d", i)
+		f.rules[name] = noteOf(nil, "true", entries...)
+		f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: name})
+	}
+	got := f.verdict(t, viewerEvidence(t), viewer)
+	require.Equal(t, failure, got.Outcome)
+	require.Nil(t, got.Properties)
+	require.Contains(t, got.Message, "more than the 512 properties of a result")
 }
 
 func TestAMissingOrStaleInputDoesntSettle(t *testing.T) {
@@ -623,6 +644,12 @@ func TestSeveralRecordsTakeTheMostCautiousOutcome(t *testing.T) {
 	require.Equal(t, settlesNothing, f.verdict(t, verdicts("Pass", ""), viewer),
 		"a pass from one record alone settles nothing and adds nothing")
 	require.Equal(t, settlesNothing, f.verdict(t, verdicts("", "Pass"), viewer), "nor makes the rule a note")
+	// A record without a verdict at all errors the expression for it, which holds nothing: a pass needs every record.
+	fromB := record(t, viewer, "b", viewerGrants)
+	fromB.Cluster = clusterB
+	noVerdict := &playbooktest.Evidence{}
+	noVerdict.Set(playbooktest.Grants, record(t, viewer, "a", verdictGrants("Pass")), fromB)
+	require.Equal(t, settlesNothing, f.verdict(t, noVerdict, viewer), "a pass beside a record without a verdict")
 }
 
 // A record that is stale beside one that is fresh could give a fail: it keeps an outcome from evidence from settling
