@@ -188,6 +188,7 @@ const (
 	urgent              = "urgent"
 	calm                = "calm"
 	quiet               = "quiet"
+	fromVerdict         = "from-verdict"
 )
 
 // testRules are playbooktest's Rules and those of these tests, by name. None reads the finding, since the playbooks
@@ -214,8 +215,43 @@ func testRules() map[string]*configv1alpha1.Rule {
 		urgent:     noteOf(nil, "true", property(urgency, "'high'")),
 		calm:       noteOf(nil, "true", property(urgency, "'low'"), property(team, "'a'")),
 		quiet:      noteOf(nil, "false", property("owner", "'nobody'")),
+		// Its outcome reads evidence: the verdict that the grants hold, when they hold one.
+		fromVerdict: {Spec: configv1alpha1.RuleSpec{
+			Inputs: []configv1alpha1.RuleInput{grantsInput}, Condition: "has(role.verdict)",
+			OutcomeExpression:    ptr.To("role.verdict"),
+			MessageExpression:    ptr.To("'the verdict of ' + meta.role.source"),
+			PropertiesExpression: propertiesOf(property("verdict.source", "meta.role.source")),
+		}},
 	})
 	return all
+}
+
+// verdictGrants are the viewer's grants with verdict, which from-verdict gives as its outcome.
+func verdictGrants(verdict string) string {
+	return `{"platformDefault": false, "rules": [{"verbs": ["get", "list"], "resources": ["pods", "secrets"]}], ` +
+		`"verdict": "` + verdict + `"}`
+}
+
+// verdictEvidence holds the viewer's grants with verdict, from rbac.
+func verdictEvidence(t *testing.T, verdict string) *playbooktest.Evidence {
+	t.Helper()
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.Grants, record(t, viewer, rbac, verdictGrants(verdict)))
+	return ev
+}
+
+// fromVerdictGives is what from-verdict gives as outcome, from the grants of source.
+func fromVerdictGives(outcome fleetv1alpha1.Outcome, source string) playbook.Verdict {
+	return playbook.Verdict{
+		Resource: viewer, Outcome: outcome, Rule: fromVerdict, Message: "the verdict of " + source,
+		Properties: map[string]string{"verdict.source": source},
+	}
+}
+
+// fromVerdictCantRun is the warn of a finding that from-verdict held open, without a fresh record of the grants.
+var fromVerdictCantRun = playbook.Verdict{
+	Resource: viewer, Outcome: warn, Rule: fromVerdict,
+	Message: "held open: from-verdict couldn't run: no fresh record of example.grants.v1alpha1",
 }
 
 // urgentThenCalm is what the notes urgent and then calm set: each key with its first value.
@@ -509,6 +545,144 @@ func TestAnErrorInAnyCombinationFailsTheRule(t *testing.T) {
 		Resource: viewer, Outcome: failure, Rule: allVerbs,
 		Message: "the rule all-verbs failed: spec.condition: no such key: rules",
 	}, review(allVerbs).verdict(t, ev, viewer), "a fail that holds for a, and b fails")
+}
+
+// The evidence that an outcome from evidence lacks could give a fail.
+func TestAnOutcomeFromEvidenceThatCantRunHoldsPassesOpen(t *testing.T) {
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.Attest, record(t, viewer, "attest", `{"verdict": "good"}`))
+	require.Equal(t, fromVerdictCantRun, review(fromVerdict, attested).verdict(t, ev, viewer))
+}
+
+func TestAnOutcomeFromEvidenceSettles(t *testing.T) {
+	// broken, were it to run, would make the finding error.
+	require.Equal(t, fromVerdictGives(fail, rbac),
+		review(fromVerdict, broken).verdict(t, verdictEvidence(t, "Fail"), viewer))
+}
+
+// attested-bad, before it, has no attestation to read.
+func TestAnOutcomeFromEvidenceAfterARuleThatCantRun(t *testing.T) {
+	f := review(attestedBad, fromVerdict)
+	require.Equal(t, playbook.Verdict{
+		Resource: viewer, Outcome: warn, Rule: attestedBad,
+		Message: "held open: attested-bad couldn't run: no fresh record of example.attest.v1alpha1",
+	}, f.verdict(t, verdictEvidence(t, "Pass"), viewer), "a pass is held open")
+	require.Equal(t, fromVerdictGives(fail, rbac), f.verdict(t, verdictEvidence(t, "Fail"), viewer), "a fail stands")
+}
+
+func TestAnEmptyOutcomeIsANote(t *testing.T) {
+	want := viewerPasses
+	want.Properties = fromVerdictGives(pass, rbac).Properties
+	require.Equal(t, want, review(fromVerdict, playbooktest.ReadOnly).verdict(t, verdictEvidence(t, ""), viewer))
+}
+
+// It may be a note for a finding that a rule before it settled.
+func TestAnOutcomeFromEvidenceRunsAfterASettle(t *testing.T) {
+	f := review(fromVerdict, playbooktest.Affected)
+	f.pb.Spec.Rules[1].Priority = ptr.To[int32](10)
+
+	want := affectedOn(viewer)
+	want.Properties = fromVerdictGives(pass, rbac).Properties
+	require.Equal(t, want, f.verdict(t, verdictEvidence(t, ""), viewer), "an empty outcome's properties join")
+	require.Equal(t, affectedOn(viewer), f.verdict(t, verdictEvidence(t, "Pass"), viewer),
+		"an outcome counts for nothing")
+}
+
+func TestSeveralRecordsTakeTheMostCautiousOutcome(t *testing.T) {
+	// verdicts are the viewer's grants with verdict a, from source a in cluster-a, and with b, from b in cluster-b.
+	verdicts := func(a, b string) *playbooktest.Evidence {
+		fromB := record(t, viewer, "b", verdictGrants(b))
+		fromB.Cluster = clusterB
+		ev := &playbooktest.Evidence{}
+		ev.Set(playbooktest.Grants, record(t, viewer, "a", verdictGrants(a)), fromB)
+		return ev
+	}
+	f := review(fromVerdict)
+	require.Equal(t, fromVerdictGives(warn, "b"), f.verdict(t, verdicts("Pass", "Warn"), viewer),
+		"a warn that one record gives, with that record's message")
+	require.Equal(t, fromVerdictGives(fail, "b"), f.verdict(t, verdicts("Warn", "Fail"), viewer), "fail before warn")
+	require.Equal(t, fromVerdictGives(pass, "a"), f.verdict(t, verdicts("Pass", "Pass"), viewer),
+		"a pass that every record gives, with the first record's message")
+	settlesNothing := playbook.Verdict{Resource: viewer, Outcome: warn, Message: unsettled}
+	require.Equal(t, settlesNothing, f.verdict(t, verdicts("Pass", ""), viewer),
+		"a pass from one record alone settles nothing and adds nothing")
+	require.Equal(t, settlesNothing, f.verdict(t, verdicts("", "Pass"), viewer), "nor makes the rule a note")
+}
+
+// A record that is stale beside one that is fresh could give a fail: it keeps an outcome from evidence from settling
+// towards pass and from being a note, and holds the passes after it open, but a fail or warn that the fresh record
+// gives settles.
+func TestAnOutcomeFromEvidenceBesideAStaleRecordHoldsPassesOpen(t *testing.T) {
+	f := review(fromVerdict, attested)
+	f.catalog.SetMaxAge(playbooktest.Grants, time.Hour)
+	for _, tc := range []struct {
+		name, verdict string // of the fresh record
+		want          playbook.Verdict
+	}{
+		{"an empty outcome", "", fromVerdictCantRun},
+		{"a pass", "Pass", fromVerdictCantRun},
+		{"a warn", "Warn", fromVerdictGives(warn, "a")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := record(t, viewer, "b", verdictGrants(tc.verdict))
+			stale.Cluster, stale.Time = clusterB, now.Add(-2*time.Hour)
+			ev := &playbooktest.Evidence{}
+			ev.Set(playbooktest.Grants, record(t, viewer, "a", verdictGrants(tc.verdict)), stale)
+			ev.Set(playbooktest.Attest, record(t, viewer, "attest", `{"verdict": "good"}`))
+			require.Equal(t, tc.want, f.verdict(t, ev, viewer))
+		})
+	}
+}
+
+// An outcome that isn't one fails the rule, so the finding is error, never pass.
+func TestAnUnknownOutcomeIsAnError(t *testing.T) {
+	require.Equal(t, playbook.Verdict{
+		Resource: viewer, Outcome: failure, Rule: fromVerdict,
+		Message: `the rule from-verdict failed: spec.outcomeExpression: gives "Accepted", ` +
+			`not one of Pass, Fail, Skip, Warn or ''`,
+	}, review(fromVerdict, playbooktest.ReadOnly).verdict(t, verdictEvidence(t, "Accepted"), viewer))
+}
+
+// CEL's maps are equal only with the same keys, so a rule that names a case by a key literal without one of the key's
+// fields finds no case for the finding.
+func TestAKeyLiteralThatLeavesOutAFieldMatchesNoCase(t *testing.T) {
+	const triageType, triageRule = "example.triage.v1alpha1", "triage"
+	shop := deploymentRef(clusterA, "shop")
+	f := cves()
+	f.pb.Spec.Findings.Key = []string{"a", "b"}
+	f.pb.Spec.Rules = entries([]string{triageRule})
+	f.catalog.SetType(triageType, about(playbooktest.Image))
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.VulnerablePackages,
+		findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(`{"a": "1", "b": "2"}`)))
+	ev.Set(triageType, record(t, image, "triage", `{"cases": [{"playbook": "p", "findingKey": {"a": "1", "b": "2"}, `+
+		`"outcome": "Pass", "message": "decided by a person"}]}`))
+	own := ownResult(shop, pass, "1 finding; the findings source covers 100% of the subject", listedProps("1", "100"))
+	finding := map[string]string{"a": "1", "b": "2"}
+	for _, tc := range []struct {
+		name, key string
+		want      playbook.Verdict
+	}{
+		{"without a field", "{'a': finding.a}",
+			playbook.Verdict{Finding: finding, Resource: shop, Outcome: warn, Message: unsettled}},
+		{"with every field", "{'a': finding.a, 'b': finding.b}", playbook.Verdict{
+			Finding: finding, Resource: shop, Outcome: pass, Rule: triageRule, Message: "decided by a person",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.rules[triageRule] = &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
+				Inputs: []configv1alpha1.RuleInput{{Name: "triage", Type: triageType}},
+				Variables: []configv1alpha1.RuleVariable{{
+					Name:       "mine",
+					Expression: "triage.cases.filter(c, c.playbook == 'p' && c.findingKey == " + tc.key + ")",
+				}},
+				Condition:         "size(variables.mine) == 1",
+				OutcomeExpression: ptr.To("variables.mine[0].outcome"),
+				MessageExpression: ptr.To("variables.mine[0].message"),
+			}}
+			require.Equal(t, []playbook.Verdict{own, tc.want}, f.judge(t, ev, image, shop).Verdicts)
+		})
+	}
 }
 
 func TestTooManyCombinationsIsAnErrorThatNamesTheLimit(t *testing.T) {

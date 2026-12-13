@@ -92,19 +92,21 @@ type judgement struct {
 
 // result is what one rule gives for one finding on one resource, over every combination of its records.
 type result struct {
-	held bool
+	held    bool
+	outcome configv1alpha1.RuleOutcome // when held; "" for a note
 	// lacking is the input that the first combination lacking one misses; the zero lack when none lacks one.
 	lacking lack
 	// failed is the message of a rule that failed: its CEL failed, or it hit a limit; "" when it didn't.
 	failed     string
-	message    string            // of the first combination that held
-	properties map[string]string // of the first combination that held
+	message    string            // of the first combination that held with the outcome
+	properties map[string]string // of the first combination that held with the outcome
 }
 
-// walk runs the rules in order for one finding on one resource, until the first that settles, and the notes after it.
-// key is the finding's key, which the verdict holds; nil for the subject as its one finding. once holds the results of
-// the rules that run once per finding, by their place in the order. Besides the verdict, it returns the notes'
-// properties, which are all that a verdict held open keeps.
+// walk runs the rules in order for one finding on one resource, until the first that settles, and after it the notes
+// and the rules whose outcome reads evidence, which may be notes for the finding. key is the finding's key, which the
+// verdict holds; nil for the subject as its one finding. once holds the results of the rules that run once per
+// finding, by their place in the order. Besides the verdict, it returns the notes' properties, which are all that a
+// verdict held open keeps.
 func (j *judgement) walk(ctx context.Context, finding any, key map[string]string, resource Ref, once map[int]result) (Verdict, map[string]string, error) {
 	v := Verdict{Finding: maps.Clone(key), Resource: resource}
 	settled := false
@@ -136,18 +138,20 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 			v.Outcome, v.Rule, v.Message, v.Properties = fleetv1alpha1.OutcomeError, s.name, r.failed, notes
 			return v, notes, nil
 		case !r.held:
-			if blind == "" && r.lacking != (lack{}) && towardsFailOrWarn(s.outcome) {
+			if blind == "" && r.lacking != (lack{}) && towardsFailOrWarn(s) {
 				blind, lacked = s.name, r.lacking
 			}
-		case s.outcome == "":
+		case r.outcome == "":
 			v.Properties = addNew(v.Properties, r.properties)
 			notes = addNew(notes, r.properties)
-		case blind != "" && !towardsFailOrWarn(s.outcome):
+		case settled:
+			// An outcome from evidence counts for nothing once a rule before it settled the finding.
+		case blind != "" && caution(r.outcome) == 0:
 			// A pass or skip held open leaves out its properties, which would contradict an open finding.
 			settled = true
 		default:
 			settled = true
-			v.Outcome, v.Rule, v.Message = outcome(s.outcome), s.name, r.message
+			v.Outcome, v.Rule, v.Message = outcome(r.outcome), s.name, r.message
 			v.Properties = addNew(v.Properties, r.properties)
 		}
 	}
@@ -177,9 +181,22 @@ func outcome(o configv1alpha1.RuleOutcome) fleetv1alpha1.Outcome {
 	return fleetv1alpha1.OutcomeError
 }
 
-// towardsFailOrWarn says whether a rule towards outcome settles a finding as one that needs a look.
-func towardsFailOrWarn(outcome configv1alpha1.RuleOutcome) bool {
-	return outcome == configv1alpha1.RuleOutcomeFail || outcome == configv1alpha1.RuleOutcomeWarn
+// towardsFailOrWarn says whether rule s may settle a finding as one that needs a look: a constant Fail or Warn, or an
+// outcome that reads evidence, which may give either. While such a rule can't run, it holds the finding open.
+func towardsFailOrWarn(s step) bool {
+	return s.dynamic || caution(s.outcome) > 0
+}
+
+// caution ranks a rule's outcome: Fail above Warn, and both above the others, which settle a finding only when every
+// combination of records gives the same one.
+func caution(o configv1alpha1.RuleOutcome) int {
+	switch o {
+	case configv1alpha1.RuleOutcomeFail:
+		return 2
+	case configv1alpha1.RuleOutcomeWarn:
+		return 1
+	}
+	return 0
 }
 
 // addNew adds to properties the keys of more that it lacks, since the first rule that sets a key keeps it.
@@ -196,16 +213,19 @@ func addNew(properties, more map[string]string) map[string]string {
 	return properties
 }
 
-// evaluate evaluates rule s for finding on resource over every combination of its records. A rule towards Pass or Skip
-// holds when it holds for every combination and none lacks an input; a rule towards Fail or Warn, and a note, when it
-// holds for any. Its error is in.Evidence's or the context's: a rule that fails gives a result.
+// evaluate evaluates rule s for finding on resource over every combination of its records, and gives the outcome of
+// the first combination that holds with the most cautious one. A Fail or Warn holds when any combination gives it; a
+// Pass or Skip when every combination holds and gives it, and none lacks an input; a note when every combination that
+// holds gives no outcome. While a combination lacks an input, an outcome that reads evidence holds only as a Fail or
+// Warn, since the evidence it lacks could give a fail. Its error is in.Evidence's or the context's: a rule that fails
+// gives a result.
 func (j *judgement) evaluate(ctx context.Context, s step, finding any, resource Ref) (result, error) {
 	cs, failed, err := j.combine(ctx, s, finding, resource)
 	if failed != "" || err != nil {
 		return result{failed: failed}, err
 	}
 	var r result
-	every := true
+	every, same := true, true // every combination holds; those that hold give the same outcome
 	for _, c := range cs.list {
 		if c.lacking != (lack{}) {
 			r.lacking = c.lacking
@@ -217,13 +237,23 @@ func (j *judgement) evaluate(ctx context.Context, s step, finding any, resource 
 			failed, err := failure(ctx, s.name, err)
 			return result{failed: failed}, err
 		}
-		if got.Held && !r.held {
-			r.held, r.message, r.properties = true, got.Message, got.Properties
-		}
 		every = every && got.Held
+		if !got.Held {
+			continue
+		}
+		same = same && (!r.held || got.Outcome == r.outcome)
+		if !r.held || caution(got.Outcome) > caution(r.outcome) {
+			r.held, r.outcome, r.message, r.properties = true, got.Outcome, got.Message, got.Properties
+		}
 	}
-	if s.outcome == configv1alpha1.RuleOutcomePass || s.outcome == configv1alpha1.RuleOutcomeSkip {
-		r.held = every && r.lacking == (lack{})
+	switch {
+	case caution(r.outcome) > 0: // whatever the other combinations give or lack
+	case s.dynamic && r.lacking != (lack{}):
+		r.held = false
+	case r.outcome == "":
+		r.held = r.held && same
+	default:
+		r.held = every && same && r.lacking == (lack{})
 	}
 	return r, nil
 }
