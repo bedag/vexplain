@@ -553,6 +553,16 @@ func TestPropertiesComeFromOneMap(t *testing.T) {
 
 	_, err = fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": map[string]any{"k": 1}}}})
 	require.ErrorContains(t, err, "spec.propertiesExpression")
+
+	for key, ok := range map[string]bool{strings.Repeat("k", 63): true, strings.Repeat("k", 64): false, "a b": false, "": false, "-a": false} {
+		_, err = fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": map[string]any{key: "x"}}}})
+		if ok {
+			require.NoError(t, err, key)
+		} else {
+			require.ErrorContains(t, err, "spec.propertiesExpression", key)
+			require.ErrorContains(t, err, fmt.Sprintf("%q", key))
+		}
+	}
 }
 
 func TestTheOldFieldsAreRefused(t *testing.T) {

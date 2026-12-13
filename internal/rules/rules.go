@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -48,6 +49,9 @@ const CostLimit = celconfig.PerCallLimit
 
 // ErrCostLimit is wrapped by the error of an evaluation that CostLimit stopped.
 var ErrCostLimit = errors.New("an expression hit the cost limit")
+
+// propertyKey is what a key of a result's properties looks like. The hub API server refuses a longer key.
+var propertyKey = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$|^[A-Za-z0-9]$`)
 
 // MaxProperties is the most entries that a propertiesExpression may give.
 const MaxProperties = 32
@@ -495,6 +499,10 @@ func (ev *evaluation) properties(e expression) (map[string]string, error) {
 		key, ok := k.(types.String)
 		if !ok {
 			return nil, fmt.Errorf("%s: gives a key of %s, not string", e.field, k.Type().TypeName())
+		}
+		if !propertyKey.MatchString(string(key)) {
+			return nil, fmt.Errorf("%s: gives the key %q, which is not 1 to 63 letters, digits, '-', '_' or '.' "+
+				"starting and ending with a letter or digit", e.field, string(key))
 		}
 		switch v := m.Get(k).(type) {
 		case types.String:

@@ -158,7 +158,8 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MaxItems=16
 	Properties []RuleProperty `json:"properties,omitempty"`
 	// propertiesExpression is CEL that gives a map of strings to strings, at most 32 entries, which the result
-	// carries as its properties. A value that isn't a string fails the rule.
+	// carries as its properties. A key is 1 to 63 characters of letters, digits, '-', '_' and '.', starting and
+	// ending with a letter or digit. A key or a value that isn't a string, or a key that breaks this, fails the rule.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
