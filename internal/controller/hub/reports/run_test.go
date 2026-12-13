@@ -39,6 +39,7 @@ import (
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apitest"
 )
 
 func TestAComparisonWaitsForTheResultsToSettle(t *testing.T) {
@@ -286,28 +287,47 @@ func ofClusterA() []string {
 	return names
 }
 
-// The informer streams a watch-list; on its fallback, it lists in the pages that its reflector asks for, so that its
-// first list reads the results in pages of 500, and not all at once. A relist at a known version can come whole, in one
-// response, since client-go turns paging off unless the first list came paged.
-func TestTheInformersListsKeepTheirPages(t *testing.T) {
+// The informer streams a watch-list. On its fallback, its list reads the cluster's results in pages, and answers them
+// whole and trimmed, whatever limit the reflector asks for: client-go asks for none on a relist at a known version,
+// unless its first list came paged, and after a continue token expired, and takes the answer as the whole list. The hub
+// API server would build a list without a limit whole in its memory.
+func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 	hub, spoke := servers(t)
 	put(t, hub, fixtures()...)
-	lw := newBuilder(t, hub, spoke).listWatch()
-	var names []string
-	options := metav1.ListOptions{Limit: 2}
-	for {
-		page, err := lw.ListWithContext(t.Context(), options)
-		require.NoError(t, err)
-		list := page.(*fleetv1alpha1.ResultList)
-		require.LessOrEqual(t, len(list.Items), 2)
+	more := make([]fleetv1alpha1.Result, resultPage)
+	for i := range more {
+		deployment := *shop.DeepCopy()
+		deployment.Name = fmt.Sprintf("shop-%03d", i)
+		more[i] = on(deployment, shopPassed)
+	}
+	put(t, hub, more...)
+	want := ofClusterA()
+	for _, r := range more {
+		want = append(want, nameOf(r))
+	}
+	lw := newBuilder(t, apitest.Paged(hub), spoke).listWatch()
+
+	first, err := lw.ListWithContext(t.Context(), metav1.ListOptions{ResourceVersion: "0", Limit: 2})
+	require.NoError(t, err)
+	version := first.(*fleetv1alpha1.ResultList).ResourceVersion
+	for _, options := range []metav1.ListOptions{
+		{ResourceVersion: "0", Limit: 2}, // the first list, which the reflector pages
+		{ResourceVersion: version},       // a relist at a known version
+		{},                               // the fallback after an expired continue token, and a relist after it
+	} {
+		got, err := lw.ListWithContext(t.Context(), options)
+		require.NoError(t, err, "%+v", options)
+		list := got.(*fleetv1alpha1.ResultList)
+		require.Empty(t, list.Continue, "%+v: whole", options)
+		require.NotEmpty(t, list.ResourceVersion, "%+v", options)
+		names := make([]string, 0, len(list.Items))
 		for _, r := range list.Items {
+			require.Equal(t, fleetv1alpha1.Result{ObjectMeta: metav1.ObjectMeta{Name: r.Name, ResourceVersion: r.ResourceVersion}},
+				r, "%+v: trimmed", options)
 			names = append(names, r.Name)
 		}
-		if options.Continue = list.Continue; options.Continue == "" {
-			break
-		}
+		require.ElementsMatch(t, want, names, "%+v: each of the cluster's results once", options)
 	}
-	require.ElementsMatch(t, ofClusterA(), names, "each of the cluster's results once")
 }
 
 // start runs b until the test ends, or until stop, which returns what Start returned; ctx gives Start its logger.
