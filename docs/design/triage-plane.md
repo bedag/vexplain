@@ -253,7 +253,7 @@ spec:
 - **A case is one finding of one playbook on one subject:** `(playbook, subject, findingKey)`. It is judged once,
   however many workloads run the subject. A playbook without a findings line has one case per subject.
 - **A case is open** while at least one of its results is warn, other than a warn that the engine holds open for
-  missing or stale evidence, which says so in its property `heldOpenBy` ([data plane](data-plane.md), section 6.4).
+  missing or stale evidence, which says so in its property `missingEvidence` ([data plane](data-plane.md), section 6.4).
 - **An Investigation selects** the open cases of its playbook that match the playbook's `matchConditions` and its own.
   RBAC on Investigations decides who may spend tokens.
 - **A selected case is handed to the agent** when it has no Assessment for its current evidence. So a case is judged
@@ -501,8 +501,8 @@ without a verdict, and why.
   was computed with.
 - **When the collector is away** longer than its grace, its records are stale, the triage rule can't run, and every
   pass after it is held open until it is back ([data plane](data-plane.md), section 6.4). Those cases wait: each such
-  warn names the triage type in `heldOpenBy`, so it opens no case (section 7), and no Investigation spends a run on a
-  finding that passes again once the collector is back.
+  warn names the triage type in its property `missingEvidence`, so it opens no case (section 7), and no Investigation
+  spends a run on a finding that passes again once the collector is back.
 - **It needs a collector's type to outlive its heartbeat.** While the collector is away, the catalog keeps its last
   declaration, so the triage rule still compiles and its records count as stale, rather than its playbook turning not
   Ready and its results going. The triage collector is built once the catalog does so.
@@ -1036,11 +1036,12 @@ until then the earlier steps read evidence through one small interface, with a f
    against the catalog; the two use cases on kind.
 
 After the build: the way back into reports (section 10), in three steps, each a pull request of its own that works
-alone: rules as expressions, with the engine's `heldOpenBy` ([data plane](data-plane.md), sections 3 and 6.4); the
-deciding Verdict's message and properties in `status.verdict` (section 9), and the cases that wait while their warns
-are held open (section 7); and the triage collector, once the catalog keeps an unavailable collector's type, with its sample rule, the sample playbook's entry and its
-scenario on kind. Then the design of what the agent learns from earlier decisions (section 10.8); and, on the owner's
-word, a run against a real model and one against an agent that kagent hosts on Agent Substrate.
+alone: rules as expressions, with the engine's property `missingEvidence` ([data plane](data-plane.md), sections 3 and
+6.4); the deciding Verdict's message and properties in `status.verdict` (section 9), and the cases that wait while their
+warns are held open (section 7); and the triage collector, once the catalog keeps an unavailable collector's type, with
+its sample rule, the sample playbook's entry and its scenario on kind. Then the design of what the agent learns from
+earlier decisions (section 10.8); and, on the owner's word, a run against a real model and one against an agent that
+kagent hosts on Agent Substrate.
 
 ## 21. What changes elsewhere, and the rulings this design departs from
 

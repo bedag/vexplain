@@ -6,8 +6,8 @@
   of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9). Those
   of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
   4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11. Those of 2026-12-13, from the owner's design session on the triage
-  collector, await the owner's approval: rules as expressions (sections 3, 4.3 and 6.4), `heldOpenBy` (section 6.4),
-  the outcomes' table (section 5) and the build phases (section 10).
+  collector, await the owner's approval: rules as expressions (sections 3, 4.3 and 6.4), the property
+  `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -410,11 +410,13 @@ Results by the cluster label.
 - **A rule whose outcome reads evidence counts as towards fail while it can't run,** since the evidence it lacks could
   have given a fail. So a playbook that lists the triage rule holds its passes open while the triage collector's
   record about the subject is missing or stale, as for a new image in the moments before that record arrives.
-- **A warn held open for missing or stale evidence says so** **[call]**: the engine adds the property `heldOpenBy`, the
-  type whose record is missing or stale, to every warn that it holds open for that reason (sections 4.1, 4.2, 6.3 and
-  this one), as it adds `coveragePercent` to a subject's own result. So the triage plane can tell a finding that waits
-  for evidence from one that is open for it: such a warn opens no case ([triage plane](triage-plane.md), section 7),
-  and a collector's outage spends no runs of the agent.
+- **A warn held open for missing or stale evidence says so** **[call]**: the engine adds the property
+  `missingEvidence`, the type whose record is missing or stale, to every warn that it holds open for that reason
+  (sections 4.1, 4.2, 6.3 and this one), as it adds `coveragePercent` to a subject's own result. The name is this
+  design's own words for it (decision 0008, and the triage plane's `noVerdict.missingEvidence`), as XACML's
+  `missing-attribute` status, with its `MissingAttributeDetail`, names what an indeterminate rule lacked. So the
+  triage plane can tell a finding that waits for evidence from one that is open for it: such a warn opens no case
+  ([triage plane](triage-plane.md), section 7), and a collector's outage spends no runs of the agent.
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
   type: one whose heartbeat the hub holds, available or not, since an unavailable collector's records count as stale,
@@ -717,7 +719,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
    [`docs/remote-spokes.md`](../remote-spokes.md), rewritten: built.
 7. **The triage plane,** after [its design](triage-plane.md): built. Its way back into reports
    ([triage plane](triage-plane.md#10-how-decisions-come-back)) follows in three steps: rules as expressions
-   (section 3) with the property `heldOpenBy` (section 6.4), the deciding Verdict's message and properties on the
+   (section 3) with the property `missingEvidence` (section 6.4), the deciding Verdict's message and properties on the
    Assessment, and the triage collector.
 8. **Metrics.**
 

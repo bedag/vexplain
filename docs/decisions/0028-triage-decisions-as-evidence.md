@@ -28,8 +28,8 @@ hold for a person, or without a verdict.
   hands on the case's outcome, message and properties.
 - **The decision's properties pass through as they are;** the collector's own `triage.*` keys win over them. A Verdict
   names no person: `triage.decided-by` and `triage.verdict` say who decided, and the audit log who wrote the Verdict.
-- **A warn held open for missing or stale evidence opens no case.** The engine marks it with `heldOpenBy`, so while
-  the triage collector is away its held-open findings wait instead of going to the agent.
+- **A warn held open for missing or stale evidence opens no case.** The engine marks it with the property
+  `missingEvidence`, so while the triage collector is away its held-open findings wait instead of going to the agent.
 - **vexplain doesn't refuse the triage type in a case's evidence;** the guide warns against it, and `maxCases` bounds
   the runs it would cost.
 
