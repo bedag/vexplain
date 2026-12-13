@@ -201,3 +201,24 @@ func TestDecodeReadsAnAssessmentsJSON(t *testing.T) {
 		Verdict:   &Verdict{Name: "v", Outcome: outcomePass, Message: "m", Properties: map[string]string{"a": "b"}},
 	}, a)
 }
+
+func TestAnAssessmentWithoutWhatItsReasonNeedsIsLeftOut(t *testing.T) {
+	for name, a := range map[string]Assessment{
+		"judged, no InForce reason":    assessment("a", "Judged", ""),
+		"judged, unknown reason":       assessment("a", "Judged", "Other"),
+		"ProposedFail, no proposal":    assessment("a", "Judged", "ProposedFail"),
+		"AwaitingVerdict, no proposal": assessment("a", "Judged", "AwaitingVerdict"),
+		"NoProposal, no noVerdict":     assessment("a", "Judged", "NoProposal"),
+		"Verdict, no verdict":          assessment("a", "Judged", "Verdict"),
+	} {
+		require.Empty(t, Of([]Assessment{a}, image).Cases, name)
+	}
+}
+
+func TestAProposedFailCountsAsAFailWhateverTheProposalSays(t *testing.T) {
+	a := assessment("a", "Judged", "ProposedFail")
+	a.Proposal = &Decision{Outcome: outcomePass, Message: "m"}
+	c := only(t, a)
+	require.Equal(t, "Decided", c.State)
+	require.Equal(t, outcomeFail, c.Outcome)
+}
