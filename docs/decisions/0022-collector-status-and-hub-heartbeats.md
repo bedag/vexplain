@@ -1,7 +1,8 @@
 # 0022 Each cluster's Collectors answer in their status; the hub alone keeps CollectorHeartbeats
 
 - **Status:** Accepted on 2026-12-10, from the owner's data-plane design session; the two managers' writes and the
-  remote clusters' heartbeats added on 2026-12-11, from the owner's remote-spokes design session.
+  remote clusters' heartbeats added on 2026-12-11, from the owner's remote-spokes design session; an unavailable
+  collector's declaration kept in the catalog on 2026-12-13, from the owner's review of a live test.
 - **Design:** [collector API](../design/collector-api.md), sections 7 and 11; [data plane](../design/data-plane.md),
   section 6.7.
 
@@ -26,6 +27,11 @@
 - **Each Collector has one heartbeat writer on the hub:** the hub's manager itself for the Collectors it deploys,
   and a Spoke's workers, while that Spoke is Ready, for its cluster's Spoke-role Collectors
   ([0026](0026-workers-per-spoke.md)). Both run one and the same writer, given a client and a role.
+- **An unavailable collector keeps its place in the catalog.** Its heartbeat stays until its Collector or its Spoke
+  is deleted, and the catalog answers a type or kind that no available collector declares from that heartbeat's
+  declaration: the playbooks that read it stay Ready, and its records count as stale. An available collector's
+  declaration always wins, so a stale one never makes a type untyped or in conflict. Only available collectors'
+  operations are asked, and only their feeds count.
 - **Phase 6 summarises each cluster's heartbeats on its Spoke:** the condition `CollectorsAvailable`, with the reason
   `Available`, `Unavailable`, `Unknown` or `None`, the count `availableCollectors`, such as `3/4`, and a line per
   collector.
@@ -40,7 +46,10 @@
   Collector and cluster a minute.
 - When a cluster's manager dies, its Collectors keep their last status; their `renewTime` ages, and the hub's
   heartbeats turn unavailable once it passes the grace.
-- Deleting a Collector deletes its heartbeat, and takes its declaration out of the catalog.
+- Deleting a Collector deletes its heartbeat, and takes its declaration out of the catalog: only then does nothing
+  produce its types.
+- A collector out of reach, or a hub restart that lets the heartbeats lapse, holds its findings open rather than
+  replacing them with one error per resource: their results are updated, never deleted and created again.
 
 **Considered:**
 
@@ -53,8 +62,14 @@
 - The hub asking each spoke live, which asks its collectors: a new endpoint on every spoke, reachable only through an
   aggregated API or `services/proxy`, polled where a watch already tells the hub of every change.
 - A Kubernetes Lease for liveness: two objects to read, for a scale that Lease was made for and vexplain doesn't have.
+- A catalog of available collectors alone: a collector that lapsed for a minute took its types away, every playbook
+  that read them turned not Ready, and every finding of every subject it covered was deleted, then created again once
+  it was back.
+- Every declaration that the hub holds, available or not, alike: less code, but a cluster out of reach on an older
+  version would keep a type untyped, or in conflict, until it is back.
 
 **Precedents:** the kubelet answers the control plane through its Node's status, and renewed it as a heartbeat before
-Lease took that over for thousands of nodes renewing every 10 seconds. Red Hat ACM keeps a `ManagedClusterAddOn` on the hub for each cluster and
+Lease took that over for thousands of nodes renewing every 10 seconds. The node lifecycle controller marks a node that
+stops renewing NotReady, and keeps it. Red Hat ACM keeps a `ManagedClusterAddOn` on the hub for each cluster and
 add-on, and reports its health there as `Available`; Karmada's control plane writes each member's health into that
 member's `Cluster` object. Prometheus marks a target's series stale once its scrapes stop.
