@@ -507,13 +507,15 @@ and the ledger get the SBOM's packages, and not its documents.
 
 ### The catalog
 
-- **On the hub, vexplain gathers the declarations of every Collector** from the fresh heartbeats in the hub API
+- **On the hub, vexplain gathers the declarations of every Collector** from the heartbeats in the hub API
   server, its `CollectorHeartbeat`s, which are every cluster's. The engine learns each type's subject kinds and
   maximum age from it, the Playbook controller type-checks the rules against its schemas, and the operations learn
   which operation answers a type for a kind, and when to ask it. A playbook needs a producer of its findings type to be
   Ready.
-- **Only fresh declarations count:** a collector whose heartbeat went stale takes its types out of the catalog until it
-  is back.
+- **An unavailable collector keeps its types:** while its heartbeat is stale, the catalog answers a type or kind that
+  no available collector declares from its last declaration. The playbooks that read them stay Ready, and its records
+  count as stale, so their findings are held open. Its operations aren't asked, and its feeds don't count, until it is
+  back. Deleting the Collector deletes its heartbeat, and only then does nothing produce its types.
 - **A type has one producer:** the Collectors of one name, on whichever clusters they run, each cluster's records
   apart. A type that Collectors of two names declare is in conflict, alike or not: each reports `Conflicted` with
   `TypeConflict`, and no rule that reads the type compiles, nor any playbook whose findings type it is, until one of

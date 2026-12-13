@@ -399,8 +399,12 @@ open finding or an error, never as a false pass.
   the `CollectorHeartbeat`s (section 7): the hub's own cluster now, the remote spokes in phase 6. A declaration is the
   Collector's `status.capabilities` with its types' schemas, its grace and its version. vexplain-mcp keeps a catalog of
   its own from the same heartbeats, for the fields that a type's schema withholds from the model and for what is
-  stale. The catalog's generation moves
-  with every change of a declaration that can change a plan, never with a renewal.
+  stale. A type or kind that no available Collector declares is answered by the last declaration of the unavailable
+  ones that do: their heartbeats stay until their Collector or its Spoke is deleted, so an unavailable collector still
+  produces its types, whose records count as stale (data plane, section 6.7), never as produced by nobody **[call]**.
+  An available Collector's declaration always wins over theirs, and only available Collectors' operations are asked
+  and their feeds read. The catalog's generation moves with every change of a declaration that can change a plan,
+  never with a renewal, nor with a collector that goes unavailable or comes back with the declaration it had.
 - **The schemas are bounded:** a type's schema holds at most 64 KiB and a Collector's schemas together at most 512 KiB,
   far below etcd's limit for an object; a collector that declares more is `PackageInvalid` **[call]**. The built-in
   collectors' schemas hold 31 KiB together.
@@ -414,7 +418,7 @@ open finding or an error, never as a false pass.
   new API version beside the old. An introduced kind declared differently is in conflict as before.
 - **Who reads it:**
   - the Playbook controller type-checks rules against the schemas, and a playbook is Ready once its findings type has
-    a producer (data plane, section 6.4);
+    a producer, available or not (data plane, section 6.4);
   - the engine learns each type's subject kinds and maximum age;
   - the collector runtime learns which operation answers a type for a subject, and when to ask it.
 - **A use case from outside the repository** joins by its Collector alone: once installed, its kinds and types join

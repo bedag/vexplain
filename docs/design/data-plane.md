@@ -378,9 +378,10 @@ Results by the cluster label.
   is error, and its message names the missing type. Until the first scan has landed, the error says that too.
 - **A limit is hit,** such as the evaluation cost of a CEL expression: error, with the limit named.
 - **The playbook isn't Ready,** because a rule stopped compiling, a Rule was deleted or nothing produces its findings
-  type any more: each of the subject's resources gets one result, error, with the playbook's reason, in place of the
-  results of its findings, until the playbook is Ready and has run again. Reports never keep stale passes, and never
-  fall silent **[call]**.
+  type any more, as once its Collector is deleted: each of the subject's resources gets one result, error, with the
+  playbook's reason, in place of the results of its findings, until the playbook is Ready and has run again. Reports
+  never keep stale passes, and never fall silent **[call]**. A findings collector that is only unavailable leaves the
+  playbook Ready, and its findings held open (section 6.7).
 
 ### 6.4 Missing evidence
 
@@ -392,10 +393,11 @@ Results by the cluster label.
   fallback is always the cautious one.
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
-  type. Each of its report kinds, and a subject kind that is a Kubernetes kind, must be served by at least one of the
-  hub's clusters, not necessarily by the hub's own, as the hub last read their discovery: a cluster out of reach still
-  counts. A hub with no Spoke has no playbook Ready. Its status lists the rules no installed collector feeds, without
-  turning it red.
+  type: one whose heartbeat the hub holds, available or not, since an unavailable collector's records count as stale,
+  never as missing (section 6.7). Each of its report kinds, and a subject kind that is a Kubernetes kind, must be
+  served by at least one of the hub's clusters, not necessarily by the hub's own, as the hub last read their
+  discovery: a cluster out of reach still counts. A hub with no Spoke has no playbook Ready. Its status lists the
+  rules no installed collector feeds, without turning it red.
 
 ### 6.5 Removal
 
@@ -437,6 +439,13 @@ records. The hub then treats that collector's records from that cluster as **sta
 Stale records count as sections 4.2, 6.3 and 6.4 say: they settle nothing, and the findings that rest on them are held
 open, never passed **[call]**. The error of such a finding names the collector, its cluster and since when, such as
 "collector workloads on cluster-b unavailable since 09:12, so its records count as stale".
+
+An unavailable collector keeps its declaration in the catalog while the hub holds its heartbeat, so its types and the
+kinds it introduces keep their producer: the playbooks that read them stay Ready, and their runs hold the findings open
+rather than replace them with one error per resource (section 6.3). The findings that rest on its records keep their
+results, their passes and skips held open as warn, and are judged again once it is available: updated, never deleted
+and created again. Only a deleted Collector, or a deleted Spoke, takes the heartbeat away, and then nothing produces
+its types any more ([collector API](collector-api.md), section 11) **[call]**.
 
 Phase 6 shows each cluster's collectors on that cluster's Spoke, as a summary of its heartbeats:
 

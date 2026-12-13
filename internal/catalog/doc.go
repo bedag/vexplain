@@ -16,6 +16,7 @@ limitations under the License.
 
 // Package catalog holds what the collectors declare, gathered on the hub from their CollectorHeartbeats: the types that
 // each produces, with their subject kinds, schemas and maximum ages, the kinds that they introduce, their operations
-// and feeds, and whether each collector's heartbeat from each cluster is fresh. It knows no Kubernetes client: the hub
-// hands it each heartbeat that it holds, so that it is tested without any server.
+// and feeds, and whether each collector's heartbeat from each cluster is fresh. A collector whose heartbeat went stale
+// keeps its types and kinds in the catalog, unless a fresh heartbeat declares them, until its heartbeat goes. It knows
+// no Kubernetes client: the hub hands it each heartbeat that it holds, so that it is tested without any server.
 package catalog

@@ -357,8 +357,124 @@ func TestTheCatalogFollowsTheHeartbeatsInTheHub(t *testing.T) {
 	requireChange(t, h, cves, "a heartbeat that declares the findings type")
 	require.True(t, readiness().Ready)
 
-	requireChange(t, h, cves, "the heartbeat past its grace")
+	// The scanner stopped: its heartbeat keeps the time of its last renewal, two hours ago. It still produces the
+	// findings type, whose records are stale.
+	var beat fleetv1alpha1.CollectorHeartbeat
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(clusterA, "scanner")}, &beat))
+	beat.Streams[0].RenewTime = metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	require.NoError(t, c.Update(t.Context(), &beat))
+	require.Eventually(t, func() bool { return !h.Catalog().Fresh("scanner", clusterA, time.Now()) }, 10*time.Second,
+		10*time.Millisecond)
+	require.Never(t, func() bool { return len(h.changes) > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"the hub asks to compile a playbook again for a heartbeat past its grace")
+	require.True(t, readiness().Ready, "a stale heartbeat keeps its declaration")
+
+	require.NoError(t, c.Delete(t.Context(), &beat))
+	requireChange(t, h, cves, "the deleted heartbeat")
 	require.Equal(t, configv1alpha1.ReasonFindingsNotProduced, readiness().Reason)
+}
+
+// A findings collector that goes out of reach keeps its type in the catalog, so the playbook stays Ready: the image's
+// findings keep their results, held open, and its own result says which collector is unavailable, on which cluster and
+// since when. No finding moves towards pass, and no result is deleted, while the collector is away or once it is back.
+// The hub's changes recompile the plan, as the Playbook controller does.
+func TestAFindingsCollectorGoingStaleHoldsItsFindingsOpen(t *testing.T) {
+	config, c := serveHub(t)
+	for _, b := range []*fleetv1alpha1.CollectorHeartbeat{
+		heartbeatOf(workloads, 3600, configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{imageKind},
+			Produces: []configv1alpha1.ProducedType{declared(playbooktest.Presence, playbooktest.Image),
+				declared(playbooktest.WorkloadConfig, playbooktest.Deployment)}}),
+		heartbeatOf("vulnerabilities", 3600, configv1alpha1.CollectorCapabilities{
+			Produces: []configv1alpha1.ProducedType{declared(playbooktest.VulnerablePackages, playbooktest.Image)}}),
+	} {
+		require.NoError(t, c.Create(t.Context(), b))
+	}
+	cart := shop
+	cart.Name = "cart"
+	presence := recordOf(playbooktest.Presence, image, `{}`)
+	presence.Resources = []fleetv1alpha1.ObjectRef{shop.ObjectRef(), cart.ObjectRef()}
+	mitigated := recordOf(playbooktest.WorkloadConfig, shop, `{"featureDisabled": true}`)
+	findings := recordOf(playbooktest.VulnerablePackages, image, `{"vulnerabilities": [`+
+		`{"vulnerabilityID": "`+cve1+`", "packageID": "pkg-a"}, {"vulnerabilityID": "`+cve2+`", "packageID": "pkg-b"}]}`)
+	findings.CoveragePercent = ptr.To[int32](100)
+	for source, e := range map[string]*fleetv1alpha1.HubEvidence{
+		workloads: presence, "vulnerabilities": findings,
+	} {
+		e.Source = source
+		e.Identify()
+	}
+	mitigated.Source = workloads
+	mitigated.Identify()
+	for _, e := range []*fleetv1alpha1.HubEvidence{presence, mitigated, findings} {
+		require.NoError(t, c.Create(t.Context(), e))
+	}
+	var deletes atomic.Int32
+	h, _ := startOn(t, newManager(t, config, interceptor.Funcs{
+		Delete: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, result := obj.(*fleetv1alpha1.Result); result {
+				deletes.Add(1)
+			}
+			return w.Delete(ctx, obj, opts...)
+		},
+	}), Options{Tick: 50 * time.Millisecond})
+	require.Eventually(t, h.Catalog().Synced, 10*time.Second, 10*time.Millisecond)
+	recompile := func() {
+		plan, err := playbook.Compile(playbooktest.CVEs(), playbooktest.Rules(), h.Catalog(), h.CatalogGeneration(),
+			playbooktest.NewKinds())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		h.SetPlan(plan)
+	}
+	recompile()
+	go func() {
+		for {
+			select {
+			case <-h.PlaybookChanges():
+				recompile()
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+
+	listed := "2 findings; the findings source covers 100% of the subject"
+	affected := func(pkg string) verdict { return verdict{fail, playbooktest.Affected, "the image holds " + pkg} }
+	judged := map[[2]string]verdict{
+		{"", shop.Name}: {pass, "", listed}, {"", cart.Name}: {pass, "", listed},
+		{cve1, shop.Name}: {pass, playbooktest.MitigatedByConfig, mitigatedMessage}, {cve1, cart.Name}: affected("pkg-a"),
+		{cve2, shop.Name}: {pass, playbooktest.MitigatedByConfig, mitigatedMessage}, {cve2, cart.Name}: affected("pkg-b"),
+	}
+	requireImageVerdicts(t, c, judged)
+
+	// The collector stopped: its heartbeat keeps the time of its last renewal, two hours ago, and went stale an hour
+	// after it.
+	renewed := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	var beat fleetv1alpha1.CollectorHeartbeat
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(clusterA, "vulnerabilities")},
+		&beat))
+	beat.Streams[0].RenewTime = metav1.NewTime(renewed)
+	require.NoError(t, c.Update(t.Context(), &beat))
+	unavailable := verdict{fleetv1alpha1.OutcomeError, "", "the findings source " + playbooktest.VulnerablePackages +
+		" is stale: collector vulnerabilities on cluster " + clusterA + " unavailable since " +
+		renewed.Add(time.Hour).UTC().Format(time.RFC3339)}
+	heldOpen := verdict{warn, "", "held open: the finding comes only from stale records of " + playbooktest.VulnerablePackages}
+	requireImageVerdicts(t, c, map[[2]string]verdict{
+		{"", shop.Name}: unavailable, {"", cart.Name}: unavailable,
+		{cve1, shop.Name}: heldOpen, {cve1, cart.Name}: affected("pkg-a"),
+		{cve2, shop.Name}: heldOpen, {cve2, cart.Name}: affected("pkg-b"),
+	})
+	settledRuns(t, h)
+	require.Zero(t, deletes.Load(), "the stale collector's findings keep their results")
+
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: beat.Name}, &beat))
+	beat.Streams[0].RenewTime = metav1.Now()
+	require.NoError(t, c.Update(t.Context(), &beat))
+	requireImageVerdicts(t, c, judged)
+	settledRuns(t, h)
+	require.Zero(t, deletes.Load(), "the collector back rewrites its findings' results")
 }
 
 // A collector that goes out of reach makes its records stale: every subject of its records runs again, and none of
@@ -630,6 +746,24 @@ func findingOf(t *testing.T, c client.Reader) fleetv1alpha1.Result {
 	}
 	require.FailNow(t, "no result of cves for "+cve1)
 	return fleetv1alpha1.Result{}
+}
+
+// requireImageVerdicts waits until the results of cves say want, by their finding's vulnerability, "" for the image's
+// own result, and the name of their resource.
+func requireImageVerdicts(t *testing.T, c client.Reader, want map[[2]string]verdict) {
+	t.Helper()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var list fleetv1alpha1.ResultList
+		if !assert.NoError(collect, c.List(t.Context(), &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: cves})) {
+			return
+		}
+		got := make(map[[2]string]verdict, len(list.Items))
+		for _, r := range list.Items {
+			got[[2]string{r.Finding["vulnerabilityID"], r.Resource.Name}] = verdict{r.Outcome, ptr.Deref(r.Rule, ""),
+				ptr.Deref(r.Message, "")}
+		}
+		assert.Equal(collect, want, got)
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 // requireFinding waits until the result of cves for cve1 says want.
