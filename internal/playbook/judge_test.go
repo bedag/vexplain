@@ -248,10 +248,23 @@ func fromVerdictGives(outcome fleetv1alpha1.Outcome, source string) playbook.Ver
 	}
 }
 
+// notedRule names the rule that sets a property by itself.
+const notedRule = "noted"
+
+// missing is the property that marks a warn held open for a record of evidenceType, beside the properties given.
+func missing(evidenceType string, properties ...map[string]string) map[string]string {
+	marked := map[string]string{fleetv1alpha1.PropertyMissingEvidence: evidenceType}
+	for _, p := range properties {
+		maps.Copy(marked, p)
+	}
+	return marked
+}
+
 // fromVerdictCantRun is the warn of a finding that from-verdict held open, without a fresh record of the grants.
 var fromVerdictCantRun = playbook.Verdict{
 	Resource: viewer, Outcome: warn, Rule: fromVerdict,
-	Message: "held open: from-verdict couldn't run: no fresh record of example.grants.v1alpha1",
+	Message:    "held open: from-verdict couldn't run: no fresh record of example.grants.v1alpha1",
+	Properties: map[string]string{fleetv1alpha1.PropertyMissingEvidence: playbooktest.Grants},
 }
 
 // urgentThenCalm is what the notes urgent and then calm set: each key with its first value.
@@ -419,7 +432,7 @@ func TestMissingEvidenceNeverMovesAnOutcomeTowardsPass(t *testing.T) {
 		return playbook.Verdict{
 			Resource: viewer, Outcome: warn, Rule: rule,
 			Message:    "held open: " + rule + " couldn't run: no fresh record of example.attest.v1alpha1",
-			Properties: properties,
+			Properties: missing(playbooktest.Attest, properties),
 		}
 	}
 	// read-only's property, which a pass held open drops, since it would contradict an open finding.
@@ -479,7 +492,8 @@ func TestAFailOrWarnCombinationThatHoldsSettlesBesideAMissingOne(t *testing.T) {
 	ev.Set(playbooktest.KnownExploited, advisory(false))
 	require.Equal(t, playbook.Verdict{
 		Resource: viewer, Outcome: warn, Rule: exploited,
-		Message: "held open: exploited couldn't run: no fresh record of example.known-exploited.v1alpha1",
+		Message:    "held open: exploited couldn't run: no fresh record of example.known-exploited.v1alpha1",
+		Properties: missing(playbooktest.KnownExploited),
 	}, f.verdict(t, ev, viewer), "with none that holds, the one that lacks a record holds the pass open")
 }
 
@@ -505,7 +519,8 @@ func TestAFindingHeldOpenNamesWhatItsFirstLackingCombinationMisses(t *testing.T)
 			ev.Set(playbooktest.Grants, tc.grants...)
 			require.Equal(t, playbook.Verdict{
 				Resource: viewer, Outcome: warn, Rule: exploited,
-				Message: "held open: exploited couldn't run: no fresh record of " + tc.missed,
+				Message:    "held open: exploited couldn't run: no fresh record of " + tc.missed,
+				Properties: missing(tc.missed),
 			}, f.verdict(t, ev, viewer))
 		})
 	}
@@ -565,7 +580,8 @@ func TestAnOutcomeFromEvidenceAfterARuleThatCantRun(t *testing.T) {
 	f := review(attestedBad, fromVerdict)
 	require.Equal(t, playbook.Verdict{
 		Resource: viewer, Outcome: warn, Rule: attestedBad,
-		Message: "held open: attested-bad couldn't run: no fresh record of example.attest.v1alpha1",
+		Message:    "held open: attested-bad couldn't run: no fresh record of example.attest.v1alpha1",
+		Properties: missing(playbooktest.Attest),
 	}, f.verdict(t, verdictEvidence(t, "Pass"), viewer), "a pass is held open")
 	require.Equal(t, fromVerdictGives(fail, rbac), f.verdict(t, verdictEvidence(t, "Fail"), viewer), "a fail stands")
 }
@@ -891,7 +907,8 @@ func TestKeysBindTheRecordsTheyName(t *testing.T) {
 	heldOpen := func(evidenceType string) playbook.Verdict {
 		return playbook.Verdict{
 			Resource: shop, Outcome: warn, Rule: "exposed",
-			Message: "held open: exposed couldn't run: no fresh record of " + evidenceType,
+			Message:    "held open: exposed couldn't run: no fresh record of " + evidenceType,
+			Properties: missing(evidenceType),
 		}
 	}
 	tests := []struct {
@@ -1129,4 +1146,45 @@ func TestOutcomeMapsEachWordAndAnUnknownOneToError(t *testing.T) {
 	} {
 		require.Equal(t, want, playbook.Outcome(in), string(in))
 	}
+}
+
+func TestARuleThatCantRunMarksItsWarn(t *testing.T) {
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.Attest, record(t, viewer, "attest", `{"verdict": "good"}`))
+	got := review(fromVerdict, attested).verdict(t, ev, viewer)
+	require.Equal(t, playbooktest.Grants, got.Properties[fleetv1alpha1.PropertyMissingEvidence])
+	got = review(attestedBad, fromVerdict).verdict(t, verdictEvidence(t, "Pass"), viewer)
+	require.Equal(t, playbooktest.Attest, got.Properties[fleetv1alpha1.PropertyMissingEvidence], "a pass turned warn")
+}
+
+func TestTheEngineKeyWinsOverARulesProperty(t *testing.T) {
+	f := review(attestedBad, fromVerdict)
+	f.rules[notedRule] = noteOf(nil, "1 == 1", property(fleetv1alpha1.PropertyMissingEvidence, "'x'"))
+	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
+	held := f.verdict(t, verdictEvidence(t, "Pass"), viewer)
+	require.Equal(t, warn, held.Outcome)
+	require.Equal(t, playbooktest.Attest, held.Properties[fleetv1alpha1.PropertyMissingEvidence])
+
+	g := review(fromVerdict, playbooktest.ReadOnly)
+	g.rules[notedRule] = f.rules[notedRule]
+	g.pb.Spec.Rules = append(g.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
+	settled := g.verdict(t, verdictEvidence(t, "Fail"), viewer)
+	require.Equal(t, fail, settled.Outcome)
+	require.NotContains(t, settled.Properties, fleetv1alpha1.PropertyMissingEvidence)
+}
+
+func TestATriageRuleWithoutAProducerHoldsEveryPassOpen(t *testing.T) {
+	const triageType = "example.triage.v1alpha1"
+	f := review(playbooktest.ReadOnly)
+	f.rules["triaged"] = &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
+		Inputs:    []configv1alpha1.RuleInput{{Name: "triage", Type: triageType}},
+		Condition: "1 == 1", OutcomeExpression: ptr.To("triage.verdict"),
+	}}
+	f.pb.Spec.Rules = entries([]string{"triaged", playbooktest.ReadOnly})
+	require.Equal(t, []string{"triaged"}, f.compile(t).Readiness().Unfed)
+	ev := &playbooktest.Evidence{}
+	ev.Set(playbooktest.Grants, record(t, viewer, "a", viewerGrants))
+	got := f.verdict(t, ev, viewer)
+	require.Equal(t, warn, got.Outcome)
+	require.Equal(t, triageType, got.Properties[fleetv1alpha1.PropertyMissingEvidence])
 }

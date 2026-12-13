@@ -530,7 +530,7 @@ func TestARunReportsOnTheResourcesWithinMatch(t *testing.T) {
 }
 
 func TestARunLeavesTheResultsOfAWaitingResource(t *testing.T) {
-	prod := labels.Set{"tier": "live"}
+	prod := production
 	inProduction := playbooktest.CVEs()
 	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
 	// cluster-b's labels aren't known yet.
@@ -573,7 +573,7 @@ func TestARunHoldsOpenAWaitingSubjectOnlyWhenNoRecordIsCurrent(t *testing.T) {
 
 // A waiting resource is held open once no current record lists it; a covered resource is never kept.
 func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
-	prod := labels.Set{"tier": "live"}
+	prod := production
 	for _, tc := range []struct {
 		name     string
 		inReach  bool // whether cluster-b's collector is
@@ -606,6 +606,32 @@ func TestARunHoldsOpenAWaitingResourceThatOnlyStaleRecordsList(t *testing.T) {
 			}
 		})
 	}
+}
+
+// production labels the clusters that a playbook covers.
+var production = labels.Set{"tier": "live"}
+
+func TestAKeptResourceNamesItsStaleType(t *testing.T) {
+	prod := production
+	inProduction := playbooktest.CVEs()
+	inProduction.Spec.Match = &configv1alpha1.PlaybookMatch{Clusters: &metav1.LabelSelector{MatchLabels: prod}}
+	catalog := playbooktest.NewCatalog()
+	catalog.SetFresh("test", clusterB, false)
+	r := newRigWith(t, engine.Options{Catalog: catalog,
+		Places: playbooktest.Places{Clusters: map[string]labels.Set{clusterA: prod}}}, inProduction)
+	waiting := deployment(clusterB, shop)
+	inB := record("presence-b", playbooktest.Presence, image)
+	inB.Cluster, inB.Resources = clusterB, []playbook.Ref{waiting}
+	// Another stale record that lists it, of a type that sorts first: the smallest name wins, so runs agree.
+	other := record("attest-b", "example.attest.v1alpha1", image)
+	other.Cluster, other.Resources = clusterB, []playbook.Ref{waiting}
+	r.put(presenceOf(shop), inB, other, findingsOf(t, vulnerable(cve1, pkgA)))
+	r.MarkSynced()
+
+	r.run(t, imageCVEs)
+	call := r.results.Calls()[0]
+	require.Len(t, call.Keep, 1)
+	require.Equal(t, "example.attest.v1alpha1", call.Keep[0].MissingEvidence)
 }
 
 func TestAResourceReadsItsOwnRecordsAlone(t *testing.T) {

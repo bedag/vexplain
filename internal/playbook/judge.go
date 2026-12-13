@@ -118,6 +118,11 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 	// outcome towards pass.
 	var blind string
 	var lacked lack
+	// The key is the engine's, so a rule's value for it never stays on a finding that isn't held open.
+	unmark := func() {
+		delete(v.Properties, fleetv1alpha1.PropertyMissingEvidence)
+		delete(notes, fleetv1alpha1.PropertyMissingEvidence)
+	}
 	for i, s := range j.plan.steps {
 		if settled && s.outcome != "" {
 			continue
@@ -136,6 +141,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		case r.failed != "":
 			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
 			v.Outcome, v.Rule, v.Message, v.Properties = fleetv1alpha1.OutcomeError, s.name, r.failed, notes
+			unmark()
 			return v, notes, nil
 		case !r.held:
 			if blind == "" && r.lacking != (lack{}) && towardsFailOrWarn(s) {
@@ -159,10 +165,23 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 		v.Outcome, v.Rule = fleetv1alpha1.OutcomeWarn, blind
 		v.Message = j.why(fmt.Sprintf("held open: %s couldn't run: no fresh record of %s", blind, lacked.evidenceType),
 			lacked)
+		v.Properties = markMissing(v.Properties, lacked.evidenceType)
+		return v, notes, nil
 	} else if v.Outcome == "" {
 		v.Outcome, v.Message = fleetv1alpha1.OutcomeWarn, "no rule settled the finding"
 	}
+	unmark()
 	return v, notes, nil
+}
+
+// markMissing sets the property that says a warn waits for a record of evidenceType, whatever a rule set for it, and
+// returns the properties, made if there were none.
+func markMissing(properties map[string]string, evidenceType string) map[string]string {
+	if properties == nil {
+		properties = make(map[string]string, 1)
+	}
+	properties[fleetv1alpha1.PropertyMissingEvidence] = evidenceType
+	return properties
 }
 
 // outcome names a rule's outcome in a result's words. A word it doesn't know is an error rather than a pass, so that

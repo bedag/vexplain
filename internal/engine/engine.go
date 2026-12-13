@@ -58,6 +58,9 @@ type Kept struct {
 	// HeldOpen is the message of the warn that Replace makes of the stored pass or skip of the resource, when no
 	// current record lists it. Empty keeps them as they are.
 	HeldOpen string
+	// MissingEvidence is the type of the stale record that lists the resource, the smallest among them: the type that
+	// its held-open warn waits for. Set with HeldOpen.
+	MissingEvidence string
 }
 
 // Results holds what the runs store.
