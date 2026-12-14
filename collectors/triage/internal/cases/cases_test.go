@@ -1,3 +1,19 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package cases
 
 import (
@@ -130,6 +146,28 @@ func TestTheCollectorsKeysWin(t *testing.T) {
 	require.Len(t, only(t, a).Properties, 16+5) // state, assessment, decided-by, verdict, proposal
 }
 
+func TestADecisionsOwnTriageKeysAreDropped(t *testing.T) {
+	proposed := assessment(a1, "Judged", "ProposedFail")
+	proposed.Proposal = &Decision{Outcome: outcomeFail, Message: "m",
+		Properties: map[string]string{keyVerdict: "x", keyProposal: outcomePass, "exploit": "public"}}
+	decided := assessment(a1, "Judged", "Verdict")
+	decided.Verdict = &Verdict{Name: "v", Outcome: outcomePass, Message: "m",
+		Properties: map[string]string{keyReason: "x", "author": "SOC team"}}
+	for name, tc := range map[string]struct {
+		a    Assessment
+		want map[string]string
+	}{
+		"a proposed fail's": {proposed, map[string]string{
+			keyState: StateDecided, keyAssessment: a1, keyDecidedBy: byAgent, "exploit": "public",
+		}},
+		"a Verdict's": {decided, map[string]string{
+			keyState: StateDecided, keyAssessment: a1, keyDecidedBy: byVerdict, keyVerdict: "v", "author": "SOC team",
+		}},
+	} {
+		require.Equal(t, tc.want, only(t, tc.a).Properties, name)
+	}
+}
+
 func TestAJudgedInForceCountsOnlyWhileJudged(t *testing.T) {
 	a := assessment(a1, "Queued", "ProposedFail")
 	a.Proposal = &Decision{Outcome: outcomeFail, Message: "m"}
@@ -203,6 +241,14 @@ func TestDecodeReadsAnAssessmentsJSON(t *testing.T) {
 }
 
 func TestAnAssessmentWithoutWhatItsReasonNeedsIsLeftOut(t *testing.T) {
+	// A Verdict's case, the only one that can pass, needs InForce True: the collector is an image of its own, whose
+	// version can differ from the operator's, so it doesn't take the reason alone for what counts.
+	verdictWith := func(status string) Assessment {
+		a := assessment("a", "Judged", "Verdict")
+		a.InForce.Status = status
+		a.Verdict = &Verdict{Name: "v", Outcome: outcomePass, Message: "m"}
+		return a
+	}
 	for name, a := range map[string]Assessment{
 		"judged, no InForce reason":    assessment("a", "Judged", ""),
 		"judged, unknown reason":       assessment("a", "Judged", "Other"),
@@ -210,6 +256,8 @@ func TestAnAssessmentWithoutWhatItsReasonNeedsIsLeftOut(t *testing.T) {
 		"AwaitingVerdict, no proposal": assessment("a", "Judged", "AwaitingVerdict"),
 		"NoProposal, no noVerdict":     assessment("a", "Judged", "NoProposal"),
 		"Verdict, no verdict":          assessment("a", "Judged", "Verdict"),
+		"Verdict, InForce False":       verdictWith("False"),
+		"Verdict, InForce no status":   verdictWith(""),
 	} {
 		require.Empty(t, Of([]Assessment{a}, image).Cases, name)
 	}

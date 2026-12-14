@@ -103,10 +103,10 @@ investigated, or without a verdict. The agent doesn't learn from earlier decisio
 
 ## Installing
 
-CI publishes the ten images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
-`advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach` and `config-secrets`. A push to `main` tags
-`main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the `install.yaml` that the
-release carries; it names that version's images:
+CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
+`advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach`, `config-secrets` and `triage`. A push to
+`main` tags `main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the
+`install.yaml` that the release carries; it names that version's images:
 
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml

@@ -552,9 +552,10 @@ data:
 
 - **An Assessment counts only while its `Ready` is `Judged` and it isn't being deleted** (section 9). One that is
   being deleted is left out of the list.
-- **The `triage.*` keys are the collector's,** and win over a decision's property of the same key, so a Verdict can't
-  write another `triage.decided-by`. The decision's other properties are handed on as they are, such as VEX's words,
-  `author: SOC team` or a ticket's number; vexplain knows none of them.
+- **The `triage.*` keys are the collector's,** and a decision's own `triage.*` keys are dropped, so neither a Verdict
+  nor the agent's proposal can write another `triage.decided-by`, or a `triage.verdict` of its own. The decision's
+  other properties are handed on as they are, such as VEX's words, `author: SOC team` or a ticket's number; vexplain
+  knows none of them.
 - **`triage.proposal` beside a Verdict's outcome** shows an overruling in the report, as the Verdict's status shows it
   (section 9).
 - **When the case's evidence changes,** it reads `Superseded`, nothing of it counts, and the finding falls to the

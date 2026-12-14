@@ -1,3 +1,19 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package cases
 
 import (
@@ -5,6 +21,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/bedag/vexplain/sdk/collector"
 )
@@ -18,6 +35,7 @@ const (
 	StateSuperseded      = "Superseded"
 
 	readyJudged = "Judged"
+	statusTrue  = "True"
 
 	inForceProposedFail    = "ProposedFail"
 	inForceVerdict         = "Verdict"
@@ -25,9 +43,13 @@ const (
 	inForceNoProposal      = "NoProposal"
 	inForceSuperseded      = "Superseded"
 
+	keyPrefix     = "triage."
 	keyDecidedBy  = "triage.decided-by"
 	keyAssessment = "triage.assessment"
 	keyState      = "triage.state"
+	keyVerdict    = "triage.verdict"
+	keyProposal   = "triage.proposal"
+	keyReason     = "triage.reason"
 	byAgent       = "Agent"
 	byVerdict     = "Verdict"
 	outcomeFail   = "Fail"
@@ -79,10 +101,15 @@ func keyJSON(c Case) string {
 
 func caseOf(a Assessment) (Case, bool) {
 	c := Case{Playbook: a.Playbook, FindingKey: a.FindingKey, Properties: map[string]string{}}
-	// The collector's keys go in last, so that no decision's property can replace one.
+	// A decision's own triage.* keys are dropped, so that every triage.* key of a case is the collector's: a proposal's
+	// triage.verdict would otherwise show beside the agent's fail.
 	set := func(state, outcome, message string, from map[string]string, own map[string]string) Case {
 		c.State, c.Outcome, c.Message = state, outcome, message
-		maps.Copy(c.Properties, from)
+		for k, v := range from {
+			if !strings.HasPrefix(k, keyPrefix) {
+				c.Properties[k] = v
+			}
+		}
 		maps.Copy(c.Properties, own)
 		c.Properties[keyState] = state
 		c.Properties[keyAssessment] = a.Name
@@ -92,7 +119,7 @@ func caseOf(a Assessment) (Case, bool) {
 		if a.Proposal == nil {
 			return nil
 		}
-		return map[string]string{"triage.proposal": a.Proposal.Outcome}
+		return map[string]string{keyProposal: a.Proposal.Outcome}
 	}
 
 	if a.Ready != readyJudged {
@@ -106,7 +133,9 @@ func caseOf(a Assessment) (Case, bool) {
 		return set(StateDecided, outcomeFail, a.Proposal.Message, a.Proposal.Properties,
 			map[string]string{keyDecidedBy: byAgent}), true
 	case inForceVerdict:
-		if a.Verdict == nil {
+		// The only case that can pass needs InForce True too: the collector's image can be of another version than the
+		// operator's, so the reason alone isn't taken for a decision that counts.
+		if a.Verdict == nil || a.InForce.Status != statusTrue {
 			return Case{}, false
 		}
 		own := proposal()
@@ -114,7 +143,7 @@ func caseOf(a Assessment) (Case, bool) {
 			own = map[string]string{}
 		}
 		own[keyDecidedBy] = byVerdict
-		own["triage.verdict"] = a.Verdict.Name
+		own[keyVerdict] = a.Verdict.Name
 		return set(StateDecided, a.Verdict.Outcome, a.Verdict.Message, a.Verdict.Properties, own), true
 	case inForceAwaitingVerdict:
 		if a.Proposal == nil {
@@ -126,7 +155,7 @@ func caseOf(a Assessment) (Case, bool) {
 			return Case{}, false
 		}
 		return set(StateNoVerdict, "", a.NoVerdict.Message, nil,
-			map[string]string{"triage.reason": a.NoVerdict.Reason}), true
+			map[string]string{keyReason: a.NoVerdict.Reason}), true
 	case inForceSuperseded:
 		return set(StateSuperseded, "", messageSuperseded, nil, proposal()), true
 	}

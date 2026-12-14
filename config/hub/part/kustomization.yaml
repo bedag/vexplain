@@ -1,6 +1,6 @@
 # The hub's part of an install, in the namespace vexplain-hub: the hub's manager in Hub mode, the hub API server, the
-# triage plane, and the Collectors of the role Hub, the scanner and the vulnerabilities collector, with the runtime
-# config and the volume claim of the latter. config/hub and config/default include it.
+# triage plane, and the Collectors of the role Hub, the scanner, the vulnerabilities collector, with its runtime config
+# and its volume claim, and the triage collector. config/hub and config/default include it.
 namespace: vexplain-hub
 
 # Each directory gives its objects their prefix: manager vexplain-hub-, servers vexplain-.

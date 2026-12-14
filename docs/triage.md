@@ -412,8 +412,9 @@ Its properties are what the report shows:
 | `triage.proposal` | what the agent proposed, also beside a Verdict that overrules it |
 | `triage.reason` | why a run ended without a verdict, such as `MaxSteps` |
 
-A decision's own properties come along as they are, such as `vex.status`, or `author: SOC team` in a Verdict. The
-`triage.*` keys are the collector's, so a Verdict can't write another `triage.decided-by`.
+A decision's own properties come along as they are, such as `vex.status`, or `author: SOC team` in a Verdict, but for
+its own `triage.*` keys, which are dropped. The `triage.*` keys are the collector's, so neither a Verdict nor the
+agent's proposal can write another `triage.decided-by`, or a `triage.verdict` of its own.
 
 ### The triage rule
 
