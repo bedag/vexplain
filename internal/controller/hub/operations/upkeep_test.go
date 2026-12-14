@@ -313,6 +313,46 @@ func TestAComparisonWaitsForAHeartbeatAfterEachOfItsReasons(t *testing.T) {
 	e.requireCalls(t, 3)
 }
 
+// A feed's change heard before the runtime runs, as from a stream that opens while the hub loads its records after a
+// restart of the hub's manager, asks nothing and leaves the versions that the runtime knows as the deployer reported
+// them: when the first heartbeat renewed after the start still carries the older version, since the deployer's GetInfo
+// ran before the collector moved, the start's comparison finds nothing to ask, and the deployer's later report of the
+// new version is a change, which asks again the answers stamped with the older one once the heartbeat carries it.
+func TestAFeedChangeHeardBeforeTheStartIsAskedOnceTheDeployerReportsIt(t *testing.T) {
+	scanning, matching := collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared())
+	e := envOf(t, scanning, matching) // the deployer reported vulnerability-db=2026-12-04, the baseline
+	for i := range 2 {
+		e.runs(t, imageOf(i))
+		input, digest, err := e.store.Put(t.Context(), scanner, sbomOf(imageOf(i), "openssl"), "", scanned())
+		require.NoError(t, err)
+		_, _, err = e.store.Put(t.Context(), vulnerabilities, vulnerableOf(imageOf(i)), "", map[string]string{
+			records.AnnotationInputs: inputsDigest(input + "=" + digest),
+			records.AnnotationFeeds:  "vulnerability-db=2026-12-04",
+		})
+		require.NoError(t, err)
+	}
+
+	e.runtime.Feed(vulnerabilities, movedDB, nil)
+	e.load(t)
+	e.requireCalls(t, 0)
+	e.renews(scanning, matching) // with the older version
+	e.requireCalls(t, 0)
+	e.clock.Step(time.Minute)
+	matching.declared.Feeds = []collector.Feed{movedDB}
+	e.runtime.Sync(matching.Collector, matching.declared)
+	e.requireCalls(t, 0)
+	e.renews(scanning, matching)
+
+	asked := make([]playbook.Ref, 0, 2)
+	for i := range 2 {
+		c := e.invoker.call(t, i)
+		require.Equal(t, match, c.req.GetOperation())
+		asked = append(asked, c.subject())
+	}
+	require.ElementsMatch(t, []playbook.Ref{imageOf(0), imageOf(1)}, asked)
+	e.requireCalls(t, 2)
+}
+
 // The answers of operations of every subject go 24 hours after the last stream record about their subject went: at
 // 23h59 they stay, and at 24h they go. A stream record that comes back meanwhile, here a presence back after 2 hours,
 // keeps them, and asks nothing again.

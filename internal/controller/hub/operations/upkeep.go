@@ -39,9 +39,11 @@ const unneededAfter = 24 * time.Hour
 // Feed asks again what a feed's change can touch: the answers of the operations of the collector name about subjects,
 // or every answer of them when subjects is empty, and the asks of them that run, which may have read the feed before it
 // changed. The answers that follow are stamped with the feeds that the collector's heartbeat carries. Before the
-// runtime runs, it asks nothing: the start compares the answers with the collector's feeds. The runtime notes the
-// feed's version, which the deployer then reports as GetInfo gives it after the change, so that the report isn't taken
-// for a change that the collector's stream missed.
+// runtime runs, it asks nothing and notes nothing: the start compares the answers with the collector's feeds, which a
+// heartbeat renewed after the start can still carry from before the change, and the deployer's report of the new
+// version is then a change, which has them compared again. Once it runs, the runtime notes the feed's version, which
+// the deployer then reports as GetInfo gives it after the change, so that the report isn't taken for a change that the
+// collector's stream missed.
 //
 // shortcut: the streams runtime calls Feed as soon as the stream tells of the new version, so that an answer that
 // Feed asks again before the catalog shows the new version, as a change that names subjects asks at once, is stamped
@@ -56,10 +58,10 @@ const unneededAfter = 24 * time.Hour
 func (r *Runtime) Feed(name string, feed collector.Feed, subjects []collector.Ref) {
 	ops := r.opts.Catalog.Operations()
 	r.mu.Lock()
-	if st := r.collectors[name]; st != nil && st.known != nil {
+	ctx := r.ctx
+	if st := r.collectors[name]; ctx != nil && st != nil && st.known != nil {
 		st.known[feed.Name] = feed.Version
 	}
-	ctx := r.ctx
 	var asked []playbook.Ref
 	askAgain := func(subject playbook.Ref) {
 		for _, op := range ops {
