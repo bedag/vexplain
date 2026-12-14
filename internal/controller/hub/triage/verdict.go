@@ -38,6 +38,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/text"
 )
 
 // verdictIndex indexes the Assessments by the name of the Verdict that decides them, so that a Verdict whose selector
@@ -102,8 +103,11 @@ func (r *verdicts) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 	selector, err := metav1.LabelSelectorAsSelector(&v.Spec.AssessmentSelector)
 	if err != nil {
 		v.Status.Assessments = nil
+		// The error quotes the selector's keys and values, whose length nothing limits, so it is cut as the controller's
+		// other condition messages are: a status that the API server refuses would leave the generation unseen for good.
 		conditions.SetReady(&v.Status.Conditions, metav1.Condition{Status: metav1.ConditionFalse,
-			Reason: configv1alpha1.ReasonInvalid, Message: fmt.Sprintf("The selector selects nothing: %v", err),
+			Reason: configv1alpha1.ReasonInvalid, Message: text.CutChars(text.Printable(
+				fmt.Sprintf("The selector selects nothing: %v", err)), maxMessageChars),
 			ObservedGeneration: v.Generation}, conditions.Stalled)
 		return ctrl.Result{}, r.writeStatus(ctx, &v)
 	}

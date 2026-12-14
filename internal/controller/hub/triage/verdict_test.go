@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -52,7 +54,8 @@ import (
 const (
 	// vulnerabilityLabel is the label of an Assessment that holds its finding's vulnerability.
 	vulnerabilityLabel = triagev1alpha1.FindingLabelPrefix + idField
-	// checkedAgain is the message of an edited Verdict.
+	// checked is the message of a Verdict, and checkedAgain that of an edited one.
+	checked      = "Checked against the advisory."
 	checkedAgain = "Checked against the advisory again."
 )
 
@@ -116,7 +119,7 @@ func (s *scene) verdict(outcome triagev1alpha1.Outcome, labels map[string]string
 	v := &triagev1alpha1.Verdict{
 		ObjectMeta: metav1.ObjectMeta{Name: apiName("verdict")},
 		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: matchLabels},
-			Outcome: outcome, Message: "Checked against the advisory."},
+			Outcome: outcome, Message: checked},
 	}
 	createObject(v)
 	return v
@@ -340,6 +343,29 @@ var _ = Describe("Verdicts", func() {
 		changed("a")
 		countsAs(name, triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 	})
+
+	It("writes the status of a Verdict whose selector's error is longer than a condition's message may be", func() {
+		// A label value of 40000 characters is no label value, and the error quotes it in full.
+		v := &triagev1alpha1.Verdict{
+			ObjectMeta: metav1.ObjectMeta{Name: apiName("verdict")},
+			Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{
+				MatchLabels: map[string]string{vulnerabilityLabel: strings.Repeat("x", 40000)}},
+				Outcome: outcomePass, Message: checked},
+		}
+		createObject(v)
+
+		Eventually(func(g Gomega) {
+			var got triagev1alpha1.Verdict
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(v), &got)).To(Succeed())
+			g.Expect(got.Status.ObservedGeneration).To(HaveValue(Equal(got.Generation)))
+			ready := meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonInvalid))
+			g.Expect(ready.Message).To(HavePrefix("The selector selects nothing"))
+			g.Expect(utf8.RuneCountInString(ready.Message)).To(BeNumerically("<=", triage.MaxMessageChars))
+		}, waiting, polling).Should(Succeed())
+	})
 })
 
 // unreadable is an evidence reader whose reads of records fail while it is told to.
@@ -492,7 +518,7 @@ func (w *verdictWorld) creates(t *testing.T, name string, outcome triagev1alpha1
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{
 			triagev1alpha1.LabelPlaybook: playbookName, vulnerabilityLabel: cve1}},
-			Outcome: outcome, Message: "Checked against the advisory."},
+			Outcome: outcome, Message: checked},
 	}
 	require.NoError(t, w.c.Create(t.Context(), v))
 	return v
