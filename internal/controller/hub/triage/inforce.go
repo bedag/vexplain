@@ -124,9 +124,13 @@ func caution(o triagev1alpha1.Outcome) int {
 }
 
 // inForce writes what counts for the Assessment: for a judged one, the condition InForce and status.verdict, as decide
-// says on the Verdicts that select it and on whether its evidence is current; for any other, neither. When the
-// evidence can't be read, what is written stays only where it is what current evidence would give, and is otherwise
-// superseded until a read succeeds, so that no edit of a Verdict waits for the hub to take a decision back.
+// says on the Verdicts that select it and on whether its evidence is current; for any other, neither. An edit of a
+// Verdict that selects the Assessment or decides it holds what is written until the Verdict controller has seen it,
+// unless the evidence isn't current: deciding without the edit could show what neither the Verdict before the edit nor
+// after it gives, such as the pass of a less cautious Verdict that selects the case too. When the evidence can't be
+// read, a hold writes nothing either; without one, what is written stays only where it is what current evidence would
+// give, and is otherwise superseded until a read succeeds, so that no edit of a Verdict that the controller has seen
+// waits for the hub to take a decision back.
 //
 // shortcut: each look at a judged Assessment reads its evidence again, and the controller looks at one Assessment at a
 // time, so a Verdict over many Assessments costs one read of each and delays the hand-outs behind it; hash a case again
@@ -140,11 +144,20 @@ func (r *assessments) inForce(ctx context.Context, a *triagev1alpha1.Assessment)
 		if err != nil {
 			return err
 		}
+		held, err := r.held(ctx, a, selecting)
+		if err != nil {
+			return err
+		}
 		var current bool
 		current, why, unread = r.currentOf(ctx, a)
-		d = decide(a, selecting, current || unread != nil)
 		if unread != nil {
 			logf.FromContext(ctx).Error(unread, "Could not read the evidence of a judged case", "assessment", a.Name)
+		}
+		if held && (current || unread != nil) {
+			return unread
+		}
+		d = decide(a, selecting, current || unread != nil)
+		if unread != nil {
 			if !apply(a.DeepCopy(), d, why) {
 				return unread
 			}
@@ -168,6 +181,35 @@ func (r *assessments) selecting(ctx context.Context, a *triagev1alpha1.Assessmen
 		return nil, fmt.Errorf("list the Verdicts: %w", err)
 	}
 	return selectingOf(list.Items, a.Labels), nil
+}
+
+// held says whether the controller hasn't seen the generation of a Verdict that selects the Assessment, or of the
+// Verdict that its status.verdict names, which is read by its name, since an edit can take the Assessment out of its
+// selector. A Verdict being deleted holds nothing: the controller never sees its last generation, and it counts for
+// nothing.
+func (r *assessments) held(ctx context.Context, a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict) (
+	bool, error) {
+	for i := range selecting {
+		if unseen(&selecting[i]) {
+			return true, nil
+		}
+	}
+	if a.Status.Verdict == nil {
+		return false, nil
+	}
+	var v triagev1alpha1.Verdict
+	switch err := r.Get(ctx, client.ObjectKey{Name: a.Status.Verdict.Name}, &v); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("read the Verdict %s: %w", a.Status.Verdict.Name, err)
+	}
+	return unseen(&v), nil
+}
+
+// unseen says whether the controller hasn't seen the Verdict's generation, while it isn't being deleted.
+func unseen(v *triagev1alpha1.Verdict) bool {
+	return v.DeletionTimestamp.IsZero() && ptr.Deref(v.Status.ObservedGeneration, -1) != v.Generation
 }
 
 // selectingOf returns the Verdicts of all whose selector matches the labels.

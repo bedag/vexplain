@@ -49,8 +49,12 @@ import (
 	"github.com/bedag/vexplain/internal/controller/hub/triage"
 )
 
-// vulnerabilityLabel is the label of an Assessment that holds its finding's vulnerability.
-const vulnerabilityLabel = triagev1alpha1.FindingLabelPrefix + idField
+const (
+	// vulnerabilityLabel is the label of an Assessment that holds its finding's vulnerability.
+	vulnerabilityLabel = triagev1alpha1.FindingLabelPrefix + idField
+	// checkedAgain is the message of an edited Verdict.
+	checkedAgain = "Checked against the advisory again."
+)
 
 // keyOf is the key of the finding of the vulnerability.
 func keyOf(vulnerability string) map[string]string { return map[string]string{idField: vulnerability} }
@@ -431,6 +435,20 @@ func (w *verdictWorld) pass(t *testing.T, name string, verdicts ...client.Object
 	}
 }
 
+// look is one reconcile of the Assessment of the image.
+func (w *verdictWorld) look(t *testing.T, image string) error {
+	t.Helper()
+	_, err := w.assessments.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: w.names[image]}})
+	return err
+}
+
+// edit writes the Verdict's change, with the generation that the API server gives it, which the controller hasn't seen.
+func (w *verdictWorld) edit(t *testing.T, v *triagev1alpha1.Verdict) {
+	t.Helper()
+	v.Generation++ // the fake API server leaves the generation as it is given
+	require.NoError(t, w.c.Update(t.Context(), v))
+}
+
 // get reads the Assessment of the image.
 func (w *verdictWorld) get(t *testing.T, image string) *triagev1alpha1.Assessment {
 	t.Helper()
@@ -602,12 +620,8 @@ func TestAVerdictDeletedWhileTheEvidenceCantBeReadLeavesNoPass(t *testing.T) {
 	w.requireInForce(t, "b", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
 
 	w.evidence.failing.Store(true)
-	look := func(image string) error {
-		_, err := w.assessments.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: w.names[image]}})
-		return err
-	}
 	before := w.get(t, "a").Status
-	require.Error(t, look("a"))
+	require.Error(t, w.look(t, "a"))
 	require.Equal(t, before, w.get(t, "a").Status, "a decision that the read couldn't change stays")
 
 	require.NoError(t, w.c.Delete(t.Context(), v))
@@ -621,8 +635,93 @@ func TestAVerdictDeletedWhileTheEvidenceCantBeReadLeavesNoPass(t *testing.T) {
 	}
 
 	w.evidence.failing.Store(false)
-	require.NoError(t, look("a"))
-	require.NoError(t, look("b"))
+	require.NoError(t, w.look(t, "a"))
+	require.NoError(t, w.look(t, "b"))
 	w.requireInForce(t, "a", triagev1alpha1.ReasonAwaitingVerdict, nil)
 	w.requireInForce(t, "b", triagev1alpha1.ReasonProposedFail, nil)
+}
+
+// An edit of the Verdict that decides holds what is written of the Assessment until the controller has seen it. A Pass
+// Verdict selects the case too, which would decide without the Fail Verdict, so a decision written meanwhile would show
+// a pass that neither the Fail Verdict before its edit nor after it gives.
+func TestAnEditedVerdictHoldsTheDecisionUntilItIsSeen(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail})
+	w.decidesAs(t, "a-pass", outcomePass)
+	failing := w.decidesAs(t, "z-fail", outcomeFail)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(failing, outcomeFail))
+	before := w.get(t, "a").Status
+
+	failing.Spec.Message = checkedAgain
+	w.edit(t, failing)
+	require.NoError(t, w.look(t, "a"))
+	require.Equal(t, before, w.get(t, "a").Status)
+
+	w.pass(t, failing.Name, failing)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(w.verdict(t, failing.Name), outcomeFail))
+}
+
+// An edit that takes the Assessment out of the selector of the Verdict that decides it holds what is written too, as
+// that Verdict is read by the name that status.verdict holds; once the controller has seen the edit, what counts
+// without the Verdict is written.
+func TestAVerdictEditedAwayHoldsTheDecisionUntilItIsSeen(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail})
+	v := w.decides(t)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+	before := w.get(t, "a").Status
+
+	v.Spec.AssessmentSelector.MatchLabels[vulnerabilityLabel] = cve2
+	w.edit(t, v)
+	require.NoError(t, w.look(t, "a"))
+	require.Equal(t, before, w.get(t, "a").Status)
+
+	w.pass(t, v.Name, v)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonProposedFail, nil)
+}
+
+// While the evidence can't be read, a decision that an unseen edit holds stays as it is, and the reconcile fails, to
+// come back once the evidence can be read.
+func TestAHeldDecisionStaysWhileTheEvidenceCantBeRead(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail})
+	v := w.decides(t)
+	before := w.get(t, "a").Status
+
+	v.Spec.AssessmentSelector.MatchLabels[vulnerabilityLabel] = cve2
+	w.edit(t, v)
+	w.evidence.failing.Store(true)
+	require.ErrorContains(t, w.look(t, "a"), "doesn't answer")
+	require.Equal(t, before, w.get(t, "a").Status)
+}
+
+// A Verdict that is being deleted holds nothing, though the controller never sees its last generation: what counts
+// without it is written at once.
+func TestAVerdictBeingDeletedHoldsNothing(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail})
+	v := w.decides(t)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+
+	v.Finalizers = []string{"example.com/keep"} // which keeps the Verdict while it is deleted
+	v.Spec.Message = checkedAgain
+	w.edit(t, v)
+	require.NoError(t, w.c.Delete(t.Context(), v))
+	require.False(t, w.verdict(t, v.Name).DeletionTimestamp.IsZero())
+	w.pass(t, v.Name, v)
+
+	w.requireInForce(t, "a", triagev1alpha1.ReasonProposedFail, nil)
+}
+
+// An Assessment whose evidence changed is superseded at once, also while an edit of a Verdict that selects it is
+// unseen.
+func TestAnAssessmentWhoseEvidenceChangedIsSupersededWhileAVerdictIsUnseen(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass})
+	v := w.decides(t)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+
+	v.Spec.Message = checkedAgain
+	w.edit(t, v)
+	w.evidence.Put(evidence.Record{Name: "a-again", Type: sbomType, Source: scannerSource, Subject: imageRef("a"),
+		Time: time.Now(), Data: json.RawMessage(`{"packages":["a","another"]}`)})
+	require.NoError(t, w.look(t, "a"))
+
+	w.requireInForce(t, "a", triagev1alpha1.ReasonSuperseded, nil)
+	require.Contains(t, inForce(w.get(t, "a")).Message, "changed")
 }
