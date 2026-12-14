@@ -15,6 +15,7 @@ COPY collectors/config-secrets/go.mod collectors/config-secrets/go.sum collector
 COPY collectors/network-reach/go.mod collectors/network-reach/go.sum collectors/network-reach/
 COPY collectors/vulnerabilities/go.mod collectors/vulnerabilities/go.sum collectors/vulnerabilities/
 COPY collectors/scanner/go.mod collectors/scanner/go.sum collectors/scanner/
+COPY collectors/triage/go.mod collectors/triage/go.sum collectors/triage/
 COPY collectors/workloads/go.mod collectors/workloads/go.sum collectors/workloads/
 COPY mcpservers/advisories/go.mod mcpservers/advisories/go.sum mcpservers/advisories/
 COPY templates/collector/go.mod templates/collector/go.sum templates/collector/
