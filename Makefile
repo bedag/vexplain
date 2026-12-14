@@ -240,7 +240,7 @@ setup-test-e2e: ## Set up the Kind clusters and the local registry for e2e tests
 test-e2e: setup-test-e2e manifests generate fmt vet kustomize ## Run the e2e tests. Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KIND_REMOTE_CLUSTER=$(KIND_REMOTE_CLUSTER) \
 		E2E_REMOTE_KUBECONFIG=$(E2E_REMOTE_KUBECONFIG) KUSTOMIZE="$(KUSTOMIZE)" \
-		go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 120m
+		go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.timeout 110m -timeout 120m
 	$(MAKE) cleanup-test-e2e
 
 # cleanup-test-e2e removes the registry once both clusters are gone.
