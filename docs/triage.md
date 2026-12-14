@@ -327,9 +327,10 @@ spec:
 
 - **A Verdict counts once the triage controller has seen it.** `kubectl get verdicts` shows how many Assessments each
   selects (`Selected`), decides (`InForce`) and overrules (`Overruled`). An edit counts once it has been seen again.
-  Until a new or edited Verdict is seen, each Assessment that it selects, or that it decided before the edit, keeps
-  what counted for it, so that another Verdict's pass can't show in between. An Assessment whose evidence changed is
-  superseded at once all the same.
+  Until a new or edited Verdict is seen, what counts for each Assessment that it selects, or that it decided before
+  the edit, moves only towards caution: the agent's fail, or what counts without an edited Verdict, shows at once, but
+  another Verdict's pass doesn't replace a fail in between. An Assessment whose evidence changed is superseded at once
+  all the same.
 - **`properties`** are the decision's own facts, such as `vex.status`. Without any, an Assessment keeps its proposal's
   where the Verdict confirms it.
 - **When two Verdicts disagree about an Assessment,** the more cautious outcome counts: fail, then warn, then skip, then

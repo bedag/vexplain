@@ -407,10 +407,13 @@ status:
   Verdict's status counts it afterwards.
 - **A selector names at least one label.** An empty one would select every Assessment, and is refused.
 - **A Verdict is editable.** Its selector, its outcome and its message may change, and deleting it takes the decision
-  back. A change counts once the triage controller has seen it. Until then, each Assessment that the Verdict selects,
-  or that it decided before the change, keeps what counted for it: deciding without the change could show what neither
-  the Verdict before it nor after it gives, such as the pass of a less cautious Verdict that selects the case too. An
-  Assessment whose evidence changed is superseded at once all the same, and a Verdict being deleted holds nothing.
+  back. A change counts once the triage controller has seen it. Until then, what counts for each Assessment that the
+  Verdict selects, or that it decided before the change, moves only towards caution: a decision is written only where
+  it is at least as cautious as what is written, in the order fail, warn, skip, pass, where nothing that counts ranks
+  as a warn. Deciding without the change could show the pass of a less cautious Verdict that the changed one
+  outweighed, while what counts without it, such as the agent's fail, shows at once, and a Verdict that the controller
+  never sees keeps no pass. An Assessment whose evidence changed is superseded at once all the same, and a Verdict being
+  deleted restricts nothing.
 - **What counts for an Assessment:**
 
   | | What counts |
@@ -1005,8 +1008,8 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - a playbook without validations gets no pass from the agent;
   - an Assessment whose evidence changed no longer counts, whatever Verdict selects it;
   - a case isn't handed out while an `include` record is missing or stale;
-  - a change of a Verdict counts for nothing until the triage controller has seen it, and what counted before the
-    change stays until then, so that a less cautious Verdict's pass doesn't show in between;
+  - a change of a Verdict counts for nothing until the triage controller has seen it, and until then what counts
+    moves only towards caution, so that a less cautious Verdict's pass doesn't show in between;
   - a runner that was given up on can't submit, and a call for another runner's case is refused;
   - an owner's label and a Secret's value never appear in what the model is sent;
   - a pass that a case awaits shows on no result as a pass, and a case being investigated, superseded or without a
