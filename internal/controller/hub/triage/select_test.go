@@ -297,3 +297,24 @@ func TestACaseThatOnlyWaitsForEvidenceIsNotHandedOut(t *testing.T) {
 	require.Equal(t, []string{nameOfImage("a")}, names(got.Matched))
 	require.Zero(t, got.Waiting)
 }
+
+func TestAConditionThatCantReadAWaitingCaseLetsItWait(t *testing.T) {
+	open := resultOf("cves", imageRef("a"), nil, workload(cluster1, "team-a", "shop"), warn)
+	open.Properties = map[string]string{"urgency": "high"}
+	// A warn held open carries the engine's mark, and not the property that the rule that couldn't run would set.
+	waiting := resultOf("cves", imageRef("b"), nil, workload(cluster1, "team-a", "shop"), warn)
+	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "evidence.example"}
+	inv := investigationOf(condition("urgent", `"high" in case.results.propertyValues.urgency`))
+
+	got, err := triage.SelectCases(t.Context(), triage.Options{Evidence: &evidence.Fake{}}, triagePlaybook("cves"), inv,
+		[]fleetv1alpha1.Result{open, waiting})
+	require.NoError(t, err)
+	require.Equal(t, []string{nameOfImage("a")}, names(got.Matched))
+	require.Equal(t, 1, got.Waiting)
+
+	// On an open case, the same error still selects nothing.
+	open.Properties = nil
+	_, err = triage.SelectCases(t.Context(), triage.Options{Evidence: &evidence.Fake{}}, triagePlaybook("cves"), inv,
+		[]fleetv1alpha1.Result{open, waiting})
+	require.ErrorContains(t, err, "urgent")
+}

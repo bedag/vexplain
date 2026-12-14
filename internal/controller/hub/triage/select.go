@@ -32,7 +32,7 @@ import (
 // selection is what an Investigation matches now.
 type selection struct {
 	matched []cases.Case // open, and matching both sets of conditions, in the order of a hand-out
-	waiting int          // matching both sets of conditions, and not open only because their warns wait for evidence
+	waiting int          // not open only because their warns wait for evidence, and not ruled out by the conditions
 	impact  triagev1alpha1.InvestigationImpact
 }
 
@@ -43,11 +43,15 @@ type conditionError struct{ error }
 func (e conditionError) Unwrap() error { return e.error }
 
 // selectCases returns the open cases of the playbook's results that meet the playbook's match conditions and the
-// Investigation's, in the order of a hand-out, and what stands behind them. It counts the cases that meet them and
-// whose warns all wait for evidence, which open once it is back. A condition that doesn't compile, or can't be
-// evaluated for a case, is a conditionError that names it, and selects nothing: no case is handed out on a condition
-// whose answer nobody knows. A case whose finding a condition reads, and whose finding's record is gone or stale, isn't
-// selected, since nothing says whether the condition holds for it.
+// Investigation's, in the order of a hand-out, and what stands behind them. A condition that doesn't compile, or can't
+// be evaluated for an open case, is a conditionError that names it, and selects nothing: no case is handed out on a
+// condition whose answer nobody knows. A case whose finding a condition reads, and whose finding's record is gone or
+// stale, isn't selected, since nothing says whether the condition holds for it.
+//
+// It counts as waiting the cases whose warns all wait for evidence, and that meet the conditions: once the evidence is
+// back, the rules settle them, or they open. A condition that can't be evaluated for such a case counts it as well,
+// rather than stall every case of the Investigation, since a warn held open lacks the properties that the rule that
+// couldn't run would have set.
 func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
 	groups *cases.Groups) (selection, error) {
 	if pb.Spec.Triage == nil {
@@ -76,13 +80,12 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 			}
 		}
 		held, err := conditions.Match(c)
-		if err != nil {
-			return selection{}, conditionError{fmt.Errorf("the case %s: %w", c.Name(), err)}
-		}
 		switch {
+		case err != nil && c.Open():
+			return selection{}, conditionError{fmt.Errorf("the case %s: %w", c.Name(), err)}
 		case held && c.Open():
 			matched = append(matched, c)
-		case held:
+		case held || err != nil:
 			waiting++
 		}
 	}

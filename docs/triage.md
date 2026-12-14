@@ -174,8 +174,8 @@ spec:
 - **A case waits while its evidence isn't there:** while one of its `include` records is missing or stale, or while
   all its warns wait for evidence, it isn't handed out, so a collector's outage costs no tokens. The Ready message
   counts the cases that it skipped, and why (missing or stale evidence, a record too large for a case, or a key that
-  fails), and the cases that wait for evidence. An Investigation run `Once` stays open while cases that it matches
-  wait, and hands them out once their evidence is back, until its `maxCases` is spent.
+  fails), and the cases that wait for evidence. An Investigation run `Once` stays open while cases that meet its
+  conditions wait, and hands out those that open once their evidence is back, until its `maxCases` is spent.
 - **The order is fixed:** when it selects more cases than it may hand out, the cases with the most warn resources go
   first, then those in the most clusters, then the oldest. An Investigation that wants certain cases first selects
   them with its `matchConditions`.
