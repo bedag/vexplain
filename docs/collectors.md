@@ -700,7 +700,7 @@ that check from Go, with a test cluster's client.
 
 ## The built-in collectors
 
-vexplain ships five collectors, in `collectors/`, each with a `Dockerfile` of its own
+vexplain ships six collectors, in `collectors/`, each with a `Dockerfile` of its own
 ([the design's section 13](design/collector-api.md#13-the-first-collectors)).
 
 | Collector | Role | Delivers | By |
@@ -710,12 +710,14 @@ vexplain ships five collectors, in `collectors/`, each with a `Dockerfile` of it
 | `config-secrets` | Spoke | `ch.bedag.vexplain.config-secrets.v1alpha1` about each ConfigMap: the keys that look like credentials | a stream |
 | `scanner` | Hub | `ch.bedag.vexplain.sbom.v1alpha1` and `ch.bedag.vexplain.scanner.image-contents.v1alpha1` about each image | the operation `scan`, `EverySubject` |
 | `vulnerabilities` | Hub | `ch.bedag.vexplain.vulnerable-packages.v1alpha1` about each image | the operation `match`, `EverySubject` |
+| `triage` | Hub | `ch.bedag.vexplain.triage.v1alpha1` about each subject of a playbook with a triage section: its triage cases | an operation `cases-<kind>` per subject kind, `EverySubject` |
 
 `sdk/evidence` holds the data and the schemas of presence, sbom, vulnerable-packages and exposure; the types of
-config-secrets and of the scanner's image contents are the collectors' own. The default install deploys all five, a
-hub's install leaves out the three that read the cluster itself, and a spoke's install has only those three. The
-defaults of the ceilings hold what they declare, the scanner's apart in `config/rbac/scanner`, which a spoke's install
-leaves out. None of their stream types has a maximum age.
+config-secrets, of the scanner's image contents and of triage are the collectors' own. The default install deploys all
+six, a hub's install leaves out the three that read the cluster itself, and a spoke's install has only those three.
+The defaults of the ceilings hold what they declare, the scanner's and the triage collector's apart in
+`config/rbac/scanner` and `config/rbac/triage`, which a spoke's install leaves out. None of their stream types has a
+maximum age.
 
 ### workloads
 
@@ -830,6 +832,19 @@ leaves out. None of their stream types has a maximum age.
   a database, `match` fails with `UNAVAILABLE`.
 - Its settings: `maxConcurrent`, how many images it matches at once, 2 by default; `databaseUpdates`, `Online` or
   `Offline`; and `seedDatabase`, a database to start from in a cluster without internet.
+
+### triage
+
+- It reads the hub's Playbooks and Assessments, with get, list and watch, and nothing else. For each subject kind of
+  the playbooks with a `triage` section, its operation `cases-<kind>` answers about every subject of that kind with one
+  record: the triage cases about the subject, of every playbook, and an empty list when there is none. The answers are
+  current until replaced.
+- Its feed, `assessments`, names the subject of each Assessment that changes, and vexplain asks that subject again. A
+  new stream asks every subject again.
+- While no playbook has a `triage` section, it declares no type. It stops when the subject kinds of those playbooks
+  change, and its Deployment starts it again to declare the new ones.
+- It has no settings. [How a decision reaches the reports](triage.md#how-a-decision-reaches-the-reports) says what a
+  case holds, and how a playbook's triage rule reads it.
 
 ## Before you ship
 

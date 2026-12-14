@@ -213,7 +213,12 @@ var _ = AfterSuite(func() {
 	pods := []client.MatchingLabels{hubManagerPods, spokeManagerPods, spokeServer.pods, hubServer.pods, mcpPods, agentPods,
 		advisoriesPods}
 	for _, c := range builtInCollectors {
-		pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c})
+		if c != triageCollector {
+			pods = append(pods, client.MatchingLabels{configcontroller.CollectorLabel: c})
+		}
 	}
 	requireNoRestarts(pods...)
+	// The triage collector stops whenever the subject kinds of the playbooks with a triage section change, and its
+	// container starts again to declare the new ones: only a stop with an error counts.
+	requireNoFailedRestarts(client.MatchingLabels{configcontroller.CollectorLabel: triageCollector})
 })
