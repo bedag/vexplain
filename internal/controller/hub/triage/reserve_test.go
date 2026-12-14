@@ -282,7 +282,8 @@ func TestACaseQueuedAgainCountsNothing(t *testing.T) {
 	a.Status = triagev1alpha1.AssessmentStatus{
 		Attempt: ptr.To[int32](1), InputHash: ptr.To(hash),
 		Proposal: &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomePass, Message: "Fixed.", Summary: "Fixed."},
-		Verdict:  &triagev1alpha1.DecidingVerdict{Name: "fixed", Outcome: triagev1alpha1.OutcomePass},
+		Verdict: &triagev1alpha1.DecidingVerdict{Name: "fixed", Outcome: triagev1alpha1.OutcomePass,
+			Message: "Checked."},
 		Conditions: []metav1.Condition{
 			{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: triagev1alpha1.ReasonJudged,
 				Message: judgedMessage, LastTransitionTime: metav1.Now()},

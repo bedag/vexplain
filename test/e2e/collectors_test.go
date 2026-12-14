@@ -309,8 +309,14 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 
 		By("waiting for leaky's results to be held open once its records' heartbeat is stale")
 		Eventually(func(g Gomega) {
-			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(leakyAs(fleetv1alpha1.OutcomeWarn,
-				knownFormat, "held open: "+knownFormat+" couldn't run: no fresh record of "+configSecretsType)))
+			held := leakyAs(fleetv1alpha1.OutcomeWarn, knownFormat,
+				"held open: "+knownFormat+" couldn't run: no fresh record of "+configSecretsType)
+			for i := range held {
+				v := held[i].(verdict)
+				v.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: configSecretsType}
+				held[i] = v
+			}
+			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(held...))
 		}).WithTimeout(4 * time.Minute).Should(Succeed())
 
 		By("taking the setting away again")

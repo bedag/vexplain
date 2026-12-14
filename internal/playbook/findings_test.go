@@ -149,13 +149,13 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 				aged(findingsOf(t, "a", ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB))), 2*time.Hour),
 				findingsOf(t, "b", ptr.To[int32](50), one),
 			}, ownResult(shop, warn, "the findings source a is stale: its newest record is from 2026-11-28T08:00:00Z, past "+
-				"its maximum age of 1h0m0s", listedProps("2", "50")), 2},
+				"its maximum age of 1h0m0s", missing(playbooktest.VulnerablePackages, listedProps("2", "50"))), 2},
 		{"a stale source named by its newest copy", nil, []playbook.Record{
 			findingsOf(t, "a", ptr.To[int32](100), one),
 			from(clusterA, aged(findingsOf(t, "b", ptr.To[int32](100), one), 3*time.Hour)),
 			from(clusterB, aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour)),
 		}, ownResult(shop, warn, "the findings source b is stale: its newest record is from 2026-11-28T08:00:00Z, past its "+
-			"maximum age of 1h0m0s", listedProps("1", "100")), 1},
+			"maximum age of 1h0m0s", missing(playbooktest.VulnerablePackages, listedProps("1", "100"))), 1},
 		{"the highest coverage of the fresh records, one without it as 0", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, "a", nil, one), findingsOf(t, "b", ptr.To[int32](95), one)},
 			ownResult(shop, pass, "1 finding; the findings source covers 95% of the subject", listedProps("1", "95")), 1},
@@ -198,11 +198,10 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 	shop, canary := deploymentRef(clusterA, "shop"), deploymentRef(clusterA, "shop-canary")
 	f := cves()
 	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
-	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: "noted"})
-	f.rules[playbooktest.MitigatedByConfig].Spec.Properties = []configv1alpha1.RuleProperty{
-		property("vex.status", "'not_affected'"),
-	}
-	f.rules["noted"] = noteOf(nil, "true", property("note", "'kept'"))
+	f.pb.Spec.Rules = append(f.pb.Spec.Rules, configv1alpha1.PlaybookRule{Rule: notedRule})
+	f.rules[playbooktest.MitigatedByConfig].Spec.PropertiesExpression = propertiesOf(
+		property("vex.status", "'not_affected'"))
+	f.rules[notedRule] = noteOf(nil, "true", property("note", "'kept'"))
 	stale := func(r playbook.Record) playbook.Record {
 		r.Time = now.Add(-2 * time.Hour)
 		return r
@@ -221,8 +220,9 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 	}
 	// The pass that the stale finding would have, without its properties; the notes' stay.
 	heldOpen := playbook.Verdict{
-		Finding: findingKey(cve9, pkgZ), Resource: shop, Outcome: warn, Properties: notes,
-		Message: "held open: the finding comes only from stale records of example.vulnerable-packages.v1alpha1",
+		Finding: findingKey(cve9, pkgZ), Resource: shop, Outcome: warn,
+		Properties: missing(playbooktest.VulnerablePackages, notes),
+		Message:    "held open: the finding comes only from stale records of example.vulnerable-packages.v1alpha1",
 	}
 
 	// The fresh record judges CVE-1 as before; CVE-9 is judged, and its fail stands where its pass is held open.
@@ -233,7 +233,8 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 		own := "the findings source scanner-b is stale: its newest record is from 2026-11-28T08:00:00Z, past its maximum " +
 			"age of 1h0m0s"
 		require.Equal(t, []playbook.Verdict{
-			ownResult(shop, warn, own, listedProps("2", "100")), ownResult(canary, warn, own, listedProps("2", "100")),
+			ownResult(shop, warn, own, missing(playbooktest.VulnerablePackages, listedProps("2", "100"))),
+			ownResult(canary, warn, own, missing(playbooktest.VulnerablePackages, listedProps("2", "100"))),
 			mitigated, affected(cve1, pkgA),
 			heldOpen, affected(cve9, pkgZ),
 		}, f.judge(t, ev, image, shop, canary).Verdicts)
@@ -479,7 +480,8 @@ func TestAGuardKeyedByTheFindingHoldsOpenWhatItCantCheck(t *testing.T) {
 	ev.Set(playbooktest.KnownExploited, exploitation(cve1, true))
 	require.Equal(t, []playbook.Verdict{own, exploited, {
 		Finding: findingKey(cve2, pkgB), Resource: shop, Outcome: warn, Rule: knownExploited,
-		Message: "held open: known-exploited couldn't run: no fresh record of example.known-exploited.v1alpha1",
+		Message:    "held open: known-exploited couldn't run: no fresh record of example.known-exploited.v1alpha1",
+		Properties: map[string]string{"missingEvidence": playbooktest.KnownExploited},
 	}}, f.judge(t, ev, image, shop).Verdicts)
 
 	ev.Set(playbooktest.KnownExploited, exploitation(cve1, true), exploitation(cve2, false))
@@ -551,7 +553,8 @@ func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
 		ev.Set(playbooktest.KnownExploited, record(t, vulnerability(cve1), "advisories", `{"exploited": false}`))
 		heldOpen := func(id, pkg, rule, lacked, why string) playbook.Verdict {
 			return playbook.Verdict{Finding: findingKey(id, pkg), Resource: shop, Outcome: warn, Rule: rule,
-				Message: "held open: " + rule + " couldn't run: no fresh record of " + lacked + why}
+				Message:    "held open: " + rule + " couldn't run: no fresh record of " + lacked + why,
+				Properties: map[string]string{"missingEvidence": lacked}}
 		}
 		require.Equal(t, []playbook.Verdict{
 			heldOpen(cve1, pkgA, "feature-on", playbooktest.WorkloadConfig, ": "+readFailed),
@@ -612,4 +615,43 @@ func TestNoResourceReadsNoFindings(t *testing.T) {
 	require.Empty(t, got.Verdicts)
 	require.True(t, got.NextExpiry.IsZero())
 	require.Zero(t, ev.AboutCalls(playbooktest.VulnerablePackages))
+}
+
+// The warns that wait for a stale record say which type; a coverage below the minimum waits for nothing.
+func TestAWarnFromStaleFindingsIsMarked(t *testing.T) {
+	shop := deploymentRef(clusterA, "shop")
+	one := vulnerabilities(vulnerable(cve1, pkgA))
+	f := cves()
+	f.catalog.SetMaxAge(playbooktest.VulnerablePackages, time.Hour)
+	stale := findingsOf(t, "scanner-b", ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB)))
+	stale.Time = now.Add(-2 * time.Hour)
+	ev := &playbooktest.Evidence{}
+	// The config mitigates shop, so that CVE-2, which only the stale record lists, would pass: it is held open.
+	ev.Set(playbooktest.WorkloadConfig, record(t, shop, "config", `{"featureDisabled": true}`))
+	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", ptr.To[int32](100), one), stale)
+	waits := map[string]string{fleetv1alpha1.PropertyMissingEvidence: playbooktest.VulnerablePackages}
+	heldCVE2 := 0
+	for _, v := range f.judge(t, ev, image, shop).Verdicts {
+		_, marked := v.Properties[fleetv1alpha1.PropertyMissingEvidence]
+		require.Equal(t, v.Outcome == warn, marked, "the warns are marked: %+v", v)
+		if v.Finding == nil {
+			require.Equal(t, playbooktest.VulnerablePackages, v.Properties[fleetv1alpha1.PropertyMissingEvidence])
+		} else if v.Finding["vulnerabilityID"] == cve2 {
+			heldCVE2++
+			require.Equal(t, warn, v.Outcome)
+			require.Equal(t, waits, v.Properties)
+		}
+	}
+	require.Equal(t, 1, heldCVE2, "CVE-2 is held open")
+
+	f.pb.Spec.Findings.MinCoveragePercent = ptr.To[int32](90)
+	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", ptr.To[int32](50), one))
+	own := f.judge(t, ev, image, shop).Verdicts[0]
+	require.Equal(t, warn, own.Outcome)
+	require.NotContains(t, own.Properties, fleetv1alpha1.PropertyMissingEvidence, "a low coverage is no missing record")
+
+	ev.Set(playbooktest.VulnerablePackages, findingsOf(t, "scanner-a", nil, one))
+	own = f.judge(t, ev, image, shop).Verdicts[0]
+	require.Equal(t, warn, own.Outcome)
+	require.NotContains(t, own.Properties, fleetv1alpha1.PropertyMissingEvidence, "an unstated coverage is no missing record")
 }

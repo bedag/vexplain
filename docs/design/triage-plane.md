@@ -1,15 +1,18 @@
 # vexplain: the triage plane
 
 - **Status:** approved by the owner on 2026-12-04. Phase 7 builds it, by the plan in [docs/plans](../plans/2026-12-04-v1-phase7-triage-plane.md).
+  Its revision of 2026-12-13, from the owner's design session on the triage collector, was approved by the owner that
+  day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
 - **Covers:** investigations, cases, assessments, verdicts, the ledger, `vexplain-mcp` and its check of a proposal,
-  runners and A2A, and MCP servers. Two parts are designed after this is built: how decisions come back into reports
-  (section 10), and what the agent learns from earlier decisions.
+  runners and A2A, MCP servers, and the triage collector, which brings what counts back into reports (section 10).
+  What the agent learns from earlier decisions is designed next.
 - **Decisions:** [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md),
   [0016](../decisions/0016-a2a-dispatch-for-triage.md), [0017](../decisions/0017-generic-verdicts.md),
-  [0018](../decisions/0018-two-stage-validator.md); it builds on [0001](../decisions/0001-two-planes.md),
+  [0018](../decisions/0018-two-stage-validator.md), [0028](../decisions/0028-triage-decisions-as-evidence.md); it
+  builds on [0027](../decisions/0027-rules-are-expressions.md), [0001](../decisions/0001-two-planes.md),
   [0019](../decisions/0019-vexplain-writes-every-record.md) and [0021](../decisions/0021-no-is-an-answer.md), and
   changes [0013](../decisions/0013-what-stays-a-crd.md) (section 21).
 
@@ -20,8 +23,8 @@ findings, one **case** at a time. An **agent** investigates the case with the ev
 with tools, and its run ends in an **assessment**: a proposal with its reasons, or no verdict. A person decides with
 a **verdict**, which states the outcome for the assessments it selects, one or thousands: it confirms what the agent
 proposed, or overrules it. A proposed fail counts at once; a pass or a skip counts only once a verdict says so. What counts comes back into the data
-plane as evidence, which the playbook's rules read like any other; the collector that brings it back is designed
-after the rest is built. The triage plane never writes a result or a report. It runs on the hub alone.
+plane as evidence: the triage collector delivers one record per subject, and one rule of the playbook reads it like
+any other. The triage plane never writes a result or a report. It runs on the hub alone.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -40,9 +43,8 @@ after the rest is built. The triage plane never writes a result or a report. It 
 
 **Non-goals** (for V1)
 
-- Bringing decisions back into reports. The collector that does it is designed once the rest has run (section 10).
-- What the agent learns from earlier decisions, such as the verdicts on the same finding elsewhere. The owner wants
-  to see the rest at work first.
+- What the agent learns from earlier decisions, such as the verdicts on the same finding elsewhere. It is designed
+  next, after the way back into reports (section 10.8).
 - Running vexplain's own runner on Agent Substrate. V1 calls an agent there; it doesn't host one.
 - Asking a collector for a new record at the agent's request. No built-in collector answers on request (section 6).
 - Reading one part of a detail on demand (section 11): a tool that takes the type, the subject's key, a JSON pointer
@@ -250,7 +252,8 @@ spec:
 
 - **A case is one finding of one playbook on one subject:** `(playbook, subject, findingKey)`. It is judged once,
   however many workloads run the subject. A playbook without a findings line has one case per subject.
-- **A case is open** while at least one of its results is warn.
+- **A case is open** while at least one of its results is warn, other than a warn that the engine holds open for
+  missing or stale evidence, which says so in its property `missingEvidence` ([data plane](data-plane.md), section 6.4).
 - **An Investigation selects** the open cases of its playbook that match the playbook's `matchConditions` and its own.
   RBAC on Investigations decides who may spend tokens.
 - **A selected case is handed to the agent** when it has no Assessment for its current evidence. So a case is judged
@@ -344,6 +347,8 @@ status:
   verdict:                                      # the Verdict that decides it, if one does, and what it says
     name: cve-2026-0001-fixed-in-bookworm
     outcome: Pass
+    message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
+    properties: {vex.status: not_affected, vex.justification: vulnerable_code_not_present}
   agentProfile: default
   model: "…"
   usage: {steps: 5, inputTokens: 14200, outputTokens: 1850, durationSeconds: 42}
@@ -423,8 +428,10 @@ status:
   then pass. Both Verdicts report the conflict in their status.
 - **The triage controller writes what counts into the Assessment:** the condition `InForce`, with the reason
   `ProposedFail`, `Verdict`, `AwaitingVerdict`, `Superseded` or, for a run that ended without a proposal that no Verdict
-  decides, `NoProposal`, and `status.verdict`, the Verdict that decides and its
-  outcome. That status is what comes back into the data plane.
+  decides, `NoProposal`, and `status.verdict`, the Verdict that decides with its outcome, its message and the
+  properties that count: the Verdict's, or the proposal's where the Verdict confirms it and sets none. That status is
+  what comes back into the data plane (section 10), so a change of a Verdict's message or properties is written into
+  every Assessment it decides.
 - **An overruled proposal isn't made again:** its Assessment stays, so the case is judged again only when its evidence
   changes.
 - **When the case's evidence changes,** the Assessment is superseded and the agent judges the case again. A Verdict
@@ -433,24 +440,240 @@ status:
 
 ## 10. How decisions come back
 
-What the triage plane decided reaches a report only through the data plane: a collector delivers it as evidence, and
-the playbook's rules read it ([data plane](data-plane.md), section 5). That much is decided.
+What the triage plane says about each case reaches the reports only through the data plane: the **triage collector**
+delivers it as evidence, one record per subject, and one rule of the playbook, the **triage rule**, reads it
+([decision 0028](../decisions/0028-triage-decisions-as-evidence.md)). The engine stays the only writer of results and
+reports, and the triage plane writes nothing into the data plane. A report then shows where each finding stands:
+decided, by a person or by an agent's fail that counts at once; awaiting a person's review; being investigated; or
+without a verdict, and why.
 
-**The collector that does it is designed after the rest of this design is built and has run.** Until then a decision
-shows on the Assessment and in no report. What it will stand on is fixed here:
+### 10.1 Approaches
 
-- **The Assessment's status says what counts** (section 9): `InForce`, the proposal, and the Verdict that decides.
-  The collector delivers that and decides nothing.
-- **A proposed fail counts at once, a pass or a skip only once a Verdict says so,** and nothing counts on changed
-  evidence.
-- **A consumer honours an Assessment's `InForce` only while its `Ready` is `Judged` and the Assessment isn't being
-  deleted.** One that is queued or running again, or going, counts for nothing, whatever `InForce` still says.
-- **A missing record is never a "no"** (0021): a rule that reads decisions must find its input for every subject,
-  also for one that has none.
+**How a decision reaches the results.**
 
-Open until then: how the collector learns which subject kinds to answer for, where a playbook's rules that read
-decisions sit among its other rules, and whether a rule that judges one resource can stand against a decision about
-the whole subject.
+| Approach | Done elsewhere by | Trade-off | |
+|---|---|---|---|
+| A collector delivers what counts as evidence, and a rule of the playbook reads it | Trivy and Grype reading VEX documents (`--vex`, Trivy's VEX repositories): the decision is an input of the evaluation | The engine stays the only writer. The playbook's author places the decision among the rules. A collector out of reach, and "no decision" as an answer, are built already. One collector more, and a decision shows one run later | **chosen** |
+| The engine reads Verdicts itself | Kyverno's `PolicyException`, which its engine reads while it evaluates | No collector and no rule. The data plane would depend on the triage plane (0001) and hold a Kubernetes client, decisions would sit at one fixed place, and staleness would be built twice | dropped |
+| The triage plane writes the state onto the results | DefectDojo's finding status, Dependency-Track's analysis, RHACS's deferrals, GitHub's alert dismissals | The simplest to show. Two writers of results: the engine's next run overwrites the state, or results are merged, against the data plane's section 7.2 | dropped |
+
+**What a record is about.**
+
+| Approach | Trade-off | |
+|---|---|---|
+| One record per subject, listing the cases about it | A rule reads the records about the subject it judges, so the engine finds this one with no change. VEX attestations attached to an image's digest, and the vulnerability `analysis` in an image's CycloneDX BOM, are about one subject too | **chosen** |
+| One record per Verdict | A rule that judges a subject can't tell which Verdicts' records apply, and an agent's fail or a case awaiting review has no Verdict | dropped |
+| One record per case | A record is one per type, subject and source, and a subject has many cases | not possible |
+
+**How a playbook reads it.**
+
+| Approach | Trade-off | |
+|---|---|---|
+| One rule per playbook, whose outcome, message and properties are expressions over the record ([0027](../decisions/0027-rules-are-expressions.md)) | One rule hands on all of what counts. A small change of the data plane, which serves any rule whose outcome comes from evidence | **chosen** |
+| Four rules with a fixed outcome each, and a note | No change of the engine; five rules per playbook | dropped |
+| Rules that see their playbook and their finding's key, so that one shared rule serves every playbook | No copy per playbook. It changes what every rule sees, for one playbook today | later (section 10.8) |
+| A triage step built into the playbook | The engine would name a collector's type, which the data plane refuses | dropped |
+
+### 10.2 The triage collector
+
+- **A collector like the others,** built with the SDK, in `collectors/triage`, with the role `Hub`: the hub's manager
+  deploys it through a Collector that the hub's install brings, as it deploys the scanner.
+- **It reads Playbooks and Assessments** through the Kubernetes API of the hub's cluster, with get, list and watch
+  that it declares. An Assessment's status holds all that counts (section 9), so the collector reads no Verdict.
+- **It declares one `EverySubject` operation per subject kind** of the playbooks that have a `triage` section, each
+  producing the type `ch.bedag.vexplain.triage.v1alpha1`, whose subject kinds they are. While no playbook has one,
+  the collector declares no type.
+- **A new subject kind restarts it** **[call]**. The SDK fixes what a collector declares when it starts, so the
+  collector exits when the set of its playbooks' subject kinds changes, its Deployment starts it again with the new
+  set, and vexplain reads the new declaration at its next reconcile. A playbook gains or loses a `triage` section
+  rarely, so the SDK's public API and its conformance kit stay as they are.
+- **One record per subject, "none" included.** vexplain asks it about every subject of those kinds, and it answers
+  with the cases about that subject, an empty list when there are none: "no" is an answer
+  ([0021](../decisions/0021-no-is-an-answer.md)), so the triage rule finds its input for every subject.
+- **A changed Assessment asks its subject again.** The Assessments are the collector's feed: each change of one names
+  the Assessment's subject in a change of the feed, and vexplain asks that subject again
+  ([collector API](collector-api.md), section 9). The answers' maximum age is 0, current until replaced, so the
+  collector's heartbeat alone says whether they are current.
+- **The feed's version changes with each stream, not with each change** **[call]**. A new stream, after a restart of
+  the collector or of the hub's manager, so asks every answer again once, which catches the changes that no stream
+  carried. A busy run of the triage plane, whose Assessments change several times per case, asks only the subjects it
+  touches, since the operations runtime asks every answer again whenever a feed's version is ahead of what an answer
+  was computed with.
+- **When the collector is away** longer than its grace, its records are stale, the triage rule can't run, and every
+  pass after it is held open until it is back ([data plane](data-plane.md), section 6.4). Those cases wait: each such
+  warn names the triage type in its property `missingEvidence`, so it opens no case (section 7), and no Investigation
+  spends a run on a finding that passes again once the collector is back.
+- **It needs a collector's type to outlive its heartbeat.** While the collector is away, the catalog keeps its last
+  declaration, so the triage rule still compiles and its records count as stale, rather than its playbook turning not
+  Ready and its results going. The triage collector is built once the catalog does so.
+- **It decides nothing.** It copies what the Assessment's status says, adds the keys of section 10.3, and holds no
+  state but its watch.
+- **A limit:** vexplain asks an `EverySubject` operation about the subjects that have a stream record. A subject kind
+  that only operations deliver gets no triage record.
+
+### 10.3 The record
+
+```yaml
+type: ch.bedag.vexplain.triage.v1alpha1
+source: triage
+subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:aa11…"}
+data:
+  cases:                                         # every case about this subject, of every playbook; [] when none
+  - playbook: container-cves
+    findingKey: {vulnerabilityID: CVE-2026-0001, packageID: "pkg:deb/debian/libbrotli1@1.0.9"}
+    state: Decided                               # Decided | AwaitingVerdict | NoVerdict | Investigating | Superseded
+    outcome: Pass                                # what counts: Pass | Fail | Warn | Skip; "" while nothing does
+    message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
+    properties:                                  # what the report shows, as it is
+      triage.state: Decided
+      triage.decided-by: Verdict
+      triage.verdict: cve-2026-0001-fixed-in-bookworm
+      triage.proposal: Pass
+      triage.assessment: container-cves-3f9c8a12
+      vex.status: not_affected                   # the decision's own, as the person wrote it
+      vex.justification: vulnerable_code_not_present
+```
+
+- **A case is named by its playbook and its finding's key,** the fields of its Assessment's spec. `findingKey` is
+  absent for a playbook without a findings line.
+- **What each Assessment gives,** with `triage.state` and `triage.assessment` in every case's properties:
+
+  | The Assessment | `state` | `outcome` | `message` | More properties |
+  |---|---|---|---|---|
+  | queued or running | `Investigating` | `""` | that the agent investigates the case | |
+  | `InForce`, reason `ProposedFail` | `Decided` | `Fail` | the proposal's | `triage.decided-by: Agent`, and the proposal's properties |
+  | `InForce`, reason `Verdict` | `Decided` | the Verdict's | the Verdict's | `triage.decided-by: Verdict`, `triage.verdict`, `triage.proposal` when there is a proposal, and the properties that count (section 9) |
+  | `AwaitingVerdict` | `AwaitingVerdict` | `""` | the proposal's | `triage.proposal` |
+  | `NoProposal` | `NoVerdict` | `""` | the run's no-verdict message | `triage.reason`, such as `MaxSteps` |
+  | `Superseded` | `Superseded` | `""` | that the evidence changed since the agent judged the case | `triage.proposal` when there was a proposal |
+
+- **An Assessment counts only while its `Ready` is `Judged` and it isn't being deleted** (section 9). One that is
+  being deleted is left out of the list.
+- **The `triage.*` keys are the collector's,** and win over a decision's property of the same key, so a Verdict can't
+  write another `triage.decided-by`. The decision's other properties are handed on as they are, such as VEX's words,
+  `author: SOC team` or a ticket's number; vexplain knows none of them.
+- **`triage.proposal` beside a Verdict's outcome** shows an overruling in the report, as the Verdict's status shows it
+  (section 9).
+- **When the case's evidence changes,** it reads `Superseded`, nothing of it counts, and the finding falls to the
+  playbook's other rules, open until the agent judges the case again. A Verdict that still selects the new Assessment
+  then decides it again.
+
+### 10.4 The triage rule
+
+```yaml
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: container-cves-triage
+spec:
+  description: What the triage plane says about this finding.
+  inputs:
+  - {name: triage, type: ch.bedag.vexplain.triage.v1alpha1}
+  variables:
+  - name: mine                                   # this playbook's case for this finding: none or one
+    expression: >-
+      triage.cases.filter(c, c.playbook == 'container-cves' &&
+        c.findingKey == {'vulnerabilityID': finding.vulnerabilityID, 'packageID': finding.packageID})
+  condition: size(variables.mine) == 1
+  outcomeExpression: variables.mine[0].outcome   # "" while nothing counts: the rule is then a note
+  messageExpression: variables.mine[0].message
+  propertiesExpression: variables.mine[0].properties
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: container-cves
+spec:
+  rules:
+  - rule: container-cves-triage                  # what the triage plane says, read first
+    priority: 30
+  - rule: known-exploited                        # Warn: a guard
+    priority: 20
+  - rule: fix-available
+  # …
+```
+
+- **One rule per playbook.** It names its playbook and its finding's key, since a rule's CEL sees neither
+  ([data plane](data-plane.md), section 3). A playbook without a findings line tests `!has(c.findingKey)`. A second
+  playbook copies the rule with its own name and key, and lists it.
+- **The key is matched whole.** The maps compare every field: a literal that leaves out a field, or a misspelt
+  playbook, matches nothing, and the finding falls to the other rules, never to a pass. One hand error remains: a rule
+  copied to another playbook that keeps the first playbook's name, where both judge one kind by the same key. The
+  sample says so.
+- **Above the guards** **[call]**: a guard holds a finding open for the triage plane, so what the triage plane says
+  is read first.
+- **Below the rules that a decision must not overrule.** A decision holds for its subject, and so for every resource
+  that shares it, also one that arrives later. A rule that judges one resource by that resource's own evidence, such
+  as an exposure that makes a finding fail, keeps its say only from above. The order is the playbook author's
+  ([data plane](data-plane.md), section 4.3).
+- **Every pass of the playbook waits for the record.** The rule's outcome reads evidence, so while the record is
+  missing or stale the rule counts as one towards fail, and the passes after it are held open (data plane, section
+  6.4): a new image is open in the moments before its record arrives. A playbook that lists the rule without a
+  `triage` section, so that no record feeds it, holds all its passes open, and its status lists the rule that no
+  collector feeds.
+- **A pending case is a note.** Its `outcome` is `""`, so the rule settles nothing and adds `triage.state` and the
+  rest, also to a finding that another rule settles, since a rule whose outcome reads evidence always runs.
+
+### 10.5 What a report shows
+
+```yaml
+# kubectl get rr -n team-a deployment-shop-821af51496 -o yaml, three of its results
+- policy: container-cves
+  rule: container-cves-triage
+  result: pass
+  message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
+  properties: {triage.state: Decided, triage.decided-by: Verdict, triage.verdict: cve-2026-0001-fixed-in-bookworm,
+               triage.proposal: Pass, vex.status: not_affected, vulnerabilityID: CVE-2026-0001, …}
+- policy: container-cves
+  rule: container-cves-triage
+  result: fail
+  message: "The image's HTTP/2 server runs the vulnerable code path."
+  properties: {triage.state: Decided, triage.decided-by: Agent, triage.assessment: container-cves-7d01e2b4, …}
+- policy: container-cves
+  rule: known-exploited
+  result: warn
+  message: "CVE-2026-0002 is known to be exploited"
+  properties: {triage.state: AwaitingVerdict, triage.proposal: Pass, triage.assessment: container-cves-0b5f9c3e, …}
+```
+
+- **A finding on hold** reads warn, with `triage.state: AwaitingVerdict` and what the agent proposes.
+- **Who decided** is `triage.decided-by` and, for a person, `triage.verdict`. A Verdict names no person; the API
+  server's audit log keeps who wrote it **[call]**. A team that wants a name in its reports writes it among the
+  Verdict's properties, such as `author: SOC team`, as OpenVEX's `author` names who made a statement.
+
+### 10.6 No loop
+
+- **A decision that settles a finding closes its case,** since a case is open only while one of its results is warn.
+- **A person's Warn keeps the case open,** but its Assessment is still current, so no Investigation hands it out again
+  (section 7).
+- **A superseded case goes back to the agent** only when an Investigation selects it, which is the judging again that
+  section 9 wants.
+- **The triage record never enters `inputHash`,** unless a playbook lists its type under `triage.evidence.include`.
+  Then each decision would change its case's hash, supersede its Assessment and hand the case out again. vexplain
+  doesn't refuse that, since it would have to name a collector's type: the guide says not to, each such run is charged
+  to the Investigation's `maxCases`, so the waste is bounded, and nothing counts on a superseded case **[call]**.
+
+### 10.7 Hub and spokes
+
+- **The collector runs on the hub alone,** where Assessments live and operations run ([collector API](collector-api.md),
+  section 8). Nothing new runs on a spoke.
+- **An image is one subject for the fleet,** so its record names no cluster, and one decision covers the image on
+  every cluster. A subject of a Kubernetes kind, such as a Role, carries its cluster in the record's subject, as in its
+  Assessment's.
+- **The reports reach each cluster as before:** the engine writes the results on the hub, and the report builder of
+  each Spoke writes them into its cluster.
+
+### 10.8 Later, with their triggers
+
+- **Rules that see their context.** A rule's CEL gains the name of the playbook it runs for, its finding's key as a
+  map, and the resource it judges, as a ValidatingAdmissionPolicy sees `request` and Gatekeeper `input.review`. One
+  shared triage rule then serves every playbook, and a note can hand on the owner labels that the presence record
+  copies for the resource of each row. Its triggers: a second playbook with a `triage` section, a second source of
+  decisions about findings, or owner labels wanted on report rows.
+- **What the agent learns from earlier decisions,** designed next. The owner's direction of 2026-12-13: the agent
+  reads earlier Verdicts of the same playbook, above all its proposals that the SOC overruled to pass or skip and the
+  reasons the SOC wrote; they steer it and never prove anything, as an Investigation's `context` does. It reads
+  Verdicts and Assessments, never the triage record.
 
 ## 11. `vexplain-mcp`
 
@@ -780,12 +1003,20 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm                 # take a 
   - a case isn't handed out while an `include` record is missing or stale;
   - a changed Verdict counts for nothing until the triage controller has seen it;
   - a runner that was given up on can't submit, and a call for another runner's case is refused;
-  - an owner's label and a Secret's value never appear in what the model is sent.
+  - an owner's label and a Secret's value never appear in what the model is sent;
+  - a pass that a case awaits shows on no result as a pass, and a case being investigated, superseded or without a
+    verdict settles nothing;
+  - while the triage record about a subject is missing or stale, no pass of a playbook that lists the triage rule
+    stands;
+  - a triage rule whose key literal leaves out a field matches no case;
+  - a Verdict's property can't replace a `triage.*` key;
+  - a case whose warn results are all held open for missing or stale evidence isn't handed out.
 - **Restarts:** the hub's manager restarts during a run, with and without a known task ID, and the case ends once.
 - **On kind,** on a cluster and a kubeconfig of the triage plane's own, with a scripted model: container CVEs, from an
   open finding over a proposed pass to an Assessment that counts once a Verdict confirms it, with one Verdict over
   several images; and secrets in configuration, with a fail that counts at once and a Verdict that overrules it
-  **[call]**.
+  **[call]**. With the triage collector, the same scenario follows the decision into the ResourceReports of both
+  clusters: on hold while it awaits a Verdict, then passed, and the agent's fail at once.
 
 ## 20. Build order
 
@@ -804,9 +1035,13 @@ until then the earlier steps read evidence through one small interface, with a f
    records over the hub's labels, with the catalog's freshness and the marked fields; the check of a playbook's types
    against the catalog; the two use cases on kind.
 
-After the build: the design of the collector that brings decisions back into reports (section 10), and of what the
-agent learns from earlier decisions; and, on the owner's word, a run against a real model and one against an agent
-that kagent hosts on Agent Substrate.
+After the build: the way back into reports (section 10), in three steps, each a pull request of its own that works
+alone: rules as expressions, with the engine's property `missingEvidence` ([data plane](data-plane.md), sections 3 and
+6.4); the deciding Verdict's message and properties in `status.verdict` (section 9), and the cases that wait while their
+warns are held open (section 7); and the triage collector, once the catalog keeps an unavailable collector's type, with
+its sample rule, the sample playbook's entry and its scenario on kind. Then the design of what the agent learns from
+earlier decisions (section 10.8); and, on the owner's word, a run against a real model and one against an agent that
+kagent hosts on Agent Substrate.
 
 ## 21. What changes elsewhere, and the rulings this design departs from
 
@@ -827,6 +1062,23 @@ The owner approved this design, which changes these approved documents:
   and the advisories server; the parked triage code has left, and `_parked/` with it.
 - **The existing AgentProfile** changes shape (section 14): its tools were collectors' operations, and its guidance
   becomes `instructions`.
+
+Its revision of 2026-12-13, the way back into reports (section 10), changes these:
+
+- **The data plane:** a Rule's `outcome` and `properties` give way to `outcomeExpression` and `propertiesExpression`
+  (sections 3, 4.3 and 6.4, [decision 0027](../decisions/0027-rules-are-expressions.md)); the sample rules, the
+  config-secrets use case's rules, the test fixtures and [`docs/collectors.md`](../collectors.md) move to them.
+- **Decisions [0007](../decisions/0007-rule-order-and-priority.md), [0008](../decisions/0008-missing-evidence.md) and
+  [0017](../decisions/0017-generic-verdicts.md)** gain a note in their status line: 0027 refines the first two, 0028
+  the third.
+- **The Assessment's `status.verdict`** gains the deciding Verdict's message and the properties that count.
+- **The triage collector's permissions,** get, list and watch on Playbooks and Assessments, go into a ceiling of the
+  hub's alone, beside the scanner's in `config/rbac/scanner`, which the spoke's install leaves out, so the spoke's
+  manager gains nothing on the `triage` group. The hub's manager, which grants them, holds them already through
+  `manager-hub`.
+- **`AGENTS.md`, [`docs/triage.md`](../triage.md) and the samples:** the triage collector, its Collector in the hub's
+  install, and the triage rule in the sample playbook, with the guide's warning against listing the triage type under
+  `triage.evidence.include`.
 
 The owner ruled on the agent before V1. Those rulings bind nothing by themselves in V1, and they are still the
 owner's last word on their questions. This design departs from them here:
@@ -852,3 +1104,10 @@ owner's last word on their questions. This design departs from them here:
 - Which authority signs the serving certificates of `vexplain-mcp`, the runner and the advisories server.
 - The contract's text, the default instructions, and the advisories server's allowlist of domains.
 - The keyword that marks a field with owner values in a type's schema.
+- The triage type's JSON Schema, the texts of the messages that the collector writes, and the name of its feed.
+- How the collector learns which Assessments changed, and names their subjects in the feed's change, after a restart
+  included.
+- How a rule whose outcome reads evidence is told from a constant one: the expression's compiled form, or a constant
+  that the compiler folds.
+- Whether a record that gives `''` among several records that give a pass keeps that pass from settling; the cautious
+  reading is that it does.

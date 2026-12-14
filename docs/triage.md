@@ -16,7 +16,9 @@ flowchart LR
 ```
 
 - **A case is one finding of one playbook on one subject:** one vulnerability in one image, however many workloads run
-  the image. It is open while one of its results is a warn.
+  the image. It is open while one of its results is a warn, other than a warn that the engine holds open for missing
+  or stale evidence, which it marks with the property `missingEvidence`. A case whose warns all carry that mark waits:
+  once the evidence is back, the rules settle it, or it opens.
 - **An Assessment is the record of the agent's work on one case.** vexplain creates it, never a person, and it holds the
   case's latest run: the proposal, or why there is none.
 - **A proposal settles nothing.** A proposed fail counts at once. A proposed pass, skip or warn waits until a person
@@ -169,9 +171,11 @@ spec:
   proof. Everything else in the spec but `playbookRef`, which is immutable too, may change.
 - **A case is judged once for the fleet,** and again only when its evidence changed or its Assessment was deleted. An
   Investigation hands out a case that has no Assessment on its current evidence.
-- **A case waits while its evidence isn't there:** while one of its `include` records is missing or stale it isn't
-  handed out, so a collector's outage costs no tokens. The Ready message counts the cases that it skipped, and why:
-  missing or stale evidence, a record too large for a case, or a key that fails.
+- **A case waits while its evidence isn't there:** while one of its `include` records is missing or stale, or while
+  all its warns wait for evidence, it isn't handed out, so a collector's outage costs no tokens. The Ready message
+  counts the cases that it skipped, and why (missing or stale evidence, a record too large for a case, or a key that
+  fails), and the cases that wait for evidence. An Investigation run `Once` stays open while cases that meet its
+  conditions wait, and hands out those that open once their evidence is back, until its `maxCases` is spent.
 - **The order is fixed:** when it selects more cases than it may hand out, the cases with the most warn resources go
   first, then those in the most clusters, then the oldest. An Investigation that wants certain cases first selects
   them with its `matchConditions`.
@@ -221,8 +225,9 @@ A value that doesn't fit a label is written as the short form that the hub's lab
   | False | `NoProposal` | Nothing: the run ended without a proposal, and no Verdict decides the case |
   | False | `Superseded` | Nothing: the case's evidence is no longer what the agent judged |
 
-  `status.verdict` names the Verdict that decides, and its outcome. An outcome that this version doesn't know counts
-  as a warn, never as a pass.
+  `status.verdict` names the Verdict that decides, with its outcome, its message and the properties that count: the
+  Verdict's own, or the proposal's when the Verdict confirms it and sets none. An outcome that this version doesn't
+  know counts as a warn, never as a pass.
 - **An Assessment counts only for the evidence it was made on.** `status.inputHash` is what the proposal rests on: the
   fields of the finding's key, and each `include` record's type, source, coverage and data. It leaves out what moves
   without changing the case, such as a score, a record's time and resources, the `onDemand` records and what tools

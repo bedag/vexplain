@@ -34,3 +34,5 @@ One short file per decision, numbered in order.
 | [0024](0024-reach-through-kube-apiserver.md) | The hub reaches each cluster through its Kubernetes API, behind one seam |
 | [0025](0025-a-spoke-for-every-cluster.md) | A Spoke on the hub stands for every cluster, the hub's own included |
 | [0026](0026-workers-per-spoke.md) | The hub runs a set of workers per Spoke, while the Spoke is Ready |
+| [0027](0027-rules-are-expressions.md) | A rule states its outcome, message and properties in CEL |
+| [0028](0028-triage-decisions-as-evidence.md) | The triage collector brings what counts back as one record per subject |

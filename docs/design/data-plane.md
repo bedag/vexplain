@@ -5,7 +5,9 @@
   data-plane design session, were approved by the owner that day: the kinds' names (sections 2.1, 7.1 and 8.1), a collector out
   of reach (section 6.7), the hub's reading of the spokes' Collectors (section 8.3) and the samples (section 9). Those
   of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
-  4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11.
+  4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11. Those of 2026-12-13, from the owner's design session on the triage
+  collector, were approved by the owner that day: rules as expressions (sections 3, 4.3 and 6.4), the property
+  `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -100,8 +102,9 @@ status:
 
 ## 3. Rules
 
-A Rule answers one question about evidence. It has CEL in the style of Kubernetes' ValidatingAdmissionPolicy: a
-condition, a message expression, and properties that work like its audit annotations.
+A Rule answers one question about evidence. It is CEL in the style of Kubernetes' ValidatingAdmissionPolicy: a
+condition, and three expressions for what the rule concludes when the condition holds: its outcome, its message and
+its properties ([decision 0027](../decisions/0027-rules-are-expressions.md)).
 
 ```yaml
 apiVersion: config.vexplain.bedag.ch/v1alpha1
@@ -113,11 +116,9 @@ spec:
   inputs:
   - {name: contents, type: ch.bedag.vexplain.scanner.image-contents.v1alpha1}
   condition: contents.removedPackages.exists(p, p == finding.packageName)
-  outcome: Pass
+  outcomeExpression: "'Pass'"
   messageExpression: "'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"
-  properties:
-  - {key: vex.status, valueExpression: "'not_affected'"}
-  - {key: vex.justification, valueExpression: "'component_not_present'"}
+  propertiesExpression: "{'vex.status': 'not_affected', 'vex.justification': 'component_not_present'}"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -127,8 +128,7 @@ spec:
   inputs:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
   condition: exposure.external.exposed
-  properties:
-  - {key: urgency, valueExpression: "'high'"}
+  propertiesExpression: "{'urgency': 'high'}"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -138,16 +138,27 @@ spec:
   inputs:
   - {name: role, type: example.roles.grants.v1alpha1}
   condition: role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))
-  outcome: Pass
+  outcomeExpression: "'Pass'"
   messageExpression: "'only get, list and watch'"
 ```
 
-- **`outcome`** is `Pass`, `Fail`, `Skip` or `Warn`. `Warn` makes the rule a **guard**: it holds the finding open
-  for the triage plane, ahead of the rules that would settle it, as `known-exploited` does today **[call]**. A rule
-  without an outcome is a **note**: it settles nothing and only adds properties.
-- **`messageExpression`** is required on a rule with an outcome, so that every settled finding says why **[call]**.
-- **`properties`** add keys to the result, each with a CEL value, and the report shows them as they are, as
-  Kyverno's reports show a policy's annotations. VEX is a set of properties that the CVE rules add; the core knows
+- **`outcomeExpression`** gives `Pass`, `Fail`, `Skip` or `Warn`. `Warn` makes the rule a **guard**: it holds the
+  finding open for the triage plane, ahead of the rules that would settle it, as `known-exploited` does today
+  **[call]**. A rule without an `outcomeExpression` is a **note**: it settles nothing and only adds properties. An
+  `outcomeExpression` that gives `''` makes the rule a note for that finding alone, so one rule can settle some
+  findings and annotate others, as the triage rule does ([triage plane](triage-plane.md#10-how-decisions-come-back)).
+  Any other value fails the rule, and so the finding is error, never pass.
+  - **A constant,** such as `'Fail'`, points one way before the rule runs, as a fixed outcome did: section 6.4 and
+    the rule for several records below treat it as they always have.
+  - **An outcome that reads evidence** points one way only once the rule has run. While it can't run, it counts as a
+    rule towards fail (section 6.4), so a missing or stale record holds the passes after it open.
+- **`messageExpression`** is required on a rule with an `outcomeExpression`, so that every settled finding says why
+  **[call]**.
+- **`propertiesExpression`** gives a map of strings to strings, whose entries join the result's properties, and the
+  report shows them as they are, as Kyverno's reports show a policy's annotations. Its keys may come from evidence,
+  so a rule can hand on a map that a collector delivers, or give one property per item it found. A key is 1 to 63
+  letters, digits, `-`, `_` or `.`, starting and ending with a letter or digit; a key outside that, a value that isn't
+  a string, or more than 32 entries, fails the rule. VEX is a set of properties that the CVE rules add; the core knows
   nothing of VEX and checks no property's value. Their spelling is the rule author's.
 - **What the CEL sees,** and nothing else:
   - each input by its name, standing for its record's `data`;
@@ -193,7 +204,9 @@ spec:
   even after a rule settled the finding, since its properties would otherwise be missing without a word.
 - **When several records deliver one input** for a subject, such as one collector's from several clusters, the rule is
   evaluated once per record. A rule towards pass or skip settles only when it holds for every record; a rule towards
-  fail or warn settles when it holds for any **[call]**. A record that leaves another input missing, such as a key with
+  fail or warn settles when it holds for any **[call]**. A rule whose outcome reads evidence settles towards fail or
+  warn when any record gives one, with the most cautious that a record gives, and towards pass or skip only when every
+  record holds and gives that same outcome. A record that leaves another input missing, such as a key with
   no record, keeps a rule towards pass or skip from settling, and doesn't keep a rule towards fail or warn from
   settling on a record that holds (section 6.4).
 
@@ -288,17 +301,20 @@ spec:
 - **The rules run in list order, unless a priority says otherwise.** `priority` defaults to 0; a higher priority runs
   first; equal priorities keep their list order. The list keeps its order because it is `listType=atomic`, and the
   schema checks that each rule appears once.
-- **The first rule that settles a finding decides its outcome.** Later rules with an outcome don't run for it. A rule
-  towards fail or warn before it that couldn't run keeps a pass or a skip from standing (section 6.4).
-- **Notes always run,** wherever they sit, and their properties join the result.
+- **The first rule that settles a finding decides its outcome.** Later rules with a constant outcome don't run for
+  it. A rule towards fail or warn before it that couldn't run keeps a pass or a skip from standing (section 6.4).
+- **Notes always run,** wherever they sit, and their properties join the result. A rule whose outcome reads evidence
+  runs after a finding is settled too, since it may be a note for that finding: its properties then join the result
+  when it gives `''`, and an outcome it gives counts for nothing.
+- **The first rule that sets a property key keeps it,** in the order the rules run.
 - The priority belongs to the playbook's entry, not to the Rule, since one rule can rank differently in two playbooks.
 
 ## 5. Outcomes
 
 | Outcome | Means | Set by | Container CVEs |
 |---|---|---|---|
-| pass | settled, nothing to do | a rule; an accepted verdict | not affected, fixed |
-| fail | settled, needs action | a rule; an agent's proposal at once | affected |
+| pass | settled, nothing to do | a rule; a person's Verdict, through the triage rule | not affected, fixed |
+| fail | settled, needs action | a rule; an agent's proposal at once, through the triage rule | affected |
 | warn | open, for the triage plane | a guard rule; the engine when no rule settles, or when a rule towards fail or warn couldn't run | under investigation |
 | skip | out of scope on purpose | a rule | a CVE the policy ignores |
 | error | can't be shown: evidence missing or stale, a limit hit, a rule failing | the engine, never a rule | an image that can't be scanned |
@@ -308,10 +324,11 @@ spec:
 - **Each API group keeps its own outcome words:** a rule's `Pass`, a Result's and a report's `pass`. The mappings
   between them are explicit, and an unknown value maps to error, never to pass.
 - **A warn finding is open.** The triage plane may take it; how is its design.
-- **The triage plane's outcomes come back as evidence,** never as results: a collector produces it, and a playbook's
-  rules read it. The outcomes move only towards caution on their own: an agent's proposed fail shows at once, a
-  proposed pass only once a person accepts it. How they come back is in the
-  [triage plane](triage-plane.md#10-how-decisions-come-back); the data plane is designed and built without it.
+- **The triage plane's outcomes come back as evidence,** never as results: the triage collector produces one record
+  per subject, and one rule of the playbook reads it, the triage rule. The outcomes move only towards caution on their
+  own: an agent's proposed fail shows at once, a proposed pass only once a person accepts it. How they come back is in
+  the [triage plane](triage-plane.md#10-how-decisions-come-back); the data plane knows nothing of the triage plane,
+  and needs nothing of it beyond rules whose outcome and properties are expressions (section 3).
 
 ## 6. The engine
 
@@ -391,6 +408,16 @@ Results by the cluster label.
   and a fail or warn that it gives stands. With no later rule settling, the finding is warn as well. The result names
   the rule that couldn't run and the input it lacked. So missing evidence never moves an outcome towards pass, and the
   fallback is always the cautious one.
+- **A rule whose outcome reads evidence counts as towards fail while it can't run,** since the evidence it lacks could
+  have given a fail. So a playbook that lists the triage rule holds its passes open while the triage collector's
+  record about the subject is missing or stale, as for a new image in the moments before that record arrives.
+- **A warn held open for missing or stale evidence says so** **[call]**: the engine adds the property
+  `missingEvidence`, the type whose record is missing or stale, to every warn that it holds open for that reason
+  (sections 4.1, 4.2, 6.3 and this one), as it adds `coveragePercent` to a subject's own result. The name is this
+  design's own words for it (decision 0008, and the triage plane's `noVerdict.missingEvidence`), as XACML's
+  `missing-attribute` status, with its `MissingAttributeDetail`, names what an indeterminate rule lacked. So the
+  triage plane can tell a finding that waits for evidence from one that is open for it: such a warn opens no case
+  ([triage plane](triage-plane.md), section 7), and a collector's outage spends no runs of the agent.
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
   type: one whose heartbeat the hub holds, available or not, since an unavailable collector's records count as stale,
@@ -691,7 +718,10 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
    set of workers per Spoke, the hub's own cluster as a Spoke declared by the install, the hub's and the spoke's
    managers as two Deployments in namespaces their admin chooses, and the guide for admins,
    [`docs/remote-spokes.md`](../remote-spokes.md), rewritten: built.
-7. **The triage plane,** after [its design](triage-plane.md): built.
+7. **The triage plane,** after [its design](triage-plane.md): built. Its way back into reports
+   ([triage plane](triage-plane.md#10-how-decisions-come-back)) follows in three steps: rules as expressions
+   (section 3) with the property `missingEvidence` (section 6.4), the deciding Verdict's message and properties on the
+   Assessment, and the triage collector.
 8. **Metrics.**
 
 The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier

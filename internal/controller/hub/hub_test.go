@@ -1374,7 +1374,7 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog
 	rules[underReview] = &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: underReview}, Spec: configv1alpha1.RuleSpec{
 		Inputs:            []configv1alpha1.RuleInput{{Name: "attest", Type: playbooktest.Attest}},
 		Condition:         "attest.verdict == 'pending'",
-		Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
+		OutcomeExpression: ptr.To("'Warn'"),
 		MessageExpression: ptr.To("'under review'"),
 	}}
 	rules[exploitationGuard] = &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: exploitationGuard},
@@ -1383,7 +1383,7 @@ func compile(t *testing.T, pb *configv1alpha1.Playbook, catalog playbook.Catalog
 				{Name: "kev", Type: playbooktest.KnownExploited, Key: ptr.To("finding.vulnerabilityID")},
 			},
 			Condition:         "kev.exploited",
-			Outcome:           ptr.To(configv1alpha1.RuleOutcomeWarn),
+			OutcomeExpression: ptr.To("'Warn'"),
 			MessageExpression: ptr.To("'known to be exploited'"),
 		}}
 	plan, err := playbook.Compile(pb, rules, catalog, 0, playbooktest.NewKinds())

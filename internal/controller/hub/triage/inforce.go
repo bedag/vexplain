@@ -221,7 +221,12 @@ func apply(a *triagev1alpha1.Assessment, d decision, why string) bool {
 	}
 	var verdict *triagev1alpha1.DecidingVerdict
 	if d.verdict != nil {
-		verdict = &triagev1alpha1.DecidingVerdict{Name: d.verdict.Name, Outcome: d.outcome}
+		verdict = &triagev1alpha1.DecidingVerdict{Name: d.verdict.Name, Outcome: d.outcome,
+			Message: d.verdict.Spec.Message, Properties: d.verdict.Spec.Properties}
+		// A Verdict that confirms the proposal and sets no facts of its own keeps the proposal's.
+		if p := a.Status.Proposal; len(verdict.Properties) == 0 && p != nil && p.Outcome == d.outcome {
+			verdict.Properties = p.Properties
+		}
 	}
 	changed := !equality.Semantic.DeepEqual(a.Status.Verdict, verdict)
 	a.Status.Verdict = verdict

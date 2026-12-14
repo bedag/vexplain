@@ -58,6 +58,9 @@ type Kept struct {
 	// HeldOpen is the message of the warn that Replace makes of the stored pass or skip of the resource, when no
 	// current record lists it. Empty keeps them as they are.
 	HeldOpen string
+	// MissingEvidence is the type of the stale record that lists the resource, the smallest among them: the type that
+	// its held-open warn waits for. Set with HeldOpen.
+	MissingEvidence string
 }
 
 // Results holds what the runs store.
@@ -65,8 +68,8 @@ type Results interface {
 	// Replace makes the stored results of the playbook name and subject exactly results: it creates the missing,
 	// updates the changed, keeping nothing of theirs but their version, deletes the rest, and writes nothing for an
 	// unchanged one, which keeps its time. The stored results of the resources in keep stay as they are, but for the
-	// pass or skip of one with a Kept.HeldOpen, which becomes a warn that says it, made at now; nothing of a kept
-	// resource is deleted.
+	// pass or skip of one with a Kept.HeldOpen, which becomes a warn that says it, with Kept.MissingEvidence as its
+	// property missingEvidence, made at now; nothing of a kept resource is deleted.
 	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []Kept,
 		now time.Time) error
 }

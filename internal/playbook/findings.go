@@ -88,7 +88,8 @@ func (j *judgement) judgeFindings(ctx context.Context) ([]Verdict, error) {
 			}
 			if held && (stands.Outcome == fleetv1alpha1.OutcomePass || stands.Outcome == fleetv1alpha1.OutcomeSkip) {
 				// A pass or skip held open keeps only the notes' properties: the rest would contradict an open finding.
-				stands.Outcome, stands.Rule, stands.Properties = fleetv1alpha1.OutcomeWarn, "", notes
+				stands.Outcome, stands.Rule = fleetv1alpha1.OutcomeWarn, ""
+				stands.Properties = markMissing(maps.Clone(notes), j.plan.findings.Type)
 				stands.Message = "held open: the finding comes only from stale records of " + j.plan.findings.Type
 			}
 			verdicts = append(verdicts, stands)
@@ -191,6 +192,7 @@ func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale
 	switch minimum := ptr.Deref(j.plan.findings.MinCoveragePercent, 100); {
 	case stale != nil:
 		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, j.staleness(stale.Source, stale)
+		markMissing(own.Properties, j.plan.findings.Type)
 	case coverage < minimum && !known:
 		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, "the findings source doesn't say how much of the subject it covers"
 	case coverage < minimum:

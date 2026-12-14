@@ -7,7 +7,7 @@ metadata:
   name: known-exploited                    # a guard: holds a vulnerability open that is known to be exploited
 spec:
   condition: finding.knownExploited
-  outcome: Warn
+  outcomeExpression: "'Warn'"
   messageExpression: "finding.vulnerabilityID + ' is known to be exploited'"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
@@ -16,14 +16,12 @@ metadata:
   name: fix-available                      # fails a vulnerability that a version of its package fixes
 spec:
   condition: "finding.fixState == 'fixed'"
-  outcome: Fail
+  outcomeExpression: "'Fail'"
   messageExpression: >-
     'a fix exists: update ' + finding.packageName + (has(finding.fixTarget) ? ' to ' + finding.fixTarget : '')
-  properties:
-  - {key: vex.status, valueExpression: "'affected'"}
-  - key: vex.action
-    valueExpression: >-
-      'update ' + finding.packageName + (has(finding.fixTarget) ? ' to ' + finding.fixTarget : '')
+  propertiesExpression: >-
+    {'vex.status': 'affected',
+     'vex.action': 'update ' + finding.packageName + (has(finding.fixTarget) ? ' to ' + finding.fixTarget : '')}
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -31,15 +29,11 @@ metadata:
   name: vulnerability-facts                # a note: adds what the source says of each vulnerability, settles nothing
 spec:
   condition: "true"
-  properties:
-  - key: severity
-    valueExpression: "has(finding.severity) && finding.severity != '' ? finding.severity : 'Unknown'"
-  - key: epss-permille
-    valueExpression: "has(finding.epssPermille) ? string(finding.epssPermille) : 'unknown'"
-  - key: fix-state
-    valueExpression: "has(finding.fixState) && finding.fixState != '' ? finding.fixState : 'unknown'"
-  - key: known-exploited
-    valueExpression: "has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown'"
+  propertiesExpression: >-
+    {'severity': has(finding.severity) && finding.severity != '' ? string(finding.severity) : 'Unknown',
+     'epss-permille': has(finding.epssPermille) ? string(finding.epssPermille) : 'unknown',
+     'fix-state': has(finding.fixState) && finding.fixState != '' ? string(finding.fixState) : 'unknown',
+     'known-exploited': has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown'}
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -50,10 +44,9 @@ spec:
     has(finding.severity) && finding.severity in ['Low', 'Negligible'] &&
     has(finding.fixState) && finding.fixState in ['not-fixed', 'wont-fix'] &&
     !(has(finding.knownExploited) && finding.knownExploited)
-  outcome: Skip
+  outcomeExpression: "'Skip'"
   messageExpression: "finding.severity + ', no fix (' + finding.fixState + '): accepted by policy'"
-  properties:
-  - {key: policy, valueExpression: "'low-severity-no-fix'"}
+  propertiesExpression: "{'policy': 'low-severity-no-fix'}"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -63,5 +56,4 @@ spec:
   inputs:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
   condition: exposure.external.exposed
-  properties:
-  - {key: urgency, valueExpression: "'high'"}
+  propertiesExpression: "{'urgency': 'high'}"

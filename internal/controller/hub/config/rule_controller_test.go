@@ -17,6 +17,8 @@ limitations under the License.
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,6 +32,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	hubconfig "github.com/bedag/vexplain/internal/controller/hub/config"
@@ -165,4 +168,27 @@ func TestADeletedRuleNeedsNoWork(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Zero(t, result)
+}
+
+// The Rules that ship, the samples and the config-secrets use case, compile: a Rule that still states a static outcome
+// or properties doesn't, and turns its playbooks not Ready.
+func TestTheShippedRulesAreReady(t *testing.T) {
+	for _, file := range []string{
+		filepath.Join("..", "..", "..", "..", "config", "samples", "config_v1alpha1_rule.yaml"),
+		filepath.Join("..", "..", "..", "..", "collectors", "config-secrets", "use-case", "rules.yaml"),
+	} {
+		data, err := os.ReadFile(file)
+		require.NoError(t, err)
+		for doc := range strings.SplitSeq(string(data), "\n---\n") {
+			var rule configv1alpha1.Rule
+			require.NoError(t, yaml.UnmarshalStrict([]byte(doc), &rule))
+			t.Run(rule.Name, func(t *testing.T) {
+				rule.Generation = 1
+				got := reconcileRule(t, newFakeClient(t, &rule), rule.Name)
+
+				ready := readyIn(t, got.Status.Conditions)
+				require.Equal(t, metav1.ConditionTrue, ready.Status, ready.Message)
+			})
+		}
+	}
 }

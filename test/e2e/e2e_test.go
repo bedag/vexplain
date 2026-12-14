@@ -39,7 +39,7 @@ metadata:
   name: e2e-outcome-without-message
 spec:
   condition: "true"
-  outcome: Fail
+  outcomeExpression: "'Fail'"
 `
 	ruleNamedTwice = `apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Playbook
@@ -128,10 +128,10 @@ var _ = Describe("Phase 1", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), out)
 	})
 
-	It("refuses a Rule with an outcome and no messageExpression, with the CEL message", func() {
+	It("refuses a Rule with an outcomeExpression and no messageExpression, with the CEL message", func() {
 		out, err := kubectl(outcomeWithoutMessage, "apply", "-f", "-")
 		Expect(err).To(HaveOccurred())
-		Expect(out).To(ContainSubstring("a rule with an outcome needs a messageExpression"))
+		Expect(out).To(ContainSubstring("a rule with an outcomeExpression needs a messageExpression"))
 	})
 
 	It("refuses a Playbook that names a rule twice, with the CEL message", func() {

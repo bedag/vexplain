@@ -319,7 +319,8 @@ var grantsInput = []configv1alpha1.RuleInput{{Name: "role", Type: grantsType}}
 func ruleSpec(inputs []configv1alpha1.RuleInput, condition string, outcome configv1alpha1.RuleOutcome,
 	message string) configv1alpha1.RuleSpec {
 	return configv1alpha1.RuleSpec{
-		Inputs: inputs, Condition: condition, Outcome: ptr.To(outcome), MessageExpression: ptr.To(message),
+		Inputs: inputs, Condition: condition, OutcomeExpression: ptr.To("'" + string(outcome) + "'"),
+		MessageExpression: ptr.To(message),
 	}
 }
 

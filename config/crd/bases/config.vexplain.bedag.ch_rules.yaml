@@ -17,7 +17,7 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.outcome
+    - jsonPath: .spec.outcomeExpression
       name: Outcome
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
@@ -119,22 +119,36 @@ spec:
                 x-kubernetes-list-type: map
               messageExpression:
                 description: messageExpression is CEL that gives the message of the
-                  result. A rule with an outcome needs it.
+                  result. A rule with an outcomeExpression needs it.
                 maxLength: 4096
                 minLength: 1
                 type: string
               outcome:
                 description: |-
-                  outcome is what the rule concludes when its condition holds. A rule without one is a note: it
-                  settles nothing and only adds properties.
+                  outcome is replaced by outcomeExpression. A rule that sets it doesn't compile, and its playbooks turn not
+                  Ready.
+
+                  Deprecated: use outcomeExpression.
                 enum:
                 - Pass
                 - Fail
                 - Skip
                 - Warn
                 type: string
+              outcomeExpression:
+                description: |-
+                  outcomeExpression is CEL that gives what the rule concludes when its condition holds: Pass, Fail, Skip, Warn
+                  or '', a note for that finding alone. A rule without one is a note: it settles nothing and only adds
+                  properties. Any other value fails the rule.
+                maxLength: 4096
+                minLength: 1
+                type: string
               properties:
-                description: properties add keys to the result, each with a CEL value.
+                description: |-
+                  properties is replaced by propertiesExpression. A rule that sets it doesn't compile, and its playbooks turn not
+                  Ready.
+
+                  Deprecated: use propertiesExpression.
                 items:
                   description: RuleProperty adds one key to the result of the rule.
                     The core checks no value.
@@ -160,6 +174,14 @@ spec:
                 x-kubernetes-list-map-keys:
                 - key
                 x-kubernetes-list-type: map
+              propertiesExpression:
+                description: |-
+                  propertiesExpression is CEL that gives a map of strings to strings, at most 32 entries, which the result
+                  carries as its properties. A key is 1 to 63 characters of letters, digits, '-', '_' and '.', starting and
+                  ending with a letter or digit. A key or a value that isn't a string, or a key that breaks this, fails the rule.
+                maxLength: 4096
+                minLength: 1
+                type: string
               variables:
                 description: variables are named expressions that the other expressions
                   of the rule read.
@@ -192,8 +214,8 @@ spec:
             - condition
             type: object
             x-kubernetes-validations:
-            - message: a rule with an outcome needs a messageExpression
-              rule: '!has(self.outcome) || has(self.messageExpression)'
+            - message: a rule with an outcomeExpression needs a messageExpression
+              rule: '!has(self.outcomeExpression) || has(self.messageExpression)'
           status:
             description: status defines the observed state of Rule
             properties:

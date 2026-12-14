@@ -443,6 +443,7 @@ open finding or an error, never as a false pass.
 | vulnerabilities | the findings of an image | operation `EverySubject` on images, on the hub | reads `sbom` as input and carries its coverage; its database is a feed; `describe` goes |
 | network-reach | `exposure` of workloads | stream, on each cluster | as today, on the new record |
 | secrets in configuration | `config-secrets` of a ConfigMap | stream, on each cluster | new, below |
+| triage | `triage`: what counts of each case about a subject | operation `EverySubject` per subject kind of the playbooks with a `triage` section, on the hub | reads Assessments, which are its feed; designed in the [triage plane](triage-plane.md#10-how-decisions-come-back), section 10 |
 
 - **An image built for several platforms is one subject per digest.** The scanner scans every platform that the fleet
   runs the image on, as presence records them, into one SBOM that holds the union of their packages, each naming the

@@ -92,6 +92,12 @@ func (e *Engine) kept(subject playbook.Ref, waiting []playbook.Ref, records []pl
 		k := Kept{Resource: w}
 		if !current {
 			k.HeldOpen = heldOpen
+			// The smallest type, so that the result doesn't change between runs.
+			for _, r := range records {
+				if listed(r) && (k.MissingEvidence == "" || r.Type < k.MissingEvidence) {
+					k.MissingEvidence = r.Type
+				}
+			}
 		}
 		kept = append(kept, k)
 	}

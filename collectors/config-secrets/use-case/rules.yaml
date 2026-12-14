@@ -9,7 +9,7 @@ spec:
   inputs:
   - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
   condition: secrets.keys.exists(k, size(k.detectors) > 0)
-  outcome: Fail
+  outcomeExpression: "'Fail'"
   messageExpression: >-
     'a value matches a known credential format: ' + secrets.keys.filter(k, size(k.detectors) > 0).map(k, k.key +
     ' (' + k.detectors.join(', ') + ')').join(', ')
@@ -23,7 +23,7 @@ spec:
   inputs:
   - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
   condition: secrets.keys.exists(k, k.suspiciousName)
-  outcome: Warn
+  outcomeExpression: "'Warn'"
   messageExpression: >-
     'a key is named like a credential: ' + secrets.keys.filter(k, k.suspiciousName).map(k, k.key).join(', ')
 ---
@@ -38,5 +38,5 @@ spec:
   inputs:
   - {name: secrets, type: ch.bedag.vexplain.config-secrets.v1alpha1}
   condition: meta.secrets.coveragePercent == 100 && size(secrets.keys) == 0
-  outcome: Pass
+  outcomeExpression: "'Pass'"
   messageExpression: "'no value or key name looks like a credential'"

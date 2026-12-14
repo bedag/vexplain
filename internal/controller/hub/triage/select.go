@@ -32,6 +32,7 @@ import (
 // selection is what an Investigation matches now.
 type selection struct {
 	matched []cases.Case // open, and matching both sets of conditions, in the order of a hand-out
+	waiting int          // not open only because their warns wait for evidence, and not ruled out by the conditions
 	impact  triagev1alpha1.InvestigationImpact
 }
 
@@ -43,9 +44,14 @@ func (e conditionError) Unwrap() error { return e.error }
 
 // selectCases returns the open cases of the playbook's results that meet the playbook's match conditions and the
 // Investigation's, in the order of a hand-out, and what stands behind them. A condition that doesn't compile, or can't
-// be evaluated for a case, is a conditionError that names it, and selects nothing: no case is handed out on a condition
-// whose answer nobody knows. A case whose finding a condition reads, and whose finding's record is gone or stale, isn't
-// selected, since nothing says whether the condition holds for it.
+// be evaluated for an open case, is a conditionError that names it, and selects nothing: no case is handed out on a
+// condition whose answer nobody knows. A case whose finding a condition reads, and whose finding's record is gone or
+// stale, isn't selected, since nothing says whether the condition holds for it.
+//
+// It counts as waiting the cases whose warns all wait for evidence, and that meet the conditions: once the evidence is
+// back, the rules settle them, or they open. A condition that can't be evaluated for such a case counts it as well,
+// rather than stall every case of the Investigation, since a warn held open lacks the properties that the rule that
+// couldn't run would have set.
 func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
 	groups *cases.Groups) (selection, error) {
 	if pb.Spec.Triage == nil {
@@ -59,8 +65,9 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 		readsFinding(inv.Spec.MatchConditions))
 
 	var matched []cases.Case
+	var waiting int
 	for _, c := range groups.Cases() {
-		if !c.Open() {
+		if c.Results.Warn == 0 {
 			continue
 		}
 		if needsFinding {
@@ -73,17 +80,19 @@ func selectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 			}
 		}
 		held, err := conditions.Match(c)
-		if err != nil {
+		switch {
+		case err != nil && c.Open():
 			return selection{}, conditionError{fmt.Errorf("the case %s: %w", c.Name(), err)}
-		}
-		if held {
+		case held && c.Open():
 			matched = append(matched, c)
+		case held || err != nil:
+			waiting++
 		}
 	}
 	cases.Order(matched)
 	// What the agent's judgement of the cases touches.
 	clusters, namespaces, resources := groups.Reach(matched)
-	return selection{matched: matched, impact: triagev1alpha1.InvestigationImpact{
+	return selection{matched: matched, waiting: waiting, impact: triagev1alpha1.InvestigationImpact{
 		Resources: ptr.To(int32(resources)), Namespaces: ptr.To(int32(namespaces)), Clusters: ptr.To(int32(clusters)),
 	}}, nil
 }

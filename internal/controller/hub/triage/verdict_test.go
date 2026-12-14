@@ -150,7 +150,7 @@ func checkInForce(g Gomega, a *triagev1alpha1.Assessment, reason string, verdict
 
 // decidedBy is what an Assessment that the Verdict decides says of it.
 func decidedBy(v *triagev1alpha1.Verdict, outcome triagev1alpha1.Outcome) *triagev1alpha1.DecidingVerdict {
-	return &triagev1alpha1.DecidingVerdict{Name: v.Name, Outcome: outcome}
+	return &triagev1alpha1.DecidingVerdict{Name: v.Name, Outcome: outcome, Message: v.Spec.Message}
 }
 
 // verdictCounts waits until the Verdict's status has seen its generation, is Ready, and counts its Assessments so.

@@ -97,7 +97,7 @@ metadata:
 spec:
   description: Holds every vulnerable package of an image open for the triage plane.
   condition: "true"
-  outcome: Warn
+  outcomeExpression: "'Warn'"
   messageExpression: "'held open for the triage plane: ' + finding.vulnerabilityID"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1

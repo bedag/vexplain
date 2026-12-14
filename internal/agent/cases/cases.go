@@ -35,6 +35,7 @@ import (
 // Results counts a case's results over all its resources.
 type Results struct {
 	Pass, Fail, Warn, Skip, Error   int
+	WaitingForEvidence              int // the warns that only wait for missing or stale evidence, a part of Warn
 	Clusters, Namespaces, Resources int
 	PropertyValues                  map[string][]string // sorted, distinct
 }
@@ -52,8 +53,9 @@ type Case struct {
 // Name returns the name of the case's Assessment.
 func (c Case) Name() string { return triagev1alpha1.CaseName(c.Playbook, c.Subject, c.FindingKey) }
 
-// Open says whether one of the case's results is warn.
-func (c Case) Open() bool { return c.Results.Warn > 0 }
+// Open says whether one of the case's results is a warn other than one that only waits for evidence: that warn passes
+// or fails by itself once the evidence is back, so an agent run on it is wasted.
+func (c Case) Open() bool { return c.Results.Warn > c.Results.WaitingForEvidence }
 
 // Object returns the case as CEL and get_case see it: its subject with every field, an absent one as "", and its
 // finding empty when it has none.
@@ -176,6 +178,9 @@ func (g *Groups) Add(results []fleetv1alpha1.Result) {
 			k.Results.Fail++
 		case fleetv1alpha1.OutcomeWarn:
 			k.Results.Warn++
+			if _, waits := r.Properties[fleetv1alpha1.PropertyMissingEvidence]; waits {
+				k.Results.WaitingForEvidence++
+			}
 			if k.Since.IsZero() || r.Time.Time.Before(k.Since) {
 				k.Since = r.Time.Time
 			}

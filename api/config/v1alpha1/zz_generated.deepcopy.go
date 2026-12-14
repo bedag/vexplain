@@ -1881,6 +1881,11 @@ func (in *RuleSpec) DeepCopyInto(out *RuleSpec) {
 		*out = new(RuleOutcome)
 		**out = **in
 	}
+	if in.OutcomeExpression != nil {
+		in, out := &in.OutcomeExpression, &out.OutcomeExpression
+		*out = new(string)
+		**out = **in
+	}
 	if in.MessageExpression != nil {
 		in, out := &in.MessageExpression, &out.MessageExpression
 		*out = new(string)
@@ -1890,6 +1895,11 @@ func (in *RuleSpec) DeepCopyInto(out *RuleSpec) {
 		in, out := &in.Properties, &out.Properties
 		*out = make([]RuleProperty, len(*in))
 		copy(*out, *in)
+	}
+	if in.PropertiesExpression != nil {
+		in, out := &in.PropertiesExpression, &out.PropertiesExpression
+		*out = new(string)
+		**out = **in
 	}
 }
 

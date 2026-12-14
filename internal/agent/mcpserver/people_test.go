@@ -612,6 +612,9 @@ func result(imageName, vulnerability string, outcome fleetv1alpha1.Outcome, depl
 }
 
 func TestOpenFindingsAreCasesInTheOrderOfTheirWarnings(t *testing.T) {
+	// A finding whose warns only wait for missing or stale evidence is no open finding either.
+	waiting := result("sha256:ee55", "CVE-2026-0005", fleetv1alpha1.OutcomeWarn, "web")
+	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.sbom.v1alpha1"}
 	s := persons(t, func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects,
 			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"),
@@ -620,6 +623,7 @@ func TestOpenFindingsAreCasesInTheOrderOfTheirWarnings(t *testing.T) {
 			// A finding that failed, and one that passed, are no open finding.
 			result("sha256:cc33", "CVE-2026-0003", fleetv1alpha1.OutcomeFail, "web"),
 			result("sha256:dd44", "CVE-2026-0004", fleetv1alpha1.OutcomePass, "web"),
+			waiting,
 		)
 	})
 	grant(t, user(t), right{verbList, fleetGroup, resResults})

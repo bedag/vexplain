@@ -386,7 +386,7 @@ func attestedPlan(t *testing.T, cat *catalog.Catalog) *playbook.Plan {
 	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: attested}}
 	rule := &configv1alpha1.Rule{Spec: configv1alpha1.RuleSpec{
 		Inputs:    []configv1alpha1.RuleInput{{Name: "attest", Type: attest}},
-		Condition: "attest.verdict == 'good'", Outcome: ptr.To(configv1alpha1.RuleOutcomePass),
+		Condition: "attest.verdict == 'good'", OutcomeExpression: ptr.To("'Pass'"),
 		MessageExpression: ptr.To("'attested'"),
 	}}
 	plan, err := playbook.Compile(pb, map[string]*configv1alpha1.Rule{attested: rule}, cat, cat.Generation(),

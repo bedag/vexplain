@@ -43,6 +43,7 @@ import (
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 )
 
 const (
@@ -268,7 +269,7 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 
 	later := made.Add(time.Hour)
 	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
-		[]engine.Kept{{Resource: other, HeldOpen: heldOpen}}, later))
+		[]engine.Kept{{Resource: other, HeldOpen: heldOpen, MissingEvidence: playbooktest.Presence}}, later))
 	now := map[string]fleetv1alpha1.Result{}
 	for _, res := range held(t, c) {
 		now[res.Name] = res
@@ -278,7 +279,7 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 		got := now[res.Name]
 		require.Equal(t, warn, got.Outcome)
 		require.Nil(t, got.Rule)
-		require.Empty(t, got.Properties)
+		require.Equal(t, map[string]string{"missingEvidence": playbooktest.Presence}, got.Properties)
 		require.Equal(t, heldOpen, *got.Message)
 		require.True(t, got.Time.Time.Equal(later), "the run's time")
 		require.Equal(t, res.Labels, got.Labels)

@@ -1,6 +1,7 @@
 # 0007 Rules run in list order, unless a priority says otherwise; the first that settles wins
 
-- **Status:** Accepted on 2026-11-27, from the owner's design session.
+- **Status:** Accepted on 2026-11-27, from the owner's design session. Refined by [0027](0027-rules-are-expressions.md)
+  on 2026-12-13: a rule whose outcome reads evidence also runs after a finding is settled.
 - **Design:** [data plane](../design/data-plane.md), section 4.3.
 
 ## Context

@@ -19,6 +19,7 @@ package rules_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -59,23 +60,20 @@ const (
 
 func packageRemoved() configv1alpha1.RuleSpec {
 	return configv1alpha1.RuleSpec{
-		Description:       ptr.To("The vulnerable package is removed in a later layer of the image."),
-		Inputs:            []configv1alpha1.RuleInput{contents},
-		Condition:         "contents.removedPackages.exists(p, p == finding.packageName)",
-		Outcome:           ptr.To(configv1alpha1.RuleOutcomePass),
-		MessageExpression: ptr.To("'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"),
-		Properties: []configv1alpha1.RuleProperty{
-			{Key: "vex.status", ValueExpression: "'not_affected'"},
-			{Key: "vex.justification", ValueExpression: "'component_not_present'"},
-		},
+		Description:          ptr.To("The vulnerable package is removed in a later layer of the image."),
+		Inputs:               []configv1alpha1.RuleInput{contents},
+		Condition:            "contents.removedPackages.exists(p, p == finding.packageName)",
+		OutcomeExpression:    ptr.To("'Pass'"),
+		MessageExpression:    ptr.To("'the vulnerable package ' + finding.packageName + ' is removed in a later layer'"),
+		PropertiesExpression: ptr.To("{'vex.status': 'not_affected', 'vex.justification': 'component_not_present'}"),
 	}
 }
 
 func exposedToInternet() configv1alpha1.RuleSpec {
 	return configv1alpha1.RuleSpec{
-		Inputs:     []configv1alpha1.RuleInput{exposure},
-		Condition:  "exposure.external.exposed",
-		Properties: []configv1alpha1.RuleProperty{{Key: "urgency", ValueExpression: "'high'"}},
+		Inputs:               []configv1alpha1.RuleInput{exposure},
+		Condition:            "exposure.external.exposed",
+		PropertiesExpression: ptr.To("{'urgency': 'high'}"),
 	}
 }
 
@@ -83,7 +81,7 @@ func readOnly() configv1alpha1.RuleSpec {
 	return configv1alpha1.RuleSpec{
 		Inputs:            []configv1alpha1.RuleInput{role},
 		Condition:         "role.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))",
-		Outcome:           ptr.To(configv1alpha1.RuleOutcomePass),
+		OutcomeExpression: ptr.To("'Pass'"),
 		MessageExpression: ptr.To("'only get, list and watch'"),
 	}
 }
@@ -139,10 +137,10 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 		{"a message that gives an int",
 			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.MessageExpression = ptr.To("1") },
 			"spec.messageExpression", []string{"spec.messageExpression: gives int, not string"}},
-		{"a property that gives a bool",
-			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.Properties[0].ValueExpression = "true" },
-			"spec.properties[urgency].valueExpression",
-			[]string{"spec.properties[urgency].valueExpression: gives bool, not string"}},
+		{"properties that give a bool",
+			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) { r.PropertiesExpression = ptr.To("true") },
+			"spec.propertiesExpression",
+			[]string{"spec.propertiesExpression: gives bool, not map(string, string)"}},
 		{"a variable that reads one listed after it",
 			func(r *configv1alpha1.RuleSpec, _ *rules.Declarations) {
 				r.Variables = []configv1alpha1.RuleVariable{{Name: "a", Expression: "variables.b"}, {Name: "b", Expression: "1"}}
@@ -228,11 +226,11 @@ func TestEvaluate(t *testing.T) {
 	got, err := mustCompile(t, readOnly(), rules.Declarations{}).
 		Evaluate(t.Context(), nil, map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": [{"verbs": ["get", "list"]}]}`)}})
 	require.NoError(t, err)
-	require.Equal(t, rules.Evaluation{Held: true, Message: "only get, list and watch"}, got)
+	require.Equal(t, rules.Evaluation{Held: true, Outcome: "Pass", Message: "only get, list and watch"}, got)
 
 	// A rule that doesn't hold evaluates neither its message nor its properties, which here would fail.
 	rule := readOnly()
-	rule.Properties = []configv1alpha1.RuleProperty{{Key: "missing", ValueExpression: "string(role.missing)"}}
+	rule.PropertiesExpression = ptr.To("{'missing': string(role.missing)}")
 	got, err = mustCompile(t, rule, rules.Declarations{}).
 		Evaluate(t.Context(), nil, map[string]rules.Value{role.Name: {Data: decoded(t, `{"rules": [{"verbs": ["*"]}]}`)}})
 	require.NoError(t, err)
@@ -473,10 +471,123 @@ func TestFindingIsTheEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, rules.Evaluation{
 		Held:    true,
+		Outcome: configv1alpha1.RuleOutcomePass,
 		Message: "the vulnerable package openssl is removed in a later layer",
 		Properties: map[string]string{
 			"vex.status":        "not_affected",
 			"vex.justification": "component_not_present",
 		},
 	}, got)
+}
+
+const (
+	triageName = "triage"
+	inputName  = "input"
+)
+
+func TestAConstantOutcomeIsKnownBeforeTheRuleRuns(t *testing.T) {
+	for expression, want := range map[string]struct {
+		outcome  configv1alpha1.RuleOutcome
+		constant bool
+	}{"'Fail'": {"Fail", true}, "variables.mine[0].outcome": {"", false}, "'Fa' + 'il'": {"", false}} {
+		got, constant := rules.ConstantOutcome(configv1alpha1.RuleSpec{OutcomeExpression: ptr.To(expression)})
+		require.Equal(t, want.outcome, got, expression)
+		require.Equal(t, want.constant, constant, expression)
+	}
+	got, constant := rules.ConstantOutcome(configv1alpha1.RuleSpec{})
+	require.Equal(t, configv1alpha1.RuleOutcome(""), got)
+	require.True(t, constant)
+}
+
+func TestAConstantOutcomeThatIsNoOutcomeDoesntCompile(t *testing.T) {
+	_, err := rules.Compile(configv1alpha1.RuleSpec{Condition: always, OutcomeExpression: ptr.To("'Affected'")},
+		rules.Declarations{})
+	require.ErrorContains(t, err, "spec.outcomeExpression")
+}
+
+func TestAnOutcomeFromEvidenceIsEvaluated(t *testing.T) {
+	triage := configv1alpha1.RuleInput{Name: triageName, Type: "ch.bedag.vexplain.triage.v1alpha1"}
+	rule := mustCompile(t, configv1alpha1.RuleSpec{
+		Inputs: []configv1alpha1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
+	}, rules.Declarations{})
+	for _, outcome := range []configv1alpha1.RuleOutcome{"Skip", ""} {
+		got, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{
+			triageName: {Data: map[string]any{"outcome": string(outcome)}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, rules.Evaluation{Held: true, Outcome: outcome}, got)
+	}
+}
+
+func TestAnUnknownOutcomeFromEvidenceFails(t *testing.T) {
+	triage := configv1alpha1.RuleInput{Name: triageName, Type: "ch.bedag.vexplain.triage.v1alpha1"}
+	rule := mustCompile(t, configv1alpha1.RuleSpec{
+		Inputs: []configv1alpha1.RuleInput{triage}, Condition: always, OutcomeExpression: ptr.To("triage.outcome"),
+	}, rules.Declarations{})
+	_, err := rule.Evaluate(t.Context(), nil,
+		map[string]rules.Value{triageName: {Data: map[string]any{"outcome": "Accepted"}}})
+	require.ErrorContains(t, err, "spec.outcomeExpression")
+	require.ErrorContains(t, err, "Accepted")
+}
+
+func TestPropertiesComeFromOneMap(t *testing.T) {
+	in := configv1alpha1.RuleInput{Name: inputName, Type: "ch.bedag.vexplain.test.v1alpha1"}
+	// Kubernetes' CEL wants the entries of a map literal to share a type, so the input's v is typed as a string.
+	typed := &openapi.Schema{Schema: new(spec.Schema).Typed("object", "").SetProperty("v", *spec.StringProperty())}
+	rule := mustCompile(t, configv1alpha1.RuleSpec{
+		Inputs: []configv1alpha1.RuleInput{in}, Condition: always,
+		PropertiesExpression: ptr.To("{'vex.status': 'affected', 'k': input.v}"),
+	}, rules.Declarations{Schemas: map[string]common.Schema{inputName: typed}})
+	got, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": "x"}}})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"vex.status": "affected", "k": "x"}, got.Properties)
+
+	fromEvidence := mustCompile(t, configv1alpha1.RuleSpec{
+		Inputs: []configv1alpha1.RuleInput{in}, Condition: always, PropertiesExpression: ptr.To("input.v"),
+	}, rules.Declarations{})
+	eval := func(v any) (rules.Evaluation, error) {
+		return fromEvidence.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"v": v}}})
+	}
+	entries := func(n int) map[string]any {
+		m := map[string]any{}
+		for i := range n {
+			m[fmt.Sprintf("k%d", i)] = "v"
+		}
+		return m
+	}
+	got, err = eval(entries(rules.MaxProperties))
+	require.NoError(t, err, "exactly the limit passes")
+	require.Len(t, got.Properties, rules.MaxProperties)
+	_, err = eval(entries(rules.MaxProperties + 1))
+	require.ErrorContains(t, err, "spec.propertiesExpression")
+
+	_, err = eval(map[string]any{"k": 1})
+	require.ErrorContains(t, err, "spec.propertiesExpression")
+
+	for key, ok := range map[string]bool{
+		strings.Repeat("k", 63): true, strings.Repeat("k", 64): false, "a b": false, "": false, "-a": false,
+	} {
+		_, err = eval(map[string]any{key: "x"})
+		if ok {
+			require.NoError(t, err, key)
+		} else {
+			require.ErrorContains(t, err, "spec.propertiesExpression", key)
+			require.ErrorContains(t, err, fmt.Sprintf("%q", key))
+		}
+	}
+
+	// Two bad keys give the same message every run, the first in sorted order, so that a Result isn't rewritten.
+	for range 20 {
+		_, err = eval(map[string]any{"b b": "x", "a a": "x", "c c": "x"})
+		require.ErrorContains(t, err, `"a a"`)
+	}
+}
+
+func TestTheOldFieldsAreRefused(t *testing.T) {
+	_, err := rules.Compile(configv1alpha1.RuleSpec{Condition: always, Outcome: ptr.To(configv1alpha1.RuleOutcomePass)},
+		rules.Declarations{})
+	require.ErrorContains(t, err, "spec.outcome is replaced by spec.outcomeExpression: remove spec.outcome")
+	_, err = rules.Compile(configv1alpha1.RuleSpec{Condition: always,
+		Properties: []configv1alpha1.RuleProperty{{Key: "k", ValueExpression: "'v'"}}}, rules.Declarations{})
+	require.ErrorContains(t, err, "spec.properties is replaced by spec.propertiesExpression: remove spec.properties")
 }

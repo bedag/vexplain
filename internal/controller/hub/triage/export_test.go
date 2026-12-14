@@ -35,6 +35,7 @@ import (
 // Selection is a selection with its fields open.
 type Selection struct {
 	Matched []cases.Case
+	Waiting int
 	Impact  triagev1alpha1.InvestigationImpact
 }
 
@@ -44,7 +45,7 @@ func SelectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, in
 	groups := cases.NewGroups(pb.Name)
 	groups.Add(results)
 	s, err := selectCases(ctx, o, pb, inv, groups)
-	return Selection{Matched: s.matched, Impact: s.impact}, err
+	return Selection{Matched: s.matched, Waiting: s.waiting, Impact: s.impact}, err
 }
 
 // Labeller returns the labelsOf of a reconciler of its own, which remembers the fields that it said went without a label.
@@ -117,4 +118,9 @@ func AssessmentsOfVerdicts(r reconcile.Reconciler, verdicts ...client.Object) []
 // and the hub API server alike. wake hears of each Send that returned, by the name of its Assessment.
 func NewAssessmentReconciler(c client.WithWatch, o Options, wake func(name string)) reconcile.Reconciler {
 	return &assessments{Client: c, reader: c, opts: o, handouts: newHandouts(), wake: wake}
+}
+
+// Apply is apply over the decision that decide gives for a, and says whether it changed a.
+func Apply(a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict, current bool) bool {
+	return apply(a, decide(a, selecting, current), "")
 }

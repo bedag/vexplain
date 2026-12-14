@@ -69,6 +69,9 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 				// A held-open verdict keeps no rule or properties that could contradict the open finding.
 				held := s.DeepCopy()
 				held.Outcome, held.Rule, held.Properties = fleetv1alpha1.OutcomeWarn, nil, nil
+				if k.MissingEvidence != "" {
+					held.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: k.MissingEvidence}
+				}
 				held.Message, held.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
 				if err := r.update(ctx, s, held); err != nil {
 					return err

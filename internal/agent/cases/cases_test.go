@@ -216,3 +216,17 @@ func TestResultsAddedInPagesMakeTheSameCases(t *testing.T) {
 	clusters, namespaces, resources = g.Reach(nil)
 	require.Equal(t, []int{0, 0, 0}, []int{clusters, namespaces, resources})
 }
+
+func TestAWarnThatWaitsForEvidenceOpensNoCase(t *testing.T) {
+	waits := map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.vulnerabilities.v1alpha1"}
+	first, second := result(image, key, 1, fleetv1alpha1.OutcomeWarn, waits),
+		result(image, key, 2, fleetv1alpha1.OutcomeWarn, waits)
+	c := cases.Group(playbook, []fleetv1alpha1.Result{first, second})[0]
+	require.Equal(t, 2, c.Results.WaitingForEvidence)
+	require.False(t, c.Open())
+
+	plain := result(image, key, 3, fleetv1alpha1.OutcomeWarn, nil)
+	c = cases.Group(playbook, []fleetv1alpha1.Result{first, second, plain})[0]
+	require.Equal(t, 2, c.Results.WaitingForEvidence)
+	require.True(t, c.Open())
+}

@@ -213,9 +213,11 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 		ready(metav1.ConditionFalse, hold{reason: triagev1alpha1.ReasonAgentDisabled,
 			message: "The agent is disabled in the OperatorConfig, so nothing is handed out. " + summary})
 	// A Once Investigation completes when nothing is queued or running and nothing is left to hand out, or the cap is
-	// reached. A skipped case counts as left: it waits for its evidence, so an Investigation with one whose evidence never
-	// returns stays open, and keeps looking at every tick, until the evidence is back or the cap is spent.
-	case trigger == triagev1alpha1.TriggerOnce && !tally.inProgress && (tally.left == 0 || tally.charged >= inv.Spec.MaxCases):
+	// reached. A skipped case counts as left, and so does a case whose warns wait for evidence: each waits for its
+	// evidence, so an Investigation with one whose evidence never returns stays open, and keeps looking at every tick,
+	// until the evidence is back or the cap is spent.
+	case trigger == triagev1alpha1.TriggerOnce && !tally.inProgress &&
+		(tally.left+selected.waiting == 0 || tally.charged >= inv.Spec.MaxCases):
 		status.CompletionTime = &metav1.Time{Time: now}
 		ready(metav1.ConditionTrue, hold{reason: reasonCompleted,
 			message: "Everything that the Investigation handed out is judged. " + summary})
@@ -270,7 +272,8 @@ func (r *reconciler) sum(ctx context.Context, inv *triagev1alpha1.Investigation,
 	return nil
 }
 
-// summaryOf says in a line what a pass found and did, and what it skipped for want of evidence.
+// summaryOf says in a line what a pass found and did, what it skipped, and how many cases wait for evidence, so that a
+// count of no matched cases during a collector's outage says why.
 func summaryOf(inv *triagev1alpha1.Investigation, selected selection, t tally) string {
 	summary := fmt.Sprintf("%d cases matched: %d queued, %d reused, %d of at most %d handed out", len(selected.matched),
 		t.queued, t.reused, t.charged, inv.Spec.MaxCases)
@@ -282,6 +285,9 @@ func summaryOf(inv *triagev1alpha1.Investigation, selected selection, t tally) s
 	}
 	if total > 0 {
 		summary += fmt.Sprintf("; %d skipped: %s", total, strings.Join(reasons, ", "))
+	}
+	if selected.waiting > 0 {
+		summary += fmt.Sprintf("; %d wait for evidence", selected.waiting)
 	}
 	return summary
 }
