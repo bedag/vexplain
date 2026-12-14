@@ -15,6 +15,7 @@ ADVISORIES_IMG ?= advisories:latest
 CONFIG_SECRETS_IMG ?= config-secrets:latest
 NETWORK_REACH_IMG ?= network-reach:latest
 SCANNER_IMG ?= scanner:latest
+TRIAGE_IMG ?= triage:latest
 VULNERABILITIES_IMG ?= vulnerabilities:latest
 WORKLOADS_IMG ?= workloads:latest
 # VULNERABILITIES_DB=true bakes the vulnerability database into the vulnerabilities image, as the build argument
@@ -322,6 +323,7 @@ docker-build: check-version ## Build docker images with the manager, the API ser
 	$(CONTAINER_TOOL) build -f collectors/vulnerabilities/Dockerfile --build-arg VERSION=${VERSION} \
 		--build-arg WITH_DB=${VULNERABILITIES_DB} -t ${VULNERABILITIES_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/scanner/Dockerfile --build-arg VERSION=${VERSION} -t ${SCANNER_IMG} .
+	$(CONTAINER_TOOL) build -f collectors/triage/Dockerfile --build-arg VERSION=${VERSION} -t ${TRIAGE_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/workloads/Dockerfile --build-arg VERSION=${VERSION} -t ${WORKLOADS_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/network-reach/Dockerfile --build-arg VERSION=${VERSION} -t ${NETWORK_REACH_IMG} .
 	$(CONTAINER_TOOL) build -f collectors/config-secrets/Dockerfile --build-arg VERSION=${VERSION} -t ${CONFIG_SECRETS_IMG} .
@@ -347,6 +349,7 @@ docker-push: ## Push docker images with the manager, the API server, vexplain-mc
 	$(CONTAINER_TOOL) push ${ADVISORIES_IMG}
 	$(CONTAINER_TOOL) push ${VULNERABILITIES_IMG}
 	$(CONTAINER_TOOL) push ${SCANNER_IMG}
+	$(CONTAINER_TOOL) push ${TRIAGE_IMG}
 	$(CONTAINER_TOOL) push ${WORKLOADS_IMG}
 	$(CONTAINER_TOOL) push ${NETWORK_REACH_IMG}
 	$(CONTAINER_TOOL) push ${CONFIG_SECRETS_IMG}
@@ -379,7 +382,8 @@ cd config/mcp && "$(KUSTOMIZE)" edit set image mcp=${MCP_IMG}
 cd config/agent && "$(KUSTOMIZE)" edit set image agent=${AGENT_IMG}
 cd config/advisories && "$(KUSTOMIZE)" edit set image advisories=${ADVISORIES_IMG}
 cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG} scanner=${SCANNER_IMG} \
-	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} config-secrets=${CONFIG_SECRETS_IMG}
+	vulnerabilities=${VULNERABILITIES_IMG} network-reach=${NETWORK_REACH_IMG} config-secrets=${CONFIG_SECRETS_IMG} \
+	triage=${TRIAGE_IMG}
 endef
 
 .PHONY: build-installer

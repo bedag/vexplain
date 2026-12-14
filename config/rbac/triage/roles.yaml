@@ -1,0 +1,29 @@
+# What the triage collector declares, as defaults of the ceiling vexplain-collector in ../collector.yaml. They are
+# separate so that a spoke, which runs no triage collector, leaves them out, and its manager gains nothing on the
+# triage group. The role is named outside vexplain-collector-*, which the grants of Collectors take: a Collector named
+# triage-defaults would otherwise replace it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: triage-defaults
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+    rbac.vexplain.bedag.ch/aggregate-to-collector: "true"
+rules:
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
+  - playbooks
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - assessments
+  verbs:
+  - get
+  - list
+  - watch

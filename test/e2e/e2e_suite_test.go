@@ -81,6 +81,7 @@ var loadedImages = map[string]string{
 	"VULNERABILITIES_IMG": "example.com/vexplain-vulnerabilities:e2e",
 	"NETWORK_REACH_IMG":   "example.com/vexplain-network-reach:e2e",
 	"CONFIG_SECRETS_IMG":  "example.com/vexplain-config-secrets:e2e",
+	"TRIAGE_IMG":          "example.com/vexplain-triage:e2e",
 }
 
 var (

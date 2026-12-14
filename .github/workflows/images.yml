@@ -47,7 +47,7 @@ jobs:
             "IMG=manager" "APISERVER_IMG=apiserver" "MCP_IMG=mcp" "AGENT_IMG=agent"
             "ADVISORIES_IMG=advisories" "WORKLOADS_IMG=workloads" "SCANNER_IMG=scanner"
             "VULNERABILITIES_IMG=vulnerabilities" "NETWORK_REACH_IMG=network-reach"
-            "CONFIG_SECRETS_IMG=config-secrets"
+            "CONFIG_SECRETS_IMG=config-secrets" "TRIAGE_IMG=triage"
           )
           args=(VULNERABILITIES_DB=false)
           for i in "${images[@]}"; do args+=("${i%%=*}=$registry/${i#*=}:$tag"); done
