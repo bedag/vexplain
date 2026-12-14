@@ -92,8 +92,9 @@ func registerVerdicts(mgr ctrl.Manager) error {
 }
 
 // Reconcile counts the Assessments that the Verdict selects: those it decides, the judged ones whose proposal differs
-// from its outcome, which it overrules whether or not it decides them, and those where another Verdict states otherwise, as the Assessments are decided once the Verdict's generation is seen; and it writes that
-// generation, from which on the Verdict counts.
+// from its outcome, which it overrules whether or not it decides them, and those where another Verdict states
+// otherwise, as the Assessments are decided once the Verdict's generation is seen; and it writes that generation, from
+// which on the Verdict counts.
 func (r *verdicts) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var v triagev1alpha1.Verdict
 	if err := r.Get(ctx, req.NamespacedName, &v); err != nil || deleting(&v) {

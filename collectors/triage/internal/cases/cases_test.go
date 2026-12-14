@@ -153,6 +153,9 @@ func TestADecisionsOwnTriageKeysAreDropped(t *testing.T) {
 	decided := assessment(a1, "Judged", "Verdict")
 	decided.Verdict = &Verdict{Name: "v", Outcome: outcomePass, Message: "m",
 		Properties: map[string]string{keyReason: "x", "author": "SOC team"}}
+	cased := assessment(a1, "Judged", "Verdict")
+	cased.Verdict = &Verdict{Name: "v", Outcome: outcomePass, Message: "m",
+		Properties: map[string]string{"Triage.verdict": "x", "TRIAGE.reason": "x", "ticket": "T-1"}}
 	for name, tc := range map[string]struct {
 		a    Assessment
 		want map[string]string
@@ -162,6 +165,9 @@ func TestADecisionsOwnTriageKeysAreDropped(t *testing.T) {
 		}},
 		"a Verdict's": {decided, map[string]string{
 			keyState: StateDecided, keyAssessment: a1, keyDecidedBy: byVerdict, keyVerdict: "v", "author": "SOC team",
+		}},
+		"a Verdict's, in another case": {cased, map[string]string{
+			keyState: StateDecided, keyAssessment: a1, keyDecidedBy: byVerdict, keyVerdict: "v", "ticket": "T-1",
 		}},
 	} {
 		require.Equal(t, tc.want, only(t, tc.a).Properties, name)

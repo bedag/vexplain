@@ -410,10 +410,11 @@ status:
   back. A change counts once the triage controller has seen it. Until then, what counts for each Assessment that the
   Verdict selects, or that it decided before the change, moves only towards caution: a decision is written only where
   it is at least as cautious as what is written, in the order fail, warn, skip, pass, where nothing that counts ranks
-  as a warn. Deciding without the change could show the pass of a less cautious Verdict that the changed one
-  outweighed, while what counts without it, such as the agent's fail, shows at once, and a Verdict that the controller
-  never sees keeps no pass. An Assessment whose evidence changed is superseded at once all the same, and a Verdict being
-  deleted restricts nothing.
+  as a warn. While the case's evidence can't be read, an Assessment whose decision would change counts nothing until
+  a read succeeds, and that follows the same rule, so a fail stays. Deciding without the change could show the pass of
+  a less cautious Verdict that the changed one outweighed, or take back the changed one's fail, while a more cautious
+  decision, such as the agent's fail, shows at once, and a Verdict that the controller never sees keeps no pass. An
+  Assessment whose evidence changed is superseded at once all the same, and a Verdict being deleted restricts nothing.
 - **What counts for an Assessment:**
 
   | | What counts |
@@ -555,10 +556,10 @@ data:
 
 - **An Assessment counts only while its `Ready` is `Judged` and it isn't being deleted** (section 9). One that is
   being deleted is left out of the list.
-- **The `triage.*` keys are the collector's,** and a decision's own `triage.*` keys are dropped, so neither a Verdict
-  nor the agent's proposal can write another `triage.decided-by`, or a `triage.verdict` of its own. The decision's
-  other properties are handed on as they are, such as VEX's words, `author: SOC team` or a ticket's number; vexplain
-  knows none of them.
+- **The `triage.*` keys are the collector's,** and a decision's own `triage.*` keys, in any letter case, are dropped,
+  so neither a Verdict nor the agent's proposal can write another `triage.decided-by`, or a `triage.verdict` of its
+  own. The decision's other properties are handed on as they are, such as VEX's words, `author: SOC team` or a
+  ticket's number; vexplain knows none of them.
 - **`triage.proposal` beside a Verdict's outcome** shows an overruling in the report, as the Verdict's status shows it
   (section 9).
 - **When the case's evidence changes,** it reads `Superseded`, nothing of it counts, and the finding falls to the

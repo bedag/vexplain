@@ -328,9 +328,10 @@ spec:
 - **A Verdict counts once the triage controller has seen it.** `kubectl get verdicts` shows how many Assessments each
   selects (`Selected`), decides (`InForce`) and overrules (`Overruled`). An edit counts once it has been seen again.
   Until a new or edited Verdict is seen, what counts for each Assessment that it selects, or that it decided before
-  the edit, moves only towards caution: the agent's fail, or what counts without an edited Verdict, shows at once, but
-  another Verdict's pass doesn't replace a fail in between. An Assessment whose evidence changed is superseded at once
-  all the same.
+  the edit, moves only towards caution: a decision is written only where it is at least as cautious as what is
+  written, in the order fail, warn, skip, pass, where nothing that counts ranks as a warn. While the case's evidence
+  can't be read, an Assessment whose decision would change counts nothing until a read succeeds, and that follows the
+  same rule, so a fail stays. An Assessment whose evidence changed is superseded at once all the same.
 - **`properties`** are the decision's own facts, such as `vex.status`. Without any, an Assessment keeps its proposal's
   where the Verdict confirms it.
 - **When two Verdicts disagree about an Assessment,** the more cautious outcome counts: fail, then warn, then skip, then
@@ -414,8 +415,8 @@ Its properties are what the report shows:
 | `triage.reason` | why a run ended without a verdict, such as `MaxSteps` |
 
 A decision's own properties come along as they are, such as `vex.status`, or `author: SOC team` in a Verdict, but for
-its own `triage.*` keys, which are dropped. The `triage.*` keys are the collector's, so neither a Verdict nor the
-agent's proposal can write another `triage.decided-by`, or a `triage.verdict` of its own.
+its own `triage.*` keys, in any letter case, which are dropped. The `triage.*` keys are the collector's, so neither a
+Verdict nor the agent's proposal can write another `triage.decided-by`, or a `triage.verdict` of its own.
 
 ### The triage rule
 

@@ -762,16 +762,36 @@ func TestAFirstDecisionWaitsForAnUnseenFailVerdict(t *testing.T) {
 	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(w.verdict(t, failing.Name), outcomeFail))
 }
 
-// While the evidence can't be read, an unseen edit leaves the unreadable path as it is: what current evidence would
-// give without the edited Fail Verdict, another Verdict's pass, isn't what is written, so the Assessment is superseded,
-// and the reconcile fails, to come back once the evidence can be read.
-func TestAnUnseenEditWhileTheEvidenceCantBeReadSupersedes(t *testing.T) {
+// While the evidence can't be read, an unseen edit of the deciding Fail Verdict keeps its fail too: superseding the
+// Assessment, which counts nothing, is less cautious, though what current evidence would give without the edited
+// Verdict, another Verdict's pass, isn't what is written. The reconcile fails, to come back once the evidence can be
+// read; then the edit, once seen, decides.
+func TestAnUnseenEditKeepsAFailWhileTheEvidenceCantBeRead(t *testing.T) {
 	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail})
 	w.decidesAs(t, "a-pass", outcomePass)
 	failing := w.decidesAs(t, "z-fail", outcomeFail)
+	before := w.get(t, "a").Status
 
 	failing.Spec.Message = checkedAgain
 	w.edit(t, failing)
+	w.evidence.failing.Store(true)
+	require.ErrorContains(t, w.look(t, "a"), "doesn't answer")
+	require.Equal(t, before, w.get(t, "a").Status)
+
+	w.evidence.failing.Store(false)
+	w.pass(t, failing.Name, failing)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(w.verdict(t, failing.Name), outcomeFail))
+}
+
+// While the evidence can't be read, a pass that an unseen edit of its Verdict may take back is superseded at once, as
+// counting nothing is more cautious, and the reconcile fails, to come back once the evidence can be read.
+func TestAnUnseenEditSupersedesAPassWhileTheEvidenceCantBeRead(t *testing.T) {
+	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomeFail})
+	v := w.decides(t)
+	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
+
+	v.Spec.Message = checkedAgain
+	w.edit(t, v)
 	w.evidence.failing.Store(true)
 	require.ErrorContains(t, w.look(t, "a"), "doesn't answer")
 	w.requireInForce(t, "a", triagev1alpha1.ReasonSuperseded, nil)

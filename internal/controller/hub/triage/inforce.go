@@ -124,13 +124,14 @@ func caution(o triagev1alpha1.Outcome) int {
 }
 
 // inForce writes what counts for the Assessment: for a judged one, the condition InForce and status.verdict, as decide
-// says on the Verdicts that select it and on whether its evidence is current; for any other, neither. While the
+// says on the Verdicts that select it and on whether its evidence is current; for any other, neither. When the
+// evidence can't be read, what is written stays only where it is what current evidence would give, and is otherwise
+// superseded until a read succeeds, so that no edit of a Verdict waits for the hub to take a decision back. While the
 // controller hasn't seen an edit of a Verdict that selects the Assessment or decides it, a decision on current
-// evidence is written only where it is at least as cautious as what is written: deciding without the edit could show
-// the pass of a less cautious Verdict that the edited one outweighed, while a fallback, such as a proposed fail, shows
-// at once, and a Verdict that stays unseen keeps no pass. When the evidence can't be read, what is written stays only
-// where it is what current evidence would give, and is otherwise superseded until a read succeeds, so that no edit of
-// a Verdict waits for the hub to take a decision back.
+// evidence, or the superseded one of evidence that can't be read, which counts nothing, is written only where it is at
+// least as cautious as what is written: deciding without the edit could show the pass of a less cautious Verdict that
+// the edited one outweighed, or take back the fail of the edited one, while a more cautious decision, such as a
+// proposed fail, shows at once, and a Verdict that stays unseen keeps no pass.
 //
 // shortcut: each look at a judged Assessment reads its evidence again, and the controller looks at one Assessment at a
 // time, so a Verdict over many Assessments costs one read of each and delays the hand-outs behind it; hash a case again
@@ -147,20 +148,20 @@ func (r *assessments) inForce(ctx context.Context, a *triagev1alpha1.Assessment)
 		var current bool
 		current, why, unread = r.currentOf(ctx, a)
 		d = decide(a, selecting, current || unread != nil)
-		switch {
-		case unread != nil:
+		if unread != nil {
 			logf.FromContext(ctx).Error(unread, "Could not read the evidence of a judged case", "assessment", a.Name)
 			if !apply(a.DeepCopy(), d, why) {
 				return unread
 			}
 			d, why = decide(a, selecting, false), "its evidence can't be read now"
-		case current:
+		}
+		if current || unread != nil {
 			pending, err := r.unseenVerdict(ctx, a, selecting)
 			if err != nil {
 				return err
 			}
 			if pending && cautious(d.countedAs(), writtenAs(a)) > 0 {
-				return nil
+				return unread
 			}
 		}
 	}

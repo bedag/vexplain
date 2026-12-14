@@ -101,12 +101,12 @@ func keyJSON(c Case) string {
 
 func caseOf(a Assessment) (Case, bool) {
 	c := Case{Playbook: a.Playbook, FindingKey: a.FindingKey, Properties: map[string]string{}}
-	// A decision's own triage.* keys are dropped, so that every triage.* key of a case is the collector's: a proposal's
-	// triage.verdict would otherwise show beside the agent's fail.
+	// A decision's own triage.* keys, in any case, are dropped, so that every triage.* key of a case is the collector's:
+	// a proposal's triage.verdict, or Triage.verdict, would otherwise show beside the agent's fail.
 	set := func(state, outcome, message string, from map[string]string, own map[string]string) Case {
 		c.State, c.Outcome, c.Message = state, outcome, message
 		for k, v := range from {
-			if !strings.HasPrefix(k, keyPrefix) {
+			if !strings.HasPrefix(strings.ToLower(k), keyPrefix) {
 				c.Properties[k] = v
 			}
 		}
