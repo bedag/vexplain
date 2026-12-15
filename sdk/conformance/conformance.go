@@ -748,7 +748,8 @@ func (s *session) invoke(r Reporter, inv Invocation) {
 		}
 	}
 	if !errors.Is(err, io.EOF) {
-		if ctx.Err() != nil {
+		// The server ends the call at the same deadline, and its status can arrive before ctx's own timer has fired.
+		if deadline, _ := ctx.Deadline(); !time.Now().Before(deadline) {
 			r.Errorf("the call gave no answer within %s", s.lim.invoke)
 			return
 		}
