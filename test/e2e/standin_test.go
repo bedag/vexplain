@@ -56,7 +56,8 @@ type player struct {
 // standIn plays the collector source of cluster, whose heartbeat declares d, until the suite ends: it writes the
 // heartbeat into the hub API server at once, as the hub writes one from a cluster's Collector, and the suite renews it.
 // The heartbeat has a Collector's default grace and a Spoke stream, which renews the collector's records from cluster.
-// It is unlabelled, as a stand-in, which the hub's own writer leaves alone.
+// Of the labels of the hub's own heartbeats it has the cluster's alone: the cluster's copier finds by it the kinds that
+// d introduces, and the hub's own writer leaves a heartbeat without the others alone.
 func standIn(source, cluster string, d configv1alpha1.CollectorCapabilities) {
 	d.Watch = configv1alpha1.CollectorWatchSupported
 	p := player{source: source, cluster: cluster, declaration: d}
@@ -91,7 +92,7 @@ func (p player) name() string { return fleetv1alpha1.HeartbeatName(p.cluster, p.
 func (p player) renew(ctx context.Context) error {
 	now := metav1.Now()
 	h := &fleetv1alpha1.CollectorHeartbeat{
-		ObjectMeta: metav1.ObjectMeta{Name: p.name()},
+		ObjectMeta: metav1.ObjectMeta{Name: p.name(), Labels: map[string]string{fleetv1alpha1.LabelCluster: p.cluster}},
 		Cluster:    p.cluster, Collector: p.source, GraceSeconds: records.DefaultGraceSeconds,
 		Declaration: p.declaration.DeepCopy(),
 		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
