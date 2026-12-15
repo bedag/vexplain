@@ -126,7 +126,12 @@ func caution(o triagev1alpha1.Outcome) int {
 // inForce writes what counts for the Assessment: for a judged one, the condition InForce and status.verdict, as decide
 // says on the Verdicts that select it and on whether its evidence is current; for any other, neither. When the
 // evidence can't be read, what is written stays only where it is what current evidence would give, and is otherwise
-// superseded until a read succeeds, so that no edit of a Verdict waits for the hub to take a decision back.
+// superseded until a read succeeds, so that no edit of a Verdict waits for the hub to take a decision back. While the
+// controller hasn't seen an edit of a Verdict that selects the Assessment or decides it, a decision on current
+// evidence, or the superseded one of evidence that can't be read, which counts nothing, is written only where it is at
+// least as cautious as what is written: deciding without the edit could show the pass of a less cautious Verdict that
+// the edited one outweighed, or take back the fail of the edited one, while a more cautious decision, such as a
+// proposed fail, shows at once, and a Verdict that stays unseen keeps no pass.
 //
 // shortcut: each look at a judged Assessment reads its evidence again, and the controller looks at one Assessment at a
 // time, so a Verdict over many Assessments costs one read of each and delays the hand-outs behind it; hash a case again
@@ -150,6 +155,15 @@ func (r *assessments) inForce(ctx context.Context, a *triagev1alpha1.Assessment)
 			}
 			d, why = decide(a, selecting, false), "its evidence can't be read now"
 		}
+		if current || unread != nil {
+			pending, err := r.unseenVerdict(ctx, a, selecting)
+			if err != nil {
+				return err
+			}
+			if pending && cautious(d.countedAs(), writtenAs(a)) > 0 {
+				return unread
+			}
+		}
 	}
 	if !apply(a, d, why) {
 		return unread
@@ -168,6 +182,58 @@ func (r *assessments) selecting(ctx context.Context, a *triagev1alpha1.Assessmen
 		return nil, fmt.Errorf("list the Verdicts: %w", err)
 	}
 	return selectingOf(list.Items, a.Labels), nil
+}
+
+// unseenVerdict says whether the controller hasn't seen the generation of a Verdict that selects the Assessment, or of
+// the Verdict that its status.verdict names, which is read by its name, since an edit can take the Assessment out of
+// its selector. A Verdict being deleted is none of them: the controller never sees its last generation, and it counts
+// for nothing.
+func (r *assessments) unseenVerdict(ctx context.Context, a *triagev1alpha1.Assessment,
+	selecting []triagev1alpha1.Verdict) (bool, error) {
+	for i := range selecting {
+		if unseen(&selecting[i]) {
+			return true, nil
+		}
+	}
+	if a.Status.Verdict == nil {
+		return false, nil
+	}
+	var v triagev1alpha1.Verdict
+	switch err := r.Get(ctx, client.ObjectKey{Name: a.Status.Verdict.Name}, &v); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("read the Verdict %s: %w", a.Status.Verdict.Name, err)
+	}
+	return unseen(&v), nil
+}
+
+// unseen says whether the controller hasn't seen the Verdict's generation, while it isn't being deleted.
+func unseen(v *triagev1alpha1.Verdict) bool {
+	return v.DeletionTimestamp.IsZero() && ptr.Deref(v.Status.ObservedGeneration, -1) != v.Generation
+}
+
+// countedAs returns the outcome that the decision counts as, to compare its caution: its outcome where something
+// counts, and otherwise a warn, since a finding that nothing settles stays open.
+func (d decision) countedAs() triagev1alpha1.Outcome {
+	if d.inForce {
+		return d.outcome
+	}
+	return triagev1alpha1.OutcomeWarn
+}
+
+// writtenAs returns the outcome that what is written of the Assessment counts as, as countedAs does for a decision: a
+// fail for an agent's fail that counts, the outcome of the deciding Verdict for a Verdict, and otherwise a warn.
+func writtenAs(a *triagev1alpha1.Assessment) triagev1alpha1.Outcome {
+	c := meta.FindStatusCondition(a.Status.Conditions, triagev1alpha1.ConditionInForce)
+	switch {
+	case c == nil || c.Status != metav1.ConditionTrue:
+	case c.Reason == triagev1alpha1.ReasonProposedFail:
+		return triagev1alpha1.OutcomeFail
+	case c.Reason == triagev1alpha1.ReasonVerdict && a.Status.Verdict != nil:
+		return counted(a.Status.Verdict.Outcome)
+	}
+	return triagev1alpha1.OutcomeWarn
 }
 
 // selectingOf returns the Verdicts of all whose selector matches the labels.

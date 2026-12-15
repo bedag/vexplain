@@ -99,6 +99,21 @@ func requireNoRestarts(sets ...client.MatchingLabels) {
 	}
 }
 
+// requireNoFailedRestarts fails if no pod of the hub's cluster has the labels, or if a container of such a pod last
+// stopped with an exit code other than 0.
+func requireNoFailedRestarts(labels client.MatchingLabels) {
+	var pods corev1.PodList
+	Expect(k8s.List(context.Background(), &pods, labels)).To(Succeed())
+	Expect(pods.Items).NotTo(BeEmpty(), "no pod has the labels %v", labels)
+	for _, p := range pods.Items {
+		for _, c := range p.Status.ContainerStatuses {
+			if last := c.LastTerminationState.Terminated; last != nil {
+				Expect(last.ExitCode).To(BeZero(), "container %s of pod %s, last terminated: %+v", c.Name, p.Name, last)
+			}
+		}
+	}
+}
+
 var _ = Describe("Phase 1", Ordered, func() {
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {

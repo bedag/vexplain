@@ -5,8 +5,8 @@ adds the clusters. The design is in [remote spokes](design/remote-spokes.md).
 
 Every cluster runs a spoke: a manager in the mode `Spoke`, which deploys the cluster's Collectors of the role `Spoke`,
 such as `workloads`, and the spoke API server, which keeps their records and the cluster's reports. The hub runs a
-manager in the mode `Hub`, the hub API server, the Collectors of the role `Hub`, the scanner and the vulnerabilities
-collector, the engine and the triage plane.
+manager in the mode `Hub`, the hub API server, the Collectors of the role `Hub`, the scanner, the vulnerabilities
+collector and the triage collector, the engine and the triage plane.
 
 The hub has a `Spoke` for each cluster, named after the cluster. It reaches the cluster only through the cluster's
 kube-apiserver, with a token of the ServiceAccount `vexplain-hub` there. For each `Spoke` that is Ready it runs a set of
@@ -18,7 +18,7 @@ Below, `kubectl --context cluster-b` runs on a remote cluster, and plain `kubect
 ## Installing on one cluster
 
 `config/default` installs both parts on the hub's cluster: the hub in the namespace `vexplain-hub`, the spoke in
-`vexplain-system`, the five built-in Collectors, and the cluster's own `Spoke`, `local`. The hub reaches its own
+`vexplain-system`, the six built-in Collectors, and the cluster's own `Spoke`, `local`. The hub reaches its own
 cluster as it reaches any other, with a token of `vexplain-hub` that it requests there itself, so you add nothing by
 hand. A release's `install.yaml` is this install ([installing](../README.md#installing)).
 

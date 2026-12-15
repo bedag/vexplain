@@ -1,6 +1,29 @@
 # The rules of the sample playbook container-cves. Each reads only evidence that the built-in collectors make: the
-# finding, an entry of ch.bedag.vexplain.vulnerable-packages.v1alpha1, and for exposed-to-internet the workload's
-# exposure.
+# finding, an entry of ch.bedag.vexplain.vulnerable-packages.v1alpha1, for exposed-to-internet the workload's exposure,
+# and for container-cves-triage the triage collector's record about the image.
+#
+# container-cves-triage brings what the triage plane says about a finding into its result, and the playbook reads it
+# first. A rule sees neither its playbook nor its finding's key, so this one names both and matches the key whole. A
+# second playbook with a triage section copies the rule with its own name, playbook and key, and lists it: a copy that
+# keeps 'container-cves', while both playbooks judge images by the same key, would read this playbook's cases.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: container-cves-triage
+spec:
+  description: What the triage plane says about this finding.
+  inputs:
+  - {name: triage, type: ch.bedag.vexplain.triage.v1alpha1}
+  variables:
+  - name: mine                                   # this playbook's case for this finding: none or one
+    expression: >-
+      triage.cases.filter(c, c.playbook == 'container-cves' &&
+        c.findingKey == {'vulnerabilityID': finding.vulnerabilityID, 'packageID': finding.packageID})
+  condition: size(variables.mine) == 1
+  outcomeExpression: variables.mine[0].outcome   # "" while nothing counts: the rule is then a note
+  messageExpression: variables.mine[0].message
+  propertiesExpression: variables.mine[0].properties
+---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:

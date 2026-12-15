@@ -53,3 +53,6 @@ images:
 - name: config-secrets
   newName: example.com/vexplain-config-secrets
   newTag: e2e
+- name: triage
+  newName: example.com/vexplain-triage
+  newTag: e2e

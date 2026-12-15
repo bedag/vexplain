@@ -42,8 +42,8 @@ spoke API server of the collector's cluster. The hub copies every cluster's reco
 the collectors' operations there, such as the scan of an image. The catalog of what the collectors declare, which the
 engine and the Playbook controller read, comes from the collectors' heartbeats: each Collector's status, which the hub
 keeps as a `CollectorHeartbeat`, and which turns unavailable once the collector is out of reach, its records stale
-with it. The install ships five collectors: workloads, network-reach and config-secrets in each cluster, the scanner and
-vulnerabilities on the hub.
+with it. The install ships six collectors: workloads, network-reach and config-secrets in each cluster, and the
+scanner, vulnerabilities and triage on the hub.
 kubectl lists each record with its type, subject, source, coverage and age:
 
 ```sh
@@ -94,15 +94,19 @@ kubectl get verdicts
 
 The triage plane runs on the hub, in the default and the hub install: `vexplain-mcp`, `vexplain-agent`, which drives a
 model that speaks the OpenAI API, and an advisories server. It needs a `ModelConfig` and the API key in a Secret, and
-spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through it. Decisions don't
-show in reports yet, and the agent doesn't learn from earlier decisions.
+spends tokens only for an Investigation. [Running the triage plane](docs/triage.md) walks through it.
+
+What the triage plane decides reaches the reports as evidence: the triage collector delivers the cases about each
+subject, and a playbook's triage rule reads them, as the sample playbook `container-cves` does. A report then shows
+each finding decided, by a person or by an agent's fail that counts at once, awaiting a person's review, being
+investigated, or without a verdict. The agent doesn't learn from earlier decisions yet.
 
 ## Installing
 
-CI publishes the ten images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
-`advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach` and `config-secrets`. A push to `main` tags
-`main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the `install.yaml` that the
-release carries; it names that version's images:
+CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
+`advisories`, `workloads`, `scanner`, `vulnerabilities`, `network-reach`, `config-secrets` and `triage`. A push to
+`main` tags `main` and `sha-<short sha>`, and a tag `v*` tags its version. To install a release, apply the
+`install.yaml` that the release carries; it names that version's images:
 
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
@@ -148,7 +152,7 @@ The default install runs both API servers, the hub install the hub's, and the sp
 volume claim of 10 GiB. `make undeploy` removes the Spokes first, then the Collectors, then the APIServices, and then
 the rest.
 
-`make deploy` also deploys the five built-in Collectors, under their default image names such as `scanner:latest`
+`make deploy` also deploys the six built-in Collectors, under their default image names such as `scanner:latest`
 unless the `*_IMG` variables name others, and the vulnerabilities collector's database: a volume claim of 8 GiB, which
 the collector fills by download and updates every six hours.
 

@@ -107,44 +107,9 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 
 	BeforeAll(func() {
 		ctx := context.Background()
-		requireSpokeCluster()
-		var err error
-		clusterB, err = localcluster.ConnectTo(remoteKubeconfig, k8s.Scheme())
-		Expect(err).NotTo(HaveOccurred(), "the specs run only on a local kind cluster with its own kubeconfig")
-
-		for _, variable := range []string{"IMG", "APISERVER_IMG", "WORKLOADS_IMG", "NETWORK_REACH_IMG",
-			"CONFIG_SECRETS_IMG"} {
-			By("loading " + loadedImages[variable] + " into cluster-b")
-			Expect(utils.LoadImageToNamedKindCluster(loadedImages[variable], remoteKindCluster)).To(Succeed())
-		}
-		// The install holds Collectors and an OperatorConfig, which kubectl can apply only once their CRDs are there.
-		By("installing the CRDs, and then a spoke's install, on cluster-b")
-		apply("config/crd", onSpoke()...)
-		out, err := kubectl("", onSpoke("wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")...)
-		Expect(err).NotTo(HaveOccurred(), out)
-		apply("test/e2e/config-b", onSpoke()...)
-		out, err = kubectl("", onSpoke("wait", "--for=condition=Available",
-			"apiservice/v1alpha1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
-		Expect(err).NotTo(HaveOccurred(), out)
-
-		By("putting cluster-b's address, CA bundle and a token of " + owntoken.Account + " there into the admin's " +
-			"Secret on the hub")
-		DeferCleanup(kubectl, "", "delete", "secret", remoteCredentials, "-n", hubNamespace, "--ignore-not-found")
-		createRemoteCredentials()
-
-		By("creating the Spoke of cluster-b, and waiting for it to be Ready")
-		Expect(k8s.Create(ctx, &configv1alpha1.Spoke{
-			ObjectMeta: metav1.ObjectMeta{Name: remoteCluster},
-			Spec: configv1alpha1.SpokeSpec{Labels: map[string]configv1alpha1.LabelValue{"env": "test"},
-				CredentialsSecretRef: configv1alpha1.SecretReference{Name: remoteCredentials}},
-		})).To(Succeed())
-		Eventually(func(g Gomega) {
-			found := getSpoke(g, remoteCluster)
-			g.Expect(found.Status.Conditions).To(ContainElement(haveCondition(configv1alpha1.ConditionReady,
-				metav1.ConditionTrue, configv1alpha1.ReasonConnected)))
-			g.Expect(found.Status.TokenExpirationTime).NotTo(BeNil())
-			adminExpiry = found.Status.TokenExpirationTime.Time
-		}).WithTimeout(5 * time.Minute).Should(Succeed())
+		clusterB = connectClusterB()
+		joinClusterB()
+		adminExpiry = getSpoke(Default, remoteCluster).Status.TokenExpirationTime.Time
 		Eventually(func(g Gomega) {
 			firstStart = lastSetStart(g, remoteCluster)
 			g.Expect(firstStart).NotTo(BeZero(), "the hub's manager logged no start of cluster-b's set")
@@ -192,28 +157,7 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 		}
 	})
 
-	// As the guide removes a cluster: the Spoke goes first, while the hub's manager removes its finalizer, and then
-	// cluster-b's install. A Spoke that keeps its finalizer would hold the deletion of its CRD, so the finalizer goes
-	// when the manager can't remove it. Nothing touches cluster-b before requireSpokeCluster has checked it.
-	AfterAll(func() {
-		if _, err := kubectl("", "delete", spokes, remoteCluster, "--ignore-not-found", "--timeout=2m"); err != nil {
-			_, _ = kubectl("", "patch", spokes, remoteCluster, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
-		}
-		if clusterB == nil {
-			return
-		}
-		_, _ = kubectl("", onSpoke("delete", "namespace", remoteTeam, "--ignore-not-found", "--timeout=2m")...)
-		// Bounded, so that an undeploy that hangs, as on a Collector that keeps its finalizer, can't hold the suite.
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		undeploy := exec.CommandContext(ctx, "make", "undeploy", "DEPLOY_CONFIG=test/e2e/config-b",
-			"KUBECONFIG="+remoteKubeconfig, "ignore-not-found=true")
-		// The kubectl that make starts can hold the output open once make is killed.
-		undeploy.WaitDelay = 10 * time.Second
-		if _, err := utils.Run(undeploy); err != nil {
-			_, _ = fmt.Fprintf(GinkgoWriter, "make undeploy on cluster-b: %v\n", err)
-		}
-	})
+	AfterAll(func() { leaveClusterB(clusterB, remoteTeam) })
 
 	// Neither a Spoke, an event nor a manager's log holds a token, so the suite may print them.
 	AfterEach(func() {
@@ -514,6 +458,77 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 		}).WithTimeout(2 * time.Minute).Should(Succeed())
 	})
 })
+
+// connectClusterB returns a client of cluster-b, once requireSpokeCluster and localcluster.ConnectTo have checked that
+// it is the suite's remote kind cluster.
+func connectClusterB() client.WithWatch {
+	requireSpokeCluster()
+	clusterB, err := localcluster.ConnectTo(remoteKubeconfig, k8s.Scheme())
+	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "the specs run only on a local kind cluster with its own kubeconfig")
+	return clusterB
+}
+
+// joinClusterB adds cluster-b to the hub as docs/remote-spokes.md has an admin add a cluster: a spoke's install on
+// cluster-b, and on the hub the admin's Secret with cluster-b's credentials and the Spoke cluster-b, labelled env=test.
+// It returns once the Spoke is Ready and states its token's expiry.
+func joinClusterB() {
+	for _, variable := range []string{"IMG", "APISERVER_IMG", "WORKLOADS_IMG", "NETWORK_REACH_IMG",
+		"CONFIG_SECRETS_IMG"} {
+		By("loading " + loadedImages[variable] + " into cluster-b")
+		Expect(utils.LoadImageToNamedKindCluster(loadedImages[variable], remoteKindCluster)).To(Succeed())
+	}
+	// The install holds Collectors and an OperatorConfig, which kubectl can apply only once their CRDs are there.
+	By("installing the CRDs, and then a spoke's install, on cluster-b")
+	apply("config/crd", onSpoke()...)
+	out, err := kubectl("", onSpoke("wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")...)
+	Expect(err).NotTo(HaveOccurred(), out)
+	apply("test/e2e/config-b", onSpoke()...)
+	out, err = kubectl("", onSpoke("wait", "--for=condition=Available",
+		"apiservice/v1alpha1.cluster.vexplain.bedag.ch", "--timeout=300s")...)
+	Expect(err).NotTo(HaveOccurred(), out)
+
+	By("putting cluster-b's address, CA bundle and a token of " + owntoken.Account + " there into the admin's " +
+		"Secret on the hub")
+	createRemoteCredentials()
+
+	By("creating the Spoke of cluster-b, and waiting for it to be Ready")
+	Expect(k8s.Create(context.Background(), &configv1alpha1.Spoke{
+		ObjectMeta: metav1.ObjectMeta{Name: remoteCluster},
+		Spec: configv1alpha1.SpokeSpec{Labels: map[string]configv1alpha1.LabelValue{"env": "test"},
+			CredentialsSecretRef: configv1alpha1.SecretReference{Name: remoteCredentials}},
+	})).To(Succeed())
+	Eventually(func(g Gomega) {
+		found := getSpoke(g, remoteCluster)
+		g.Expect(found.Status.Conditions).To(ContainElement(haveCondition(configv1alpha1.ConditionReady,
+			metav1.ConditionTrue, configv1alpha1.ReasonConnected)))
+		g.Expect(found.Status.TokenExpirationTime).NotTo(BeNil())
+	}).WithTimeout(5 * time.Minute).Should(Succeed())
+}
+
+// leaveClusterB takes cluster-b away from the hub as the guide removes a cluster: the Spoke goes first, while the hub's
+// manager removes its finalizer, and then the admin's Secret, the namespace ns of cluster-b, and cluster-b's install. A
+// Spoke that keeps its finalizer would hold the deletion of its CRD, so the finalizer goes when the manager can't
+// remove it. Nothing touches cluster-b while clusterB is nil, before connectClusterB has checked it.
+func leaveClusterB(clusterB client.Client, ns string) {
+	if _, err := kubectl("", "delete", spokes, remoteCluster, "--ignore-not-found", "--timeout=2m"); err != nil {
+		_, _ = kubectl("", "patch", spokes, remoteCluster, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
+	}
+	_, _ = kubectl("", "delete", "secret", remoteCredentials, "-n", hubNamespace, "--ignore-not-found")
+	if clusterB == nil {
+		return
+	}
+	_, _ = kubectl("", onSpoke("delete", "namespace", ns, "--ignore-not-found", "--timeout=2m")...)
+	// Bounded, so that an undeploy that hangs, as on a Collector that keeps its finalizer, can't hold the suite.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	undeploy := exec.CommandContext(ctx, "make", "undeploy", "DEPLOY_CONFIG=test/e2e/config-b",
+		"KUBECONFIG="+remoteKubeconfig, "ignore-not-found=true")
+	// The kubectl that make starts can hold the output open once make is killed.
+	undeploy.WaitDelay = 10 * time.Second
+	if _, err := utils.Run(undeploy); err != nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "make undeploy on cluster-b: %v\n", err)
+	}
+}
 
 // requireSpokeCluster stops the specs of remote spokes unless E2E_REMOTE_KUBECONFIG is set to the kind cluster
 // KIND_REMOTE_CLUSTER, which isn't the hub's: the specs install vexplain there, and pause its node.

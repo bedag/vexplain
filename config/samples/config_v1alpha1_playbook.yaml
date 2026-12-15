@@ -15,8 +15,10 @@ spec:
     key: [vulnerabilityID, packageID]
     minCoveragePercent: 90                              # below it, the image reads as partly checked
   rules:
+  - rule: container-cves-triage                         # what the triage plane says, read first
+    priority: 30
   - rule: known-exploited                               # Warn: a guard
-    priority: 20                                        # runs first of all
+    priority: 20                                        # runs next, before the rest
   - rule: fix-available
   - rule: low-severity-no-fix
   - rule: vulnerability-facts                           # a note: always runs
@@ -25,7 +27,9 @@ spec:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
   # triage lets the agent investigate the findings that the rules leave open, one case at a time. It spends nothing by
   # itself: an Investigation selects the cases (see triage_v1alpha1_investigation.yaml), and a person decides with a
-  # Verdict. Without a triage section, none of the playbook's findings reach the agent.
+  # Verdict. Without a triage section, none of the playbook's findings reach the agent. What the triage plane decides
+  # comes back through the rule container-cves-triage. Never list its type, ch.bedag.vexplain.triage.v1alpha1, under
+  # evidence: each decision would then hand its case to the agent again.
   triage:
     agentProfileRef: {name: default}                    # who investigates, and within which limits
     instructions:                                       # the procedure of this use case

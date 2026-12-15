@@ -36,6 +36,15 @@ patches:
       name: removed
   target:
     kind: Collector
+    name: triage
+- patch: |-
+    $patch: delete
+    apiVersion: config.vexplain.bedag.ch/v1alpha1
+    kind: Collector
+    metadata:
+      name: removed
+  target:
+    kind: Collector
     name: vulnerabilities
 - patch: |-
     $patch: delete

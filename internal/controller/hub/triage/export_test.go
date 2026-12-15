@@ -91,6 +91,9 @@ func Decide(a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict, cu
 // Cautious is cautious.
 var Cautious = cautious
 
+// MaxMessageChars is maxMessageChars.
+const MaxMessageChars = maxMessageChars
+
 // VerdictIndex is the field index of the Assessments by the Verdict that decides them, which a fake API server must
 // keep with DecidingVerdictOf.
 const VerdictIndex = verdictIndex

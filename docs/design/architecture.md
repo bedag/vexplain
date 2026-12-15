@@ -272,7 +272,7 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 ## 11. Installing and releasing
 
 - **CI publishes the images** to `ghcr.io/bedag/vexplain/<name>`, one for each of the manager, the API server,
-  vexplain-mcp, vexplain-agent, the advisories server and the five built-in collectors. A merge to `main` tags `main`
+  vexplain-mcp, vexplain-agent, the advisories server and the six built-in collectors. A merge to `main` tags `main`
   and `sha-<short sha>`; a tag `v*` tags its version, and its release carries the `install.yaml` that names that
   version's images **[call]**. The images are built for amd64 and aren't signed: arm64 and signing with cosign come when
   someone needs them, and nothing changes for those who pull the images now.

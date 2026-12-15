@@ -156,7 +156,7 @@ type collectorState struct {
 	freed          chan struct{}
 	// grace is how long its heartbeat stays fresh after a renewal, as it declares it; 0 before the deployer's first
 	// report. known are the versions of its feeds, by name, as the deployer last reported them or Feed heard them
-	// since; nil before the first report.
+	// since while the runtime ran; nil before the first report.
 	grace time.Duration
 	known map[string]string
 }

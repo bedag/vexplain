@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -46,11 +47,13 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/controller/hub/cabundle"
+	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/test/utils"
 )
@@ -92,6 +95,27 @@ const (
 	queryEvidence  = "query_evidence"
 	argType        = "type"
 	argMessage     = "message"
+	// The sample rules and playbook of container CVEs, as an admin applies them, the playbook's triage rule, and the
+	// label of the namespaces that the playbook matches.
+	sampleRules    = "config/samples/config_v1alpha1_rule.yaml"
+	samplePlaybook = "config/samples/config_v1alpha1_playbook.yaml"
+	sampleCVEs     = "container-cves"
+	sampleTriage   = "container-cves-triage"
+	scanLabel      = "vexplain.bedag.ch/scan"
+	scanEnabled    = "enabled"
+	// The triage collector, its Deployment in the hub's namespace, and the type that it produces.
+	triageCollector = "triage"
+	triageRunning   = "vexplain-collector-triage"
+	triageType      = "ch.bedag.vexplain.triage.v1alpha1"
+	// reported is the Deployment that runs linked in team-t, on the hub's cluster and on cluster-b, whose reports show
+	// the triage plane's decisions.
+	reported = "e2e-triage-a"
+	// The properties that the triage collector gives each case, and the outcome of a proposal to pass.
+	caseState      = "triage.state"
+	caseAssessment = "triage.assessment"
+	caseProposal   = "triage.proposal"
+	caseDecidedBy  = "triage.decided-by"
+	proposedPass   = string(triagev1alpha1.OutcomePass)
 )
 
 // scriptStep is a step of a stand-in's script, as test/e2e/triage reads it.
@@ -232,7 +256,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model"} {
+			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model", triageRunning} {
 				logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+d, "--tail=200")
 				AddReportEntry(d+" logs", logs)
 			}
@@ -383,6 +407,161 @@ spec:
 			g.Expect(v.Status.Assessments).NotTo(BeNil())
 			g.Expect(v.Status.Assessments.Overruled).To(HaveValue(BeEquivalentTo(1)))
 		}).WithTimeout(triageTimeout).Should(Succeed())
+	})
+
+	// The sample playbook reads what the triage plane says with its triage rule, read first. Its two cases are findings
+	// that no other rule of the sample settles, so that while the triage collector is away, the triage rule alone holds
+	// the passed one open: a later guard or fail would settle it without the engine's mark.
+	It("follows a decision into the reports: on hold, then passed, and the agent's fail at once", func(ctx SpecContext) {
+		By("adding cluster-b to the hub, and running linked in team-t there as well")
+		clusterB := connectClusterB()
+		DeferCleanup(leaveClusterB, clusterB, teamT)
+		joinClusterB()
+		Expect(clusterB.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamT,
+			Labels: map[string]string{collectLabel: labelOn, scanLabel: scanEnabled}}})).To(Succeed())
+		running := linkedDeployment(reported)
+		running.Namespace = teamT
+		Expect(clusterB.Create(ctx, running)).To(Succeed())
+		clusters := map[string]client.Client{hubCluster: k8s, remoteCluster: clusterB}
+
+		By("labelling team-t for the sample playbook, and applying the sample rules and playbook, with the triage " +
+			"section worked by the scripted model and the advisories stand-in")
+		DeferCleanup(kubectl, "", "label", "namespace", teamT, scanLabel+"-")
+		out, err := kubectl("", "label", "namespace", teamT, scanLabel+"="+scanEnabled)
+		Expect(err).NotTo(HaveOccurred(), out)
+		for _, f := range []string{sampleRules, samplePlaybook} {
+			DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", f)
+			out, err := kubectl("", "apply", "-f", f)
+			Expect(err).NotTo(HaveOccurred(), out)
+		}
+		playbook := &configv1alpha1.Playbook{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Name: sampleCVEs}, playbook)).To(Succeed())
+		before := playbook.DeepCopy()
+		playbook.Spec.Triage.AgentProfileRef.Name = scripted
+		playbook.Spec.Triage.Instructions.ConfigMapKeyRef.Name = "e2e-triage-instructions"
+		for i := range playbook.Spec.Triage.Validations {
+			v := &playbook.Spec.Triage.Validations[i]
+			v.Expression = strings.ReplaceAll(v.Expression, strconv.Quote("advisories__fetch"), strconv.Quote(fetchTool))
+		}
+		Expect(k8s.Patch(ctx, playbook, client.MergeFrom(before))).To(Succeed())
+		samples := []string{"-f", sampleRules, "-f", samplePlaybook}
+		_, err = kubectl("", append([]string{"wait", "--for=condition=Ready", "--timeout=120s"}, samples...)...)
+		Expect(err).NotTo(HaveOccurred(), func() string { return "not Ready:\n" + notReady(samples) })
+
+		By("picking two vulnerabilities of linked that no rule of the sample settles, among those no other spec names")
+		var pass, fail string
+		Eventually(func(g Gomega) {
+			// A warn of no rule is a finding that no rule settles; one held open for missing evidence names its rule.
+			open := map[string]bool{}
+			for _, v := range verdicts(resultsOf(g, sampleCVEs)) {
+				if v.Subject.Name == images[0] && v.Outcome == fleetv1alpha1.OutcomeWarn && v.Rule == "" {
+					open[v.Finding["vulnerabilityID"]] = true
+				}
+			}
+			// The specs before and after this one name vulns[0] to vulns[6] in their scripts.
+			picked := slices.DeleteFunc(slices.Clone(vulns[7:]), func(id string) bool { return !open[id] })
+			g.Expect(len(picked)).To(BeNumerically(">=", 2), "too few of %v are open in %s, which holds open %v",
+				vulns[7:], sampleCVEs, slices.Sorted(maps.Keys(open)))
+			pass, fail = picked[0], picked[1]
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("investigating both, the agent proposing to pass the first and to fail the second")
+		setScript("reported-pass", []string{pass},
+			scriptStep{Tool: fetchTool, Arguments: map[string]any{"url": pass}},
+			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2", "ev-3")})
+		setScript("reported-fail", []string{fail},
+			scriptStep{Tool: submitProposal, Arguments: failCiting("The SBOM lists the vulnerable package.")})
+		investigate("e2e-reported-pass", sampleCVEs, 1, pass, images[0])
+		investigate("e2e-reported-fail", sampleCVEs, 1, fail, images[0])
+		var passed, failed *triagev1alpha1.Assessment
+		Eventually(func(g Gomega) {
+			passed = judged(g, sampleCVEs, images[0], pass)
+			g.Expect(passed.Status.Proposal).NotTo(BeNil(), "no proposal: %+v", passed.Status.NoVerdict)
+			g.Expect(inForce(passed)).To(HaveField("Reason", triagev1alpha1.ReasonAwaitingVerdict))
+			failed = judged(g, sampleCVEs, images[0], fail)
+			g.Expect(inForce(failed)).To(HaveField("Reason", triagev1alpha1.ReasonProposedFail))
+		}).WithTimeout(triageTimeout).Should(Succeed())
+
+		By("finding the proposal to pass on hold, and the proposed fail counted, in linked's report on each cluster")
+		Eventually(func(g Gomega) {
+			for cluster, c := range clusters {
+				g.Expect(sampleRow(g, c, pass)).To(Equal(reportsRow{Source: reports.Source, Policy: sampleCVEs,
+					Result: clusterv1alpha1.ResultWarn, Message: "no rule settled the finding",
+					Properties: map[string]string{caseState: "AwaitingVerdict", caseProposal: proposedPass,
+						caseAssessment: passed.Name}}), "on %s", cluster)
+				g.Expect(sampleRow(g, c, fail)).To(Equal(reportsRow{Source: reports.Source, Policy: sampleCVEs,
+					Rule: sampleTriage, Result: clusterv1alpha1.ResultFail, Message: "The finding stands.",
+					Properties: map[string]string{caseState: "Decided", caseDecidedBy: "Agent",
+						caseAssessment: failed.Name}}), "on %s", cluster)
+			}
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("confirming the proposal to pass with a Verdict that states VEX's status, and finding the pass on each cluster")
+		fixed := "Checked against the distribution's advisory, which names the installed version as fixed."
+		out, err = kubectl(fmt.Sprintf(`apiVersion: triage.vexplain.bedag.ch/v1alpha1
+kind: Verdict
+metadata:
+  name: e2e-triage-reported
+spec:
+  assessmentSelector:
+    matchLabels:
+      %s: %s
+  outcome: Pass
+  message: %s
+  properties:
+    vex.status: fixed
+`, triagev1alpha1.LabelCase, passed.Labels[triagev1alpha1.LabelCase], fixed), "apply", "-f", "-")
+		Expect(err).NotTo(HaveOccurred(), out)
+		passedRow := reportsRow{Source: reports.Source, Policy: sampleCVEs, Rule: sampleTriage,
+			Result: clusterv1alpha1.ResultPass, Message: fixed, Properties: map[string]string{caseState: "Decided",
+				caseDecidedBy: "Verdict", "triage.verdict": "e2e-triage-reported", caseProposal: proposedPass,
+				caseAssessment: passed.Name, "vex.status": "fixed"}}
+		Eventually(func(g Gomega) {
+			for cluster, c := range clusters {
+				g.Expect(sampleRow(g, c, pass)).To(Equal(passedRow), "on %s", cluster)
+			}
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("giving the triage collector the least grace, 120 seconds, which its heartbeat on the hub then holds")
+		collector := "collectors.config.vexplain.bedag.ch/" + triageCollector
+		DeferCleanup(kubectl, "", "patch", collector, "--type=merge", "-p", `{"spec":{"graceSeconds":null}}`)
+		out, err = kubectl("", "patch", collector, "--type=merge", "-p", `{"spec":{"graceSeconds":120}}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Eventually(func(g Gomega) {
+			var beat fleetv1alpha1.CollectorHeartbeat
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(hubCluster, triageCollector)},
+				&beat)).To(Succeed())
+			g.Expect(beat.GraceSeconds).To(BeEquivalentTo(120))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		// The deployer writes the Deployment's spec only when what it wants changes, so a scale holds.
+		By("scaling the triage collector to 0, and waiting past its grace for the pass to be held open, while no case " +
+			"is handed out")
+		judgedOnce := map[string]string{passed.Name: "Judged, attempt 1", failed.Name: "Judged, attempt 1"}
+		DeferCleanup(kubectl, "", "scale", "deployment/"+triageRunning, "-n", hubNamespace, "--replicas=1")
+		out, err = kubectl("", "scale", "deployment/"+triageRunning, "-n", hubNamespace, "--replicas=0")
+		Expect(err).NotTo(HaveOccurred(), out)
+		Eventually(func(g Gomega) {
+			g.Expect(assessmentStates(g, sampleCVEs)).To(Equal(judgedOnce))
+			for cluster, c := range clusters {
+				g.Expect(sampleRow(g, c, pass)).To(And(HaveField("Rule", sampleTriage),
+					HaveField("Result", clusterv1alpha1.ResultWarn),
+					HaveField("Message", HavePrefix("held open: "+sampleTriage+" couldn't run: no fresh record of "+
+						triageType)),
+					HaveField("Properties", Equal(map[string]string{fleetv1alpha1.PropertyMissingEvidence: triageType}))),
+					"on %s", cluster)
+			}
+		}).WithTimeout(5 * time.Minute).Should(Succeed())
+
+		By("scaling the triage collector back to 1, which returns the pass")
+		out, err = kubectl("", "scale", "deployment/"+triageRunning, "-n", hubNamespace, "--replicas=1")
+		Expect(err).NotTo(HaveOccurred(), out)
+		Eventually(func(g Gomega) {
+			for cluster, c := range clusters {
+				g.Expect(sampleRow(g, c, pass)).To(Equal(passedRow), "on %s", cluster)
+			}
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		Expect(assessmentStates(Default, sampleCVEs)).To(Equal(judgedOnce))
 	})
 
 	It("ends a run at its step limit with no verdict", func() {
@@ -735,6 +914,41 @@ func judgedOne(g Gomega, a *triagev1alpha1.Assessment) *triagev1alpha1.Assessmen
 	g.Expect(ready).NotTo(BeNil(), "the Assessment %s has no Ready condition", a.Name)
 	g.Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonJudged), "the Assessment %s: %s", a.Name, ready.Message)
 	return a
+}
+
+// assessmentStates returns the Ready reason and the attempt of each Assessment of the playbook, by its name.
+func assessmentStates(g Gomega, playbook string) map[string]string {
+	var list triagev1alpha1.AssessmentList
+	g.Expect(k8s.List(context.Background(), &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: playbook})).
+		To(Succeed())
+	states := make(map[string]string, len(list.Items))
+	for _, a := range list.Items {
+		reason := ""
+		if ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady); ready != nil {
+			reason = ready.Reason
+		}
+		states[a.Name] = fmt.Sprintf("%s, attempt %d", reason, ptr.Deref(a.Status.Attempt, 0))
+	}
+	return states
+}
+
+// sampleRow returns the row of the sample playbook's result about the vulnerability on linked, in the report of the
+// Deployment reported in team-t that c reads, with the properties of the triage plane, of VEX and the engine's
+// missingEvidence alone: the others are the finding's and the sample's notes.
+func sampleRow(g Gomega, c client.Client, vuln string) reportsRow {
+	var r clusterv1alpha1.ResourceReport
+	g.ExpectWithOffset(1, c.Get(context.Background(), client.ObjectKey{Namespace: teamT,
+		Name: reports.Name("apps", "Deployment", reported)}, &r)).To(Succeed())
+	_, view := reportsViewOf(r.ObjectMeta, r.Scope, r.Summary, r.Results)
+	rows := slices.DeleteFunc(view.Rows, func(row reportsRow) bool {
+		return row.Policy != sampleCVEs || row.Properties["vulnerabilityID"] != vuln
+	})
+	g.ExpectWithOffset(1, rows).To(HaveLen(1), "the rows of %s about %s", sampleCVEs, vuln)
+	maps.DeleteFunc(rows[0].Properties, func(key, _ string) bool {
+		return !strings.HasPrefix(key, "triage.") && !strings.HasPrefix(key, "vex.") &&
+			key != fleetv1alpha1.PropertyMissingEvidence
+	})
+	return rows[0]
 }
 
 // inForce returns the Assessment's condition InForce, or an empty one.

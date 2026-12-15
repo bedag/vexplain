@@ -345,13 +345,14 @@ func TestEachInstallRunsItsMode(t *testing.T) {
 		kindService, kindServiceAccount}, slices.Compact(spokeKinds))
 }
 
-// Each part ships the built-in Collectors of its role: the hub's the scanner and the vulnerabilities collector, with
-// the latter's runtime config and the claim of its database in the hub's namespace, and a spoke's the collectors that
-// read its cluster. The default install ships all five, and no install ships another, no advisories collector nor a
-// runtime config for one.
+// Each part ships the built-in Collectors of its role: the hub's the scanner, the vulnerabilities collector and the
+// triage collector, with the vulnerabilities collector's runtime config and the claim of its database in the hub's
+// namespace, and a spoke's the collectors that read its cluster. The default install ships all six, and no install
+// ships another, no advisories collector nor a runtime config for one.
 func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 	hubCollectors := map[string]configv1alpha1.CollectorRole{
 		collectorScanner: configv1alpha1.CollectorRoleHub, "vulnerabilities": configv1alpha1.CollectorRoleHub,
+		"triage": configv1alpha1.CollectorRoleHub,
 	}
 	spokeCollectors := map[string]configv1alpha1.CollectorRole{
 		"config-secrets": configv1alpha1.CollectorRoleSpoke, "network-reach": configv1alpha1.CollectorRoleSpoke,
@@ -486,6 +487,7 @@ func TestEachManagerHoldsWhatItsInstallGivesIt(t *testing.T) {
 
 		_, runsTheHub := want[hub]
 		require.Equal(t, runsTheHub, slices.Contains(kinds(objects, kindClusterRole), "vexplain-scanner-defaults"), dir)
+		require.Equal(t, runsTheHub, slices.Contains(kinds(objects, kindClusterRole), "vexplain-triage-defaults"), dir)
 		require.Equal(t, runsTheHub, slices.Contains(kinds(objects, kindClusterRole), "vexplain-collector-namespaced-defaults"), dir)
 	}
 }

@@ -80,7 +80,7 @@ const (
 
 // builtInCollectors are the Collectors that the install ships, in the hub's own cluster: the spoke collectors and the
 // hub's, whose heartbeats the hub keeps alike.
-var builtInCollectors = []string{workloads, "network-reach", configSecrets, scanner, vulnerabilities}
+var builtInCollectors = []string{workloads, "network-reach", configSecrets, scanner, vulnerabilities, triageCollector}
 
 // The built-in collectors run from the install, each from its own image: the spoke collectors write their records into
 // the spoke API server, whence the copier brings them into the hub, and the hub's operations ask the scanner to scan
@@ -105,7 +105,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			for _, c := range builtInCollectors {
 				// The hub's manager deploys its collectors in its namespace, and the spoke's in its own.
 				ns := spokeNamespace
-				if c == scanner || c == vulnerabilities {
+				if c == scanner || c == vulnerabilities || c == triageCollector {
 					ns = hubNamespace
 				}
 				logs, _ := kubectl("", "logs", "-n", ns, "-l", configcontroller.CollectorLabel+"="+c, "--tail=200")

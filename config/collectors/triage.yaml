@@ -1,0 +1,12 @@
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Collector
+metadata:
+  # This collector answers, for each subject, the triage cases that its Assessments and the Playbooks make.
+  name: triage
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  role: Hub
+  # The triage collector reads the Playbooks and the Assessments of the hub, and has no settings.
+  package: triage:latest
