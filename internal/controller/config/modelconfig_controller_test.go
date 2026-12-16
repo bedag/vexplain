@@ -147,7 +147,8 @@ var _ = Describe("ModelConfig", func() {
 	}
 
 	// awaitCached waits until the cache holds secret. A spec that creates its
-	// ModelConfig after that knows that the event of the Secret can't start a probe of it.
+	// ModelConfig after that knows that the event of the Secret can't start a probe of it, and
+	// that the controller never finds the Secret missing, which would record an event.
 	awaitCached := func(secret *corev1.Secret) {
 		GinkgoHelper()
 		Eventually(func() error {
@@ -237,7 +238,7 @@ var _ = Describe("ModelConfig", func() {
 	Describe("the Ready condition", func() {
 		It("is True with reason Available, with the probe's time and latency, for a listed model", func() {
 			const key = "key-available"
-			createSecret("available", key, usable)
+			awaitCached(createSecret("available", key, usable))
 			createModelConfig(newModelConfig("available", listedModel, "available"))
 
 			got, _ := expectReady("available", metav1.ConditionTrue, configv1alpha1.ReasonAvailable, timeout)
@@ -301,7 +302,7 @@ var _ = Describe("ModelConfig", func() {
 		})
 
 		It("is False with reason Unauthorized when the endpoint rejects the key, and the key shows up nowhere", func() {
-			createSecret("rejected", rejectedKey, usable)
+			awaitCached(createSecret("rejected", rejectedKey, usable))
 			createModelConfig(newModelConfig("rejected", listedModel, "rejected"))
 
 			got, ready := expectReady("rejected", metav1.ConditionFalse, configv1alpha1.ReasonUnauthorized, timeout)
