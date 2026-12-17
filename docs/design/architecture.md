@@ -4,7 +4,8 @@
   amendments of 2026-12-10, from the owner's data-plane design session, were approved by the owner that day: the names of the
   kinds in section 8, the hub's reading of the spokes' Collectors in section 5, and section 11. The amendments of
   2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections 4,
-  5, 6 and 11.
+  5, 6 and 11. Those of 2026-12-17, from the owner's session on [the SOC's casework](soc-casework.md), wait for the
+  owner's approval: the triage plane's parts in section 4.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract
   between collectors and vexplain. The triage plane and metrics follow as designs of their own.
@@ -103,8 +104,8 @@ playbooks, to be read when the triage plane is designed.
 | Engine | data | hub, in the hub manager | Runs each playbook once per subject and stores the results |
 | Report builder | data | hub, in each Spoke's workers | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
 | Hub API server | data | hub | Serves the fleet's evidence, the results and the fleet view (`fleet.vexplain.bedag.ch`) |
-| Triage controller | triage | hub, in the hub's manager | Selects open cases for Investigations, hands them to runners over A2A, and records each run's outcome in an Assessment |
-| `vexplain-mcp` | triage | hub | The agent's only way to evidence and tools; writes the ledger and checks every proposal |
+| Triage controller | triage | hub, in the hub's manager | Selects open cases for Investigations, hands them to runners over A2A or leaves them to people's own agents, and records each run's outcome in an Assessment |
+| `vexplain-mcp` | triage | hub | The agent's only way to evidence and tools; writes the ledger and checks every proposal. People look cases up through it, start Investigations and decide |
 | `vexplain-agent` | triage | hub | vexplain's runner: an A2A server that drives a model through one case at a time |
 | Advisories server | triage | hub | Fetches advisory pages from an allowlist of domains, as a registered MCP server |
 
@@ -297,4 +298,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Collector API](collector-api.md) | The collector contract: the package, streams, operations, schedules, feeds, the record, kinds and the catalog |
 | [Triage plane](triage-plane.md) | Investigations, Cases, Assessments, Verdicts, `vexplain-mcp`, A2A runners and review |
 | [Remote spokes](remote-spokes.md) | Phase 6: every cluster as a Spoke, the hub's workers per Spoke, a cluster out of reach, the two Deployments and the installs |
+| [The SOC's casework](soc-casework.md) | How an analyst signs in to `vexplain-mcp`, looks a vulnerability up, starts Investigations and decides, with an agent of their own |
 | Metrics | What the fleet's metrics count, once the fleet view exists |
