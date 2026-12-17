@@ -46,12 +46,14 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 }
 
 // Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates, in
-// name order, before it deletes, and leaves the results of the resources in keep as they are, but for the pass or skip
-// of one to hold open; the first error ends it. It writes one result at a time, so that the hub's run worker holds at
-// most one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten times, and
-// then the run fails and is requeued. A paged list is not a snapshot on this server, where a page can read newer data
-// than the first: a result that is gone by its update is created, a NotFound on a delete is not an error, and an
-// AlreadyExists on a create adopts the result that the list missed.
+// name order, before it deletes. It leaves the results of the resources in keep as they are, but for two things: the
+// pass or skip of one is held open, and every one gets its labels anew, since a result stored before the labels of its
+// finding lacks them, and the API server refuses an update that leaves them out. The first error ends it. It writes one
+// result at a time, so that the hub's run worker holds at most one of its four mutating requests in flight; client-go
+// retries a 429 on its Retry-After up to ten times, and then the run fails and is requeued. A paged list is not a
+// snapshot on this server, where a page can read newer data than the first: a result that is gone by its update is
+// created, a NotFound on a delete is not an error, and an AlreadyExists on a create adopts the result that the list
+// missed. A kept result that is gone by its update ends the run, which lists again when it is requeued.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
 	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
@@ -64,18 +66,19 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			if s.Labels[fleetv1alpha1.LabelResource] != label {
 				continue
 			}
-			delete(stored, n) // a waiting resource's result is never deleted, nor updated but to hold it open
+			delete(stored, n) // a waiting resource's result is never deleted
+			kept := s.DeepCopy()
 			if k.HeldOpen != "" && (s.Outcome == fleetv1alpha1.OutcomePass || s.Outcome == fleetv1alpha1.OutcomeSkip) {
 				// A held-open verdict keeps no rule or properties that could contradict the open finding.
-				held := s.DeepCopy()
-				held.Outcome, held.Rule, held.Properties = fleetv1alpha1.OutcomeWarn, nil, nil
+				kept.Outcome, kept.Rule, kept.Properties = fleetv1alpha1.OutcomeWarn, nil, nil
 				if k.MissingEvidence != "" {
-					held.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: k.MissingEvidence}
+					kept.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: k.MissingEvidence}
 				}
-				held.Message, held.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
-				if err := r.update(ctx, s, held); err != nil {
-					return err
-				}
+				kept.Message, kept.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
+			}
+			kept.Labels = kept.DerivedLabels()
+			if err := r.update(ctx, s, kept); err != nil {
+				return err
 			}
 		}
 	}
@@ -133,13 +136,20 @@ func (r results) write(ctx context.Context, old, want *fleetv1alpha1.Result) err
 	return r.update(ctx, old, want)
 }
 
-// update updates old to want, at old's version, unless they say the same.
+// update updates old to want, at old's version, unless they say the same. Where only the labels differ, it keeps old's
+// time: a report carries the time as its result's timestamp, and a case counts from it how long the result has been
+// open, which new labels don't change.
 func (r results) update(ctx context.Context, old, want *fleetv1alpha1.Result) error {
 	if unchanged(old, want) {
 		return nil
 	}
 	update := want.DeepCopy()
 	update.ResourceVersion = old.ResourceVersion
+	update.Labels = old.Labels
+	if unchanged(old, update) {
+		update.Time = old.Time
+	}
+	update.Labels = want.Labels
 	return r.writer.Update(ctx, update)
 }
 

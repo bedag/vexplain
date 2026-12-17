@@ -18,6 +18,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -234,7 +235,7 @@ func TestReplaceKeepsTheResultsOfTheResourcesItKeeps(t *testing.T) {
 	a := result(cves, image, cve1, fail)
 	b := result(cves, image, cve1, fail)
 	other := shop
-	other.Namespace = "team-b"
+	other.Namespace = teamB
 	b.Resource = other.ObjectRef()
 	b.Name, b.Labels = fleetv1alpha1.ResultName(cves, b.Subject, b.Finding, b.Resource), b.DerivedLabels()
 	require.NoError(t, r.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{a, b}, nil, made))
@@ -251,7 +252,7 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	c := newHub(t)
 	r := newResults(c, c)
 	other := shop
-	other.Namespace = "team-b"
+	other.Namespace = teamB
 	at := func(res fleetv1alpha1.Result, resource playbook.Ref) fleetv1alpha1.Result {
 		res.Resource = resource.ObjectRef()
 		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
@@ -303,6 +304,97 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	require.NoError(t, r2.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
 		[]engine.Kept{{Resource: other}}, later))
 	require.Equal(t, stay, versions(held(t, c2)))
+}
+
+// storeAsBefore writes r into s as a hub held it before a Result carried a label per field of its finding: with the
+// four labels of its playbook, subject, resource and cluster alone, which the API server no longer takes.
+func storeAsBefore(t *testing.T, s store.Store, r fleetv1alpha1.Result) {
+	t.Helper()
+	old := map[string]string{}
+	for _, l := range []string{fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster} {
+		old[l] = r.DerivedLabels()[l]
+	}
+	r.Labels = old
+	r.APIVersion, r.Kind = fleetv1alpha1.SchemeGroupVersion.String(), "Result"
+	data, err := json.Marshal(r)
+	require.NoError(t, err)
+	_, err = s.Create(t.Context(), store.Object{
+		Key:    store.Key{Resource: fleetv1alpha1.SchemeGroupVersion.WithResource("results").GroupResource(), Name: r.Name},
+		Labels: old, Data: data,
+	})
+	require.NoError(t, err)
+}
+
+func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
+	other := shop
+	other.Namespace = teamB
+	at := func(res fleetv1alpha1.Result) fleetv1alpha1.Result {
+		res.Resource = other.ObjectRef()
+		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+		return res
+	}
+	passed := at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"))
+	failed := at(judged(result(cves, image, cve2, fail), "affected", "called", "affected"))
+	warned := at(result(cves, image, cve3, warn))
+	later := made.Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		kept engine.Kept
+		want fleetv1alpha1.Result // the pass afterwards
+	}{{
+		name: "a pass is held open",
+		kept: engine.Kept{Resource: other, HeldOpen: heldOpen},
+		want: func() fleetv1alpha1.Result {
+			w := passed
+			w.Outcome, w.Rule, w.Properties, w.Message = warn, nil, nil, ptr.To(heldOpen)
+			return w
+		}(),
+	}, {
+		name: "a pass stays a pass without a message to hold it open",
+		kept: engine.Kept{Resource: other},
+		want: passed,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := store.NewMemory(store.Options{History: 100, Buffer: 100})
+			c := hubOver(t, s)
+			for _, r := range []fleetv1alpha1.Result{passed, failed, warned} {
+				storeAsBefore(t, s, r)
+			}
+			r := newResults(c, c)
+			require.NoError(t, r.Replace(t.Context(), cves, image, nil, []engine.Kept{tc.kept}, later))
+			require.Equal(t, said(tc.want, failed, warned), said(held(t, c)...), "every result has its labels")
+			for _, got := range held(t, c) {
+				if got.Name != passed.Name || tc.kept.HeldOpen == "" {
+					require.True(t, got.Time.Time.Equal(made), "the time of %s", got.Name)
+				}
+			}
+			again := versions(held(t, c))
+			require.NoError(t, r.Replace(t.Context(), cves, image, nil, []engine.Kept{tc.kept}, later.Add(time.Hour)))
+			require.Equal(t, again, versions(held(t, c)), "a second run writes nothing")
+		})
+	}
+}
+
+func TestReplaceLeavesTheTimeWhereOnlyLabelsAreNew(t *testing.T) {
+	s := store.NewMemory(store.Options{History: 100, Buffer: 100})
+	c := hubOver(t, s)
+	same, other := result(cves, image, cve1, pass), result(cves, image, cve2, pass)
+	storeAsBefore(t, s, same)
+	storeAsBefore(t, s, other)
+	later := made.Add(time.Hour)
+	// The engine builds what it wants with the run's time.
+	renewed, other := same, other
+	renewed.Time, other.Time, other.Message = metav1.NewTime(later), metav1.NewTime(later), ptr.To("another message")
+	require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{renewed, other}, nil, later))
+	got := said(held(t, c)...)
+	require.Equal(t, said(renewed, other), got, "both have their labels")
+	for _, res := range held(t, c) {
+		if res.Name == same.Name {
+			require.True(t, res.Time.Time.Equal(made), "the first keeps its time")
+		} else {
+			require.True(t, res.Time.Time.Equal(later), "the second has the run's")
+		}
+	}
 }
 
 func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
