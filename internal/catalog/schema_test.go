@@ -18,6 +18,7 @@ package catalog_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -27,6 +28,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/rules"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // A declaration's schema that keeps its types and operations under $defs is read by a rule through the refs.
@@ -73,5 +75,54 @@ func TestASchemaThatDoesntReadIsUntyped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require.Nil(t, catalog.Schema([]byte(raw)))
 		})
+	}
+}
+
+// JSON Schema needs no type beside a list of allowed values, so collectors leave it out.
+func TestAListOfTextsReadsAsText(t *testing.T) {
+	s := catalog.Schema([]byte(`{"type": "object", "properties": {
+		"state": {"enum": ["On", "Off"]},
+		"gaps": {"type": "array", "items": {"enum": ["NoAddress"]}},
+		"way": {"$ref": "#/$defs/way", "description": "how"},
+		"mixed": {"enum": ["On", 1]}},
+	"$defs": {"way": {"enum": ["In", "Out"]}}}`))
+	require.NotNil(t, s)
+	compile := func(condition string) error {
+		_, err := rules.Compile(configv1alpha1.RuleSpec{
+			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: "example.gaps.v1alpha1"}},
+			Condition: condition,
+		}, rules.Declarations{Schemas: map[string]common.Schema{"d": s}})
+		return err
+	}
+	require.NoError(t, compile("d.state == 'On' && 'NoAddress' in d.gaps && d.way.startsWith('I')"))
+	require.ErrorContains(t, compile("d.state == 1"), "no matching overload")
+	require.ErrorContains(t, compile("d.mixed == 'On'"), "undefined field 'mixed'")
+}
+
+// The fields of the built-in types that list their texts without a type.
+func TestARuleReadsEveryListOfTextsOfTheBuiltInTypes(t *testing.T) {
+	secrets, err := os.ReadFile("../../collectors/config-secrets/internal/secrets/schema/" +
+		"ch.bedag.vexplain.config-secrets.v1alpha1.json")
+	require.NoError(t, err)
+	of := func(evidenceType string) []byte {
+		raw, ok := evidence.Schema(evidenceType)
+		require.True(t, ok)
+		return raw
+	}
+	for condition, raw := range map[string][]byte{
+		"d.external.unchecked.exists(u, u == 'NoAddress')":                                     of(evidence.TypeExposure),
+		"d.external.entryPoints.exists(e, e.protocol == 'TCP')":                                of(evidence.TypeExposure),
+		"d.internalReach == 'Cluster'":                                                         of(evidence.TypeExposure),
+		"d.unseen.exists(u, u == 'IPBlock')":                                                   of(evidence.TypeExposure),
+		"d.digestKind == 'RepoDigest'":                                                         of(evidence.TypePresence),
+		"d.workloads.exists(w, w.pods.exists(p, p.containers.exists(c, c.kind == 'Sidecar')))": of(evidence.TypePresence),
+		"d.platforms.exists(p, p.document.format == 'syft-json')":                              of(evidence.TypeSBOM),
+		"d.keys.exists(k, k.readBy.exists(r, 'env' in r.via))":                                 secrets,
+	} {
+		_, err := rules.Compile(configv1alpha1.RuleSpec{
+			Inputs:    []configv1alpha1.RuleInput{{Name: "d", Type: "example.built-in.v1alpha1"}},
+			Condition: condition,
+		}, rules.Declarations{Schemas: map[string]common.Schema{"d": catalog.Schema(raw)}})
+		require.NoError(t, err, condition)
 	}
 }
