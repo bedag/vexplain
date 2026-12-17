@@ -36,3 +36,6 @@ One short file per decision, numbered in order.
 | [0026](0026-workers-per-spoke.md) | The hub runs a set of workers per Spoke, while the Spoke is Ready |
 | [0027](0027-rules-are-expressions.md) | A rule states its outcome, message and properties in CEL |
 | [0028](0028-triage-decisions-as-evidence.md) | The triage collector brings what counts back as one record per subject |
+| [0029](0029-evidence-as-rows.md) | The fleet's evidence is one read-only kind of rows, whose columns come from the collectors' schemas |
+| [0030](0030-rows-in-a-file-of-their-own.md) | The rows live in a file of their own, which follows the evidence and can be thrown away |
+| [0031](0031-labels-that-find-results.md) | A result carries a label for each field of its finding |

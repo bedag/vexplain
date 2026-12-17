@@ -69,6 +69,11 @@ _Avoid_: Completeness, confidence
 server and a `HubEvidence` in the hub API server for the fleet's.
 _Avoid_: Scan output, raw data
 
+**Evidence row**:
+A **Record**, or one entry of a list in it, as the hub shows it in a table: an `EvidenceRow`. The hub makes it from the
+record, and nobody writes it.
+_Avoid_: Fleet row, entry, view
+
 **Rule**:
 A deterministic check over **Evidence** that settles a finding with an outcome, holds it open as a guard, or attaches properties as a note.
 _Avoid_: Policy check, filter

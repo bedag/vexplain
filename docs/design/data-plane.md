@@ -7,7 +7,10 @@
   of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
   4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11. Those of 2026-12-13, from the owner's design session on the triage
   collector, were approved by the owner that day: rules as expressions (sections 3, 4.3 and 6.4), the property
-  `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10).
+  `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10). Those of
+  2026-12-17, from the owner's session on the [fleet view](fleet-view.md), were approved by the owner that day: a
+  Result's labels (section 6.2), the fleet view (section 7.3), what the hub API server serves and keeps (section 8),
+  and the pointers in sections 10 and 11.
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -371,11 +374,11 @@ For one playbook and one subject:
 
 A run that starts while another runs for the same playbook and subject waits for it.
 
-The engine is the only writer of Results. A Result's name and its labels (playbook, subject, resource and cluster)
-derive from its fields. The hub API server refuses a Result whose four labels disagree with its fields, or whose
-name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't recompute the hash, since the engine hashes
-the finding as the rule gave it, before fitting it into the Result's bounds. The report builder lists a cluster's
-Results by the cluster label.
+The engine is the only writer of Results. A Result's name and its labels derive from its fields: its playbook,
+subject, resource and cluster, and each field of its finding ([fleet view](fleet-view.md), section 7). The hub API
+server refuses a Result whose labels disagree with its fields, or whose name isn't of the form
+`<playbook>-<40 lowercase hex digits>`. It doesn't recompute the hash, since the engine hashes the finding as the rule
+gave it, before fitting it into the Result's bounds. The report builder lists a cluster's Results by the cluster label.
 
 ### 6.3 Results that rules don't set
 
@@ -611,10 +614,10 @@ The report builder compares one cluster at a time **[call]**:
 
 ### 7.3 The fleet view
 
-The hub serves every result and every report of the fleet through its own API group, for the SOC: an inventory of
-what runs where, and how far an incident has got, for example how many of a CVE's findings are settled, open or
-accepted. Its kinds and the selectors they offer get a short design of their own before phase 5 builds them; metrics
-build on them later **[call]**.
+The hub serves the fleet's evidence as tables, with the read-only kind `EvidenceRow`: what runs where, which images
+hold a package, and which have no SBOM. The columns of a type come from the schema that its collector declares. The
+Results about a vulnerability are found by the labels of their finding. The [fleet view](fleet-view.md) designs both,
+who may read which type, and the cache behind the rows.
 
 ## 8. The API servers
 
@@ -623,12 +626,13 @@ build on them later **[call]**.
 | Mode | Runs on | Serves |
 |---|---|---|
 | spoke | every cluster | `cluster.vexplain.bedag.ch`: `SpokeEvidence`, `ResourceReport`, `ClusterResourceReport` |
-| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `HubEvidence`, `Result`, `CollectorHeartbeat`, the fleet view |
+| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `HubEvidence`, `EvidenceRow`, `Result`, `CollectorHeartbeat` |
 
 The kinds' names say whose server holds them, and no resource name is served by both groups
 ([decision 0023](../decisions/0023-names-say-whose-server.md)): `kubectl get spokeevidences` (`sev`),
-`kubectl get hubevidences` (`hev`), `kubectl get resourcereports` (`rr`), `kubectl get clusterresourcereports` (`crr`).
-Their columns stay as built: type, subject, source, coverage and age, and on the hub the cluster.
+`kubectl get hubevidences` (`hev`), `kubectl get resourcereports` (`rr`), `kubectl get clusterresourcereports` (`crr`),
+and `kubectl get evidencerows` (`er`) on the hub for the [fleet view](fleet-view.md). The columns of evidence and
+reports stay as built: type, subject, source, coverage and age, and on the hub the cluster.
 
 - **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
   registers through an APIService; authentication and authorization are delegated to the cluster's API server, so
@@ -650,7 +654,8 @@ Their columns stay as built: type, subject, source, coverage and age, and on the
   client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each
   body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:
   writers create or update evidence, and Evidence refuses server-side apply with a clear error: apply would track
-  every field of a record that can be tens of MiB.
+  every field of a record that can be tens of MiB. Results keep none either: the engine alone writes them, so nobody
+  shares their fields.
 - **The SQL store indexes every label,** so a label selector reads only the rows it selects with `=`, `==`, `in` and
   `exists`; `!=`, `notin`, `!`, `gt` and `lt` are still filtered after reading.
 
@@ -661,7 +666,8 @@ Their columns stay as built: type, subject, source, coverage and age, and on the
   both recover when it is back. Uninstalling removes the APIService first.
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
   own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
-  that loses its store pulls and scans again.
+  that loses its store pulls and scans again. The fleet view's rows are one more file, which the hub fills again from
+  its evidence.
 
 ### 8.3 What the hub's credential on a spoke allows
 
@@ -713,7 +719,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 2. **The API servers and their storage,** in both modes.
 3. **Collectors on the new contract,** after the collector API's design.
 4. **Rules, playbooks and the engine.**
-5. **Reports;** the fleet view follows its short design.
+5. **Reports;** the fleet view follows [its design](fleet-view.md).
 6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before: a
    set of workers per Spoke, the hub's own cluster as a Spoke declared by the install, the hub's and the spoke's
    managers as two Deployments in namespaces their admin chooses, and the guide for admins,
@@ -729,7 +735,7 @@ goes in phase 1.
 
 ## 11. Left to the builder
 
-- The SQL schema, and the indexes the fleet view needs.
+- The SQL schema.
 - How a subject is written as a string outside a report, such as in a CloudEvent's `subject` (a report's rows write
   it as section 7.1 says).
 - How results are cached between runs, so that rules on a subject's evidence aren't evaluated again for an unchanged

@@ -4,7 +4,8 @@
   amendments of 2026-12-10, from the owner's data-plane design session, were approved by the owner that day: the names of the
   kinds in section 8, the hub's reading of the spokes' Collectors in section 5, and section 11. The amendments of
   2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections 4,
-  5, 6 and 11.
+  5, 6 and 11. Those of 2026-12-17, from the owner's session on the [fleet view](fleet-view.md), were
+  approved by the owner that day: what the hub API server serves, in sections 4, 6, 8 and 12.
 - **Covers:** what vexplain is, its two planes, its parts, where they run and where their data lives. The
   [data plane](data-plane.md) designs the core in detail, and the [collector API](collector-api.md) the contract
   between collectors and vexplain. The triage plane and metrics follow as designs of their own.
@@ -102,7 +103,7 @@ playbooks, to be read when the triage plane is designed.
 | Hub manager | data | hub | Runs a set of workers per Spoke, which copies that cluster's evidence and writes its reports; runs the Hub-role collectors, such as the scanner, and the engine |
 | Engine | data | hub, in the hub manager | Runs each playbook once per subject and stores the results |
 | Report builder | data | hub, in each Spoke's workers | Rebuilds the report of each resource whose results changed, and writes it into the resource's cluster |
-| Hub API server | data | hub | Serves the fleet's evidence, the results and the fleet view (`fleet.vexplain.bedag.ch`) |
+| Hub API server | data | hub | Serves the fleet's evidence, as records and as rows, and the results (`fleet.vexplain.bedag.ch`) |
 | Triage controller | triage | hub, in the hub's manager | Selects open cases for Investigations, hands them to runners over A2A, and records each run's outcome in an Assessment |
 | `vexplain-mcp` | triage | hub | The agent's only way to evidence and tools; writes the ledger and checks every proposal |
 | `vexplain-agent` | triage | hub | vexplain's runner: an A2A server that drives a model through one case at a time |
@@ -184,7 +185,8 @@ When the hub is down, owners still read their reports from their spoke; the repo
 | Copies of every spoke's evidence, and the evidence the hub produces (scans, SBOMs) | hub API server | the spokes, and scanning again |
 | What each cluster's collectors declare, and whether they are available: in each Collector's status, and on the hub as `CollectorHeartbeat`s | Collector CRDs; hub API server | each cluster's manager asking its collectors |
 | The hub's token for each cluster | a Secret in the hub's namespace, which the cluster's Spoke owns | a remote cluster's admin; for the hub's own cluster, its TokenRequest API |
-| Results and the fleet view | hub API server | running the playbooks again |
+| Results | hub API server | running the playbooks again |
+| The rows of the [fleet view](fleet-view.md) | hub API server, a file of their own | the hub's evidence |
 | Investigations, Assessments, Verdicts | CRDs | can't be rebuilt without model calls and reviews |
 | The agent's ledger | hub API server, kept store | can't be rebuilt |
 
@@ -223,7 +225,7 @@ All under `vexplain.bedag.ch`:
 | `config` | CRDs | Admin-owned configuration: Collectors, Rules, Playbooks, Spokes; the agent's settings |
 | `triage` | CRDs | The triage plane's records |
 | `cluster` | each spoke API server | `SpokeEvidence` of that cluster; `ResourceReport` and `ClusterResourceReport` |
-| `fleet` | the hub API server | The fleet's `HubEvidence`, `Result`, `LedgerEntry`, `CollectorHeartbeat`, and the fleet view **[call]** |
+| `fleet` | the hub API server | The fleet's `HubEvidence`, `EvidenceRow`, `Result`, `LedgerEntry` and `CollectorHeartbeat` |
 
 - **No resource name is served by two groups** ([decision 0023](../decisions/0023-names-say-whose-server.md)), of
   vexplain's or of a project that clusters commonly run beside it, such as OpenReports' `reports`. A resource's name
@@ -297,4 +299,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Collector API](collector-api.md) | The collector contract: the package, streams, operations, schedules, feeds, the record, kinds and the catalog |
 | [Triage plane](triage-plane.md) | Investigations, Cases, Assessments, Verdicts, `vexplain-mcp`, A2A runners and review |
 | [Remote spokes](remote-spokes.md) | Phase 6: every cluster as a Spoke, the hub's workers per Spoke, a cluster out of reach, the two Deployments and the installs |
+| [Fleet view](fleet-view.md) | The fleet's evidence as rows, who may read which type, the cache behind the rows, and the labels that find a vulnerability's results |
 | Metrics | What the fleet's metrics count, once the fleet view exists |
