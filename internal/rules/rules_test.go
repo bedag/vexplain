@@ -483,6 +483,7 @@ func TestFindingIsTheEntry(t *testing.T) {
 const (
 	triageName = "triage"
 	inputName  = "input"
+	testType   = "ch.bedag.vexplain.test.v1alpha1"
 )
 
 func TestAConstantOutcomeIsKnownBeforeTheRuleRuns(t *testing.T) {
@@ -531,7 +532,7 @@ func TestAnUnknownOutcomeFromEvidenceFails(t *testing.T) {
 }
 
 func TestPropertiesComeFromOneMap(t *testing.T) {
-	in := configv1alpha1.RuleInput{Name: inputName, Type: "ch.bedag.vexplain.test.v1alpha1"}
+	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}
 	// Kubernetes' CEL wants the entries of a map literal to share a type, so the input's v is typed as a string.
 	typed := &openapi.Schema{Schema: new(spec.Schema).Typed("object", "").SetProperty("v", *spec.StringProperty())}
 	rule := mustCompile(t, configv1alpha1.RuleSpec{
@@ -590,4 +591,47 @@ func TestTheOldFieldsAreRefused(t *testing.T) {
 	_, err = rules.Compile(configv1alpha1.RuleSpec{Condition: always,
 		Properties: []configv1alpha1.RuleProperty{{Key: "k", ValueExpression: "'v'"}}}, rules.Declarations{})
 	require.ErrorContains(t, err, "spec.properties is replaced by spec.propertiesExpression: remove spec.properties")
+}
+
+// The four steps of SSVC's set ssvc:DSOI:1.0.0, and ” for a rule that can't say, whether the rule writes one as it is
+// or takes it from evidence.
+func TestARuleGivesAnUrgency(t *testing.T) {
+	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}
+	for _, step := range []configv1alpha1.RuleUrgency{
+		configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyScheduled,
+		configv1alpha1.RuleUrgencyDefer, "",
+	} {
+		for _, expression := range []string{"'" + string(step) + "'", "input.step"} {
+			rule := mustCompile(t, configv1alpha1.RuleSpec{
+				Inputs: []configv1alpha1.RuleInput{in}, Condition: always, UrgencyExpression: ptr.To(expression),
+			}, rules.Declarations{})
+			got, err := rule.Evaluate(t.Context(), nil, map[string]rules.Value{
+				inputName: {Data: map[string]any{"step": string(step)}},
+			})
+			require.NoError(t, err, expression)
+			require.Equal(t, rules.Evaluation{Held: true, Urgency: step}, got, expression)
+		}
+	}
+}
+
+func TestAnUrgencyThatIsNoStepIsRefused(t *testing.T) {
+	const field, detail = "spec.urgencyExpression", "not one of Immediate, OutOfCycle, Scheduled, Defer or ''"
+	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}
+	compile := func(expression string) (*rules.Rule, error) {
+		return rules.Compile(configv1alpha1.RuleSpec{
+			Inputs: []configv1alpha1.RuleInput{in}, Condition: always, UrgencyExpression: ptr.To(expression),
+		}, rules.Declarations{})
+	}
+	for _, literal := range []string{"'high'", "'immediate'", "'Out-of-Cycle'"} {
+		_, err := compile(literal)
+		require.ErrorContains(t, err, field+": gives")
+		require.ErrorContains(t, err, detail)
+	}
+	_, err := compile("1 + 1")
+	require.ErrorContains(t, err, field+": gives int, not string")
+
+	rule, err := compile("input.step")
+	require.NoError(t, err)
+	_, err = rule.Evaluate(t.Context(), nil, map[string]rules.Value{inputName: {Data: map[string]any{"step": "high"}}})
+	require.ErrorContains(t, err, field+`: gives "high", `+detail)
 }

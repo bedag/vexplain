@@ -89,6 +89,19 @@ var _ = Describe("Rule API", func() {
 		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.outcomeExpression", "4096"))
 	})
 
+	It("takes a rule that only gives an urgency", func() {
+		rule := ruleNamed(apiName("urgency"))
+		rule.Spec.OutcomeExpression, rule.Spec.MessageExpression = nil, nil
+		rule.Spec.UrgencyExpression = ptr.To("'Immediate'")
+		createObject(rule)
+	})
+
+	It("refuses an urgencyExpression of more than 4096 characters", func() {
+		rule := ruleNamed(apiName("long-urgency"))
+		rule.Spec.UrgencyExpression = ptr.To(strings.Repeat("x", 4097))
+		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.urgencyExpression", "4096"))
+	})
+
 	It("refuses an outcomeExpression without a messageExpression", func() {
 		rule := ruleNamed(apiName("no-message"))
 		rule.Spec.OutcomeExpression = ptr.To("'Pass'")

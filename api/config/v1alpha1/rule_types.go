@@ -38,6 +38,23 @@ const (
 	RuleOutcomeWarn RuleOutcome = "Warn"
 )
 
+// RuleUrgency is how soon somebody has to act on a finding: one of the steps of SSVC's set ssvc:DSOI:1.0.0, for
+// whoever applies patches. SSVC says what each asks for, at
+// https://certcc.github.io/SSVC/howto/deployer_tree/#deployer-decision-outcomes.
+// Open enum; more values may follow.
+type RuleUrgency string
+
+const (
+	// RuleUrgencyImmediate asks to act now, ahead of other work.
+	RuleUrgencyImmediate RuleUrgency = "Immediate"
+	// RuleUrgencyOutOfCycle asks to act sooner than usual, without waiting for the next regular update.
+	RuleUrgencyOutOfCycle RuleUrgency = "OutOfCycle"
+	// RuleUrgencyScheduled asks to act with the next regular update.
+	RuleUrgencyScheduled RuleUrgency = "Scheduled"
+	// RuleUrgencyDefer asks for nothing for now.
+	RuleUrgencyDefer RuleUrgency = "Defer"
+)
+
 // RuleInput is evidence that a rule needs. The CEL reads it by its name, as its record's data, and
 // meta.<name> holds the record's envelope.
 // +kubebuilder:validation:XValidation:rule="!(has(self.key) && has(self.keys))",message="an input takes key or keys, not both"
@@ -103,7 +120,7 @@ type RuleProperty struct {
 }
 
 // RuleSpec answers one question about evidence, in CEL in the style of a ValidatingAdmissionPolicy: a
-// condition, an outcome expression, a message expression and a properties expression.
+// condition, an outcome expression, a message expression, a properties expression and an urgency expression.
 //
 // The CEL sees each input by its name, meta.<input> for the record's envelope, finding, variables.<name>
 // and the standard CEL and Kubernetes libraries, and nothing else.
@@ -140,7 +157,7 @@ type RuleSpec struct {
 	Outcome *RuleOutcome `json:"outcome,omitempty"`
 	// outcomeExpression is CEL that gives what the rule concludes when its condition holds: Pass, Fail, Skip, Warn
 	// or '', a note for that finding alone. A rule without one is a note: it settles nothing and only adds
-	// properties. Any other value fails the rule.
+	// properties and an urgency. Any other value fails the rule.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
@@ -166,6 +183,15 @@ type RuleSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
 	PropertiesExpression *string `json:"propertiesExpression,omitempty"`
+	// urgencyExpression is CEL that gives how soon somebody has to act on the finding: Immediate, OutOfCycle,
+	// Scheduled or Defer, or '' when the rule can't say. Any other value fails the rule. The first rule that gives
+	// one decides. A result needs action when its urgency is Immediate or OutOfCycle and it is neither a pass nor a
+	// skip. The steps are SSVC's set ssvc:DSOI:1.0.0:
+	// https://certcc.github.io/SSVC/howto/deployer_tree/#deployer-decision-outcomes
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	UrgencyExpression *string `json:"urgencyExpression,omitempty"`
 }
 
 // RuleStatus is what the operator found when it checked the rule.
