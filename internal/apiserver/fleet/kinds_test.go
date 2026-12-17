@@ -532,6 +532,34 @@ func TestTheLedgersTableShowsItsColumns(t *testing.T) {
 	require.Nil(t, columns[2].Cell(e, e.Time.Time), "no tool")
 }
 
+func TestTheResultsTableShowsItsColumns(t *testing.T) {
+	var columns []registry.Column
+	for _, k := range fleet.Kinds() {
+		if k.Resource.Resource == "results" {
+			columns = k.Columns
+		}
+	}
+	r := example(t)
+	cells := func() []any {
+		cells := make([]any, 0, len(columns))
+		for _, c := range columns {
+			cells = append(cells, c.Cell(r, r.Time.Add(5*time.Minute)))
+		}
+		return cells
+	}
+	names := make([]any, 0, len(columns))
+	for _, c := range columns {
+		names = append(names, c.Definition.Name)
+	}
+	require.Equal(t, []any{"Cluster", "Resource", "Outcome", "Urgency", "Rule", "Message", "Age", "Finding"}, names)
+	require.Equal(t, int32(1), columns[7].Definition.Priority)
+	require.Equal(t, []any{"cluster-a", "Deployment/team-a/shop", "pass", "high", "mitigated-by-config",
+		"the vulnerable feature is turned off in this workload's configuration", "5m",
+		"packageID=pkg:deb/debian/openssl@3.0.13,vulnerabilityID=CVE-2026-1111"}, cells())
+	r.Rule, r.Message, r.Properties, r.Finding = nil, nil, nil, nil
+	require.Equal(t, []any{"cluster-a", "Deployment/team-a/shop", "pass", nil, nil, nil, "5m", nil}, cells())
+}
+
 // A stream is available while its renewal and the grace are still ahead of now, so a heartbeat renewed 19 minutes ago
 // with a grace of 5 isn't.
 func TestHeartbeatColumns(t *testing.T) {

@@ -70,9 +70,9 @@ type Kind struct {
 	// StandIn returns a copy of an object of the kind for the OpenAPI to validate in its place, and what is wrong with
 	// the object that the copy hides; nil when the OpenAPI validates the object itself. It never changes the object.
 	StandIn func(obj runtime.Object) (runtime.Object, field.ErrorList)
-	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data:
-	// the field manager skips an update or a patch of an object without them, where it would walk all of the data, and
-	// a create walks it once. The handler chain refuses a server-side apply of Evidence, since the field manager would
+	// KeepsNoManagedFields says that the kind's objects are stored without managed fields, for a kind of bulky data,
+	// or of one writer: the field manager skips an update or a patch of an object without them, where it would walk all
+	// of the data, and a create walks it once. The handler chain refuses a server-side apply of Evidence, since the field manager would
 	// first give the fields that it finds to a manager of its own; a kind that is written once refuses every such update.
 	KeepsNoManagedFields bool
 	// Fields returns the fields of an object of the kind that a list or a watch may select by, besides metadata.name and

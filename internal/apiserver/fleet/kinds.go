@@ -23,9 +23,12 @@ import (
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
@@ -144,6 +147,47 @@ func Kinds() []registry.Kind {
 			}
 			return errs
 		},
+		// The engine is a result's one writer, and nothing applies one, so recording which program set which field
+		// would be work for nothing.
+		KeepsNoManagedFields: true,
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("Cluster", "The cluster of the resource."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return ptr.Deref(obj.(*v1alpha1.Result).Resource.Cluster, "")
+				}},
+			{Definition: registry.StringColumn("Resource", "The resource that the result is about."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					r := obj.(*v1alpha1.Result).Resource
+					return registry.SubjectCell(nil, r.Kind, r.Namespace, r.Name)
+				}},
+			{Definition: registry.StringColumn("Outcome", "What the rule found."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1alpha1.Result).Outcome) }},
+			{Definition: registry.StringColumn("Urgency", "How soon the result needs a person, where a rule says."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return nilIfEmpty(obj.(*v1alpha1.Result).Properties["urgency"])
+				}},
+			{Definition: registry.StringColumn("Rule", "The rule that settled the result."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Rule, ""))
+				}},
+			{Definition: registry.StringColumn("Message", "Why the rule found what it did."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Message, ""))
+				}},
+			{Definition: registry.StringColumn("Age", "How long ago the result was made."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					return registry.AgeCell(obj.(*v1alpha1.Result).Time.Time, now)
+				}},
+			{Definition: metav1.TableColumnDefinition{Name: "Finding", Type: "string", Priority: 1,
+				Description: "The fields of the finding that the result is about."},
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					f := obj.(*v1alpha1.Result).Finding
+					if len(f) == 0 {
+						return nil
+					}
+					return labels.FormatLabels(f)
+				}},
+		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "ledgerentries"},
 		Singular:   "ledgerentry",
@@ -244,6 +288,14 @@ func Kinds() []registry.Kind {
 				}},
 		},
 	}}
+}
+
+// nilIfEmpty returns s as a cell, nil when it is empty: <none>.
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // Install adds the group to scheme at v1alpha1 and at the internal version, and prefers v1alpha1.

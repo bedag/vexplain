@@ -331,6 +331,22 @@ func TestEvidenceRefusesServerSideApply(t *testing.T) {
 	})
 }
 
+// A result has one writer, so the hub keeps no record of which program set which field of it.
+func TestAResultKeepsNoManagedFields(t *testing.T) {
+	c, _ := start(t, server.ModeHub, newSQLite(t))
+	r := result()
+	stored := func() []metav1.ManagedFieldsEntry {
+		var got fleetv1alpha1.Result
+		require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(r), &got))
+		return got.ManagedFields
+	}
+	require.NoError(t, c.Create(t.Context(), r))
+	require.Empty(t, stored())
+	r.Message = ptr.To("changed")
+	require.NoError(t, c.Update(t.Context(), r))
+	require.Empty(t, stored())
+}
+
 // The ledger can't be rebuilt, so it lives in the kept store, and a wipe of the server's store, the data plane's,
 // leaves it.
 func TestAWipeOfTheStoreLeavesTheLedger(t *testing.T) {
