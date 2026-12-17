@@ -822,3 +822,26 @@ func TestRunsServeWorkersAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// What needs action is labelled with its step, and what can wait, or is a pass, isn't.
+func TestARunLabelsWhatNeedsAction(t *testing.T) {
+	all := playbooktest.Rules()
+	all[playbooktest.Affected].Spec.UrgencyExpression = ptr.To("finding.vulnerabilityID == 'CVE-1' ? 'Immediate' : 'Scheduled'")
+	all[playbooktest.MitigatedByConfig].Spec.UrgencyExpression = ptr.To("'Immediate'")
+	plan, err := playbook.Compile(playbooktest.CVEs(), all, playbooktest.NewCatalog(), 0, playbooktest.NewKinds())
+	require.NoError(t, err)
+	r := newRig(t)
+	r.SetPlan(plan)
+	r.put(presenceOf("shop", "shop-canary"), findingsOf(t, vulnerable("CVE-1", "pkg-a"), vulnerable("CVE-2", "pkg-b")),
+		configOf(t, "shop", false), configOf(t, "shop-canary", true))
+	r.MarkSynced()
+	gotLabels := map[string]string{}
+	for _, res := range r.run(t, imageCVEs) {
+		gotLabels[res.Finding["vulnerabilityID"]+" on "+res.Resource.Name] = res.Labels[fleetv1alpha1.LabelNeedsAction]
+		require.Equal(t, res.DerivedLabels(), res.Labels)
+	}
+	require.Equal(t, map[string]string{
+		"CVE-1 on shop": "Immediate", "CVE-2 on shop": "", "CVE-1 on shop-canary": "", "CVE-2 on shop-canary": "",
+		" on shop": "", " on shop-canary": "",
+	}, gotLabels)
+}

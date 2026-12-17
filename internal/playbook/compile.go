@@ -61,6 +61,7 @@ type step struct {
 	rule    *rules.Rule                // nil when the Rule doesn't exist or doesn't compile
 	outcome configv1alpha1.RuleOutcome // a constant one; "" for a note and for one that reads evidence
 	dynamic bool                       // the outcome reads evidence, so only an evaluation tells it
+	rates   bool                       // it can give an urgency: it has an urgencyExpression, and no constant Pass or Skip
 	inputs  []binding                  // in list order
 	// once is true when every input binds the subject's records: the rule then runs once per finding, and its outcome
 	// holds for every resource.
@@ -275,7 +276,8 @@ func field(s common.Schema, name string) common.Schema {
 // types' schemas. Its error is why the rule can't run in this playbook, such as an input of a type in conflict.
 func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Catalog, findingSchema common.Schema) (step, error) {
 	outcome, constant := rules.ConstantOutcome(spec)
-	s := step{name: name, outcome: outcome, dynamic: !constant, once: true}
+	s := step{name: name, outcome: outcome, dynamic: !constant, once: true,
+		rates: spec.UrgencyExpression != nil && (outcome == "" || caution(outcome) > 0)}
 	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil, FindingSchema: findingSchema}
 	var unbound error
 	for _, in := range spec.Inputs {

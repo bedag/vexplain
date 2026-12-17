@@ -616,6 +616,7 @@ func TestHeartbeatKindIsRewrittenFreely(t *testing.T) {
 // A reader lists what needs action by the label alone, so a result that needs it carries the label, and no other does.
 func TestAResultCarriesNeedsActionOnlyWhenItDoes(t *testing.T) {
 	immediate, outOfCycle := string(configv1alpha1.RuleUrgencyImmediate), string(configv1alpha1.RuleUrgencyOutOfCycle)
+	scheduled := string(configv1alpha1.RuleUrgencyScheduled)
 	path := field.NewPath("metadata", "labels").Key(fleetv1alpha1.LabelNeedsAction).String()
 	for _, tc := range []struct {
 		name, urgency string
@@ -628,7 +629,7 @@ func TestAResultCarriesNeedsActionOnlyWhenItDoes(t *testing.T) {
 		{"without the label", immediate, fleetv1alpha1.OutcomeFail, "", field.ErrorTypeRequired},
 		{"with the other step", immediate, fleetv1alpha1.OutcomeFail, outOfCycle, field.ErrorTypeInvalid},
 		{"on a pass", immediate, fleetv1alpha1.OutcomePass, immediate, field.ErrorTypeForbidden},
-		{"on a step that can wait", "Scheduled", fleetv1alpha1.OutcomeFail, "Scheduled", field.ErrorTypeForbidden},
+		{"on a step that can wait", scheduled, fleetv1alpha1.OutcomeFail, scheduled, field.ErrorTypeForbidden},
 		{"a pass without it", immediate, fleetv1alpha1.OutcomePass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

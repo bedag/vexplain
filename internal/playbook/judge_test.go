@@ -62,9 +62,12 @@ const unsettled = "no rule settled the finding"
 
 // The keys that the notes set.
 const (
-	urgency = "urgency"
-	team    = "team"
+	mood = "mood"
+	team = "team"
 )
+
+// What the note urgent gives mood.
+const high = "high"
 
 // exposure is a type about a Deployment, {hosts: [...]}: the host names that the workload answers to.
 const exposure = "example.exposure.v1alpha1"
@@ -213,8 +216,8 @@ func testRules() map[string]*configv1alpha1.Rule {
 		exploited: ruleOf(configv1alpha1.RuleOutcomeWarn, "exploitation.exploited",
 			"'advisory ' + role.advisory + ' is exploited'", grantsInput, exploitationInput),
 		outOfScope: ruleOf(configv1alpha1.RuleOutcomeSkip, "true", "'out of scope'"),
-		urgent:     noteOf(nil, "true", property(urgency, "'high'")),
-		calm:       noteOf(nil, "true", property(urgency, "'low'"), property(team, "'a'")),
+		urgent:     noteOf(nil, "true", property(mood, "'high'")),
+		calm:       noteOf(nil, "true", property(mood, "'low'"), property(team, "'a'")),
 		quiet:      noteOf(nil, "false", property("owner", "'nobody'")),
 		// Its outcome reads evidence: the verdict that the grants hold, when they hold one.
 		fromVerdict: {Spec: configv1alpha1.RuleSpec{
@@ -269,7 +272,7 @@ var fromVerdictCantRun = playbook.Verdict{
 }
 
 // urgentThenCalm is what the notes urgent and then calm set: each key with its first value.
-func urgentThenCalm() map[string]string { return map[string]string{urgency: "high", team: "a"} }
+func urgentThenCalm() map[string]string { return map[string]string{mood: high, team: "a"} }
 
 // review is the role review with the rules named, in order, of testRules.
 func review(names ...string) fixtures {
@@ -354,7 +357,7 @@ func TestARuleThatFailsSettlesAsErrorAndNoLaterRuleDecides(t *testing.T) {
 	require.Equal(t, playbook.Verdict{
 		Resource: viewer, Outcome: failure, Rule: broken,
 		Message:    "the rule broken failed: spec.condition: no such key: noSuchField",
-		Properties: map[string]string{urgency: "high"}, // a note before it keeps its properties, one after it adds none
+		Properties: map[string]string{mood: high}, // a note before it keeps its properties, one after it adds none
 	}, got)
 }
 
@@ -477,7 +480,7 @@ func TestMissingEvidenceNeverMovesAnOutcomeTowardsPass(t *testing.T) {
 		{"the first blind rule names why", []string{attestedBad, underReview, playbooktest.ReadOnly}, false,
 			heldOpen(attestedBad, nil)},
 		{"no rule settling after a blind rule", []string{attestedBad, calm}, false,
-			heldOpen(attestedBad, map[string]string{urgency: "low", team: "a"})},
+			heldOpen(attestedBad, map[string]string{mood: "low", team: "a"})},
 		{"a pass rule that can't run holds nothing open", []string{attested, playbooktest.ReadOnly}, false, reviewed},
 	}
 	for _, tc := range tests {
