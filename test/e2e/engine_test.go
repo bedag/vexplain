@@ -21,6 +21,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -180,6 +181,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 					fleetv1alpha1.LabelSubject:  ref.LabelValue(),
 					fleetv1alpha1.LabelResource: ref.LabelValue(),
 					fleetv1alpha1.LabelCluster:  hubCluster,
+					fleetv1alpha1.LabelFinding:  fleetv1alpha1.FindingNone,
 				}))
 				g.Expect(r.OwnerReferences).To(ConsistOf(owner))
 			}
@@ -224,6 +226,31 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 	It("a mitigation in one workload passes there and fails in the other workload of the same image", func() {
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, containerCVEs))).To(ConsistOf(mitigation()))
+		}).Should(Succeed())
+
+		// The results about the vulnerability alone: the playbook also stores a result without a finding per workload,
+		// which the selector leaves out. kubectl pads its columns, so the header and the rows are read by field, and a
+		// row by its name, since a message holds spaces.
+		Eventually(func(g Gomega) {
+			var want []string
+			for _, r := range resultsOf(g, containerCVEs) {
+				if r.Finding != nil {
+					want = append(want, r.Name)
+				}
+			}
+			g.Expect(want).To(HaveLen(2))
+			out, err := kubectl("", "get", "results.fleet.vexplain.bedag.ch", "-l",
+				fleetv1alpha1.LabelPlaybook+"="+containerCVEs+","+fleetv1alpha1.FindingLabelPrefix+"vulnerabilityID="+
+					fleetv1alpha1.LabelValue(cve["vulnerabilityID"]))
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			g.Expect(strings.Join(strings.Fields(lines[0]), " ")).To(Equal(
+				"NAME CLUSTER RESOURCE OUTCOME URGENCY RULE MESSAGE AGE"))
+			got := make([]string, 0, len(lines)-1)
+			for _, line := range lines[1:] {
+				got = append(got, strings.Fields(line)[0])
+			}
+			g.Expect(got).To(ConsistOf(want))
 		}).Should(Succeed())
 	})
 
