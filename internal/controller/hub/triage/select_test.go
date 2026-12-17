@@ -262,14 +262,14 @@ func TestAFindingFieldThatIsNoLabelKeyGetsNoLabel(t *testing.T) {
 	for range 2 {
 		got := labelsOf(ctx, c)
 		require.Equal(t, map[string]string{
-			triagev1alpha1.LabelPlaybook:                  "cves",
-			triagev1alpha1.LabelCase:                      triagev1alpha1.CaseDigest("cves", c.Subject, c.FindingKey),
-			triagev1alpha1.LabelSubject:                   cases.Ref(c.Subject).LabelValue(),
-			triagev1alpha1.FindingLabelPrefix + idField:   cve1,
-			triagev1alpha1.FindingLabelPrefix + pathField: triagev1alpha1.LabelValue(long),
+			triagev1alpha1.LabelPlaybook:                 "cves",
+			triagev1alpha1.LabelCase:                     triagev1alpha1.CaseDigest("cves", c.Subject, c.FindingKey),
+			triagev1alpha1.LabelSubject:                  cases.Ref(c.Subject).LabelValue(),
+			fleetv1alpha1.FindingLabelPrefix + idField:   cve1,
+			fleetv1alpha1.FindingLabelPrefix + pathField: fleetv1alpha1.LabelValue(long),
 		}, got)
 	}
-	require.NotEqual(t, long, triagev1alpha1.LabelValue(long))
+	require.NotEqual(t, long, fleetv1alpha1.LabelValue(long))
 	require.Equal(t, 1, strings.Count(out.String(), "_internal"), out.String())
 }
 

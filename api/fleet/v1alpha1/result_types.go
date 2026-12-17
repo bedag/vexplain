@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // The labels of every Result, by which a reader lists the results of a playbook, a subject, a resource or a cluster.
@@ -34,7 +35,36 @@ const (
 	LabelResource = "fleet.vexplain.bedag.ch/resource"
 	// LabelCluster holds the resource's cluster.
 	LabelCluster = "fleet.vexplain.bedag.ch/cluster"
+	// LabelFinding holds FindingNone, on a Result without a finding alone: one label of the group selects those
+	// results, which no label of a field can.
+	LabelFinding = "fleet.vexplain.bedag.ch/finding"
+	// FindingNone is the value of LabelFinding.
+	FindingNone = "none"
+	// FindingLabelPrefix starts one label per field of a Result's finding, which holds the field's LabelValue.
+	FindingLabelPrefix = "finding.vexplain.bedag.ch/"
 )
+
+// LabelValue returns v where it is a valid label value, and otherwise the first 40 hex digits of its SHA-256, which is
+// one.
+func LabelValue(v string) string {
+	if len(validation.IsValidLabelValue(v)) == 0 {
+		return v
+	}
+	return TypeLabelValue(v)
+}
+
+// FindingLabels returns a label for each field of finding, FindingLabelPrefix and the field's name holding its
+// LabelValue, and none for a field whose name makes no label key.
+func FindingLabels(finding map[string]string) map[string]string {
+	labels := make(map[string]string, len(finding))
+	for field, value := range finding {
+		key := FindingLabelPrefix + field
+		if len(validation.IsQualifiedName(key)) == 0 {
+			labels[key] = LabelValue(value)
+		}
+	}
+	return labels
+}
 
 // MaxResultProperties is the most properties that a Result holds. The marker on Result.Properties can't read a
 // constant, so the two are kept equal by hand.
@@ -58,13 +88,16 @@ func ResultName(playbook string, subject ObjectRef, finding map[string]string, r
 	return playbook + "-" + hex.EncodeToString(sum[:])[:40]
 }
 
-// DerivedLabels returns the labels that r's fields give it: LabelPlaybook, LabelSubject, LabelResource, and LabelCluster
-// when its resource names a cluster, as the resource of every Result that the hub takes does.
+// DerivedLabels returns the labels that r's fields give it: LabelPlaybook, LabelSubject, LabelResource, LabelCluster
+// when its resource names a cluster, as the resource of every Result that the hub takes does, and FindingLabels of its
+// finding, or LabelFinding as FindingNone without one.
 func (r Result) DerivedLabels() map[string]string {
-	labels := map[string]string{
-		LabelPlaybook: r.Playbook,
-		LabelSubject:  r.Subject.LabelValue(),
-		LabelResource: r.Resource.LabelValue(),
+	labels := FindingLabels(r.Finding)
+	labels[LabelPlaybook] = r.Playbook
+	labels[LabelSubject] = r.Subject.LabelValue()
+	labels[LabelResource] = r.Resource.LabelValue()
+	if len(r.Finding) == 0 {
+		labels[LabelFinding] = FindingNone
 	}
 	if r.Resource.Cluster != nil {
 		labels[LabelCluster] = *r.Resource.Cluster
@@ -90,18 +123,21 @@ const (
 	OutcomeSkip Outcome = "skip"
 )
 
-// Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name is
-// a DNS subdomain.
+// Result is what a playbook's rule found for one finding of a subject on one resource. It is cluster-scoped. Its name
+// is a DNS subdomain.
 //
 // There is one Result per playbook, subject, finding and resource. Its name is the playbook's name and the first 40 hex
 // digits of the SHA-256 of the JSON of the subject, the finding and the resource, joined by a dash. Its labels let a
-// reader list the results of a playbook, a subject, a resource or a cluster: fleet.vexplain.bedag.ch/playbook holds the
-// playbook's name, fleet.vexplain.bedag.ch/subject and fleet.vexplain.bedag.ch/resource the first 40 hex digits of the
-// SHA-256 of the JSON of the subject and of the resource, and fleet.vexplain.bedag.ch/cluster the resource's cluster.
-// The hub refuses a Result whose labels disagree with its fields, or whose name isn't its playbook's name, a dash and
-// 40 lowercase hex digits; it can't recompute the digest, which the engine takes of the finding as the rule gave it. It
-// has one ownerReference, to its Playbook, so that it goes with it. time is when the result last changed, since a run
-// that changes nothing writes nothing.
+// reader list the results of a playbook, a subject, a resource, a cluster or a finding:
+// fleet.vexplain.bedag.ch/playbook holds the playbook's name, fleet.vexplain.bedag.ch/subject and
+// fleet.vexplain.bedag.ch/resource the first 40 hex digits of the SHA-256 of the JSON of the subject and of the
+// resource, and fleet.vexplain.bedag.ch/cluster the resource's cluster. Each field of the finding has a label
+// finding.vexplain.bedag.ch/<field> with its value, digested where it is no label value, except a field whose name
+// makes no label key; a Result without a finding has fleet.vexplain.bedag.ch/finding: none instead. The hub refuses a
+// Result whose labels disagree with its fields, or that has another label of either group, or whose name isn't its
+// playbook's name, a dash and 40 lowercase hex digits; it can't recompute the digest, which the engine takes of the
+// finding as the rule gave it. It has one ownerReference, to its Playbook, so that it goes with it. time is when the
+// result last changed, since a run that changes nothing writes nothing.
 // +kubebuilder:object:root=true
 type Result struct {
 	metav1.TypeMeta `json:",inline"`

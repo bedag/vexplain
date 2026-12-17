@@ -108,31 +108,7 @@ func (f Fleet) Result(c, i int) fleetv1alpha1.Result {
 	r.CreationTimestamp = r.Time
 	r.OwnerReferences = []metav1.OwnerReference{{APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook",
 		Name: f.Playbook, UID: "6f1f2a8e-0000-4000-8000-000000000001", BlockOwnerDeletion: ptr.To(true), Controller: ptr.To(true)}}
-	r.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "manager", Operation: metav1.ManagedFieldsOperationUpdate,
-		APIVersion: fleetv1alpha1.SchemeGroupVersion.String(), Time: &r.Time, FieldsType: "FieldsV1",
-		FieldsV1: &metav1.FieldsV1{Raw: fieldsOf(r)}}}
 	return r
-}
-
-// fieldsOf returns the managed fields of r as the hub's field manager records an update of every field.
-func fieldsOf(r fleetv1alpha1.Result) []byte {
-	set := func(m map[string]string) map[string]any {
-		s := map[string]any{".": map[string]any{}}
-		for k := range m {
-			s["f:"+k] = map[string]any{}
-		}
-		return s
-	}
-	ref := map[string]any{"f:cluster": map[string]any{}, "f:group": map[string]any{}, "f:kind": map[string]any{},
-		"f:namespace": map[string]any{}, "f:name": map[string]any{}}
-	b, _ := json.Marshal(map[string]any{
-		"f:metadata": map[string]any{"f:labels": set(r.Labels), "f:ownerReferences": map[string]any{
-			".": map[string]any{}, `k:{"uid":"` + string(r.OwnerReferences[0].UID) + `"}`: map[string]any{}}},
-		"f:playbook": map[string]any{}, "f:subject": ref, "f:finding": set(r.Finding), "f:resource": ref,
-		"f:outcome": map[string]any{}, "f:rule": map[string]any{}, "f:message": map[string]any{},
-		"f:properties": set(r.Properties), "f:time": map[string]any{},
-	})
-	return b
 }
 
 // FleetReader serves a Fleet's results as the hub API server does: by their playbook or cluster label, in pages of the

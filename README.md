@@ -20,7 +20,8 @@ keep their objects in SQLite on a volume claim, with certificates from vexplain'
 to 32 MiB on the spoke's server and 50 MiB on the hub's, as their memory allows (`--max-request-bytes`), and so may a
 stored object. The groups offer no protobuf, so clients that ask for it get JSON. Phase 4 added rules, playbooks and the
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
-readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`.
+readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`, and, to find
+everything decided about one vulnerability, with `-l finding.vexplain.bedag.ch/vulnerabilityID=<CVE>`.
 
 Phase 5 added the reports. The hub keeps a `ResourceReport` per resource in the resource's namespace, readable by the
 namespace's viewers with `kubectl get resourcereports -n <namespace>`, and a `ClusterResourceReport` per
