@@ -306,6 +306,40 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	require.Equal(t, stay, versions(held(t, c2)))
 }
 
+func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T) {
+	s := store.NewMemory(store.Options{History: 100, Buffer: 100})
+	c := hubOver(t, s)
+	refused, open := shop, shop
+	refused.Namespace, open.Namespace = teamB, "team-c"
+	at := func(res fleetv1alpha1.Result, resource playbook.Ref) fleetv1alpha1.Result {
+		res.Resource = resource.ObjectRef()
+		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+		return res
+	}
+	failed := at(result(cves, image, cve2, fail), refused)
+	passed := at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), open)
+	storeAsBefore(t, s, failed)
+	storeAsBefore(t, s, passed)
+	invalid := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), failed.Name, nil)
+	writes := interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object,
+		opts ...client.UpdateOption) error {
+		if obj.GetName() == failed.Name {
+			return invalid
+		}
+		return c.Update(ctx, obj, opts...)
+	}}
+	later := made.Add(time.Hour)
+	// The refused result comes first among the kept resources, and the pass after it.
+	err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, nil,
+		[]engine.Kept{{Resource: refused, HeldOpen: heldOpen}, {Resource: open, HeldOpen: heldOpen}}, later)
+	require.True(t, apierrors.IsInvalid(err), "the refusal is returned: %v", err)
+	for _, got := range held(t, c) {
+		if got.Name == passed.Name {
+			require.Equal(t, warn, got.Outcome, "the pass is held open")
+		}
+	}
+}
+
 // storeAsBefore writes r into s as a hub held it before a Result carried a label per field of its finding: with the
 // four labels of its playbook, subject, resource and cluster alone, which the API server no longer takes.
 func storeAsBefore(t *testing.T, s store.Store, r fleetv1alpha1.Result) {

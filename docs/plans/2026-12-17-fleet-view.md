@@ -227,6 +227,9 @@ Reading the code for the plan showed seven points that the design left open or g
   `Labels = DerivedLabels()` last, and hands it to `update`, which writes only a difference. Where that is the labels
   alone, `update` writes the old time: a report carries it as its result's timestamp, and a case counts from it how long
   it has been open.
+  A kept result that the server refuses as `Invalid` is collected, and `Replace` goes on to the later kept resources, so
+  that their passes are held open; it returns the refusals joined before it writes anything else, and returns any other
+  error at once.
 - [ ] **Step 4: Run the package's tests and see them pass**
 
   Run: `go test ./internal/controller/hub/`
