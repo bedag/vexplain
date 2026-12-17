@@ -300,4 +300,5 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Triage plane](triage-plane.md) | Investigations, Cases, Assessments, Verdicts, `vexplain-mcp`, A2A runners and review |
 | [Remote spokes](remote-spokes.md) | Phase 6: every cluster as a Spoke, the hub's workers per Spoke, a cluster out of reach, the two Deployments and the installs |
 | [Fleet view](fleet-view.md) | The fleet's evidence as rows, who may read which type, the cache behind the rows, and the labels that find a vulnerability's results |
+| [What needs action now](needs-action.md) | How soon to act on a finding, how a rule says so, and the label that dashboards, alerts and the agent read |
 | Metrics | What the fleet's metrics count, once the fleet view exists |
