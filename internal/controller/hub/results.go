@@ -51,12 +51,15 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 // pass or skip of one is held open, and every one gets its labels anew, since a result stored before the labels of its
 // finding lacks them, and the API server refuses an update that leaves them out. An error ends it at once, but for
 // Invalid on a kept result: the server refuses that one on every retry, and would keep the held-open passes of the
-// resources after it from being written, so Replace goes on to them, and returns the refusals joined, before it writes
-// want. It writes one result at a time, so that the hub's run worker holds at most one of its four mutating requests in
-// flight; client-go retries a 429 on its Retry-After up to ten times, and then the run fails and is requeued. A paged
-// list is not a snapshot on this server, where a page can read newer data than the first: a result that is gone by its
-// update is created, a NotFound on a delete is not an error, and an AlreadyExists on a create adopts the result that
-// the list missed. A kept result that is gone by its update ends the run, which lists again when it is requeued.
+// resources after it from being written, so Replace goes on to them, and then writes want and deletes the rest, and
+// only then returns the refusals joined: a refused result belongs to a resource that this run didn't judge, so nothing
+// in want depends on it, and returning first would leave the old results of every other resource of the subject, a
+// pass among them, standing on every retry. It writes one result at a time, so that the hub's run worker holds at most
+// one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten times, and then the
+// run fails and is requeued. A paged list is not a snapshot on this server, where a page can read newer data than the
+// first: a result that is gone by its update is created, a NotFound on a delete is not an error, and an AlreadyExists
+// on a create adopts the result that the list missed. A kept result that is gone by its update ends the run, which
+// lists again when it is requeued.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
 	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
@@ -88,9 +91,6 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			}
 		}
 	}
-	if err := errors.Join(refused...); err != nil {
-		return err
-	}
 	byName := func(a, b fleetv1alpha1.Result) int { return cmp.Compare(a.Name, b.Name) }
 	for _, w := range slices.SortedFunc(slices.Values(want), byName) {
 		if err := r.write(ctx, stored[w.Name], &w); err != nil {
@@ -103,7 +103,7 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			return err
 		}
 	}
-	return nil
+	return errors.Join(refused...)
 }
 
 // list returns the results of the playbook name about subject that the hub holds, by name.

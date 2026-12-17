@@ -316,10 +316,15 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
 		return res
 	}
+	judgedNow, gone := shop, shop
+	judgedNow.Namespace, gone.Namespace = "team-d", "team-e"
 	failed := at(result(cves, image, cve2, fail), refused)
 	passed := at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), open)
+	stale := at(result(cves, image, cve3, fail), gone)
+	fresh := at(result(cves, image, cve3, fail), judgedNow)
 	storeAsBefore(t, s, failed)
 	storeAsBefore(t, s, passed)
+	storeAsBefore(t, s, stale)
 	invalid := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), failed.Name, nil)
 	writes := interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object,
 		opts ...client.UpdateOption) error {
@@ -330,14 +335,16 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 	}}
 	later := made.Add(time.Hour)
 	// The refused result comes first among the kept resources, and the pass after it.
-	err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, nil,
+	err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image,
+		[]fleetv1alpha1.Result{fresh},
 		[]engine.Kept{{Resource: refused, HeldOpen: heldOpen}, {Resource: open, HeldOpen: heldOpen}}, later)
 	require.True(t, apierrors.IsInvalid(err), "the refusal is returned: %v", err)
-	for _, got := range held(t, c) {
-		if got.Name == passed.Name {
-			require.Equal(t, warn, got.Outcome, "the pass is held open")
-		}
-	}
+	var got fleetv1alpha1.Result
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: passed.Name}, &got))
+	require.Equal(t, warn, got.Outcome, "the pass is held open")
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: fresh.Name}, &got), "the run's result is written")
+	require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: stale.Name}, &got)),
+		"the result that the run no longer makes is deleted")
 }
 
 // storeAsBefore writes r into s as a hub held it before a Result carried a label per field of its finding: with the

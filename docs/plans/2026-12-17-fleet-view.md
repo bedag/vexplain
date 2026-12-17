@@ -228,8 +228,9 @@ Reading the code for the plan showed seven points that the design left open or g
   alone, `update` writes the old time: a report carries it as its result's timestamp, and a case counts from it how long
   it has been open.
   A kept result that the server refuses as `Invalid` is collected, and `Replace` goes on to the later kept resources, so
-  that their passes are held open; it returns the refusals joined before it writes anything else, and returns any other
-  error at once.
+  that their passes are held open; it writes the run's results and deletes the rest, and only then returns the refusals
+  joined, since a refused result belongs to a resource that this run didn't judge and the old results of the others must
+  not stand on every retry; it returns any other error at once.
 - [ ] **Step 4: Run the package's tests and see them pass**
 
   Run: `go test ./internal/controller/hub/`
