@@ -56,24 +56,26 @@ model, the analyst's own agent can assess the cases too, through the same tools 
 > Where do we run CVE-2026-0001?
 
   Open                   12 images, 29 workloads, 2 need action now
-  Waits for a decision    4 images: the agent proposes Pass for 3 and Fail for 1
+  Waits for a decision    4 images: the agent proposes Pass for 3 and Skip for 1
   Decided                 6 images: Pass, by keycloak:alice on 12 December, "The module is off."
   Settled by rules      129 images: 101 fail, a fix exists; 28 pass, the vendor says not affected
   Can't tell              8 images: no SBOM 3, SBOM covers too little 5
+                          cluster-c: what is new there since 09:12, as its collector workloads is away
+  Not looked at           namespaces without the label vexplain.bedag.ch/scan=enabled
 
 > Investigate the open ones.
 
   vexplain asks:
     Start an Investigation of CVE-2026-0001: 14 open cases on 12 images go to the model.
-    151 more are settled or assessed already. Earlier runs took about 40,000 tokens per case.
+    155 more are settled or assessed already. Earlier runs took about 40,000 tokens per case.
     Note for the agent: none.
   > Accept    Decline
 
 > The three Pass look right, decide them.
 
   vexplain asks:
-    Decide 3 cases of CVE-2026-0001 as Pass, in the name of keycloak:alice.
-    Confirms what the agent proposed. 1 of them leaves the list of what needs action.
+    Confirm the agent's Pass for 3 cases of CVE-2026-0001 on 5 workloads, in the name of keycloak:alice.
+    A rule fails 1 of these workloads today, and it would pass too. 1 leaves the list of what needs action.
     Reason: the affected module is not enabled in these images.
   > Accept    Decline
 ```
@@ -168,7 +170,8 @@ from the session.
 
 `find_cases` takes an exact value of a finding, such as a CVE's ID, and an optional playbook. It looks in every playbook
 with a findings line, by the label of each field in the playbook's own `findings.key`, so it knows no field by name. It
-answers for each playbook in groups of cases that stand alike. Of these states, the first that holds counts:
+answers for each playbook in groups of cases that stand alike, and says what it can't speak for. Of these states, the
+first that holds counts:
 
 | State | The case |
 |---|---|
@@ -188,21 +191,28 @@ answers for each playbook in groups of cases that stand alike. Of these states, 
   "playbooks": [{
     "playbook": "container-cves",
     "field": "vulnerabilityID",
+    "evidence": "ch.bedag.vexplain.vulnerable-packages.v1alpha1",
     "groups": [
       {"state": "Open", "subjects": 12, "resources": 29, "cases": 14, "results": {"warn": 31},
-       "needsAction": {"Immediate": 2}, "examples": ["cluster-a/shop/Deployment/checkout"]},
+       "needsAction": {"Immediate": 2},
+       "examples": [{"resource": "cluster-a/shop/Deployment/checkout",
+                     "subject": {"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:aa11…"}}]},
       {"state": "AwaitingVerdict", "proposal": "Pass", "subjects": 3, "resources": 5, "cases": 3,
-       "results": {"warn": 5}, "examples": ["cluster-b/shop/Deployment/cart"]},
+       "results": {"warn": 4, "fail": 1}, "needsAction": {"OutOfCycle": 1}},
       {"state": "Decided", "outcome": "Pass", "author": "keycloak:alice", "verdict": "cve-2026-0001-x7k2p",
        "message": {"quoted": "The module is off."}, "subjects": 6, "resources": 11, "cases": 6,
        "results": {"pass": 11}},
       {"state": "Settled", "rule": "fix-available", "subjects": 101, "resources": 163, "cases": 117,
        "results": {"fail": 190}}
     ],
-    "cannotTell": [{"message": "no SBOM", "subjects": 3},
-                   {"message": "the SBOM covers 40% of the image", "subjects": 5}]
+    "cannotTell": {
+      "subjects": [{"message": "no SBOM", "subjects": 3},
+                   {"message": "the SBOM covers 40% of the image", "subjects": 5}],
+      "collectorsAway": [{"collector": "workloads", "cluster": "cluster-c", "since": "2026-12-17T09:12:00Z"}],
+      "looksOnlyAt": {"namespaces": "vexplain.bedag.ch/scan=enabled"}
+    }
   }],
-  "note": "Exact values only: another ID of the same vulnerability, or a package's name, finds nothing here."
+  "note": "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing here."
 }
 ```
 
@@ -210,24 +220,35 @@ answers for each playbook in groups of cases that stand alike. Of these states, 
   reports have already ([triage plane](triage-plane.md), section 10.3).
 - **A group shares its state, and what explains it:** the proposal, the decision with its author, or the rule that
   settled it. What needs action comes first, then the largest group **[call]**.
-- **It counts each image and each workload once,** beside its cases and its results by outcome. A vulnerability in two
-  packages of one image is two cases, so the same image can be in two groups. What rules fail never hides among what
-  they pass, nor behind a decision that a rule outranks for some of the workloads.
-- **`cannotTell` is in every answer,** also when the value is found nowhere: the subjects of the playbook that it
-  couldn't judge, or only in part. They have a label of their own ([fleet view](fleet-view.md), section 7).
-- **No answer says "not affected".** One without groups says that no finding has exactly this value, and for how many
-  subjects that can't be said.
-- **Examples** are at most five workloads a group **[call]**. An image shows by its name once the fleet view's rows give
-  it, and by its digest until then.
+- **It counts each image and each workload once,** beside its cases and its results by outcome, and `needsAction` counts
+  workloads as well. A vulnerability in two packages of one image is two cases, so the same image can be in two groups.
+  What rules fail never hides among what they pass, nor behind a decision that a rule outranks for some of the
+  workloads.
+- **`cannotTell` is in every answer,** also when the value is found nowhere **[call]**:
+  - `subjects`: those of the playbook that it couldn't judge, or only in part. They have a label of their own
+    ([fleet view](fleet-view.md), section 7).
+  - `collectorsAway`: each collector that is away and that the playbook depends on, with its cluster and since when. Its
+    records feed a rule or the findings line, or say what runs. What is new there since then isn't in the answer. One
+    that runs on the hub is away for every cluster. A cluster that the hub knows, and has heard no collector from yet,
+    stands there by itself.
+  - `looksOnlyAt`: the labels of the clusters and the namespaces that the playbook's `match` picks. This playbook judges
+    nothing in the others.
+  - `notReady`: why the playbook isn't Ready. It has no findings until it is ([data plane](data-plane.md), section 6.3),
+    so its groups would be empty.
+- **No answer says "not affected".** One without groups says that no finding has exactly this value, upper and lower
+  case included, and what that can't be said of.
+- **Examples** are at most five workloads a group **[call]**, each with its subject as `get_evidence` takes it. With the
+  type in `evidence`, and the value as its search, that tool gives what the collector found: the package, how severe it
+  is, and whether a fix exists. An image shows by its name once the fleet view's rows give it, and by its digest until
+  then.
 
 ### 5.2 What needs action
 
 Without a value, `find_cases` starts from the label of [what needs action](needs-action.md): first what is `Immediate`,
 then what is `OutOfCycle`, grouped by the first field of the playbook's `findings.key` **[call]**, such as the CVE. Each
-group says which rule rated it and whether the urgency is only assumed. Two more things stand beside the list:
-
-- **which playbooks aren't Ready,** since their findings leave it;
-- **how many cases wait for a person's agent** (section 9), since nothing else would say so.
+group says which rule rated it and whether the urgency is only assumed. Beside the list stand `cannotTell`, above all
+for a playbook that isn't Ready, since its findings leave the list, and how many cases wait for a person's agent
+(section 9), since nothing else would say so.
 
 What waits for a decision is `list_assessments` with `awaitingVerdict`. What is open and not urgent has no list; a
 lookup by its value finds it.
@@ -237,15 +258,18 @@ some hundred thousand of them, and it then shows 50 of many.
 
 ### 5.3 What an answer holds
 
-- **Only what the person may read:** each tool asks Kubernetes first, as today.
+- **Only what the person may read:** each tool asks Kubernetes first, as today. `cannotTell` asks for no right of its
+  own **[call]**, since an answer without it would read as a no.
 - **And no more than vexplain's own agent may see,** whatever the person may see with kubectl: no field that a type
   withholds, such as a workload's owner, and no property of a result but the three of the urgency, which only the engine
   sets. Where somebody needs the owner, the answer says that the fleet view shows it.
 - **At most 40,000 characters,** cut at whole entries, with the number of what is left out. Clients move longer answers
   out of the model's sight. Lists return short rows, and `get_assessment` one in full.
 - **`get_evidence`** is the people's `query_evidence` under a name of its own **[call]**, since a person's agent can now
-  have the case tools as well, one of which has that name. It gains a search, since an image's SBOM alone is longer than
-  an answer.
+  have the case tools as well, one of which has that name. It takes a type and a subject. Its new search returns only
+  the entries of the record's lists that have a text in one of their values, upper and lower case alike, and how many
+  there are in all **[call]**, since an image's SBOM alone is longer than an answer. It looks at one subject at a time.
+  What many images share is found with a lookup by its value, or in the fleet view's rows.
 - **Text from others is marked** (section 10).
 
 ## 6. Writing
@@ -315,8 +339,8 @@ sequenceDiagram
   stands out, and the note or the reason. A client may show no more than three, cut at the window's width.
 - **The numbers are vexplain's,** counted when it asks, so they are right also where the model misunderstood.
 - **A dry run comes before the question,** so nobody is asked about what they may not do, or what the API refuses.
-- **The yes holds for ten minutes,** for this person, this call and what the question was about: the very cases and
-  attempts of a Verdict, the numbers of an Investigation, or the one object that goes. Equal numbers aren't enough for a
+- **The yes holds for ten minutes,** for this person, this call and what the question was about: the numbers that it
+  showed, the very cases and attempts of a Verdict, or the one object that goes. Equal numbers aren't enough for a
   Verdict, since other cases can hide behind them. All of it travels with the question as a state that `vexplain-mcp`
   signs with a key of its process **[call]**. If something has changed meanwhile, it asks again, and so it does after a
   restart.
@@ -374,11 +398,22 @@ spec:
     applyConfiguration:
       expression: >-
         Object{metadata: Object.metadata{annotations: {'triage.vexplain.bedag.ch/author': variables.author}}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: vexplain-author
+spec:
+  policyName: vexplain-author
 ```
 
 - **A Verdict's author is whoever last changed what it says,** and an Investigation's is who started it. The word is
   OpenVEX's, for who makes a statement. A name that a request brings along is overwritten, with kubectl as through
   `vexplain-mcp`. An object from before the policy says `unknown`.
+- **The policy does nothing without its binding, and nothing says so.** It does nothing either when the binding names a
+  policy that doesn't exist. Kustomize 5.8 puts an install's prefix before the names of both and leaves `policyName` as
+  it was, unless the install names that reference to it. So a test builds each install of the hub, and checks that the
+  binding names the policy.
 - **It stays in the SOC.** The triage collector copies neither it nor who worked a case (section 9), so reports name no
   person, as today.
 
@@ -453,9 +488,14 @@ spec:
 - **A Verdict from `vexplain-mcp` always names the proposal that it is about,** by the label
   `triage.vexplain.bedag.ch/outcome`. So one yes never confirms some cases and overrules others, and once the agent
   proposes something else for a case, the Verdict no longer covers it. A mix takes one Verdict for each proposal.
-- **What stands out, in the question's second line:** whether it confirms or overrules the agent; how many of the cases
-  leave the list of what needs action, which a pass or a skip does; and how many stay as they are, since a more cautious
-  Verdict decides them.
+- **The question's first line** says whether the decision confirms or overrules the agent, for how many cases and on how
+  many workloads, since one case can be one workload or hundreds.
+- **Its second line says what stands out,** the gravest first **[call]**:
+  - how many of these workloads a rule fails today, and the decision would take along. One workload that the rules leave
+    open is enough for a case, and the decision then holds for every workload of the image
+    ([what needs action](needs-action.md), section 9);
+  - how many workloads leave the list of what needs action, which a pass or a skip does;
+  - how many cases stay as they are, since a more cautious Verdict decides them.
 - **A rule's findings aren't decided here.** A Verdict reaches what the rules leave open
   ([what needs action](needs-action.md), section 9), and for the rest the tool says so.
 - **`withdraw_verdict`** asks first, names whose Verdict it is, and deletes it. Then counts what counted without it: an
@@ -482,7 +522,7 @@ spec:
   - {name: advisories, toolNames: [fetch]}
   limits:
     timeoutSeconds: 3600              # then the case is free for somebody else
-    maxConcurrentCases: 10            # how many are worked on at a time
+    maxConcurrentCases: 5             # how many one person has at a time
 ```
 
 A playbook names the profile in `triage.agentProfileRef`, as any other. So an admin decides it for each playbook, and
@@ -515,19 +555,29 @@ sequenceDiagram
 - **It takes two rights:** to create Investigations in that namespace, and to read the hub's evidence, since the agent
   reads whatever the case holds. Both are asked again at every call for the case.
 - **The ledger says who was first.** Once `vexplain-mcp` knows that the case's evidence is there, it writes the first
-  entry of the next attempt, of the new kind `Start` **[call]**, with the person and the client that they use. The
-  ledger takes one first entry for an attempt and refuses a second, so of two agents one gets the case, and the other
-  the next one.
+  entry of the next attempt, of the new kind `Start` **[call]**, with the person and the client that they use. The next
+  attempt is the one after the last that the Assessment or the ledger knows. Of two agents at the same moment one gets
+  the case, since the ledger takes one first entry for an attempt and refuses a second. A moment later the case counts
+  as taken, since its last attempt is such an entry. Either way the other agent gets the next case.
 - **The controller hands the case out to that person,** as it does to a runner: with the attempt, its start, the reason
   `Running`, and the person in `status.takenBy` **[call]**. It sees the entry through a watch, as it sees a submission,
-  and `take_case` waits for it. An entry that it couldn't act on within a minute counts for nothing **[call]**. So the
-  controller stays the one that hands cases out, at most `maxConcurrentCases` of a profile at a time. The default is 2,
-  and a site with several analysts raises it.
+  and `take_case` waits for it. An entry that it couldn't act on within a minute counts for nothing, to it and to
+  `vexplain-mcp` alike **[call]**. So the controller stays the one that hands cases out.
+- **Each person has places of their own** **[call]**. For a model of the site's, `maxConcurrentCases` bounds the whole
+  profile. Here it bounds what one person has at a time, 2 by default, since there is no model to protect. So a laptop
+  that is closed over a case holds a place of its owner's, and nobody else waits for it. Whoever has no place left is
+  told which cases they have, to go on with them or to give them back.
 - **From there it is a run like any other:** the six case tools and the tools of the profile's MCP servers, every answer
   an entry of the ledger, the same check of the proposal, the same one repair, and an Assessment at its end.
   `vexplain-mcp` takes calls for the case from that person alone, until the time is up.
-- **After the time limit the case goes back into its queue.** That counts as no failure, so a case can't run out of
+- **`return_case` gives a case back before it is done,** such as at the end of the day **[call]**. It ends the run in
+  the ledger, as a submission does, and the case goes back into its queue at once. The same person's next `take_case`
+  passes over it, unless it names the case. An agent that can't judge a case says so with `submit_no_verdict` instead,
+  which ends it.
+- **After the time limit the case goes back by itself.** Neither counts as a failure, so a case can't run out of
   attempts because people went home.
+- **The admin's switch stops people's agents too:** `spec.agent.state: Disabled` ([triage plane](triage-plane.md),
+  section 14) ends their runs and refuses new ones. So a site without a model leaves it at `Enabled`, its default.
 - **A case can wait for weeks,** so the hub takes it out of the queue once none of its results is open any more, when it
   next looks at the Investigation. One whose evidence is only missing stays, and can't be taken meanwhile. An earlier
   Assessment of the case is as it was.
@@ -571,7 +621,7 @@ hold an instruction.
 | `get_investigation` | how far it is, and its Assessments | |
 | `start_investigation`, `stop_investigation` | section 7.2 | yes |
 | `record_verdict`, `withdraw_verdict` | section 8 | yes |
-| `take_case` | takes a case for the person's agent (section 9) | |
+| `take_case`, `return_case` | takes a case for the person's agent, and gives it back (section 9) | |
 | the case tools | as for every runner, for a case that the person took | |
 
 The last two rows are there once an `Interactive` profile exists. A caller without a right gets the tools and an answer
@@ -643,7 +693,10 @@ that names the missing right.
 | A client repeats a call after the yes | It gets the first answer again |
 | `vexplain-mcp` restarts | Open questions are asked again, and older clients open a new session. Taken cases stay taken |
 | The component isn't installed | Returns the manifest, and says why |
+| A collector is away, or a playbook isn't Ready | Every lookup names it beside what it found, and so does the list of what needs action |
+| The hub can't read a cluster's evidence any more, while its collectors are alive | No lookup knows it. An alert does ([metrics](metrics.md), section 3) |
 | A person leaves the SOC's group | Their next token has no rights, also for the cases that they took. Those are free again after the time limit |
+| A laptop is closed over a case | The case is free again after the time limit. Until then it holds one of its owner's places, and nobody else's |
 | Two analysts decide the same cases differently | The more cautious Verdict counts, as today, and the question says so beforehand |
 
 ## 14. What changes in vexplain
@@ -652,19 +705,21 @@ Six steps, each useful alone:
 
 1. **Looking up** (section 5): `find_cases` and the function that says where a case stands, in `internal/agent/cases`;
    short rows, the limit, the search and the marks in `internal/agent/mcpserver`, with the instructions for clients; the
-   triage kinds in `soc-reader`. It needs the labels of the fleet view and of what needs action.
+   triage kinds in `soc-reader`; and for `vexplain-mcp` the right to read Rules and Spokes, which say what a playbook
+   depends on and which clusters there are. It needs the labels of the fleet view and of what needs action.
 2. **`resultSelector`** (section 7.1): the field; the code that picks an Investigation's cases moves out of the triage
    controller into a package that `vexplain-mcp` may import as well **[call]**; the order of the queue. It needs the
    fleet view's labels.
 3. **Signing in** (section 4): the provider's tokens in `internal/agent/identity`, the metadata, the settings, and the
    sessions for older clients, for which each tool takes the caller from its request. It needs nothing.
-4. **Writing in a person's name** (sections 6 and 7.2): the component, the two roles, the author policy, the question,
-   and the three tools for Investigations. **From this release on the hub's cluster needs Kubernetes 1.36.**
+4. **Writing in a person's name** (sections 6 and 7.2): the component, the two roles, the author policy with its
+   binding, the question, and the three tools for Investigations. **From this release on the hub's cluster needs
+   Kubernetes 1.36.**
 5. **Deciding** (section 8).
 6. **A person's own agent** (section 9): the runner type; in the triage controller the hand-out to whoever took a case,
-   a time limit that counts as no failure, and the end of waiting; the ledger's `Start`, with an operation that writes a
-   run's first entry or fails; `take_case`, and the gate. The triage record then says of a waiting case that it waits,
-   where it says today that the agent investigates it.
+   the places of each person, a time limit and a return that count as no failure, and the end of waiting; the ledger's
+   `Start`, with an operation that writes a run's first entry or fails; `take_case` and `return_case`, and the gate. The
+   triage record then says of a waiting case that it waits, where it says today that the agent investigates it.
 
 **The documents:** this design's changes in the [triage plane](triage-plane.md); [`docs/triage.md`](../triage.md) gets a
 chapter for analysts and one for admins, with the provider's settings, an entry to share, and the warnings of section 9;
@@ -676,8 +731,10 @@ the example Ingress gains the metadata's path; the README names the version of K
 ## 15. Testing
 
 - **Looking up:** each state of section 5.1, alone and mixed in one value; a vulnerability in two packages of an image;
-  a value that is in two playbooks; one found nowhere, with and without subjects that can't be judged; an answer past
-  the limit; every field and property that a model must not see.
+  a value that is in two playbooks; one found nowhere, with and without subjects that can't be judged, and one in the
+  wrong case; a collector that is away, in one cluster and on the hub, one that the playbook doesn't depend on, and a
+  cluster that never had one; a playbook that isn't Ready, and one with a `match`; an example that `get_evidence` takes
+  as it stands; an answer past the limit; every field and property that a model must not see.
 - **Signing in:** a token of another issuer, audience or key, an expired one, and one without groups; an empty prefix
   and a name in `system:`; a ServiceAccount's token beside the file; a session that another person's token tries to use.
   A stand-in provider signs the tokens.
@@ -685,16 +742,18 @@ the example Ingress gains the metadata's path; the README names the version of K
   for a ServiceAccount and for somebody without the role; reading and deleting in a person's name, which are refused; a
   caller without a name. One test keeps the right to write the two kinds out of `vexplain-mcp`'s own roles.
 - **The author:** a forged name, an edit of what a Verdict says and one of its labels alone, the controller's own
-  writes, and an object from before the policy.
-- **The question:** accepted, declined and closed; a number that changes in between, and other cases behind the same
-  number; a state that is forged, expired, another person's or another call's; the same yes twice, also after its object
-  was deleted; a client of the older protocol, and one that can't ask.
+  writes, and an object from before the policy; and that every install of the hub has a binding that names the policy.
+- **The question:** accepted, declined and closed; workloads that a rule fails beside open ones, with that rule before
+  and after the triage rule; a number that changes in between, and other cases behind the same number; a state that is
+  forged, expired, another person's or another call's; the same yes twice, also after its object was deleted; a client
+  of the older protocol, and one that can't ask.
 - **Picking by labels:** the same cases as with the condition; a label on some of a case's results alone; the order of
   the queue as before.
-- **A person's agent:** two that take one case at once; a person without the right to the evidence, and one who loses it
-  in the middle; a call for a case that somebody else took; the time limit; a controller that is too slow or finds no
-  free place; a case whose evidence is missing, and one that is settled while it waits, with and without an earlier
-  Assessment; a stopped Investigation.
+- **A person's agent:** two that take one case at once, and one that comes a moment later; a person without the right to
+  the evidence, and one who loses it in the middle; a call for a case that somebody else took; a case that is given
+  back, a call for it afterwards, and the same person's next one; the time limit; a person whose places are full beside
+  one who has none; a controller that is too slow; the admin's switch; a case whose evidence is missing, and one that is
+  settled while it waits, with and without an earlier Assessment; a stopped Investigation.
 - **End to end on kind,** with a client from the MCP library as the analyst and a scripted model: a vulnerability is
   looked up, investigated, decided and taken back, under a person's name from a stand-in provider; and the same without
   a model, with the analyst's agent working the case.
@@ -707,7 +766,6 @@ the example Ingress gains the metadata's path; the README names the version of K
 - The most cases that one `record_verdict` takes, before it asks for a narrower choice.
 - How many results of `OutOfCycle` a list reads before it says that it is cut.
 - Where the key of the state lives once more than one replica runs.
-- What `take_case` answers while every place is taken.
 
 ## 17. Sources
 

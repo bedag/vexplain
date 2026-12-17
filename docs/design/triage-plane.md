@@ -888,8 +888,9 @@ spec:
 - **A case handed out again is a new attempt.** `vexplain-mcp` takes calls for the current attempt alone, so a runner
   that was given up on can no longer submit.
 - **The deadline and the concurrency are the hub's,** and hold for every runner. The triage controller hands out at
-  most `maxConcurrentCases` of a profile at a time; the rest wait as `Queued`, and a case's deadline starts when it
-  is handed out. Steps, tokens and compaction are the runner's own.
+  most `maxConcurrentCases` of a profile at a time, or of each person where the cases go to people's own agents; the
+  rest wait as `Queued`, and a case's deadline starts when it is handed out. Steps, tokens and compaction are the
+  runner's own.
 - **The agent can be disabled:** `OperatorConfig.spec.agent.state: Disabled` stops every hand-out, cancels the running
   cases and makes `vexplain-mcp` refuse case calls. Investigations report the reason `AgentDisabled`, and still count
   what they match.
@@ -917,8 +918,8 @@ its model names its case reliably, since there the model fills in the case's nam
 proposal can cite only its own case's ledger.
 
 **A person's own agent** works the cases of a profile whose runner is `Interactive`. The triage controller sends such a
-case to nobody: it stays in its queue, and the first agent that takes it through `vexplain-mcp` has it until the
-profile's time is up ([the SOC's casework](soc-casework.md), section 9).
+case to nobody: it stays in its queue, and the first agent that takes it through `vexplain-mcp` has it until it
+submits, gives it back or runs out of the profile's time ([the SOC's casework](soc-casework.md), section 9).
 
 ## 15. MCP servers
 

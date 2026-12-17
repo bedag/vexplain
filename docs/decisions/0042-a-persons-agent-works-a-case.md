@@ -20,7 +20,9 @@ and nobody can send it a case.
 - **The person needs the right to read the evidence as well,** beside the one to investigate.
 - **From there it is a run like any other:** the same tools, the same ledger, the same check of the proposal, and an
   Assessment that a Verdict decides.
-- **A case that isn't done within the profile's time goes back into its queue,** which counts as no failure.
+- **A case goes back into its queue** when the person gives it back, and when the profile's time is up. Neither counts
+  as a failure.
+- **`maxConcurrentCases` bounds each person,** and not the profile, since there is no model of the site's to protect.
 
 ## Consequences
 

@@ -15,8 +15,8 @@ themselves.
 
 - **Every write asks first:** starting and stopping an Investigation, recording a Verdict and taking one back.
 - **The server asks, in the person's client,** in three lines of its own, with numbers that it counted itself.
-- **The yes is bound** to the person, the call, what the question was about and ten minutes: the very cases of a
-  Verdict, the numbers of an Investigation. If that changed, it asks again. One yes never writes twice.
+- **The yes is bound** to the person, the call and what the question was about: its numbers, and the very cases of a
+  Verdict. It holds for ten minutes. If something has changed, it asks again. One yes never writes twice.
 - **A client that can't ask writes nothing.** The tool returns the manifest and the command that applies it.
 
 ## Consequences
