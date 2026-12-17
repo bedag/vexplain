@@ -21,6 +21,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/test/utils"
 )
 
 const (
@@ -239,9 +241,10 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 				}
 			}
 			g.Expect(want).To(HaveLen(2))
-			out, err := kubectl("", "get", "results.fleet.vexplain.bedag.ch", "-l",
+			// RunStdout leaves out stderr, whose warning would be read as the header.
+			out, err := utils.RunStdout(exec.Command("kubectl", "get", "results.fleet.vexplain.bedag.ch", "-l",
 				fleetv1alpha1.LabelPlaybook+"="+containerCVEs+","+fleetv1alpha1.FindingLabelPrefix+"vulnerabilityID="+
-					fleetv1alpha1.LabelValue(cve["vulnerabilityID"]))
+					fleetv1alpha1.LabelValue(cve["vulnerabilityID"])))
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			lines := strings.Split(strings.TrimSpace(out), "\n")
 			g.Expect(strings.Join(strings.Fields(lines[0]), " ")).To(Equal(

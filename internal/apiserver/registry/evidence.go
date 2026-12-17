@@ -83,7 +83,9 @@ func UnderivedLabels(labels, derived map[string]string, what string, prefixes ..
 	var errs field.ErrorList
 	path := field.NewPath("metadata", "labels")
 	for _, key := range slices.Sorted(maps.Keys(labels)) {
-		if _, ok := derived[key]; !ok && slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(key, p) }) {
+		_, given := derived[key]
+		forbidden := slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(key, p) })
+		if !given && forbidden {
 			errs = append(errs, field.Forbidden(path.Key(key), "the "+what+"'s fields give no such label; remove it"))
 		}
 	}

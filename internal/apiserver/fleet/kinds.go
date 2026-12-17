@@ -174,7 +174,7 @@ func Kinds() []registry.Kind {
 				Cell: func(obj runtime.Object, _ time.Time) any {
 					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Message, ""))
 				}},
-			{Definition: registry.StringColumn("Age", "How long ago the result was made."),
+			{Definition: registry.StringColumn("Age", "How long ago the result last changed."),
 				Cell: func(obj runtime.Object, now time.Time) any {
 					return registry.AgeCell(obj.(*v1alpha1.Result).Time.Time, now)
 				}},

@@ -345,7 +345,9 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 func storeAsBefore(t *testing.T, s store.Store, r fleetv1alpha1.Result) {
 	t.Helper()
 	old := map[string]string{}
-	for _, l := range []string{fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster} {
+	for _, l := range []string{
+		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
+	} {
 		old[l] = r.DerivedLabels()[l]
 	}
 	r.Labels = old
@@ -391,7 +393,13 @@ func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := store.NewMemory(store.Options{History: 100, Buffer: 100})
 			c := hubOver(t, s)
+			// An upgraded hub holds results with the managed fields that it stored them with.
+			stale := []metav1.ManagedFieldsEntry{{
+				Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "fleet.vexplain.bedag.ch/v1alpha1",
+				FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte("{}")},
+			}}
 			for _, r := range []fleetv1alpha1.Result{passed, failed, warned} {
+				r.ManagedFields = stale
 				storeAsBefore(t, s, r)
 			}
 			r := newResults(c, c)
@@ -400,6 +408,11 @@ func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 			for _, got := range held(t, c) {
 				if got.Name != passed.Name || tc.kept.HeldOpen == "" {
 					require.True(t, got.Time.Time.Equal(made), "the time of %s", got.Name)
+				} else {
+					require.True(t, got.Time.Time.Equal(later), "the held-open pass has the run's time")
+				}
+				for _, m := range got.ManagedFields {
+					require.NotEqual(t, "kubectl", m.Manager, "the stored managed fields of %s are gone", got.Name)
 				}
 			}
 			again := versions(held(t, c))
