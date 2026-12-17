@@ -1,0 +1,361 @@
+# What the alerts of alerts.yaml say in each situation, for promtool: at each time, all alerts that fire of those that the
+# situation is about. The rules are evaluated every minute. A restart of the hub gives its series another pod, as Kubernetes
+# does. Values are written in promtool's short form, and times in seconds: 0+60x30 is now for half an hour, 1800x9 stands.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+- name: the hub hears nothing of one cluster's evidence any more
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-a", pod="hub-1"}', values: '0+60x89'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="reports", cluster="cluster-b", pod="hub-1"}', values: '0+60x89'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="workloads", pod="hub-1"}', values: '0+60x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-a", cluster="cluster-a", pod="hub-1"}', values: '1x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 44m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 46m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 1h
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+- name: "a spoke's API server is down: its evidence, its reports and three collectors, and one alert"
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="reports", cluster="cluster-b", pod="hub-1"}', values: '0+60x31 1860x57'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="workloads", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="network-reach", pod="hub-1"}', values: '0+60x31 1860x57'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="config", pod="hub-1"}', values: '0+60x32 1920x56'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-a", name="workloads", pod="hub-1"}', values: '0+60x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-a", cluster="cluster-a", pod="hub-1"}', values: '1x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 46m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 1h20m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+- name: a cluster out of reach alerts once, through its Spoke
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="reports", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="workloads", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-a", name="workloads", pod="hub-1"}', values: '0+60x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x31 0x57'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-a", cluster="cluster-a", pod="hub-1"}', values: '1x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 45m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 47m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", cluster="cluster-b", kind="Spoke", name="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 1h
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", cluster="cluster-b", kind="Spoke", name="cluster-b", severity="warning"}', value: 1}
+- name: the rows are behind
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="rows", pod="api-1"}', values: '0+60x40 2400x48'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 54m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 57m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", severity="warning"}', value: 1}
+- name: a cluster comes back after three hours, and the hub catches up within four minutes
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x182 12840+60x45'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="workloads", pod="hub-1"}', values: '0+60x30 1800x179 12660+60x48'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x31 0x177 1x49'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 1h40m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", cluster="cluster-b", kind="Spoke", name="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 3h31m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 3h33m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 3h35m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 3h40m
+- name: a cluster comes back, and the hub doesn't catch up
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x228'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x31 0x177 1x49'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 3h33m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 3h37m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+- name: a collector that is down alerts once, as one that isn't Ready
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-b", name="workloads", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="collector", cluster="cluster-a", name="workloads", pod="hub-1"}', values: '0+60x30 1800x58'}
+  - {series: 'vexplain_ready{kind="Collector", name="workloads", cluster="cluster-b", pod="hub-1"}', values: '1x32 0x56'}
+  - {series: 'vexplain_ready{kind="Collector", name="workloads", cluster="cluster-a", pod="hub-1"}', values: '1x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x89'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-a", cluster="cluster-a", pod="hub-1"}', values: '1x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate"}'
+    eval_time: 1h
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", cluster="cluster-b", kind="Collector", name="workloads", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-a", severity="warning"}', value: 1}
+- name: a restart of the hub starts the quarter of an hour anew
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x28 stale'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-2"}', values: '_x62 3720x57'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x59 stale'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-2"}', values: '_x62 1x57'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 59m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 1h10m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainOutOfDate"}'
+    eval_time: 1h18m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+- name: the engine may take an hour
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="results", pod="hub-1"}', values: '0+60x30 1800x148'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="decisions", pod="hub-1"}', values: '0+60x179'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainHubBehind|VexplainOutOfDate"}'
+    eval_time: 1h29m
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainHubBehind|VexplainOutOfDate"}'
+    eval_time: 1h31m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainHubBehind", alertstate="firing", part="results", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainHubBehind|VexplainOutOfDate"}'
+    eval_time: 2h50m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainHubBehind", alertstate="firing", part="results", severity="warning"}', value: 1}
+- name: a Verdict isn't taken up
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="results", pod="hub-1"}', values: '0+60x179'}
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="decisions", pod="hub-1"}', values: '0+60x30 1800x148'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainHubBehind"}'
+    eval_time: 1h29m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainHubBehind"}'
+    eval_time: 1h31m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainHubBehind", alertstate="firing", part="decisions", severity="warning"}', value: 1}
+- name: a playbook that isn't Ready, and one that is after ten minutes
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_ready{kind="Playbook", name="cves", pod="hub-1"}', values: '1x9 0x49'}
+  - {series: 'vexplain_ready{kind="Playbook", name="roles", pod="hub-1"}', values: '1x9 0x9 1x39'}
+  - {series: 'vexplain_ready{kind="Collector", name="workloads", cluster="cluster-b", pod="hub-1"}', values: '1x59'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainNotReady"}'
+    eval_time: 23m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainNotReady"}'
+    eval_time: 25m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+- name: a restart of the hub doesn't start a playbook's quarter of an hour anew
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_ready{kind="Playbook", name="cves", pod="hub-1"}', values: '1x9 0x9 stale'}
+  - {series: 'vexplain_ready{kind="Playbook", name="cves", pod="hub-2"}', values: '_x22 0x37'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainNotReady"}'
+    eval_time: 23m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainNotReady"}'
+    eval_time: 26m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+- name: a scrape fails while alerts fire, and none of them ends
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_up_to_date_timestamp_seconds{part="evidence", cluster="cluster-b", pod="hub-1"}', values: '0+60x30 1800x28 stale _ 1800x27'}
+  - {series: 'vexplain_ready{kind="Playbook", name="cves", pod="hub-1"}', values: '1x9 0x49 stale _ 0x27'}
+  - {series: 'vexplain_verdict_awaited_since_timestamp_seconds{playbook="cves", pod="hub-1"}', values: '-345600x59 stale _ -345600x27'}
+  - {series: 'vexplain_ready{kind="Spoke", name="cluster-b", cluster="cluster-b", pod="hub-1"}', values: '1x59 stale _ 1x27'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate|VexplainVerdictOverdue"}'
+    eval_time: 59m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainVerdictOverdue", alertstate="firing", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate|VexplainVerdictOverdue"}'
+    eval_time: 1h
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainVerdictOverdue", alertstate="firing", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate|VexplainVerdictOverdue"}'
+    eval_time: 1h1m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainVerdictOverdue", alertstate="firing", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate|VexplainVerdictOverdue"}'
+    eval_time: 1h2m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainVerdictOverdue", alertstate="firing", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate|VexplainVerdictOverdue"}'
+    eval_time: 1h3m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainVerdictOverdue", alertstate="firing", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainOutOfDate|VexplainVerdictOverdue"}'
+    eval_time: 1h10m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="Playbook", name="cves", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainOutOfDate", alertstate="firing", cluster="cluster-b", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainVerdictOverdue", alertstate="firing", playbook="cves", severity="warning"}', value: 1}
+- name: a scrape fails while something new is told
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_results_needing_action{playbook="cves", cluster="cluster-b", urgency="Immediate", pod="hub-1"}', values: '0x299 1x119 stale _ 1x177'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainActionNeeded"}'
+    eval_time: 5h20m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainActionNeeded"}'
+    eval_time: 6h
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainActionNeeded", alertstate="firing", cluster="cluster-b", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainActionNeeded"}'
+    eval_time: 7h
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainActionNeeded", alertstate="firing", cluster="cluster-b", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainActionNeeded"}'
+    eval_time: 7h1m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainActionNeeded", alertstate="firing", cluster="cluster-b", playbook="cves", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainActionNeeded"}'
+    eval_time: 7h5m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainActionNeeded", alertstate="firing", cluster="cluster-b", playbook="cves", severity="warning"}', value: 1}
+- name: one model fails in four cases within a minute, and its namesake at another endpoint works
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="ok", pod="agent-1"}', values: '0x179'}
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="error", pod="agent-1"}', values: '0x29 12x149'}
+  - {series: 'vexplain_llm_requests_total{name="second", model="model-a", outcome="ok", pod="agent-1"}', values: '5x30 9x148'}
+  - {series: 'vexplain_llm_requests_total{name="second", model="model-a", outcome="error", pod="agent-1"}', values: '0x179'}
+  - {series: 'vexplain_llm_requests_total{name="third", model="model-b", outcome="ok", pod="agent-1"}', values: '0x39 1x139'}
+  - {series: 'vexplain_llm_requests_total{name="third", model="model-b", outcome="error", pod="agent-1"}', values: '0x29 12x149'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 29m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 32m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainModelFailing", alertstate="firing", model="model-a", name="default", severity="warning"}', value: 1}
+    - {labels: 'ALERTS{alertname="VexplainModelFailing", alertstate="firing", model="model-b", name="third", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 45m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainModelFailing", alertstate="firing", model="model-a", name="default", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 1h35m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainModelFailing", alertstate="firing", model="model-a", name="default", severity="warning"}', value: 1}
+- name: a model worked in the morning and fails since, while its namesake at another endpoint works
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="ok", pod="agent-1"}', values: '0x59 7x239'}
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="error", pod="agent-1"}', values: '0x179 6x19 12x99'}
+  - {series: 'vexplain_llm_requests_total{name="second", model="model-a", outcome="ok", pod="agent-1"}', values: '0x59 3x129 9x109'}
+  - {series: 'vexplain_llm_requests_total{name="second", model="model-a", outcome="error", pod="agent-1"}', values: '0x299'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 2h30m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 3h10m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 3h25m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainModelFailing", alertstate="firing", model="model-a", name="default", severity="warning"}', value: 1}
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 3h55m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainModelFailing", alertstate="firing", model="model-a", name="default", severity="warning"}', value: 1}
+- name: one case alone fails with a model
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="ok", pod="agent-1"}', values: '0x119'}
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="error", pod="agent-1"}', values: '0x29 3x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 40m
+- name: a model whose ModelConfig isn't Ready is told once
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="ok", pod="agent-1"}', values: '0x119'}
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="error", pod="agent-1"}', values: '0x29 12x89'}
+  - {series: 'vexplain_ready{kind="ModelConfig", name="default", pod="hub-1"}', values: '1x27 0x91'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainModelFailing|VexplainNotReady"}'
+    eval_time: 50m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="ModelConfig", name="default", severity="warning"}', value: 1}
+- name: a tool fails, and another refuses the agent's own mistakes
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_tool_calls_total{tool="advisories__fetch", name="advisories", outcome="ok", pod="mcp-1"}', values: '0x119'}
+  - {series: 'vexplain_tool_calls_total{tool="advisories__fetch", name="advisories", outcome="error", pod="mcp-1"}', values: '0x29 2x4 4x84'}
+  - {series: 'vexplain_tool_calls_total{tool="advisories__fetch", name="advisories", outcome="refused", pod="mcp-1"}', values: '0x119'}
+  - {series: 'vexplain_tool_calls_total{tool="query_evidence", name="", outcome="ok", pod="mcp-1"}', values: '0x119'}
+  - {series: 'vexplain_tool_calls_total{tool="query_evidence", name="", outcome="error", pod="mcp-1"}', values: '0x119'}
+  - {series: 'vexplain_tool_calls_total{tool="query_evidence", name="", outcome="refused", pod="mcp-1"}', values: '0x29 9x89'}
+  - {series: 'vexplain_ready{kind="MCPServer", name="advisories", pod="hub-1"}', values: '1x119'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainToolFailing"}'
+    eval_time: 33m
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainToolFailing"}'
+    eval_time: 40m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainToolFailing", alertstate="firing", name="advisories", severity="warning", tool="advisories__fetch"}', value: 1}
+- name: a tool whose server isn't Ready is told once
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_tool_calls_total{tool="advisories__fetch", name="advisories", outcome="ok", pod="mcp-1"}', values: '0x119'}
+  - {series: 'vexplain_tool_calls_total{tool="advisories__fetch", name="advisories", outcome="error", pod="mcp-1"}', values: '0x29 4x89'}
+  - {series: 'vexplain_ready{kind="MCPServer", name="advisories", pod="hub-1"}', values: '1x27 0x91'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname=~"VexplainNotReady|VexplainToolFailing"}'
+    eval_time: 50m
+    exp_samples:
+    - {labels: 'ALERTS{alertname="VexplainNotReady", alertstate="firing", kind="MCPServer", name="advisories", severity="warning"}', value: 1}
+- name: a counter that starts with its first failures is missed, so it has to start at 0
+  interval: 1m
+  input_series:
+  - {series: 'vexplain_llm_requests_total{name="default", model="model-a", outcome="error", pod="agent-1"}', values: '_x30 12x89'}
+  promql_expr_test:
+  - expr: 'ALERTS{alertstate="firing", alertname="VexplainModelFailing"}'
+    eval_time: 40m

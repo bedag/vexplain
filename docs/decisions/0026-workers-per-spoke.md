@@ -1,6 +1,7 @@
 # 0026 The hub runs a set of workers per Spoke, while the Spoke is Ready
 
-- **Status:** Accepted on 2026-12-11, from the owner's remote-spokes design session.
+- **Status:** Accepted on 2026-12-11, from the owner's remote-spokes design session; what tells of a worker that is
+  stuck rewritten on 2026-12-17, from the owner's design session on metrics.
 - **Design:** [architecture](../design/architecture.md), section 5; [data plane](../design/data-plane.md), sections
   4.1, 6.4, 6.6, 6.7 and 7.2.
 
@@ -23,7 +24,8 @@
   client-go retries, and the hub's kube-apiserver's API Priority and Fairness bounds the rest, also in the burst after
   a restart, when every set compares its copies at once.
 - **Each set's queues carry the cluster in their names,** such as `copier-cluster-b`, so that client-go's work-queue
-  metrics show a worker that is stuck. Alerting on them is the metrics phase's.
+  metrics show a worker that is stuck. The alerts rest on a time instead, at which each cluster's copy was last up to
+  date ([0035](0035-counts-and-times-from-each-part.md)).
 - **A Spoke's workers write the heartbeats of its cluster's Spoke-role Collectors only.** The hub's manager writes
   those of the Collectors it deploys itself, its Hub-role ones, with the same writer and no Spoke, so that a hub's
   scans never depend on its own cluster's Spoke.
@@ -44,8 +46,8 @@
 - A Spoke whose credential suddenly reaches another cluster, `IdentityChanged`, stops its set before anything of the
   other cluster is copied or filed under its name.
 - A watch that hangs ends within client-go's watch timeout, 5 to 10 minutes, and a dead connection within its HTTP/2
-  health check, so there is no separate check that a copy keeps up. A worker that a bug wedges is caught only by the
-  metric.
+  health check. Nothing in vexplain acts on a worker that a bug wedges, nor on a read that the cluster refuses while its
+  Spoke stays Ready: only an alert tells of them ([0036](0036-alerts-on-the-hub.md)).
 - Uninstalling deletes the Spokes before the managers, or their finalizers wait for a manager that is gone.
 
 **Considered:**
