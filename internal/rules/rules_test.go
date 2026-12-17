@@ -593,7 +593,7 @@ func TestTheOldFieldsAreRefused(t *testing.T) {
 	require.ErrorContains(t, err, "spec.properties is replaced by spec.propertiesExpression: remove spec.properties")
 }
 
-// The four steps of SSVC's set ssvc:DSOI:1.0.0, and ” for a rule that can't say, whether the rule writes one as it is
+// The four steps of SSVC's set ssvc:DSOI:1.0.0, and an empty one for a rule that can't say, whether the rule writes one as it is
 // or takes it from evidence.
 func TestARuleGivesAnUrgency(t *testing.T) {
 	in := configv1alpha1.RuleInput{Name: inputName, Type: testType}

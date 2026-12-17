@@ -612,3 +612,41 @@ func TestHeartbeatKindIsRewrittenFreely(t *testing.T) {
 	}
 	t.Fatal("no collectorheartbeats kind")
 }
+
+// A reader lists what needs action by the label alone, so a result that needs it carries the label, and no other does.
+func TestAResultCarriesNeedsActionOnlyWhenItDoes(t *testing.T) {
+	immediate, outOfCycle := string(configv1alpha1.RuleUrgencyImmediate), string(configv1alpha1.RuleUrgencyOutOfCycle)
+	path := field.NewPath("metadata", "labels").Key(fleetv1alpha1.LabelNeedsAction).String()
+	for _, tc := range []struct {
+		name, urgency string
+		outcome       fleetv1alpha1.Outcome
+		label         string // "": none
+		typ           field.ErrorType
+	}{
+		{"as the engine writes it", immediate, fleetv1alpha1.OutcomeWarn, immediate, ""},
+		{"an error", outOfCycle, fleetv1alpha1.OutcomeError, outOfCycle, ""},
+		{"without the label", immediate, fleetv1alpha1.OutcomeFail, "", field.ErrorTypeRequired},
+		{"with the other step", immediate, fleetv1alpha1.OutcomeFail, outOfCycle, field.ErrorTypeInvalid},
+		{"on a pass", immediate, fleetv1alpha1.OutcomePass, immediate, field.ErrorTypeForbidden},
+		{"on a step that can wait", "Scheduled", fleetv1alpha1.OutcomeFail, "Scheduled", field.ErrorTypeForbidden},
+		{"a pass without it", immediate, fleetv1alpha1.OutcomePass, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := example(t)
+			r.Outcome, r.Properties[fleetv1alpha1.PropertyUrgency] = tc.outcome, tc.urgency
+			r.Labels = r.DerivedLabels()
+			delete(r.Labels, fleetv1alpha1.LabelNeedsAction)
+			if tc.label != "" {
+				r.Labels[fleetv1alpha1.LabelNeedsAction] = tc.label
+			}
+			errs := validate(t, r)
+			if tc.typ == "" {
+				require.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, 1, errs)
+			require.Equal(t, tc.typ, errs[0].Type, errs[0].Error())
+			require.Equal(t, path, errs[0].Field)
+		})
+	}
+}
