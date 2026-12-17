@@ -1,0 +1,244 @@
+# The alerts about vexplain, for the Prometheus that scrapes the hub. Their main job is to say when vexplain's picture of
+# the fleet can't be trusted. docs/metrics.md says of each what it means and what to do, and how to change a limit. An
+# overlay names a rule by its place in the list, so a new one goes to the end.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: alerts
+  namespace: system
+spec:
+  groups:
+  - name: vexplain
+    rules:
+    # A gauge is read over some minutes, so that a scrape that fails, or a restart of the hub, ends no alert. The rules put
+    # the series together by vexplain's own labels, since a restarted hub has another pod name and so new series.
+
+    # ---- The picture is old ----
+
+    # One alert for each cluster, whatever is old there. While its Spoke or a Collector isn't Ready, VexplainNotReady
+    # speaks for what is old because of it. 10 minutes and then 5 make the 15: what the hub catches up within 5 minutes
+    # after an outage isn't told.
+    - alert: VexplainOutOfDate
+      expr: |
+        max by (cluster) (
+          time() - max by (part, cluster, name) (
+            max_over_time(vexplain_up_to_date_timestamp_seconds{part=~"collector|evidence|reports|rows"}[5m])
+          )
+          unless on (cluster, name) max by (cluster, name) (vexplain_ready{kind="Collector"}) == 0
+        ) > 10 * 60
+        unless on (cluster) max by (cluster) (vexplain_ready{kind="Spoke"}) == 0
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainoutofdate
+        summary: "vexplain's picture{{ with $labels.cluster }} of {{ . }}{{ end }} is out of date"
+        description: >-
+          For {{ $value | humanizeDuration }}. Out of date:{{ range query (printf
+          "time() - max by (part, name) (vexplain_up_to_date_timestamp_seconds{part=~\"collector|evidence|reports|rows\", cluster=\"%s\"}) > 600"
+          $labels.cluster) }} {{ .Labels.part }}{{ with .Labels.name }} {{ . }}{{ end }};{{ end }}
+    - alert: VexplainHubBehind
+      expr: |
+        time() - max by (part) (
+          max_over_time(vexplain_up_to_date_timestamp_seconds{part=~"results|decisions"}[5m])
+        ) > 60 * 60
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainhubbehind
+        summary: >-
+          vexplain's hub hasn't caught up with its {{ $labels.part }} for {{ $value | humanizeDuration }}
+        description: >-
+          {{ if eq $labels.part "decisions" }}Investigations, Assessments or Verdicts wait to be taken up.{{ else
+          }}Subjects wait to be judged.{{ end }} The log of the hub's manager names what fails.
+    - alert: VexplainVulnerabilitiesOld
+      expr: |
+        time() - max by (part, name) (
+          max_over_time(vexplain_up_to_date_timestamp_seconds{part="answers", name="vulnerabilities"}[5m])
+        ) > 5 * 24 * 60 * 60
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainvulnerabilitiesold
+        summary: >-
+          The vulnerabilities that vexplain knows are {{ $value | humanizeDuration }} old
+        description: >-
+          Either the Collector {{ $labels.name }} doesn't update its database, or its answers fail to be renewed after
+          an update.
+
+    # ---- Configuration isn't in effect ----
+
+    # 5 minutes without a 1 and then 10 make the 15.
+    - alert: VexplainNotReady
+      expr: |
+        max by (kind, name, cluster) (max_over_time(vexplain_ready[5m])) == 0
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainnotready
+        summary: >-
+          {{ $labels.kind }} {{ $labels.name }}{{ if ne $labels.kind "Spoke" }}{{ with $labels.cluster }} on {{ . }}{{
+          end }}{{ end }} isn't Ready
+        description: >-
+          It isn't in effect, or its last change wasn't picked up. Its Ready condition says why.
+
+    # ---- The picture has holes ----
+
+    # The fewest errors of half an hour. During an outage, every image can be an error. The hub then leaves out the count of
+    # what needs action, and so this one is left out too.
+    - record: playbook_cluster:vexplain_results:errors
+      expr: |
+        min_over_time((
+          sum by (playbook, cluster) (vexplain_results{outcome="error"})
+          and on (playbook, cluster) max by (playbook, cluster) (vexplain_results_needing_action)
+        )[30m:1m])
+    # There now, whenever it was known within the last day, and when it was last known before that day.
+    - alert: VexplainNotJudged
+      expr: |
+        max_over_time(playbook_cluster:vexplain_results:errors[1h]) > 0
+        and min_over_time(playbook_cluster:vexplain_results:errors[1d]) > 0
+        and last_over_time(playbook_cluster:vexplain_results:errors[1w] offset 1d) > 0
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainnotjudged
+        summary: >-
+          The playbook {{ $labels.playbook }} hasn't judged something on {{ $labels.cluster }} for a day
+        description: >-
+          At least {{ $value }} results are errors. The reports of that cluster that count an error say why.
+    - alert: VexplainRecordRefused
+      expr: |
+        sum by (cluster, name) (increase(vexplain_records_refused_total[1d])) > 0
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainrecordrefused
+        summary: >-
+          vexplain refused a record of the collector {{ $labels.name }} on {{ $labels.cluster }}
+        description: >-
+          Nothing about the record's subject is known until it is taken. status.refusals of the Collector names the
+          type and the reason, or else the log of the hub's manager does.
+
+    # ---- A verdict is overdue ----
+
+    - alert: VexplainVerdictOverdue
+      expr: |
+        time() - max by (playbook) (
+          max_over_time(vexplain_verdict_awaited_since_timestamp_seconds[5m])
+        ) > 3 * 24 * 60 * 60
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainverdictoverdue
+        summary: >-
+          A proposal of the playbook {{ $labels.playbook }} has waited for a Verdict for {{ $value | humanizeDuration
+          }}
+        description: >-
+          The agent proposed an outcome that counts only once a person decides. kubectl get assessments shows which
+          ones wait.
+
+    # ---- Something needs action now ----
+
+    # How many there are: the fewest of half an hour, once they have been told for that long. So no peak comes from a
+    # rollout, from a new workload whose exposure isn't known yet, or from the first minutes after an outage. And of that the
+    # most within an hour, since a rollout takes the old image's results away before the new image is judged. The hub leaves
+    # the count out while it can't be trusted, so that an outage is no news.
+    - record: playbook_cluster:vexplain_results_needing_action:immediate
+      expr: |
+        max_over_time((
+          min_over_time((
+            max by (playbook, cluster) (vexplain_results_needing_action{urgency="Immediate"})
+          )[30m:1m])
+          and on (playbook, cluster) vexplain_results_needing_action{urgency="Immediate"} offset 30m
+        )[1h:5m])
+    # More than the day before. After an outage of a day or longer, more than in the week before it.
+    - alert: VexplainActionNeeded
+      expr: |
+        playbook_cluster:vexplain_results_needing_action:immediate > (
+          max_over_time(playbook_cluster:vexplain_results_needing_action:immediate[1d] offset 1d)
+          or max_over_time(playbook_cluster:vexplain_results_needing_action:immediate[1w] offset 1d)
+          or playbook_cluster:vexplain_results_needing_action:immediate * 0
+        )
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainactionneeded
+        summary: >-
+          New findings of the playbook {{ $labels.playbook }} on {{ $labels.cluster }} need action now
+        description: >-
+          {{ $value }} results are Immediate, more than the day before.
+    # How many have been there for three days: the fewest of the three days and of when it was last known before them,
+    # whichever is less. The second matters after an outage, since what came back with it may be new.
+    - record: playbook_cluster:vexplain_results_needing_action:overdue
+      expr: |
+        (
+          min_over_time(playbook_cluster:vexplain_results_needing_action:immediate[3d])
+          < last_over_time(playbook_cluster:vexplain_results_needing_action:immediate[1w] offset 3d)
+          or last_over_time(playbook_cluster:vexplain_results_needing_action:immediate[1w] offset 3d)
+        )
+        and playbook_cluster:vexplain_results_needing_action:immediate
+    # More than the day before, as above: a backlog is told once, and again only when it grows.
+    - alert: VexplainActionOverdue
+      expr: |
+        playbook_cluster:vexplain_results_needing_action:overdue > (
+          max_over_time(playbook_cluster:vexplain_results_needing_action:overdue[1d] offset 1d)
+          or max_over_time(playbook_cluster:vexplain_results_needing_action:overdue[1w] offset 1d)
+          or playbook_cluster:vexplain_results_needing_action:overdue * 0
+        )
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainactionoverdue
+        summary: >-
+          More findings of the playbook {{ $labels.playbook }} on {{ $labels.cluster }} have needed action for three
+          days
+        description: >-
+          {{ $value }} results have been Immediate for three days, more than the day before.
+
+    # ---- The agent can't work ----
+
+    # While the ModelConfig or the MCPServer isn't Ready, VexplainNotReady says so, and what an admin took off has no series
+    # any more. Over an hour for a busy install, and over a day for a quiet one. The runner makes each request to a model up
+    # to three times, so ten failures are several cases.
+    - alert: VexplainModelFailing
+      expr: |
+        (
+          sum by (name, model) (increase(vexplain_llm_requests_total{outcome!="ok"}[1h])) >= 10
+          unless on (name, model) sum by (name, model) (increase(vexplain_llm_requests_total{outcome="ok"}[1h])) > 0
+          or
+          sum by (name, model) (increase(vexplain_llm_requests_total{outcome!="ok"}[1d])) >= 10
+          unless on (name, model) sum by (name, model) (increase(vexplain_llm_requests_total{outcome="ok"}[1d])) > 0
+        )
+        and on (name, model) last_over_time(vexplain_llm_requests_total[5m])
+        unless on (name) max by (name) (vexplain_ready{kind="ModelConfig"}) == 0
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplainmodelfailing
+        summary: >-
+          The model {{ $labels.model }} of the ModelConfig {{ $labels.name }} only fails
+        description: >-
+          {{ $value | humanize }} requests failed, and none succeeded.
+    - alert: VexplainToolFailing
+      expr: |
+        (
+          sum by (name, tool) (increase(vexplain_tool_calls_total{outcome="error"}[1h])) >= 3
+          unless on (name, tool) sum by (name, tool) (increase(vexplain_tool_calls_total{outcome="ok"}[1h])) > 0
+          or
+          sum by (name, tool) (increase(vexplain_tool_calls_total{outcome="error"}[1d])) >= 3
+          unless on (name, tool) sum by (name, tool) (increase(vexplain_tool_calls_total{outcome="ok"}[1d])) > 0
+        )
+        and on (name, tool) last_over_time(vexplain_tool_calls_total[5m])
+        unless on (name) max by (name) (vexplain_ready{kind="MCPServer"}) == 0
+      labels:
+        severity: warning
+      annotations:
+        runbook_url: https://github.com/bedag/vexplain/blob/main/docs/metrics.md#vexplaintoolfailing
+        summary: >-
+          The agent's tool {{ $labels.tool }} only fails
+        description: >-
+          {{ $value | humanize }} calls failed, and none succeeded. The ledger holds each error.

@@ -8,10 +8,11 @@
   4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11. Those of 2026-12-13, from the owner's design session on the triage
   collector, were approved by the owner that day: rules as expressions (sections 3, 4.3 and 6.4), the property
   `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10). Those of
-  2026-12-17, from the owner's sessions on the [fleet view](fleet-view.md) and on
-  [what needs action](needs-action.md), were approved by the owner that day: a Result's labels (section 6.2), the fleet
-  view (section 7.3), what the hub API server serves and keeps (section 8), and the pointers in sections 10 and 11; and
-  how soon to act (sections 3, 4, 4.2, 4.3, 6.2, 6.4 and 7.1).
+  2026-12-17, from the owner's sessions on the [fleet view](fleet-view.md), on
+  [what needs action](needs-action.md) and on [metrics](metrics.md), were approved by the owner that day: a Result's
+  labels (section 6.2), the fleet view (section 7.3), what the hub API server serves and keeps (section 8), and the
+  pointers in sections 10 and 11; how soon to act (sections 3, 4, 4.2, 4.3, 6.2, 6.4 and 7.1); and what tells of a copy
+  that stopped (section 6.6).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -470,9 +471,10 @@ keep their last state and time until the hub reaches it again.
 - **No grace of its own:** the Spoke sets none; each Collector's grace decides, as for a collector out of reach.
 - **A short failure costs little:** a probe that fails for a minute pauses the renewals for a minute, the workers
   list their cluster once when they start again, and records go stale only after the grace.
-- **A watch that hangs** ends within client-go's watch timeout, and a dead connection within its HTTP/2 health check,
-  so no separate check watches the copy's progress. A worker that a bug wedges shows in the work-queue metrics of its
-  cluster's queues.
+- **A watch that hangs** ends within client-go's watch timeout, and a dead connection within its HTTP/2 health check. A
+  worker that a bug wedges, and a read that the cluster refuses while its Spoke stays Ready, change nothing here: the
+  hub tells Prometheus when each cluster's copy was last up to date, and an alert says when that is too long ago
+  ([metrics](metrics.md), section 3).
 
 ### 6.7 A collector out of reach
 
@@ -745,7 +747,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
    ([triage plane](triage-plane.md#10-how-decisions-come-back)) follows in three steps: rules as expressions
    (section 3) with the property `missingEvidence` (section 6.4), the deciding Verdict's message and properties on the
    Assessment, and the triage collector.
-8. **Metrics.**
+8. **Metrics and alerts,** after [their design](metrics.md).
 
 The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier
 goes in phase 1.

@@ -39,6 +39,8 @@ One short file per decision, numbered in order.
 | [0029](0029-evidence-as-rows.md) | The fleet's evidence is one read-only kind of rows, whose columns come from the collectors' schemas |
 | [0030](0030-rows-in-a-file-of-their-own.md) | The rows live in a file of their own, which follows the evidence and can be thrown away |
 | [0031](0031-labels-that-find-results.md) | A result carries a label for each field of its finding |
+| [0035](0035-counts-and-times-from-each-part.md) | vexplain tells Prometheus counts and times, each from the part that knows them |
+| [0036](0036-alerts-on-the-hub.md) | vexplain ships its alerts for the hub, and their main job is to say when the picture can't be trusted |
 | [0039](0039-a-rule-says-how-soon-to-act.md) | A rule says how soon to act on a finding, in SSVC's four steps |
 | [0040](0040-a-vulnerability-follows-ssvc.md) | A vulnerability's urgency follows SSVC's table, and an unknown exposure counts as reached |
 | [0041](0041-one-label-for-what-needs-action.md) | The hub labels what needs action, by step, and only a changed fact or a decision takes it off |

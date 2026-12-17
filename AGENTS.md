@@ -24,6 +24,7 @@ The design is the source of truth. Read the part you touch before changing anyth
 - **The fleet's evidence as rows, who may read which type, and finding results by a finding:** the [fleet view](docs/design/fleet-view.md).
 - **The API servers and their storage:** [data plane, section 8](docs/design/data-plane.md#8-the-api-servers), and the architecture's [where the data lives](docs/design/architecture.md#6-where-the-data-lives).
 - **Hub and spokes:** the architecture's [section 5](docs/design/architecture.md#5-where-it-runs-hub-and-spokes), decision [0012](docs/decisions/0012-hub-and-spoke.md), and the design of [remote spokes](docs/design/remote-spokes.md) with decisions [0024](docs/decisions/0024-reach-through-kube-apiserver.md), [0025](docs/decisions/0025-a-spoke-for-every-cluster.md) and [0026](docs/decisions/0026-workers-per-spoke.md); for how admins install the hub and add clusters, [`docs/remote-spokes.md`](docs/remote-spokes.md).
+- **What vexplain tells Prometheus, and its alerts:** [metrics and alerts](docs/design/metrics.md).
 - **How a change becomes a report, end to end:** the architecture's [section 7](docs/design/architecture.md#7-how-a-change-becomes-a-report).
 - **Tests:** [data plane, section 9](docs/design/data-plane.md#9-testing).
 - **A phase's tasks:** its plan in [`docs/plans/`](docs/plans/); V1's plans carry `v1` in their file name.
