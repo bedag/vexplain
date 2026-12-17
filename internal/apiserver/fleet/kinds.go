@@ -19,9 +19,7 @@ limitations under the License.
 package fleet
 
 import (
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -125,16 +123,10 @@ func Kinds() []registry.Kind {
 			// The engine lists a playbook's and subject's results by their labels, and deletes those that a run didn't
 			// make; the report builder lists a cluster's by its label. A result whose labels disagreed with its fields
 			// would hide from the one and show to the other.
-			derived, labels := r.DerivedLabels(), field.NewPath("metadata", "labels")
-			for _, key := range slices.Sorted(maps.Keys(derived)) {
-				detail := "must be " + derived[key] + ", as the result's fields give it"
-				switch value, ok := r.Labels[key]; {
-				case !ok:
-					errs = append(errs, field.Required(labels.Key(key), detail))
-				case value != derived[key]:
-					errs = append(errs, field.Invalid(labels.Key(key), value, detail))
-				}
-			}
+			derived := r.DerivedLabels()
+			errs = append(errs, registry.DerivedLabels(r.Labels, derived, "result")...)
+			errs = append(errs, registry.UnderivedLabels(r.Labels, derived, "result",
+				"fleet.vexplain.bedag.ch/", v1alpha1.FindingLabelPrefix)...)
 			// Only the name's form: the engine hashes the finding as the rule gave it, before it fits the finding into
 			// the result, so that two findings that read alike once they fit keep two names.
 			if d, ok := strings.CutPrefix(r.Name, r.Playbook+"-"); !ok || !digest.MatchString(d) {

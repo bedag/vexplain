@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -70,6 +71,20 @@ func DerivedLabels(labels, derived map[string]string, what string) field.ErrorLi
 			errs = append(errs, field.Required(path.Key(key), detail))
 		case value != derived[key]:
 			errs = append(errs, field.Invalid(path.Key(key), value, detail))
+		}
+	}
+	return errs
+}
+
+// UnderivedLabels returns what is wrong with the labels of an object, which its kind calls what, that start with one of
+// prefixes: each is forbidden unless derived holds it, so that a label that the object's fields give none can't make a
+// reader list it under a value that its fields don't hold.
+func UnderivedLabels(labels, derived map[string]string, what string, prefixes ...string) field.ErrorList {
+	var errs field.ErrorList
+	path := field.NewPath("metadata", "labels")
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		if _, ok := derived[key]; !ok && slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(key, p) }) {
+			errs = append(errs, field.Forbidden(path.Key(key), "the "+what+"'s fields give no such label; remove it"))
 		}
 	}
 	return errs

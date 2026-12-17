@@ -336,6 +336,7 @@ func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 	for i := range 512 {
 		r.Properties[fmt.Sprintf("%063d", i)] = strings.Repeat("v", 1024)
 	}
+	r.Labels = r.DerivedLabels()
 	require.NoError(t, newResults(c, c).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}, nil, made))
 	require.Equal(t, said(r), said(held(t, c)...))
 }

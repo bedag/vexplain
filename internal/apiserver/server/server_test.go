@@ -490,6 +490,40 @@ func result() *fleetv1alpha1.Result {
 	return r
 }
 
+// A Result's finding is found by the label of each of its fields, and one without a finding by the label that says so.
+func TestAFindingsLabelFindsItsResults(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			c, _ := start(t, server.ModeHub, db.open(t))
+			const id = "vulnerabilityID"
+			about := func(shopName string, finding map[string]string) *fleetv1alpha1.Result {
+				r := result()
+				r.Resource.Name, r.Finding = shopName, finding
+				r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+				return r
+			}
+			for _, r := range []*fleetv1alpha1.Result{
+				about("a", map[string]string{id: "CVE-1"}), about("b", map[string]string{id: "CVE-1"}),
+				about("c", map[string]string{id: "CVE-2"}), about("d", nil),
+			} {
+				require.NoError(t, c.Create(t.Context(), r))
+			}
+			resourcesOf := func(key, value string) []string {
+				var list fleetv1alpha1.ResultList
+				require.NoError(t, c.List(t.Context(), &list, client.MatchingLabels{key: value}))
+				names := make([]string, 0, len(list.Items))
+				for _, r := range list.Items {
+					names = append(names, r.Resource.Name)
+				}
+				slices.Sort(names)
+				return names
+			}
+			require.Equal(t, []string{"a", "b"}, resourcesOf(fleetv1alpha1.FindingLabelPrefix+id, "CVE-1"))
+			require.Equal(t, []string{"d"}, resourcesOf(fleetv1alpha1.LabelFinding, fleetv1alpha1.FindingNone))
+		})
+	}
+}
+
 // Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
 // an update or a patch: that walk allocates many times the data's size on each write. A create still walks it, and its
 // bound pins that it does so once.

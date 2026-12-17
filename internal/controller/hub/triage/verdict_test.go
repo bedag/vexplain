@@ -53,7 +53,7 @@ import (
 
 const (
 	// vulnerabilityLabel is the label of an Assessment that holds its finding's vulnerability.
-	vulnerabilityLabel = triagev1alpha1.FindingLabelPrefix + idField
+	vulnerabilityLabel = fleetv1alpha1.FindingLabelPrefix + idField
 	// checked is the message of a Verdict, and checkedAgain that of an edited one.
 	checked      = "Checked against the advisory."
 	checkedAgain = "Checked against the advisory again."

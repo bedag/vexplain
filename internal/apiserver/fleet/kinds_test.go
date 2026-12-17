@@ -157,6 +157,7 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 		for i := range 8 {
 			r.Finding[fmt.Sprintf("f%d", i)] = strings.Repeat("v", 1024)
 		}
+		r.Labels = r.DerivedLabels()
 		return r
 	}
 	require.Empty(t, validate(t, full()))
@@ -201,6 +202,7 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 			} else {
 				r.Finding = map[string]string{key: "v"}
 			}
+			r.Labels = r.DerivedLabels()
 			refused(t, r, field.ErrorTypeTooLong, m)
 		})
 	}
@@ -235,11 +237,19 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 	}
 	for _, key := range []string{
 		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
+		fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID",
 	} {
 		path := field.NewPath("metadata", "labels").Key(key).String()
 		cases["without "+key] = change{func(r *fleetv1alpha1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
 		cases["with another "+key] = change{func(r *fleetv1alpha1.Result) { r.Labels[key] = "other" }, field.ErrorTypeInvalid, path}
 	}
+	forbidden := func(key, value string) change {
+		return change{func(r *fleetv1alpha1.Result) { r.Labels[key] = value }, field.ErrorTypeForbidden,
+			field.NewPath("metadata", "labels").Key(key).String()}
+	}
+	cases["with a finding label of no field"] = forbidden(fleetv1alpha1.FindingLabelPrefix+"other", "x")
+	cases["with none as the finding beside one"] = forbidden(fleetv1alpha1.LabelFinding, fleetv1alpha1.FindingNone)
+	cases["with another label of the group"] = forbidden("fleet.vexplain.bedag.ch/other", "x")
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := example(t)

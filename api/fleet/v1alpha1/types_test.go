@@ -32,6 +32,12 @@ import (
 	"github.com/bedag/vexplain/internal/apitest"
 )
 
+// The field and the value of the findings that the tests of Result use.
+const (
+	vulnerabilityID = "vulnerabilityID"
+	cve1            = "CVE-1"
+)
+
 func TestResultKeepsItsShape(t *testing.T) {
 	apitest.RequireRoundTrip(t, `
 apiVersion: fleet.vexplain.bedag.ch/v1alpha1
@@ -124,13 +130,13 @@ func TestDeepCopySharesNothing(t *testing.T) {
 	})
 	r := &v1alpha1.Result{
 		Time:       metav1.Now(),
-		Finding:    map[string]string{"vulnerabilityID": "CVE-2026-1111"},
+		Finding:    map[string]string{vulnerabilityID: "CVE-2026-1111"},
 		Properties: map[string]string{"urgency": "high"},
 	}
 	apitest.RequireDeepCopySharesNothing(t, r, func(c runtime.Object) {
 		cp := c.(*v1alpha1.Result)
 		cp.Properties["urgency"] = "low"
-		cp.Finding["vulnerabilityID"] = "x"
+		cp.Finding[vulnerabilityID] = "x"
 	})
 }
 
@@ -150,7 +156,7 @@ func TestAResultsNameAndLabelsDeriveFromItsFields(t *testing.T) {
 		Cluster: ptr.To("cluster-a"), Group: ptr.To("rbac.authorization.k8s.io"), Kind: "Role", Namespace: ptr.To("team-a"),
 		Name: "admin",
 	}
-	finding := map[string]string{"vulnerabilityID": "CVE-1", "packageID": "pkg-a"}
+	finding := map[string]string{vulnerabilityID: cve1, "packageID": "pkg-a"}
 
 	require.Equal(t, "role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419", v1alpha1.ResultName("role-review", admin, nil, admin))
 	require.Equal(t, "role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419",
@@ -159,13 +165,44 @@ func TestAResultsNameAndLabelsDeriveFromItsFields(t *testing.T) {
 
 	r := v1alpha1.Result{Playbook: "cves", Subject: image, Finding: finding, Resource: shop}
 	require.Equal(t, map[string]string{
-		v1alpha1.LabelPlaybook: "cves",
-		v1alpha1.LabelSubject:  "5284d4bcb9029d3664c1c7977a51496609b8725a",
-		v1alpha1.LabelResource: "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10",
-		v1alpha1.LabelCluster:  "cluster-a",
+		v1alpha1.LabelPlaybook:                        "cves",
+		v1alpha1.LabelSubject:                         "5284d4bcb9029d3664c1c7977a51496609b8725a",
+		v1alpha1.LabelResource:                        "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10",
+		v1alpha1.LabelCluster:                         "cluster-a",
+		v1alpha1.FindingLabelPrefix + vulnerabilityID: cve1,
+		v1alpha1.FindingLabelPrefix + "packageID":     "pkg-a",
 	}, r.DerivedLabels())
+	require.NotContains(t, r.DerivedLabels(), v1alpha1.LabelFinding)
+	for _, none := range []map[string]string{nil, {}} {
+		r.Finding = none
+		labels := r.DerivedLabels()
+		require.Equal(t, v1alpha1.FindingNone, labels[v1alpha1.LabelFinding], "a result without a finding")
+		for key := range labels {
+			require.False(t, strings.HasPrefix(key, v1alpha1.FindingLabelPrefix), key)
+		}
+	}
 	r.Resource.Cluster = nil
 	require.NotContains(t, r.DerivedLabels(), v1alpha1.LabelCluster, "a resource in no cluster, which the server refuses")
+}
+
+func TestALabelValueThatDoesntFitIsDigested(t *testing.T) {
+	const libbrotli = "pkg:deb/debian/libbrotli1@1.0.9"
+	require.Equal(t, "CVE-2026-0001", v1alpha1.LabelValue("CVE-2026-0001"))
+	digested := v1alpha1.LabelValue(libbrotli)
+	require.Regexp(t, `^[0-9a-f]{40}$`, digested)
+	require.Equal(t, digested, v1alpha1.LabelValue(libbrotli))
+	require.Empty(t, v1alpha1.LabelValue(""))
+	require.Regexp(t, `^[0-9a-f]{40}$`, v1alpha1.LabelValue(strings.Repeat("a", 64)), "too long")
+}
+
+func TestAFindingsLabels(t *testing.T) {
+	labels := v1alpha1.FindingLabels(map[string]string{
+		"packageID": "pkg:deb/debian/openssl@3.0.13", vulnerabilityID: cve1, "_internal": "x", "id_": "y",
+	})
+	require.Equal(t, map[string]string{
+		v1alpha1.FindingLabelPrefix + "packageID":     "dca7af15e8fd83e59619b890880620456674ba36",
+		v1alpha1.FindingLabelPrefix + vulnerabilityID: cve1,
+	}, labels, "a value that is no label value is digested, and a field that makes no label key gets none")
 }
 
 func TestLabelValueIsAStableDigestOfTheRef(t *testing.T) {
