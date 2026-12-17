@@ -95,7 +95,7 @@ func (in *inliner) inline(v any, path []string) (any, bool) {
 		}
 		ref, isRef := v["$ref"].(string)
 		if !isRef {
-			return out, true
+			return textual(out), true
 		}
 		name, local := strings.CutPrefix(ref, "#/$defs/")
 		name = pointer.Replace(name)
@@ -113,7 +113,18 @@ func (in *inliner) inline(v any, path []string) (any, bool) {
 				out[key] = value
 			}
 		}
-		return out, true
+		return textual(out), true
 	}
 	return v, true
+}
+
+// textual gives a schema without a type whose enum lists texts alone the type string: JSON Schema needs none there, and
+// Kubernetes' CEL drops a field without one, so that no rule could name it.
+func textual(schema map[string]any) map[string]any {
+	values, _ := schema["enum"].([]any)
+	if schema["type"] == nil && len(values) > 0 &&
+		!slices.ContainsFunc(values, func(v any) bool { _, text := v.(string); return !text }) {
+		schema["type"] = "string"
+	}
+	return schema
 }
