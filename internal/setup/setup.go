@@ -324,7 +324,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			}})); err != nil {
 			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
-		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient(), Registry: registry}).SetupWithManager(mgr); err != nil {
+		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient(), Registry: registry,
+			Beats: engine.Beats}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the hub's metrics: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {

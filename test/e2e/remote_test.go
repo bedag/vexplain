@@ -33,6 +33,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/types"
+	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -366,6 +367,14 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 				HaveField("Rule", BeNil()), HaveField("Result", clusterv1alpha1.ResultPass))))
 		}).Should(Succeed())
 
+		By("reading the hub's readiness of the Spoke and of the collectors of both clusters")
+		Eventually(func(g Gomega) {
+			ready := metricsReadyOf(scrape(g, hubManager+"-metrics-service", 8443))
+			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 1.0))
+			g.Expect(ready).To(HaveKeyWithValue("Collector/"+remoteCluster, 1.0))
+			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
+		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
+
 		// The node starts again as the spec ends, whether it passes or not, so that no failure leaves it paused.
 		nodes := remoteNodes()
 		DeferCleanup(func() {
@@ -385,6 +394,14 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 				haveCondition(configv1alpha1.ConditionReady, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable),
 				haveCondition(configv1alpha1.ConditionCollectorsAvailable, metav1.ConditionUnknown,
 					configv1alpha1.ReasonCollectorsUnknown)))
+		}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("seeing the Spoke at 0 and no Collector of cluster-b, while the hub's own are still there")
+		Eventually(func(g Gomega) {
+			ready := metricsReadyOf(scrape(g, hubManager+"-metrics-service", 8443))
+			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 0.0))
+			g.Expect(ready).NotTo(HaveKey("Collector/" + remoteCluster))
+			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
 		}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
 		By("waiting for shop's own result to be held, once the grace of workloads, 120 seconds, has passed")
@@ -417,6 +434,12 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(getSpoke(g, remoteCluster).Status.Conditions).To(ContainElement(
 				haveCondition(configv1alpha1.ConditionReady, metav1.ConditionTrue, configv1alpha1.ReasonConnected)))
 		}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		Eventually(func(g Gomega) {
+			ready := metricsReadyOf(scrape(g, hubManager+"-metrics-service", 8443))
+			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 1.0))
+			g.Expect(ready).To(HaveKeyWithValue("Collector/"+remoteCluster, 1.0))
+			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
+		}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, remoteRunning))).To(ContainElement(before))
 		}).WithTimeout(5 * time.Minute).Should(Succeed())
@@ -621,6 +644,26 @@ func getSpoke(g Gomega, name string) *configv1alpha1.Spoke {
 }
 
 // haveCondition matches a condition of the type with the status and the reason.
+// metricsReadyOf returns the value of each vexplain_ready series of a Spoke or a Collector, by "Spoke/<name>" and
+// "Collector/<cluster>", the latter once for each cluster that has one: its collectors are all ready or all else.
+func metricsReadyOf(families map[string]*dto.MetricFamily) map[string]float64 {
+	out := map[string]float64{}
+	for _, metric := range families["vexplain_ready"].GetMetric() {
+		labels := map[string]string{}
+		for _, pair := range metric.GetLabel() {
+			labels[pair.GetName()] = pair.GetValue()
+		}
+		switch labels["kind"] {
+		case "Spoke":
+			out["Spoke/"+labels["name"]] = metric.GetGauge().GetValue()
+		case "Collector":
+			key := "Collector/" + labels["cluster"]
+			out[key] = max(out[key], metric.GetGauge().GetValue())
+		}
+	}
+	return out
+}
+
 func haveCondition(conditionType string, status metav1.ConditionStatus, reason string) types.GomegaMatcher {
 	return And(HaveField("Type", conditionType), HaveField("Status", status), HaveField("Reason", reason))
 }

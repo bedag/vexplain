@@ -19,6 +19,7 @@ package metrics_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubmetrics "github.com/bedag/vexplain/internal/controller/hub/metrics"
 )
@@ -239,4 +241,29 @@ func counters(t *testing.T, c prometheus.Collector, name string) map[string]floa
 		}
 	}
 	return out
+}
+
+// A replica that waited for days as the standby knows each collector's last renewal from days ago, and tells its own
+// start instead: no alert says that everything has been old for days.
+func TestTheTimesBeginWithTheLeader(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	renewed := start.Add(-72 * time.Hour)
+	beats := []hub.Beat{{Cluster: "cluster-a", Collector: "workloads", Time: renewed},
+		{Cluster: "cluster-a", Collector: "unsaid"}}
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
+		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start }})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- m.Start(ctx) }()
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	const name = "vexplain_up_to_date_timestamp_seconds"
+	const key = "cluster=cluster-a,name=%s,part=collector,"
+	told := func() map[string]float64 { return gather(t, m, name) }
+	require.Eventually(t, func() bool { return len(told()) == 2 }, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, map[string]float64{fmt.Sprintf(key, "workloads"): float64(start.Unix()),
+		fmt.Sprintf(key, "unsaid"): float64(start.Unix())}, told())
+
+	next := start.Add(time.Minute)
+	beats[0].Time = next
+	require.Equal(t, float64(next.Unix()), told()[fmt.Sprintf(key, "workloads")])
 }
