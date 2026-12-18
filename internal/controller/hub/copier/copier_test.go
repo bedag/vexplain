@@ -19,6 +19,7 @@ package copier_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -85,7 +86,8 @@ type hubSpy struct {
 	lists   atomic.Int64
 	mu      sync.Mutex
 	created []string
-	create  error // what a create answers instead of the write, when set before the copier runs
+	create  error         // what a create answers instead of the write; set under mu while the copier runs
+	hang    chan struct{} // while set, a create waits until it closes
 }
 
 func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
@@ -96,9 +98,17 @@ func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...clien
 func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
 	h.mu.Lock()
 	h.created = append(h.created, obj.GetName())
+	fail, hang := h.create, h.hang
 	h.mu.Unlock()
-	if h.create != nil {
-		return h.create
+	if hang != nil {
+		select {
+		case <-hang:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if fail != nil {
+		return fail
 	}
 	return h.WithWatch.Create(ctx, obj, opts...)
 }
@@ -118,6 +128,7 @@ type env struct {
 	hubSpy   *hubSpy       // and writes and lists the hub through
 	sweep    time.Duration // the copier's sweep; 0: its default
 	refused  chan string   // the sources that the copier reports as refused
+	copier   *copier.Copier
 }
 
 func newEnv(t *testing.T) *env {
@@ -146,6 +157,7 @@ func (e *env) run() (stop func()) {
 		Spoke: e.spokeSpy, Hub: e.hubSpy, HubReader: e.hubSpy, APIPoll: 10 * time.Millisecond, SweepEvery: e.sweep,
 		Cluster: cluster, Refused: func(source string) { e.refused <- source },
 	})
+	e.copier = c
 	go func() { done <- c.Start(ctx) }()
 	stopped := false
 	stop = func() {
@@ -487,4 +499,88 @@ func recv(t *testing.T, ch <-chan string) string {
 		require.FailNow(t, "nothing came")
 		return ""
 	}
+}
+
+// The copier is up to date once it has heard of the cluster's records and nothing of them is left to copy. A write
+// that hangs, or that the hub fails again and again, holds the time, though other records go through; a record that
+// the hub refuses for good doesn't.
+func TestTheCopierIsUpToDateOnceNothingIsLeftToCopy(t *testing.T) {
+	imageBName := fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"),
+		Kind: imageKind, Name: imageB}, workloads, ptr.To(cluster))
+	// through starts a copier that has copied a record, and returns its env.
+	through := func(t *testing.T) *env {
+		e := newEnv(t)
+		e.heartbeat(workloads, fleetImage)
+		require.Zero(t, copier.New(copier.Options{Cluster: cluster}).UpToDate(), "before the first sweep")
+		e.put(workloads, presence(`{"v":0}`))
+		e.run()
+		e.copyOf(imageAName)
+		require.Eventually(t, func() bool { return !e.copier.UpToDate().IsZero() }, 10*time.Second, 10*time.Millisecond)
+		return e
+	}
+	// changeA changes the record about image A, which the copier hears of, and waits for its copy, and returns the time
+	// before the change.
+	changeA := func(t *testing.T, e *env, v string) time.Time {
+		before := time.Now()
+		e.put(workloads, presence(`{"v":`+v+`}`))
+		require.Eventually(t, func() bool {
+			var got fleetv1alpha1.HubEvidence
+			return e.hub.Get(t.Context(), client.ObjectKey{Name: imageAName}, &got) == nil &&
+				strings.Contains(string(got.Data.Raw), v)
+		}, 10*time.Second, 10*time.Millisecond)
+		return before
+	}
+	putB := func(t *testing.T, e *env) {
+		other := presence(`{}`)
+		other.Subject.Name = imageB
+		e.put(workloads, other)
+		require.Eventually(t, func() bool { return e.hubSpy.wasCreated(imageBName) }, 10*time.Second, 10*time.Millisecond)
+	}
+	// stands puts a record about image B into the spoke, waits until the copier tries to copy it, and has another
+	// record go through; the time stays from before.
+	stands := func(t *testing.T, e *env) time.Time {
+		putB(t, e)
+		before := changeA(t, e, "1")
+		stood := e.copier.UpToDate()
+		require.True(t, stood.Before(before), "%v isn't before %v", stood, before)
+		require.Never(t, func() bool { return !e.copier.UpToDate().Equal(stood) }, 500*time.Millisecond,
+			10*time.Millisecond, "the time moved")
+		return stood
+	}
+	// moves has the copier hear of a change, and waits until its time is after the change.
+	moves := func(t *testing.T, e *env) {
+		before := changeA(t, e, "2")
+		require.Eventually(t, func() bool { return e.copier.UpToDate().After(before) }, 10*time.Second,
+			10*time.Millisecond)
+	}
+	set := func(e *env, create error, hang chan struct{}) {
+		e.hubSpy.mu.Lock()
+		defer e.hubSpy.mu.Unlock()
+		e.hubSpy.create, e.hubSpy.hang = create, hang
+	}
+
+	t.Run("a write that hangs", func(t *testing.T) {
+		e := through(t)
+		hang := make(chan struct{})
+		set(e, nil, hang)
+		stands(t, e)
+		close(hang)
+		e.copyOf(imageBName)
+		moves(t, e)
+	})
+	t.Run("a write that fails", func(t *testing.T) {
+		e := through(t)
+		set(e, apierrors.NewInternalError(errors.New("the hub broke")), nil)
+		stands(t, e)
+		set(e, nil, nil)
+		e.copyOf(imageBName)
+		moves(t, e)
+	})
+	t.Run("a record that the hub refuses for good", func(t *testing.T) {
+		e := through(t)
+		set(e, apierrors.NewRequestEntityTooLargeError("too large"), nil)
+		putB(t, e)
+		require.Equal(t, workloads, recv(t, e.refused))
+		moves(t, e)
+	})
 }

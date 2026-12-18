@@ -38,12 +38,12 @@ const unneededAfter = 24 * time.Hour
 
 // Feed asks again what a feed's change can touch: the answers of the operations of the collector name about subjects,
 // or every answer of them when subjects is empty, and the asks of them that run, which may have read the feed before it
-// changed. The answers that follow are stamped with the feeds that the collector's heartbeat carries. Before the
-// runtime runs, it asks nothing and notes nothing: the start compares the answers with the collector's feeds, which a
-// heartbeat renewed after the start can still carry from before the change, and the deployer's report of the new
-// version is then a change, which has them compared again. Once it runs, the runtime notes the feed's version, which
-// the deployer then reports as GetInfo gives it after the change, so that the report isn't taken for a change that the
-// collector's stream missed.
+// changed. The answers that follow are stamped with the versions of the feeds that the collector's heartbeat carries,
+// and with the time of the oldest feed that the runtime knows, this one's from now on. Before the runtime runs, it asks
+// nothing and notes nothing: the start compares the answers with the collector's feeds, which a heartbeat renewed after
+// the start can still carry from before the change, and the deployer's report of the new version is then a change,
+// which has them compared again. Once it runs, the runtime notes the feed, whose version the deployer then reports as
+// GetInfo gives it after the change, so that the report isn't taken for a change that the collector's stream missed.
 //
 // shortcut: the streams runtime calls Feed as soon as the stream tells of the new version, so that an answer that
 // Feed asks again before the catalog shows the new version, as a change that names subjects asks at once, is stamped
@@ -60,7 +60,7 @@ func (r *Runtime) Feed(name string, feed collector.Feed, subjects []collector.Re
 	r.mu.Lock()
 	ctx := r.ctx
 	if st := r.collectors[name]; ctx != nil && st != nil && st.known != nil {
-		st.known[feed.Name] = feed.Version
+		st.known[feed.Name] = feed
 	}
 	var asked []playbook.Ref
 	askAgain := func(subject playbook.Ref) {
@@ -161,14 +161,16 @@ func (r *Runtime) beat(name string, at time.Time) {
 // frequent.
 func (r *Runtime) reported(c *configv1alpha1.Collector, st *collectorState, d *records.Declared) {
 	st.grace = time.Duration(records.DeclarationOf(c, d, records.Stream{}).GraceSeconds) * time.Second
-	versions := make(map[string]string, len(d.Feeds))
+	feeds := make(map[string]collector.Feed, len(d.Feeds))
 	for _, feed := range d.Feeds {
-		versions[feed.Name] = feed.Version
+		feeds[feed.Name] = feed
 	}
-	if st.known != nil && !maps.Equal(st.known, versions) {
+	// Only the versions count: a feed's time alone changes no answer.
+	sameVersion := func(a, b collector.Feed) bool { return a.Version == b.Version }
+	if st.known != nil && !maps.EqualFunc(st.known, feeds, sameVersion) {
 		r.compareAfter(c.Name, r.opts.Clock.Now())
 	}
-	st.known = versions
+	st.known = feeds
 }
 
 // compareAfter has the answers of the collector name compared with what they would be asked with now, once its
@@ -526,4 +528,69 @@ func earliest(a, b time.Time) time.Time {
 		return b
 	}
 	return a
+}
+
+// Built returns, for each collector with a feed that says when it was built, when the oldest was that an answer in
+// use rests on. An answer about a subject that no stream names any more isn't in use. One without the stamp counts
+// from its own time, and a collector without answers from its current feed.
+//
+// A collector counts as having such a feed when the deployer's report or Feed says so, or when an answer of it carries
+// the stamp, so that a restarted manager says it before the deployer reports the collector. Until the hub has loaded
+// its records it tells nothing, since a current feed alone would seem younger than the answers that rest on older ones.
+//
+// shortcut: each scrape walks every record under the runtime's lock, which grows with the hub's records; keep the
+// oldest time per collector up to date as records come and go once hubs with many records show the cost.
+func (r *Runtime) Built() map[string]time.Time {
+	if !r.opts.Catalog.Synced() {
+		return nil
+	}
+	ops := r.opts.Catalog.Operations()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	inUse := map[playbook.Ref]bool{}
+	oldest := map[string]time.Time{} // of the answers in use, by collector
+	stamped := map[string]bool{}
+	for _, rec := range r.records {
+		if !isAnswer(rec) {
+			continue
+		}
+		used, seen := inUse[rec.Subject]
+		if !seen {
+			used = r.streamed(ops, rec.Subject)
+			inUse[rec.Subject] = used
+		}
+		if !used {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, rec.Annotations[records.AnnotationFeedsBuilt])
+		if err == nil {
+			stamped[rec.Source] = true
+		} else {
+			at = rec.Time
+		}
+		oldest[rec.Source] = earliest(oldest[rec.Source], at.UTC())
+	}
+	built := map[string]time.Time{}
+	for name, at := range oldest {
+		if st := r.collectors[name]; stamped[name] || st != nil && !builtOf(st.known).IsZero() {
+			built[name] = at
+		}
+	}
+	for name, st := range r.collectors {
+		if _, answered := oldest[name]; !answered {
+			if at := builtOf(st.known); !at.IsZero() {
+				built[name] = at
+			}
+		}
+	}
+	return built
+}
+
+// builtOf returns when the oldest of feeds was built; zero when none says.
+func builtOf(feeds map[string]collector.Feed) time.Time {
+	var oldest time.Time
+	for _, feed := range feeds {
+		oldest = earliest(oldest, feed.BuiltTime)
+	}
+	return oldest
 }

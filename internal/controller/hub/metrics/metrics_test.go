@@ -270,3 +270,65 @@ func TestTheTimesBeginWithTheLeader(t *testing.T) {
 	beats[0].Time = next
 	require.Equal(t, float64(next.Unix()), told()[fmt.Sprintf(key, "workloads")])
 }
+
+// The results and the decisions are each told as one series, once they say when they were last up to date.
+func TestTheResultsAndTheDecisionsAreToldOnceKnown(t *testing.T) {
+	var results, decisions time.Time
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
+		Results: func() time.Time { return results }, Decisions: func() time.Time { return decisions }})
+	const name = "vexplain_up_to_date_timestamp_seconds"
+	require.Empty(t, gather(t, m, name), "nothing is told before they know")
+
+	results, decisions = time.Unix(1_800_000_000, 0), time.Unix(1_800_000_060, 0)
+	require.Equal(t, map[string]float64{"cluster=,name=,part=results,": 1_800_000_000,
+		"cluster=,name=,part=decisions,": 1_800_000_060}, gather(t, m, name))
+}
+
+// Each part of each cluster that the registry knows is told, with the cluster and no name.
+func TestEachPartOfEachClusterIsTold(t *testing.T) {
+	reg := clusters.NewRegistry()
+	reg.See("cluster-b")
+	evidence := time.Unix(1_800_000_000, 0)
+	reg.Follow("cluster-b", map[clusters.Part]func() time.Time{
+		clusters.PartEvidence: func() time.Time { return evidence }})
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(), Registry: reg})
+	told := gather(t, m, "vexplain_up_to_date_timestamp_seconds")
+	require.Len(t, told, 2)
+	require.InDelta(t, float64(time.Now().Unix()), told["cluster=cluster-b,name=,part=reports,"], 5, "when it was seen")
+	require.Equal(t, float64(evidence.Unix()), told["cluster=cluster-b,name=,part=evidence,"])
+}
+
+// The known vulnerabilities are as old as the database behind them, also one from long before the leader began: its
+// own time is told, under the cluster of the collector's heartbeat on the hub. A collector without such a heartbeat
+// isn't told, and neither is its heartbeat from another cluster.
+func TestTheVulnerabilitiesAreAsOldAsTheyAre(t *testing.T) {
+	const cluster, matcher = "cluster-a", "vulnerabilities"
+	const name = "vexplain_up_to_date_timestamp_seconds"
+	start := time.Unix(1_800_000_000, 0)
+	built := start.Add(-8 * 24 * time.Hour)
+	renewed := start.Add(-time.Hour)
+	beats := []hub.Beat{{Cluster: cluster, Collector: matcher, Role: configv1alpha1.CollectorRoleHub, Time: renewed},
+		{Cluster: "cluster-b", Collector: matcher, Role: configv1alpha1.CollectorRoleSpoke, Time: renewed}}
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
+		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start },
+		Built: func() map[string]time.Time {
+			return map[string]time.Time{matcher: built, "unbeaten": built}
+		}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- m.Start(ctx) }()
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	// The collector's sign of life tells the start once Start stored it.
+	alive := fmt.Sprintf("cluster=%s,name=%s,part=collector,", cluster, matcher)
+	require.Eventually(t, func() bool { return gather(t, m, name)[alive] == float64(start.Unix()) },
+		5*time.Second, 10*time.Millisecond)
+
+	answers := map[string]float64{}
+	for key, v := range gather(t, m, name) {
+		if strings.HasSuffix(key, "part=answers,") {
+			answers[key] = v
+		}
+	}
+	told := fmt.Sprintf("cluster=%s,name=%s,part=answers,", cluster, matcher)
+	require.Equal(t, map[string]float64{told: float64(built.Unix())}, answers)
+}

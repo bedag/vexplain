@@ -151,3 +151,31 @@ func (p inPages) WatchWithContext(ctx context.Context, options metav1.ListOption
 func (p inPages) Watch(options metav1.ListOptions) (watch.Interface, error) {
 	return p.lw.WatchWithContext(context.Background(), options)
 }
+
+// Heard returns lw, which calls heard whenever its server says something: a list that succeeded, and each event of a
+// watch but an error. A bookmark is one too, which an API server sends every minute over a watch without changes.
+// Around InPages, a list is heard once, after its last page.
+func Heard(lw toolscache.ListerWatcher, heard func()) toolscache.ListerWatcher {
+	inner := toolscache.ToListerWatcherWithContext(lw)
+	return &toolscache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			list, err := inner.ListWithContext(ctx, options)
+			if err == nil {
+				heard()
+			}
+			return list, err
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			w, err := inner.WatchWithContext(ctx, options)
+			if err != nil {
+				return nil, err
+			}
+			return watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
+				if e.Type != watch.Error {
+					heard()
+				}
+				return e, true
+			}), nil
+		},
+	}
+}

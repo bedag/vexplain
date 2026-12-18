@@ -40,6 +40,9 @@ const (
 	AnnotationInputs = "vexplain.bedag.ch/inputs"
 	// AnnotationFeeds is on an answer: name=version of each feed it was computed with, sorted, comma-separated.
 	AnnotationFeeds = "vexplain.bedag.ch/feeds"
+	// AnnotationFeedsBuilt is on an answer: when the oldest of the feeds was built that it was computed with, in
+	// RFC 3339. An answer lacks it when none of them says when.
+	AnnotationFeedsBuilt = "vexplain.bedag.ch/feeds-built"
 	// AnnotationAnswer is on each record of an answer: type=digest of each record of the answer, sorted by type,
 	// comma-separated, so that an answer of which a record went, or was replaced by one of another answer, reads as
 	// missing.

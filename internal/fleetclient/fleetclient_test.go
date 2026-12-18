@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,4 +211,59 @@ func TestInPagesListsAgainInPagesAfterAContinueTokenExpired(t *testing.T) {
 		return o.ResourceVersion == "" && o.Continue == "" && o.Limit == PageSize
 	}), "a list again from the newest version, in pages: %+v", r.lists)
 	require.ElementsMatch(t, want, informer.GetStore().ListKeys())
+}
+
+// Heard hears an answer of the server alone: a list that works, once after its last page, and each event of a watch but
+// an error, a bookmark among them. Every event still reaches the watcher.
+func TestOnlyAnAnswerIsHeard(t *testing.T) {
+	var heard atomic.Int32
+	var refuse atomic.Bool // the list's second page is refused
+	page := func(next string) *fleetv1alpha1.ResultList {
+		return &fleetv1alpha1.ResultList{ListMeta: metav1.ListMeta{ResourceVersion: "7", Continue: next},
+			Items: []fleetv1alpha1.Result{{ObjectMeta: metav1.ObjectMeta{Name: "r-" + next}}}}
+	}
+	var lists atomic.Int32
+	events := watch.NewFakeWithChanSize(3, false)
+	lw := cache.ToListerWatcherWithContext(Heard(InPages(&cache.ListWatch{
+		ListWithContextFunc: func(_ context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			lists.Add(1)
+			if options.Continue == "" {
+				return page("next"), nil
+			}
+			if refuse.Load() {
+				return nil, apierrors.NewServiceUnavailable("the second page is refused")
+			}
+			return page(""), nil
+		},
+		WatchFuncWithContext: func(context.Context, metav1.ListOptions) (watch.Interface, error) {
+			return events, nil
+		},
+	}), func() { heard.Add(1) }))
+
+	_, err := lw.ListWithContext(t.Context(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, lists.Load(), "the list took two pages")
+	require.EqualValues(t, 1, heard.Load(), "a list is heard once")
+	refuse.Store(true)
+	_, err = lw.ListWithContext(t.Context(), metav1.ListOptions{})
+	require.Error(t, err)
+	require.EqualValues(t, 1, heard.Load(), "a list that is refused isn't heard")
+
+	w, err := lw.WatchWithContext(t.Context(), metav1.ListOptions{})
+	require.NoError(t, err)
+	defer w.Stop()
+	events.Add(page(""))
+	events.Action(watch.Bookmark, page(""))
+	events.Error(&metav1.Status{Status: metav1.StatusFailure, Code: 410, Reason: metav1.StatusReasonGone})
+	var types []watch.EventType
+	for range 3 {
+		select {
+		case e := <-w.ResultChan():
+			types = append(types, e.Type)
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "an event didn't reach the watcher")
+		}
+	}
+	require.Equal(t, []watch.EventType{watch.Added, watch.Bookmark, watch.Error}, types)
+	require.EqualValues(t, 3, heard.Load(), "the event and the bookmark are heard, the error isn't")
 }

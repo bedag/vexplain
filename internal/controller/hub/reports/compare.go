@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -57,6 +58,7 @@ var managed = client.MatchingLabels{ManagedByLabel: ManagedBy}
 // the others and is a look all the same, since it read every list whole before it wrote: it deletes, and returns the
 // refusals. One whose write fails otherwise stops there, deletes nothing, and is no look.
 func (b *Builder) compare(ctx context.Context) error {
+	started := time.Now()
 	c := b.opts.Client
 	resources, err := b.results(ctx)
 	if err != nil {
@@ -90,9 +92,9 @@ func (b *Builder) compare(ctx context.Context) error {
 	}
 	w.log(ctx)
 	if len(w.refused) > 0 {
-		return b.refused(w)
+		return b.refused(w, started)
 	}
-	b.succeeded(w)
+	b.succeeded(w, started)
 	return nil
 }
 
@@ -143,19 +145,28 @@ func (b *Builder) failed(w *writer, err error) error {
 // a run was writing goes, and the next comparison creates it again a few seconds later, but no report keeps a stale
 // pass. Queueing the cluster after Quiet too, as a successful comparison with new orphans does, would retry a report
 // refused for good every few seconds, whatever the backoff.
-func (b *Builder) refused(w *writer) error {
+//
+// A comparison that started at started and whose refusals are all for good, of reports invalid or too large, wrote all
+// that the cluster takes, so the reports are up to date as of then. A report changed since it was read is not refused
+// for good: the next comparison writes it.
+func (b *Builder) refused(w *writer, started time.Time) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.seen, b.orphans = nil, w.orphans
+	if !slices.ContainsFunc(w.refused, apierrors.IsConflict) {
+		b.caughtUp(started)
+	}
 	return errors.Join(w.refused...)
 }
 
-// succeeded keeps what the comparison of w left. A new orphan queues the cluster again once its results have been
-// quiet, so that the second look comes soon; a report that waits for its namespace, once a drift has passed, so that
-// it comes within a drift of the namespace.
-func (b *Builder) succeeded(w *writer) {
+// succeeded keeps what the comparison of w, which started at started, left, and takes its start as the time at which
+// the reports were last up to date, since a result that changed during it isn't in them yet. A new orphan queues the
+// cluster again once its results have been quiet, so that the second look comes soon; a report that waits for its
+// namespace, once a drift has passed, so that it comes within a drift of the namespace.
+func (b *Builder) succeeded(w *writer, started time.Time) {
 	b.mu.Lock()
 	b.seen, b.orphans = w.kept, w.orphans
+	b.caughtUp(started)
 	b.mu.Unlock()
 	if len(w.orphans) > 0 {
 		b.queue.AddAfter(w.cluster, b.opts.Quiet)
@@ -166,15 +177,23 @@ func (b *Builder) succeeded(w *writer) {
 }
 
 // drifted says whether to compare the cluster's reports again: its labelled reports went, came or changed since its
-// last successful comparison, it has had none, or its reports can't be listed. It lists them by their metadata.
+// last successful comparison, it has had none, or its reports can't be listed. It lists them by their metadata. A look
+// that finds none of these while no change waits and no comparison runs takes its start as the time at which the
+// reports were last up to date: a comparison takes the changes over as it starts, so one that hangs would otherwise
+// look like no change.
 func (b *Builder) drifted(ctx context.Context) bool {
+	started := time.Now()
 	held, err := versions(ctx, b.opts.Client)
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "Could not list the cluster's reports by their metadata", "cluster", b.opts.Cluster)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return err != nil || b.seen == nil || !maps.Equal(held, b.seen)
+	drifted := err != nil || b.seen == nil || !maps.Equal(held, b.seen)
+	if !drifted && b.changes == nil && !b.comparing {
+		b.caughtUp(started)
+	}
+	return drifted
 }
 
 // DeleteManaged deletes every ResourceReport and ClusterResourceReport that c holds labelled

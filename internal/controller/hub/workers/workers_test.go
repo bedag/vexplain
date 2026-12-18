@@ -17,6 +17,8 @@ limitations under the License.
 package workers_test
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -28,6 +30,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,6 +41,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/reports"
 	"github.com/bedag/vexplain/internal/controller/hub/workers"
 	"github.com/bedag/vexplain/internal/remote"
@@ -408,6 +412,35 @@ var _ = Describe("The workers of the Spokes", func() {
 		Expect(heartbeatOf(c.name, name)()).To(BeNil(), "the Spoke-role heartbeat")
 		Expect(heartbeatOf(c.name, "scanner")()).NotTo(BeNil(), "the Hub-role heartbeat, which the hub's own writer keeps")
 	})
+
+	It("tells the times of a Spoke that is never Ready from its first reconcile on", func() {
+		c := newCluster("cluster-b")
+		newSpoke(c.name)
+		seen := seenOf(c.name)
+		Expect(seen).To(HaveKeyWithValue(clusters.PartReports, seen[clusters.PartEvidence]))
+		Consistently(func() map[clusters.Part]time.Time { return registry.UpToDate()[c.name] }, quietFor, waitPoll).
+			Should(Equal(seen))
+	})
+
+	It("lets a cluster that refuses to list its Namespaces fall behind, though its records are copied as before", func() {
+		refusing, heard := newCluster("cluster-b"), newCluster("cluster-c")
+		connector.set(refusing.name, func() (remote.Clients, error) {
+			return remote.Clients{Kube: noNamespaces{kube}, Cluster: &trackedCluster{WithWatch: refusing.spoke, c: refusing},
+				Discovery: kubeDiscovery}, nil
+		})
+		seen := map[string]time.Time{}
+		for _, c := range []*testCluster{refusing, heard} {
+			newSpoke(c.name)
+			seen[c.name] = seenOf(c.name)[clusters.PartEvidence]
+			ready(c.name)
+			expectCopy(c.name, c.put("sha256:aa11"))
+		}
+		evidence := func(cluster string) func() time.Time {
+			return func() time.Time { return registry.UpToDate()[cluster][clusters.PartEvidence] }
+		}
+		Eventually(evidence(heard.name), waitTimeout, waitPoll).Should(BeTemporally(">", seen[heard.name]))
+		Consistently(evidence(refusing.name), quietFor, waitPoll).Should(Equal(seen[refusing.name]))
+	})
 })
 
 // fleetImages writes a heartbeat of the cluster's workloads collector into the hub, which introduces the images as
@@ -494,4 +527,33 @@ func namespaceLabels(cluster, namespace string) func() map[string]string {
 		set, _ := registry.NamespaceLabels(cluster, namespace)
 		return set
 	}
+}
+
+// seenOf waits until the registry tells the times of the cluster, and returns them.
+func seenOf(cluster string) map[clusters.Part]time.Time {
+	GinkgoHelper()
+	var seen map[clusters.Part]time.Time
+	Eventually(func() map[clusters.Part]time.Time {
+		seen = registry.UpToDate()[cluster]
+		return seen
+	}, waitTimeout, waitPoll).Should(HaveLen(2))
+	return seen
+}
+
+// noNamespaces is the Kube of a cluster that refuses the list and the watch of its Namespaces.
+type noNamespaces struct{ client.WithWatch }
+
+func (n noNamespaces) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if list.GetObjectKind().GroupVersionKind().Kind == "NamespaceList" {
+		return apierrors.NewForbidden(corev1.Resource("namespaces"), "", errors.New("the hub may not list them"))
+	}
+	return n.WithWatch.List(ctx, list, opts...)
+}
+
+func (n noNamespaces) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface,
+	error) {
+	if list.GetObjectKind().GroupVersionKind().Kind == "NamespaceList" {
+		return nil, apierrors.NewForbidden(corev1.Resource("namespaces"), "", errors.New("the hub may not watch them"))
+	}
+	return n.WithWatch.Watch(ctx, list, opts...)
 }

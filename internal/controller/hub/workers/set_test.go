@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -65,6 +66,7 @@ func receive[T any](t *testing.T, c <-chan T) T {
 }
 
 const (
+	failing       = "failing"
 	testSpoke     = "cluster-b"
 	testClusterID = "11111111-2222-4333-8444-555555555555"
 )
@@ -104,6 +106,21 @@ func reconcile(t *testing.T, r *Reconciler) {
 	require.NoError(t, err)
 }
 
+// A worker of a part that can't say when it was last up to date would leave its part at the time the hub first saw the
+// Spoke: each part has a worker, and each worker of a part says it.
+func TestEachPartHasWorkersThatSayWhenItWasUpToDate(t *testing.T) {
+	r := &Reconciler{Registry: clusters.NewRegistry()}
+	parts := map[clusters.Part]bool{}
+	for _, w := range r.workersOf(testSpoke, remote.Clients{}) {
+		if w.part != "" {
+			_, ok := w.run.(upToDate)
+			require.True(t, ok, w.name)
+			parts[w.part] = true
+		}
+	}
+	require.Equal(t, map[clusters.Part]bool{clusters.PartEvidence: true, clusters.PartReports: true}, parts)
+}
+
 // A worker whose Start fails ends its set: the set's other worker stops, the Spoke comes back after its back-off,
 // which grows with each failure, and its set starts again. A set that ran longer than the last retry interval failed
 // anew, and so does a Spoke that is gone: their back-off starts over.
@@ -115,12 +132,12 @@ func TestAFailedWorkerEndsItsSetWhichStartsAgainAfterItsBackOff(t *testing.T) {
 	r, spoke, c := newTestReconciler(t, t.Context(), func(string, remote.Clients) []worker {
 		round := rounds.Add(1)
 		return []worker{
-			{"steady", runner(func(ctx context.Context) error {
+			{"steady", "", runner(func(ctx context.Context) error {
 				<-ctx.Done()
 				stopped <- fmt.Sprint("steady ", round)
 				return nil
 			})},
-			{"failing", runner(func(ctx context.Context) error {
+			{failing, "", runner(func(ctx context.Context) error {
 				select {
 				case err := <-fail:
 					return err
@@ -178,7 +195,7 @@ func TestASetWithholdsTheSpokesTokensFromItsWorkersLogs(t *testing.T) {
 	}, funcr.Options{}))
 	logged := make(chan struct{})
 	r, _, _ := newTestReconciler(t, parent, func(string, remote.Clients) []worker {
-		return []worker{{"echo", runner(func(ctx context.Context) error {
+		return []worker{{"echo", "", runner(func(ctx context.Context) error {
 			logf.FromContext(ctx).Error(errors.New("the cluster refused the token "+token), "Could not copy a record")
 			close(logged)
 			<-ctx.Done()
@@ -206,9 +223,8 @@ func TestASetWithholdsTheSpokesTokensFromItsWorkersLogs(t *testing.T) {
 func TestTheCollectorsOfASpokeGoWhenItsSetStops(t *testing.T) {
 	var r *Reconciler
 	r, spoke, c := newTestReconciler(t, t.Context(), func(name string, _ remote.Clients) []worker {
-		return []worker{{"heartbeats", runner(func(ctx context.Context) error {
-			r.Registry.SetCollector(name, configv1alpha1.CollectorRoleSpoke, "workloads",
-				&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
+		return []worker{{"heartbeats", "", runner(func(ctx context.Context) error {
+			noteWorkloads(r, name)
 			<-ctx.Done()
 			return nil
 		})}}
@@ -232,10 +248,9 @@ func TestTheCollectorsOfASpokeGoWhenItsSetStops(t *testing.T) {
 func TestALateNoteDoesNotRestoreACollectorOfAStoppedSet(t *testing.T) {
 	var r *Reconciler
 	r, spoke, c := newTestReconciler(t, t.Context(), func(name string, _ remote.Clients) []worker {
-		return []worker{{"late-note", runner(func(ctx context.Context) error {
+		return []worker{{"late-note", "", runner(func(ctx context.Context) error {
 			<-ctx.Done()
-			r.Registry.SetCollector(name, configv1alpha1.CollectorRoleSpoke, "workloads",
-				&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
+			noteWorkloads(r, name)
 			return nil
 		})}}
 	})
@@ -244,4 +259,124 @@ func TestALateNoteDoesNotRestoreACollectorOfAStoppedSet(t *testing.T) {
 	require.NoError(t, c.Update(t.Context(), spoke))
 	reconcile(t, r)
 	require.Empty(t, r.Registry.Collectors())
+}
+
+// behind is a worker of the part evidence whose time the test sets, and which catches up as it stops, as a copier that
+// drains its queue.
+type behind struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (b *behind) Start(ctx context.Context) error {
+	<-ctx.Done()
+	b.set(time.Now())
+	return nil
+}
+
+func (b *behind) UpToDate() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.at
+}
+
+func (b *behind) set(at time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.at = at
+}
+
+// A set that stops while its copier is behind, as when the cluster's token is renewed in the middle of
+// a backlog, or as a worker's error ends it, leaves the time where it was, though the stopped copier drains its queue.
+// The time moves once the next set's copier is through.
+func TestASetThatStopsBehindStaysBehind(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fail := make(chan error)
+		copiers := make(chan *behind, 3)
+		r, spoke, c := newTestReconciler(t, t.Context(), func(string, remote.Clients) []worker {
+			b := &behind{}
+			copiers <- b
+			return []worker{{"copier", clusters.PartEvidence, b},
+				{failing, "", runner(func(ctx context.Context) error {
+					select {
+					case err := <-fail:
+						return err
+					case <-ctx.Done():
+						return nil
+					}
+				})}}
+		})
+		evidence := func() time.Time { return r.Registry.UpToDate()[testSpoke][clusters.PartEvidence] }
+		// through has the copier of the running set catch up now, a minute after the set started.
+		through := func() time.Time {
+			b := receive(t, copiers)
+			time.Sleep(time.Minute)
+			at := time.Now()
+			b.set(at)
+			require.Equal(t, at, evidence(), "the copier is through")
+			return at
+		}
+
+		reconcile(t, r)
+		caughtUp := through()
+		time.Sleep(10 * time.Minute)
+		spoke.Status.TokenExpirationTime = &metav1.Time{Time: time.Now().Add(time.Hour)}
+		require.NoError(t, c.Update(t.Context(), spoke))
+		reconcile(t, r)
+		synctest.Wait()
+		require.Equal(t, caughtUp, evidence(), "after the renewed token")
+		caughtUp = through()
+
+		time.Sleep(10 * time.Minute)
+		fail <- errors.New("the worker broke")
+		synctest.Wait()
+		require.Equal(t, caughtUp, evidence(), "after the worker's error")
+		require.Equal(t, testSpoke, receive(t, r.ended).Object.GetName())
+		reconcile(t, r)
+		synctest.Wait()
+		require.Equal(t, caughtUp, evidence(), "after the set started again")
+		through()
+	})
+}
+
+// A note that is still in flight as the workers of a set that a worker's error ended stop can't put a Collector back.
+func TestALateNoteDoesNotRestoreACollectorOfAFailedSet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r *Reconciler
+		fail := make(chan error)
+		r, _, _ = newTestReconciler(t, t.Context(), func(name string, _ remote.Clients) []worker {
+			return []worker{{"late-note", "", runner(func(ctx context.Context) error {
+				<-ctx.Done()
+				noteWorkloads(r, name)
+				return nil
+			})}, {failing, "", runner(func(context.Context) error { return <-fail })}}
+		})
+		reconcile(t, r)
+		fail <- errors.New("the worker broke")
+		synctest.Wait()
+		require.Empty(t, r.Registry.Collectors())
+	})
+}
+
+// noteWorkloads holds a Collector workloads of the cluster named in r's registry, as the writer of its heartbeats notes
+// it.
+func noteWorkloads(r *Reconciler, name string) {
+	r.Registry.SetCollector(name, configv1alpha1.CollectorRoleSpoke, "workloads",
+		&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
+}
+
+// A worker that returns at once, while the set still starts the following ones, can't race them for the set's record
+// of the workers that run, which -race tells.
+func TestAWorkerThatReturnsAtOnceDoesNotRaceTheSetsStart(t *testing.T) {
+	r, _, _ := newTestReconciler(t, t.Context(), func(string, remote.Clients) []worker {
+		ws := []worker{{"quick", "", runner(func(context.Context) error { return nil })}}
+		for i := range 20 {
+			ws = append(ws, worker{fmt.Sprintf("steady-%d", i), "", runner(func(ctx context.Context) error {
+				<-ctx.Done()
+				return nil
+			})})
+		}
+		return ws
+	})
+	reconcile(t, r)
 }

@@ -17,17 +17,23 @@ limitations under the License.
 package operations_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/controller/hub"
+	"github.com/bedag/vexplain/internal/controller/hub/operations"
+	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
+	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -622,3 +628,179 @@ func (e *env) renewsAt(at time.Time, cs ...hubCollector) {
 		e.runtime.Beat(c.Name, "", at)
 	}
 }
+
+// olderDB and newerDB are vulnerability databases of vulnerabilities that say when they were built, three days and one
+// day before the clock of the tests starts.
+var (
+	olderDB = collector.Feed{Name: movedDB.Name, Version: "2026-12-01", BuiltTime: t0.Add(-72 * time.Hour)}
+	newerDB = collector.Feed{Name: movedDB.Name, Version: "2026-12-03", BuiltTime: t0.Add(-24 * time.Hour)}
+)
+
+// datedEnv returns an env whose vulnerabilities declares olderDB, and the vulnerabilities, renewed: three images run,
+// and each has its answer of match.
+func datedEnv(t *testing.T) (*env, hubCollector) {
+	t.Helper()
+	matching := collectorOf(vulnerabilities, declaredBy(vulnerabilitiesDeclared().Capabilities, olderDB))
+	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
+	e.renews(matching)
+	require.Equal(t, map[string]time.Time{vulnerabilities: olderDB.BuiltTime}, e.runtime.Built(),
+		"a collector without answers counts from its current feed")
+	for i := range 3 {
+		e.runs(t, imageOf(i))
+	}
+	e.answerCalls(t, 0, 6)
+	e.requireCalls(t, 6)
+	return e, matching
+}
+
+// waitBuilt waits until the answers of vulnerabilities rest on a database built at want.
+func (e *env) waitBuilt(t *testing.T, want time.Time) {
+	t.Helper()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.Equal(collect, map[string]time.Time{vulnerabilities: want}, e.runtime.Built())
+	}, wait, poll)
+}
+
+// requireStamped waits until the answer of match about subject is stamped with the database built at built.
+func (e *env) requireStamped(t *testing.T, subject playbook.Ref, built time.Time) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		got, ok := e.get(t, e.nameOf(vulnerabilities, vulnerablePackages, subject))
+		return ok && got.Annotations[records.AnnotationFeedsBuilt] == built.Format(time.RFC3339)
+	}, wait, poll, "the answer about %s isn't stamped with %s", subject.Name, built)
+}
+
+// The answers of a collector are as old as the oldest database that an answer in use rests on: of three answers with
+// two databases, the older one's time. Once the answer that rests on it is renewed, or its image runs nowhere any more,
+// the newer one's.
+func TestTheOldestDatabaseInUseCounts(t *testing.T) {
+	// moved has two of the three answers asked again with newerDB, and returns the env.
+	moved := func(t *testing.T) *env {
+		e, matching := datedEnv(t)
+		e.waitBuilt(t, olderDB.BuiltTime)
+		e.declares(matching, newerDB)
+		e.runtime.Feed(vulnerabilities, newerDB, []collector.Ref{collector.Ref(imageOf(1)), collector.Ref(imageOf(2))})
+		e.answerCalls(t, 6, 8)
+		e.requireCalls(t, 8)
+		for i := 1; i < 3; i++ {
+			e.requireStamped(t, imageOf(i), newerDB.BuiltTime)
+		}
+		e.waitBuilt(t, olderDB.BuiltTime)
+		return e
+	}
+
+	t.Run("renewed", func(t *testing.T) {
+		e := moved(t)
+		e.runtime.Feed(vulnerabilities, newerDB, []collector.Ref{collector.Ref(imageOf(0))})
+		e.answerCalls(t, 8, 9)
+		e.waitBuilt(t, newerDB.BuiltTime)
+	})
+	t.Run("runs nowhere", func(t *testing.T) {
+		e := moved(t)
+		ran, err := records.FleetEvidence(presenceOf(imageOf(0)), workloads, local)
+		require.NoError(t, err)
+		require.NoError(t, e.api.Delete(t.Context(), ran))
+		e.waitBuilt(t, newerDB.BuiltTime)
+	})
+}
+
+// An answer asked right after the collector told of a new database, before a heartbeat brought it into the catalog,
+// carries the new database's time, though its versions are still the older ones. Once the collector restarts with an
+// older database, which the deployer reports, the next answer carries the older time.
+func TestAnAnswerRightAfterAnUpdateHasTheNewTime(t *testing.T) {
+	matching := collectorOf(vulnerabilities, declaredBy(vulnerabilitiesDeclared().Capabilities, olderDB))
+	e := newEnv(t, collectorOf(scanner, scannerDeclared()), matching)
+	e.renews(matching)
+	e.runs(t, image)
+	e.answerCalls(t, 0, 2)
+	e.requireStamped(t, image, olderDB.BuiltTime)
+
+	e.runtime.Feed(vulnerabilities, newerDB, nil)
+	e.answerCalls(t, 2, 3)
+	e.requireCalls(t, 3)
+	e.requireStamped(t, image, newerDB.BuiltTime)
+	e.waitBuilt(t, newerDB.BuiltTime)
+
+	e.clock.Step(time.Minute)
+	e.runtime.Sync(matching.Collector, matching.declared) // restarted with olderDB
+	e.renews(matching)
+	_, _, err := e.store.Put(t.Context(), scanner, sbomOf(image, "openssl", "zlib"), "", scanned())
+	require.NoError(t, err)
+	e.answerCalls(t, 3, 4)
+	e.requireCalls(t, 4)
+	e.requireStamped(t, image, olderDB.BuiltTime)
+	e.waitBuilt(t, olderDB.BuiltTime)
+}
+
+// Answers that fail to be renewed after the database moved on keep their age: the time stays the older database's.
+func TestAnswersThatFailToBeRenewedKeepTheirAge(t *testing.T) {
+	e, matching := datedEnv(t)
+	e.declares(matching, newerDB)
+	e.runtime.Feed(vulnerabilities, newerDB, nil)
+	for i := 6; i < 9; i++ {
+		e.invoker.call(t, i).end(unavailable)
+	}
+	e.requireCalls(t, 9)
+	require.Never(t, func() bool { return !e.runtime.Built()[vulnerabilities].Equal(olderDB.BuiltTime) }, quiet, poll,
+		"the time moved on though no answer was renewed")
+}
+
+// The stamps outlive the runtime: a second runtime over the same hub says the same, before it has asked anything, and
+// before the deployer has reported the collector to it.
+func TestAfterARestartTheStampsSayIt(t *testing.T) {
+	e, matching := datedEnv(t)
+	e.declares(matching, newerDB)
+	e.runtime.Feed(vulnerabilities, newerDB, []collector.Ref{collector.Ref(imageOf(1))})
+	e.answerCalls(t, 6, 7)
+	e.requireStamped(t, imageOf(1), newerDB.BuiltTime)
+
+	invoker := &fakeInvoker{}
+	second := operations.New(operations.Options{
+		Pool: invoker, Catalog: e.catalog, Bodies: hub.NewBodies(e.api), Store: e.store,
+		Collectors: collectorsOf(t),
+		Context:    func(context.Context) (*collectorv1alpha2.Context, error) { return clusterContext, nil },
+		Readers:    func(string, playbook.Ref) []engine.Key { return nil },
+		Queue:      func([]engine.Key) {},
+		Clock:      e.clock,
+	})
+	index(t, e.api, second)
+	require.Equal(t, map[string]time.Time{vulnerabilities: olderDB.BuiltTime}, second.Built())
+	require.Equal(t, e.runtime.Built(), second.Built())
+	require.Zero(t, invoker.count())
+}
+
+// An answer from before the stamp counts from its own time, and the runtime asks nothing again because it lacks the
+// stamp. Until the hub has loaded its records, nothing is told, since the current feed alone would seem younger.
+func TestAnAnswerFromBeforeTheStampCountsFromItsOwnTime(t *testing.T) {
+	scanning := collectorOf(scanner, scannerDeclared())
+	matching := collectorOf(vulnerabilities, declaredBy(vulnerabilitiesDeclared().Capabilities, olderDB))
+	e := envOf(t, scanning, matching)
+	e.runs(t, image)
+	input, digest, err := e.store.Put(t.Context(), scanner, sbomOf(image, "openssl"), "", scanned())
+	require.NoError(t, err)
+	given := t0.Add(-2 * time.Hour)
+	_, _, err = e.store.Put(t.Context(), vulnerabilities, at(vulnerableOf(image), given), "", map[string]string{
+		records.AnnotationInputs: inputsDigest(input + "=" + digest), records.AnnotationFeeds: feedsOf(olderDB),
+	})
+	require.NoError(t, err)
+	require.Empty(t, e.runtime.Built(), "the current feed is told before the hub has loaded the answer")
+
+	e.load(t)
+	e.renews(scanning, matching)
+	e.waitBuilt(t, given)
+	e.requireCalls(t, 0)
+}
+
+// A feed that doesn't say when it was built, as the triage collector's, leaves its collector out, as one without any
+// feed: neither their answers nor their feeds tell an age.
+func TestAFeedWithoutATimeIsLeftOut(t *testing.T) {
+	e := newEnv(t, collectorOf(scanner, scannerDeclared()), collectorOf(vulnerabilities, vulnerabilitiesDeclared()))
+	require.Empty(t, e.runtime.Built())
+	e.runs(t, image)
+	e.answerCalls(t, 0, 2)
+	e.stored(t, e.nameOf(vulnerabilities, vulnerablePackages, image))
+	require.Never(t, func() bool { return len(e.runtime.Built()) > 0 }, quiet, poll, "a collector is told")
+}
+
+// feedsOf returns the stamp of an answer computed with feed alone.
+func feedsOf(feed collector.Feed) string { return feed.Name + "=" + feed.Version }

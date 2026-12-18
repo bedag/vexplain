@@ -97,9 +97,10 @@ type Options struct {
 // and a collector gets at most as many at once as its Collector's maxConcurrentOperations says, 4 when it says
 // nothing: RESOURCE_EXHAUSTED halves that, to one at least, and each answer raises it by one again. An answer counts
 // once its stream ended without an error, and is written whole or not at all, in place of the collector's records of
-// the operation's types about the subject, stamped with records.AnnotationInputs, records.AnnotationFeeds and
-// records.AnnotationAnswer. A failure, a status other than OK, a stream that broke or a refused record, stores
-// nothing, and the ask is asked again after a minute, twice as long after each failure that follows, an hour at most.
+// the operation's types about the subject, stamped with records.AnnotationInputs, records.AnnotationFeeds,
+// records.AnnotationFeedsBuilt and records.AnnotationAnswer. A failure, a status other than OK, a stream that broke or
+// a refused record, stores nothing, and the ask is asked again after a minute, twice as long after each failure that
+// follows, an hour at most.
 //
 // It keeps the answers current, as upkeep.go says: it asks an answer again before it reaches its maximum age, when an
 // input or a feed changes, and when either changed while it couldn't hear of it, after a start or while the
@@ -155,10 +156,11 @@ type collectorState struct {
 	limit, running int
 	freed          chan struct{}
 	// grace is how long its heartbeat stays fresh after a renewal, as it declares it; 0 before the deployer's first
-	// report. known are the versions of its feeds, by name, as the deployer last reported them or Feed heard them
-	// since while the runtime ran; nil before the first report.
+	// report. known are its feeds, by name, as the deployer last reported them or Feed heard them since while the
+	// runtime ran; nil before the first report. Their times stamp the answers: the catalog learns of a new feed only
+	// with the next heartbeat, after Feed has asked again.
 	grace time.Duration
-	known map[string]string
+	known map[string]collector.Feed
 }
 
 // New returns a runtime that asks through opts.

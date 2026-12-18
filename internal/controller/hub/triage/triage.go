@@ -33,6 +33,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -112,36 +113,38 @@ const finalizer = "triage.vexplain.bedag.ch/investigation"
 // Investigation again, the Assessment controller, which hands the cases out and says what counts of each, and the
 // Verdict controller, which counts what each Verdict decides. It reads the Playbooks, the OperatorConfig, the
 // Assessments and the Verdicts through the manager's cache, and the Assessments of a playbook, which a pass must read as
-// they are, through its API reader.
-func Register(mgr ctrl.Manager, o Options) error {
+// they are, through its API reader. It returns when the decisions were last up to date: when last no Investigation,
+// Assessment or Verdict was left to take up, and zero until the three controllers run.
+func Register(mgr ctrl.Manager, o Options) (upToDate func() time.Time, err error) {
 	switch {
 	case o.Hub == nil:
-		return errors.New("the triage controller needs a client of the hub API server")
+		return nil, errors.New("the triage controller needs a client of the hub API server")
 	case o.Evidence == nil:
-		return errors.New("the triage controller needs an evidence reader")
+		return nil, errors.New("the triage controller needs an evidence reader")
 	case o.Clock == nil:
-		return errors.New("the triage controller needs a clock")
+		return nil, errors.New("the triage controller needs a clock")
 	case o.Ledger == nil:
-		return errors.New("the triage controller needs the ledger")
+		return nil, errors.New("the triage controller needs the ledger")
 	case o.A2A == nil:
-		return errors.New("the triage controller needs an A2A client")
+		return nil, errors.New("the triage controller needs an A2A client")
 	case o.OperatorNamespace == "":
 		// To a cache, "" means every namespace.
-		return errors.New("the operator namespace is empty")
+		return nil, errors.New("the operator namespace is empty")
 	}
 	warnOfMissingAddresses(mgr.GetLogger().WithName("triage"), o)
-	if err := registerVerdicts(mgr); err != nil {
-		return fmt.Errorf("set up the Verdict controller: %w", err)
+	q := newQueues(investigationController, assessmentController, verdictController)
+	if err := registerVerdicts(mgr, q); err != nil {
+		return nil, fmt.Errorf("set up the Verdict controller: %w", err)
 	}
-	if err := registerAssessments(mgr, o); err != nil {
-		return fmt.Errorf("set up the Assessment controller: %w", err)
+	if err := registerAssessments(mgr, o, q); err != nil {
+		return nil, fmt.Errorf("set up the Assessment controller: %w", err)
 	}
 	r := &reconciler{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o}
 	events := make(chan event.GenericEvent)
 	if err := mgr.Add(r.ticker(events)); err != nil {
-		return fmt.Errorf("add the tick of the Investigations: %w", err)
+		return nil, fmt.Errorf("add the tick of the Investigations: %w", err)
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	err = ctrl.NewControllerManagedBy(mgr).
 		// The controller's own status writes start no reconcile: a spec that changed, or a deletion, does.
 		For(&triagev1alpha1.Investigation{}, builder.WithPredicates(predicate.Or(
 			predicate.GenerationChangedPredicate{}, predicate.NewPredicateFuncs(deleting)))).
@@ -153,8 +156,13 @@ func Register(mgr ctrl.Manager, o Options) error {
 		// An Assessment that the agent judged, or that someone deleted, changes what its Investigation counts.
 		Watches(&triagev1alpha1.Assessment{}, handler.EnqueueRequestsFromMapFunc(investigationOfAssessment)).
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
-		Named("triage-investigation").
+		WithOptions(controller.Options{NewQueue: q.newQueue}).
+		Named(investigationController).
 		Complete(r)
+	if err != nil {
+		return nil, err
+	}
+	return q.upToDate, nil
 }
 
 // warnOfMissingAddresses says once, at start, which address that the hand-outs need the manager runs without: its cases

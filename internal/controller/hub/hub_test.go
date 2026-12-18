@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -63,6 +64,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
@@ -1029,6 +1031,63 @@ func TestTheLoadWaitsForTheListedVersion(t *testing.T) {
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
 }
 
+// The results are up to date once no record is left to index and no run to make. A run that hangs and a record that
+// fails to be indexed hold the time, and nothing is told while the hub loads its records.
+func TestTheResultsAreUpToDateOnceNothingIsLeftToJudge(t *testing.T) {
+	config, c := serveBeating(t)
+	grants := grantsOf(viewer, viewerGrants)
+	require.NoError(t, c.Create(t.Context(), grants))
+	bodies := &stalling{Bodies: NewBodies(c)}
+	release := bodies.envelopes.hold()
+	h, _ := startHub(t, config, Options{Bodies: bodies})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	require.Eventually(t, func() bool { return bodies.envelopes.waiting.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
+	require.Never(t, func() bool { return !h.UpToDate().IsZero() }, 300*time.Millisecond, 10*time.Millisecond,
+		"a time while the load waits")
+	release()
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+	requireUpToDateNow(t, h, "nothing is left to judge")
+
+	release = bodies.records.hold()
+	changed := time.Now()
+	grants.Data.Raw = []byte(broadGrants)
+	require.NoError(t, c.Update(t.Context(), grants))
+	require.Eventually(t, func() bool { return bodies.records.waiting.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
+	requireStands(t, h, changed, "a run hangs")
+	release()
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+	requireUpToDateNow(t, h, "the run that hung is done")
+
+	bodies.failing.Store(true)
+	changed = time.Now()
+	grants.Data.Raw = []byte(viewerGrants)
+	require.NoError(t, c.Update(t.Context(), grants))
+	require.Eventually(t, func() bool { return bodies.failures.Load() > 1 }, 10*time.Second, 10*time.Millisecond)
+	requireStands(t, h, changed, "a record can't be indexed")
+	bodies.failing.Store(false)
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+	requireUpToDateNow(t, h, "the record is indexed")
+}
+
+// requireUpToDateNow waits until h is up to date now, for why.
+func requireUpToDateNow(t *testing.T, h *Hub, why string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		now := time.Now()
+		return !h.UpToDate().Before(now)
+	}, 10*time.Second, 10*time.Millisecond, why)
+}
+
+// requireStands requires that h's time stands, for why: it stays before now, and no earlier than changed.
+func requireStands(t *testing.T, h *Hub, changed time.Time, why string) {
+	t.Helper()
+	now := time.Now()
+	require.Never(t, func() bool {
+		at := h.UpToDate()
+		return at.Before(changed) || !at.Before(now)
+	}, 300*time.Millisecond, 10*time.Millisecond, "%s: the time moves on, or stands before the change", why)
+}
+
 // A worker whose context ended hands no item on: each would fail, and be logged, as the hub stops.
 func TestTheWorkersStopQuietlyOnceTheContextEnds(t *testing.T) {
 	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
@@ -1043,6 +1102,53 @@ func TestTheWorkersStopQuietlyOnceTheContextEnds(t *testing.T) {
 		return 0, ctx.Err()
 	})
 	require.Zero(t, handled)
+}
+
+// A run whose kept results the hub refused for good did all that it can: the queue counts it as processed, so that the
+// time moves on, and hands it out again at the next expiry of what it read, if anything it read expires. Any other
+// error is tried again.
+func TestARunThatEndsInRefusalsAloneIsProcessed(t *testing.T) {
+	refusal := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), "r", nil)
+	refused := func(after time.Duration) error { return &engine.RefusedError{Refusals: []error{refusal}, After: after} }
+	for name, tc := range map[string]struct {
+		err     error
+		retry   bool
+		expires bool
+	}{
+		"refusals alone":                   {err: refused(time.Hour), expires: true},
+		"refusals alone, nothing expiring": {err: refused(0)},
+		"another error":                    {err: errors.New("the hub API server doesn't answer"), retry: true},
+		"refusals and another error":       {err: errors.Join(refused(0), errUnavailable), retry: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := ctrlutil.NewIdleQueue("", workqueue.DefaultTypedControllerRateLimiter[string]())
+				defer q.ShutDown()
+				var runs atomic.Int32
+				go work(t.Context(), q, "A run failed, trying again", func(context.Context, string) (time.Duration, error) {
+					if runs.Add(1) == 1 {
+						return time.Minute, tc.err // the error's time counts, not this one
+					}
+					return 0, nil
+				})
+				q.Add("run")
+				time.Sleep(time.Minute)
+				if tc.retry {
+					require.EqualValues(t, 2, runs.Load(), "the run is tried again")
+					return
+				}
+				require.EqualValues(t, 1, runs.Load())
+				require.Equal(t, time.Now(), q.LastEmpty(), "the time moves on")
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				if !tc.expires {
+					require.EqualValues(t, 1, runs.Load(), "nothing hands the run out again")
+					return
+				}
+				require.EqualValues(t, 2, runs.Load(), "the run comes again at its expiry")
+			})
+		})
+	}
 }
 
 // The index takes the version that the hub holds, older or newer, since a store wiped under a clock that stepped back
@@ -1587,6 +1693,72 @@ func (b *tapped) calls(method, name string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.counts[method+" "+name]
+}
+
+// stalling is the Bodies of a hub over another, whose reads of records and of envelopes wait while their gate is held,
+// and whose envelopes fail while failing.
+type stalling struct {
+	engine.Bodies
+	records, envelopes gate
+	failing            atomic.Bool
+	failures           atomic.Int32
+}
+
+func (b *stalling) Record(ctx context.Context, name string) (playbook.Record, bool, error) {
+	if err := b.records.pass(ctx); err != nil {
+		return playbook.Record{}, false, err
+	}
+	return b.Bodies.Record(ctx, name)
+}
+
+func (b *stalling) Envelope(ctx context.Context, name string) (playbook.Record, bool, error) {
+	if err := b.envelopes.pass(ctx); err != nil {
+		return playbook.Record{}, false, err
+	}
+	if b.failing.Load() {
+		b.failures.Add(1)
+		return playbook.Record{}, false, errors.New("the envelope can't be read")
+	}
+	return b.Bodies.Envelope(ctx, name)
+}
+
+// gate holds the reads that pass it while it is held, and counts those that wait.
+type gate struct {
+	mu      sync.Mutex
+	held    chan struct{} // nil while it isn't held
+	waiting atomic.Int32
+}
+
+// hold holds the reads until the function that it returns is called.
+func (g *gate) hold() (release func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	held := make(chan struct{})
+	g.held = held
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.held = nil
+		close(held)
+	}
+}
+
+// pass waits while g is held, or until ctx ends.
+func (g *gate) pass(ctx context.Context) error {
+	g.mu.Lock()
+	held := g.held
+	g.mu.Unlock()
+	if held == nil {
+		return nil
+	}
+	g.waiting.Add(1)
+	defer g.waiting.Add(-1)
+	select {
+	case <-held:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // logs holds what the code under test logs, and client-go: a test reads it, and one that fails shows its part.
