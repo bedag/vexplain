@@ -1105,16 +1105,20 @@ func TestTheWorkersStopQuietlyOnceTheContextEnds(t *testing.T) {
 }
 
 // A run whose kept results the hub refused for good did all that it can: the queue counts it as processed, so that the
-// time moves on, and hands it out again at the next expiry of what it read. Any other error is tried again.
+// time moves on, and hands it out again at the next expiry of what it read, if anything it read expires. Any other
+// error is tried again.
 func TestARunThatEndsInRefusalsAloneIsProcessed(t *testing.T) {
 	refusal := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), "r", nil)
+	refused := func(after time.Duration) error { return &engine.RefusedError{Refusals: []error{refusal}, After: after} }
 	for name, tc := range map[string]struct {
-		err   error
-		retry bool
+		err     error
+		retry   bool
+		expires bool
 	}{
-		"refusals alone":             {err: &engine.RefusedError{Refusals: []error{refusal}, After: time.Hour}},
-		"another error":              {err: errors.New("the hub API server doesn't answer"), retry: true},
-		"refusals and another error": {err: errors.Join(&engine.RefusedError{Refusals: []error{refusal}}, errUnavailable), retry: true},
+		"refusals alone":                   {err: refused(time.Hour), expires: true},
+		"refusals alone, nothing expiring": {err: refused(0)},
+		"another error":                    {err: errors.New("the hub API server doesn't answer"), retry: true},
+		"refusals and another error":       {err: errors.Join(refused(0), errUnavailable), retry: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1137,6 +1141,10 @@ func TestARunThatEndsInRefusalsAloneIsProcessed(t *testing.T) {
 				require.Equal(t, time.Now(), q.LastEmpty(), "the time moves on")
 				time.Sleep(time.Hour)
 				synctest.Wait()
+				if !tc.expires {
+					require.EqualValues(t, 1, runs.Load(), "nothing hands the run out again")
+					return
+				}
 				require.EqualValues(t, 2, runs.Load(), "the run comes again at its expiry")
 			})
 		})

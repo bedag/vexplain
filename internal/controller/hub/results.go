@@ -51,9 +51,9 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 // finding lacks them, and the API server refuses an update that leaves them out. An error ends it at once, but for
 // Invalid on a kept result: the server refuses that one on every retry, and would keep the held-open passes of the
 // resources after it from being written, so Replace goes on to them, and then writes want and deletes the rest, and
-// only then returns the refusals, as an *engine.RefusedError: a refused result belongs to a resource that this run didn't judge, so nothing
-// in want depends on it, and returning first would leave the old results of every other resource of the subject, a
-// pass among them, standing on every retry. It writes one result at a time, so that the hub's run worker holds at most
+// only then returns the refusals, as an *engine.RefusedError: a refused result belongs to a resource that this run
+// didn't judge, so nothing in want depends on it, and returning first would leave the old results of every other
+// resource of the subject, a pass among them, standing on every retry. It writes one result at a time, so that the hub's run worker holds at most
 // one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten times, and then the
 // run fails and is requeued. A paged list is not a snapshot on this server, where a page can read newer data than the
 // first: a result that is gone by its update is created, a NotFound on a delete is not an error, and an AlreadyExists

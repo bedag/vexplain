@@ -103,7 +103,7 @@ type Hub struct {
 	records     *ctrlutil.IdleQueue[string]     // the names of the records to index
 	runs        *ctrlutil.IdleQueue[engine.Key] // the runs to make
 	changes     chan event.GenericEvent         // the playbooks to compile again
-	listed      sync.Map                        // by playbook, the UID of the Playbook whose results in the hub were last queued
+	listed      sync.Map                        // by playbook, the UID of the Playbook whose results the hub last queued
 	beats       sync.Map                        // by heartbeat, the heldBeat that the catalog holds of it
 	loaded      atomic.Bool                     // the hub has loaded its records, and queued the runs that wait for them
 	runsStarted atomic.Int64

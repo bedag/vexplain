@@ -35,7 +35,9 @@ const (
 
 // queues are the work queues of the triage controllers, each of which knows when it was last empty. controller-runtime
 // would give each a queue with priorities, which puts the objects of a controller's first list behind what changes;
-// with these, what changes right after a start waits behind them.
+// with these, what changes right after a start waits behind them. A reconcile that ends in a TerminalError after one
+// that failed would leave its object counted as failed until it next succeeds, since controller-runtime then neither
+// forgets nor adds it again; no triage reconciler returns one.
 type queues struct {
 	mu    sync.Mutex
 	built map[string]*ctrlutil.IdleQueue[reconcile.Request] // by controller, nil until it starts

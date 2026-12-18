@@ -337,6 +337,8 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			for _, part := range []string{"results", "decisions"} {
 				g.Expect(told).To(HaveKeyWithValue(part+"//", BeTemporally(">", now.Add(-time.Hour))), part)
 			}
+			// The database never changes, as the suite's vulnerabilities runs with databaseUpdates: Offline (see
+			// test/e2e/offline), so every answer rests on the one that the Collector reports.
 			g.Expect(told).To(HaveKeyWithValue("answers/"+hubCluster+"/"+vulnerabilities,
 				BeTemporally("==", built.Time)), "the answers aren't as old as the database")
 			// The scanner has no feed, and the triage collector's doesn't say when it was built.

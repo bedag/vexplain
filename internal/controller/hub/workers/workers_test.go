@@ -422,7 +422,7 @@ var _ = Describe("The workers of the Spokes", func() {
 			Should(Equal(seen))
 	})
 
-	It("lets a cluster that refuses the list of its Namespaces fall behind, though its records are copied as before", func() {
+	It("lets a cluster that refuses to list its Namespaces fall behind, though its records are copied as before", func() {
 		refusing, heard := newCluster("cluster-b"), newCluster("cluster-c")
 		connector.set(refusing.name, func() (remote.Clients, error) {
 			return remote.Clients{Kube: noNamespaces{kube}, Cluster: &trackedCluster{WithWatch: refusing.spoke, c: refusing},
