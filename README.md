@@ -23,6 +23,10 @@ engine. The hub runs each playbook once per subject over the evidence in its API
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`, and, to find
 everything decided about one vulnerability, with `-l finding.vexplain.bedag.ch/vulnerabilityID=<CVE>`.
 
+What can't wait carries the label `fleet.vexplain.bedag.ch/needs-action`, as `Immediate` or `OutOfCycle`:
+`kubectl get results -l fleet.vexplain.bedag.ch/needs-action=Immediate`. The findings of a playbook that isn't Ready
+aren't on it.
+
 Phase 5 added the reports. The hub keeps a `ResourceReport` per resource in the resource's namespace, readable by the
 namespace's viewers with `kubectl get resourcereports -n <namespace>`, and a `ClusterResourceReport` per
 cluster-scoped resource for admins and the SOC. Each lists the resource's results with a summary that counts them. An

@@ -1,6 +1,10 @@
 # The rules of the sample playbook container-cves. Each reads only evidence that the built-in collectors make: the
-# finding, an entry of ch.bedag.vexplain.vulnerable-packages.v1alpha1, for exposed-to-internet the workload's exposure,
+# finding, an entry of ch.bedag.vexplain.vulnerable-packages.v1alpha1, for urgency-not-exposed the workload's exposure,
 # and for container-cves-triage the triage collector's record about the image.
+#
+# urgency-not-exposed and urgency say how soon somebody has to act on a finding, and the first that gives an urgency
+# decides. They follow SSVC's table for whoever applies patches, where an unknown exposure counts as reached. Put a rule
+# of your own in front of them to lower what your site knows better (docs/collectors.md).
 #
 # container-cves-triage brings what the triage plane says about a finding into its result, and the playbook reads it
 # first. A rule sees neither its playbook nor its finding's key, so this one names both and matches the key whole. A
@@ -74,9 +78,30 @@ spec:
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: exposed-to-internet                # a note: no outcome, it settles nothing
+  name: urgency-not-exposed                # a note: no outcome, it settles nothing
 spec:
+  description: Nothing outside the cluster reaches the workload.
   inputs:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
-  condition: exposure.external.exposed
-  propertiesExpression: "{'urgency': 'high'}"
+  condition: "!exposure.external.exposed"
+  urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: urgency                            # a note: needs no evidence but the finding, and assumes the worst
+spec:
+  description: SSVC's table for whoever applies patches, as if something outside the cluster reached the workload.
+  variables:
+  - name: likely                           # an EPSS of 10 % or more
+    expression: has(finding.epssPermille) && finding.epssPermille >= 100
+  - name: automatable                      # CVSS 4 says so, or network, easy, no account, no click; unknown is yes
+    expression: >-
+      !has(finding.cvss) || finding.cvss.all(c, c.version.startsWith('2')) ||
+      finding.cvss.exists(c, 'AU:Y' in c.vector.split('/') ||
+        ['AV:N', 'AC:L', 'PR:N', 'UI:N'].all(m, m in c.vector.split('/')))
+  condition: "true"
+  urgencyExpression: >-
+    finding.knownExploited && variables.automatable ? 'Immediate' :
+    finding.knownExploited || (variables.likely && variables.automatable) ? 'OutOfCycle' :
+    'Scheduled'

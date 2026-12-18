@@ -62,7 +62,7 @@ var _ = Describe("Rule API", func() {
 
 	It("accepts the sample rules, as config/samples holds them", func() {
 		samples := samplesOf[configv1alpha1.Rule]("config_v1alpha1_rule.yaml")
-		Expect(samples).To(HaveLen(6))
+		Expect(samples).To(HaveLen(7))
 		for _, want := range samples {
 			createObject(want.DeepCopy())
 
@@ -87,6 +87,19 @@ var _ = Describe("Rule API", func() {
 		rule.Spec.OutcomeExpression = ptr.To(strings.Repeat("a", 4097))
 		rule.Spec.MessageExpression = ptr.To("'x'")
 		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.outcomeExpression", "4096"))
+	})
+
+	It("takes a rule that only gives an urgency", func() {
+		rule := ruleNamed(apiName("urgency"))
+		rule.Spec.OutcomeExpression, rule.Spec.MessageExpression = nil, nil
+		rule.Spec.UrgencyExpression = ptr.To("'Immediate'")
+		createObject(rule)
+	})
+
+	It("refuses an urgencyExpression of more than 4096 characters", func() {
+		rule := ruleNamed(apiName("long-urgency"))
+		rule.Spec.UrgencyExpression = ptr.To(strings.Repeat("x", 4097))
+		Expect(k8sClient.Create(ctx, rule)).To(refusedWith("spec.urgencyExpression", "4096"))
 	})
 
 	It("refuses an outcomeExpression without a messageExpression", func() {

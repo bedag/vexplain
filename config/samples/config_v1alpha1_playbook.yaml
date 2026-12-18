@@ -22,7 +22,8 @@ spec:
   - rule: fix-available
   - rule: low-severity-no-fix
   - rule: vulnerability-facts                           # a note: always runs
-  - rule: exposed-to-internet                           # a note: always runs
+  - rule: urgency-not-exposed                           # two notes: how soon to act. The first that says decides
+  - rule: urgency
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
   # triage lets the agent investigate the findings that the rules leave open, one case at a time. It spends nothing by

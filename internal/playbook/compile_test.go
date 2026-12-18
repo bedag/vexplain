@@ -96,7 +96,7 @@ func TestRulesRunInPriorityOrder(t *testing.T) {
 		f.pb.Spec.Rules = entries
 		for _, entry := range entries {
 			f.rules[entry.Rule] = &configv1alpha1.Rule{
-				ObjectMeta: metav1.ObjectMeta{Name: entry.Rule}, Spec: configv1alpha1.RuleSpec{Condition: "true"},
+				ObjectMeta: metav1.ObjectMeta{Name: entry.Rule}, Spec: configv1alpha1.RuleSpec{Condition: isTrue},
 			}
 		}
 		plan := f.compile(t)
@@ -206,7 +206,7 @@ func TestReadiness(t *testing.T) {
 		{"an input about another kind without key or keys", roleReview,
 			func(f fixtures) {
 				r := f.rules[playbooktest.ReadOnly]
-				r.Spec.Inputs = append(r.Spec.Inputs, configv1alpha1.RuleInput{Name: "answers", Type: playbooktest.HostAnswers})
+				r.Spec.Inputs = append(r.Spec.Inputs, configv1alpha1.RuleInput{Name: answersName, Type: playbooktest.HostAnswers})
 			},
 			false, configv1alpha1.ReasonRuleInvalid,
 			"the rule read-only doesn't compile: spec.inputs[answers]: its type example.host-answers.v1alpha1 is about " +
@@ -513,7 +513,7 @@ func TestAPlanSaysWhetherItMatchesNamespaces(t *testing.T) {
 // An absent field stays absent: a Result's name and labels hash the JSON of a ref, which an empty string would change.
 func TestARefKeepsItsAbsentFieldsAbsent(t *testing.T) {
 	shop := fleetv1alpha1.ObjectRef{
-		Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: "shop",
+		Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment", Namespace: ptr.To("team-a"), Name: shopName,
 	}
 	image := fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	require.Equal(t, playbook.Ref{Cluster: "cluster-a", Group: "apps", Kind: "Deployment", Namespace: "team-a", Name: "shop"},

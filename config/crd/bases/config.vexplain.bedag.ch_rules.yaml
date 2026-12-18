@@ -139,7 +139,7 @@ spec:
                 description: |-
                   outcomeExpression is CEL that gives what the rule concludes when its condition holds: Pass, Fail, Skip, Warn
                   or '', a note for that finding alone. A rule without one is a note: it settles nothing and only adds
-                  properties. Any other value fails the rule.
+                  properties and an urgency. Any other value fails the rule.
                 maxLength: 4096
                 minLength: 1
                 type: string
@@ -179,6 +179,16 @@ spec:
                   propertiesExpression is CEL that gives a map of strings to strings, at most 32 entries, which the result
                   carries as its properties. A key is 1 to 63 characters of letters, digits, '-', '_' and '.', starting and
                   ending with a letter or digit. A key or a value that isn't a string, or a key that breaks this, fails the rule.
+                maxLength: 4096
+                minLength: 1
+                type: string
+              urgencyExpression:
+                description: |-
+                  urgencyExpression is CEL that gives how soon somebody has to act on the finding: Immediate, OutOfCycle,
+                  Scheduled or Defer, or '' when the rule can't say. Any other value fails the rule. The first rule that gives
+                  one decides. A result needs action when its urgency is Immediate or OutOfCycle and it is neither a pass nor a
+                  skip. The steps are SSVC's set ssvc:DSOI:1.0.0:
+                  https://certcc.github.io/SSVC/howto/deployer_tree/#deployer-decision-outcomes
                 maxLength: 4096
                 minLength: 1
                 type: string

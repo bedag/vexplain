@@ -78,6 +78,7 @@ type Evaluation struct {
 	Outcome    configv1alpha1.RuleOutcome // when held; "" for a note
 	Message    string                     // when held and the rule has a messageExpression
 	Properties map[string]string          // when held
+	Urgency    configv1alpha1.RuleUrgency // when held; "" when the rule can't say, or has no urgencyExpression
 }
 
 // Rule is a compiled Rule.
@@ -92,6 +93,7 @@ type Rule struct {
 	outcome       *expression
 	message       *expression
 	properties    *expression
+	urgency       *expression
 }
 
 // input is how a value binds: typed by its schema or untyped, and as a list for a keys input.
@@ -214,6 +216,18 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 		}
 		r.properties = &properties
 	}
+	if spec.UrgencyExpression != nil {
+		urgency, _, err := compile(env, "spec.urgencyExpression", *spec.UrgencyExpression, cel.StringType)
+		if err != nil {
+			return nil, err
+		}
+		if u, ok := literal(*spec.UrgencyExpression); ok {
+			if err := checkUrgency(urgency.field, u); err != nil {
+				return nil, err
+			}
+		}
+		r.urgency = &urgency
+	}
 	return r, nil
 }
 
@@ -224,11 +238,17 @@ func ConstantOutcome(spec configv1alpha1.RuleSpec) (configv1alpha1.RuleOutcome, 
 	if spec.OutcomeExpression == nil {
 		return "", true
 	}
+	outcome, ok := literal(*spec.OutcomeExpression)
+	return configv1alpha1.RuleOutcome(outcome), ok
+}
+
+// literal returns the text of an expression that is one string literal, and whether it is one.
+func literal(expression string) (string, bool) {
 	env, err := cel.NewEnv()
 	if err != nil {
 		return "", false
 	}
-	parsed, issues := env.Parse(*spec.OutcomeExpression)
+	parsed, issues := env.Parse(expression)
 	if issues.Err() != nil {
 		return "", false
 	}
@@ -237,7 +257,7 @@ func ConstantOutcome(spec configv1alpha1.RuleSpec) (configv1alpha1.RuleOutcome, 
 		return "", false
 	}
 	s, ok := e.AsLiteral().(types.String)
-	return configv1alpha1.RuleOutcome(s), ok
+	return string(s), ok
 }
 
 // checkOutcome refuses what isn't an outcome. The empty one is a note.
@@ -248,6 +268,16 @@ func checkOutcome(field, got string) error {
 		return nil
 	}
 	return fmt.Errorf("%s: gives %q, not one of Pass, Fail, Skip, Warn or ''", field, got)
+}
+
+// checkUrgency refuses what isn't a step. The empty one says nothing.
+func checkUrgency(field, got string) error {
+	switch configv1alpha1.RuleUrgency(got) {
+	case "", configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle,
+		configv1alpha1.RuleUrgencyScheduled, configv1alpha1.RuleUrgencyDefer:
+		return nil
+	}
+	return fmt.Errorf("%s: gives %q, not one of Immediate, OutOfCycle, Scheduled, Defer or ''", field, got)
 }
 
 // compile compiles one expression in env, and checks that it gives want.
@@ -314,7 +344,7 @@ func (r *Rule) Keys(ctx context.Context, input string, finding any, bound map[st
 	return []string{key}, nil
 }
 
-// Evaluate evaluates the condition, and, when it holds, the message and the properties. finding is nil without one,
+// Evaluate evaluates the condition, and, when it holds, what the rule concludes. finding is nil without one,
 // and must be bound when the rule declares it. Each input must be bound.
 func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value) (Evaluation, error) {
 	ev, err := r.newEvaluation(ctx, finding, bound, r.order)
@@ -346,6 +376,16 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 		if out.Properties, err = ev.properties(*r.properties); err != nil {
 			return Evaluation{}, err
 		}
+	}
+	if r.urgency != nil {
+		u, err := ev.text(*r.urgency)
+		if err != nil {
+			return Evaluation{}, err
+		}
+		if err := checkUrgency(r.urgency.field, u); err != nil {
+			return Evaluation{}, err
+		}
+		out.Urgency = configv1alpha1.RuleUrgency(u)
 	}
 	return out, nil
 }

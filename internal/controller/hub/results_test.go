@@ -258,7 +258,9 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 		res.Name, res.Labels = fleetv1alpha1.ResultName(cves, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
 		return res
 	}
-	passed := at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), other)
+	passed := judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected")
+	passed.Properties[fleetv1alpha1.PropertyUrgency] = string(configv1alpha1.RuleUrgencyImmediate) // which a pass isn't labelled with
+	passed = at(passed, other)
 	skipped := at(result(cves, image, cve2, fleetv1alpha1.OutcomeSkip), other)
 	failed := at(result(cves, image, cve3, fail), other)
 	warned := at(result(cves, image, cve4, warn), other)
