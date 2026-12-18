@@ -35,14 +35,16 @@ import (
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
-// results keeps the runs' results in the hub API server: it lists them through reader, and writes them through writer.
+// results keeps the runs' results in the hub API server: it lists them through reader, writes them through writer, and
+// holds in counts what it leaves stored.
 type results struct {
 	reader client.Reader
 	writer client.Writer
+	counts *counts
 }
 
-func newResults(reader client.Reader, writer client.Writer) engine.Results {
-	return results{reader: reader, writer: writer}
+func newResults(reader client.Reader, writer client.Writer, counts *counts) engine.Results {
+	return results{reader: reader, writer: writer, counts: counts}
 }
 
 // Replace lists the results of the playbook and subject by their labels, in pages, and then creates and updates, in
@@ -58,7 +60,9 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 // Retry-After up to ten times, and then the run fails and is requeued. A paged list is not a snapshot on this server,
 // where a page can read newer data than the first: a result that is gone by its update is created, a NotFound on a
 // delete is not an error, and an AlreadyExists on a create adopts the result that the list missed. A kept result that
-// is gone by its update ends the run, which lists again when it is requeued.
+// is gone by its update ends the run, which lists again when it is requeued. Once it has written want and deleted the
+// rest, it counts what it left stored, a refused result as the server kept it; a Replace that ends otherwise leaves the
+// count, since the run comes again.
 func (r results) Replace(ctx context.Context, name string, subject playbook.Ref, want []fleetv1alpha1.Result,
 	keep []engine.Kept, now time.Time) error {
 	stored, err := r.list(ctx, name, subject)
@@ -66,6 +70,7 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 		return err
 	}
 	var refused []error
+	var left []fleetv1alpha1.Result // as stored
 	for _, k := range keep {
 		label := k.Resource.ObjectRef().LabelValue()
 		for n, s := range stored {
@@ -83,10 +88,13 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 				kept.Message, kept.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
 			}
 			kept.Labels = kept.DerivedLabels()
-			if err := r.update(ctx, s, kept); apierrors.IsInvalid(err) {
-				refused = append(refused, err)
-			} else if err != nil {
+			switch err := r.update(ctx, s, kept); {
+			case apierrors.IsInvalid(err):
+				refused, left = append(refused, err), append(left, *s)
+			case err != nil:
 				return err
+			default:
+				left = append(left, *kept)
 			}
 		}
 	}
@@ -95,6 +103,7 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 		if err := r.write(ctx, stored[w.Name], &w); err != nil {
 			return err
 		}
+		left = append(left, w)
 		delete(stored, w.Name)
 	}
 	for _, gone := range slices.Sorted(maps.Keys(stored)) {
@@ -102,6 +111,7 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			return err
 		}
 	}
+	r.counts.hold(name, subject, left)
 	if len(refused) > 0 {
 		return &engine.RefusedError{Refusals: refused}
 	}

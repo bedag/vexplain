@@ -535,3 +535,85 @@ func TestHeartbeatsOfSplitsRoles(t *testing.T) {
 			Stream: records.Stream{State: live, Since: since, RenewTime: spokeRenewed}}, got[0].Declaration)
 	})
 }
+
+// A tick compares the collectors' freshness with the tick before, and so would miss a heartbeat that goes stale and
+// comes back between two ticks, or that is fresh for a moment between two ticks of an outage: what ran in between saw
+// the collector otherwise than it is. The next tick names it, once.
+func TestALapseBetweenTwoTicksIsFound(t *testing.T) {
+	gone := t0.Add(grace) // when the first heartbeat goes stale
+	flips := func(c *catalog.Catalog, at time.Time) int { _, flipped := c.Tick(at); return len(flipped) }
+	ticked := func(t *testing.T) *catalog.Catalog {
+		c := catalog.New()
+		c.Put(workloads(t0), t0)
+		require.Equal(t, 1, flips(c, gone.Add(-time.Second)), "the first tick finds it")
+		return c
+	}
+	t.Run("stale and back", func(t *testing.T) {
+		c := ticked(t)
+		c.Put(workloads(gone.Add(5*time.Second)), gone.Add(5*time.Second))
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)), "what ran meanwhile has to run again")
+		require.Zero(t, flips(c, gone.Add(19*time.Second)), "once")
+	})
+	t.Run("stale, and written again without a renewal", func(t *testing.T) {
+		c := ticked(t)
+		c.Put(workloads(t0), gone.Add(5*time.Second))
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)), "it is away")
+		c.Put(workloads(t0), gone.Add(12*time.Second))
+		require.Zero(t, flips(c, gone.Add(19*time.Second)), "and stays so")
+	})
+	t.Run("fresh for two seconds in an outage", func(t *testing.T) {
+		c := ticked(t)
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
+		c.Put(workloads(gone.Add(13*time.Second).Add(-grace)), gone.Add(11*time.Second))
+		require.True(t, c.Fresh("workloads", local, gone.Add(12*time.Second)), "a run now takes it for fresh")
+		require.Equal(t, 1, flips(c, gone.Add(19*time.Second)), "so what ran meanwhile has to run again")
+		require.Zero(t, flips(c, gone.Add(29*time.Second)))
+	})
+	t.Run("renewed in time", func(t *testing.T) {
+		c := ticked(t)
+		c.Put(workloads(gone.Add(-500*time.Millisecond)), gone.Add(-500*time.Millisecond))
+		require.Zero(t, flips(c, gone.Add(9*time.Second)))
+	})
+	t.Run("gone", func(t *testing.T) {
+		c := ticked(t)
+		c.Delete(workloads(t0).Name, gone.Add(-500*time.Millisecond))
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
+	})
+	t.Run("back, and gone before the tick", func(t *testing.T) {
+		c := ticked(t)
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
+		c.Put(workloads(gone.Add(10*time.Second)), gone.Add(10*time.Second))
+		c.Delete(workloads(t0).Name, gone.Add(11*time.Second))
+		require.Equal(t, 1, flips(c, gone.Add(19*time.Second)), "what ran in its moment has to run again")
+		require.Zero(t, flips(c, gone.Add(29*time.Second)))
+	})
+}
+
+// A collector is away while its heartbeat is stale, and still once a heartbeat brought it back, until the tick that
+// finds it back queues what its return asks for.
+func TestACollectorIsAwayUntilTheTickThatFindsItBack(t *testing.T) {
+	c := catalog.New()
+	c.Put(workloads(t0), t0)
+	c.Put(scanner(t0), t0)
+	c.Put(declaring("rbac", clusterB, t0, "", 0, role), t0)
+	c.Tick(t0)
+	require.False(t, c.Away([]string{presence}, local, t0.Add(time.Second)), "fresh")
+
+	stale := t0.Add(grace)
+	require.True(t, c.Away([]string{grants, presence}, local, stale), "stale")
+	require.True(t, c.Away([]string{sbom}, clusterA, stale), "one on the hub, for every cluster")
+	require.True(t, c.Away([]string{sbom}, local, stale))
+	require.True(t, c.Away([]string{grants}, clusterB, stale), "one of cluster-b, for that cluster")
+	require.False(t, c.Away([]string{grants}, clusterA, stale), "and no other")
+	require.False(t, c.Away([]string{grants}, local, stale))
+
+	back := stale.Add(5 * time.Second)
+	c.Put(workloads(back), back)
+	require.True(t, c.Away([]string{presence}, local, back), "back, before the tick that finds it")
+	c.Tick(back)
+	require.False(t, c.Away([]string{presence}, local, back), "back, and its return queued")
+
+	c.Delete(scanner(t0).Name, back)
+	require.False(t, c.Away([]string{sbom}, clusterA, back), "without a heartbeat")
+	require.False(t, c.Away([]string{"example.unknown.v1alpha1"}, local, back), "a type that nobody declares")
+}

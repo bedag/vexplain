@@ -35,10 +35,17 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubmetrics "github.com/bedag/vexplain/internal/controller/hub/metrics"
+)
+
+const (
+	clusterA = "cluster-a"
+	clusterB = "cluster-b"
+	clusterC = "cluster-c"
 )
 
 func scheme(t *testing.T) *runtime.Scheme {
@@ -211,8 +218,8 @@ func TestACollectorIsToldOnceForEachCluster(t *testing.T) {
 			ObservedGeneration: gen, Conditions: conds,
 			Refusals: []configv1alpha1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}}}
 	}
-	reg.SetCollector("cluster-a", spoke, "workloads", c(3))
-	reg.SetCollector("cluster-b", spoke, "workloads", c(0))
+	reg.SetCollector(clusterA, spoke, "workloads", c(3))
+	reg.SetCollector(clusterB, spoke, "workloads", c(0))
 	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(), Registry: reg})
 
 	require.Equal(t, map[string]float64{"cluster=cluster-a,kind=Collector,name=workloads,": 1,
@@ -249,8 +256,8 @@ func counters(t *testing.T, c prometheus.Collector, name string) map[string]floa
 func TestTheTimesBeginWithTheLeader(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
 	renewed := start.Add(-72 * time.Hour)
-	beats := []hub.Beat{{Cluster: "cluster-a", Collector: "workloads", Time: renewed},
-		{Cluster: "cluster-a", Collector: "unsaid"}}
+	beats := []hub.Beat{{Cluster: clusterA, Collector: "workloads", Time: renewed},
+		{Cluster: clusterA, Collector: "unsaid"}}
 	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
 		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start }})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -287,9 +294,9 @@ func TestTheResultsAndTheDecisionsAreToldOnceKnown(t *testing.T) {
 // Each part of each cluster that the registry knows is told, with the cluster and no name.
 func TestEachPartOfEachClusterIsTold(t *testing.T) {
 	reg := clusters.NewRegistry()
-	reg.See("cluster-b")
+	reg.See(clusterB)
 	evidence := time.Unix(1_800_000_000, 0)
-	reg.Follow("cluster-b", map[clusters.Part]func() time.Time{
+	reg.Follow(clusterB, map[clusters.Part]func() time.Time{
 		clusters.PartEvidence: func() time.Time { return evidence }})
 	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(), Registry: reg})
 	told := gather(t, m, "vexplain_up_to_date_timestamp_seconds")
@@ -302,13 +309,13 @@ func TestEachPartOfEachClusterIsTold(t *testing.T) {
 // own time is told, under the cluster of the collector's heartbeat on the hub. A collector without such a heartbeat
 // isn't told, and neither is its heartbeat from another cluster.
 func TestTheVulnerabilitiesAreAsOldAsTheyAre(t *testing.T) {
-	const cluster, matcher = "cluster-a", "vulnerabilities"
+	const cluster, matcher = clusterA, "vulnerabilities"
 	const name = "vexplain_up_to_date_timestamp_seconds"
 	start := time.Unix(1_800_000_000, 0)
 	built := start.Add(-8 * 24 * time.Hour)
 	renewed := start.Add(-time.Hour)
 	beats := []hub.Beat{{Cluster: cluster, Collector: matcher, Role: configv1alpha1.CollectorRoleHub, Time: renewed},
-		{Cluster: "cluster-b", Collector: matcher, Role: configv1alpha1.CollectorRoleSpoke, Time: renewed}}
+		{Cluster: clusterB, Collector: matcher, Role: configv1alpha1.CollectorRoleSpoke, Time: renewed}}
 	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
 		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start },
 		Built: func() map[string]time.Time {
@@ -331,4 +338,75 @@ func TestTheVulnerabilitiesAreAsOldAsTheyAre(t *testing.T) {
 	}
 	told := fmt.Sprintf("cluster=%s,name=%s,part=answers,", cluster, matcher)
 	require.Equal(t, map[string]float64{told: float64(built.Unix())}, answers)
+}
+
+// spoke is a Spoke that is Ready at its generation, or is not Ready.
+func spoke(name string, isReady bool) *configv1alpha1.Spoke {
+	status := metav1.ConditionFalse
+	if isReady {
+		status = metav1.ConditionTrue
+	}
+	gen, conds := ready(status, 2)
+	return &configv1alpha1.Spoke{ObjectMeta: meta(name),
+		Status: configv1alpha1.SpokeStatus{ObservedGeneration: gen, Conditions: conds}}
+}
+
+func TestAnOutcomeWithoutAResultIsToldAsZero(t *testing.T) {
+	immediate := string(configv1alpha1.RuleUrgencyImmediate)
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(spoke(clusterA, true), spoke(clusterB, true)).
+		Build()
+	counts := func([]string) []hub.PlaybookCounts {
+		return []hub.PlaybookCounts{{Playbook: "container-cves", Results: map[hub.Counted]int{
+			{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail, Rule: "fix-available"}:                     3,
+			{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail, Rule: "fix-available", Urgency: immediate}: 2,
+		}}}
+	}
+
+	got := gather(t, hubmetrics.New(hubmetrics.Options{Reader: r, Counts: counts}), "vexplain_results")
+
+	want := map[string]float64{"cluster=cluster-a,outcome=fail,playbook=container-cves,rule=fix-available,": 5}
+	for _, cluster := range []string{clusterA, clusterB} {
+		for _, outcome := range []string{"pass", "fail", "warn", "error", "skip"} {
+			want["cluster="+cluster+",outcome="+outcome+",playbook=container-cves,rule=,"] = 0
+		}
+	}
+	require.Len(t, got, 11)
+	require.Equal(t, want, got)
+}
+
+func TestWhatNeedsActionIsMissingWhileItCantBeTrusted(t *testing.T) {
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(spoke(clusterA, true), spoke(clusterB, false),
+		spoke(clusterC, true)).Build()
+	immediate := hub.Counted{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail,
+		Urgency: string(configv1alpha1.RuleUrgencyImmediate)}
+	counts := func(asked []string) []hub.PlaybookCounts {
+		require.ElementsMatch(t, []string{clusterA, clusterB, clusterC}, asked)
+		return []hub.PlaybookCounts{
+			{Playbook: "judged", Results: map[hub.Counted]int{immediate: 2,
+				{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomeFail, Urgency: "OutOfCycle"}: 1,
+				// A cluster whose Spoke is gone has results still, and no series.
+				{Cluster: "cluster-gone", Outcome: fleetv1alpha1.OutcomeFail, Urgency: "Immediate"}: 7},
+				Judged: map[string]bool{clusterA: true, clusterB: true, clusterC: false}},
+			// A playbook without an urgency has two zeros.
+			{Playbook: "plain", Results: map[hub.Counted]int{{Cluster: clusterA, Outcome: fleetv1alpha1.OutcomePass}: 4},
+				Judged: map[string]bool{clusterA: true}},
+		}
+	}
+
+	m := hubmetrics.New(hubmetrics.Options{Reader: r, Counts: counts})
+	got := gather(t, m, "vexplain_results_needing_action")
+
+	require.Equal(t, map[string]float64{
+		"cluster=cluster-a,playbook=judged,urgency=Immediate,":  2,
+		"cluster=cluster-a,playbook=judged,urgency=OutOfCycle,": 1,
+		"cluster=cluster-a,playbook=plain,urgency=Immediate,":   0,
+		"cluster=cluster-a,playbook=plain,urgency=OutOfCycle,":  0,
+	}, got)
+
+	// A playbook that isn't read yet has neither series, and the results of the others stay told.
+	none := hubmetrics.New(hubmetrics.Options{Reader: r, Counts: func([]string) []hub.PlaybookCounts { return nil }})
+	require.Empty(t, gather(t, none, "vexplain_results_needing_action"))
+	require.Empty(t, gather(t, none, "vexplain_results"))
+	require.Contains(t, gather(t, m, "vexplain_results"),
+		"cluster=cluster-gone,outcome=fail,playbook=judged,rule=,")
 }

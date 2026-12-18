@@ -33,6 +33,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/controller/hub"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
@@ -42,8 +43,9 @@ import (
 // +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=mcpservers,verbs=list;watch
 
 const (
-	labelCluster = "cluster"
-	labelName    = "name"
+	labelCluster  = "cluster"
+	labelName     = "name"
+	labelPlaybook = "playbook"
 )
 
 var (
@@ -55,9 +57,15 @@ var (
 		[]string{labelCluster, labelName}, nil)
 	upToDateDesc = prometheus.NewDesc("vexplain_up_to_date_timestamp_seconds",
 		"When the part of the picture was last up to date.", []string{"part", labelCluster, labelName}, nil)
+	resultsDesc = prometheus.NewDesc("vexplain_results",
+		"Results that the hub holds, by playbook, cluster, outcome and the rule that the result names.",
+		[]string{labelPlaybook, labelCluster, "outcome", "rule"}, nil)
+	needingActionDesc = prometheus.NewDesc("vexplain_results_needing_action",
+		"Results that need action, by playbook, cluster and urgency, while everything there has been judged.",
+		[]string{labelPlaybook, labelCluster, "urgency"}, nil)
 	awaitedDesc = prometheus.NewDesc("vexplain_verdict_awaited_since_timestamp_seconds",
 		"When the oldest proposal of the playbook that waits for a person's Verdict was made.",
-		[]string{"playbook"}, nil)
+		[]string{labelPlaybook}, nil)
 )
 
 // Options are what a scrape reads, all of it in memory.
@@ -72,6 +80,9 @@ type Options struct {
 	// Results and Decisions tell when the hub's results and what triage decides were last up to date, zero while
 	// they can't tell; nil: it isn't told.
 	Results, Decisions func() time.Time
+	// Counts tells the results of each playbook whose stored results were read whole, and for each of the clusters
+	// whether everything there has been judged; nil: they aren't told.
+	Counts func(clusters []string) []hub.PlaybookCounts
 	// Built tells, by the collector's name, when the oldest database was built that its answers in use rest on; nil:
 	// it isn't told.
 	Built func() map[string]time.Time
@@ -122,6 +133,8 @@ func (m *Metrics) Start(ctx context.Context) error {
 func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
 	ch <- readyDesc
 	ch <- awaitedDesc
+	ch <- resultsDesc
+	ch <- needingActionDesc
 	ch <- refusedDesc
 	ch <- upToDateDesc
 }
@@ -138,6 +151,7 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 	m.upToDate(ch, "results", m.o.Results)
 	m.upToDate(ch, "decisions", m.o.Decisions)
 	m.answers(ch)
+	m.results(ctx, ch)
 }
 
 // list fills list from the reader without copying what it holds: nothing of it is changed.
@@ -284,6 +298,70 @@ func (m *Metrics) answers(ch chan<- prometheus.Metric) {
 		if t, ok := built[b.Collector]; ok && b.Role == configv1alpha1.CollectorRoleHub {
 			ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), "answers",
 				b.Cluster, b.Collector)
+		}
+	}
+}
+
+// outcomes are every outcome that a result has, each told at 0 where no result has it without a rule.
+var outcomes = []fleetv1alpha1.Outcome{fleetv1alpha1.OutcomePass, fleetv1alpha1.OutcomeFail, fleetv1alpha1.OutcomeWarn,
+	fleetv1alpha1.OutcomeError, fleetv1alpha1.OutcomeSkip}
+
+// urgencies are the values of the label that marks a result as in need of action, each told at 0 where none has it.
+var urgencies = []string{string(configv1alpha1.RuleUrgencyImmediate), string(configv1alpha1.RuleUrgencyOutOfCycle)}
+
+// results tells the results of every playbook that the hub has read whole, for the clusters of the Spokes and for any
+// cluster that a result names. What needs action is told only for a Ready Spoke whose results have all been judged
+// with what its collectors say now: while a cluster is out of reach, findings count as open that somebody passed.
+func (m *Metrics) results(ctx context.Context, ch chan<- prometheus.Metric) {
+	l := &configv1alpha1.SpokeList{}
+	if m.o.Counts == nil || m.list(ctx, l) != nil {
+		return
+	}
+	spokes := make([]string, len(l.Items))
+	readySpoke := map[string]bool{}
+	for i := range l.Items {
+		o := &l.Items[i]
+		spokes[i] = o.Name
+		readySpoke[o.Name] = meta.IsStatusConditionTrue(o.Status.Conditions, "Ready") &&
+			o.Status.ObservedGeneration != nil && *o.Status.ObservedGeneration == o.Generation
+	}
+	type key struct {
+		cluster string
+		outcome fleetv1alpha1.Outcome
+		rule    string
+	}
+	for _, p := range m.o.Counts(spokes) {
+		// The counts tell the urgency apart, which these series don't.
+		sums := map[key]int{}
+		needing := map[string]map[string]int{}
+		for _, c := range spokes {
+			needing[c] = map[string]int{}
+			for _, outcome := range outcomes {
+				sums[key{c, outcome, ""}] = 0
+			}
+		}
+		for k, n := range p.Results {
+			if _, ok := needing[k.Cluster]; !ok {
+				needing[k.Cluster] = map[string]int{}
+				for _, outcome := range outcomes {
+					sums[key{k.Cluster, outcome, ""}] = 0
+				}
+			}
+			sums[key{k.Cluster, k.Outcome, k.Rule}] += n
+			needing[k.Cluster][k.Urgency] += n
+		}
+		for k, n := range sums {
+			ch <- prometheus.MustNewConstMetric(resultsDesc, prometheus.GaugeValue, float64(n), p.Playbook, k.cluster,
+				string(k.outcome), k.rule)
+		}
+		for _, cluster := range spokes {
+			if !readySpoke[cluster] || !p.Judged[cluster] {
+				continue
+			}
+			for _, urgency := range urgencies {
+				ch <- prometheus.MustNewConstMetric(needingActionDesc, prometheus.GaugeValue,
+					float64(needing[cluster][urgency]), p.Playbook, cluster, urgency)
+			}
 		}
 	}
 }
