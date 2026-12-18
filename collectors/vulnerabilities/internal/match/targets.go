@@ -148,20 +148,21 @@ func setUpdateTargets(matches []evidence.Match, formats []grypeversion.Format) {
 func matchOf(g grype.Match) (evidence.Match, grypeversion.Format) {
 	format := formatOf(g)
 	m := evidence.Match{
-		VulnerabilityID: g.VulnerabilityID,
-		PackageID:       g.PackageID,
-		PackageName:     g.PackageName,
-		PackageVersion:  g.PackageVersion,
-		PackageType:     g.PackageType,
-		Severity:        g.Severity,
-		FixState:        g.FixState,
-		FixedVersions:   g.FixedVersions,
-		FixTarget:       fixTarget(format, g.PackageVersion, g.FixedVersions),
-		Aliases:         aliasesOf(g),
-		References:      referencesOf(g),
-		KnownExploited:  g.KnownExploited,
-		EPSSPermille:    g.EPSSPermille,
-		EPSSDate:        g.EPSSDate,
+		VulnerabilityID:     g.VulnerabilityID,
+		PackageID:           g.PackageID,
+		PackageName:         g.PackageName,
+		PackageVersion:      g.PackageVersion,
+		PackageType:         g.PackageType,
+		Severity:            g.Severity,
+		FixState:            g.FixState,
+		FixedVersions:       g.FixedVersions,
+		FixTarget:           fixTarget(format, g.PackageVersion, g.FixedVersions),
+		Aliases:             aliasesOf(g),
+		References:          referencesOf(g),
+		KnownExploited:      g.KnownExploited,
+		KnownExploitedSince: g.KnownExploitedSince,
+		EPSSPermille:        g.EPSSPermille,
+		EPSSDate:            g.EPSSDate,
 	}
 	if id := g.VulnerabilityID + "/" + g.PackageID; utf8.RuneCountInString(id) <= maxIDLength {
 		m.ID = id
@@ -249,14 +250,15 @@ func more(ranks map[string]int, unranked int, a, b string) string {
 }
 
 // mergeMatches merges two matches of one vulnerability and package into one, so that the result is the same whichever
-// comes first, and never less cautious than either: the highest severity; known exploitation if either says so; the
-// union of the fixed versions, the CVSS vectors, the aliases, the source pages and the version schemes; the highest EPSS score, with its
-// date; and the fix state that promises least (fixStateRank).
+// comes first, and never less cautious than either: the highest severity; known exploitation if either says so, with the
+// earlier day that they name; the union of the fixed versions, the CVSS vectors, the aliases, the source pages and the
+// version schemes; the highest EPSS score, with its date; and the fix state that promises least (fixStateRank).
 func mergeMatches(a, b grype.Match) grype.Match {
 	m := a
 	m.Severity = more(severityRank, -1, a.Severity, b.Severity)
 	m.FixState = more(fixStateRank, fixStateRank["unknown"], a.FixState, b.FixState)
 	m.KnownExploited = a.KnownExploited || b.KnownExploited
+	m.KnownExploitedSince = grype.Earlier(a.KnownExploitedSince, b.KnownExploitedSince)
 	m.FixedVersions = unionOf(a.FixedVersions, b.FixedVersions, cmp.Compare[string])
 	m.Aliases = unionOf(a.Aliases, b.Aliases, cmp.Compare[string])
 	m.CVSS = unionOf(a.CVSS, b.CVSS, func(x, y grype.CVSS) int {

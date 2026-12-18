@@ -51,6 +51,9 @@ type Match struct {
 	// KnownExploited is true when Grype lists the vulnerability in the CISA catalog of known exploited
 	// vulnerabilities.
 	KnownExploited bool
+	// KnownExploitedSince is the day on which the catalog listed the vulnerability, such as 2026-10-27: the earliest of
+	// its entries. It is empty where no entry names a day.
+	KnownExploitedSince string
 	// EPSSPermille is the EPSS score that Grype gives the vulnerability, in per mille: floor(score x 1000). It is
 	// nil where Grype has no entry for the match's own ID. EPSSDate is the entry's date, as Grype writes it.
 	EPSSPermille *int32
@@ -289,6 +292,9 @@ func (c *cli) Match(ctx context.Context, sbomPath string) ([]Match, error) {
 			PackageVersion:  m.Artifact.Version,
 			PackageType:     m.Artifact.Type,
 		}
+		for _, entry := range m.Vulnerability.KnownExploited {
+			match.KnownExploitedSince = Earlier(match.KnownExploitedSince, dayAdded(entry))
+		}
 		for _, e := range m.Vulnerability.EPSS {
 			if e.CVE == match.VulnerabilityID {
 				permille := Permille(e.EPSS)
@@ -334,6 +340,29 @@ func (c *cli) Match(ctx context.Context, sbomPath string) ([]Match, error) {
 		return cmp.Or(cmp.Compare(a.VulnerabilityID, b.VulnerabilityID), cmp.Compare(a.PackageID, b.PackageID))
 	})
 	return matches, nil
+}
+
+// dayAdded returns the day on which an entry of the catalog was added; "" where it names none, or none that the
+// record's schema takes. An entry is read leniently, since that it is there says enough.
+func dayAdded(entry json.RawMessage) string {
+	var e struct {
+		DateAdded string `json:"dateAdded"`
+	}
+	if json.Unmarshal(entry, &e) != nil {
+		return ""
+	}
+	if _, err := time.Parse(time.DateOnly, e.DateAdded); err != nil {
+		return ""
+	}
+	return e.DateAdded
+}
+
+// Earlier returns the earlier of two days, each "" where it isn't known.
+func Earlier(a, b string) string {
+	if a == "" || b != "" && b < a {
+		return b
+	}
+	return a
 }
 
 // Permille returns an EPSS score, a probability, in per mille: floor(score x 1000), from 0 to 1000.
