@@ -64,7 +64,8 @@ var (
 type Options struct {
 	// Reader is the manager's cache: Spokes, Rules, Playbooks, ModelConfigs, MCPServers and Assessments.
 	Reader client.Reader
-	// Registry holds what the hub last read of each cluster's Collectors.
+	// Registry holds what the hub last read of each cluster's Collectors, and when each part of each cluster was last up
+	// to date.
 	Registry *clusters.Registry
 	// Beats tells the last sign of life of every collector; nil: none is told.
 	Beats func() []hub.Beat
@@ -129,6 +130,7 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 	m.ready(ctx, ch)
 	m.awaited(ctx, ch)
 	m.collectors(ch)
+	m.clusters(ch)
 	m.silent(ch)
 	m.upToDate(ch, "results", m.o.Results)
 	m.upToDate(ch, "decisions", m.o.Decisions)
@@ -218,6 +220,21 @@ func (m *Metrics) collectors(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, "Collector", c.Name, c.Cluster)
 		ch <- prometheus.MustNewConstMetric(refusedDesc, prometheus.CounterValue, float64(c.Refused), c.Cluster, c.Name)
+	}
+}
+
+// clusters tells when each part of each cluster that the registry knows was last up to date.
+func (m *Metrics) clusters(ch chan<- prometheus.Metric) {
+	if m.o.Registry == nil {
+		return
+	}
+	for cluster, parts := range m.o.Registry.UpToDate() {
+		for part, t := range parts {
+			if !t.IsZero() {
+				ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), string(part),
+					cluster, "")
+			}
+		}
 	}
 }
 

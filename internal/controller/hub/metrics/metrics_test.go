@@ -283,3 +283,17 @@ func TestTheResultsAndTheDecisionsAreToldOnceKnown(t *testing.T) {
 	require.Equal(t, map[string]float64{"cluster=,name=,part=results,": 1_800_000_000,
 		"cluster=,name=,part=decisions,": 1_800_000_060}, gather(t, m, name))
 }
+
+// Each part of each cluster that the registry knows is told, with the cluster and no name.
+func TestEachPartOfEachClusterIsTold(t *testing.T) {
+	reg := clusters.NewRegistry()
+	reg.See("cluster-b")
+	evidence := time.Unix(1_800_000_000, 0)
+	reg.Follow("cluster-b", map[clusters.Part]func() time.Time{
+		clusters.PartEvidence: func() time.Time { return evidence }})
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(), Registry: reg})
+	told := gather(t, m, "vexplain_up_to_date_timestamp_seconds")
+	require.Len(t, told, 2)
+	require.InDelta(t, float64(time.Now().Unix()), told["cluster=cluster-b,name=,part=reports,"], 5, "when it was seen")
+	require.Equal(t, float64(evidence.Unix()), told["cluster=cluster-b,name=,part=evidence,"])
+}

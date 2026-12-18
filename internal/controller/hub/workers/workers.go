@@ -160,6 +160,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{}, client.IgnoreNotFound(err)
 		}
 	}
+	r.Registry.See(spoke.Name)
 	if !meta.IsStatusConditionTrue(spoke.Status.Conditions, configv1alpha1.ConditionReady) {
 		r.backoff.Forget(spoke.Name)
 		r.stop(ctx, spoke.Name)
