@@ -431,6 +431,16 @@ func TestMatchesOfOneVulnerabilityAndPackageMergeTheSameWayInEveryOrder(t *testi
 	require.Equal(t, "not-fixed", merged.FixState, "a state that names no fix outranks one that does")
 	require.True(t, merged.KnownExploited)
 	require.Equal(t, "2026-10-27", merged.KnownExploitedSince, "the earlier day")
+
+	// Where only one of them names a day, that day stands, whichever comes first.
+	cautious.KnownExploitedSince = ""
+	for _, order := range [][]grype.Match{{lenient, cautious}, {cautious, lenient}} {
+		m := loaded(t, newGrype(&dbOne, order...))
+		one := vulnerabilitiesOf(t, matchOf(t, m, exampleSBOM()))
+		require.Len(t, one, 1)
+		require.Equal(t, "2026-11-03", one[0].KnownExploitedSince, "the one day that is named")
+	}
+	cautious.KnownExploitedSince = "2026-10-27"
 	require.Equal(t, []string{muslFixed, "1.1.24-r12"}, merged.FixedVersions)
 	require.Equal(t, []evidence.CVSS{{Version: cvss31, Vector: vectorA}, {Version: "4.0", Vector: vectorB}}, merged.CVSS)
 	require.Equal(t, []string{"GHSA-aaaa"}, merged.Aliases)

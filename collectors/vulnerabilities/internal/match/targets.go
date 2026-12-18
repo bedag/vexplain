@@ -250,9 +250,9 @@ func more(ranks map[string]int, unranked int, a, b string) string {
 }
 
 // mergeMatches merges two matches of one vulnerability and package into one, so that the result is the same whichever
-// comes first, and never less cautious than either: the highest severity; known exploitation if either says so, with the
-// earlier day that they name; the union of the fixed versions, the CVSS vectors, the aliases, the source pages and the
-// version schemes; the highest EPSS score, with its date; and the fix state that promises least (fixStateRank).
+// comes first, and never less cautious than either: the highest severity; known exploitation if either says so, with
+// the earlier day that they name; the union of the fixed versions, the CVSS vectors, the aliases, the source pages and
+// the version schemes; the highest EPSS score, with its date; and the fix state that promises least (fixStateRank).
 func mergeMatches(a, b grype.Match) grype.Match {
 	m := a
 	m.Severity = more(severityRank, -1, a.Severity, b.Severity)

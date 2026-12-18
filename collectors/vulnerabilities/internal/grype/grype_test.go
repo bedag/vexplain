@@ -64,15 +64,15 @@ const (
 	epssDate         = "2026-10-29"
 )
 
-// goldenMatches is what the wrapper makes of testdata/grype-output.json, in the order it returns
-// them: by vulnerability ID, then package ID. The file is what Grype v0.121.0 printed on
-// 2026-10-30 for testdata/sbom.json (see testdata/README).
 // Two days on which the catalog may have listed a vulnerability.
 const (
 	earlierDay = "2026-10-27"
 	laterDay   = "2026-11-03"
 )
 
+// goldenMatches is what the wrapper makes of testdata/grype-output.json, in the order it returns
+// them: by vulnerability ID, then package ID. The file is what Grype v0.121.0 printed on
+// 2026-10-30 for testdata/sbom.json (see testdata/README).
 var goldenMatches = []Match{
 	{
 		VulnerabilityID: alpineMuslFixed, PackageID: muslPackageID, Severity: "Medium",

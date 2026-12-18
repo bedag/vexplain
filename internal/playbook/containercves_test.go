@@ -321,7 +321,8 @@ func TestTheSampleFactsSaySinceWhenAVulnerabilityIsExploited(t *testing.T) {
 
 	// The schema of a collector from before the field doesn't name it: the playbook stays Ready, and the result has
 	// no day, also where the record holds one.
-	raw, _ := evidence.Schema(evidence.TypeVulnerablePackages)
+	raw, ok := evidence.Schema(evidence.TypeVulnerablePackages)
+	require.True(t, ok)
 	old := strings.ReplaceAll(string(raw), "knownExploitedSince", "somethingElse")
 	f.catalog.SetType(evidence.TypeVulnerablePackages, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Image},
 		Schema: catalog.Schema([]byte(old))})
