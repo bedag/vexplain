@@ -35,6 +35,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	hubmetrics "github.com/bedag/vexplain/internal/controller/hub/metrics"
 )
 
@@ -196,4 +197,46 @@ func TestTheMetricsAreTheLeadersAlone(t *testing.T) {
 	cancel()
 	require.NoError(t, <-done)
 	require.False(t, has())
+}
+
+func TestACollectorIsToldOnceForEachCluster(t *testing.T) {
+	reg := clusters.NewRegistry()
+	spoke := configv1alpha1.CollectorRoleSpoke
+	c := func(refused int64) *configv1alpha1.Collector {
+		gen, conds := ready(metav1.ConditionTrue, 2)
+		return &configv1alpha1.Collector{ObjectMeta: meta("workloads"), Status: configv1alpha1.CollectorStatus{
+			ObservedGeneration: gen, Conditions: conds,
+			Refusals: []configv1alpha1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}}}
+	}
+	reg.SetCollector("cluster-a", spoke, "workloads", c(3))
+	reg.SetCollector("cluster-b", spoke, "workloads", c(0))
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(), Registry: reg})
+
+	require.Equal(t, map[string]float64{"cluster=cluster-a,kind=Collector,name=workloads,": 1,
+		"cluster=cluster-b,kind=Collector,name=workloads,": 1}, gather(t, m, "vexplain_ready"))
+	require.Equal(t, map[string]float64{"cluster=cluster-a,name=workloads,": 3, "cluster=cluster-b,name=workloads,": 0},
+		counters(t, m, "vexplain_records_refused_total"))
+}
+
+// counters is gather for counters.
+func counters(t *testing.T, c prometheus.Collector, name string) map[string]float64 {
+	t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	require.NoError(t, reg.Register(c))
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	out := map[string]float64{}
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.Metric {
+			var key strings.Builder
+			for _, l := range m.Label {
+				key.WriteString(l.GetName() + "=" + l.GetValue() + ",")
+			}
+			out[key.String()] = m.Counter.GetValue()
+		}
+	}
+	return out
 }

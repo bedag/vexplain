@@ -67,11 +67,15 @@ var (
 // spokeSpy counts the gets of the spoke.
 type spokeSpy struct {
 	client.WithWatch
-	gets atomic.Int64
+	gets   atomic.Int64
+	getErr error // what a get answers instead of the record, when set before the copier runs
 }
 
 func (s *spokeSpy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	s.gets.Add(1)
+	if s.getErr != nil {
+		return s.getErr
+	}
 	return s.WithWatch.Get(ctx, key, obj, opts...)
 }
 
@@ -81,6 +85,7 @@ type hubSpy struct {
 	lists   atomic.Int64
 	mu      sync.Mutex
 	created []string
+	create  error // what a create answers instead of the write, when set before the copier runs
 }
 
 func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
@@ -92,6 +97,9 @@ func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.C
 	h.mu.Lock()
 	h.created = append(h.created, obj.GetName())
 	h.mu.Unlock()
+	if h.create != nil {
+		return h.create
+	}
 	return h.WithWatch.Create(ctx, obj, opts...)
 }
 
@@ -109,6 +117,7 @@ type env struct {
 	spokeSpy *spokeSpy     // what the copier reads the spoke through
 	hubSpy   *hubSpy       // and writes and lists the hub through
 	sweep    time.Duration // the copier's sweep; 0: its default
+	refused  chan string   // the sources that the copier reports as refused
 }
 
 func newEnv(t *testing.T) *env {
@@ -122,7 +131,8 @@ func newEnv(t *testing.T) *env {
 		require.NoError(t, err)
 		return c
 	}
-	e := &env{t: t, spoke: open(server.ModeSpoke, spokeScheme), hub: open(server.ModeHub, hubScheme)}
+	e := &env{t: t, spoke: open(server.ModeSpoke, spokeScheme), hub: open(server.ModeHub, hubScheme),
+		refused: make(chan string, 10)}
 	e.spokeSpy, e.hubSpy = &spokeSpy{WithWatch: e.spoke}, &hubSpy{WithWatch: e.hub}
 	return e
 }
@@ -134,7 +144,7 @@ func (e *env) run() (stop func()) {
 	done := make(chan error, 1)
 	c := copier.New(copier.Options{
 		Spoke: e.spokeSpy, Hub: e.hubSpy, HubReader: e.hubSpy, APIPoll: 10 * time.Millisecond, SweepEvery: e.sweep,
-		Cluster: cluster,
+		Cluster: cluster, Refused: func(source string) { e.refused <- source },
 	})
 	go func() { done <- c.Start(ctx) }()
 	stopped := false
@@ -436,4 +446,45 @@ func TestASweepOverUnchangedRecordsReadsNoBodyAndRepairsAMissingCopy(t *testing.
 
 	require.NoError(t, e.hub.Delete(t.Context(), &fleetv1alpha1.HubEvidence{ObjectMeta: metav1.ObjectMeta{Name: imageAName}}))
 	e.copyOf(imageAName)
+}
+
+func TestARefusedRecordIsCountedOfItsSource(t *testing.T) {
+	// A record that the hub finds too large.
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	e.hubSpy.create = apierrors.NewRequestEntityTooLargeError("too large")
+	e.put(workloads, presence(`{"v":1}`))
+	e.run()
+	require.Equal(t, workloads, recv(t, e.refused))
+
+	// A record that doesn't decode.
+	e = newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	spoke := e.put(workloads, presence(`{"v":1}`))
+	spoke.Annotations, spoke.Data = nil, runtime.RawExtension{}
+	spoke.BinaryData, spoke.DataContentEncoding = []byte("not gzip"), ptr.To(clusterv1alpha1.DataContentEncodingGzip)
+	require.NoError(t, e.spoke.Update(t.Context(), spoke))
+	e.run()
+	require.Equal(t, workloads, recv(t, e.refused))
+}
+
+func TestASpokeThatDoesNotAnswerRefusesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	e.put(workloads, presence(`{"v":1}`))
+	e.spokeSpy.getErr = apierrors.NewServiceUnavailable("down")
+	e.run()
+	require.Eventually(t, func() bool { return e.spokeSpy.gets.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
+	require.Empty(t, e.refused)
+}
+
+func recv(t *testing.T, ch <-chan string) string {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "nothing came")
+		return ""
+	}
 }

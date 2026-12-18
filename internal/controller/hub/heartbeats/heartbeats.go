@@ -58,6 +58,9 @@ type Options struct {
 	// Role is the role of the Collectors whose heartbeats the writer writes and deletes: each Collector has the one
 	// writer of its role, and a Collector of another role is left alone.
 	Role configv1alpha1.CollectorRole
+	// Note hears of each Collector as reconcile reads it, before the heartbeat is written, so that a hub API server
+	// that is down hides nothing: nil when the Collector is gone or has another role. Optional.
+	Note func(cluster, name string, c *configv1alpha1.Collector)
 	// Queue is the work queue's name, which tells the writers' metrics apart.
 	Queue string
 }
@@ -163,12 +166,15 @@ func (w *Writer) reconcile(ctx context.Context, name string) error {
 	var c configv1alpha1.Collector
 	switch err := w.opts.Collectors.Get(ctx, client.ObjectKey{Name: name}, &c); {
 	case apierrors.IsNotFound(err):
+		w.note(cluster, name, nil)
 		return w.deleteManaged(ctx, hb, cluster)
 	case err != nil:
 		return fmt.Errorf("read the Collector: %w", err)
 	case c.Role() != w.opts.Role:
+		w.note(cluster, name, nil)
 		return nil
 	}
+	w.note(cluster, name, &c)
 	var have fleetv1alpha1.CollectorHeartbeat
 	switch err := w.opts.HubReader.Get(ctx, client.ObjectKey{Name: hb}, &have); {
 	case apierrors.IsNotFound(err):
@@ -184,6 +190,12 @@ func (w *Writer) reconcile(ctx context.Context, name string) error {
 	}
 	want.ResourceVersion = have.ResourceVersion
 	return w.opts.Hub.Update(ctx, want)
+}
+
+func (w *Writer) note(cluster, name string, c *configv1alpha1.Collector) {
+	if w.opts.Note != nil {
+		w.opts.Note(cluster, name, c)
+	}
 }
 
 // Sweep deletes the heartbeats of this cluster and Role that the hub wrote for Collectors that are gone, which a hub

@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/discovery"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -355,4 +356,52 @@ func spokesOf(t *testing.T, clusters ...string) client.WithWatch {
 		b = b.WithObjects(&configv1alpha1.Spoke{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	}
 	return b.Build()
+}
+
+// collectorOf returns a Collector whose status counts refused, Ready at its generation.
+func collectorOf(name string, refused int64) *configv1alpha1.Collector {
+	c := &configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1}}
+	c.Status.ObservedGeneration = ptr.To[int64](1)
+	c.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady, Status: metav1.ConditionTrue}}
+	c.Status.Refusals = []configv1alpha1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}
+	return c
+}
+
+const bScanner = "cluster-b/scanner"
+
+func TestTheCollectorsOfAStoppedClusterAreUnknown(t *testing.T) {
+	r := NewRegistry()
+	spoke, hub := configv1alpha1.CollectorRoleSpoke, configv1alpha1.CollectorRoleHub
+	r.SetCollector(clusterA, spoke, "workloads", collectorOf("workloads", 0))
+	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 0))
+	r.SetCollector(clusterB, hub, "scanner", collectorOf("scanner", 0))
+	names := func() []string {
+		out := make([]string, 0, 3)
+		for _, c := range r.Collectors() {
+			out = append(out, c.Cluster+"/"+c.Name)
+		}
+		return out
+	}
+	require.Equal(t, []string{"cluster-a/workloads", bScanner, "cluster-b/workloads"}, names())
+	r.Stopped(clusterB)
+	require.Equal(t, []string{"cluster-a/workloads", bScanner}, names())
+	r.SetCollector(clusterA, spoke, "workloads", nil)
+	require.Equal(t, []string{bScanner}, names())
+	r.Forget(clusterB)
+	require.Empty(t, r.Collectors())
+}
+
+func TestTheRefusedRecordsOnlyGrow(t *testing.T) {
+	r := NewRegistry()
+	spoke := configv1alpha1.CollectorRoleSpoke
+	refused := func() int64 { return r.Collectors()[0].Refused }
+	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 5))
+	require.EqualValues(t, 5, refused())
+	r.Refuse(clusterB, "workloads")
+	require.EqualValues(t, 6, refused())
+	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 0)) // its manager restarted
+	require.EqualValues(t, 6, refused())
+	r.Stopped(clusterB)
+	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 2))
+	require.EqualValues(t, 8, refused())
 }

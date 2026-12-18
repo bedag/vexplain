@@ -71,6 +71,8 @@ type Options struct {
 	APIPoll   time.Duration    // how often it probes before it starts; 0: 10 seconds
 	// SweepEvery is how often it checks the copies against the records; 0: 10 minutes.
 	SweepEvery time.Duration
+	// Refused hears of each record of a source that the hub refuses to copy, or can't decode. Optional.
+	Refused func(source string)
 }
 
 // kindKey names a kind that a heartbeat introduces.
@@ -275,6 +277,7 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 	if err != nil {
 		// A record that doesn't decode never will: it stays uncopied until it changes.
 		logf.FromContext(ctx).Error(err, "Not copying a record that doesn't decode", "record", name)
+		c.refused(&e)
 		return c.drop(ctx, name, "") // its earlier version's copy would say what the spoke no longer holds
 	}
 	c.mu.Lock()
@@ -288,6 +291,7 @@ func (c *Copier) reconcile(ctx context.Context, name string) error {
 		switch err := streams.WriteRecord(ctx, c.opts.Hub, cp, held); {
 		case errors.As(err, new(*collector.Refusal)):
 			logf.FromContext(ctx).Error(err, "Not copying a record that the hub refuses", "record", name)
+			c.refused(&e)
 			return c.drop(ctx, name, "")
 		case err != nil:
 			return err
@@ -367,6 +371,12 @@ func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
 
 // copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
 // the subject is of a kind in fleet.
+func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
+	if c.opts.Refused != nil {
+		c.opts.Refused(e.Source)
+	}
+}
+
 func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.HubEvidence {
 	cluster := c.opts.Cluster
 	ref := func(r clusterv1alpha1.ObjectRef) fleetv1alpha1.ObjectRef {

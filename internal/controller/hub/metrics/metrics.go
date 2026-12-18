@@ -33,6 +33,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 )
 
 // Only the hub's manager reads the MCPServers, so the marker stands here and not with the agent's.
@@ -42,6 +43,9 @@ var (
 	readyDesc = prometheus.NewDesc("vexplain_ready",
 		"1 when the object's Ready condition is True for its latest generation, else 0.",
 		[]string{"kind", "name", "cluster"}, nil)
+	refusedDesc = prometheus.NewDesc("vexplain_records_refused_total",
+		"Records of the collector that its cluster's manager refused, or that the hub didn't copy.",
+		[]string{"cluster", "name"}, nil)
 	awaitedDesc = prometheus.NewDesc("vexplain_verdict_awaited_since_timestamp_seconds",
 		"When the oldest proposal of the playbook that waits for a person's Verdict was made.",
 		[]string{"playbook"}, nil)
@@ -51,6 +55,8 @@ var (
 type Options struct {
 	// Reader is the manager's cache: Spokes, Rules, Playbooks, ModelConfigs, MCPServers and Assessments.
 	Reader client.Reader
+	// Registry holds what the hub last read of each cluster's Collectors.
+	Registry *clusters.Registry
 }
 
 // Metrics is a prometheus.Collector and a runnable of the leader.
@@ -88,6 +94,7 @@ func (m *Metrics) Start(ctx context.Context) error {
 func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
 	ch <- readyDesc
 	ch <- awaitedDesc
+	ch <- refusedDesc
 }
 
 // Collect reads memory alone. A kind that can't be listed is logged and left out, since controller-runtime fails the
@@ -96,6 +103,7 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 	ctx := context.Background()
 	m.ready(ctx, ch)
 	m.awaited(ctx, ch)
+	m.collectors(ch)
 }
 
 // list fills list from the reader without copying what it holds: nothing of it is changed.
@@ -167,5 +175,20 @@ func (m *Metrics) awaited(ctx context.Context, ch chan<- prometheus.Metric) {
 	}
 	for playbook, t := range oldest {
 		ch <- prometheus.MustNewConstMetric(awaitedDesc, prometheus.GaugeValue, float64(t.Unix()), playbook)
+	}
+}
+
+// collectors tells each Collector that the registry holds, of every cluster, once.
+func (m *Metrics) collectors(ch chan<- prometheus.Metric) {
+	if m.o.Registry == nil {
+		return
+	}
+	for _, c := range m.o.Registry.Collectors() {
+		v := 0.0
+		if c.Ready {
+			v = 1
+		}
+		ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, "Collector", c.Name, c.Cluster)
+		ch <- prometheus.MustNewConstMetric(refusedDesc, prometheus.CounterValue, float64(c.Refused), c.Cluster, c.Name)
 	}
 }

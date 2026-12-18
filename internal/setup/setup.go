@@ -318,10 +318,13 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return s.ClusterName, err
 		}
 		if err := mgr.Add(heartbeats.New(heartbeats.Options{Collectors: collectors, Hub: c, HubReader: c,
-			Cluster: ownName, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats"})); err != nil {
+			Cluster: ownName, Role: configv1alpha1.CollectorRoleHub, Queue: "hub-heartbeats",
+			Note: func(cluster, name string, c *configv1alpha1.Collector) {
+				registry.SetCollector(cluster, configv1alpha1.CollectorRoleHub, name, c)
+			}})); err != nil {
 			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
-		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient(), Registry: registry}).SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the hub's metrics: %w", err)
 		}
 		if err := registerTriage(mgr, c, opts, authority); err != nil {

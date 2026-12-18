@@ -437,3 +437,41 @@ func TestTheWritersQueueCarriesItsName(t *testing.T) {
 		return false
 	}, 10*time.Second, 50*time.Millisecond)
 }
+
+func TestTheWriterNotesWhatItReads(t *testing.T) {
+	e := newEnv(t)
+	type note struct {
+		name string
+		c    *configv1alpha1.Collector
+	}
+	var notes []note
+	e.r = heartbeats.New(heartbeats.Options{Collectors: e.collectors.(client.WithWatch), Hub: failing{e.hub}, HubReader: e.hub,
+		Role: configv1alpha1.CollectorRoleSpoke, Queue: "heartbeats-notes",
+		Cluster: func(context.Context) (string, error) { return clusterA, nil },
+		Note: func(cluster, name string, c *configv1alpha1.Collector) {
+			require.Equal(t, clusterA, cluster)
+			notes = append(notes, note{name, c})
+		}})
+	c := e.collector("workloads", renewed)
+	// The hub API server refuses the write, and the Collector is noted all the same.
+	require.Error(t, e.r.Reconcile(t.Context(), "workloads"))
+	require.Len(t, notes, 1)
+	require.Equal(t, "workloads", notes[0].name)
+	require.NotNil(t, notes[0].c)
+
+	// Another role's Collector is noted as nil, and so is a deletion.
+	e.hubCollector("hub-one")
+	require.NoError(t, e.r.Reconcile(t.Context(), "hub-one"))
+	require.NoError(t, e.collectors.Delete(t.Context(), c))
+	require.NoError(t, e.r.Reconcile(t.Context(), "workloads"))
+	require.Len(t, notes, 3)
+	require.Nil(t, notes[1].c)
+	require.Nil(t, notes[2].c)
+}
+
+// failing is a hub client whose writes fail.
+type failing struct{ client.Client }
+
+func (failing) Create(context.Context, client.Object, ...client.CreateOption) error {
+	return apierrors.NewServiceUnavailable("down")
+}
