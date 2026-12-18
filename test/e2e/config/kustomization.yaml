@@ -2,6 +2,8 @@
 # cluster that has no internet and a registry of its own.
 resources:
 - ../../../config/default
+# The account that scrapes the metrics, in every phase.
+- scraper.yaml
 # Components run in their order: scope names the cluster cluster-a, in its OperatorConfig and its Spoke, and puts only
 # the namespaces that the specs label in the collectors' scope; offline gives the vulnerabilities collector and the
 # scanner their settings.
