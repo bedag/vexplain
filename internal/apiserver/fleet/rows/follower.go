@@ -121,7 +121,7 @@ func newFollower(s store.Store, open func(context.Context) (*file, error), d *de
 		pending: map[string]*entry{}, heldAll: time.Now(), beats: map[string]uint64{}}
 }
 
-// run follows the store until ctx ends, and then closes the file, once every snapshot is rolled back.
+// run follows the store until ctx ends, and then closes the file: roll back every snapshot before.
 func (f *follower) run(ctx context.Context) {
 	tell(f)
 	defer running.CompareAndSwap(f, nil)
@@ -178,7 +178,7 @@ func (f *follower) opened(ctx context.Context) bool {
 	return false
 }
 
-// shut closes the file, or discards it, once no change and no snapshot uses it.
+// shut closes the file, or discards it, once no change and no snapshot uses it, or once ctx ends.
 func (f *follower) shut(ctx context.Context, discard bool) {
 	f.mu.Lock()
 	fl := f.file
@@ -191,19 +191,24 @@ func (f *follower) shut(ctx context.Context, discard bool) {
 	f.signal()
 	f.mu.Unlock()
 	// The file's last connection deletes its log by the file's path, so the file goes before another takes the path.
-	for {
+	// A snapshot that is never rolled back would hold it for ever: once ctx ends, it goes all the same, and the path
+	// stays free while this follower lives.
+	for idle := false; !idle; {
 		f.mu.Lock()
-		idle := f.using == 0 && fl.read.Stats().InUse == 0
-		if idle {
-			f.file = nil
-			f.signal()
-		}
+		idle = f.using == 0 && fl.read.Stats().InUse == 0
 		f.mu.Unlock()
-		if idle {
+		if !idle && ctx.Err() != nil {
+			klog.FromContext(ctx).Info("Closing the rows' file while a snapshot is still open")
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		if !idle {
+			sleep(ctx, 10*time.Millisecond)
+		}
 	}
+	f.mu.Lock()
+	f.file = nil
+	f.signal()
+	f.mu.Unlock()
 	end := fl.close
 	if discard {
 		end = fl.discard
@@ -213,38 +218,49 @@ func (f *follower) shut(ctx context.Context, discard bool) {
 	}
 }
 
-// follow fills the file, and then notes every change and answers the waiters, until a watch closes, the file breaks or
-// ctx ends.
+// follow fills the file, and then notes every change and answers the waiters, until the file breaks, the store fails
+// or ctx ends. A watch that closes is filled again alone: the heartbeats' list is short, and the evidence's long.
 func (f *follower) follow(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx) // ends the watches
 	defer cancel()
-	beats, events, err := f.fill(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			_ = f.failed(err)
-			klog.FromContext(ctx).Error(err, "Can't fill the rows' file")
-			sleep(ctx, pause)
-		}
-		return
-	}
+	var beats, events <-chan store.Event
 	for {
-		select {
-		case e, ok := <-beats:
-			if !ok {
-				return
+		var err error
+		if beats == nil {
+			beats, err = f.fillBeats(ctx)
+		}
+		if err == nil && events == nil {
+			events, err = f.fillEvidence(ctx)
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				_ = f.failed(err)
+				klog.FromContext(ctx).Error(err, "Can't follow the hub's evidence into the rows' file")
+				sleep(ctx, pause)
 			}
-			f.beat(ctx, e)
-		case e, ok := <-events:
-			if !ok {
-				return
-			}
-			f.note(e)
-		case reply := <-f.marks:
-			f.asked = append(f.asked, reply)
-			if !f.catchUp(ctx, beats, events) {
-				return
+			return
+		}
+		if len(f.asked) > 0 {
+			if beats, events = f.catchUp(ctx, beats, events); beats == nil || events == nil {
+				continue // what closed is filled again first
 			}
 			f.answer()
+		}
+		select {
+		case e, ok := <-beats:
+			if ok {
+				f.beat(ctx, e)
+			} else {
+				beats = nil
+			}
+		case e, ok := <-events:
+			if ok {
+				f.note(e)
+			} else {
+				events = nil
+			}
+		case reply := <-f.marks:
+			f.asked = append(f.asked, reply)
 		case <-f.breaks:
 			return
 		case <-ctx.Done():
@@ -253,42 +269,49 @@ func (f *follower) follow(ctx context.Context) {
 	}
 }
 
-// catchUp takes in every change up to the store's version; false: a watch has closed, or the version can't be read.
-func (f *follower) catchUp(ctx context.Context, beats, events <-chan store.Event) bool {
+// catchUp takes in every change up to the store's version, and returns the watches, nil for one that has closed.
+// While the version can't be read, the waiters that asked go unanswered, and wait no longer than their patience.
+func (f *follower) catchUp(ctx context.Context, beats, events <-chan store.Event) (_, _ <-chan store.Event) {
 	if _, err := f.store.CurrentVersion(ctx); err != nil {
-		return false
+		klog.FromContext(ctx).Error(err, "Can't read the store's version for the rows")
+		f.asked = nil
+		return beats, events
 	}
 	for range len(beats) {
-		e, ok := <-beats
-		if !ok {
-			return false
+		if e, ok := <-beats; ok {
+			f.beat(ctx, e)
+		} else {
+			beats = nil
+			break
 		}
-		f.beat(ctx, e)
 	}
 	for range len(events) {
-		e, ok := <-events
-		if !ok {
-			return false
+		if e, ok := <-events; ok {
+			f.note(e)
+		} else {
+			events = nil
+			break
 		}
-		f.note(e)
 	}
 	select { // a closed channel shows here, once its events are taken
 	case e, ok := <-beats:
-		if !ok {
-			return false
+		if ok {
+			f.beat(ctx, e)
+		} else {
+			beats = nil
 		}
-		f.beat(ctx, e)
 	default:
 	}
 	select {
 	case e, ok := <-events:
-		if !ok {
-			return false
+		if ok {
+			f.note(e)
+		} else {
+			events = nil
 		}
-		f.note(e)
 	default:
 	}
-	return true
+	return beats, events
 }
 
 // answer tells the waiters that asked what the file has to hold.
@@ -302,9 +325,29 @@ func (f *follower) answer() {
 	f.asked = nil
 }
 
-// fill lists the heartbeats and the evidence, notes each record whose version in the file differs, and watches both
-// from their lists' versions.
-func (f *follower) fill(ctx context.Context) (beats, events <-chan store.Event, err error) {
+// fillBeats holds what every heartbeat declares, forgets those that are gone, and watches them from their list's
+// version.
+func (f *follower) fillBeats(ctx context.Context) (<-chan store.Event, error) {
+	held := map[string]bool{}
+	version, err := f.list(ctx, heartbeats, func(o store.Object) {
+		held[o.Name] = true
+		f.hold(ctx, o)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for name := range f.beats {
+		if !held[name] {
+			f.decl.forget(name, time.Now())
+			delete(f.beats, name)
+		}
+	}
+	return f.store.Watch(ctx, heartbeats, store.WatchOptions{ResourceVersion: version})
+}
+
+// fillEvidence lists the evidence, notes each record whose version in the file differs, and watches it from its list's
+// version.
+func (f *follower) fillEvidence(ctx context.Context) (<-chan store.Event, error) {
 	f.mu.Lock()
 	fl := f.file
 	f.update(time.Now())
@@ -315,31 +358,14 @@ func (f *follower) fill(ctx context.Context) (beats, events <-chan store.Event, 
 	taken := slices.Clone(f.taken)
 	f.mu.Unlock()
 
-	held := map[string]bool{}
-	version, err := f.list(ctx, heartbeats, func(o store.Object) {
-		held[o.Name] = true
-		f.hold(ctx, o)
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	for name := range f.beats {
-		if !held[name] {
-			f.decl.forget(name, time.Now())
-			delete(f.beats, name)
-		}
-	}
-	if beats, err = f.store.Watch(ctx, heartbeats, store.WatchOptions{ResourceVersion: version}); err != nil {
-		return nil, nil, err
-	}
-
 	inStore := map[string]uint64{}
-	if version, err = f.list(ctx, evidence, func(o store.Object) { inStore[o.Name] = o.ResourceVersion }); err != nil {
-		return nil, nil, err
+	version, err := f.list(ctx, evidence, func(o store.Object) { inStore[o.Name] = o.ResourceVersion })
+	if err != nil {
+		return nil, err
 	}
 	inFile, err := fl.versions(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	f.mu.Lock()
 	for name, v := range inStore {
@@ -358,14 +384,14 @@ func (f *follower) fill(ctx context.Context) (beats, events <-chan store.Event, 
 	}
 	f.signal()
 	f.mu.Unlock()
-	if events, err = f.store.Watch(ctx, evidence, store.WatchOptions{ResourceVersion: version}); err != nil {
-		return nil, nil, err
+	events, err := f.store.Watch(ctx, evidence, store.WatchOptions{ResourceVersion: version})
+	if err != nil {
+		return nil, err
 	}
 	f.mu.Lock()
 	f.listed = true
 	f.mu.Unlock()
-	f.answer() // the lists hold every change up to the store's version when the waiters asked
-	return beats, events, nil
+	return events, nil
 }
 
 // list calls each for every object of resource, a page at a time, and returns the list's version.
@@ -436,6 +462,7 @@ func (f *follower) noteLocked(name string, gone bool, since time.Time) {
 
 // work makes the rows of the noted records, a batch at a time, until ctx ends.
 func (f *follower) work(ctx context.Context) {
+	var failing string // the last error logged, so that a full file isn't logged at every try
 	for {
 		fl, records := f.take(ctx)
 		if fl == nil {
@@ -450,8 +477,14 @@ func (f *follower) work(ctx context.Context) {
 			return nil
 		})
 		f.settle(err)
-		if err != nil && ctx.Err() == nil && !broken(err) {
-			klog.FromContext(ctx).Error(err, "Can't make the rows of the hub's evidence")
+		switch {
+		case err == nil:
+			failing = ""
+		case ctx.Err() == nil && !broken(err):
+			if err.Error() != failing {
+				klog.FromContext(ctx).Error(err, "Can't make the rows of the hub's evidence")
+				failing = err.Error()
+			}
 			sleep(ctx, pause)
 		}
 	}
@@ -463,6 +496,7 @@ func (f *follower) take(ctx context.Context) (*file, []queued) {
 	defer f.mu.Unlock()
 	for ctx.Err() == nil {
 		if f.file != nil && !f.closing {
+			popped := len(f.queue) > 0
 			for len(f.queue) > 0 && len(f.taken) < batchSize {
 				q := f.queue[0]
 				f.queue = f.queue[1:]
@@ -470,6 +504,9 @@ func (f *follower) take(ctx context.Context) (*file, []queued) {
 					e.seq, q.gone = 0, e.gone
 					f.taken = append(f.taken, q)
 				}
+			}
+			if popped {
+				f.signal() // a place left behind by a record noted again may have gone, and done risen
 			}
 			if len(f.taken) > 0 {
 				f.using++
@@ -487,7 +524,8 @@ func (f *follower) take(ctx context.Context) (*file, []queued) {
 	return nil, nil
 }
 
-// build puts the record of q in the batch as the store holds it now, or drops it.
+// build puts the record of q in the batch as the store holds it now, or drops it. Only a record that can't be read is
+// at fault itself: every value of one that can fits its columns, so a put fails for the file's sake alone.
 func (f *follower) build(ctx context.Context, b *batch, q queued) error {
 	if q.gone {
 		return b.drop(q.name)
@@ -501,7 +539,9 @@ func (f *follower) build(ctx context.Context, b *batch, q queued) error {
 	}
 	r, err := recordOf(o)
 	if err != nil {
-		return fmt.Errorf("read the HubEvidence %s: %w", q.name, err)
+		// The record's own fault holds no other back: it has no rows, as if it were missing.
+		klog.FromContext(ctx).Error(err, "Can't read a HubEvidence for its rows", "name", q.name)
+		return b.drop(q.name)
 	}
 	return b.put(r)
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/utils/ptr"
 
@@ -446,8 +447,7 @@ func TestWritesNeverWaitForTheRows(t *testing.T) {
 }
 
 // scrape returns the rows' two numbers, as Prometheus reads them.
-func scrape(t *testing.T) (missing, upToDate float64) {
-	t.Helper()
+func scrape(t require.TestingT) (missing, upToDate float64) {
 	families, err := legacyregistry.DefaultGatherer.Gather()
 	require.NoError(t, err)
 	var found int
@@ -480,7 +480,7 @@ func TestTheNumbersForPrometheus(t *testing.T) {
 
 	// Before the first fill is done.
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		missing, _ := scrape(t)
+		missing, _ := scrape(c)
 		assert.Equal(c, 1.0, missing)
 	}, 5*time.Second, 10*time.Millisecond)
 	_, upToDate := scrape(t)
@@ -500,7 +500,7 @@ func TestTheNumbersForPrometheus(t *testing.T) {
 	write(t, s, 1, 1)
 	write(t, s, 2, 1)
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		missing, _ := scrape(t)
+		missing, _ := scrape(c)
 		assert.Equal(c, 2.0, missing)
 	}, 5*time.Second, 10*time.Millisecond)
 	_, first := scrape(t)
@@ -615,5 +615,68 @@ func TestAHeartbeatIsDeclaredBeforeAWait(t *testing.T) {
 		require.NoError(t, err)
 		requireEqual(t, f, s)
 		require.Empty(t, f.decl.types())
+	})
+}
+
+// beatingStore writes a heartbeat again three times before each page of the evidence's list, whose pages it cuts at
+// two records.
+type beatingStore struct {
+	store.Store
+	beats atomic.Int32
+}
+
+func (b *beatingStore) List(ctx context.Context, resource schema.GroupResource, opts store.ListOptions) (
+	store.ListResult, error) {
+	if resource == evidence {
+		opts.Limit = 2
+		for range 3 {
+			n := b.beats.Add(1)
+			h := beat(clusterA, scanner, time.Now(),
+				[]configv1alpha1.ProducedType{produced(fmt.Sprintf("type-%d", n), 0, imageKind)})
+			data, err := json.Marshal(h)
+			if err != nil {
+				return store.ListResult{}, err
+			}
+			o := store.Object{Key: store.Key{Resource: heartbeats, Name: h.Name}, Data: data}
+			if _, err := b.Update(ctx, o); errors.Is(err, store.ErrNotFound) {
+				_, _ = b.Create(ctx, o)
+			}
+		}
+	}
+	return b.Store.List(ctx, resource, opts)
+}
+
+func TestHeartbeatsDuringTheEvidencesListAreTakenUpAlone(t *testing.T) {
+	eachStore(t, store.Options{History: 100, Buffer: 1}, func(t *testing.T, s store.Store) {
+		for n := range 10 {
+			write(t, s, n, 1)
+		}
+		beating := &beatingStore{Store: s}
+		f := follow(t, beating, filepath.Join(t.TempDir(), rowsFile))
+		requireEqual(t, f, s)
+		require.Equal(t, int32(3*5), beating.beats.Load()) // more than the heartbeats' watch holds, in one list of 5 pages
+		require.Equal(t, []string{fmt.Sprintf("type-%d", beating.beats.Load())}, f.decl.types())
+	})
+}
+
+func TestARecordThatCantBeReadHoldsNothingUp(t *testing.T) {
+	eachStore(t, storeOptions, func(t *testing.T, s store.Store) {
+		f := follow(t, s, filepath.Join(t.TempDir(), rowsFile))
+		for n := range 3 {
+			write(t, s, n, 1)
+		}
+		_, err := s.Create(t.Context(), store.Object{Key: store.Key{Resource: evidence, Name: "scanner-unreadable"},
+			Data: []byte(`{"type": 5}`)})
+		require.NoError(t, err)
+
+		tx, err := f.wait(t.Context())
+		require.NoError(t, err)
+		got := inSnapshot(t, tx)
+		require.NoError(t, tx.Rollback())
+		want := inStore(t, s)
+		delete(want, "scanner-unreadable")
+		require.Equal(t, want, got)
+		records, _ := f.behind()
+		require.Zero(t, records)
 	})
 }
