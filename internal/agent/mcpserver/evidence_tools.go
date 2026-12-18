@@ -58,7 +58,13 @@ func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.Tria
 func (s *Server) records(ctx context.Context, c cases.Case, t configv1alpha1.TriageEvidenceType, key string) (
 	[]evidence.Record, error) {
 	records, err := cases.Records(ctx, s.o.Evidence, c, t, key)
-	return records, s.explained(ctx, err)
+	err = s.explained(ctx, err)
+	// A refusal here is the caller's own: its key. The same refusal in get_case is the playbook's, and stays an error.
+	var refusal *cases.Refusal
+	if errors.As(err, &refusal) {
+		err = gateway.Refuse("%s", refusal.Message)
+	}
+	return records, err
 }
 
 // explained returns err as a caller of the tools may see it: a refusal of cases.Records as its message, with what it

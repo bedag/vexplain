@@ -44,7 +44,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -396,11 +395,10 @@ func (s *Server) result(ctx context.Context, answer any, err error) *mcp.CallToo
 // error, refused for a call that was itself wrong, and error for any other.
 func count(server, tool string, err error) {
 	var refusedCall *gateway.RefusedError
-	var refusedRecord *cases.Refusal
 	outcome := metrics.OutcomeOK
 	switch {
 	case err == nil:
-	case errors.As(err, &refusedCall), errors.As(err, &refusedRecord):
+	case errors.As(err, &refusedCall):
 		outcome = metrics.OutcomeRefused
 	default:
 		outcome = metrics.OutcomeError

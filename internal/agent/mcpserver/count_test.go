@@ -173,6 +173,8 @@ func TestACallCountsByWhatBecameOfIt(t *testing.T) {
 				c.Playbook.Spec.Triage.Instructions = &configv1alpha1.Instructions{
 					ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: "gone", Key: instructionsKey}}
 			}}},
+		"an included type that nothing serves": {tool: getCase, outcome: metrics.OutcomeError,
+			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { delete(c.Types, mcpservertest.SBOMType) }}},
 		"a finding's type that nothing serves": {tool: getCase, outcome: metrics.OutcomeError,
 			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { delete(c.Types, mcpservertest.FindingsType) }}},
 	} {
