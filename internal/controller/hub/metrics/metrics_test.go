@@ -260,7 +260,9 @@ func TestTheTimesBeginWithTheLeader(t *testing.T) {
 	const name = "vexplain_up_to_date_timestamp_seconds"
 	const key = "cluster=cluster-a,name=%s,part=collector,"
 	told := func() map[string]float64 { return gather(t, m, name) }
-	require.Eventually(t, func() bool { return len(told()) == 2 }, 5*time.Second, 10*time.Millisecond)
+	// Both series exist before Start stores the start, with the raw times: wait for the told value itself.
+	require.Eventually(t, func() bool { return told()[fmt.Sprintf(key, "workloads")] == float64(start.Unix()) },
+		5*time.Second, 10*time.Millisecond)
 	require.Equal(t, map[string]float64{fmt.Sprintf(key, "workloads"): float64(start.Unix()),
 		fmt.Sprintf(key, "unsaid"): float64(start.Unix())}, told())
 
