@@ -82,7 +82,8 @@ func ready(status metav1.ConditionStatus, observed int64) (*int64, []metav1.Cond
 
 func meta(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Generation: 2} }
 
-// states are the objects of each kind: Ready at its generation, not Ready, without a condition, Ready at the one before.
+// states are the objects of each kind: Ready at its generation, not Ready, without a condition, Ready at the one
+// before.
 var states = map[string]float64{"ok": 1, "bad": 0, "none": 0, "old": 0}
 
 func TestReadyIsOneForWhatIsInEffect(t *testing.T) {

@@ -34,9 +34,10 @@ import (
 // use.
 type Registry struct {
 	mu         sync.RWMutex
-	mappers    map[string]meta.RESTMapper                             // by cluster
-	namespaces map[string]map[string]labels.Set                       // by cluster, then namespace
-	changed    chan struct{}                                          // a signal waits here once a cluster's first snapshot came, or it went
+	mappers    map[string]meta.RESTMapper       // by cluster
+	namespaces map[string]map[string]labels.Set // by cluster, then namespace
+	// changed holds a signal once a cluster's first snapshot came, or it went.
+	changed    chan struct{}
 	collectors map[string]map[heldCollector]*configv1alpha1.Collector // by cluster
 	refused    map[collectorKey]*refusals
 }
@@ -209,7 +210,9 @@ func (r *Registry) Stopped(cluster string) {
 func (r *Registry) Collectors() []Collector {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	var out []Collector
+	// One Collector can be held under both roles, when it was deleted and made again with the other: it shows once, and
+	// is ready if either is, since a series twice fails the whole scrape.
+	merged := map[collectorKey]Collector{}
 	for cluster, held := range r.collectors {
 		for k, c := range held {
 			ready := meta.IsStatusConditionTrue(c.Status.Conditions, configv1alpha1.ConditionReady) &&
@@ -218,9 +221,12 @@ func (r *Registry) Collectors() []Collector {
 			if n := r.refused[collectorKey{cluster, k.name}]; n != nil {
 				refused = n.total
 			}
-			out = append(out, Collector{Cluster: cluster, Name: k.name, Ready: ready, Refused: refused})
+			key := collectorKey{cluster, k.name}
+			ready = ready || merged[key].Ready
+			merged[key] = Collector{Cluster: cluster, Name: k.name, Ready: ready, Refused: refused}
 		}
 	}
+	out := slices.Collect(maps.Values(merged))
 	slices.SortFunc(out, func(a, b Collector) int {
 		if a.Cluster != b.Cluster {
 			return strings.Compare(a.Cluster, b.Cluster)

@@ -227,3 +227,21 @@ func TestTheCollectorsOfASpokeGoWhenItsSetStops(t *testing.T) {
 	reconcile(t, r)
 	require.Eventually(t, func() bool { return len(r.Registry.Collectors()) == 1 }, 10*time.Second, 10*time.Millisecond)
 }
+
+// A note that is still in flight as the workers end can't put a Collector back after the cluster stopped.
+func TestALateNoteDoesNotRestoreACollectorOfAStoppedSet(t *testing.T) {
+	var r *Reconciler
+	r, spoke, c := newTestReconciler(t, t.Context(), func(name string, _ remote.Clients) []worker {
+		return []worker{{"late-note", runner(func(ctx context.Context) error {
+			<-ctx.Done()
+			r.Registry.SetCollector(name, configv1alpha1.CollectorRoleSpoke, "workloads",
+				&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
+			return nil
+		})}}
+	})
+	reconcile(t, r)
+	spoke.Status.Conditions[0].Status = metav1.ConditionFalse
+	require.NoError(t, c.Update(t.Context(), spoke))
+	reconcile(t, r)
+	require.Empty(t, r.Registry.Collectors())
+}

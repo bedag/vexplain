@@ -211,8 +211,9 @@ func (r *Reconciler) stop(ctx context.Context, name string) {
 	delete(r.sets, name)
 	r.mu.Unlock()
 	if s != nil {
-		r.Registry.Stopped(name)
 		s.stop(ctx)
+		// After the workers end, so that a note still in flight can't put a Collector back.
+		r.Registry.Stopped(name)
 	}
 }
 

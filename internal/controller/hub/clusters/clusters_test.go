@@ -405,3 +405,14 @@ func TestTheRefusedRecordsOnlyGrow(t *testing.T) {
 	r.SetCollector(clusterB, spoke, "workloads", collectorOf("workloads", 2))
 	require.EqualValues(t, 8, refused())
 }
+
+func TestACollectorHeldUnderBothRolesShowsOnce(t *testing.T) {
+	r := NewRegistry()
+	r.SetCollector(clusterA, configv1alpha1.CollectorRoleSpoke, "workloads", collectorOf("workloads", 0))
+	stale := collectorOf("workloads", 0)
+	stale.Status.Conditions = nil
+	r.SetCollector(clusterA, configv1alpha1.CollectorRoleHub, "workloads", stale)
+	got := r.Collectors()
+	require.Len(t, got, 1)
+	require.True(t, got[0].Ready)
+}

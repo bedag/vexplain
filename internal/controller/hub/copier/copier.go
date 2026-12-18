@@ -369,14 +369,14 @@ func refOf(r clusterv1alpha1.ObjectRef) collector.Ref {
 	return collector.Ref{Group: ptr.Deref(r.Group, ""), Kind: r.Kind, Namespace: ptr.Deref(r.Namespace, ""), Name: r.Name}
 }
 
-// copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
-// the subject is of a kind in fleet.
 func (c *Copier) refused(e *clusterv1alpha1.SpokeEvidence) {
 	if c.opts.Refused != nil {
 		c.opts.Refused(e.Source)
 	}
 }
 
+// copyOf returns the hub's copy of e: its fields as they are, with the cluster, and with its subject's cluster unless
+// the subject is of a kind in fleet.
 func (c *Copier) copyOf(e *clusterv1alpha1.SpokeEvidence, digest string, fleet map[kindKey]bool) *fleetv1alpha1.HubEvidence {
 	cluster := c.opts.Cluster
 	ref := func(r clusterv1alpha1.ObjectRef) fleetv1alpha1.ObjectRef {

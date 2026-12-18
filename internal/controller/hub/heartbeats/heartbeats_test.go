@@ -445,8 +445,9 @@ func TestTheWriterNotesWhatItReads(t *testing.T) {
 		c    *configv1alpha1.Collector
 	}
 	var notes []note
-	e.r = heartbeats.New(heartbeats.Options{Collectors: e.collectors.(client.WithWatch), Hub: failing{e.hub}, HubReader: e.hub,
-		Role: configv1alpha1.CollectorRoleSpoke, Queue: "heartbeats-notes",
+	e.r = heartbeats.New(heartbeats.Options{Collectors: e.collectors.(client.WithWatch), Hub: failing{e.hub},
+		HubReader: e.hub,
+		Role:      configv1alpha1.CollectorRoleSpoke, Queue: "heartbeats-notes",
 		Cluster: func(context.Context) (string, error) { return clusterA, nil },
 		Note: func(cluster, name string, c *configv1alpha1.Collector) {
 			require.Equal(t, clusterA, cluster)

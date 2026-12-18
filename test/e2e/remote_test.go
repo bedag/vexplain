@@ -643,9 +643,9 @@ func getSpoke(g Gomega, name string) *configv1alpha1.Spoke {
 	return &found
 }
 
-// haveCondition matches a condition of the type with the status and the reason.
 // metricsReadyOf returns the value of each vexplain_ready series of a Spoke or a Collector, by "Spoke/<name>" and
-// "Collector/<cluster>", the latter once for each cluster that has one: its collectors are all ready or all else.
+// "Collector/<cluster>", the latter once for each cluster that has one: it is the largest value of its collectors, so 1
+// when any is ready.
 func metricsReadyOf(families map[string]*dto.MetricFamily) map[string]float64 {
 	out := map[string]float64{}
 	for _, metric := range families["vexplain_ready"].GetMetric() {
@@ -664,6 +664,7 @@ func metricsReadyOf(families map[string]*dto.MetricFamily) map[string]float64 {
 	return out
 }
 
+// haveCondition matches a condition of the type with the status and the reason.
 func haveCondition(conditionType string, status metav1.ConditionStatus, reason string) types.GomegaMatcher {
 	return And(HaveField("Type", conditionType), HaveField("Status", status), HaveField("Reason", reason))
 }
