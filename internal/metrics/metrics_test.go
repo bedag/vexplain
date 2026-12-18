@@ -74,14 +74,16 @@ func TestAModelsSeriesEndWithIt(t *testing.T) {
 	metrics.LLMRequestsTotal.WithLabelValues("default", "model-a", metrics.OutcomeOK).Inc()
 
 	metrics.StartModel("default", "model-a")
-	require.Equal(t, 1.0, seriesOf(t, "default")["vexplain_llm_requests_total/model-a/ok"], "a start again keeps the count")
+	require.Equal(t, 1.0, seriesOf(t, "default")["vexplain_llm_requests_total/model-a/ok"],
+		"a start again keeps the count")
 
 	metrics.StartModel("default", "model-b")
 	for key := range seriesOf(t, "default") {
 		require.Contains(t, key, "/model-b/", "nothing names model-a any more")
 	}
 	require.NotEmpty(t, seriesOf(t, "default"))
-	require.Contains(t, seriesOf(t, "other"), "vexplain_llm_requests_total/model-a/ok", "the other ModelConfig keeps its series")
+	require.Contains(t, seriesOf(t, "other"), "vexplain_llm_requests_total/model-a/ok",
+		"the other ModelConfig keeps its series")
 
 	metrics.EndModel("default")
 	require.Empty(t, seriesOf(t, "default"))

@@ -26,9 +26,10 @@ func Record(modelConfig string, o Observation) {
 	// A counter panics on a negative value, and the endpoint decides what its usage says. A request without usage,
 	// such as a failed one, adds nothing.
 	if o.Usage.PromptTokens > 0 {
-		metrics.LLMTokensTotal.WithLabelValues(modelConfig, o.Model, "prompt").Add(float64(o.Usage.PromptTokens))
+		metrics.LLMTokensTotal.WithLabelValues(modelConfig, o.Model, metrics.KindPrompt).Add(float64(o.Usage.PromptTokens))
 	}
 	if o.Usage.CompletionTokens > 0 {
-		metrics.LLMTokensTotal.WithLabelValues(modelConfig, o.Model, "completion").Add(float64(o.Usage.CompletionTokens))
+		completion := float64(o.Usage.CompletionTokens)
+		metrics.LLMTokensTotal.WithLabelValues(modelConfig, o.Model, metrics.KindCompletion).Add(completion)
 	}
 }

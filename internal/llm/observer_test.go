@@ -118,7 +118,8 @@ func TestRecordCountsEveryOutcomeAndSkipsEmptyUsage(t *testing.T) {
 		requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, configA, model, outcome) }
 		before := tokens()
 
-		require.Equal(t, 1.0, growth(requests, func() { llm.Record(configA, llm.Observation{Model: model, Outcome: outcome}) }), outcome)
+		record := func() { llm.Record(configA, llm.Observation{Model: model, Outcome: outcome}) }
+		require.Equal(t, 1.0, growth(requests, record), outcome)
 
 		require.Equal(t, before, tokens(), outcome)
 	}
@@ -126,7 +127,9 @@ func TestRecordCountsEveryOutcomeAndSkipsEmptyUsage(t *testing.T) {
 	// A counter panics when it is given a negative value, so a bad usage must not reach it.
 	before := tokens()
 	require.NotPanics(t, func() {
-		llm.Record(configA, llm.Observation{Model: model, Outcome: outcomeOK, Usage: llm.Usage{PromptTokens: -5, CompletionTokens: -1}})
+		llm.Record(configA, llm.Observation{
+			Model: model, Outcome: outcomeOK, Usage: llm.Usage{PromptTokens: -5, CompletionTokens: -1},
+		})
 	})
 	require.Equal(t, before, tokens())
 }

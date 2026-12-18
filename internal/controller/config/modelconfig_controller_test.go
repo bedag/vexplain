@@ -671,7 +671,8 @@ var _ = Describe("ModelConfigReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(probeInterval))
 			Expect(series()).To(Equal(before+4), "one series for each outcome of a request")
-			Expect(testutil.ToFloat64(metrics.LLMRequestsTotal.WithLabelValues(modelConfig, "series-model", "ok"))).To(BeZero())
+			ok := metrics.LLMRequestsTotal.WithLabelValues(modelConfig, "series-model", "ok")
+			Expect(testutil.ToFloat64(ok)).To(BeZero())
 
 			Expect(reconciler.Delete(ctx, obj)).To(Succeed())
 			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: modelConfig}})

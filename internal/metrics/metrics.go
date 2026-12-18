@@ -14,22 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-/*
-Copyright 2026.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
-
 // Package metrics holds the operator's own Prometheus metrics.
 //
 // They are package-level collectors, registered with controller-runtime's registry when the
@@ -57,8 +41,8 @@ const (
 
 // The values of the kind label of LLMTokensTotal.
 const (
-	kindPrompt     = "prompt"
-	kindCompletion = "completion"
+	KindPrompt     = "prompt"
+	KindCompletion = "completion"
 )
 
 // nameLabel is the label of the LLM metrics that names the ModelConfig.
@@ -123,7 +107,7 @@ func StartModel(modelConfig, model string) {
 	for _, outcome := range []string{OutcomeOK, OutcomeError, OutcomeUnauthorized, OutcomeTimeout} {
 		LLMRequestsTotal.WithLabelValues(modelConfig, model, outcome)
 	}
-	for _, kind := range []string{kindPrompt, kindCompletion} {
+	for _, kind := range []string{KindPrompt, KindCompletion} {
 		LLMTokensTotal.WithLabelValues(modelConfig, model, kind)
 	}
 	LLMRequestDurationSeconds.WithLabelValues(modelConfig, model)
