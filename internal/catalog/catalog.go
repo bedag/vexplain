@@ -291,6 +291,22 @@ func (c *Catalog) Fresh(source, cluster string, now time.Time) bool {
 	return ok && expiry.After(now)
 }
 
+// Away says whether a collector that declares one of types, in cluster or on the hub, is away at now: its heartbeat
+// is stale, or it came back since the last Tick, so that nobody has queued yet what its return asks for. A collector
+// without a heartbeat isn't away, as one that the cluster never had.
+func (c *Catalog) Away(types []string, cluster string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	declares := func(d records.DeclaredType) bool { return slices.Contains(types, d.Type) }
+	for _, h := range c.heartbeats {
+		away := !c.expiries[h.Collector].After(now) || c.returned[h.Collector]
+		if away && (h.Cluster == cluster || h.Cluster == "") && slices.ContainsFunc(h.Declaration.Types, declares) {
+			return true
+		}
+	}
+	return false
+}
+
 // Expiry returns when the freshest heartbeat of the collector source from cluster, "" for the hub's own, goes stale, or
 // went; false without any.
 func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {

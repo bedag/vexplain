@@ -580,3 +580,32 @@ func TestALapseBetweenTwoTicksIsFound(t *testing.T) {
 		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
 	})
 }
+
+// A collector is away while its heartbeat is stale, and still once a heartbeat brought it back, until the tick that
+// finds it back queues what its return asks for.
+func TestACollectorIsAwayUntilTheTickThatFindsItBack(t *testing.T) {
+	c := catalog.New()
+	c.Put(workloads(t0), t0)
+	c.Put(scanner(t0), t0)
+	c.Put(declaring("rbac", clusterB, t0, "", 0, role), t0)
+	c.Tick(t0)
+	require.False(t, c.Away([]string{presence}, local, t0.Add(time.Second)), "fresh")
+
+	stale := t0.Add(grace)
+	require.True(t, c.Away([]string{grants, presence}, local, stale), "stale")
+	require.True(t, c.Away([]string{sbom}, clusterA, stale), "one on the hub, for every cluster")
+	require.True(t, c.Away([]string{sbom}, local, stale))
+	require.True(t, c.Away([]string{grants}, clusterB, stale), "one of cluster-b, for that cluster")
+	require.False(t, c.Away([]string{grants}, clusterA, stale), "and no other")
+	require.False(t, c.Away([]string{grants}, local, stale))
+
+	back := stale.Add(5 * time.Second)
+	c.Put(workloads(back), back)
+	require.True(t, c.Away([]string{presence}, local, back), "back, before the tick that finds it")
+	c.Tick(back)
+	require.False(t, c.Away([]string{presence}, local, back), "back, and its return queued")
+
+	c.Delete(scanner(t0).Name, back)
+	require.False(t, c.Away([]string{sbom}, clusterA, back), "without a heartbeat")
+	require.False(t, c.Away([]string{"example.unknown.v1alpha1"}, local, back), "a type that nobody declares")
+}

@@ -17,6 +17,7 @@ limitations under the License.
 package hub
 
 import (
+	"maps"
 	"sync"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -111,6 +112,29 @@ func (c *counts) whole(s stored) {
 	if p := c.reading(s); p != nil {
 		p.whole, p.held = true, nil
 	}
+}
+
+// readWhole returns the playbooks whose stored results were read whole, whose counts can be told.
+func (c *counts) readWhole() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var names []string
+	for name, p := range c.playbooks {
+		if p.whole {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// sumsOf returns a copy of the counts of the playbook name.
+func (c *counts) sumsOf(name string) map[Counted]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p := c.playbooks[name]; p != nil {
+		return maps.Clone(p.sums)
+	}
+	return nil
 }
 
 // reading returns the counts of the playbook of s while its stored results are read; nil once s isn't expected any

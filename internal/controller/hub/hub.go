@@ -109,7 +109,17 @@ type Hub struct {
 	loaded      atomic.Bool                     // the hub has loaded its records, and queued the runs that wait for them
 	runsStarted atomic.Int64
 	counts      *counts // of the results that the runs leave stored
+
+	// mu keeps together a tick, a plan or the end of a read of stored results with the runs that it queues, and the
+	// noting of when the judging started over, so that Counts never sees a change without its runs. It is taken before
+	// the locks of the catalog, the engine, the queues and the counts, and never while a send waits.
+	mu   sync.Mutex
+	over startedOver
 }
+
+// startedOver holds when the judging last started over: for each cluster, "" for every one, as at the start and for
+// the hub's own collectors, and for each playbook.
+type startedOver struct{ clusters, playbooks map[string]time.Time }
 
 // heldBeat is what the catalog holds of a heartbeat: its version, and the names of the entries that it gave, one per
 // stream, and its last sign of life.
@@ -150,6 +160,7 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 		stored:      ctrlutil.NewIdleQueue("hub-stored", workqueue.DefaultTypedControllerRateLimiter[stored]()),
 		changes:     make(chan event.GenericEvent, pendingChanges),
 		counts:      &counts{},
+		over:        startedOver{clusters: map[string]time.Time{}, playbooks: map[string]time.Time{}},
 	}
 	if opts.Places == nil {
 		opts.Places = newSpokes(mgr.GetCache(), opts.Registry)
@@ -194,22 +205,70 @@ func (h *Hub) Readers(evidenceType string, about playbook.Ref) []engine.Key {
 // name: a subject whose records went while no plan was held, as before a start of the manager, has results that no
 // record queues any more, and its run removes them. The UID tells a Playbook created again under its name also when one
 // reconcile merges its delete and its create, and DeletePlan never comes between them. The counts expect the read
-// before the plan is held, so that every run of it holds after.
+// before the plan is held, so that every run of it holds after. A plan that queues runs starts the judging of its
+// playbook over.
 func (h *Hub) SetPlan(p *playbook.Plan) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	s := stored{playbook: p.Name(), uid: p.Owner().UID}
 	if listed, _ := h.listed.Swap(s.playbook, s.uid); listed != s.uid {
 		h.counts.expect(s)
 		h.stored.Add(s)
 	}
-	h.Queue(h.engine.SetPlan(p))
+	if keys := h.engine.SetPlan(p); len(keys) > 0 {
+		h.Queue(keys)
+		h.over.playbooks[p.Name()] = time.Now()
+	}
 }
 
 // DeletePlan drops the plan of the playbook name. Its results go with the Playbook, which owns them, unless the delete
 // orphaned them: a playbook created again under its name has its results in the hub queued again at its first plan.
 func (h *Hub) DeletePlan(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.engine.DeletePlan(name)
 	h.listed.Delete(name)
 	h.counts.drop(name)
+	delete(h.over.playbooks, name)
+}
+
+// PlaybookCounts are the results that the hub holds of a playbook.
+type PlaybookCounts struct {
+	Playbook string
+	Results  map[Counted]int
+	Judged   map[string]bool // by cluster: everything there has been judged with what its collectors say now
+}
+
+// Counts returns them for each playbook whose stored results were read whole, with Judged for each of clusterNames.
+func (h *Hub) Counts(clusterNames []string) []PlaybookCounts {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now, empty := time.Now(), h.runs.LastEmpty()
+	names := h.counts.readWhole()
+	out := make([]PlaybookCounts, 0, len(names))
+	for _, name := range names {
+		judged := make(map[string]bool, len(clusterNames))
+		for _, cluster := range clusterNames {
+			judged[cluster] = h.judged(name, cluster, empty, now)
+		}
+		// The runs count without mu, so the counts are copied after what is judged: they hold every run that it
+		// waited for.
+		out = append(out, PlaybookCounts{Playbook: name, Results: h.counts.sumsOf(name), Judged: judged})
+	}
+	return out
+}
+
+// judged says whether everything of the playbook name on cluster has been judged with what its collectors say at now:
+// its plan is Ready, no collector of what it reads is away there, and the runs were last empty, at empty, after the
+// judging last started over for the playbook or the cluster. Nothing is judged before the start. h.mu is held.
+func (h *Hub) judged(name, cluster string, empty, now time.Time) bool {
+	p, ok := h.engine.Plan(name)
+	if !ok || !p.Readiness().Ready || h.catalog.Away(p.Reads(), cluster, now) {
+		return false
+	}
+	started := h.over.clusters[""]
+	over := slices.MaxFunc([]time.Time{started, h.over.clusters[cluster], h.over.playbooks[name]}, time.Time.Compare)
+	return !started.IsZero() && empty.After(over)
 }
 
 // PlaybookChanges returns the playbooks to compile again, since the catalog's entry of a type that they read, or of a
@@ -245,10 +304,15 @@ func (h *Hub) Start(ctx context.Context) error {
 	if !toolscache.WaitForCacheSync(ctx.Done(), synced...) || !h.load(ctx) {
 		return nil
 	}
-	// A tick before the first run, so that the next ticks compare the collectors' freshness with what the first runs saw.
-	h.tick(ctx)
+	// A tick before the first run, so that the next ticks compare the collectors' freshness with what the first runs
+	// saw. The judging starts with every subject queued.
+	h.mu.Lock()
+	changes := h.ticked()
 	h.catalog.MarkSynced()
 	h.Queue(h.engine.MarkSynced())
+	h.over.clusters[""] = time.Now()
+	h.mu.Unlock()
+	h.changed(ctx, changes)
 	h.loaded.Store(true)
 	workers.Go(func() { wait.UntilWithContext(ctx, h.tick, h.opts.Tick) })
 	// The runs go through one workqueue, which hands a key to one worker at a time, so two runs of one key never
@@ -472,11 +536,25 @@ func (h *Hub) held(name string) heldBeat {
 // tick tells the catalog the time: the playbooks of the types and kinds that heartbeats gone stale changed compile
 // again, and the runs that the records of each collector whose freshness flipped asked for run again.
 func (h *Hub) tick(ctx context.Context) {
+	h.mu.Lock()
+	changes := h.ticked()
+	h.mu.Unlock()
+	h.changed(ctx, changes)
+}
+
+// ticked tells the catalog the time, queues the runs that the records of each collector whose freshness flipped ask
+// for, and then starts the judging over on the collector's cluster, or on every one for the hub's own; it returns what
+// changed in the catalog. h.mu is held.
+func (h *Hub) ticked() catalog.Changes {
 	changes, flipped := h.catalog.Tick(time.Now())
 	for _, c := range flipped {
 		h.Queue(h.engine.SourceChanged(c.Source, c.Cluster))
 	}
-	h.changed(ctx, changes)
+	now := time.Now()
+	for _, c := range flipped {
+		h.over.clusters[c.Cluster] = now
+	}
+	return changes
 }
 
 // changed asks the Playbook controller to compile again the playbooks that read a type, or name a kind, whose entry in
@@ -580,7 +658,11 @@ func (h *Hub) readStored(ctx context.Context, s stored) (time.Duration, error) {
 	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: s.playbook}); err != nil {
 		return 0, fmt.Errorf("list the results of the playbook %s: %w", s.playbook, err)
 	}
+	// The runs of the subjects that the read named are queued: the judging of the playbook starts over with its counts.
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.counts.whole(s)
+	h.over.playbooks[s.playbook] = time.Now()
 	return 0, nil
 }
 
