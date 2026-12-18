@@ -63,6 +63,10 @@ const (
 // MaxFields bounds the fields of a type, over all its lists: SQLite takes 2,000 columns.
 const MaxFields = 1000
 
+// maxNodes bounds what the reader expands from one schema: a field costs up to two nodes, its $ref and the definition,
+// and the objects around add some, so 4 times MaxFields reads any table that fits and stops a $ref that fans out.
+const maxNodes = 4 * MaxFields
+
 const (
 	refKeyword   = "$ref"
 	itemsKeyword = "items"
@@ -79,6 +83,7 @@ var (
 	errNotJSON     = errors.New("its schema isn't valid JSON")
 	errMarks       = errors.New("a mark in its schema can't be placed")
 	errNotAnObject = errors.New("its schema doesn't describe an object")
+	errNoProps     = errors.New("its schema names no properties")
 )
 
 // TableOf reads the schemas that a type's collectors declare, together. Its error says to the type's author why the
@@ -89,14 +94,20 @@ func TableOf(schemas [][]byte, marks Marks) (Table, error) {
 	}
 	var t Table
 	var root *node
+	var anObject bool
 	for _, raw := range schemas {
 		doc, err := decodeOrdered(raw)
 		if err != nil {
 			return Table{}, errNotJSON
 		}
-		title, _ := doc.(map[string]any)["title"].(string)
+		title, _ := asMap(doc)["title"].(string)
 		t.Title = cmp.Or(t.Title, title)
-		read := (&reader{refs: NewRefs(asMap(doc))}).read(doc)
+		anObject = anObject || typeOf(asMap(doc)) == typeObject
+		rd := &reader{refs: NewRefs(asMap(doc))}
+		read := rd.read(doc)
+		if rd.nodes > maxNodes {
+			return Table{}, fmt.Errorf("it has more than %d fields, and a table takes %d", MaxFields, MaxFields)
+		}
 		if root == nil {
 			root = read
 		} else {
@@ -107,6 +118,9 @@ func TableOf(schemas [][]byte, marks Marks) (Table, error) {
 		return Table{}, errMarks
 	}
 	if root.kind != object {
+		if anObject {
+			return Table{}, errNoProps
+		}
 		return Table{}, errNotAnObject
 	}
 	f := &flattener{withheld: places(marks.Withheld), details: places(marks.Details), t: &t}
@@ -193,12 +207,18 @@ func leafOf(m map[string]any, form Form) *node {
 	return &node{kind: leaf, form: form, title: title, wide: m[WideKeyword] == true}
 }
 
-type reader struct{ refs *Refs }
+type reader struct {
+	refs  *Refs
+	nodes int
+}
 
 // notRead lists the keywords that make a field one that the reading can't follow.
 var notRead = []string{"oneOf", "anyOf", "allOf", "not", "if", "then", "else"}
 
 func (r *reader) read(v any) *node {
+	if r.nodes++; r.nodes > maxNodes {
+		return leafOf(nil, JSON)
+	}
 	m, ok := v.(map[string]any)
 	if !ok {
 		return leafOf(nil, JSON)
@@ -277,7 +297,11 @@ func typeOf(m map[string]any) string {
 
 func (r *reader) object(m map[string]any) *node {
 	props := asMap(m["properties"])
-	if len(props) == 0 {
+	// A pattern can cover a declared property too, which a column can't tell apart: read the object as JSON.
+	if _, has := m["patternProperties"]; has {
+		return leafOf(m, JSON)
+	}
+	if len(props) <= 1 { // orderKey alone
 		if values, ok := m["additionalProperties"].(map[string]any); ok {
 			if v := r.read(values); v.kind == leaf && v.form == One {
 				return leafOf(m, Map)

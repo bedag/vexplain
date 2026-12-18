@@ -206,3 +206,51 @@ func TestAListOfDetailsHasNoList(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{""}, listPaths(tb))
 }
+
+func TestARootThatIsNoObjectIsRefusedWithoutAPanic(t *testing.T) {
+	for _, s := range []string{`true`, `[]`, `1`, `"x"`, `{"type":"string"}`} {
+		_, err := tableOf(t, s)
+		require.EqualError(t, err, "its schema doesn't describe an object", s)
+	}
+	for _, s := range []string{`{"type":"object"}`, `{"type":"object","properties":{}}`} {
+		_, err := tableOf(t, s)
+		require.EqualError(t, err, "its schema names no properties", s)
+	}
+}
+
+func TestEmptyPropertiesStillLeaveAMap(t *testing.T) {
+	tb, err := tableOf(t, `{"type":"object","properties":{"m":{"type":"object","properties":{},
+		"additionalProperties":{"type":"string"}}}}`)
+	require.NoError(t, err)
+	require.Equal(t, evidenceschema.Map, fieldsOf(tb, "")["m"].Form)
+}
+
+func TestAReferenceThatFansOutStopsEarly(t *testing.T) {
+	defs := make([]string, 0, 21)
+	defs = append(defs, `"d20":{"type":"string"}`)
+	for i := range 20 {
+		defs = append(defs, fmt.Sprintf(`"d%d":{"type":"object","properties":{"a":{"$ref":"#/$defs/d%d"},
+			"b":{"$ref":"#/$defs/d%d"}}}`, i, i+1, i+1))
+	}
+	_, err := tableOf(t, `{"$ref":"#/$defs/d0","$defs":{`+strings.Join(defs, ",")+`}}`)
+	require.EqualError(t, err, "it has more than 1000 fields, and a table takes 1000")
+}
+
+func TestAnObjectWithPatternPropertiesReadsAsJSON(t *testing.T) {
+	tb, err := tableOf(t, `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{
+		"obj":{"type":"object","properties":{"a":{"type":"object","properties":{"token":{"type":"string"}}}},
+			"patternProperties":{"^a$":{"type":"object","properties":{"token":{"x-vexplain-withheld":true}}}}}}}`)
+	require.NoError(t, err)
+	obj := fieldsOf(tb, "")["obj"]
+	require.Equal(t, evidenceschema.JSON, obj.Form)
+	require.True(t, obj.Withheld)
+}
+
+func TestListsSayWhichListTheyLieIn(t *testing.T) {
+	tb, err := tableOf(t, `{"type":"object","properties":{"id":{"type":"string"},
+		"a":{"type":"array","items":{"type":"object","properties":{"x":{"type":"string"},
+			"b":{"type":"array","items":{"type":"object","properties":{"y":{"type":"string"}}}}}}}}}`)
+	require.NoError(t, err)
+	require.Equal(t, []string{"", "a", "a.b"}, listPaths(tb))
+	require.Equal(t, []int{-1, 0, 1}, []int{tb.Lists[0].Within, tb.Lists[1].Within, tb.Lists[2].Within})
+}
