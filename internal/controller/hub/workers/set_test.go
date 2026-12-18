@@ -286,7 +286,7 @@ func (b *behind) set(at time.Time) {
 	b.at = at
 }
 
-// Review Focus 4: a set that stops while its copier is behind, as when the cluster's token is renewed in the middle of
+// A set that stops while its copier is behind, as when the cluster's token is renewed in the middle of
 // a backlog, or as a worker's error ends it, leaves the time where it was, though the stopped copier drains its queue.
 // The time moves once the next set's copier is through.
 func TestASetThatStopsBehindStaysBehind(t *testing.T) {
@@ -363,4 +363,20 @@ func TestALateNoteDoesNotRestoreACollectorOfAFailedSet(t *testing.T) {
 func noteWorkloads(r *Reconciler, name string) {
 	r.Registry.SetCollector(name, configv1alpha1.CollectorRoleSpoke, "workloads",
 		&configv1alpha1.Collector{ObjectMeta: metav1.ObjectMeta{Name: "workloads"}})
+}
+
+// A worker that returns at once, while the set still starts the following ones, can't race them for the set's record
+// of the workers that run, which -race tells.
+func TestAWorkerThatReturnsAtOnceDoesNotRaceTheSetsStart(t *testing.T) {
+	r, _, _ := newTestReconciler(t, t.Context(), func(string, remote.Clients) []worker {
+		ws := []worker{{"quick", "", runner(func(context.Context) error { return nil })}}
+		for i := range 20 {
+			ws = append(ws, worker{fmt.Sprintf("steady-%d", i), "", runner(func(ctx context.Context) error {
+				<-ctx.Done()
+				return nil
+			})})
+		}
+		return ws
+	})
+	reconcile(t, r)
 }

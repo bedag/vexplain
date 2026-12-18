@@ -183,6 +183,7 @@ func (r *Reconciler) start(parent context.Context, name string, key credential, 
 		running: map[string]bool{}}
 	byPart := map[clusters.Part][]upToDate{}
 	for _, w := range workers {
+		s.running[w.name] = true // all before the first starts, since one can return and take itself out at once
 		if u, ok := w.run.(upToDate); ok && w.part != "" {
 			byPart[w.part] = append(byPart[w.part], u)
 		}
@@ -198,7 +199,6 @@ func (r *Reconciler) start(parent context.Context, name string, key credential, 
 	r.mu.Unlock()
 	var running sync.WaitGroup
 	for _, w := range workers {
-		s.running[w.name] = true
 		running.Go(func() {
 			err := w.run.Start(ctx)
 			s.mu.Lock()
