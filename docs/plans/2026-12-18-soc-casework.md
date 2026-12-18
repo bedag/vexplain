@@ -7,11 +7,11 @@ superpowers:executing-plans to implement this plan task-by-task. Steps use check
 vulnerability up over the fleet, starts and follows Investigations, and decides what they propose, each write after a
 yes in their own client and in their own name; and where a site has no model, the analyst's agent works the cases.
 
-**Architecture:** six pull requests, in the order of the design's section 14, each useful alone. The first two read:
-`find_cases` and its answers, and Investigations that pick their results by labels. The third lets people sign in at an
-identity provider. The fourth and fifth write through Kubernetes' impersonation, after a question that `vexplain-mcp`
-asks in the client: Investigations, then Verdicts. The sixth adds the runner type `Interactive`, whose cases a person's
-agent takes through `vexplain-mcp`.
+**Architecture:** seven pull requests, in the order of the design's section 14, whose first step is split in two, each
+useful alone. The first three read: answers that fit and mark what others wrote, `find_cases`, and Investigations that
+pick their results by labels. The fourth lets people sign in at an identity provider. The fifth and sixth write through
+Kubernetes' impersonation, after a question that `vexplain-mcp` asks in the client: Investigations, then Verdicts. The
+seventh adds the runner type `Interactive`, whose cases a person's agent takes through `vexplain-mcp`.
 
 **Tech stack:** Go, kubebuilder and controller-runtime, the MCP Go SDK (`github.com/modelcontextprotocol/go-sdk`),
 `k8s.io/apiserver`'s OIDC authenticator, constrained impersonation and MutatingAdmissionPolicy of Kubernetes 1.36,
@@ -43,12 +43,13 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   `finding.vexplain.bedag.ch/<field>`, `fleet.vexplain.bedag.ch/finding` and `fleet.vexplain.bedag.ch/needs-action`;
   `internal/evidenceschema` (fleet view, task 5); an image's name (fleet view, PR 7); `catalog.Away` (metrics, task 14);
   and the count of each tool call in `internal/agent/mcpserver` (metrics, task 2), which every new tool joins.
-- **The pull requests come in their order,** each branched from `main` once the one before is merged. PR 4 needs none of
-  PRs 1 to 3, and may go first. PR 5 needs PR 3's selection, to count what an Investigation would pick, and PR 4's
-  sessions, to ask a client of an older protocol.
+- **The pull requests come in their order,** each branched from the one before, which is its base until that one is
+  merged. PR 4 needs none of PRs 1 to 3, and may go first. PR 5 needs PR 3's selection, to count what an Investigation
+  would pick, and PR 4's sessions, to ask a client of an older protocol.
 - **PR 5 is the release from which on the hub's cluster needs Kubernetes 1.36.** The README and the release's notes say
   so.
-- **The documents** on `docs/soc-casework`, this plan among them, reach `main` with `docs/soc-view` before PR 1.
+- **The documents** on `docs/soc-casework`, this plan among them, go in a pull request of their own onto
+  `docs/soc-view`, once the owner has approved the plan.
 
 ## Where the plan is more exact than the approved design
 
