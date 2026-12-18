@@ -264,7 +264,6 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 	config, _ := serveHub(t)
 	h := idleHub(t, config, Options{})
-	stored := engine.Key{Playbook: roleReview} // no subject: the playbook's results in the hub
 	first, again := playbooktest.RoleReview().UID, types.UID("role-review-uid-2")
 	for _, step := range []struct {
 		name            string
@@ -284,13 +283,13 @@ func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 		pb.UID = step.uid
 		h.SetPlan(compile(t, pb, playbooktest.NewCatalog()))
 		if !step.queued {
-			require.Zero(t, h.runs.Len(), step.name)
+			require.Zero(t, h.stored.Len(), step.name)
 			continue
 		}
-		require.Equal(t, 1, h.runs.Len(), step.name)
-		k, _ := h.runs.Get()
-		h.runs.Done(k)
-		require.Equal(t, stored, k, step.name)
+		require.Equal(t, 1, h.stored.Len(), step.name)
+		s, _ := h.stored.Get()
+		h.stored.Done(s)
+		require.Equal(t, stored{playbook: roleReview, uid: step.uid}, s, step.name)
 	}
 }
 
@@ -1397,6 +1396,7 @@ func idleHub(t *testing.T, config *rest.Config, opts Options) *Hub {
 	t.Cleanup(func() {
 		h.records.ShutDown()
 		h.runs.ShutDown()
+		h.stored.ShutDown()
 	})
 	return h
 }

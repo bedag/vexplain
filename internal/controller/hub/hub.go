@@ -102,8 +102,9 @@ type Hub struct {
 
 	records     *ctrlutil.IdleQueue[string]     // the names of the records to index
 	runs        *ctrlutil.IdleQueue[engine.Key] // the runs to make
+	stored      *ctrlutil.IdleQueue[stored]     // the playbooks' stored results to read
 	changes     chan event.GenericEvent         // the playbooks to compile again
-	listed      sync.Map                        // by playbook, the UID of the Playbook whose results the hub last queued
+	listed      sync.Map                        // by playbook, the UID of the Playbook whose results the hub last read
 	beats       sync.Map                        // by heartbeat, the heldBeat that the catalog holds of it
 	loaded      atomic.Bool                     // the hub has loaded its records, and queued the runs that wait for them
 	runsStarted atomic.Int64
@@ -146,6 +147,7 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 		watchSpokes: opts.Places == nil,
 		records:     ctrlutil.NewIdleQueue("hub-records", workqueue.DefaultTypedControllerRateLimiter[string]()),
 		runs:        ctrlutil.NewIdleQueue("hub-runs", workqueue.DefaultTypedControllerRateLimiter[engine.Key]()),
+		stored:      ctrlutil.NewIdleQueue("hub-stored", workqueue.DefaultTypedControllerRateLimiter[stored]()),
 		changes:     make(chan event.GenericEvent, pendingChanges),
 		counts:      &counts{},
 	}
@@ -188,15 +190,18 @@ func (h *Hub) Readers(evidenceType string, about playbook.Ref) []engine.Key {
 
 // SetPlan holds p in place of its playbook's last plan, and queues the runs of its subjects, unless the last plan has
 // p's fingerprint; they start once the hub has loaded its records. At the first plan of a Playbook, by its UID, it also
-// queues the playbook's results in the hub, whose subjects a run worker queues in turn: a subject whose records went
-// while no plan was held, as before a start of the manager, has results that no record queues any more, and its run
-// removes them. The UID tells a Playbook created again under its name also when one reconcile merges its delete and
-// its create, and DeletePlan never comes between them.
+// queues the read of the playbook's results in the hub, which counts them and queues the runs of the subjects that they
+// name: a subject whose records went while no plan was held, as before a start of the manager, has results that no
+// record queues any more, and its run removes them. The UID tells a Playbook created again under its name also when one
+// reconcile merges its delete and its create, and DeletePlan never comes between them. The counts expect the read
+// before the plan is held, so that every run of it holds after.
 func (h *Hub) SetPlan(p *playbook.Plan) {
-	h.Queue(h.engine.SetPlan(p))
-	if listed, _ := h.listed.Swap(p.Name(), p.Owner().UID); listed != p.Owner().UID {
-		h.runs.Add(engine.Key{Playbook: p.Name()}) // no subject: the playbook's results in the hub
+	s := stored{playbook: p.Name(), uid: p.Owner().UID}
+	if listed, _ := h.listed.Swap(s.playbook, s.uid); listed != s.uid {
+		h.counts.expect(s)
+		h.stored.Add(s)
 	}
+	h.Queue(h.engine.SetPlan(p))
 }
 
 // DeletePlan drops the plan of the playbook name. Its results go with the Playbook, which owns them, unless the delete
@@ -215,14 +220,15 @@ func (h *Hub) PlaybookChanges() <-chan event.GenericEvent { return h.changes }
 // never exits for a hub API server that doesn't serve yet, as on a fresh install, whose certificate the manager issues.
 // It probes the server every APIPoll until it answers, takes the collectors' heartbeats into the catalog and indexes the
 // hub's records, and only then starts the runs, since a run over part of them would miss a record that settles a
-// finding or names a resource, or count a collector's records as stale. From then on it tells the catalog the time
-// every Tick.
+// finding or names a resource, or count a collector's records as stale. The playbooks' stored results are read
+// meanwhile. From then on it tells the catalog the time every Tick.
 func (h *Hub) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("engine"))
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer h.runs.ShutDown()
 	defer h.records.ShutDown()
+	defer h.stored.ShutDown()
 	if !h.probed(ctx) {
 		return nil
 	}
@@ -234,6 +240,8 @@ func (h *Hub) Start(ctx context.Context) error {
 	for range recordWorkers {
 		workers.Go(func() { work(ctx, h.records, "Could not index a record, trying again", h.index) })
 	}
+	// A read of stored results needs no record, so the counts are whole while the load and the runs still go on.
+	workers.Go(func() { work(ctx, h.stored, "Could not read the stored results, trying again", h.readStored) })
 	if !toolscache.WaitForCacheSync(ctx.Done(), synced...) || !h.load(ctx) {
 		return nil
 	}
@@ -253,18 +261,15 @@ func (h *Hub) Start(ctx context.Context) error {
 	return nil
 }
 
-// UpToDate returns when the results were last up to date: when last no record was left to index and no run to make,
-// the earlier of both, since a record that hangs or fails holds back the runs that it would queue. It is zero until the
-// hub has loaded its records, before which no run starts.
+// UpToDate returns when the results were last up to date: when last no record was left to index, no stored results to
+// read and no run to make, the earliest of the three, since a record or a read that hangs or fails holds back the runs
+// that it would queue. It is zero until the hub has loaded its records, before which no run starts.
 func (h *Hub) UpToDate() time.Time {
 	if !h.loaded.Load() {
 		return time.Time{}
 	}
-	indexed, judged := h.records.LastEmpty(), h.runs.LastEmpty()
-	if judged.Before(indexed) {
-		return judged
-	}
-	return indexed
+	return slices.MinFunc([]time.Time{h.records.LastEmpty(), h.stored.LastEmpty(), h.runs.LastEmpty()},
+		time.Time.Compare)
 }
 
 // probed probes the hub API server every APIPoll until it answers, and logs once while it waits; false when ctx ends
@@ -557,27 +562,26 @@ func (h *Hub) versions(ctx context.Context, list *metav1.PartialObjectMetadataLi
 	}
 }
 
-// run makes the run of k. A key without a subject, which SetPlan queues at a playbook's first plan, stands for the
-// playbook's results in the hub: run queues the run of each subject that they name.
+// run makes the run of k.
 func (h *Hub) run(ctx context.Context, k engine.Key) (time.Duration, error) {
-	if k.Subject == (playbook.Ref{}) {
-		return 0, h.queueStored(ctx, k.Playbook)
-	}
 	h.runsStarted.Add(1)
 	return h.engine.Run(ctx, k, time.Now())
 }
 
-// queueStored queues the run of each subject that the results of the playbook name in the hub, listed in pages through
-// the API reader.
-func (h *Hub) queueStored(ctx context.Context, name string) error {
+// readStored reads the stored results of s in the hub, in pages through the API reader: it counts them, and queues the
+// run of each subject that they name. A read that fails starts again from its beginning.
+func (h *Hub) readStored(ctx context.Context, s stored) (time.Duration, error) {
+	h.counts.begin(s)
 	if err := fleetclient.ListResults(ctx, h.reader, func(page []fleetv1alpha1.Result) {
+		h.counts.add(s, page)
 		for _, r := range page {
-			h.runs.Add(engine.Key{Playbook: name, Subject: playbook.RefOf(r.Subject)})
+			h.runs.Add(engine.Key{Playbook: s.playbook, Subject: playbook.RefOf(r.Subject)})
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: name}); err != nil {
-		return fmt.Errorf("list the results of the playbook %s: %w", name, err)
+	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: s.playbook}); err != nil {
+		return 0, fmt.Errorf("list the results of the playbook %s: %w", s.playbook, err)
 	}
-	return nil
+	h.counts.whole(s)
+	return 0, nil
 }
 
 // work hands the items of q to do until q shuts down, or ctx ends, after which an item would only fail, and be logged,

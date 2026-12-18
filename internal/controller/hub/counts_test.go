@@ -25,8 +25,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -42,7 +45,7 @@ const immediate, outOfCycle = string(configv1alpha1.RuleUrgencyImmediate), strin
 
 func TestTheCountsFollowTheResults(t *testing.T) {
 	c := newHub(t)
-	cs := &counts{}
+	cs := expecting(cves, roleReview)
 	r := newResults(c, c, cs)
 	other := shop
 	other.Namespace = teamB
@@ -53,7 +56,8 @@ func TestTheCountsFollowTheResults(t *testing.T) {
 	passed := at(judged(result(cves, image, cve3, pass), "mitigated", "fine", "not_affected"), shop)
 	away := at(result(cves, image, cve4, fail), elsewhere)
 	// A pass with an urgency, which it isn't labelled with: held open, it is a warn without one.
-	keptPass := at(urgentOf(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), immediate), other)
+	keptPass := at(urgentOf(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), immediate),
+		other)
 	keptFail := at(urgentOf(result(cves, image, cve2, fail), outOfCycle), other)
 	another := result(cves, otherImage, cve1, fail)
 	review := result(roleReview, image, cve1, warn)
@@ -95,7 +99,7 @@ func TestTheCountsFollowTheResults(t *testing.T) {
 // A Replace that fails leaves the count as it was, since the run comes again; the next one sets it right.
 func TestAFailedReplaceLeavesTheCount(t *testing.T) {
 	c := newHub(t)
-	cs := &counts{}
+	cs := expecting(cves)
 	first := []fleetv1alpha1.Result{result(cves, image, cve1, fail)}
 	require.NoError(t, newResults(c, c, cs).Replace(t.Context(), cves, image, first, nil, made))
 	before := sums(cs)
@@ -131,7 +135,7 @@ func TestAFailedReplaceLeavesTheCount(t *testing.T) {
 // written and counted.
 func TestARefusedKeptResultIsCountedAsStored(t *testing.T) {
 	c := newHub(t)
-	cs := &counts{}
+	cs := expecting(cves)
 	refused, open := shop, shop
 	refused.Namespace, open.Namespace = teamB, "team-c"
 	stays := at(judged(result(cves, image, cve1, pass), "mitigated", "fine", "not_affected"), refused)
@@ -159,7 +163,7 @@ func TestARefusedKeptResultIsCountedAsStored(t *testing.T) {
 }
 
 func TestASubjectIsCountedOnce(t *testing.T) {
-	cs := &counts{}
+	cs := expecting(cves, roleReview)
 	failed := result(cves, image, cve1, fail)
 	cs.hold(cves, otherImage, []fleetv1alpha1.Result{failed})
 	cs.hold(cves, image, []fleetv1alpha1.Result{failed, result(cves, image, cve2, warn)})
@@ -170,7 +174,8 @@ func TestASubjectIsCountedOnce(t *testing.T) {
 		once[cves])
 
 	cs.hold(cves, image, nil)
-	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: fail}: 1}, sums(cs)[cves], "a sum that falls to 0 goes")
+	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: fail}: 1}, sums(cs)[cves],
+		"a sum that falls to 0 goes")
 	require.NotContains(t, cs.playbooks[cves].subjects, image, "a hold with no result takes the subject out")
 
 	// The runs of many subjects hold at once.
@@ -186,22 +191,292 @@ func TestASubjectIsCountedOnce(t *testing.T) {
 	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: warn}: 50}, sums(cs)[roleReview])
 }
 
-// The hub counts what its runs write, and DeletePlan leaves nothing of the playbook.
+// The hub counts what its runs write, and DeletePlan leaves nothing of the playbook: a run that ends after it, which
+// holds what it wrote, brings nothing back.
 func TestTheHubCountsItsRunsUntilDeletePlan(t *testing.T) {
 	config, c := serveBeating(t)
-	for _, e := range []*fleetv1alpha1.HubEvidence{grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants)} {
+	for _, e := range []*fleetv1alpha1.HubEvidence{
+		grantsOf(viewer, viewerGrants), grantsOf(platformView, platformViewGrants),
+	} {
 		require.NoError(t, c.Create(t.Context(), e))
 	}
 	h, _ := startHub(t, config, Options{})
 	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
 	requireVerdicts(t, c, map[string]verdict{viewer: readOnly, platformView: platformDefault})
-	require.Eventually(t, func() bool {
-		return len(sums(h.counts)[roleReview]) == 2
-	}, 10*time.Second, 20*time.Millisecond)
-	require.Equal(t, countsOf(held(t, c)), sums(h.counts))
+	requireTold(t, c, h.counts, "the runs' results")
 
 	h.DeletePlan(roleReview)
+	h.counts.hold(roleReview, role(viewer), []fleetv1alpha1.Result{result(roleReview, role(viewer), cve1, warn)})
 	require.NotContains(t, sums(h.counts), roleReview)
+}
+
+// After a start, the hub reads the stored results of each playbook before its runs have gone round: the counts are
+// missing until a playbook's are read to their end, and equal them then, while the runs still wait for the load.
+func TestTheCountsAreWholeAfterARestart(t *testing.T) {
+	config, c := serveHub(t)
+	storeResults(t, c, roleReview, 600)
+	storeResults(t, c, cves, 600)
+	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	bodies := &stalling{Bodies: NewBodies(c)}
+	bodies.envelopes.hold() // the load waits, and so do the runs
+	pages := &pausing{pb: roleReview}
+	release := pages.gate.hold()
+	h, _ := startHub(t, config, Options{Bodies: bodies}, func(h *Hub) {
+		pages.Reader = h.reader
+		h.reader = pages
+	})
+	h.SetPlan(compile(t, playbooktest.CVEs(), playbooktest.NewCatalog())) // read first, by the one worker
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	require.Eventually(t, func() bool { return pages.gate.waiting.Load() > 0 }, 10*time.Second, 10*time.Millisecond)
+	require.Equal(t, countsOf(held(t, c))[cves], told(h.counts)[cves], "the cves are read whole")
+	require.NotContains(t, told(h.counts), roleReview, "the role review's second page waits")
+
+	release()
+	requireTold(t, c, h.counts, "both are read whole")
+	require.Zero(t, h.RunsStarted(), "the runs still wait")
+	require.Positive(t, h.runs.Len(), "the runs of the subjects that the results name are queued")
+}
+
+// A subject that runs while the read goes on is counted as its run left it, whichever comes first: a page that names
+// it, or the run.
+func TestARunDuringTheReadIsntCountedTwice(t *testing.T) {
+	s := stored{playbook: cves, uid: "cves-uid"}
+	other := image
+	other.Name = "sha256:cc33"
+	first := []fleetv1alpha1.Result{result(cves, image, cve1, fail), result(cves, other, cve1, warn)}
+	second := []fleetv1alpha1.Result{result(cves, image, cve2, fail)}
+	ran := []fleetv1alpha1.Result{result(cves, image, cve1, pass)}
+	changed := map[Counted]int{{Cluster: clusterA, Outcome: pass}: 1, {Cluster: clusterA, Outcome: warn}: 1}
+	for _, tc := range []struct {
+		name string
+		at   int // how many pages come before the run
+		run  []fleetv1alpha1.Result
+		want map[Counted]int
+	}{
+		{"the run comes before the pages", 0, ran, changed},
+		{"the run comes between the pages", 1, ran, changed},
+		{"the pages come first", 2, ran, changed},
+		{"the run, which leaves nothing, comes between the pages", 1, nil,
+			map[Counted]int{{Cluster: clusterA, Outcome: warn}: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := &counts{}
+			cs.expect(s)
+			cs.begin(s)
+			for i, page := range [][]fleetv1alpha1.Result{first, second} {
+				if i == tc.at {
+					cs.hold(cves, image, tc.run)
+				}
+				cs.add(s, page)
+				require.NotContains(t, told(cs), cves, "before the read is whole")
+			}
+			if tc.at == 2 {
+				cs.hold(cves, image, tc.run)
+			}
+			cs.whole(s)
+			require.Equal(t, tc.want, told(cs)[cves])
+			cs.hold(cves, image, tc.run)
+			require.Equal(t, tc.want, told(cs)[cves], "the same run after the read")
+		})
+	}
+}
+
+// A read that fails comes again from its beginning, and counts nothing twice.
+func TestAReadThatFailsStartsAgain(t *testing.T) {
+	config, c := serveHub(t)
+	storeResults(t, c, cves, 1100) // three pages
+	pages := &pausing{failAt: 3}
+	h := idleHub(t, config, Options{})
+	pages.Reader = h.reader
+	h.reader = pages
+	go work(t.Context(), h.stored, "Could not read the stored results, trying again", h.readStored)
+	h.SetPlan(compile(t, playbooktest.CVEs(), playbooktest.NewCatalog()))
+	requireTold(t, c, h.counts, "the read that came again")
+	require.Equal(t, 1, pages.failed(), "the third page failed")
+}
+
+// A Playbook created again under its name, as when one reconcile merges its delete and its create, counts its own
+// stored results anew: none until they are read to their end, also when it comes in the middle of the read of the one
+// before. One that is only deleted is never counted again.
+func TestAPlaybookCreatedAgainCountsAnew(t *testing.T) {
+	again := playbooktest.RoleReview()
+	again.UID = "role-review-uid-2"
+	createAgain := func(h *Hub) { h.SetPlan(compile(t, again, playbooktest.NewCatalog())) }
+	deletePlan := func(h *Hub) { h.DeletePlan(roleReview) }
+	for _, tc := range []struct {
+		name    string
+		midRead bool         // the change comes before the second page of the first read
+		change  func(h *Hub) // after the first plan
+		next    *stored      // the read that the change queues; nil for none
+	}{
+		{"created again", false, createAgain, &stored{playbook: roleReview, uid: again.UID}},
+		{"created again during the read", true, createAgain, &stored{playbook: roleReview, uid: again.UID}},
+		{"deleted", false, deletePlan, nil},
+		{"deleted during the read", true, deletePlan, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, c := serveHub(t)
+			storeResults(t, c, roleReview, 600) // two pages
+			h := idleHub(t, config, Options{})
+			pages := &pausing{Reader: h.reader}
+			h.reader = pages
+			h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+			first := take(t, h)
+			require.Equal(t, stored{playbook: roleReview, uid: playbooktest.RoleReview().UID}, first)
+			if tc.midRead {
+				pages.before = func() { tc.change(h) }
+			}
+			_, err := h.readStored(t.Context(), first)
+			require.NoError(t, err)
+			if !tc.midRead {
+				requireTold(t, c, h.counts, "the first Playbook's")
+				tc.change(h)
+			}
+			require.NotContains(t, told(h.counts), roleReview)
+
+			if tc.next == nil {
+				require.Zero(t, h.stored.Len(), "no read is queued")
+				late := []fleetv1alpha1.Result{result(roleReview, role(viewer), cve1, warn)}
+				h.counts.hold(roleReview, role(viewer), late)
+				require.NotContains(t, sums(h.counts), roleReview, "a run that ends after the delete")
+				return
+			}
+			next := take(t, h)
+			require.Equal(t, *tc.next, next)
+			h.counts.begin(first) // what a read of the first Playbook still does changes nothing
+			h.counts.add(first, held(t, c))
+			h.counts.whole(first)
+			require.NotContains(t, told(h.counts), roleReview, "until its own results are read")
+			_, err = h.readStored(t.Context(), next)
+			require.NoError(t, err)
+			requireTold(t, c, h.counts, "the new Playbook's")
+		})
+	}
+}
+
+// A run of the Playbook before, which ends after one created again under its name is expected, counts what it left
+// stored for its subject, which a page can show older; what that Playbook held before goes.
+func TestARunOfThePlaybookBeforeCountsWhatItLeft(t *testing.T) {
+	before, again := stored{playbook: cves, uid: "cves-uid"}, stored{playbook: cves, uid: "cves-uid-2"}
+	other := image
+	other.Name = "sha256:cc33"
+	cs := &counts{}
+	cs.expect(before)
+	cs.hold(cves, other, []fleetv1alpha1.Result{result(cves, other, cve2, fail)})
+	cs.expect(again)
+	require.Empty(t, sums(cs)[cves], "expect forgets what the Playbook before held")
+
+	cs.begin(again)
+	cs.hold(cves, image, []fleetv1alpha1.Result{result(cves, image, cve1, pass)}) // the run of the one before ends
+	cs.add(again, []fleetv1alpha1.Result{result(cves, image, cve1, fail), result(cves, other, cve1, warn)})
+	cs.whole(again)
+	require.Equal(t, map[Counted]int{{Cluster: clusterA, Outcome: pass}: 1, {Cluster: clusterA, Outcome: warn}: 1},
+		told(cs)[cves])
+}
+
+// expecting returns counts that expect the stored results of each of playbooks, whose UID is the name's in result.
+func expecting(playbooks ...string) *counts {
+	cs := &counts{}
+	for _, pb := range playbooks {
+		cs.expect(stored{playbook: pb, uid: types.UID(pb + "-uid")})
+	}
+	return cs
+}
+
+// storeResults stores n results of the playbook pb in the hub of c, about 20 subjects, with three outcomes.
+func storeResults(t *testing.T, c client.Client, pb string, n int) {
+	t.Helper()
+	outcomes := []fleetv1alpha1.Outcome{pass, fail, warn}
+	var wg sync.WaitGroup
+	for w := range 10 {
+		wg.Go(func() {
+			for i := w; i < n; i += 10 {
+				subject := role(fmt.Sprintf("role-%02d", i%20))
+				r := result(pb, subject, fmt.Sprintf("CVE-2026-%05d", i), outcomes[i%len(outcomes)])
+				assert.NoError(t, c.Create(t.Context(), &r))
+			}
+		})
+	}
+	wg.Wait()
+	require.False(t, t.Failed())
+}
+
+// take takes the next read of stored results from h's queue.
+func take(t *testing.T, h *Hub) stored {
+	t.Helper()
+	require.Equal(t, 1, h.stored.Len())
+	s, _ := h.stored.Get()
+	h.stored.Done(s)
+	return s
+}
+
+// requireTold waits until the counts that cs tells equal those of the results in the hub of c, for why.
+func requireTold(t *testing.T, c client.Reader, cs *counts, why string) {
+	t.Helper()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var list fleetv1alpha1.ResultList
+		if assert.NoError(collect, c.List(t.Context(), &list)) {
+			assert.Equal(collect, countsOf(list.Items), told(cs))
+		}
+	}, 10*time.Second, 10*time.Millisecond, why)
+}
+
+// pausing is a reader whose lists of results fail once at their page failAt, and, for the playbook pb or for every
+// one when it is "", call before once at their second page, and wait there while gate is held.
+type pausing struct {
+	client.Reader
+	pb     string
+	before func()
+	gate   gate
+	failAt int // 0: none fails
+
+	mu    sync.Mutex
+	page  int // of the list of results that goes on, from 1
+	fails int
+}
+
+func (p *pausing) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, results := list.(*fleetv1alpha1.ResultList); !results {
+		return p.Reader.List(ctx, list, opts...)
+	}
+	o := (&client.ListOptions{}).ApplyOptions(opts)
+	p.mu.Lock()
+	if p.page++; o.Continue == "" {
+		p.page = 1
+	}
+	page, fail := p.page, p.page == p.failAt && p.fails == 0
+	if fail {
+		p.fails++
+	}
+	before := p.before
+	if page == 2 && p.matches(o) {
+		p.before = nil
+	}
+	p.mu.Unlock()
+	if fail {
+		return errUnavailable
+	}
+	if page == 2 && p.matches(o) {
+		if before != nil {
+			before()
+		}
+		if err := p.gate.pass(ctx); err != nil {
+			return err
+		}
+	}
+	return p.Reader.List(ctx, list, opts...)
+}
+
+// matches says whether a list of o lists the results of pb.
+func (p *pausing) matches(o *client.ListOptions) bool {
+	return p.pb == "" || o.LabelSelector.Matches(labels.Set{fleetv1alpha1.LabelPlaybook: p.pb})
+}
+
+// failed returns how many lists of results failed.
+func (p *pausing) failed() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fails
 }
 
 // at returns res about resource, with its name and labels anew.
@@ -241,6 +516,19 @@ func sums(cs *counts) map[string]map[Counted]int {
 	out := map[string]map[Counted]int{}
 	for pb, p := range cs.playbooks {
 		out[pb] = maps.Clone(p.sums)
+	}
+	return out
+}
+
+// told returns a copy of the sums of the playbooks of cs whose stored results were read whole.
+func told(cs *counts) map[string]map[Counted]int {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	out := map[string]map[Counted]int{}
+	for pb, p := range cs.playbooks {
+		if p.whole {
+			out[pb] = maps.Clone(p.sums)
+		}
 	}
 	return out
 }
