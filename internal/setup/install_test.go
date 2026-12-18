@@ -131,6 +131,8 @@ const (
 	groupCoordination      = "coordination.k8s.io"
 	argBindAddress         = "--bind-address=:8443"
 	portHTTPS              = "https"
+	portMetrics            = "metrics"
+	resourceSARs           = "authorization.k8s.io/subjectaccessreviews"
 	resourceLeases         = "leases"
 	argSpoke               = "--mode=spoke"
 	argHub                 = "--mode=hub"
@@ -817,20 +819,20 @@ var cacheVerbs = []string{verbList, verbWatch}
 // election, so it holds no lease.
 var (
 	mcpGrants = map[string][]string{
-		"authentication.k8s.io/tokenreviews":        {verbCreate},
-		"authorization.k8s.io/subjectaccessreviews": {verbCreate},
-		groupConfig + "/agentprofiles":              cacheVerbs,
-		groupConfig + "/mcpservers":                 cacheVerbs,
-		groupConfig + "/mcpservers/status":          {verbUpdate},
-		groupConfig + "/operatorconfigs":            cacheVerbs,
-		groupConfig + "/playbooks":                  cacheVerbs,
-		groupHub + "/" + heartbeats:                 {verbGet, verbList, verbWatch},
-		groupHub + "/" + hubEvidences:               cacheVerbs,
-		groupHub + "/" + ledgerEntries:              {verbCreate, verbList},
-		groupHub + "/results":                       {verbList},
-		groupTriage + "/assessments":                {verbGet, verbList},
-		groupTriage + "/investigations":             cacheVerbs,
-		groupTriage + "/verdicts":                   {verbList},
+		"authentication.k8s.io/tokenreviews": {verbCreate},
+		resourceSARs:                         {verbCreate},
+		groupConfig + "/agentprofiles":       cacheVerbs,
+		groupConfig + "/mcpservers":          cacheVerbs,
+		groupConfig + "/mcpservers/status":   {verbUpdate},
+		groupConfig + "/operatorconfigs":     cacheVerbs,
+		groupConfig + "/playbooks":           cacheVerbs,
+		groupHub + "/" + heartbeats:          {verbGet, verbList, verbWatch},
+		groupHub + "/" + hubEvidences:        cacheVerbs,
+		groupHub + "/" + ledgerEntries:       {verbCreate, verbList},
+		groupHub + "/results":                {verbList},
+		groupTriage + "/assessments":         {verbGet, verbList},
+		groupTriage + "/investigations":      cacheVerbs,
+		groupTriage + "/verdicts":            {verbList},
 	}
 	mcpNamespacedGrants = map[string][]string{
 		"/" + configMaps: cacheVerbs,
@@ -893,9 +895,14 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		// Its Service and its Deployment select its pods and no others, and no other Service or Deployment selects them.
 		require.Contains(t, objects, "Service/"+mcpName, dir)
 		service := as[corev1.Service](t, objects["Service/"+mcpName])
-		require.Equal(t, []corev1.ServicePort{{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443),
-			Protocol: corev1.ProtocolTCP}}, service.Spec.Ports, dir)
-		require.EqualValues(t, 8443, container.Ports[0].ContainerPort, dir)
+		require.Equal(t, []corev1.ServicePort{
+			{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443), Protocol: corev1.ProtocolTCP},
+			{Name: portMetrics, Port: 8444, TargetPort: intstr.FromInt32(8444), Protocol: corev1.ProtocolTCP},
+		}, service.Spec.Ports, dir)
+		require.Equal(t, []corev1.ContainerPort{
+			{Name: portHTTPS, ContainerPort: 8443, Protocol: corev1.ProtocolTCP},
+			{Name: portMetrics, ContainerPort: 8444, Protocol: corev1.ProtocolTCP},
+		}, container.Ports, dir)
 		for key, object := range objects {
 			kind, name, _ := strings.Cut(key, "/")
 			switch kind {
@@ -918,10 +925,11 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		require.Equal(t, pod.Labels, policy.Spec.PodSelector.MatchLabels, dir)
 		require.Empty(t, policy.Spec.PodSelector.MatchExpressions, dir)
 		require.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, policy.Spec.PolicyTypes, dir)
-		require.Len(t, policy.Spec.Ingress, 1, dir)
+		require.Len(t, policy.Spec.Ingress, 2, dir)
 		require.Empty(t, policy.Spec.Ingress[0].From, dir)
 		require.Len(t, policy.Spec.Ingress[0].Ports, 1, dir)
 		require.Equal(t, intstr.FromInt32(8443), *policy.Spec.Ingress[0].Ports[0].Port, dir)
+		requireMetricsRule(t, policy.Spec.Ingress[1], dir)
 
 		require.True(t, *pod.Spec.SecurityContext.RunAsNonRoot, dir)
 		require.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, pod.Spec.SecurityContext.SeccompProfile.Type, dir)
@@ -1075,6 +1083,16 @@ func TestTheAdvisoriesURLHoldsNoNamespace(t *testing.T) {
 	}
 }
 
+// requireMetricsRule checks the rule of a server's network policy that opens its metrics port to the namespaces that a
+// scraper runs in, and to nothing else.
+func requireMetricsRule(t *testing.T, rule networkingv1.NetworkPolicyIngressRule, dir string) {
+	t.Helper()
+	require.Equal(t, []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{
+		MatchLabels: map[string]string{"metrics": "enabled"}}}}, rule.From, dir)
+	require.Len(t, rule.Ports, 1, dir)
+	require.Equal(t, intstr.FromInt32(8444), *rule.Ports[0].Port, dir)
+}
+
 // agentName is vexplain-agent's Deployment, Service, ServiceAccount and roles, with the install's prefix.
 const agentName = "vexplain-agent"
 
@@ -1085,6 +1103,7 @@ const agentName = "vexplain-agent"
 var (
 	agentGrants = map[string][]string{
 		"authentication.k8s.io/tokenreviews": {verbCreate},
+		resourceSARs:                         {verbCreate},
 		groupConfig + "/modelconfigs":        cacheVerbs,
 		groupConfig + "/modelconfigs/status": {verbUpdate},
 		"events.k8s.io/events":               {verbCreate, verbPatch},
@@ -1163,9 +1182,14 @@ func TestTheInstallsThatRunTheHubRunVexplainAgent(t *testing.T) {
 		// Its Service and its Deployment select its pods and no others, and no other Service or Deployment selects them.
 		require.Contains(t, objects, "Service/"+agentName, dir)
 		service := as[corev1.Service](t, objects["Service/"+agentName])
-		require.Equal(t, []corev1.ServicePort{{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443),
-			Protocol: corev1.ProtocolTCP}}, service.Spec.Ports, dir)
-		require.EqualValues(t, 8443, container.Ports[0].ContainerPort, dir)
+		require.Equal(t, []corev1.ServicePort{
+			{Name: portHTTPS, Port: 443, TargetPort: intstr.FromInt32(8443), Protocol: corev1.ProtocolTCP},
+			{Name: portMetrics, Port: 8444, TargetPort: intstr.FromInt32(8444), Protocol: corev1.ProtocolTCP},
+		}, service.Spec.Ports, dir)
+		require.Equal(t, []corev1.ContainerPort{
+			{Name: portHTTPS, ContainerPort: 8443, Protocol: corev1.ProtocolTCP},
+			{Name: portMetrics, ContainerPort: 8444, Protocol: corev1.ProtocolTCP},
+		}, container.Ports, dir)
 		for key, object := range objects {
 			kind, name, _ := strings.Cut(key, "/")
 			switch kind {
@@ -1187,7 +1211,7 @@ func TestTheInstallsThatRunTheHubRunVexplainAgent(t *testing.T) {
 		policy := as[networkingv1.NetworkPolicy](t, objects["NetworkPolicy/vexplain-allow-manager-to-agent"])
 		require.Equal(t, pod.Labels, policy.Spec.PodSelector.MatchLabels, dir)
 		require.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, policy.Spec.PolicyTypes, dir)
-		require.Len(t, policy.Spec.Ingress, 1, dir)
+		require.Len(t, policy.Spec.Ingress, 2, dir)
 		require.Len(t, policy.Spec.Ingress[0].From, 1, dir)
 		from := policy.Spec.Ingress[0].From[0]
 		require.Nil(t, from.NamespaceSelector, dir)
@@ -1202,6 +1226,8 @@ func TestTheInstallsThatRunTheHubRunVexplainAgent(t *testing.T) {
 		}
 		require.Len(t, policy.Spec.Ingress[0].Ports, 1, dir)
 		require.Equal(t, intstr.FromInt32(8443), *policy.Spec.Ingress[0].Ports[0].Port, dir)
+		// The metrics port is the scrapers' alone, so the A2A port stays the manager's.
+		requireMetricsRule(t, policy.Spec.Ingress[1], dir)
 
 		// It runs as restricted as vexplain-mcp, whose security contexts the test of its install pins.
 		mcpDeployment, mcp := serverOf(t, objects, mcpName)
@@ -1588,7 +1614,7 @@ var (
 		groupConfig + "/collectorruntimeconfigs":        {verbCreate, verbGet, verbList, verbWatch},
 		groupConfig + "/operatorconfigs":                readVerbs,
 		groupConfig + "/operatorconfigs/status":         {verbGet, verbPatch, verbUpdate},
-		"authorization.k8s.io/subjectaccessreviews":     {verbCreate},
+		resourceSARs:                                    {verbCreate},
 		"events.k8s.io/events":                          {verbCreate, verbPatch},
 		"rbac.authorization.k8s.io/clusterroles":        grantWrites,
 		"rbac.authorization.k8s.io/clusterrolebindings": grantWrites,

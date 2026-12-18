@@ -28,3 +28,11 @@ spec:
     ports:
     - port: 8443
       protocol: TCP
+  # The metrics, to a scraper in a namespace labelled so: the A2A port stays the manager's alone.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          metrics: enabled
+    ports:
+    - port: 8444
+      protocol: TCP

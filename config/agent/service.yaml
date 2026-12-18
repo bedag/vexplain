@@ -18,3 +18,7 @@ spec:
     port: 443
     targetPort: 8443
     protocol: TCP
+  - name: metrics
+    port: 8444
+    targetPort: 8444
+    protocol: TCP

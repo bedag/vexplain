@@ -57,6 +57,10 @@ spec:
         - containerPort: 8443
           name: https
           protocol: TCP
+        # The metrics, for a scraper's token that may read /metrics.
+        - containerPort: 8444
+          name: metrics
+          protocol: TCP
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false

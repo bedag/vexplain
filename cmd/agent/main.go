@@ -45,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -69,6 +70,7 @@ func init() {
 // options are what the flags set.
 type options struct {
 	bindAddress       string
+	metricsAddress    string
 	certFile, keyFile string
 	authorityFile     string
 	operatorNamespace string
@@ -79,6 +81,8 @@ type options struct {
 
 func (o *options) addFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.bindAddress, "bind-address", ":8443", "The address that A2A is served on, over HTTPS.")
+	flags.StringVar(&o.metricsAddress, "metrics-bind-address", ":8444", "The address that the metrics are served on, "+
+		"over HTTPS and for a token that may read /metrics. 0 serves none.")
 	flags.StringVar(&o.certFile, "tls-cert-file", "", "The file of the serving certificate. Required.")
 	flags.StringVar(&o.keyFile, "tls-private-key-file", "", "The file of the serving certificate's key. Required.")
 	flags.StringVar(&o.authorityFile, "authority-bundle-file", "", "The file of the PEM bundle of vexplain's own "+
@@ -109,8 +113,10 @@ func main() {
 	}
 }
 
-// What run wires that no package below asks for itself: the review of every caller's token.
+// What run wires that no package below asks for itself: the review of every caller's token, and of a scraper's right to
+// read /metrics, which asks the API server whether the token's account may.
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
+// +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
 
 const (
 	// service is vexplain-agent's Service, in the operator's namespace, under whose name the manager issues the
@@ -157,8 +163,9 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		// Of the Secrets, the cache holds those of the operator's namespace that carry the label of a model's key
 		// alone. check has refused an empty namespace, which to a cache means every namespace.
 		Cache: models.CacheOptions(o.operatorNamespace),
-		// The default would serve metrics in the clear on :8080, and vexplain-agent has none of its own yet.
-		Metrics: metricsserver.Options{BindAddress: "0"},
+		// As the manager's: over HTTPS with a certificate of its own making, to a caller whose token may read /metrics.
+		Metrics: metricsserver.Options{BindAddress: o.metricsAddress, SecureServing: true,
+			FilterProvider: filters.WithAuthenticationAndAuthorization},
 	})
 	if err != nil {
 		return fmt.Errorf("build the manager: %w", err)
