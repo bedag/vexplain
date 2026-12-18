@@ -299,3 +299,37 @@ func TestEachResourceIsRatedByItsOwnEvidence(t *testing.T) {
 		blog: by(outOfCycle, "urgency-not-exposed"),
 	}, got)
 }
+
+// The note on a vulnerability's facts says since when it is known to be exploited, and nothing where nobody says so.
+func TestTheSampleFactsSaySinceWhenAVulnerabilityIsExploited(t *testing.T) {
+	const key = "known-exploited-since"
+	const day = `, "knownExploitedSince": "2026-10-27"`
+	f := containerCVEs(t)
+	shop := deploymentRef(clusterA, "shop")
+	with := func(since string) *playbooktest.Evidence {
+		ev := imageWith(t, facts{true, "", automatable}, isTrue)
+		ev.Set(evidence.TypeVulnerablePackages, stored(t, findingsOf(t, "vulnerabilities", ptr.To[int32](100), "{}"),
+			`{"vulnerabilities": [{"vulnerabilityID": "CVE-1", "packageID": "pkg-a", "packageName": "n",
+				"packageType": "deb", "severity": "High", "fixState": "fixed", "knownExploited": true`+since+`}]}`))
+		return ev
+	}
+	got := f.judge(t, with(day), image, shop).Verdicts[1]
+	require.Equal(t, "2026-10-27", got.Properties[key])
+	got = f.judge(t, with(""), image, shop).Verdicts[1]
+	require.NotContains(t, got.Properties, key)
+	require.Equal(t, isTrue, got.Properties["known-exploited"])
+
+	// The schema of a collector from before the field doesn't name it: the playbook stays Ready, and the result has
+	// no day, also where the record holds one.
+	raw, _ := evidence.Schema(evidence.TypeVulnerablePackages)
+	old := strings.ReplaceAll(string(raw), "knownExploitedSince", "somethingElse")
+	f.catalog.SetType(evidence.TypeVulnerablePackages, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Image},
+		Schema: catalog.Schema([]byte(old))})
+	ready := f.compile(t).Readiness()
+	require.True(t, ready.Ready, ready.Message)
+	for _, since := range []string{"", day} {
+		got = f.judge(t, with(since), image, shop).Verdicts[1]
+		require.NotContains(t, got.Properties, key)
+		require.Equal(t, isTrue, got.Properties["known-exploited"])
+	}
+}
