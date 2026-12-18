@@ -579,7 +579,9 @@ func (h *Hub) queueStored(ctx context.Context, name string) error {
 
 // work hands the items of q to do until q shuts down, or ctx ends, after which an item would only fail, and be logged,
 // as the hub stops. An item that fails is logged with what, and handed out again after the rate limiter's wait; one that
-// do asks for again after a while comes back then.
+// do asks for again after a while comes back then. A run that ends in refusals alone, an *engine.RefusedError and
+// nothing else, is logged too, but done: no retry changes what the server refuses, so it comes back at the next expiry
+// of what it read, as one that passed does, and the queue doesn't hold the time for it.
 func work[T comparable](ctx context.Context, q workqueue.TypedRateLimitingInterface[T], what string,
 	do func(context.Context, T) (time.Duration, error)) {
 	for {
@@ -591,7 +593,12 @@ func work[T comparable](ctx context.Context, q workqueue.TypedRateLimitingInterf
 			q.Done(item)
 			return
 		}
-		switch after, err := do(ctx, item); {
+		after, err := do(ctx, item)
+		if refused, ok := err.(*engine.RefusedError); ok {
+			logf.FromContext(ctx).Error(err, "The hub API server refused results of a run for good", "item", item)
+			err, after = nil, refused.After
+		}
+		switch {
 		case err != nil:
 			logf.FromContext(ctx).Error(err, what, "item", item)
 			q.AddRateLimited(item)

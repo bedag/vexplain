@@ -71,10 +71,23 @@ type Results interface {
 	// The stored results of the resources in keep stay as they are, but for two things: every one gets its labels anew,
 	// and the pass or skip of one with a Kept.HeldOpen becomes a warn that says it, with Kept.MissingEvidence as its
 	// property missingEvidence, made at now; nothing of a kept resource is deleted. A kept result that the server
-	// refuses as Invalid does not keep the others from being written or deleted: Replace returns the refusals last.
+	// refuses as Invalid does not keep the others from being written or deleted: Replace returns the refusals last, as a
+	// *RefusedError when nothing else failed.
 	Replace(ctx context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result, keep []Kept,
 		now time.Time) error
 }
+
+// RefusedError is what Results.Replace returns when the server refused kept results alone, for good, after everything
+// else was written: the run did all that it can, and comes again After, at the next expiry of what it read; 0 for none.
+type RefusedError struct {
+	Refusals []error
+	After    time.Duration
+}
+
+func (e *RefusedError) Error() string { return errors.Join(e.Refusals...).Error() }
+
+// Unwrap returns the refusals, so that each is still told by what it is.
+func (e *RefusedError) Unwrap() []error { return e.Refusals }
 
 // Options are what an engine reads and writes through.
 type Options struct {

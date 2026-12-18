@@ -19,7 +19,6 @@ package hub
 import (
 	"cmp"
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -52,7 +51,7 @@ func newResults(reader client.Reader, writer client.Writer) engine.Results {
 // finding lacks them, and the API server refuses an update that leaves them out. An error ends it at once, but for
 // Invalid on a kept result: the server refuses that one on every retry, and would keep the held-open passes of the
 // resources after it from being written, so Replace goes on to them, and then writes want and deletes the rest, and
-// only then returns the refusals joined: a refused result belongs to a resource that this run didn't judge, so nothing
+// only then returns the refusals, as an *engine.RefusedError: a refused result belongs to a resource that this run didn't judge, so nothing
 // in want depends on it, and returning first would leave the old results of every other resource of the subject, a
 // pass among them, standing on every retry. It writes one result at a time, so that the hub's run worker holds at most
 // one of its four mutating requests in flight; client-go retries a 429 on its Retry-After up to ten times, and then the
@@ -103,7 +102,10 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			return err
 		}
 	}
-	return errors.Join(refused...)
+	if len(refused) > 0 {
+		return &engine.RefusedError{Refusals: refused}
+	}
+	return nil
 }
 
 // list returns the results of the playbook name about subject that the hub holds, by name.

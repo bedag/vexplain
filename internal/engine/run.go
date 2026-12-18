@@ -70,6 +70,9 @@ func (e *Engine) Run(ctx context.Context, k Key, now time.Time) (requeueAfter ti
 	}
 	keep := e.kept(k.Subject, waiting, records, now)
 	if err = e.opts.Results.Replace(ctx, plan.Name(), k.Subject, results, keep, now); err != nil {
+		if refused, ok := err.(*RefusedError); ok && !j.NextExpiry.IsZero() {
+			refused.After = j.NextExpiry.Sub(now)
+		}
 		return 0, err
 	}
 	if j.NextExpiry.IsZero() {

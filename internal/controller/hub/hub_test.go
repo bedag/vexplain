@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -63,6 +64,7 @@ import (
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/operations"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
@@ -1100,6 +1102,45 @@ func TestTheWorkersStopQuietlyOnceTheContextEnds(t *testing.T) {
 		return 0, ctx.Err()
 	})
 	require.Zero(t, handled)
+}
+
+// A run whose kept results the hub refused for good did all that it can: the queue counts it as processed, so that the
+// time moves on, and hands it out again at the next expiry of what it read. Any other error is tried again.
+func TestARunThatEndsInRefusalsAloneIsProcessed(t *testing.T) {
+	refusal := apierrors.NewInvalid(fleetv1alpha1.SchemeGroupVersion.WithKind("Result").GroupKind(), "r", nil)
+	for name, tc := range map[string]struct {
+		err   error
+		retry bool
+	}{
+		"refusals alone":             {err: &engine.RefusedError{Refusals: []error{refusal}, After: time.Hour}},
+		"another error":              {err: errors.New("the hub API server doesn't answer"), retry: true},
+		"refusals and another error": {err: errors.Join(&engine.RefusedError{Refusals: []error{refusal}}, errUnavailable), retry: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := ctrlutil.NewIdleQueue("", workqueue.DefaultTypedControllerRateLimiter[string]())
+				defer q.ShutDown()
+				var runs atomic.Int32
+				go work(t.Context(), q, "A run failed, trying again", func(context.Context, string) (time.Duration, error) {
+					if runs.Add(1) == 1 {
+						return time.Minute, tc.err // the error's time counts, not this one
+					}
+					return 0, nil
+				})
+				q.Add("run")
+				time.Sleep(time.Minute)
+				if tc.retry {
+					require.EqualValues(t, 2, runs.Load(), "the run is tried again")
+					return
+				}
+				require.EqualValues(t, 1, runs.Load())
+				require.Equal(t, time.Now(), q.LastEmpty(), "the time moves on")
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				require.EqualValues(t, 2, runs.Load(), "the run comes again at its expiry")
+			})
+		})
+	}
 }
 
 // The index takes the version that the hub holds, older or newer, since a store wiped under a clock that stepped back
