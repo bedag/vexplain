@@ -329,7 +329,8 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			return err
 		}
 		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient(), Registry: registry,
-			Beats: engine.Beats, Results: engine.UpToDate, Decisions: decisions}).SetupWithManager(mgr); err != nil {
+			Beats: engine.Beats, Results: engine.UpToDate, Decisions: decisions, Built: ops.Built}).
+			SetupWithManager(mgr); err != nil {
 			return fmt.Errorf("set up the hub's metrics: %w", err)
 		}
 	}

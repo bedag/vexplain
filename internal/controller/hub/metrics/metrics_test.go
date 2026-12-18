@@ -297,3 +297,38 @@ func TestEachPartOfEachClusterIsTold(t *testing.T) {
 	require.InDelta(t, float64(time.Now().Unix()), told["cluster=cluster-b,name=,part=reports,"], 5, "when it was seen")
 	require.Equal(t, float64(evidence.Unix()), told["cluster=cluster-b,name=,part=evidence,"])
 }
+
+// The known vulnerabilities are as old as the database behind them, also one from long before the leader began: its
+// own time is told, under the cluster of the collector's heartbeat on the hub. A collector without such a heartbeat
+// isn't told, and neither is its heartbeat from another cluster.
+func TestTheVulnerabilitiesAreAsOldAsTheyAre(t *testing.T) {
+	const cluster, matcher = "cluster-a", "vulnerabilities"
+	const name = "vexplain_up_to_date_timestamp_seconds"
+	start := time.Unix(1_800_000_000, 0)
+	built := start.Add(-8 * 24 * time.Hour)
+	renewed := start.Add(-time.Hour)
+	beats := []hub.Beat{{Cluster: cluster, Collector: matcher, Role: configv1alpha1.CollectorRoleHub, Time: renewed},
+		{Cluster: "cluster-b", Collector: matcher, Role: configv1alpha1.CollectorRoleSpoke, Time: renewed}}
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
+		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start },
+		Built: func() map[string]time.Time {
+			return map[string]time.Time{matcher: built, "unbeaten": built}
+		}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- m.Start(ctx) }()
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	// The collector's sign of life tells the start once Start stored it.
+	alive := fmt.Sprintf("cluster=%s,name=%s,part=collector,", cluster, matcher)
+	require.Eventually(t, func() bool { return gather(t, m, name)[alive] == float64(start.Unix()) },
+		5*time.Second, 10*time.Millisecond)
+
+	answers := map[string]float64{}
+	for key, v := range gather(t, m, name) {
+		if strings.HasSuffix(key, "part=answers,") {
+			answers[key] = v
+		}
+	}
+	told := fmt.Sprintf("cluster=%s,name=%s,part=answers,", cluster, matcher)
+	require.Equal(t, map[string]float64{told: float64(built.Unix())}, answers)
+}

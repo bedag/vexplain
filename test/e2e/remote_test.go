@@ -318,6 +318,33 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
+	It("tells when each part of each cluster was last up to date, and how old the known vulnerabilities are", func() {
+		ctx := context.Background()
+		Eventually(func(g Gomega) {
+			var matching configv1alpha1.Collector
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: vulnerabilities}, &matching)).To(Succeed())
+			g.Expect(matching.Status.Feeds).To(HaveLen(1))
+			built := matching.Status.Feeds[0].BuiltTime
+			g.Expect(built).NotTo(BeNil(), "the vulnerability database doesn't say when it was built")
+			told := upToDateOf(scrape(g, hubManager+"-metrics-service", 8443))
+			now := time.Now()
+			for _, cluster := range []string{hubCluster, remoteCluster} {
+				for _, part := range []string{"evidence", "reports"} {
+					g.Expect(told).To(HaveKeyWithValue(part+"/"+cluster+"/",
+						BeTemporally(">", now.Add(-15*time.Minute))), "%s of %s", part, cluster)
+				}
+			}
+			for _, part := range []string{"results", "decisions"} {
+				g.Expect(told).To(HaveKeyWithValue(part+"//", BeTemporally(">", now.Add(-time.Hour))), part)
+			}
+			g.Expect(told).To(HaveKeyWithValue("answers/"+hubCluster+"/"+vulnerabilities,
+				BeTemporally("==", built.Time)), "the answers aren't as old as the database")
+			// The scanner has no feed, and the triage collector's doesn't say when it was built.
+			g.Expect(told).NotTo(HaveKey("answers/" + hubCluster + "/" + scanner))
+			g.Expect(told).NotTo(HaveKey("answers/" + hubCluster + "/" + triageCollector))
+		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
+	})
+
 	It("starts a remote cluster's set again when its token is renewed", func() {
 		ctx := context.Background()
 		By("waiting for the hub to renew the admin's token, of 10 minutes, into its own at half its lifetime")
@@ -660,6 +687,19 @@ func metricsReadyOf(families map[string]*dto.MetricFamily) map[string]float64 {
 			key := "Collector/" + labels["cluster"]
 			out[key] = max(out[key], metric.GetGauge().GetValue())
 		}
+	}
+	return out
+}
+
+// upToDateOf returns each vexplain_up_to_date_timestamp_seconds series as a time, by "<part>/<cluster>/<name>".
+func upToDateOf(families map[string]*dto.MetricFamily) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, metric := range families["vexplain_up_to_date_timestamp_seconds"].GetMetric() {
+		labels := map[string]string{}
+		for _, pair := range metric.GetLabel() {
+			labels[pair.GetName()] = pair.GetValue()
+		}
+		out[labels["part"]+"/"+labels["cluster"]+"/"+labels["name"]] = time.Unix(int64(metric.GetGauge().GetValue()), 0)
 	}
 	return out
 }

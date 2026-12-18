@@ -52,7 +52,7 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_scanner_scans_total` | scans of images | `cluster`; `result`: `Succeeded`, the reason of the failure, or `Error` for a scan that couldn't run |
 | `vexplain_scanner_scan_duration_seconds` | how long a scan held its slot (histogram) | `cluster`; `result` |
 | `vexplain_containers_without_digest` | containers in scope whose image has no digest | `cluster`; `reason`: `Unparsable`, `Pending` |
-| `vexplain_up_to_date_timestamp_seconds` | when a part of the picture was last up to date. For `part="collector"`, when the collector last gave a sign of life, as its heartbeat says; a time from before the hub's leader began is told as the start of the leader, so that a replica that waited as the standby does not tell days of age. For `part="results"`, when no record was last left to index and no subject to judge; for `part="decisions"`, when no Investigation, Assessment or Verdict was last left to take up. A record, a run or a reconcile that hangs or fails again and again holds the time, and neither part has a series until the hub has loaded its records, or the triage controllers run. For `part="evidence"`, when the hub had last heard from the cluster, of its evidence and of its Namespaces, by a list, a change or the bookmark that an API server sends every minute, and nothing of its evidence was left to copy; a cluster whose list of its Namespaces is refused falls behind, though its records are copied. For `part="reports"`, when the hub had last written into a cluster's reports all that its results say, as of the start of that comparison, or had looked at them and found nothing to write while no change of the results waited; a report that the cluster refuses for good, as too large or invalid, holds nothing up, while a write that fails otherwise, a list of the reports that fails and a list of the results that hangs hold the time. Both start when the hub first sees the Spoke, also one that is never Ready, and stand while its workers are stopped, as while the Spoke is not Ready; a restart of the hub starts them anew. With the fleet view, `part="rows"` joins | `part`, here `collector`, `evidence`, `reports`, `results`, `decisions`, `rows`; `cluster`; `name`, the collector; `name` empty for `evidence` and `reports`, both empty for `results` and `decisions` |
+| `vexplain_up_to_date_timestamp_seconds` | when a part of the picture was last up to date: each part is in the table below | `part`: `collector`, `evidence`, `reports`, `rows`, `results`, `decisions`, `answers`; `cluster`; `name`, the collector |
 | `vexplain_ready` | 1 for an object whose `Ready` condition is `True` and whose status speaks about its latest change, else 0: Spokes, Rules, Playbooks, ModelConfigs, MCPServers, and the Collectors of every cluster while the hub reads them (those of a cluster whose Spoke is not Ready have no series) | `kind`; `name`; `cluster`, the Spoke's name for a Spoke, the cluster of a Collector, else empty |
 | `vexplain_records_refused_total` | records of a collector that its cluster's manager refused, or that the hub did not copy; a counter that only grows. The hub offers a refused record again every 10 minutes and counts it each time, so one record counts many times. What was refused before the hub knew the cluster does not show as an increase: the series appears with that sum, and an increase counts from a series' first value | `cluster`; `name`, the Collector |
 | `vexplain_verdict_awaited_since_timestamp_seconds` | when the oldest proposal of a playbook that waits for a person's verdict was made; a playbook with none has no series | `playbook` |
@@ -60,3 +60,27 @@ Add a row to this table for every series that vexplain gains: the name in backti
 
 The model's series come from `vexplain-agent`, and the tool calls from `vexplain-mcp`. A ModelConfig that has not asked
 yet shows its requests at 0, and a tool that is allowed shows its calls at 0.
+
+### When each part was last up to date
+
+For each part, `vexplain_up_to_date_timestamp_seconds` says when it was last up to date, and somebody should look once
+that is longer ago than the table says. A part that has nothing to do is up to date all the time.
+
+| `part` | Up to date when | Look after | Labels |
+|---|---|---|---|
+| `collector` | the collector last gave a sign of life, as its heartbeat says. A time from before the hub's leader began is told as the start of the leader, so that a replica that waited as the standby does not tell days of age | 15 minutes | `cluster`; `name` |
+| `evidence` | the hub had last heard from the cluster, of its evidence and of its Namespaces, by a list, a change or the bookmark that an API server sends every minute, and nothing of its evidence was left to copy. A cluster whose list of its Namespaces is refused falls behind, though its records are copied | 15 minutes | `cluster` |
+| `reports` | the hub had last written into a cluster's reports all that its results say, as of the start of that comparison, or had looked at them and found nothing to write while no change of the results waited. A report that the cluster refuses for good, as too large or invalid, holds nothing up, while a write that fails otherwise, a list of the reports that fails and a list of the results that hangs hold the time | 15 minutes | `cluster` |
+| `rows` | with the fleet view: the rows held every record | 15 minutes | set with the fleet view |
+| `results` | no record was last left to index and no subject to judge. The part has no series until the hub has loaded its records | 1 hour | none |
+| `decisions` | no Investigation, Assessment or Verdict was last left to take up. The part has no series until the triage controllers run | 1 hour | none |
+| `answers` | the oldest database was built that an answer of the collector in use rests on, as the collector's feeds say, such as the vulnerability database. An answer about an image that runs nowhere any more is not in use. An answer from before vexplain kept this time counts from when it was given, until it is renewed. A collector without answers in use tells its current database, and one whose feeds don't say when they were built, as the triage collector's, has no series | 5 days | `cluster`, the hub's; `name`, the collector |
+
+- **What hangs or fails holds the time.** A record, a run or a reconcile that hangs or fails again and again holds the
+  time of its part, even when everything else goes through.
+- **`evidence` and `reports` start when the hub first sees the Spoke,** also one that is never Ready, and stand while
+  its workers are stopped, as while the Spoke is not Ready. A restart of the hub starts them anew.
+- **`answers` tells two problems:** a database that no longer updates, and answers that fail to be renewed after an
+  update. Five days is the age at which Grype itself refuses its database; vexplain's collector goes on with an older
+  one, so that it also works without internet access. Look at the feed in the status of the Collector
+  `vulnerabilities`, then at the log of the hub's manager for answers that fail.

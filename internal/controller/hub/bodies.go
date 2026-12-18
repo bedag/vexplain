@@ -98,7 +98,7 @@ func envelope(e *fleetv1alpha1.HubEvidence) playbook.Record {
 func stamps(annotations map[string]string) map[string]string {
 	var kept map[string]string
 	for _, key := range []string{records.AnnotationDigest, records.AnnotationInputs, records.AnnotationFeeds,
-		records.AnnotationAnswer} {
+		records.AnnotationFeedsBuilt, records.AnnotationAnswer} {
 		if v, ok := annotations[key]; ok {
 			if kept == nil {
 				kept = map[string]string{}

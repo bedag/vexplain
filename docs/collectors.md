@@ -225,7 +225,8 @@ Kubernetes object in `subject` and `resources`, and a cluster's collector names 
   answer renewed unchanged runs no rule. Each record of an answer also carries `vexplain.bedag.ch/inputs`,
   `vexplain.bedag.ch/feeds` and `vexplain.bedag.ch/answer`: the digest of the inputs that it was asked with, the
   versions of the feeds that it was computed with, and the type and digest of each record of the answer, so that an
-  answer of which a record went is asked again.
+  answer of which a record went is asked again. When a feed says when it was built, the answer also carries
+  `vexplain.bedag.ch/feeds-built`, when the oldest of them was built, which tells how old the answers in use are.
 - **Data above 64 KiB is gzipped** into `binaryData`, with `dataContentEncoding: gzip`, also when a collector sent it
   plain. Rules always read the decoded JSON.
 

@@ -90,6 +90,7 @@ func TestAnEnvelopeCarriesTheDigestAndTheStampsAlone(t *testing.T) {
 	c := newHub(t)
 	stamps := map[string]string{
 		records.AnnotationDigest: "0a1b", records.AnnotationInputs: "2c3d", records.AnnotationFeeds: "vulnerability-db=1",
+		records.AnnotationFeedsBuilt: "2026-12-01T00:00:00Z",
 	}
 	e := &fleetv1alpha1.HubEvidence{Type: sbomType, Source: workloads, Time: metav1.NewTime(made), Subject: image.ObjectRef(),
 		Data: runtime.RawExtension{Raw: []byte(`{}`)}}
