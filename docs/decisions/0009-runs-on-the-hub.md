@@ -12,10 +12,11 @@
   of every playbook and subject, and writes it into the resource's cluster when it changed. Reports are never merged
   with what a spoke holds.
 - **The engine is the only writer of Results,** and the hub API server checks them: a Result's name and its labels
-  (playbook, subject, resource and cluster) derive from its fields. The server refuses a Result whose four labels
-  disagree with its fields, or whose name isn't of the form `<playbook>-<40 lowercase hex digits>`; it doesn't
-  recompute the hash, since the engine hashes the finding before fitting it into the Result's bounds. The report
-  builder lists a cluster's Results by the cluster label.
+  derive from its fields, which are its playbook, subject, resource and cluster, and the fields of its finding
+  ([0031](0031-labels-that-find-results.md)). The server refuses a Result whose labels disagree with its fields, or
+  whose name isn't of the form `<playbook>-<40 lowercase hex digits>`; it doesn't recompute the hash, since the engine
+  hashes the finding before fitting it into the Result's bounds. The report builder lists a cluster's Results by the
+  cluster label.
 
 ## Consequences
 

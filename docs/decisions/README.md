@@ -36,7 +36,15 @@ One short file per decision, numbered in order.
 | [0026](0026-workers-per-spoke.md) | The hub runs a set of workers per Spoke, while the Spoke is Ready |
 | [0027](0027-rules-are-expressions.md) | A rule states its outcome, message and properties in CEL |
 | [0028](0028-triage-decisions-as-evidence.md) | The triage collector brings what counts back as one record per subject |
+| [0029](0029-evidence-as-rows.md) | The fleet's evidence is one read-only kind of rows, whose columns come from the collectors' schemas |
+| [0030](0030-rows-in-a-file-of-their-own.md) | The rows live in a file of their own, which follows the evidence and can be thrown away |
+| [0031](0031-labels-that-find-results.md) | A result carries a label for each field of its finding |
 | [0032](0032-people-write-as-themselves.md) | People sign in to `vexplain-mcp`, and write through it as themselves |
 | [0033](0033-a-person-says-yes-first.md) | A person says yes in their own client before `vexplain-mcp` writes |
 | [0034](0034-investigations-pick-by-labels.md) | An Investigation picks its results by labels, and narrows them with CEL |
+| [0035](0035-counts-and-times-from-each-part.md) | vexplain tells Prometheus counts and times, each from the part that knows them |
+| [0036](0036-alerts-on-the-hub.md) | vexplain ships its alerts for the hub, and their main job is to say when the picture can't be trusted |
+| [0039](0039-a-rule-says-how-soon-to-act.md) | A rule says how soon to act on a finding, in SSVC's four steps |
+| [0040](0040-a-vulnerability-follows-ssvc.md) | A vulnerability's urgency follows SSVC's table, and an unknown exposure counts as reached |
+| [0041](0041-one-label-for-what-needs-action.md) | The hub labels what needs action, by step, and only a changed fact or a decision takes it off |
 | [0042](0042-a-persons-agent-works-a-case.md) | A person's own agent can work a case |

@@ -1,0 +1,630 @@
+# vexplain: the fleet view
+
+- **Status:** approved by the owner on 2026-12-17, from the owner's design session of that day. Statements marked
+  **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
+  first candidates to revisit.
+- **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and on the
+  [collector API](collector-api.md).
+- **Covers:** how people and dashboards look up the fleet's evidence on the hub, who may see which of it, the cache
+  behind it, and how they find the results about one finding, such as a vulnerability. The dashboards and the metrics
+  are designs of their own.
+- **Decisions:** [0029](../decisions/0029-evidence-as-rows.md),
+  [0030](../decisions/0030-rows-in-a-file-of-their-own.md) and
+  [0031](../decisions/0031-labels-that-find-results.md).
+
+## 1. In one paragraph
+
+The hub shows its evidence as tables. One read-only kind, `EvidenceRow`, gives a row for each record, or for each entry
+of a list in it, such as each package of an SBOM. It knows no evidence type: the columns come from the JSON Schema that
+a type's collector ships anyway, so a type that somebody adds later has its table at once. People choose rows with
+Kubernetes' field selectors, in kubectl and in Grafana alike, and RBAC says who may see which type. The rows live in a
+cache, a file that the hub fills from its own evidence and that can be deleted at any time. A row says what a collector
+found. What was decided about it is in the `Result`s, which get a label for each field of their finding, so that one
+lookup finds everything about a vulnerability.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+- One request answers "which images hold this package?", "what runs in this namespace?" and "which images have no
+  SBOM?", for the whole fleet.
+- Any evidence type has rows, without code for it in the hub and without extra work for its author.
+- kubectl and Grafana give the same answer for the same rights.
+- Every answer says what it can't speak for.
+- A bigger fleet takes more disk, and hardly more memory.
+
+**Non-goals**
+
+- A query language. There is no "or", no pattern and no function; whoever needs more takes the rows as JSON.
+- Watching rows, and rows on the spokes.
+- Rights by namespace. A view for namespace users is a design of its own.
+- Rows made from results or reports. Results are listed themselves (section 7).
+
+**Anti-goals** (failure even if it works)
+
+- An empty answer that reads as good news while records are missing, stale or still being read.
+- A row that is out of date.
+- Evidence or results that wait for the rows, or that a full or broken cache takes down.
+- vexplain-mcp showing a model a field that its type keeps from models.
+
+## 3. Asking
+
+### 3.1 Three levels
+
+**Without a type, the list is a table of contents:** a row for each evidence type that the caller may read, with the
+lists that it has, the number of subjects that it could be about, and how those stand (section 3.5). With
+`resource.namespace=team-a`, it says the same for one namespace. The examples come from a hub with invented data about
+1,000 images; some columns are left out.
+
+```console
+$ kubectl get evidencerows
+NAME                                             EACH                                                 SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
+ch.bedag.vexplain.presence.v1alpha1              workloads,workloads.pods,workloads.pods.containers   1000       1000      0         0       0
+ch.bedag.vexplain.sbom.v1alpha1                  packages,platforms,platforms.catalogerFailures       1000       969       11        0       20
+ch.bedag.vexplain.vulnerable-packages.v1alpha1   vulnerabilities,vulnerabilities.cvss                 1000       974       6         0       20
+```
+
+**With `type`, it is a row per record. With `each` as well, it is a row per entry of that list:**
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
+Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
+SUBJECT                                                            RESOURCES                                         STATE     NAME         VERSION
+artifacts.example/team-n/calendar-sync:3.1.2@sha256:29cab0fb78df   cluster-a/registry/Deployment/calendar-sync +1    Current   log4j-core   2.14.1
+artifacts.example/logging/logstash:6.4.5@sha256:cb5976fd2d26       cluster-b/registry/DaemonSet/logstash             Current   log4j-core   2.14.1
+```
+
+**`get` takes a type's name,** and shows which lists and fields it has, with the names that a selector takes.
+`kubectl get evidencerow ch.bedag.vexplain.sbom.v1alpha1 -o yaml` answers:
+
+```yaml
+title: SBOM                                       # the schema's own title [call]
+summary: {current: 969, partial: 11, stale: 0, missing: 20}
+lists:
+- each: packages
+  fields:
+  - {path: packages.name, title: Name}
+  - {path: packages.version, title: Version}
+```
+
+So the kind has the verbs get and list, as metrics-server's `PodMetrics`, OLM's `PackageManifest` and Kubernetes'
+`ComponentStatus` have, and nobody can write a row. Clusterpedia's `CollectionResource` also lists what one can ask
+for. The short name is `er` **[call]**.
+
+### 3.2 What a row holds
+
+```yaml
+apiVersion: fleet.vexplain.bedag.ch/v1alpha1
+kind: EvidenceRow
+metadata:
+  name: scanner-b9ea17a00a6c2c04fdbdaba1612df703bcc0dfe3-86     # the record's name, and the entry's number in it
+type: ch.bedag.vexplain.sbom.v1alpha1
+subject: {group: vexplain.bedag.ch, kind: Image, name: "sha256:29ca…"}
+subjectName: artifacts.example/team-n/calendar-sync:3.1.2       # what people call it (section 4.2)
+source: scanner                                                 # and the record's cluster, when it came from one
+state: Current
+time: "2026-12-17T09:50:20Z"
+coveragePercent: 100
+resourceCount: 2
+resources:                                                      # where the subject runs (section 3.4): the first 10
+- {cluster: cluster-a, group: apps, kind: Deployment, namespace: registry, name: calendar-sync}
+- {cluster: cluster-c, group: apps, kind: DaemonSet, namespace: team-h-vouchers, name: calendar-sync}
+counts: {packages: 286, platforms: 1}                           # how long the record's lists are
+each: packages
+data:
+  packages: {name: log4j-core, version: 2.14.1, type: java-archive, purl: "pkg:maven/log4j-core@2.14.1"}
+```
+
+- **`data` has the record's own shape,** with the one entry in place of its list, and the single values around it. The
+  record's other lists of objects are left out, and `counts` says how long they are.
+- **The number** counts the record's entries of that list, also where the list lies inside another one. The row of a
+  subject without a record is named after the subject **[call]**.
+
+### 3.3 Choosing rows
+
+| Field | Chooses |
+|---|---|
+| `type` | the evidence type |
+| `each` | the list whose entries become rows, by its path, such as `packages` or `workloads.pods` |
+| `state` | `Current`, `Partial`, `Stale` or `Missing` (section 3.5) |
+| `subject.name` | subjects by their key, such as an image's digest, or by their name where they are Kubernetes objects |
+| `resource.cluster`, `resource.namespace`, `resource.kind`, `resource.name` | what concerns these resources (section 3.4) |
+| `data.<path>` | a value, by where it is in the row's `data`, such as `data.packages.name` |
+
+- **They are field selectors,** which Kubernetes' own parser reads: `=` everywhere, `!=` for `state` and `data`, and a
+  comma for "and". A path is written as in `spec.nodeName`. The word `each` is the one that a playbook's findings line
+  has.
+- **Values are exact.** An empty value finds what has none, as `spec.nodeName=` finds the pods without a node. A field
+  that holds several values, such as a package's platforms, matches when one of them is the value. `!=` returns what `=`
+  doesn't, so also what has no value **[call]**.
+- **A comma, an equals sign or a backslash in a value takes a backslash before it,** as in every field selector, such as
+  in a package's purl: `data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64`. Without it, Kubernetes' parser
+  only says that it can't read the value. So the hub reads the selector first, and its error says how to write it
+  **[call]**.
+- **A map's key follows the map's path,** dots included: `data.workloads.namespaceLabels.team=payments`.
+- **A name that doesn't exist is an error** that lists those that do, so a misspelt field never gives an empty list. No
+  schema knows a map's keys: for a key that no row has, the answer is empty and warns **[call]**.
+- **Without a type, only `subject.name` and `resource.*` apply.** Anything else is an error that asks for the type.
+- **There is no field for a record's own cluster.** An SBOM comes from the hub and has none, so such a choice would find
+  no SBOM and look like a clean answer. `resource.cluster` finds the SBOMs of what runs there.
+
+### 3.4 Where a subject runs
+
+`resources` and `resource.*` follow one rule:
+
+- **An entry that names one of its record's resources,** by `kind`, `namespace` and `name` as Kubernetes' references
+  do, stands for that one alone. The workloads collector, for example, makes one record for each image and cluster, of
+  the type presence, with an entry for each workload that runs the image. Such an entry is found by its own namespace,
+  and not by that of another workload with the same image.
+- **An entry that names another object** has those of the record's resources that share its namespace, or all of them
+  where none does **[call]**. So it is with the workload of a custom controller, whose pods are the resources.
+- **An entry of a list inside another one** that names no object itself follows the entry around it, as a pod follows
+  its workload **[call]**.
+- **Any other row has its record's resources,** and its subject too where that is a Kubernetes object.
+- **A record that names no resource,** such as an SBOM, has those that other records name for its subject.
+
+So `resource.namespace=team-a` asks "what runs in team-a?" and "which SBOMs matter to team-a?" in the same way.
+
+- **Several `resource.*` choose by one and the same resource.** `resource.cluster=cluster-a,resource.namespace=team-a`
+  doesn't find an image that runs in another namespace of cluster-a and in team-a of another cluster. A row then shows
+  and counts only the resources that they choose.
+- **A record that names resources never answers for others:** one cluster's record about an image says nothing about
+  another cluster.
+
+### 3.5 What an answer can't speak for
+
+| State | The record |
+|---|---|
+| `Current` | is one that the engine relies on: its collector's heartbeat is fresh, and it is within its maximum age |
+| `Partial` | is as well, but covers less than all of its subject: its `coveragePercent` is below 100 |
+| `Stale` | settles nothing for the engine: its collector or its cluster is out of reach, or it is past its maximum age |
+| `Missing` | doesn't exist, though a stream's record is about the subject, or names it among its resources |
+
+- **The engine's own code decides between current and stale,** when somebody asks, so a row and a result never
+  disagree. `Current` means no more than that: while the hub reaches a cluster but may no longer read its evidence, the
+  copies that it holds stay `Current`. An alert for that is the metrics' to design.
+- **A state speaks of the record alone.** Whether a record covers enough to judge an image is a playbook's to say, by
+  its own minimum. A record that doesn't state its coverage reads `Current`, since most types have no part **[call]**.
+- **Only a stream says that a subject exists** **[call]**, since streams watch the clusters, and answers of operations
+  outlive what they are about: an image that no longer runs keeps its SBOM for a day, and nothing is missing for it.
+- **A type that is only asked for on request has nothing missing** **[call]**: its records exist where a rule wanted
+  one ([collector API](collector-api.md), section 8).
+- **A record whose data can't be read** has a row without data, and reads `Partial` **[call]**. It holds up no list.
+- **What no record names can't be missing.** Whether every cluster's collectors deliver shows in `kubectl get spokes`.
+
+**There are two searches, never mixed:**
+
+- **What matches:** a list with `each` or `data.<path>` returns the rows that match, and nothing else.
+- **What nobody looked at:** `state=Missing` lists the subjects without a record. They need another kind of look. A
+  plain list of a type's records shows them too, since there the state is what one looks for.
+
+Both at once is an error that says why. **So that "nothing found" isn't taken for "not there",** each answer carries a
+`summary`: how many of the chosen subjects are current, partial, stale and missing, whatever `data` and `state` say.
+Each subject counts once, by its worst record: an image with a fresh record from one cluster and a stale one from
+another is stale **[call]**. One cluster's record is enough for a subject, unless `resource.cluster` asks for another
+cluster. Above a search, kubectl prints the gaps as a warning. Grafana shows no such line, so a dashboard puts these
+numbers beside each search. A choice in which the hub knows nothing at all, such as a misspelt namespace, warns as
+well.
+
+### 3.6 Big answers
+
+- **Pages,** with `limit` and `continue`, as for any Kubernetes list. kubectl reads 500 rows at a time by itself.
+- **Without a limit, an answer is whole, up to 10,000 rows.** More is an error that says how to narrow it, and never a
+  part of the rows.
+- **A page and a whole answer are also bounded in bytes** **[call]**. As many whole answers at once as the install lets
+  in, 16 today, have to fit the hub's memory beside evidence and results. If they don't, the 10,000 goes down.
+- **The order is fixed** **[call]**: by the record's name, then by the entry's number, and last the missing subjects.
+- **A record that changes between two pages is read again from its first entry** **[call]**. So an entry can come twice,
+  and one that was there all along never goes missing. The continue token names the record, so it outlives a restart.
+
+## 4. From a schema to a table
+
+### 4.1 How a schema is read
+
+- **Each list of objects can be asked for with `each`,** a list inside another one included. A row then also has the
+  values around its list: the row of a CVSS score has its vulnerability's values.
+- **Every other field is a column,** named by its path, in the schema's order. Single values print by default, lists of
+  plain values and maps with `-o wide`.
+- **A list of `key` and `value` pairs is one map,** as OpenTelemetry writes attributes: `team=payments,tier=web`.
+- **What the reading can't follow is one column that holds its JSON,** such as a `oneOf`. What a record holds beyond
+  its schema isn't shown **[call]**.
+- **A type has the same columns in every answer,** so that pages print as one table.
+- **A type with more than 1,000 columns is read as one without a schema** (section 4.4). SQLite takes 2,000.
+
+### 4.2 What an author can add
+
+Nothing is needed. An author who wants a better table writes it into the schema:
+
+| In the schema, on a field | Does |
+|---|---|
+| `title` | names the column, such as `CVE` for `vulnerabilityID` |
+| `x-vexplain-wide: true` | shows the column with `-o wide` alone |
+| `x-vexplain-subject-name: true` | says that the field holds what people call the record's subject |
+
+```json
+"vulnerabilityID": { "title": "CVE", "type": "string" },
+"fixTarget":       { "title": "Fixed in", "type": "string" },
+"epssDate":        { "x-vexplain-wide": true, "type": "string" }
+```
+
+- **`title` is JSON Schema's own keyword** for a short text that decorates a user interface. `x-vexplain-wide` is to a
+  column what `priority` is to a CRD's printer column.
+- **A selector keeps the path,** since that is where the value is: `data.vulnerabilities.vulnerabilityID=…`. A CRD's
+  printer column also has a name for people, and a JSON path that selects. `kubectl get evidencerow <type>` lists both.
+- **Two columns of a table with the same title both show their path.**
+- **Changing only these makes no row again.**
+- **A subject's name:** an image's key is its digest, which nobody recognizes. The type presence marks a new field,
+  `references`, which holds the image as its pods write it, with the tag and without a digest. The workloads collector
+  reads that text already and drops the tag. Every row about the image, of any type, then starts with
+  `artifacts.example/library/nginx:1.27@sha256:b020da60ef6c`, as Kubernetes writes an image. Of several names, the
+  first in alphabetical order shows **[call]**. The digest stays, since a tag says what somebody asked for and not what
+  runs. An image that was never pulled has no digest, and its key is one of that text, which no registry knows.
+- **The built-in types get titles** together with the kind.
+
+### 4.3 Fields that are kept from models, and bulky ones
+
+- **`x-vexplain-withheld` keeps a field from models, not from people.** Such fields are the labels and annotations that
+  name a workload's owner, and an admin lets vexplain copy them so that whoever acts on a finding knows whom to inform.
+  A row leaves them out, unless the caller's role allows them (section 5.1). So a role that forgets them shows too
+  little, and never too much. Selecting by one without that right is forbidden, and the error names the right.
+- **An assistant that runs kubectl as a person sees what that person may,** as in plain evidence today. The promise to
+  keep a field from models is vexplain-mcp's.
+- **`x-vexplain-detail` keeps a field out of every row,** since it marks what is too large to read.
+- **A field with one of these two marks never names a subject,** also where `x-vexplain-subject-name` marks it, and
+  neither does a field inside it **[call]**. A subject's name shows in the rows of every type, whatever the caller may
+  read of the type that it comes from, so a withheld value would reach a model that way.
+- **A column takes the marks of everything inside it** **[call]**, so a column of JSON never carries a marked field
+  along.
+- **The marks are read as vexplain-mcp reads them,** by the same code: those of every declaration that the hub holds
+  count, and those of the SDK's own schema for a type that the SDK defines. Where a mark to withhold can't be placed,
+  the type is read as one without a schema.
+
+### 4.4 A type without a schema, and two versions of one
+
+- **Without a schema, a type has rows for its records, without their data:** subject, resources, state and time. Who has
+  a record, and who has none, needs no schema. Without one, nobody can tell which fields are to be kept from a model, so
+  the rows hold no data, and `each` and `data.<path>` answer that the type declares no schema.
+- **The Collector says so too,** with an event, `Warning NoSchema`, which names every type that has no schema, or one
+  that can't be read as a table, with the reason **[call]**. vexplain writes it when it first reads the declaration and
+  at each change of it. Once Kubernetes has dropped the event, a `-` under EACH in the table of contents still says it.
+- **While a new version of a collector rolls out, two versions of a schema are declared.** The table then has the fields
+  of both, and what a record lacks is empty. When the fields change, the type's rows are made again, and lists of that
+  type fail until they are. Keeping the old rows until the new ones are ready can follow, should that time ever hurt.
+- **A collector that falls silent changes no table,** since its declaration counts as long as the hub holds it. Once
+  nothing declares a type any more, its rows go, and asking for the type is an error **[call]**.
+
+## 5. Who may see what
+
+### 5.1 Plain RBAC, for each type
+
+**The right to a type is `get` on the type's own row.** `get` and `list` without names read every type.
+`resourceNames` narrows it:
+
+```yaml
+rules:
+- apiGroups: [fleet.vexplain.bedag.ch]        # may ask
+  resources: [evidencerows]
+  verbs: [list]
+- apiGroups: [fleet.vexplain.bedag.ch]        # may read these two types
+  resources: [evidencerows]
+  verbs: [get]
+  resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
+- apiGroups: [fleet.vexplain.bedag.ch]        # with the fields that presence keeps from models
+  resources: [evidencerows/withheld]
+  verbs: [get]
+  resourceNames: [ch.bedag.vexplain.presence.v1alpha1]
+```
+
+- **The hub asks RBAC a second time,** since a list's address doesn't say which type it wants: before it reads a type's
+  rows, it asks the cluster whether the caller may get that type's row, as `k8s.io/apiserver` foresees for checks beyond
+  the address. An answer counts for 10 seconds. Without the right, a type is forbidden, whether it exists or not, and an
+  error that lists types names only those that the caller may read.
+- **`kubectl auth can-i get evidencerows/<type>` answers,** since the right is an ordinary one.
+- **The table of contents shows the types that the caller may read.** For somebody who may list and get nothing, it is
+  empty, and a warning names the missing right.
+- **The right to a type includes where its subjects run** **[call]**. A row's names, resources and gaps come from other
+  types' records, whatever the caller may read of those. Otherwise `resource.namespace=team-a` would find no SBOM for
+  somebody who may read SBOMs alone, and look like a clean answer.
+- **vexplain-mcp never holds `evidencerows/withheld`,** and a test checks it.
+
+### 5.2 The roles that vexplain ships
+
+| Role | Reads | For |
+|---|---|---|
+| `soc-reader`, which exists | every type with all fields, beside the evidence and the results that it reads today | the SOC |
+| `dashboard-reader` **[call]** | the built-in types except config-secrets, with the fields that name an owner; results, later | dashboards |
+
+- **config-secrets stays out of dashboards,** since it says where credentials lie.
+- **Results follow once the API servers bound a list without a limit.** Today, one such request for all results takes
+  the hub's API server past its memory. That is a task of its own, and dashboards that show decisions need it first.
+- **A collector that comes later shows on dashboards once an admin adds its type,** with a ClusterRole of their own,
+  bound to the same account or group.
+- **vexplain binds neither role.** Who the SOC is, and how Grafana signs in, is the site's to say.
+
+### 5.3 One token for everybody, or each person's own
+
+The platform team chooses. vexplain is the same either way:
+
+| | One token for everybody | Each person's own |
+|---|---|---|
+| Grafana sends | the token of a ServiceAccount | the token that the person signed in to Grafana with |
+| The role is bound to | that ServiceAccount | a group of the identity provider |
+| A dashboard shows | the same to everybody who can open it | what that person's groups may see |
+| The audit log names | Grafana's account | the person |
+| The hub's cluster needs | nothing more | a kube-apiserver that trusts the identity provider |
+| With nobody signed in, as in an alert | works | has no token; alerts come from Prometheus |
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: vexplain-dashboards}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-dashboard-reader}
+subjects:
+- {kind: ServiceAccount, name: grafana, namespace: monitoring}              # one token for everybody
+- {kind: Group, name: "grafana:soc", apiGroup: rbac.authorization.k8s.io}   # or each person's own
+```
+
+**Prepared with this design:**
+
+- The roles name nobody, so moving from one way to the other changes a binding, and neither vexplain nor a dashboard.
+- Both checks of section 5.1 are made for whoever asks, by name and groups. On kind, a member of the group gets the same
+  types as Grafana's account, and a member of another group is refused. The way from a sign-in at Keycloak through
+  Grafana to the hub worked there too, with an earlier form of these rights.
+- The cache holds rows and no answers, so nothing that one person was shown reaches another.
+
+**Left until the first deployment can try it,** since it depends on the site: the settings of the identity provider, of
+the kube-apiserver (an `AuthenticationConfiguration`) and of Grafana (its Infinity data source can pass on the person's
+OAuth token), and which group gets which role.
+
+**These tokens need a prefix.** Grafana sends the person's token with whatever request a dashboard makes, and whoever
+may edit a dashboard chooses those requests. Without a prefix, the token has all the rights of the person who opens
+it: on kind, a dashboard that an editor had built made a ClusterRoleBinding with the rights of the cluster's admin who
+looked at it. So the kube-apiserver puts a prefix, such as `grafana:`, before every name and group of these tokens, and
+they match only the bindings that are made for them.
+
+**Own tokens tell people apart by evidence type, and never by namespace.** The rows have no right for a namespace.
+
+## 6. The cache
+
+### 6.1 One file, and one snapshot
+
+The hub's API server runs a follower: a loop that watches the server's own store and keeps the rows equal to the
+evidence.
+
+```mermaid
+flowchart LR
+  P[kubectl, Grafana] -- list --> A[EvidenceRow]
+  subgraph server[Hub API server]
+    A
+    F[Follower]
+  end
+  E[(Evidence in the hub's store)] -- every change --> F
+  H[Schemas in the heartbeats] --> F
+  F -- replaces a record's rows --> R[(Rows, a file of their own)]
+  A -- waits until the rows are right --> F
+  A -- reads one snapshot --> R
+```
+
+- **The rows are in a SQLite file of their own,** beside the hub's store, on the same volume. It stays SQLite when the
+  store moves to PostgreSQL, and each server then keeps its own. No backup needs it.
+- **It holds all that an answer needs:** each list of each type as a table, with a column for each field and an index
+  for each column of single values; the records without their data; and the objects that they name. So an answer reads
+  one snapshot, and its rows, names, resources and gaps always fit together. The names in the database are numbers: no
+  text of an author becomes SQL.
+- **Of the evidence, the hub keeps nothing in memory** but the names of the records whose rows wait to be made.
+
+### 6.2 How it stays right
+
+**Nothing expires by time.** A cache needs a lifetime when it can't know that something changed. The hub sees every
+change of its evidence, so the rows follow the records, as kube-apiserver's watch cache follows etcd:
+
+| What happens | What the rows do |
+|---|---|
+| A record changes or goes | Its rows are replaced, or go, in one transaction. A change only notes the record's name, and the rows are made from the record as it then is |
+| The hub was down meanwhile | Each record's rows know the version that they were made from. At the start, the hub compares the versions, and makes only what differs again |
+| A collector falls silent | Nothing. Its rows read `Stale` from then on, which is worked out when somebody asks |
+| A type's fields change | The rows of that type are made again. Another type waits for them only where it takes its subjects' names from that type |
+| The file is gone | All rows are made again |
+
+**A list holds everything that was written before it was asked.** It notes the store's version when it begins, and waits
+until the rows have come that far: those of its type, and those that give it names and resources. It waits at most 3
+seconds. Then it fails, says how many records are left, and asks the client to try again in a second. kube-apiserver
+does the same when its watch cache is behind, with the same times. kubectl and vexplain's own clients try again by
+themselves: on kind, `kubectl get` during a fill took 4 to 5 seconds and printed the right rows. Grafana shows the
+error. At most half of the reads that the server lets in at once may wait, and another list that would have to fails at
+once, so that the engine's own reads always find room. kube-apiserver refuses lists at once while its watch cache fills,
+for the same reason. The server counts as ready while the rows are still being made, since evidence and results don't
+wait for them.
+
+### 6.3 What it costs
+
+Measured on a laptop with invented data:
+
+| Images | Packages | Filled from nothing in | The file, beside the evidence | An answer, with its gaps, names and resources |
+|---|---|---|---|---|
+| 1,000 | 186,000 | 3.6 s | 70 MB, 79 MB | 0.2 to 13 ms |
+| 10,000 | 1,924,000 | 62 s | 680 MB, 800 MB | 0.4 to 33 ms |
+
+So a start without the file costs a big fleet a minute in which lists fail. **A type's indexes are made after its rows
+when its tables are filled from nothing** **[call]**: with the indexes there from the start, the same fills took 8.6 and
+178 seconds.
+
+**Why a file of its own.** While the rows are filled, the hub goes on writing results. How long a result's write then
+takes, in two runs:
+
+| The rows are in | Filled in | 99% of the writes within | The longest |
+|---|---|---|---|
+| a file of their own | 3.2 to 3.6 s | 2.4 to 2.6 ms | 9 to 71 ms |
+| the hub's store, 64 records at a time | 3.0 to 3.7 s | 243 to 542 ms | 0.9 to 1.1 s |
+| the hub's store, one record at a time | 14 to 16 s | 22 ms | 0.4 to 0.5 s |
+| nowhere: no rows are filled | | 2.4 ms | 8 to 83 ms |
+
+### 6.4 Its limits
+
+- **2 GB, unless an admin sets another size,** so that the file never fills the volume that evidence and results need.
+  Past it, no more rows are made, and every list whose rows are behind fails with an error that names the setting.
+  Evidence and results go on.
+- **A broken file is deleted and filled again,** and so is one that another version of vexplain made. One that can't be
+  opened stops nothing else: the hub goes on trying, and every list says why.
+- **Making rows takes little memory** **[call]**. A record's data can be 64 MiB, so it is read as a stream, and one
+  large record at a time. The hub's memory limit is measured again with the largest record that it takes.
+
+### 6.5 How far behind, for Prometheus
+
+The hub's API server says how many records wait for their rows, and when none did last. The metrics' design names the
+two and alerts on them.
+
+## 7. Finding results
+
+A row says what a collector found, and a result what was decided about it. A row can call a package critical and
+exploited while the result says that the image was built without the vulnerable part. To find the results about a
+vulnerability, one has to read all results today, since no label names it.
+
+```console
+$ kubectl get results -l finding.vexplain.bedag.ch/vulnerabilityID=CVE-2021-44228
+CLUSTER     RESOURCE                            OUTCOME   RULE                    MESSAGE
+cluster-b   StatefulSet/gitops/archive-jobs     fail      fix-available           a fix exists: update log4j-core to 2.15.0
+cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage   The image ships log4j-core without JndiLookup.class, checked in the build.
+```
+
+- **A result gets a label for each field of its finding,** `finding.vexplain.bedag.ch/<field>`, as an Assessment has
+  already: the value itself where it can be a label's value, and else the first 40 hex digits of its SHA-256. A field
+  whose name can't end a label's key, such as one that ends in `_`, gets none.
+- **A subject's own result,** which has no finding ([data plane](data-plane.md), section 4.2), gets
+  `fleet.vexplain.bedag.ch/finding: none`. Of a playbook with a findings line, those that aren't a pass name what it
+  couldn't judge, or only in part, such as an image without an SBOM. For these, no vulnerability can be ruled out.
+- **The labels derive from the result's fields,** as its others do, and the hub's API server refuses a result whose
+  labels disagree with them.
+- **The engine derives them anew for every result that it writes or keeps.** While a cluster is out of reach, it copies
+  stored results: it takes back a pass, and leaves the others as they are. With the labels of before, the API server
+  would refuse that copy and the pass would stay, and a lookup would miss the others.
+- **`kubectl get results` shows columns,** where it prints names and ages today: cluster, resource, outcome, urgency,
+  rule, message and age. The urgency is the property `urgency`, where a rule gives one. `-o wide` adds the finding.
+  kubectl's own `-L finding.vexplain.bedag.ch/vulnerabilityID` adds one field of it as a column.
+- **Who needs it:** an analyst's assistant, to look up what is known about a vulnerability; an Investigation about one
+  vulnerability, which reads every result for it today, each minute; and dashboards, which hold no data of their own.
+- **Results keep no managed fields any more.** Kubernetes records with every write which program set which field, so
+  that several can share an object through server-side apply. A result has one writer, the engine, which creates and
+  updates it, and nothing in vexplain applies one. Evidence, heartbeats and the ledger keep none already.
+- **In the database,** two labels add about 0.9 KB to a result, and leaving the managed fields out takes about 2.2 KB
+  away. A write takes 0.1 ms longer. The engine writes every result once more when the labels come, and leaves
+  its time, since nothing that it says has changed: a report shows that time, and a case counts from it how long it has
+  been open.
+
+## 8. Approaches
+
+**How the evidence is served.**
+
+| Approach | Trade-off | |
+|---|---|---|
+| One kind for all evidence | kubectl, RBAC, audit and discovery work as for any kind, and a new type needs nothing. A list returns rows of three shapes | **chosen** |
+| A kind for each evidence type | RBAC tells types apart by itself, and `kubectl explain` knows the fields. A pile of kinds, which come and go with collectors | dropped by the owner |
+| An address without a kind | Free in its form. No kubectl, and rights of its own | dropped |
+| Read access to the database | Any question in SQL. The schema becomes a contract, and rights end at the database's | dropped by the owner |
+
+**Where the rows live.**
+
+| Approach | Trade-off | |
+|---|---|---|
+| A file of their own | Filling it disturbs nothing (section 6.3), the store stays free of evidence types, and it can be thrown away. It can be behind for a moment, and each server fills its own | **chosen** |
+| Tables in the hub's store | One file less, and one copy for several servers on PostgreSQL. Results wait while rows are filled, and the rows' SQL has to run on two databases. If a copy for each server ever hurts, the rows can move there, and nobody who asks for rows notices | later, if needed |
+| In memory | The fastest to build. Memory grows with the fleet | dropped by the owner |
+| Made at each request | Nothing to keep. Every list reads every record of its type | dropped |
+
+**How a type's right is written.**
+
+| Approach | Trade-off | |
+|---|---|---|
+| `get` on the type's own row | An ordinary right that `can-i` answers and `resourceNames` narrows | **chosen** |
+| One right for all types | Simpler. Whoever sees SBOMs also sees where credentials lie, and splitting it later takes rights away | dropped |
+
+**How a vulnerability's results are found.**
+
+| Approach | Trade-off | |
+|---|---|---|
+| A label for each field of the finding | What Assessments do, and the store finds a label's value at once. Results take more room | **chosen** |
+| Rows made from results | One way to ask for everything. Every result is kept twice, and the hub's controllers would rest on a view that can be behind | dropped |
+
+## 9. What changes in vexplain
+
+1. **Results, which can go first:** the labels in `Result.DerivedLabels` and the hub API server's check of them, the
+   columns, and no managed fields. `internal/controller/hub` derives the labels anew also for the results that it keeps
+   or holds open. The label's prefix and the form of its value move to where Results and Assessments both read them.
+2. **Shared code:** what reads a schema, its marks and its table, goes into a package of its own, since vexplain-mcp,
+   the hub's API server and the Collector controller, which writes the event, all need it. The walk for the marks is in
+   `internal/agent/evidence` today. The hub's API server also links the catalog, and so `internal/collector/records`,
+   which holds no client and no controller; the test that keeps the collector runtime out of that binary names the
+   exception.
+3. **The cache:** the rows' file, the follower and the two numbers for Prometheus; the settings `--rows-sqlite-path` and
+   `--rows-max-bytes` **[call]**.
+4. **The kind:** `EvidenceRow` in `fleet.vexplain.bedag.ch`, its selectors, pages, columns and warnings, the check of
+   the type, and the two roles.
+5. **The built-in types:** titles and `x-vexplain-wide` in their schemas; `references` in presence and in the workloads
+   collector; the namespace of each reader in config-secrets, so that a reader stands for itself. The new texts count as
+   another schema, so until every cluster runs them, rules read these types untyped, as with any change of a schema
+   ([collector API](collector-api.md), section 11).
+6. **The event `NoSchema`** in the Collector controller.
+7. **The documents:** this design's changes in the [data plane](data-plane.md), the [architecture](architecture.md) and
+   the [collector API](collector-api.md); in [`docs/collectors.md`](../collectors.md), how a schema becomes a table and
+   what an author can add; a guide for admins with the two ways of section 5.3.
+
+The dashboards, the tools in vexplain-mcp, and the bound on lists of results are others' work.
+
+## 10. Testing
+
+- **From a schema to a table:** every built-in schema; lists inside lists, maps, pairs, a `oneOf`, a cycle of
+  references; titles that collide; marks inside a column of JSON, and marks that can't be placed; a field that is
+  withheld and marked as a name, by itself and inside a withheld one; two versions of a schema.
+- **The rows against the records:** for invented records of every built-in type, each answer equals what a plain walk
+  over the records gives, with and without every kind of selector; values with a comma, an equals sign and a
+  backslash, and the error for one without its backslash.
+- **Where a subject runs:** the same image in two clusters, where neither record answers for the other; several
+  `resource.*` at once; a list inside another one; the workload of a custom controller; an exposed Deployment, which is
+  its own resource.
+- **The two searches:** a search never returns a missing subject; the summary's numbers, with a subject of several
+  records in different states; an image that no longer runs; the warnings.
+- **The cache:** a change, a deletion and a change while the rows are being made; a restart with and without the file; a
+  broken file, a full one, one that can't be opened, and one of another version; results that are read while lists wait;
+  a list in the middle of a fill, which never answers wrongly; a record that changes, or goes, between two pages; a
+  record whose data can't be read; a type whose last declaration goes; a collector that falls silent on an older schema.
+- **Rights:** every rule of section 5.1, for a ServiceAccount and for a group; the withheld fields in rows, columns and
+  selectors; vexplain-mcp's role.
+- **Results:** the labels of each shape of finding, a result that the API server refuses, and the columns; stored
+  results without the new labels whose cluster is out of reach, where a pass still turns into warn and every result gets
+  its labels; one that only gains labels, which keeps its time; on SQLite and on PostgreSQL, as every test of the store.
+- **On kind:** a collector from outside the repository, of which the hub knows nothing, gets its table; the hub's memory
+  with the largest record that it takes, and with 16 whole answers at once while results are written.
+
+## 11. Left to the builder
+
+- The rows' SQL, and how many records one transaction takes.
+- How the follower keeps up with a watch that the store closes, and how a list knows which records it waits for.
+- The most bytes of a page.
+- Two fields whose paths read the same, and a field that two versions of a schema read differently.
+- The titles of the built-in types' fields.
+- How a key that isn't a digest is shortened in the SUBJECT column.
+
+## 12. Sources
+
+- **Kinds with get and list alone:** [metrics-server](https://github.com/kubernetes-sigs/metrics-server), OLM's
+  `PackageManifest`, and Clusterpedia's
+  [collection resources](https://clusterpedia.io/docs/usage/search/collection-resource/).
+- **Columns:** [`title`](https://json-schema.org/draft/2020-12/json-schema-validation#section-9.1) in JSON Schema, and
+  [`priority` and selectable fields](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/)
+  of a CRD.
+- **Rights:** [`resourceNames`](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) in Kubernetes' RBAC. That
+  a role may read a table without some of its fields is usual:
+  [PostgreSQL](https://www.postgresql.org/docs/current/sql-grant.html) grants columns, and
+  [Elasticsearch](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level)
+  fields.
+- **Own tokens:** Kubernetes'
+  [`AuthenticationConfiguration`](https://kubernetes.io/docs/reference/access-authn-authz/authentication/), stable since
+  1.34, with a prefix for names and groups, and the
+  [OAuth passthrough](https://grafana.com/docs/plugins/yesoreyeram-infinity-datasource/latest/setup/authentication/) of
+  Grafana's Infinity data source.
+- **The cache:** kube-apiserver's watch cache in front of etcd, which waits 3 seconds and asks to try again after one
+  (`blockTimeout` and `resourceVersionTooHighRetrySeconds` in `k8s.io/apiserver`) and refuses lists at once while it
+  fills ([KEP-4568](https://kep.k8s.io/4568)), and Rancher's
+  [Steve](https://github.com/rancher/steve), which keeps the clusters' resources in SQLite for its dashboard.
+- **Managed fields:** Kubernetes on [server-side apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).

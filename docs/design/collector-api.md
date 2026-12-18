@@ -4,7 +4,8 @@
   from the owner's data-plane design session, were approved by the owner that day: the heartbeat and the declaration move into
   the Collector's status (sections 5, 7, 11 and 17), and the kinds' names (section 15). Those of 2026-12-11, from
   the owner's remote-spokes design session, were approved by the owner that day: a Collector's role (sections
-  4 and 5).
+  4 and 5). That of 2026-12-17, from the owner's session on the [fleet view](fleet-view.md), was approved by the
+  owner that day: that a type's schema also gives its table (section 11).
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md). Statements marked
   **[call]** were the designer's proposals. The owner approved them with the design, so they stand, and they are the
   first candidates to revisit.
@@ -420,7 +421,9 @@ open finding or an error, never as a false pass.
   - the Playbook controller type-checks rules against the schemas, and a playbook is Ready once its findings type has
     a producer, available or not (data plane, section 6.4);
   - the engine learns each type's subject kinds and maximum age;
-  - the collector runtime learns which operation answers a type for a subject, and when to ask it.
+  - the collector runtime learns which operation answers a type for a subject, and when to ask it;
+  - the [fleet view](fleet-view.md) shows each type's records as tables, whose columns are the schema's fields. An
+    author may name them in the schema, and a type without a schema gets an event on its Collector.
 - **A use case from outside the repository** joins by its Collector alone: once installed, its kinds and types join
   the catalog, rules are checked against its schemas, and its playbook turns Ready. Nothing in vexplain changes.
 
