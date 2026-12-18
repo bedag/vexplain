@@ -111,7 +111,8 @@ func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 	return []worker{
 		{"copier", clusters.PartEvidence, copier.New(copier.Options{Spoke: clients.Cluster, Hub: r.Hub, HubReader: r.Hub,
 			Cluster: name, Refused: func(source string) { r.Registry.Refuse(name, source) }})},
-		{"reports", "", reports.New(reports.Options{Results: r.Hub, Cluster: name, Client: clients.Cluster})},
+		{"reports", clusters.PartReports, reports.New(reports.Options{Results: r.Hub, Cluster: name,
+			Client: clients.Cluster})},
 		{"heartbeats", "", heartbeats.New(heartbeats.Options{Collectors: clients.Kube, Hub: r.Hub, HubReader: r.Hub,
 			Cluster: func(context.Context) (string, error) { return name, nil }, Role: configv1alpha1.CollectorRoleSpoke,
 			Note: func(cluster, collector string, c *configv1alpha1.Collector) {

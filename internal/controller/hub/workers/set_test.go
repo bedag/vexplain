@@ -106,6 +106,21 @@ func reconcile(t *testing.T, r *Reconciler) {
 	require.NoError(t, err)
 }
 
+// A worker of a part that can't say when it was last up to date would leave its part at the time the hub first saw the
+// Spoke: each part has a worker, and each worker of a part says it.
+func TestEachPartHasWorkersThatSayWhenItWasUpToDate(t *testing.T) {
+	r := &Reconciler{Registry: clusters.NewRegistry()}
+	parts := map[clusters.Part]bool{}
+	for _, w := range r.workersOf(testSpoke, remote.Clients{}) {
+		if w.part != "" {
+			_, ok := w.run.(upToDate)
+			require.True(t, ok, w.name)
+			parts[w.part] = true
+		}
+	}
+	require.Equal(t, map[clusters.Part]bool{clusters.PartEvidence: true, clusters.PartReports: true}, parts)
+}
+
 // A worker whose Start fails ends its set: the set's other worker stops, the Spoke comes back after its back-off,
 // which grows with each failure, and its set starts again. A set that ran longer than the last retry interval failed
 // anew, and so does a Spoke that is gone: their back-off starts over.

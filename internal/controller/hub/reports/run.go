@@ -179,6 +179,9 @@ func (b *Builder) process(ctx context.Context) {
 		return
 	}
 	err := b.compare(ctx)
+	b.mu.Lock()
+	b.comparing = false
+	b.mu.Unlock()
 	switch {
 	case err == nil:
 		b.queue.Forget(cluster)
@@ -189,17 +192,17 @@ func (b *Builder) process(ctx context.Context) {
 }
 
 // untilSettled returns how long the comparison still waits for the changes of the cluster's results to settle. At 0, it
-// drops them, so that a change during the comparison starts a new burst.
+// drops them, so that a change during the comparison starts a new burst, and notes that the comparison runs, so that a
+// look for drift meanwhile doesn't take the changes for done.
 func (b *Builder) untilSettled() time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.changes == nil {
-		return 0
+	if b.changes != nil {
+		if after := due(time.Now(), b.changes.first, b.changes.last, b.opts.Quiet, b.opts.MaxWait); after > 0 {
+			return after
+		}
 	}
-	if after := due(time.Now(), b.changes.first, b.changes.last, b.opts.Quiet, b.opts.MaxWait); after > 0 {
-		return after
-	}
-	b.changes = nil
+	b.changes, b.comparing = nil, true
 	return 0
 }
 

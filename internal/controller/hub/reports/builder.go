@@ -61,6 +61,10 @@ type Builder struct {
 	orphans map[client.ObjectKey]bool
 	// changes holds the changes of the cluster's results since its last comparison started; nil when there are none.
 	changes *span
+	// comparing says that a comparison runs, from when it takes the changes over.
+	comparing bool
+	// upToDate is when the cluster's reports last said what the hub's results say; zero before a comparison told it.
+	upToDate time.Time
 	// informer watches the hub's results, from Start on.
 	informer cache.SharedIndexInformer
 }
@@ -76,5 +80,22 @@ func New(opts Options) *Builder {
 		opts: opts,
 		queue: workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: "reports-" + opts.Cluster}),
+	}
+}
+
+// UpToDate returns when the cluster's reports last said what the hub's results say, but what the cluster refuses for
+// good: the start of the last comparison that wrote everything else, or of the last look for drift that found nothing
+// while no change waited and no comparison ran. It is zero before the first comparison.
+func (b *Builder) UpToDate() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.upToDate
+}
+
+// caughtUp takes at as the time at which the cluster's reports were last up to date, unless it has a later one already,
+// as from a comparison that started after a look for drift but ended before it. Called with mu held.
+func (b *Builder) caughtUp(at time.Time) {
+	if at.After(b.upToDate) {
+		b.upToDate = at
 	}
 }
