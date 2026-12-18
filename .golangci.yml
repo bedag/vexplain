@@ -108,6 +108,7 @@ linters:
             - "**/internal/playbook/**"
             - "**/internal/engine/**"
             - "**/internal/catalog/**"
+            - "**/internal/evidenceschema/**"
             - "**/internal/agent/cases/**"
             - "**/internal/agent/proposal/**"
             - "**/internal/agent/check/**"
