@@ -99,12 +99,12 @@ func TestReplaceCreatesUpdatesAndDeletes(t *testing.T) {
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newHub(t)
-			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, first, nil, made))
+			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, first, nil, made))
 			var writes interceptor.Funcs
 			if tc.writes != nil {
 				writes = tc.writes(t)
 			}
-			err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image,
+			err := newResults(c, interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image,
 				[]fleetv1alpha1.Result{added, kept, changed}, nil, made)
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.want...), said(held(t, c)...))
@@ -139,11 +139,11 @@ func TestReplaceAdoptsAResultThatItsListMissed(t *testing.T) {
 			if tc.writes != nil {
 				writes = tc.writes(t)
 			}
-			err := newResults(blind(c), interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made)
+			err := newResults(blind(c), interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made)
 			requireError(t, tc.err, err)
 			require.Equal(t, said(tc.holds...), said(held(t, c)...))
 
-			require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made), "the retry")
+			require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{want}, nil, made), "the retry")
 			require.Equal(t, said(want), said(held(t, c)...))
 		})
 	}
@@ -188,7 +188,7 @@ func TestUnchangedComparesAllButTheTime(t *testing.T) {
 // properties are empty, which the server drops.
 func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 	c := newHub(t)
-	r := newResults(c, c)
+	r := newResults(c, c, &counts{})
 	want := make([]fleetv1alpha1.Result, fleetclient.PageSize+1)
 	for i := range want {
 		want[i] = result(cves, image, fmt.Sprintf("CVE-2026-%05d", i), fail)
@@ -201,7 +201,7 @@ func TestReplaceWritesNothingForUnchangedResults(t *testing.T) {
 		want[i].Time = metav1.NewTime(made.Add(time.Hour))
 	}
 	var pages []page
-	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), cves, image, want, nil, made))
+	require.NoError(t, newResults(recording(c, &pages), c, &counts{}).Replace(t.Context(), cves, image, want, nil, made))
 	require.Equal(t, before, versions(held(t, c)))
 	require.Equal(t, []page{{limit: 500, items: 500, continues: true}, {limit: 500, items: 1}}, pages)
 }
@@ -213,7 +213,7 @@ func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	c := hubOver(t, s)
-	r := newResults(c, c)
+	r := newResults(c, c, &counts{})
 	others := make([]fleetv1alpha1.Result, fleetclient.PageSize)
 	for i := range others {
 		others[i] = result(cves, otherImage, fmt.Sprintf("CVE-2026-%05d", i), fail)
@@ -224,14 +224,14 @@ func TestReplaceReadsOnlyTheSubjectsResults(t *testing.T) {
 	stay := versions(held(t, c))
 	delete(stay, gone.Name)
 	var pages []page
-	require.NoError(t, newResults(recording(c, &pages), c).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}, nil, made))
+	require.NoError(t, newResults(recording(c, &pages), c, &counts{}).Replace(t.Context(), roleReview, image, []fleetv1alpha1.Result{kept}, nil, made))
 	require.Equal(t, []page{{limit: 500, items: 2}}, pages)
 	require.Equal(t, stay, versions(held(t, c)))
 }
 
 func TestReplaceKeepsTheResultsOfTheResourcesItKeeps(t *testing.T) {
 	c := newHub(t)
-	r := newResults(c, c)
+	r := newResults(c, c, &counts{})
 	a := result(cves, image, cve1, fail)
 	b := result(cves, image, cve1, fail)
 	other := shop
@@ -250,7 +250,7 @@ const heldOpen = "held open: test"
 
 func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	c := newHub(t)
-	r := newResults(c, c)
+	r := newResults(c, c, &counts{})
 	other := shop
 	other.Namespace = teamB
 	at := func(res fleetv1alpha1.Result, resource playbook.Ref) fleetv1alpha1.Result {
@@ -300,7 +300,7 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 
 	// Without a message to hold open with, a kept resource is as it was.
 	c2 := newHub(t)
-	r2 := newResults(c2, c2)
+	r2 := newResults(c2, c2, &counts{})
 	require.NoError(t, r2.Replace(t.Context(), cves, image, all, nil, made))
 	stay := versions(held(t, c2))
 	require.NoError(t, r2.Replace(t.Context(), cves, image, []fleetv1alpha1.Result{elsewhere},
@@ -337,7 +337,7 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 	}}
 	later := made.Add(time.Hour)
 	// The refused result comes first among the kept resources, and the pass after it.
-	err := newResults(c, interceptor.NewClient(c, writes)).Replace(t.Context(), cves, image,
+	err := newResults(c, interceptor.NewClient(c, writes), &counts{}).Replace(t.Context(), cves, image,
 		[]fleetv1alpha1.Result{fresh},
 		[]engine.Kept{{Resource: refused, HeldOpen: heldOpen}, {Resource: open, HeldOpen: heldOpen}}, later)
 	require.True(t, apierrors.IsInvalid(err), "the refusal is returned: %v", err)
@@ -414,7 +414,7 @@ func TestReplaceLabelsAnewWhatItKeeps(t *testing.T) {
 				r.ManagedFields = stale
 				storeAsBefore(t, s, r)
 			}
-			r := newResults(c, c)
+			r := newResults(c, c, &counts{})
 			require.NoError(t, r.Replace(t.Context(), cves, image, nil, []engine.Kept{tc.kept}, later))
 			require.Equal(t, said(tc.want, failed, warned), said(held(t, c)...), "every result has its labels")
 			for _, got := range held(t, c) {
@@ -444,7 +444,7 @@ func TestReplaceLeavesTheTimeWhereOnlyLabelsAreNew(t *testing.T) {
 	// The engine builds what it wants with the run's time.
 	renewed, other := same, other
 	renewed.Time, other.Time, other.Message = metav1.NewTime(later), metav1.NewTime(later), ptr.To("another message")
-	require.NoError(t, newResults(c, c).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{renewed, other}, nil, later))
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), cves, image, []fleetv1alpha1.Result{renewed, other}, nil, later))
 	got := said(held(t, c)...)
 	require.Equal(t, said(renewed, other), got, "both have their labels")
 	for _, res := range held(t, c) {
@@ -458,7 +458,7 @@ func TestReplaceLeavesTheTimeWhereOnlyLabelsAreNew(t *testing.T) {
 
 func TestReplaceLeavesOtherSubjectsAlone(t *testing.T) {
 	c := newHub(t)
-	r := newResults(c, c)
+	r := newResults(c, c, &counts{})
 	own := result(cves, image, cve1, fail)
 	for _, res := range []fleetv1alpha1.Result{own, result(cves, otherImage, cve1, fail), result(roleReview, image, cve1, fail)} {
 		require.NoError(t, r.Replace(t.Context(), res.Playbook, playbook.RefOf(res.Subject), []fleetv1alpha1.Result{res}, nil, made))
@@ -488,7 +488,7 @@ func TestTheServerAcceptsWhatTheEngineWrites(t *testing.T) {
 		r.Properties[fmt.Sprintf("%063d", i)] = strings.Repeat("v", 1024)
 	}
 	r.Labels = r.DerivedLabels()
-	require.NoError(t, newResults(c, c).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}, nil, made))
+	require.NoError(t, newResults(c, c, &counts{}).Replace(t.Context(), pb, image, []fleetv1alpha1.Result{r}, nil, made))
 	require.Equal(t, said(r), said(held(t, c)...))
 }
 

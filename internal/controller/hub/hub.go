@@ -107,6 +107,7 @@ type Hub struct {
 	beats       sync.Map                        // by heartbeat, the heldBeat that the catalog holds of it
 	loaded      atomic.Bool                     // the hub has loaded its records, and queued the runs that wait for them
 	runsStarted atomic.Int64
+	counts      *counts // of the results that the runs leave stored
 }
 
 // heldBeat is what the catalog holds of a heartbeat: its version, and the names of the entries that it gave, one per
@@ -146,6 +147,7 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 		records:     ctrlutil.NewIdleQueue("hub-records", workqueue.DefaultTypedControllerRateLimiter[string]()),
 		runs:        ctrlutil.NewIdleQueue("hub-runs", workqueue.DefaultTypedControllerRateLimiter[engine.Key]()),
 		changes:     make(chan event.GenericEvent, pendingChanges),
+		counts:      &counts{},
 	}
 	if opts.Places == nil {
 		opts.Places = newSpokes(mgr.GetCache(), opts.Registry)
@@ -161,7 +163,7 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 	h.opts = opts
 	h.engine = engine.New(engine.Options{
 		Bodies:  opts.Bodies,
-		Results: newResults(mgr.GetAPIReader(), mgr.GetClient()),
+		Results: newResults(mgr.GetAPIReader(), mgr.GetClient(), h.counts),
 		Places:  opts.Places,
 		Catalog: h.catalog,
 		Ask:     opts.Ask,
@@ -202,6 +204,7 @@ func (h *Hub) SetPlan(p *playbook.Plan) {
 func (h *Hub) DeletePlan(name string) {
 	h.engine.DeletePlan(name)
 	h.listed.Delete(name)
+	h.counts.drop(name)
 }
 
 // PlaybookChanges returns the playbooks to compile again, since the catalog's entry of a type that they read, or of a
