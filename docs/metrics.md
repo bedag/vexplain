@@ -53,6 +53,8 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_scanner_scan_duration_seconds` | how long a scan held its slot (histogram) | `cluster`; `result` |
 | `vexplain_containers_without_digest` | containers in scope whose image has no digest | `cluster`; `reason`: `Unparsable`, `Pending` |
 | `vexplain_up_to_date_timestamp_seconds` | with the fleet view: when the hub's rows were last up to date | `part`, here `rows`; `cluster`; `name` |
+| `vexplain_ready` | 1 for an object whose `Ready` condition is `True` and whose status speaks about its latest change, else 0: Spokes, Rules, Playbooks, ModelConfigs and MCPServers | `kind`; `name`; `cluster`, the Spoke's name for a Spoke, else empty |
+| `vexplain_verdict_awaited_since_timestamp_seconds` | when the oldest proposal of a playbook that waits for a person's verdict was made; a playbook with none has no series | `playbook` |
 | `vexplain_rows_missing_records` | with the fleet view: records that the hub's rows lack | set with the fleet view |
 
 The model's series come from `vexplain-agent`, and the tool calls from `vexplain-mcp`. A ModelConfig that has not asked

@@ -51,6 +51,13 @@ rules:
 - apiGroups:
   - config.vexplain.bedag.ch
   resources:
+  - mcpservers
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - config.vexplain.bedag.ch
+  resources:
   - playbooks/status
   - rules/status
   verbs:
