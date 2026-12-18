@@ -136,8 +136,8 @@ vet: ## Run go vet against code.
 # concurrency is one worker beside its watch and its drift check. So does the identity package's, whose token source
 # is called from several goroutines and whose suite starts an API server.
 .PHONY: test
-test: manifests generate fmt vet setup-envtest kustomize ## Run tests.
-	KUSTOMIZE="$(KUSTOMIZE)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+test: manifests generate fmt vet setup-envtest kustomize promtool ## Run tests.
+	KUSTOMIZE="$(KUSTOMIZE)" PROMTOOL="$(PROMTOOL)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ \
 		./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
 		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/
@@ -387,10 +387,11 @@ cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG}
 endef
 
 .PHONY: build-installer
-build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate kustomize ## Generate install.yaml (CRDs and deployment) and monitoring.yaml (for a Prometheus Operator).
 	mkdir -p dist
 	$(set-images)
 	"$(KUSTOMIZE)" build config/default > dist/install.yaml
+	"$(KUSTOMIZE)" build config/monitoring > dist/monitoring.yaml
 
 ##@ Deployment
 
@@ -445,6 +446,7 @@ $(LOCALBIN):
 KUBECTL ?= kubectl
 KIND ?= kind
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
+PROMTOOL ?= $(LOCALBIN)/promtool
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 OPENAPI_GEN ?= $(LOCALBIN)/openapi-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
@@ -455,6 +457,9 @@ PROTOC_GEN_GO_GRPC ?= $(LOCALBIN)/protoc-gen-go-grpc
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
+# v0.317.0 and later need a newer Go than go.mod's, and go install refuses v0.310.0 to v0.315.1, whose go.mod has
+# replace directives.
+PROMTOOL_VERSION ?= v0.316.0
 CONTROLLER_TOOLS_VERSION ?= v0.21.0
 # CI builds the tools with the Go version of go.mod and GOTOOLCHAIN=local, so each must build with that version:
 # buf v1.73.0 and later need Go 1.26.7.
@@ -483,6 +488,11 @@ GOLANGCI_LINT_VERSION ?= v2.12.2
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
 	$(call go-install-tool,$(KUSTOMIZE),sigs.k8s.io/kustomize/kustomize/v5,$(KUSTOMIZE_VERSION))
+
+.PHONY: promtool
+promtool: $(PROMTOOL) ## Download promtool locally if necessary.
+$(PROMTOOL): $(LOCALBIN)
+	$(call go-install-tool,$(PROMTOOL),github.com/prometheus/prometheus/cmd/promtool,$(PROMTOOL_VERSION))
 
 # The generator matches the library that its code calls.
 OPENAPI_GEN_VERSION ?= $(call gomodver,k8s.io/kube-openapi)

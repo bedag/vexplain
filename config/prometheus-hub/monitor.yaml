@@ -27,3 +27,36 @@ spec:
       values:
       - agent
       - mcp
+---
+# The hub API server serves its metrics on the port that it serves its API on, for the same token. It has some 2,000
+# series that any Kubernetes API server has, and the rule keeps only vexplain's own. The selector has no matchLabels, to
+# which the hub's part would add its own component in place of this one, and it would scrape the manager.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: apiserver
+  namespace: system
+spec:
+  endpoints:
+  - path: /metrics
+    port: https
+    scheme: https
+    authorization:
+      credentials:
+        name: metrics-scraper-token
+        key: token
+    tlsConfig:
+      insecureSkipVerify: true
+    metricRelabelings:
+    - sourceLabels: [__name__]
+      regex: vexplain_.*
+      action: keep
+  selector:
+    matchExpressions:
+    - key: app.kubernetes.io/component
+      operator: In
+      values:
+      - hub-apiserver

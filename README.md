@@ -106,6 +106,10 @@ subject, and a playbook's triage rule reads them, as the sample playbook `contai
 each finding decided, by a person or by an agent's fail that counts at once, awaiting a person's review, being
 investigated, or without a verdict. The agent doesn't learn from earlier decisions yet.
 
+Phase 8 added metrics and alerts: every part tells Prometheus how current its picture is, what the results count and what
+the agent spends, and the hub's alerts say when the picture can't be trusted. [Metrics](docs/metrics.md) says what to do
+when each fires.
+
 ## Installing
 
 CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
@@ -115,6 +119,15 @@ CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `m
 
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
+```
+
+**Monitoring.** A release also carries `monitoring.yaml`: the ServiceMonitors, the scraper's account and token, and the
+alerts, for both parts. Apply it after `install.yaml`, once the Prometheus Operator's CRDs are in the cluster, since
+`install.yaml` has to work without them. The namespace of your Prometheus needs the label `metrics=enabled`, or the pods
+refuse its scrapes ([metrics](docs/metrics.md)):
+
+```sh
+kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
 ```
 
 **Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its

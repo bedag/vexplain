@@ -1,5 +1,5 @@
-# What the alerts of alerts.yaml say in each situation, for promtool: at each time, all alerts that fire of those that the
-# situation is about. The rules are evaluated every 5 minutes. A restart of the hub gives its series another pod, as Kubernetes
+# What the alerts of config/prometheus-hub/alerts.yaml say in each situation, for promtool: at each time, all alerts
+# that fire of those that the situation is about. The rules are evaluated every 5 minutes. A restart of the hub gives its series another pod, as Kubernetes
 # does. Values are written in promtool's short form, and times in seconds: 0+60x30 is now for half an hour, 1800x9 stands.
 rule_files: [rules.yaml]
 evaluation_interval: 5m
