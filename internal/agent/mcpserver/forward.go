@@ -178,6 +178,8 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 	}
 	start := s.o.Clock.Now()
 	output, callErr := s.o.Forwarder.Call(ctx, name, own, s.fromCase(r.entries))
+	// Only a tool that the profile allows is counted, so that the series are the admin's and not the caller's text.
+	count(gateway.ServerOf(name), name, callErr)
 	entry := ledger.Entry{Kind: fleetv1alpha1.LedgerEntryToolResult, Tool: name, Arguments: own, OK: true, Output: output,
 		Duration: s.o.Clock.Since(start)}
 

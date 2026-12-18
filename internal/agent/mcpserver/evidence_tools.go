@@ -35,6 +35,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 )
 
@@ -48,7 +49,7 @@ func named(p *configv1alpha1.Playbook, evidenceType string) (configv1alpha1.Tria
 			}
 		}
 	}
-	return configv1alpha1.TriageEvidenceType{}, fmt.Errorf("the playbook's triage names no type %q", evidenceType)
+	return configv1alpha1.TriageEvidenceType{}, gateway.Refuse("the playbook's triage names no type %q", evidenceType)
 }
 
 // records returns the hub's records of the type t that the case may read: those about the case's subject, or, when t
@@ -184,7 +185,7 @@ func (s *Server) searchEvidence(_ context.Context, r *run, arguments json.RawMes
 		}
 	}
 	if len(terms) == 0 {
-		return nil, errors.New("the query holds no term")
+		return nil, gateway.Refuse("the query holds no term")
 	}
 	result := struct {
 		Matches []match `json:"matches"`
@@ -222,7 +223,7 @@ func (s *Server) searchEvidence(_ context.Context, r *run, arguments json.RawMes
 	}
 	if !held {
 		// An empty answer would read as "nothing matches", which nobody knows of a record that wasn't read.
-		return nil, fmt.Errorf("the run holds no record of the type %s: read it with %s first", args.Type, toolQueryEvidence)
+		return nil, gateway.Refuse("the run holds no record of the type %s: read it with %s first", args.Type, toolQueryEvidence)
 	}
 	return result, nil
 }
@@ -264,7 +265,7 @@ func (s *Server) readEvidence(_ context.Context, r *run, arguments json.RawMessa
 	}
 	i := slices.IndexFunc(r.entries, func(e ledger.Entry) bool { return e.ID == args.ID })
 	if i < 0 {
-		return nil, fmt.Errorf("%s is no entry of this run's ledger", args.ID)
+		return nil, gateway.Refuse("%s is no entry of this run's ledger", args.ID)
 	}
 	most := r.limits.ToolResultMaxTokens * 4
 	text, err := s.text(r.entries[i])

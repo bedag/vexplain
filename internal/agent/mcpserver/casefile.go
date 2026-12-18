@@ -34,6 +34,7 @@ import (
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/prompt"
@@ -70,7 +71,7 @@ func partOf(e ledger.Entry) part {
 
 var (
 	// errNoCase refuses what needs the case's finding or its included records before the run was given them.
-	errNoCase = errors.New("the run has not read its case: call " + toolGetCase + " first")
+	errNoCase = gateway.Refuse("the run has not read its case: call " + toolGetCase + " first")
 	// errPartial refuses what needs the case when the ledger doesn't hold the case exactly once: a call of get_case
 	// failed after it had written a part of it, or two replicas each wrote it. An entry is never written again nor
 	// taken back, so the run has no case to be judged on, and can only end without a verdict.
@@ -78,7 +79,7 @@ var (
 		"while it wrote the case, or two wrote it at once. The run can't be judged: end it with " + toolSubmitNoVerdict)
 	// errNoResult refuses a case of which the hub holds no result: its counts are unknown, and an expression over
 	// them would hold or fail on zeros that nobody counted.
-	errNoResult = errors.New("the hub holds no result of the case now, so nobody knows its counts")
+	errNoResult = gateway.Refuse("the hub holds no result of the case now, so nobody knows its counts")
 )
 
 // instructions are the four texts that an agent follows, in their order.
@@ -184,7 +185,7 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 		}
 		finding, record := evidence.Finding(*findings, records, c.FindingKey)
 		if record == nil {
-			return fmt.Errorf("no fresh record of %s holds the case's finding", findings.Type)
+			return gateway.Refuse("no fresh record of %s holds the case's finding", findings.Type)
 		}
 		output, err := json.Marshal(finding)
 		if err != nil {

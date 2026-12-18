@@ -34,6 +34,7 @@ import (
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
@@ -148,7 +149,7 @@ func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs right, 
 		return s.unavailable(ctx, "ask whether the caller may "+needs.verb+" "+needs.resource, err)
 	}
 	if !allowed {
-		return fmt.Errorf("the caller may not %s %s.%s, which this tool reads", needs.verb, needs.resource, needs.group)
+		return gateway.Refuse("the caller may not %s %s.%s, which this tool reads", needs.verb, needs.resource, needs.group)
 	}
 	return nil
 }
@@ -186,6 +187,7 @@ func (s *Server) addPeople(server *mcp.Server, info *auth.TokenInfo) {
 	for _, t := range s.people {
 		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			answer, err := t.serve(ctx, who, call.Params.Arguments)
+			count("", t.definition.Name, err)
 			return s.result(ctx, answer, err), nil
 		})
 	}
@@ -270,7 +272,7 @@ func (s *Server) getAssessment(ctx context.Context, args nameArgs) (any, error) 
 func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error) {
 	selector, err := labels.Parse(args.Selector)
 	if err != nil {
-		return nil, fmt.Errorf("the selector is no label selector: %w", err)
+		return nil, gateway.Refuse("the selector is no label selector: %v", err)
 	}
 	limit := limitOf(args.Limit)
 	var list triagev1alpha1.AssessmentList
@@ -384,7 +386,7 @@ func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (an
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the catalog's word on the type "+args.Type, err)
 	case !ok:
-		return nil, fmt.Errorf("nothing serves the type %q", args.Type)
+		return nil, gateway.Refuse("nothing serves the type %q", args.Type)
 	}
 	records, err := s.o.Evidence.Records(ctx, args.Type, args.Subject)
 	if err != nil {

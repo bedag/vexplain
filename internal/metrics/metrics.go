@@ -24,6 +24,7 @@ limitations under the License.
 package metrics
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -50,6 +51,9 @@ const nameLabel = "name"
 
 // modelLabel is the label of the LLM metrics that names the model of the endpoint.
 const modelLabel = "model"
+
+// toolLabel is the label of the tool-call counter that names the tool as the agent calls it.
+const toolLabel = "tool"
 
 // kindLabel is the label of the token counters that says whether the model read the tokens or wrote them.
 const kindLabel = "kind"
@@ -84,10 +88,20 @@ var (
 		Help: "Tokens that the model endpoint reported, by ModelConfig, model and kind: prompt for the tokens read, " +
 			"completion for the tokens written.",
 	}, []string{nameLabel, modelLabel, kindLabel})
+
+	// ToolCallsTotal counts the calls of a tool by what became of each, by MCPServer, tool and outcome: ok for a
+	// call that was answered, refused for one that was itself wrong, so that nothing was asked, and error for any
+	// other. The name is that of the MCPServer, and empty for the tools of vexplain-mcp itself. The tool is not the
+	// caller's text: only tools that exist are counted.
+	ToolCallsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "vexplain_tool_calls_total",
+		Help: "Calls of a tool, by MCPServer (empty for vexplain-mcp's own), tool and outcome: ok, refused for a call " +
+			"that was itself wrong, or error for any other.",
+	}, []string{nameLabel, toolLabel, "outcome"})
 )
 
 func init() {
-	ctrlmetrics.Registry.MustRegister(LLMRequestsTotal, LLMRequestDurationSeconds, LLMTokensTotal)
+	ctrlmetrics.Registry.MustRegister(LLMRequestsTotal, LLMRequestDurationSeconds, LLMTokensTotal, ToolCallsTotal)
 }
 
 // started holds the model that each ModelConfig's series name.
@@ -130,4 +144,35 @@ func end(modelConfig, model string) {
 	LLMRequestsTotal.DeletePartialMatch(match)
 	LLMTokensTotal.DeletePartialMatch(match)
 	LLMRequestDurationSeconds.DeletePartialMatch(match)
+}
+
+// toolOutcomes are the outcomes that a call of a tool has.
+var toolOutcomes = []string{OutcomeOK, OutcomeError, OutcomeRefused}
+
+// startedTools holds the tools that each server's series name.
+var (
+	startedToolsMu sync.Mutex
+	startedTools   = map[string][]string{}
+)
+
+// StartTools starts the series of an MCPServer's tools at 0, "" for vexplain-mcp's own, and ends those of the tools
+// that it had before and tools lacks. A tool has the name that the agent calls, as in advisories__fetch.
+func StartTools(server string, tools []string) {
+	startedToolsMu.Lock()
+	defer startedToolsMu.Unlock()
+	for _, before := range startedTools[server] {
+		if !slices.Contains(tools, before) {
+			ToolCallsTotal.DeletePartialMatch(prometheus.Labels{nameLabel: server, toolLabel: before})
+		}
+	}
+	if len(tools) == 0 {
+		delete(startedTools, server)
+	} else {
+		startedTools[server] = slices.Clone(tools)
+	}
+	for _, tool := range tools {
+		for _, outcome := range toolOutcomes {
+			ToolCallsTotal.WithLabelValues(server, tool, outcome)
+		}
+	}
 }

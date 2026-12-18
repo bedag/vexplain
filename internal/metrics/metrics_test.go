@@ -90,3 +90,51 @@ func TestAModelsSeriesEndWithIt(t *testing.T) {
 	require.NotEmpty(t, seriesOf(t, "other"))
 	metrics.EndModel("other")
 }
+
+// toolSeries returns the "tool/outcome" of every series of the tool calls that the server has, with its count.
+func toolSeries(t *testing.T, server string) map[string]float64 {
+	t.Helper()
+	families, err := ctrlmetrics.Registry.Gather()
+	require.NoError(t, err)
+	got := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "vexplain_tool_calls_total" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, pair := range m.GetLabel() {
+				labels[pair.GetName()] = pair.GetValue()
+			}
+			if labels["name"] == server {
+				got[labels["tool"]+"/"+labels["outcome"]] = m.GetCounter().GetValue()
+			}
+		}
+	}
+	return got
+}
+
+func TestToolsSeriesStartAtZeroAndEnd(t *testing.T) {
+	const fetch, search = "advisories__fetch", "advisories__search"
+	metrics.StartTools("", []string{"get_case"})
+	metrics.StartTools("advisories", []string{fetch, search})
+
+	got := toolSeries(t, "advisories")
+	for _, tool := range []string{fetch, search} {
+		for _, outcome := range []string{"ok", "error", "refused"} {
+			require.Contains(t, got, tool+"/"+outcome)
+			require.Zero(t, got[tool+"/"+outcome])
+		}
+	}
+	require.Len(t, got, 6, "no outcome of a request alone")
+
+	metrics.ToolCallsTotal.WithLabelValues("advisories", fetch, metrics.OutcomeOK).Inc()
+	metrics.StartTools("advisories", []string{fetch})
+	got = toolSeries(t, "advisories")
+	require.Equal(t, 1.0, got["advisories__fetch/ok"], "a tool that stays keeps its count")
+	require.Len(t, got, 3, "the tool that the server lacks ended")
+
+	metrics.StartTools("advisories", nil)
+	require.Empty(t, toolSeries(t, "advisories"))
+	require.NotEmpty(t, toolSeries(t, ""), "the series of vexplain-mcp's own stay")
+}
