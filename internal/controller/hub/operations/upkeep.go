@@ -535,8 +535,15 @@ func earliest(a, b time.Time) time.Time {
 // from its own time, and a collector without answers from its current feed.
 //
 // A collector counts as having such a feed when the deployer's report or Feed says so, or when an answer of it carries
-// the stamp, so that a restarted manager says it before the deployer reports the collector.
+// the stamp, so that a restarted manager says it before the deployer reports the collector. Until the hub has loaded
+// its records it tells nothing, since a current feed alone would seem younger than the answers that rest on older ones.
+//
+// shortcut: each scrape walks every record under the runtime's lock, which grows with the hub's records; keep the
+// oldest time per collector up to date as records come and go once hubs with many records show the cost.
 func (r *Runtime) Built() map[string]time.Time {
+	if !r.opts.Catalog.Synced() {
+		return nil
+	}
 	ops := r.opts.Catalog.Operations()
 	r.mu.Lock()
 	defer r.mu.Unlock()

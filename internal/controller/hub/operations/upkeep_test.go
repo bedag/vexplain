@@ -770,7 +770,7 @@ func TestAfterARestartTheStampsSayIt(t *testing.T) {
 }
 
 // An answer from before the stamp counts from its own time, and the runtime asks nothing again because it lacks the
-// stamp.
+// stamp. Until the hub has loaded its records, nothing is told, since the current feed alone would seem younger.
 func TestAnAnswerFromBeforeTheStampCountsFromItsOwnTime(t *testing.T) {
 	scanning := collectorOf(scanner, scannerDeclared())
 	matching := collectorOf(vulnerabilities, declaredBy(vulnerabilitiesDeclared().Capabilities, olderDB))
@@ -783,6 +783,7 @@ func TestAnAnswerFromBeforeTheStampCountsFromItsOwnTime(t *testing.T) {
 		records.AnnotationInputs: inputsDigest(input + "=" + digest), records.AnnotationFeeds: feedsOf(olderDB),
 	})
 	require.NoError(t, err)
+	require.Empty(t, e.runtime.Built(), "the current feed is told before the hub has loaded the answer")
 
 	e.load(t)
 	e.renews(scanning, matching)
