@@ -27,6 +27,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/check"
+	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/proposal"
 )
@@ -123,7 +124,7 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 		}); err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("the check refused the proposal. Repair what it names and submit once more, or call %s:\n- %s",
+		return nil, gateway.Refuse("the check refused the proposal. Repair what it names and submit once more, or call %s:\n- %s",
 			toolSubmitNoVerdict, strings.Join(lines, "\n- "))
 	}
 	// The outcome is one of the schema's four words. Nothing else of the proposal is repeated: it established nothing.
@@ -156,7 +157,7 @@ func (s *Server) submitNoVerdict(ctx context.Context, r *run, arguments json.Raw
 		}
 	}
 	if len(unknown) > 0 {
-		return nil, fmt.Errorf("the claims cite what is no entry of this run's ledger: %s", strings.Join(unknown, ", "))
+		return nil, gateway.Refuse("the claims cite what is no entry of this run's ledger: %s", strings.Join(unknown, ", "))
 	}
 	noVerdict := args.NoVerdict
 	if !r.builtin || !slices.Contains(limitReasons, triagev1alpha1.NoVerdictReason(noVerdict.Reason)) {

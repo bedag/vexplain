@@ -49,6 +49,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/llm"
+	"github.com/bedag/vexplain/internal/metrics"
 )
 
 const (
@@ -118,12 +119,18 @@ type ModelConfigReconciler struct {
 // It returns the errors of reading the ModelConfig, of reading the Secret other than NotFound, and
 // of writing the status, so that the request is retried. A reconcile that is cancelled, as when
 // the manager stops, writes nothing, because that says nothing about the model. A deleted
-// ModelConfig needs no work, and is not requeued.
+// ModelConfig ends its metric series, and is not requeued.
 func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var obj configv1alpha1.ModelConfig
 	if err := r.Get(ctx, req.NamespacedName, &obj); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			metrics.EndModel(req.Name)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
 	}
+	// The series start whatever the probe says: a model whose endpoint is down has made no request, and says so with 0.
+	metrics.StartModel(obj.Name, obj.Spec.Model)
 
 	found, err := r.check(ctx, &obj)
 	switch {

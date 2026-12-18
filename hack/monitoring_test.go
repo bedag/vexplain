@@ -26,13 +26,20 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
 )
 
-// renderMonitoring renders the default install with the [PROMETHEUS] lines of both its parts switched on, with the
+// defaultLines are the [PROMETHEUS] lines to switch on, by part: the hub's names a directory of its own, which adds
+// what the hub's triage servers need to what every manager gets.
+var defaultLines = map[string]string{"hub": "../../../prometheus-hub", "spoke": "../../../prometheus"}
+
+// renderMonitoring renders the default install with the [PROMETHEUS] line of each part in lines switched on, with the
 // kustomize that the Makefile pins, on a copy of config/ so that the working tree stays as it is. It returns the
 // rendered objects by kind and name.
-func renderMonitoring(t *testing.T) map[string]map[string]any {
+func renderMonitoring(t *testing.T, lines map[string]string) map[string]map[string]any {
 	t.Helper()
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
@@ -45,13 +52,13 @@ func renderMonitoring(t *testing.T) map[string]map[string]any {
 
 	tmp := t.TempDir()
 	require.NoError(t, os.CopyFS(tmp, os.DirFS("../config")))
-	for _, part := range []string{"hub", "spoke"} {
+	for part, line := range lines {
 		file := filepath.Join(tmp, part, "part", "manager", "kustomization.yaml")
 		content, err := os.ReadFile(file)
 		require.NoError(t, err)
-		const off = "#- ../../../prometheus"
+		off := "#- " + line + "\n"
 		require.Contains(t, string(content), off, "the [PROMETHEUS] line is commented out in the repository")
-		on := strings.Replace(string(content), off, "- ../../../prometheus", 1)
+		on := strings.Replace(string(content), off, "- "+line+"\n", 1)
 		require.NoError(t, os.WriteFile(file, []byte(on), 0o644))
 	}
 
@@ -90,7 +97,7 @@ func at(t *testing.T, object any, path ...any) any {
 // than from a file of the scraper's pod, which managed Prometheus setups refuse, and that every reference between the
 // objects names the prefixed objects that each part makes, in its own namespace.
 func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
-	objects := renderMonitoring(t)
+	objects := renderMonitoring(t, defaultLines)
 	kinds := slices.Sorted(maps.Keys(objects))
 	require.Contains(t, kinds, "ClusterRole/vexplain-metrics-reader")
 
@@ -124,8 +131,8 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 		for _, key := range []string{"ServiceMonitor/" + prefix + "controller-manager",
 			"ServiceMonitor/" + prefix + "collectors", "Secret/" + prefix + "metrics-scraper-token",
 			"ServiceAccount/" + prefix + "metrics-scraper", "ClusterRoleBinding/" + prefix + "metrics-scraper"} {
-			labels, _ := at(t, objects[key], "metadata").(map[string]any)["labels"].(map[string]any)
-			for label := range labels {
+			have, _ := at(t, objects[key], "metadata").(map[string]any)["labels"].(map[string]any)
+			for label := range have {
 				require.True(t, strings.HasPrefix(label, "app.kubernetes.io/") || label == "control-plane",
 					"%s carries the label %s", key, label)
 			}
@@ -135,6 +142,72 @@ func TestTheMonitoringRendersWithoutAFile(t *testing.T) {
 		if strings.HasPrefix(key, "ServiceMonitor/") {
 			require.NotContains(t, mustMarshal(t, object), "bearerTokenFile", key)
 		}
+	}
+}
+
+// TestTheHubsTriageServersAreScrapedWithTheHubsToken checks that one ServiceMonitor covers vexplain-mcp and
+// vexplain-agent, which the hub's part alone ships, with the token of the hub's scraper and no matchLabels, to which
+// the part would add its own component.
+func TestTheHubsTriageServersAreScrapedWithTheHubsToken(t *testing.T) {
+	objects := renderMonitoring(t, defaultLines)
+	monitor := objects["ServiceMonitor/vexplain-hub-triage"]
+	require.NotNil(t, monitor)
+	require.Equal(t, "vexplain-hub", at(t, monitor, "metadata", "namespace"))
+	require.Nil(t, at(t, monitor, "spec", "selector", "matchLabels"))
+	require.Equal(t, "metrics", at(t, monitor, "spec", "endpoints", 0, "port"))
+	require.Equal(t, "https", at(t, monitor, "spec", "endpoints", 0, "scheme"))
+	require.Equal(t, "vexplain-hub-metrics-scraper-token",
+		at(t, monitor, "spec", "endpoints", 0, "authorization", "credentials", "name"))
+	require.Contains(t, objects, "Secret/vexplain-hub-metrics-scraper-token")
+	// The spoke's part has no such servers, and so no such monitor.
+	require.NotContains(t, objects, "ServiceMonitor/vexplain-triage")
+}
+
+// TestEachServiceMonitorFindsItsServices checks, over the same render, that the selector and the port of each
+// ServiceMonitor match exactly the Services that it is for.
+func TestEachServiceMonitorFindsItsServices(t *testing.T) {
+	objects := renderMonitoring(t, defaultLines)
+	for monitorName, want := range map[string]struct {
+		port     string
+		services []string
+	}{
+		"vexplain-hub-controller-manager": {"https", []string{"vexplain-hub-controller-manager-metrics-service"}},
+		"vexplain-controller-manager":     {"https", []string{"vexplain-controller-manager-metrics-service"}},
+		"vexplain-hub-triage":             {"metrics", []string{"vexplain-agent", "vexplain-mcp"}},
+	} {
+		monitor := objects["ServiceMonitor/"+monitorName]
+		var spec struct {
+			Selector  metav1.LabelSelector `json:"selector"`
+			Endpoints []struct {
+				Port string `json:"port"`
+			} `json:"endpoints"`
+		}
+		raw, err := yaml.Marshal(monitor["spec"])
+		require.NoError(t, err)
+		require.NoError(t, yaml.Unmarshal(raw, &spec))
+		selector, err := metav1.LabelSelectorAsSelector(&spec.Selector)
+		require.NoError(t, err)
+
+		var found []string
+		for key, object := range objects {
+			name, isService := strings.CutPrefix(key, "Service/")
+			if !isService || at(t, object, "metadata", "namespace") != at(t, monitor, "metadata", "namespace") {
+				continue
+			}
+			var service corev1.Service
+			raw, err := yaml.Marshal(object)
+			require.NoError(t, err)
+			require.NoError(t, yaml.Unmarshal(raw, &service))
+			if !selector.Matches(labels.Set(service.Labels)) {
+				continue
+			}
+			found = append(found, name)
+			require.True(t, slices.ContainsFunc(service.Spec.Ports, func(p corev1.ServicePort) bool {
+				return p.Name == spec.Endpoints[0].Port
+			}), "%s has no port %s", name, spec.Endpoints[0].Port)
+		}
+		require.ElementsMatch(t, want.services, found, monitorName)
+		require.Equal(t, want.port, spec.Endpoints[0].Port, monitorName)
 	}
 }
 

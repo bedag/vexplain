@@ -1,0 +1,29 @@
+# vexplain-mcp and vexplain-agent serve their metrics as the manager does, over TLS with a certificate that they sign
+# themselves, on the port metrics, for the token of the Secret of ../prometheus. The selector has no matchLabels, to
+# which the hub's part would add its own component.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/managed-by: kustomize
+  name: triage
+  namespace: system
+spec:
+  endpoints:
+  - path: /metrics
+    port: metrics
+    scheme: https
+    authorization:
+      credentials:
+        name: metrics-scraper-token
+        key: token
+    tlsConfig:
+      insecureSkipVerify: true
+  selector:
+    matchExpressions:
+    - key: app.kubernetes.io/component
+      operator: In
+      values:
+      - agent
+      - mcp

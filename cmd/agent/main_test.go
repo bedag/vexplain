@@ -62,7 +62,7 @@ const (
 // valid are options that pass every check before the cluster is asked.
 func valid() options {
 	return options{bindAddress: ":0", certFile: "tls.crt", keyFile: "tls.key", authorityFile: "ca.crt",
-		operatorNamespace: operatorNamespace, mcpTokenFile: "token", mcpURL: mcpURL,
+		metricsAddress: "0", operatorNamespace: operatorNamespace, mcpTokenFile: "token", mcpURL: mcpURL,
 		manager: "vexplain-hub-controller-manager"}
 }
 
@@ -72,7 +72,7 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 	o.addFlags(flags)
 
 	require.NoError(t, flags.Parse(nil))
-	require.Equal(t, options{bindAddress: ":8443", operatorNamespace: operatorNamespace,
+	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
 		manager: "vexplain-hub-controller-manager"}, o)
 }
 

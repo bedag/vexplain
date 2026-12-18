@@ -80,6 +80,26 @@ var (
 	errRedirect = errors.New("the server answered with a redirect, and none is followed")
 )
 
+// RefusedError says why a call was itself wrong, so that nothing was asked: what became of a call that a server
+// answered or failed to answer is none.
+type RefusedError struct{ reason string }
+
+func (e *RefusedError) Error() string { return e.reason }
+
+// Refuse returns the RefusedError of the format.
+func Refuse(format string, args ...any) error {
+	return &RefusedError{reason: fmt.Sprintf(format, args...)}
+}
+
+// ServerOf returns the MCPServer of the tool <server>__<tool>, and nothing for a name that has no server.
+func ServerOf(name string) string {
+	server, _, _ := strings.Cut(name, separator)
+	if server == name {
+		return ""
+	}
+	return server
+}
+
 // The gateway reads the MCPServers, and the Secrets of their headers in the operator's namespace, from a cache, which
 // lists and watches them and sends no get. RBAC can't select by label, so the role reaches every Secret of that
 // namespace; the cache asks for those that carry the label of the headers alone.
@@ -209,24 +229,25 @@ func (g *Gateway) Tools(ctx context.Context, profiles ...*configv1alpha1.AgentPr
 // it holds more than text. It asks the server only for a tool that the MCPServer allows, and only when each argument
 // that the MCPServer names as an address holds one for which fromCase holds. An error of the tool, an answer past
 // MaxAnswerBytes and a server that doesn't answer in its time are errors. Neither the answer nor an error holds a
-// header's value, and an error holds no word of the Kubernetes API's: both are written into the ledger.
+// header's value, and an error holds no word of the Kubernetes API's: both are written into the ledger. A call that
+// was itself wrong, so that nothing was asked, is a *RefusedError.
 //
 // The arguments must be one JSON object that names each argument once, and none under a name that a server could
 // read as an address argument's: see Object and the address check.
 func (g *Gateway) Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error) {
 	serverName, tool, found := strings.Cut(name, separator)
 	if !found {
-		return nil, fmt.Errorf("%s is no tool of an MCP server", name)
+		return nil, Refuse("%s is no tool of an MCP server", name)
 	}
 	var server configv1alpha1.MCPServer
 	switch err := g.client.Get(ctx, client.ObjectKey{Name: serverName}, &server); {
 	case apierrors.IsNotFound(err):
-		return nil, fmt.Errorf("no MCPServer %s is registered", serverName)
+		return nil, Refuse("no MCPServer %s is registered", serverName)
 	case err != nil:
 		return nil, unread(ctx, "the MCPServer "+serverName, err)
 	}
 	if !slices.Contains(server.Spec.ToolNames, tool) {
-		return nil, fmt.Errorf("the MCPServer %s allows no tool %s", serverName, tool)
+		return nil, Refuse("the MCPServer %s allows no tool %s", serverName, tool)
 	}
 	// The server gets the arguments as they were checked: one object, each name once.
 	args, err := Object(arguments)

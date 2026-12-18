@@ -1,6 +1,7 @@
 # vexplain-mcp serves /mcp on 8443 to whoever presents a token for its audience: vexplain's own runner beside it, a
 # foreign agent or a person's assistant from anywhere. Who a caller is, and what it gets, is decided by its token on
-# every call, so the port is open to all, and it is the only port of these pods that anything reaches.
+# every call, so the port is open to all, and it is the only port that any caller reaches. The metrics port is a
+# scraper's, from labelled namespaces.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -20,4 +21,12 @@ spec:
   ingress:
   - ports:
     - port: 8443
+      protocol: TCP
+  # The metrics, to a scraper in a namespace labelled so.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          metrics: enabled
+    ports:
+    - port: 8444
       protocol: TCP

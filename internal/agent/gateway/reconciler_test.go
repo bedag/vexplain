@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/gateway"
@@ -128,6 +129,42 @@ var _ = Describe("MCPServer", func() {
 		}
 		return tools
 	}
+
+	// toolSeries returns the "tool/outcome" of the series of the MCPServer's tool calls.
+	toolSeries := func(name string) []string {
+		GinkgoHelper()
+		families, err := ctrlmetrics.Registry.Gather()
+		Expect(err).NotTo(HaveOccurred())
+		series := []string{}
+		for _, family := range families {
+			if family.GetName() != "vexplain_tool_calls_total" {
+				continue
+			}
+			for _, m := range family.GetMetric() {
+				labels := map[string]string{}
+				for _, pair := range m.GetLabel() {
+					labels[pair.GetName()] = pair.GetValue()
+				}
+				if labels["name"] == name {
+					series = append(series, labels["tool"]+"/"+labels["outcome"])
+				}
+			}
+		}
+		return series
+	}
+
+	It("starts the series of the tools that the MCPServer allows, also while its server is down, and ends them with it", func() {
+		up.down.Store(true)
+		server := up.registered(advisories, toolFetch, toolSearch)
+		name := register(server)
+		expectReady(name, metav1.ConditionFalse, configv1alpha1.ReasonUnreachable)
+		Eventually(func() []string { return toolSeries(name) }, timeout, interval).Should(ConsistOf(
+			name+"__fetch/ok", name+"__fetch/error", name+"__fetch/refused",
+			name+"__search/ok", name+"__search/error", name+"__search/refused"))
+
+		Expect(k8sClient.Delete(ctx, server)).To(Succeed())
+		Eventually(func() []string { return toolSeries(name) }, timeout, interval).Should(BeEmpty())
+	})
 
 	It("lists the tools of a server that answers", func() {
 		name := register(up.registered(advisories, toolFetch, toolSearch))
