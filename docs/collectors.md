@@ -546,8 +546,9 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
 
 How soon somebody has to act on a finding is one of `Immediate`, `OutOfCycle`, `Scheduled` and `Defer`. A rule gives
 it with `urgencyExpression`, either in the rule that settles the finding or in a note beside it, and the first rule of
-the playbook that gives one decides. A pass or a skip has none. A finding of `Immediate` or `OutOfCycle` carries the
-label `fleet.vexplain.bedag.ch/needs-action`.
+the playbook that gives one decides. A rule that passes or skips a finding gives none, though a note may still rate it. A
+finding of `Immediate` or `OutOfCycle` that doesn't pass or skip carries the label
+`fleet.vexplain.bedag.ch/needs-action`.
 
 - **A use case whose urgency rests on evidence ends with a rule that needs none,** where it can. A rule whose evidence
   is missing gives nothing, and the finding then has the urgency of the next rule, with the property
