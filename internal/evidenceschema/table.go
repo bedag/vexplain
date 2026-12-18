@@ -18,6 +18,7 @@ package evidenceschema
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,7 +95,7 @@ func TableOf(schemas [][]byte, marks Marks) (Table, error) {
 			return Table{}, errNotJSON
 		}
 		title, _ := doc.(map[string]any)["title"].(string)
-		t.Title = cmpOr(t.Title, title)
+		t.Title = cmp.Or(t.Title, title)
 		read := (&reader{refs: NewRefs(asMap(doc))}).read(doc)
 		if root == nil {
 			root = read
@@ -114,13 +115,6 @@ func TableOf(schemas [][]byte, marks Marks) (Table, error) {
 		return Table{}, fmt.Errorf("it has %d fields, and a table takes %d", n, MaxFields)
 	}
 	return t, nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func asMap(v any) map[string]any {
@@ -323,7 +317,7 @@ func (r *reader) array(m map[string]any) *node {
 
 // merge reads two nodes of one path as one: what differs between them is JSON, and what only one has is kept.
 func merge(a, b *node) *node {
-	out := &node{kind: a.kind, form: a.form, title: cmpOr(a.title, b.title), wide: a.wide || b.wide}
+	out := &node{kind: a.kind, form: a.form, title: cmp.Or(a.title, b.title), wide: a.wide || b.wide}
 	switch {
 	case a.kind != b.kind || a.kind == leaf && a.form != b.form:
 		out.kind, out.form, out.names, out.kids = leaf, JSON, nil, nil
@@ -381,6 +375,10 @@ func (f *flattener) list(n *node, segs []string, path string, within int) {
 	idx := len(f.t.Lists)
 	f.t.Lists = append(f.t.Lists, List{Path: path, Within: within})
 	f.fieldsOf(n, segs, idx)
+	// A list that only details fill has nothing to ask for with each; the record itself stays.
+	if within >= 0 && len(f.t.Lists[idx].Fields) == 0 && len(f.t.Lists) == idx+1 {
+		f.t.Lists = f.t.Lists[:idx]
+	}
 }
 
 func (f *flattener) fieldsOf(n *node, segs []string, idx int) {

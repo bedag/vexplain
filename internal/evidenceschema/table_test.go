@@ -196,3 +196,13 @@ func TestATypeWithoutATable(t *testing.T) {
 	_, err = tableOf(t, `{"type":"object","properties":{`+strings.Join(props, ",")+`}}`)
 	require.EqualError(t, err, "it has 1001 fields, and a table takes 1000")
 }
+
+// A list of objects that only details fill has no list of its own to ask for.
+func TestAListOfDetailsHasNoList(t *testing.T) {
+	tb, err := tableOf(t, `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{
+		"a":{"type":"array","items":{"type":"object","properties":{"x":{"x-vexplain-detail":true}}}},
+		"b":{"x-vexplain-detail":true,"type":"array","items":{"type":"object","properties":{"y":{"type":"string"}}}},
+		"c":{"type":"string"}}}`)
+	require.NoError(t, err)
+	require.Equal(t, []string{""}, listPaths(tb))
+}
