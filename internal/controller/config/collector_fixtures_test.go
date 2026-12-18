@@ -531,14 +531,19 @@ func expectReady(name string, status metav1.ConditionStatus, reason string) (*co
 	return got, ready
 }
 
-// unhealthyEvents returns a function that lists the CollectorUnhealthy events about the Collector of the name. The
-// events API files the events of a cluster-scoped object in the namespace default.
+// unhealthyEvents returns a function that lists the CollectorUnhealthy events about the Collector of the name.
 func unhealthyEvents(name string) func(g Gomega) []eventsv1.Event {
+	return eventsOf(name, unhealthyReason)
+}
+
+// eventsOf returns a function that lists the events of the reason about the Collector of the name. The events API
+// files the events of a cluster-scoped object in the namespace default.
+func eventsOf(name, reason string) func(g Gomega) []eventsv1.Event {
 	return func(g Gomega) []eventsv1.Event {
 		var list eventsv1.EventList
 		g.Expect(k8sClient.List(ctx, &list,
 			client.InNamespace(metav1.NamespaceDefault),
-			client.MatchingFields{eventRegardingField: name, eventReasonField: unhealthyReason},
+			client.MatchingFields{eventRegardingField: name, eventReasonField: reason},
 		)).To(Succeed())
 		return list.Items
 	}

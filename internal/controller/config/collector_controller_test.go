@@ -241,6 +241,58 @@ var _ = Describe("Checking a collector", func() {
 		Expect(got.Status.Capabilities.Produces[0].Schema).To(HaveValue(Equal(schemaText)))
 	})
 
+	It("tells the author which types have no table", func() {
+		const backups, tapes, extra = "com.example.backups.v1alpha1", "com.example.tapes.v1alpha1", "com.example.disks.v1alpha1"
+		declare := func(types ...string) func(*collectorv1alpha2.GetInfoResponse, *collectorv1alpha2.GetCapabilitiesResponse) {
+			return func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+				caps.Produces = caps.Produces[:1]
+				caps.Produces[0].Schema = []byte(`{"type": "object", "properties": {"text": {"type": "string"}}}`)
+				for _, t := range types {
+					p := &collectorv1alpha2.EvidenceType{Type: t, Subjects: []*collectorv1alpha2.GroupKind{{Kind: helloKind}}}
+					if t != backups {
+						// A schema that compiles, and describes no object, which no table can be made of.
+						p.Schema = []byte(`{"type": "string"}`)
+					}
+					caps.Produces = append(caps.Produces, p)
+				}
+			}
+		}
+		f := newFakeCollector()
+		f.answer(declare(backups, tapes))
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+
+		Eventually(eventsOf(name, configcontroller.EventReasonNoSchema), deployTimeout, deployPoll).Should(HaveLen(1))
+		event := eventsOf(name, configcontroller.EventReasonNoSchema)(Default)[0]
+		Expect(event.Type).To(Equal(corev1.EventTypeWarning))
+		Expect(event.Regarding).To(And(HaveField("Kind", "Collector"), HaveField("Name", name)))
+		Expect(event.Note).To(Equal("The hub can't show the data of these types as tables. " +
+			backups + ": it declares no schema. " + tapes + ": its schema doesn't describe an object."))
+		Consistently(eventsOf(name, configcontroller.EventReasonNoSchema), 3*time.Second, 500*time.Millisecond).Should(HaveLen(1))
+
+		By("naming all three once the collector declares a third")
+		f.answer(declare(backups, tapes, extra))
+		Eventually(eventsOf(name, configcontroller.EventReasonNoSchema), deployTimeout, deployPoll).Should(HaveLen(2))
+		for _, e := range eventsOf(name, configcontroller.EventReasonNoSchema)(Default) {
+			if e.Note != event.Note {
+				Expect(e.Note).To(And(ContainSubstring(backups), ContainSubstring(tapes), ContainSubstring(extra)))
+			}
+		}
+	})
+
+	It("tells no one of a collector whose types have tables", func() {
+		f := newFakeCollector()
+		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
+			caps.Produces[0].Schema = []byte(`{"type": "object", "properties": {"text": {"type": "string"}}}`)
+		})
+		name := newCollector(helloSpec(""))
+		serveFake(name, f)
+		makeAvailable(name, runningDigest)
+		expectReady(name, metav1.ConditionTrue, configv1alpha1.ReasonHealthy)
+		Consistently(eventsOf(name, configcontroller.EventReasonNoSchema), 3*time.Second, 500*time.Millisecond).Should(BeEmpty())
+	})
+
 	It("refuses a schema above 64 KiB as PackageInvalid, naming the type, its size and the cap", func() {
 		f := newFakeCollector()
 		f.answer(func(_ *collectorv1alpha2.GetInfoResponse, caps *collectorv1alpha2.GetCapabilitiesResponse) {
@@ -1146,7 +1198,10 @@ func (e *graceEnv) events() []string {
 	for {
 		select {
 		case recorded := <-e.recorder.Events:
-			got = append(got, recorded)
+			// The specs' types declare no table, which the NoSchema event says; these specs count the others.
+			if !strings.Contains(recorded, configcontroller.EventReasonNoSchema) {
+				got = append(got, recorded)
+			}
 		default:
 			return got
 		}
@@ -2017,4 +2072,27 @@ func TestTheDeployerTakesOnlyTheCollectorsOfTheRolesItRuns(t *testing.T) {
 	require.False(t, taken.Create(event.CreateEvent{Object: of(configv1alpha1.CollectorRoleSpoke)}))
 	require.False(t, taken.Create(event.CreateEvent{Object: of("")}), "no role is the spoke role")
 	require.False(t, taken.Update(event.UpdateEvent{ObjectOld: of(""), ObjectNew: of(configv1alpha1.CollectorRoleSpoke)}))
+}
+
+func TestTheNoSchemaNoteNamesWhyAndStaysWithinWhatKubernetesTakes(t *testing.T) {
+	const tableSchema = `{"type": "object", "properties": {"text": {"type": "string"}}}`
+	produced := func(typ string, schema *string) configv1alpha1.ProducedType {
+		return configv1alpha1.ProducedType{Type: typ, Schema: schema}
+	}
+	require.Equal(t, "The hub can't show the data of these types as tables. com.example.backups.v1alpha1: it declares no "+
+		"schema. com.example.tapes.v1alpha1: its schema isn't valid JSON.", configcontroller.NoTableNote(&configv1alpha1.CollectorCapabilities{
+		Produces: []configv1alpha1.ProducedType{
+			produced("com.example.backups.v1alpha1", nil), produced("com.example.tapes.v1alpha1", ptr.To("{")),
+			produced(helloType, ptr.To(tableSchema)),
+		}}))
+	require.Empty(t, configcontroller.NoTableNote(&configv1alpha1.CollectorCapabilities{
+		Produces: []configv1alpha1.ProducedType{produced(helloType, ptr.To(tableSchema))}}))
+
+	many := make([]configv1alpha1.ProducedType, 0, 20)
+	for i := range 20 {
+		many = append(many, produced(fmt.Sprintf("com.example.%s%02d.v1alpha1", strings.Repeat("a", 40), i), nil))
+	}
+	note := configcontroller.NoTableNote(&configv1alpha1.CollectorCapabilities{Produces: many})
+	require.LessOrEqual(t, len(note), 1024)
+	require.Regexp(t, ` And \d+ more\.$`, note)
 }
