@@ -34,6 +34,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -45,11 +46,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/models"
 	"github.com/bedag/vexplain/internal/llm"
+	"github.com/bedag/vexplain/internal/metrics"
 )
 
 const (
@@ -649,6 +652,31 @@ var _ = Describe("ModelConfigReconciler", func() {
 			Expect(result).To(Equal(ctrl.Result{}))
 			Expect(statusWrites).To(BeZero())
 			Expect(recordedEvents()).To(BeEmpty())
+		})
+
+		It("starts the series of its model at 0 even when the endpoint is down, and ends them with the object", func() {
+			const modelConfig = "series-model-config"
+			obj := newModelConfig(modelConfig, "series-model", secretName)
+			obj.Spec.ProbeIntervalSeconds = ptr.To(int32(probeInterval / time.Second))
+			reconciler := reconcilerFor(nil, nil, obj)
+			series := func() int {
+				count, err := testutil.GatherAndCount(ctrlmetrics.Registry, "vexplain_llm_requests_total")
+				Expect(err).NotTo(HaveOccurred())
+				return count
+			}
+			before := series()
+
+			// The Secret is missing, so no probe runs.
+			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: modelConfig}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(probeInterval))
+			Expect(series()).To(Equal(before+4), "one series for each outcome of a request")
+			Expect(testutil.ToFloat64(metrics.LLMRequestsTotal.WithLabelValues(modelConfig, "series-model", "ok"))).To(BeZero())
+
+			Expect(reconciler.Delete(ctx, obj)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: modelConfig}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(series()).To(Equal(before))
 		})
 
 		It("does nothing for an object that is gone, and does not requeue", func() {

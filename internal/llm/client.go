@@ -41,6 +41,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/bedag/vexplain/internal/metrics"
 )
 
 const (
@@ -58,14 +60,6 @@ const (
 	// included, so a larger answer is an endpoint that misbehaves, and must not fill the memory of
 	// the operator.
 	maxResponseBytes = 4 << 20
-)
-
-// The values of Observation.Outcome.
-const (
-	outcomeOK           = "ok"
-	outcomeError        = "error"
-	outcomeUnauthorized = "unauthorized"
-	outcomeTimeout      = "timeout"
 )
 
 // Secret holds the API key, and keeps it out of everything that prints it. Make one with NewSecret.
@@ -410,13 +404,13 @@ func (c *Client) acquire(ctx context.Context) error {
 func outcomeOf(err error) string {
 	switch {
 	case err == nil:
-		return outcomeOK
+		return metrics.OutcomeOK
 	case errors.Is(err, context.DeadlineExceeded):
-		return outcomeTimeout
+		return metrics.OutcomeTimeout
 	case errors.Is(err, ErrUnauthorized):
-		return outcomeUnauthorized
+		return metrics.OutcomeUnauthorized
 	default:
-		return outcomeError
+		return metrics.OutcomeError
 	}
 }
 

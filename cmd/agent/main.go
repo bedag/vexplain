@@ -171,6 +171,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	deps := runner.Deps{
 		Model:      modelOf(reconciler),
+		Observe:    llm.Record,
 		Token:      identity.FileToken(o.mcpTokenFile),
 		HTTPClient: &http.Client{Transport: &authority{file: o.authorityFile}},
 	}
