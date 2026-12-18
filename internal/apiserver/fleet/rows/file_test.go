@@ -214,6 +214,32 @@ func TestAPathThatCantBeUsedIsAnError(t *testing.T) {
 	require.FileExists(t, filepath.Join(path, "kept"))
 }
 
+func TestADatabaseThatVexplainDidntMakeStays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kept.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE kept (x TEXT); INSERT INTO kept VALUES ('team-a')`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	_, err = openFile(t.Context(), path, 1<<30, testMadeBy)
+	require.ErrorContains(t, err, path)
+
+	db, err = sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	var x string
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT x FROM kept`).Scan(&x))
+	require.Equal(t, "team-a", x)
+}
+
+func TestTheLogIsCutBack(t *testing.T) {
+	f := openTestFile(t, filepath.Join(t.TempDir(), "rows.db"), 1<<30, testMadeBy)
+	var limit int64
+	require.NoError(t, f.write.QueryRowContext(t.Context(), `PRAGMA journal_size_limit`).Scan(&limit))
+	require.Equal(t, int64(logSize), limit)
+}
+
 func TestAFullFileKeepsWhatItHolds(t *testing.T) {
 	f := openTestFile(t, filepath.Join(t.TempDir(), "rows.db"), 256<<10, testMadeBy)
 	before := sbom("before", 1, image("aa11"), deployment("web"))

@@ -49,12 +49,15 @@ type record struct {
 // errFull is change's error once the file would grow past its size.
 var errFull = errors.New("the rows' file is full: raise --rows-max-bytes")
 
-// errAnotherProgram is openFile's reason to make a file anew that holds tables of another program, or of another
-// build of this one, whose tables may differ.
-var errAnotherProgram = errors.New("another program made the rows' file")
+// errAnotherProgram is openFile's reason to make a file anew that another build of vexplain made, whose tables may
+// differ.
+var errAnotherProgram = errors.New("another build of vexplain made the rows' file")
 
 // pageSize is SQLite's default size of a page, which the file is made with, and which turns its size into pages.
 const pageSize = 4096
+
+// logSize is what the write-ahead log is cut back to each time it starts again from its beginning.
+const logSize = 64 << 20
 
 // file is the rows' SQLite file. The objects that records name, their subjects and resources, are a table of their
 // own, which the records and their resources refer to, and an object goes with the last record that names it.
@@ -67,6 +70,11 @@ const pageSize = 4096
 // The file keeps a write-ahead log, so that readers never wait for the writer, and syncs it only at checkpoints: a
 // power loss may lose the last changes, never break the file unnoticed. Its temporary files stay on disk, not in
 // memory as the store's do, since a sort of millions of rows would take hundreds of megabytes there.
+//
+// The size given to openFile bounds the file, not its log. The log holds what changed since its last checkpoint that
+// no snapshot held back: at least the largest transaction, such as an index made after a fill, and while snapshots
+// overlap without a pause, every change since the oldest of them began. Once a checkpoint has passed every snapshot,
+// the next change starts the log again from its beginning, and cuts it back to logSize.
 type file struct {
 	path  string
 	write *sql.DB // one connection, whose transactions take the file's write lock when they begin
@@ -89,6 +97,7 @@ func openFile(ctx context.Context, path string, maxBytes int64, madeBy string) (
 func open(ctx context.Context, path string, maxBytes int64, madeBy string) (*file, error) {
 	dsn := "file:" + path + "?_pragma=busy_timeout(10000)"
 	write, err := sql.Open("sqlite", dsn+"&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"+
+		fmt.Sprintf("&_pragma=journal_size_limit(%d)", logSize)+
 		fmt.Sprintf("&_pragma=max_page_count(%d)", max(maxBytes/pageSize, 1))+
 		"&_pragma=synchronous(NORMAL)&_txlock=immediate")
 	if err != nil {
@@ -108,7 +117,9 @@ func open(ctx context.Context, path string, maxBytes int64, madeBy string) (*fil
 	return f, nil
 }
 
-// initialize makes the tables of an empty file, and checks that madeBy made a file that has some.
+// initialize makes the tables of an empty file, and checks that madeBy made a file that has some. A database that
+// vexplain didn't make is an error, and stays as it is: the path may be another program's file, the store's among
+// them.
 func (f *file) initialize(ctx context.Context, madeBy string) error {
 	tx, err := f.write.BeginTx(ctx, nil)
 	if err != nil {
@@ -123,10 +134,14 @@ func (f *file) initialize(ctx context.Context, madeBy string) error {
 	if tables > 0 {
 		var by string
 		if meta == 0 {
-			return errAnotherProgram
+			return fmt.Errorf("%s holds a database that vexplain didn't make: give --rows-sqlite-path a path of its own",
+				f.path)
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT made_by FROM meta`).Scan(&by); err != nil || by != madeBy {
-			return errors.Join(errAnotherProgram, err)
+		if err := tx.QueryRowContext(ctx, `SELECT made_by FROM meta`).Scan(&by); err != nil {
+			return fmt.Errorf("%s holds a database whose maker can't be read: %w", f.path, err)
+		}
+		if by != madeBy {
+			return errAnotherProgram
 		}
 		return nil
 	}
@@ -182,7 +197,8 @@ type batch struct {
 }
 
 // change runs write in one transaction, which takes the file's write lock when it begins, and commits it when write
-// returns no error. Past the file's size, its error wraps errFull, and the file holds what it held before.
+// returns no error. Past the file's size, its error wraps errFull, and the file holds what it held before. A change
+// that write starts waits for the connection that its own change holds, and so until its context ends.
 func (f *file) change(ctx context.Context, write func(*batch) error) error {
 	tx, err := f.write.BeginTx(ctx, nil)
 	if err != nil {
@@ -197,17 +213,17 @@ func (f *file) change(ctx context.Context, write func(*batch) error) error {
 		err = tx.Commit()
 	}
 	if err != nil {
-		_ = tx.Rollback() // past the size, SQLite has rolled back by itself, and this fails too
+		_ = tx.Rollback() // past the size, SQLite may have rolled back by itself, and then this fails
 		return full(err)
 	}
 	return nil
 }
 
-// full wraps errFull around an error of a file that couldn't grow, which keeps SQLite's message: a full volume says
-// the same.
+// full wraps errFull around an error of a file that couldn't grow, which keeps SQLite's message. A full volume gives
+// SQLite the same code, so the message names it too.
 func full(err error) error {
 	if code(err) == sqlite3.SQLITE_FULL {
-		return fmt.Errorf("%w: %w", errFull, err)
+		return fmt.Errorf("%w, or free its volume: %w", errFull, err)
 	}
 	return err
 }
