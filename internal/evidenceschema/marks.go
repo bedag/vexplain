@@ -132,12 +132,12 @@ type walker struct {
 // beside gives, by keyword, where the schemas of a keyword apply, relative to where the schema that holds it does; *
 // for every element or member.
 var beside = map[string]string{
-	"additionalProperties": "/*", "unevaluatedProperties": "/*", "items": "/*", "additionalItems": "/*",
+	"additionalProperties": "/*", "unevaluatedProperties": "/*", itemsKeyword: "/*", "additionalItems": "/*",
 	"unevaluatedItems": "/*", "contains": "/*", "not": "", "if": "", "then": "", "else": "",
 }
 
 // lists gives, by keyword whose value is an array of schemas, where they apply.
-var lists = map[string]string{"items": "/*", "prefixItems": "/*", "allOf": "", "anyOf": "", "oneOf": ""}
+var lists = map[string]string{itemsKeyword: "/*", "prefixItems": "/*", "allOf": "", "anyOf": "", "oneOf": ""}
 
 // byName gives, by keyword whose value is an object of schemas, where they apply; a property's under its name.
 var byName = map[string]string{"patternProperties": "/*", "dependentSchemas": ""}
@@ -169,7 +169,7 @@ func (w *walker) schema(v any, at string) ([]string, error) {
 			}
 			w.reached[at] = true
 			out = append(out, "")
-		case key == "$ref":
+		case key == refKeyword:
 			var err error
 			if refs, err = w.ref(value); err != nil {
 				return nil, err
