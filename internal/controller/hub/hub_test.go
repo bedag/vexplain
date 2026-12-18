@@ -502,6 +502,42 @@ func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
 	requireVerdicts(t, c, map[string]verdict{viewer: unsettled, platformView: unsettled, broad: unsettled})
 }
 
+// In an outage, a heartbeat comes that is fresh for some seconds, as when a connection comes back with the last renewal
+// of a collector that died meanwhile, and a run in those seconds passes the finding. Once the collector is stale again,
+// the pass has to go, also when no tick fell into those seconds. The test ticks by itself, so that none does.
+func TestAPassFromAMomentOfFreshnessDoesntStand(t *testing.T) {
+	config, c := serveBeating(t)
+	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	h, _ := startHub(t, config, Options{Tick: time.Hour})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+
+	grace := time.Duration(rbacHeartbeat().GraceSeconds) * time.Second
+	renewed := func(at time.Time) {
+		var beat fleetv1alpha1.CollectorHeartbeat
+		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat().Name}, &beat))
+		beat.Streams[0].RenewTime = metav1.NewTime(at)
+		require.NoError(t, c.Update(t.Context(), &beat))
+		require.Eventually(t, func() bool {
+			expiry, _ := h.Catalog().Expiry(rbac, clusterA)
+			return expiry.Equal(at.Truncate(time.Second).Add(grace))
+		}, 10*time.Second, time.Millisecond, "the catalog holds the renewal")
+	}
+	renewed(time.Now().Add(-2 * time.Hour))
+	h.tick(t.Context())
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+
+	renewed(time.Now().Add(-grace + 3*time.Second))
+	h.Queue(h.engine.SourceChanged(rbac, clusterA)) // any run in these seconds
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+	require.Eventually(t, func() bool { return !h.Catalog().Fresh(rbac, clusterA, time.Now()) }, 5*time.Second,
+		time.Millisecond)
+	t.Log("the collector is away again; two ticks pass")
+	h.tick(t.Context())
+	h.tick(t.Context())
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+}
+
 // A record whose collector has no fresh heartbeat from its cluster settles nothing: the collector, or its cluster's
 // vexplain, could have stopped long ago while the record stayed. Once the heartbeat comes, the record settles.
 func TestRecordsOfACollectorWithoutAFreshHeartbeatDontSettle(t *testing.T) {

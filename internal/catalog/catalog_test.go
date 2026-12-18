@@ -535,3 +535,48 @@ func TestHeartbeatsOfSplitsRoles(t *testing.T) {
 			Stream: records.Stream{State: live, Since: since, RenewTime: spokeRenewed}}, got[0].Declaration)
 	})
 }
+
+// A tick compares the collectors' freshness with the tick before, and so would miss a heartbeat that goes stale and
+// comes back between two ticks, or that is fresh for a moment between two ticks of an outage: what ran in between saw
+// the collector otherwise than it is. The next tick names it, once.
+func TestALapseBetweenTwoTicksIsFound(t *testing.T) {
+	gone := t0.Add(grace) // when the first heartbeat goes stale
+	flips := func(c *catalog.Catalog, at time.Time) int { _, flipped := c.Tick(at); return len(flipped) }
+	ticked := func(t *testing.T) *catalog.Catalog {
+		c := catalog.New()
+		c.Put(workloads(t0), t0)
+		require.Equal(t, 1, flips(c, gone.Add(-time.Second)), "the first tick finds it")
+		return c
+	}
+	t.Run("stale and back", func(t *testing.T) {
+		c := ticked(t)
+		c.Put(workloads(gone.Add(5*time.Second)), gone.Add(5*time.Second))
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)), "what ran meanwhile has to run again")
+		require.Zero(t, flips(c, gone.Add(19*time.Second)), "once")
+	})
+	t.Run("stale, and written again without a renewal", func(t *testing.T) {
+		c := ticked(t)
+		c.Put(workloads(t0), gone.Add(5*time.Second))
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)), "it is away")
+		c.Put(workloads(t0), gone.Add(12*time.Second))
+		require.Zero(t, flips(c, gone.Add(19*time.Second)), "and stays so")
+	})
+	t.Run("fresh for two seconds in an outage", func(t *testing.T) {
+		c := ticked(t)
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
+		c.Put(workloads(gone.Add(13*time.Second).Add(-grace)), gone.Add(11*time.Second))
+		require.True(t, c.Fresh("workloads", local, gone.Add(12*time.Second)), "a run now takes it for fresh")
+		require.Equal(t, 1, flips(c, gone.Add(19*time.Second)), "so what ran meanwhile has to run again")
+		require.Zero(t, flips(c, gone.Add(29*time.Second)))
+	})
+	t.Run("renewed in time", func(t *testing.T) {
+		c := ticked(t)
+		c.Put(workloads(gone.Add(-500*time.Millisecond)), gone.Add(-500*time.Millisecond))
+		require.Zero(t, flips(c, gone.Add(9*time.Second)))
+	})
+	t.Run("gone", func(t *testing.T) {
+		c := ticked(t)
+		c.Delete(workloads(t0).Name, gone.Add(-500*time.Millisecond))
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
+	})
+}

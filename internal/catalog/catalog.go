@@ -135,6 +135,7 @@ type Catalog struct {
 	heartbeats map[string]Heartbeat    // by name
 	expiries   map[Collector]time.Time // when each collector's freshest heartbeat goes stale
 	reported   map[Collector]bool      // the collectors that the last Tick found fresh
+	returned   map[Collector]bool      // the collectors that a heartbeat made fresh again since the last Tick
 	now        time.Time               // the latest time that the catalog was changed at, which its view holds for
 	view       view
 	generation uint64
@@ -171,17 +172,22 @@ type declared[T any] struct {
 
 // New returns a catalog that holds no heartbeat, and isn't synced.
 func New() *Catalog {
-	return &Catalog{heartbeats: map[string]Heartbeat{}, reported: map[Collector]bool{}, view: view{
-		types: map[string]entry{}, introduced: map[schema.GroupKind]bool{},
-	}}
+	return &Catalog{heartbeats: map[string]Heartbeat{}, reported: map[Collector]bool{},
+		returned: map[Collector]bool{}, view: view{types: map[string]entry{}, introduced: map[schema.GroupKind]bool{}}}
 }
 
-// Put holds h in place of the heartbeat of its name, and returns what changed in the catalog as of now.
+// Put holds h in place of the heartbeat of its name, and returns what changed in the catalog as of now. It notes a
+// collector that h makes fresh again, which the next Tick names.
 func (c *Catalog) Put(h Heartbeat, now time.Time) Changes {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	was := c.expiries[h.Collector].After(now)
 	c.heartbeats[h.Name] = h
-	return c.rebuild(now)
+	changes := c.rebuild(now)
+	if !was && c.expiries[h.Collector].After(now) {
+		c.returned[h.Collector] = true
+	}
+	return changes
 }
 
 // Delete drops the heartbeat of name, and returns what changed in the catalog as of now.
@@ -196,8 +202,9 @@ func (c *Catalog) Delete(name string, now time.Time) Changes {
 }
 
 // Tick returns what changed in the catalog as of now, as heartbeats went stale, and the collectors whose freshness
-// changed since the last Tick: their records went stale, or are fresh again. A collector before its first heartbeat
-// is not fresh.
+// changed since the last Tick: their records went stale, or are fresh again. One that a heartbeat made fresh again
+// since then is among them, whatever it is now, since what ran in between saw it otherwise. A collector before its
+// first heartbeat is not fresh.
 func (c *Catalog) Tick(now time.Time) (Changes, []Collector) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -209,17 +216,17 @@ func (c *Catalog) Tick(now time.Time) (Changes, []Collector) {
 		}
 	}
 	var flipped []Collector
-	for col := range fresh {
-		if !c.reported[col] {
+	for col := range c.expiries {
+		if fresh[col] != c.reported[col] || c.returned[col] {
 			flipped = append(flipped, col)
 		}
 	}
 	for col := range c.reported {
-		if !fresh[col] {
+		if _, held := c.expiries[col]; !held {
 			flipped = append(flipped, col)
 		}
 	}
-	c.reported = fresh
+	c.reported, c.returned = fresh, map[Collector]bool{}
 	slices.SortFunc(flipped, func(a, b Collector) int {
 		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Cluster, b.Cluster))
 	})
