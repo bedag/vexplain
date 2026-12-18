@@ -55,6 +55,9 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		configv1alpha1.ProducedType{}.OpenAPIModelName():          schema_vexplain_api_config_v1alpha1_ProducedType(ref),
 		fleetv1alpha1.CollectorHeartbeat{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeat(ref),
 		fleetv1alpha1.CollectorHeartbeatList{}.OpenAPIModelName(): schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeatList(ref),
+		fleetv1alpha1.EvidenceRow{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref),
+		fleetv1alpha1.EvidenceRowList{}.OpenAPIModelName():        schema_vexplain_api_fleet_v1alpha1_EvidenceRowList(ref),
+		fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_EvidenceRowSummary(ref),
 		fleetv1alpha1.HubEvidence{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref),
 		fleetv1alpha1.HubEvidenceList{}.OpenAPIModelName():        schema_vexplain_api_fleet_v1alpha1_HubEvidenceList(ref),
 		fleetv1alpha1.LedgerEntry{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref),
@@ -1435,6 +1438,158 @@ func schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeatList(ref common.Refere
 		},
 		Dependencies: []string{
 			fleetv1alpha1.CollectorHeartbeat{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "EvidenceRow is one line of the fleet's evidence, as the hub reads it from its own records. Nobody writes it: the hub builds each row from the evidence it holds and serves it read-only, so there is no create, update or delete. A list without a field selector on type gives one row for each type of evidence, with a summary of its subjects. The fields to select by are added with the pull requests that fill them; kubectl get evidencerows -o wide shows the columns that the types' schemas ask for.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard object metadata.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ObjectMeta{}.OpenAPIModelName()),
+						},
+					},
+					"type": {
+						SchemaProps: spec.SchemaProps{
+							Description: "type is the type of the evidence that the row is about. Every row has one.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](253),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"summary": {
+						SchemaProps: spec.SchemaProps{
+							Description: "summary counts the subjects of the type, on the row of a type alone.",
+							Ref:         ref(fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName()),
+						},
+					},
+				},
+				Required: []string{"type"},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_EvidenceRowList(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "EvidenceRowList is a list of EvidenceRow.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"kind": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"apiVersion": {
+						SchemaProps: spec.SchemaProps{
+							Description: "APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"metadata": {
+						SchemaProps: spec.SchemaProps{
+							Description: "metadata is the standard list metadata.",
+							Default:     map[string]interface{}{},
+							Ref:         ref(v1.ListMeta{}.OpenAPIModelName()),
+						},
+					},
+					"summary": {
+						SchemaProps: spec.SchemaProps{
+							Description: "summary counts the subjects of the listed rows, when the list is of one type.",
+							Ref:         ref(fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName()),
+						},
+					},
+					"items": {
+						SchemaProps: spec.SchemaProps{
+							Description: "items are the rows.",
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.EvidenceRow{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.EvidenceRow{}.OpenAPIModelName(), fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName(), v1.ListMeta{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_EvidenceRowSummary(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "EvidenceRowSummary counts subjects, each once, by its worst record: stale, then partial, then current.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"current": {
+						SchemaProps: spec.SchemaProps{
+							Description: "current is the number of subjects whose records are all current.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"partial": {
+						SchemaProps: spec.SchemaProps{
+							Description: "partial is the number of subjects whose worst record is partial.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"stale": {
+						SchemaProps: spec.SchemaProps{
+							Description: "stale is the number of subjects whose worst record is stale.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"missing": {
+						SchemaProps: spec.SchemaProps{
+							Description: "missing is the number of subjects without a record; absent where nothing can be missing.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+				},
+			},
+		},
 	}
 }
 

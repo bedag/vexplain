@@ -29,7 +29,8 @@ var (
 	// SchemeBuilder adds the Go types to a scheme.
 	SchemeBuilder = runtime.NewSchemeBuilder(func(scheme *runtime.Scheme) error {
 		scheme.AddKnownTypes(SchemeGroupVersion, &HubEvidence{}, &HubEvidenceList{}, &Result{}, &ResultList{},
-			&LedgerEntry{}, &LedgerEntryList{}, &CollectorHeartbeat{}, &CollectorHeartbeatList{})
+			&LedgerEntry{}, &LedgerEntryList{}, &CollectorHeartbeat{}, &CollectorHeartbeatList{},
+			&EvidenceRow{}, &EvidenceRowList{})
 		metav1.AddToGroupVersion(scheme, SchemeGroupVersion)
 		return nil
 	})
