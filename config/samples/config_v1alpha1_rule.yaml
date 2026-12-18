@@ -55,12 +55,15 @@ kind: Rule
 metadata:
   name: vulnerability-facts                # a note: adds what the source says of each vulnerability, settles nothing
 spec:
+  # dyn(finding) lets the note compile over the schema of a collector from before knownExploitedSince, which then
+  # gives no day.
   condition: "true"
   propertiesExpression: >-
     {'severity': has(finding.severity) && finding.severity != '' ? string(finding.severity) : 'Unknown',
      'epss-permille': has(finding.epssPermille) ? string(finding.epssPermille) : 'unknown',
      'fix-state': has(finding.fixState) && finding.fixState != '' ? string(finding.fixState) : 'unknown',
-     'known-exploited': has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown'}
+     'known-exploited': has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown',
+     ?'known-exploited-since': dyn(finding).?knownExploitedSince.optMap(day, string(day))}
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule

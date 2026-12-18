@@ -76,6 +76,9 @@ type Match struct {
 	References []string `json:"references,omitempty"`
 	// KnownExploited is true when the source lists the vulnerability as known to be exploited.
 	KnownExploited bool `json:"knownExploited"`
+	// KnownExploitedSince is the day on which the source listed the vulnerability as known to be exploited, such as
+	// 2026-10-27. It is left out where the source names no day.
+	KnownExploitedSince string `json:"knownExploitedSince,omitempty"`
 	// EPSSPermille is the source's EPSS score of the vulnerability, the probability that it is exploited in the
 	// next 30 days, in per mille: floor(score x 1000), 0 to 1000. It is left out where the source has none.
 	EPSSPermille *int32 `json:"epssPermille,omitempty"`
