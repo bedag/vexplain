@@ -15,6 +15,16 @@ the kustomization of each part's manager:
 
 Then apply the install as before.
 
+A release does without the checkout: it carries `monitoring.yaml` beside `install.yaml`, with the same objects for both
+parts, and the alerts. Apply it after `install.yaml`, where the Prometheus Operator's CRDs are installed:
+
+```sh
+kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
+```
+
+The ClusterRoleBindings in it name the ClusterRole `vexplain-metrics-reader` of `install.yaml`. To change a limit of an
+alert, list the file as a resource of your own overlay ([design](design/metrics.md)).
+
 The pods of vexplain take scrapes from namespaces that carry the label `metrics: enabled`, and from no other. Label the
 namespace of your Prometheus:
 
@@ -27,6 +37,7 @@ What the Prometheus then reaches:
 | Pod | Port | How |
 |---|---|---|
 | the manager | `https` (8443) | HTTPS, with the token of the scraper's ServiceAccount |
+| the hub API server | `https` (443) | HTTPS, with the same token; only series that begin with `vexplain_` are kept |
 | `vexplain-agent` and `vexplain-mcp` | `metrics` (8444) | HTTPS, with the same token |
 | a collector | 8081 | plain HTTP, without a token |
 

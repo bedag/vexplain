@@ -117,6 +117,15 @@ CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `m
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
 ```
 
+**Monitoring.** A release also carries `monitoring.yaml`: the ServiceMonitors, the scraper's account and token, and the
+alerts, for both parts. Apply it after `install.yaml`, once the Prometheus Operator's CRDs are in the cluster, since
+`install.yaml` has to work without them. The namespace of your Prometheus needs the label `metrics=enabled`, or the pods
+refuse its scrapes ([metrics](docs/metrics.md)):
+
+```sh
+kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
+```
+
 **Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its
 resource, so an install upgraded in place keeps every object of the old resources, SBOM-sized evidence and the old
 heartbeat records among them, which no server serves or deletes any more. Once the release is applied, wipe the data

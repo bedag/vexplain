@@ -26,3 +26,5 @@ Dockerfile.cross
 # Kubeconfig might contain secrets
 *.kubeconfig
 
+# Output of make build-installer
+dist/

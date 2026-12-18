@@ -387,10 +387,11 @@ cd config/collectors && "$(KUSTOMIZE)" edit set image workloads=${WORKLOADS_IMG}
 endef
 
 .PHONY: build-installer
-build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate kustomize ## Generate install.yaml (CRDs and deployment) and monitoring.yaml (for a Prometheus Operator).
 	mkdir -p dist
 	$(set-images)
 	"$(KUSTOMIZE)" build config/default > dist/install.yaml
+	"$(KUSTOMIZE)" build config/monitoring > dist/monitoring.yaml
 
 ##@ Deployment
 

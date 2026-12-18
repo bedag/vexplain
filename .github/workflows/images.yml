@@ -62,13 +62,13 @@ jobs:
           # Used by the release step.
           printf '%s\n' "${args[@]}" > "$RUNNER_TEMP/make-args"
 
-      - name: Attach install.yaml to the release
+      - name: Attach install.yaml and monitoring.yaml to the release
         if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
           mapfile -t args < "$RUNNER_TEMP/make-args"
           make build-installer "${args[@]}"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/install.yaml --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/install.yaml dist/monitoring.yaml --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

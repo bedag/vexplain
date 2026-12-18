@@ -1,0 +1,22 @@
+# The hub's part of monitoring.yaml: config/prometheus-hub in the namespace and under the prefix and the label that the
+# hub's manager gives it (config/hub/part/manager). The ClusterRole that the binding names is install.yaml's, under its
+# prefix there.
+namespace: vexplain-hub
+namePrefix: vexplain-hub-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: hub
+  includeSelectors: true
+
+resources:
+- ../../prometheus-hub
+
+patches:
+- patch: |-
+    - op: replace
+      path: /roleRef/name
+      value: vexplain-metrics-reader
+  target:
+    kind: ClusterRoleBinding
+    name: metrics-scraper

@@ -36,10 +36,18 @@ import (
 // what the hub's triage servers need to what every manager gets.
 var defaultLines = map[string]string{"hub": "../../../prometheus-hub", "spoke": "../../../prometheus"}
 
+const httpsPort = "https"
+
 // renderMonitoring renders the default install with the [PROMETHEUS] line of each part in lines switched on, with the
 // kustomize that the Makefile pins, on a copy of config/ so that the working tree stays as it is. It returns the
 // rendered objects by kind and name.
 func renderMonitoring(t *testing.T, lines map[string]string) map[string]map[string]any {
+	t.Helper()
+	return renderConfig(t, "default", lines)
+}
+
+// renderConfig renders a directory of config/ the same way, with the same lines switched on.
+func renderConfig(t *testing.T, dir string, lines map[string]string) map[string]map[string]any {
 	t.Helper()
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
@@ -62,7 +70,7 @@ func renderMonitoring(t *testing.T, lines map[string]string) map[string]map[stri
 		require.NoError(t, os.WriteFile(file, []byte(on), 0o644))
 	}
 
-	out, err := exec.Command(kustomize, "build", filepath.Join(tmp, "default")).CombinedOutput()
+	out, err := exec.Command(kustomize, "build", filepath.Join(tmp, dir)).CombinedOutput()
 	require.NoError(t, err, string(out))
 
 	objects := map[string]map[string]any{}
@@ -171,9 +179,10 @@ func TestEachServiceMonitorFindsItsServices(t *testing.T) {
 		port     string
 		services []string
 	}{
-		"vexplain-hub-controller-manager": {"https", []string{"vexplain-hub-controller-manager-metrics-service"}},
-		"vexplain-controller-manager":     {"https", []string{"vexplain-controller-manager-metrics-service"}},
+		"vexplain-hub-controller-manager": {httpsPort, []string{"vexplain-hub-controller-manager-metrics-service"}},
+		"vexplain-controller-manager":     {httpsPort, []string{"vexplain-controller-manager-metrics-service"}},
 		"vexplain-hub-triage":             {"metrics", []string{"vexplain-agent", "vexplain-mcp"}},
+		"vexplain-hub-apiserver":          {httpsPort, []string{"vexplain-hub-apiserver"}},
 	} {
 		monitor := objects["ServiceMonitor/"+monitorName]
 		var spec struct {
@@ -209,6 +218,35 @@ func TestEachServiceMonitorFindsItsServices(t *testing.T) {
 		require.ElementsMatch(t, want.services, found, monitorName)
 		require.Equal(t, want.port, spec.Endpoints[0].Port, monitorName)
 	}
+}
+
+// TestTheMonitoringFileAddsWhatTheLinesAdd checks that what kustomize builds of config/monitoring, which a release
+// carries as monitoring.yaml, is, object by object, what the install with the [PROMETHEUS] lines switched on has and
+// the install without them lacks, and that the hub API server's ServiceMonitor keeps only vexplain's own series.
+func TestTheMonitoringFileAddsWhatTheLinesAdd(t *testing.T) {
+	off := renderConfig(t, "default", nil)
+	on := renderConfig(t, "default", defaultLines)
+	file := renderConfig(t, "monitoring", nil)
+
+	added := map[string]map[string]any{}
+	for key, object := range on {
+		if _, ok := off[key]; !ok {
+			added[key] = object
+		}
+	}
+	require.NotEmpty(t, added)
+	require.ElementsMatch(t, slices.Collect(maps.Keys(added)), slices.Collect(maps.Keys(file)))
+	for key, object := range added {
+		require.Equal(t, mustMarshal(t, object), mustMarshal(t, file[key]), key)
+	}
+	for key := range file {
+		require.NotContains(t, off, key, "install.yaml has it already")
+	}
+
+	monitor := file["ServiceMonitor/vexplain-hub-apiserver"]
+	require.Equal(t, "keep", at(t, monitor, "spec", "endpoints", 0, "metricRelabelings", 0, "action"))
+	require.Equal(t, "vexplain_.*", at(t, monitor, "spec", "endpoints", 0, "metricRelabelings", 0, "regex"))
+	require.Nil(t, at(t, monitor, "spec", "selector", "matchLabels"))
 }
 
 func mustMarshal(t *testing.T, object any) string {
