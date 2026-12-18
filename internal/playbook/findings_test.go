@@ -436,7 +436,7 @@ func TestKeyValuesAreText(t *testing.T) {
 			ev.Set(playbooktest.VulnerablePackages, findings)
 			got := f.judge(t, ev, image, deploymentRef(clusterA, "shop")).Verdicts
 			require.Len(t, got, 2)
-			require.Equal(t, map[string]string{id: tc.wantID, fixed: "true"}, got[1].Finding)
+			require.Equal(t, map[string]string{id: tc.wantID, fixed: isTrue}, got[1].Finding)
 		})
 	}
 }

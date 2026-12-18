@@ -165,7 +165,7 @@ var (
 	attestInput   = configv1alpha1.RuleInput{Name: "attest", Type: playbooktest.Attest}
 	presenceInput = configv1alpha1.RuleInput{Name: "presence", Type: playbooktest.Presence}
 	// answersInput is about a host, and needs key or keys.
-	answersInput = configv1alpha1.RuleInput{Name: "answers", Type: playbooktest.HostAnswers}
+	answersInput = configv1alpha1.RuleInput{Name: answersName, Type: playbooktest.HostAnswers}
 	// exploitationInput is the record about the vulnerability that the grants name as their advisory.
 	exploitationInput = configv1alpha1.RuleInput{
 		Name: "exploitation", Type: playbooktest.KnownExploited, Key: ptr.To("role.advisory"),
@@ -925,7 +925,7 @@ func TestKeysBindTheRecordsTheyName(t *testing.T) {
 	}
 	byHosts := answersInput
 	byHosts.Keys = ptr.To("exposure.hosts")
-	hosts := []configv1alpha1.RuleInput{{Name: "exposure", Type: exposure}, byHosts}
+	hosts := []configv1alpha1.RuleInput{{Name: exposureName, Type: exposure}, byHosts}
 	f := imageReview("exposed", "counted")
 	f.catalog.SetType(exposure, about(playbooktest.Deployment))
 	f.rules["exposed"] = ruleOf(configv1alpha1.RuleOutcomeFail, "answers.exists(a, a.internet)",

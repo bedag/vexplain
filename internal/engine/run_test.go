@@ -839,6 +839,9 @@ func TestARunLabelsWhatNeedsAction(t *testing.T) {
 	for _, res := range r.run(t, imageCVEs) {
 		gotLabels[res.Finding["vulnerabilityID"]+" on "+res.Resource.Name] = res.Labels[fleetv1alpha1.LabelNeedsAction]
 		require.Equal(t, res.DerivedLabels(), res.Labels)
+		if res.Finding["vulnerabilityID"] == "CVE-2" && res.Resource.Name == "shop" {
+			require.Equal(t, fleetv1alpha1.OutcomeFail, res.Outcome, "a finding that can wait is open all the same")
+		}
 	}
 	require.Equal(t, map[string]string{
 		"CVE-1 on shop": "Immediate", "CVE-2 on shop": "", "CVE-1 on shop-canary": "", "CVE-2 on shop-canary": "",

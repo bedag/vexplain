@@ -67,13 +67,22 @@ const (
 	scanner         = "scanner"
 	vulnerabilities = "vulnerabilities"
 	configSecrets   = "config-secrets"
+	// The label that the suite's Deployments select their pods by, and the vulnerability its findings are about.
+	labelApp         = "app"
+	exploitedCVE     = "CVE-2026-1111"
+	exploitedPackage = "pkg:deb/debian/openssl@3.0.13"
 	// The use case of the config-secrets collector, which ships beside it: its playbook, named as the collector, the
 	// rules that settle a ConfigMap, and the type that they read.
 	configSecretsUseCase = "collectors/config-secrets/use-case"
 	knownFormat          = "config-secret-known-format"
 	suspiciousName       = "config-secret-suspicious-name"
 	configSecretClean    = "config-secret-clean"
-	configSecretsType    = "ch.bedag.vexplain.config-secrets.v1alpha1"
+	// The playbook of what needs action, over the suite's own findings, and the sample Rules that it lists.
+	needsAction       = "e2e-needs-action"
+	knownExploited    = "known-exploited"
+	urgencyNotExposed = "urgency-not-exposed"
+	urgencyRated      = "urgency"
+	configSecretsType = "ch.bedag.vexplain.config-secrets.v1alpha1"
 	// leakyFails is the message of leaky's fail: its key, and the ID of gitleaks' rule that the credential matched.
 	leakyFails = "a value matches a known credential format: AWS_KEY (aws-access-token)"
 )
@@ -94,6 +103,14 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		// reads its results, has run.
 		DeferCleanup(kubectl, "", "delete", "namespace", teamC, "--ignore-not-found", "--wait=false")
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-k", configSecretsUseCase)
+		// The last spec also reads the results of what needs action: the playbook goes first, then its Rules and records.
+		DeferCleanup(standInGone, e2eSource, hubCluster)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, "-l",
+			fleetv1alpha1.LabelSource+"="+e2eSource)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", spokeServer.evidences, "-l",
+			clusterv1alpha1.LabelSource+"="+e2eSource)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "-f", sampleRules)
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", "playbooks.config.vexplain.bedag.ch", needsAction)
 		out, err := kubectl("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: "+teamC+"\n  labels:\n    "+
 			collectLabel+": \"true\"\n", "apply", "-f", "-")
 		Expect(err).NotTo(HaveOccurred(), out)
@@ -265,9 +282,13 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 				_, view := reportsRead(g, key)
 				g.Expect(view.Rows).To(ContainElement(reportsRow{Source: reports.Source, Policy: configSecrets,
 					Rule: knownFormat, Result: clusterv1alpha1.ResultFail, Message: leakyFails,
-					Properties: reportsProperties("ConfigMap/"+teamC+"/leaky", nil)}))
+					Properties: reportsProperties("ConfigMap/"+teamC+"/leaky", ratedBy("Immediate", knownFormat))}))
 			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
+
+		By("listing what needs action: leaky on both its resources, and nothing else of the use case")
+		Expect(listed(Default, configSecrets, "Immediate")).To(ConsistOf("leaky", "reader"))
+		Expect(listed(Default, configSecrets, "OutOfCycle")).To(BeEmpty())
 
 		By("reading every Evidence, Result and Report as JSON")
 		for _, resource := range []string{spokeServer.evidences, hubServer.evidences, "results.fleet.vexplain.bedag.ch",
@@ -278,34 +299,80 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}
 	})
 
+	It("lists an exploited vulnerability where something outside reaches the workload first", func() {
+		ctx := context.Background()
+		By("giving linked a Service with a node port, and leaving reader without one")
+		Expect(k8s.Create(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: teamC, Name: "linked"},
+			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: map[string]string{labelApp: "linked"},
+				Ports: []corev1.ServicePort{{Port: 80}}}})).To(Succeed())
+
+		By("playing a collector that finds an exploited vulnerability in an image that both run")
+		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
+			Produces: []configv1alpha1.ProducedType{declaring(findingsType, groupKind("vexplain.bedag.ch", "Image"))}})
+		found := record(findingsType, image, map[string]any{vulnerabilities: []any{map[string]any{
+			reportsVulnerabilityID: exploitedCVE, reportsPackageID: exploitedPackage, "knownExploited": true,
+			"cvss": []any{map[string]any{"version": "3.1", "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
+		}}}, deploymentInTeamC("linked"), deploymentInTeamC("reader"))
+		found.CoveragePercent = ptr.To[int32](100)
+		Expect(k8s.Create(ctx, inSpoke(found))).To(Succeed())
+
+		By("judging it with the sample's rules")
+		out, err := kubectl("", "apply", "-f", sampleRules)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(k8s.Create(ctx, &configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: needsAction},
+			Spec: configv1alpha1.PlaybookSpec{
+				Subject: groupKind("vexplain.bedag.ch", "Image"),
+				Report:  []configv1alpha1.GroupKind{groupKind("apps", "Deployment")},
+				Findings: &configv1alpha1.PlaybookFindings{Type: findingsType, Each: "vulnerabilities",
+					Key: []string{"vulnerabilityID", "packageID"}},
+				Rules: entries(knownExploited, urgencyNotExposed, urgencyRated),
+			}})).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(listed(g, needsAction, "Immediate")).To(ConsistOf("linked"))
+			g.Expect(listed(g, needsAction, "OutOfCycle")).To(ConsistOf("reader"))
+			g.Expect(verdicts(resultsOf(g, needsAction))).To(ContainElements(
+				And(HaveField("Resource", deploymentInTeamC("linked")), HaveField("Rule", knownExploited),
+					HaveField("Properties", Equal(ratedBy("Immediate", urgencyRated)))),
+				And(HaveField("Resource", deploymentInTeamC("reader")), HaveField("Rule", knownExploited),
+					HaveField("Properties", Equal(ratedBy("OutOfCycle", urgencyNotExposed))))))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+	})
+
 	It("holds a collector's findings open while it is out of reach, and settles them again once it is back", func() {
 		ctx := context.Background()
-		collector := "collectors.config.vexplain.bedag.ch/" + configSecrets
-		// The Collector takes the install's grace and no setting again, also when the spec fails on the way.
-		DeferCleanup(kubectl, "", "patch", collector, "--type=merge", "-p",
-			`{"spec":{"graceSeconds":null,"settings":null}}`)
+		away := []string{configSecrets, "network-reach"}
+		patch := func(collector, spec string) {
+			out, err := kubectl("", "patch", "collectors.config.vexplain.bedag.ch/"+collector, "--type=merge", "-p",
+				`{"spec":`+spec+`}`)
+			ExpectWithOffset(1, err).NotTo(HaveOccurred(), out)
+		}
+		// The Collectors take the install's grace and no setting again, also when the spec fails on the way.
+		for _, c := range away {
+			DeferCleanup(patch, c, `{"graceSeconds":null,"settings":null}`)
+		}
 
-		By("giving config-secrets the least grace, 120 seconds, which its heartbeat on the hub then holds")
-		out, err := kubectl("", "patch", collector, "--type=merge", "-p", `{"spec":{"graceSeconds":120}}`)
-		Expect(err).NotTo(HaveOccurred(), out)
-		Eventually(func(g Gomega) {
-			var beat fleetv1alpha1.CollectorHeartbeat
-			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(hubCluster, configSecrets)},
-				&beat)).To(Succeed())
-			g.Expect(beat.GraceSeconds).To(BeEquivalentTo(120))
-		}).WithTimeout(collectTimeout).Should(Succeed())
+		By("giving both the least grace, 120 seconds, which their heartbeats on the hub then hold")
+		for _, c := range away {
+			patch(c, `{"graceSeconds":120}`)
+			Eventually(func(g Gomega) {
+				var beat fleetv1alpha1.CollectorHeartbeat
+				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: fleetv1alpha1.HeartbeatName(hubCluster, c)}, &beat)).To(Succeed())
+				g.Expect(beat.GraceSeconds).To(BeEquivalentTo(120))
+			}).WithTimeout(collectTimeout).Should(Succeed())
+		}
 
-		By("giving it a setting that it doesn't take, which stops its stream and the renewals of its heartbeat")
-		out, err = kubectl("", "patch", collector, "--type=merge", "-p", `{"spec":{"settings":{"e2eUnknown":true}}}`)
-		Expect(err).NotTo(HaveOccurred(), out)
-		Eventually(func(g Gomega) {
-			var c configv1alpha1.Collector
-			g.Expect(k8s.Get(ctx, client.ObjectKey{Name: configSecrets}, &c)).To(Succeed())
-			ready := meta.FindStatusCondition(c.Status.Conditions, configv1alpha1.ConditionReady)
-			g.Expect(ready).NotTo(BeNil())
-			g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonSettingsInvalid))
-		}).WithTimeout(collectTimeout).Should(Succeed())
+		By("giving them a setting that they don't take, which stops their streams and the renewals of their heartbeats")
+		for _, c := range away {
+			patch(c, `{"settings":{"e2eUnknown":true}}`)
+			Eventually(func(g Gomega) {
+				var collector configv1alpha1.Collector
+				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: c}, &collector)).To(Succeed())
+				ready := meta.FindStatusCondition(collector.Status.Conditions, configv1alpha1.ConditionReady)
+				g.Expect(ready).NotTo(BeNil())
+				g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+				g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonSettingsInvalid))
+			}).WithTimeout(collectTimeout).Should(Succeed())
+		}
 
 		By("waiting for leaky's results to be held open once its records' heartbeat is stale")
 		Eventually(func(g Gomega) {
@@ -317,14 +384,24 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 				held[i] = v
 			}
 			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(held...))
+			// Nobody knows whether reader is reached, so it counts as reached, and both results say that it is assumed.
+			assumed := ratedBy("Immediate", urgencyRated)
+			assumed[fleetv1alpha1.PropertyUrgencyMissingEvidence] = evidence.TypeExposure
+			g.Expect(listed(g, needsAction, "Immediate")).To(ConsistOf("linked", "reader"))
+			g.Expect(verdicts(resultsOf(g, needsAction))).To(ContainElements(
+				And(HaveField("Resource", deploymentInTeamC("linked")), HaveField("Properties", Equal(assumed))),
+				And(HaveField("Resource", deploymentInTeamC("reader")), HaveField("Properties", Equal(assumed)))))
 		}).WithTimeout(4 * time.Minute).Should(Succeed())
 
-		By("taking the setting away again")
-		out, err = kubectl("", "patch", collector, "--type=merge", "-p", `{"spec":{"settings":null}}`)
-		Expect(err).NotTo(HaveOccurred(), out)
+		By("taking the settings away again")
+		for _, c := range away {
+			patch(c, `{"settings":null}`)
+		}
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, configSecrets))).To(ContainElements(leakyAs(fleetv1alpha1.OutcomeFail,
 				knownFormat, leakyFails)))
+			g.Expect(listed(g, needsAction, "Immediate")).To(ConsistOf("linked"))
+			g.Expect(listed(g, needsAction, "OutOfCycle")).To(ConsistOf("reader"))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 })
@@ -368,7 +445,7 @@ func linkedImage() fleetv1alpha1.ObjectRef {
 // linkedDeployment returns the Deployment name in team-c, which runs the planted image linked by its digest, and takes
 // its environment from envFrom.
 func linkedDeployment(name string, envFrom ...corev1.EnvFromSource) *appsv1.Deployment {
-	labels := map[string]string{"app": name}
+	labels := map[string]string{labelApp: name}
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: teamC, Name: name},
 		Spec: appsv1.DeploymentSpec{
@@ -424,11 +501,33 @@ func configMapInTeamC(name string) fleetv1alpha1.ObjectRef {
 	return fleetv1alpha1.ObjectRef{Cluster: ptr.To(hubCluster), Kind: "ConfigMap", Namespace: ptr.To(teamC), Name: name}
 }
 
+// listed returns the names of the resources whose results of the playbook need action at the urgency, by the label
+// alone.
+func listed(g Gomega, playbook, urgency string) []string {
+	var list fleetv1alpha1.ResultList
+	g.ExpectWithOffset(1, k8s.List(context.Background(), &list, client.MatchingLabels{
+		fleetv1alpha1.LabelPlaybook: playbook, fleetv1alpha1.LabelNeedsAction: urgency})).To(Succeed())
+	names := make([]string, len(list.Items))
+	for i, r := range list.Items {
+		names[i] = r.Resource.Name
+	}
+	return names
+}
+
+// ratedBy are the properties of a result that needs action at the urgency that the rule gave.
+func ratedBy(urgency, rule string) map[string]string {
+	return map[string]string{fleetv1alpha1.PropertyUrgency: urgency, fleetv1alpha1.PropertyUrgencyRule: rule}
+}
+
 // onConfigMap returns what a result of config-secrets says about the ConfigMap name in team-c, on the ConfigMap itself:
-// no properties, since the use case's rules set none.
+// no properties, but for how soon to act where the rule that settles it says so.
 func onConfigMap(name string, outcome fleetv1alpha1.Outcome, rule, message string) verdict {
-	return verdict{Subject: configMapInTeamC(name), Resource: configMapInTeamC(name), Outcome: outcome, Rule: rule,
+	v := verdict{Subject: configMapInTeamC(name), Resource: configMapInTeamC(name), Outcome: outcome, Rule: rule,
 		Message: message}
+	if rule == knownFormat && outcome == fleetv1alpha1.OutcomeFail {
+		v.Properties = ratedBy("Immediate", knownFormat)
+	}
+	return v
 }
 
 // leakyAs returns what the results of config-secrets say about the ConfigMap leaky, on each resource that its record

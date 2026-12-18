@@ -64,7 +64,7 @@ const (
 )
 
 // cve is the finding that the image's findings list, as a result holds its key.
-var cve = map[string]string{"vulnerabilityID": "CVE-2026-1111", "packageID": "pkg:deb/debian/openssl@3.0.13"}
+var cve = map[string]string{reportsVulnerabilityID: exploitedCVE, reportsPackageID: exploitedPackage}
 
 // The engine runs in the hub controller from the install: it reads the hub's Evidence, judges each subject with the
 // playbooks, and keeps the results in the hub API server. The fixtures are records of the hub's own cluster, which the
@@ -111,7 +111,7 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 				"rules": []any{map[string]any{"verbs": verbs, "resources": resources}}}
 		}
 		grantsOfBroad = inSpoke(record(grantsType, role("broad"), grants(false, []string{"*"}, []string{"*"})))
-		findings := record(findingsType, image, map[string]any{"vulnerabilities": []any{cve}})
+		findings := record(findingsType, image, map[string]any{vulnerabilities: []any{cve}})
 		findings.CoveragePercent = ptr.To[int32](100)
 		for _, e := range []*clusterv1alpha1.SpokeEvidence{
 			inSpoke(record(grantsType, role("viewer"),

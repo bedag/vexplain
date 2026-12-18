@@ -14,9 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package playbook holds a playbook's semantics: it compiles a Playbook with its Rules into a plan, which the engine runs
-// once per subject. It knows no Kubernetes client: the platform's kinds, the collectors' types, the places of the fleet
-// and the records reach it through its interfaces, so that its semantics are tested without any server.
 package playbook
 
 import (
@@ -78,7 +75,13 @@ func (u urgency) or(other urgency) urgency {
 	return u
 }
 
-// moreUrgent returns the more urgent of two steps.
+// moreUrgent returns the more urgent of two steps. A step that isn't known counts as none, the least urgent.
 func moreUrgent(a, b configv1alpha1.RuleUrgency) configv1alpha1.RuleUrgency {
-	return urgencies[min(slices.Index(urgencies, a), slices.Index(urgencies, b))]
+	rank := func(s configv1alpha1.RuleUrgency) int {
+		if i := slices.Index(urgencies, s); i >= 0 {
+			return i
+		}
+		return len(urgencies) - 1
+	}
+	return urgencies[min(rank(a), rank(b))]
 }

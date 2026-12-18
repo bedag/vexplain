@@ -443,6 +443,14 @@ spec:
 			v := &playbook.Spec.Triage.Validations[i]
 			v.Expression = strings.ReplaceAll(v.Expression, strconv.Quote("advisories__fetch"), strconv.Quote(fetchTool))
 		}
+		// A rule of the suite's own in front of the sample's two, as a site puts one there, so that every finding is urgent.
+		urgent := &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: "e2e-triage-urgent"},
+			Spec: configv1alpha1.RuleSpec{Condition: "true", UrgencyExpression: ptr.To("'Immediate'")}}
+		DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, urgent))).To(Succeed()) })
+		Expect(k8s.Create(ctx, urgent)).To(Succeed())
+		front := slices.IndexFunc(playbook.Spec.Rules,
+			func(r configv1alpha1.PlaybookRule) bool { return r.Rule == urgencyNotExposed })
+		playbook.Spec.Rules = slices.Insert(playbook.Spec.Rules, front, configv1alpha1.PlaybookRule{Rule: urgent.Name})
 		Expect(k8s.Patch(ctx, playbook, client.MergeFrom(before))).To(Succeed())
 		samples := []string{"-f", sampleRules, "-f", samplePlaybook}
 		_, err = kubectl("", append([]string{"wait", "--for=condition=Ready", "--timeout=120s"}, samples...)...)
@@ -496,6 +504,21 @@ spec:
 			}
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
+		needAction := func(g Gomega) []string {
+			var list fleetv1alpha1.ResultList
+			g.Expect(k8s.List(ctx, &list, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: sampleCVEs,
+				fleetv1alpha1.LabelNeedsAction: "Immediate"})).To(Succeed())
+			var ids []string
+			for _, r := range list.Items {
+				if id := r.Finding["vulnerabilityID"]; r.Subject.Name == images[0] && (id == pass || id == fail) {
+					ids = append(ids, id+" on "+*r.Resource.Cluster)
+				}
+			}
+			return ids
+		}
+		Expect(needAction(Default)).To(ConsistOf(pass+" on "+hubCluster, pass+" on "+remoteCluster,
+			fail+" on "+hubCluster, fail+" on "+remoteCluster))
+
 		By("confirming the proposal to pass with a Verdict that states VEX's status, and finding the pass on each cluster")
 		fixed := "Checked against the distribution's advisory, which names the installed version as fixed."
 		out, err = kubectl(fmt.Sprintf(`apiVersion: triage.vexplain.bedag.ch/v1alpha1
@@ -520,6 +543,7 @@ spec:
 			for cluster, c := range clusters {
 				g.Expect(sampleRow(g, c, pass)).To(Equal(passedRow), "on %s", cluster)
 			}
+			g.Expect(needAction(g)).To(ConsistOf(fail+" on "+hubCluster, fail+" on "+remoteCluster))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		By("giving the triage collector the least grace, 120 seconds, which its heartbeat on the hub then holds")
@@ -750,7 +774,7 @@ spec:
 // triageDeployment returns the Deployment name in team-t, which runs the image of the digest and reads the Secret
 // e2e-triage-secret into its environment.
 func triageDeployment(name, digest string) *appsv1.Deployment {
-	labels := map[string]string{"app": name}
+	labels := map[string]string{labelApp: name}
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: teamT, Name: name},
 		Spec: appsv1.DeploymentSpec{

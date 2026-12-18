@@ -69,11 +69,11 @@ func packageRemoved() configv1alpha1.RuleSpec {
 	}
 }
 
-func exposedToInternet() configv1alpha1.RuleSpec {
+func urgencyNotExposed() configv1alpha1.RuleSpec {
 	return configv1alpha1.RuleSpec{
-		Inputs:               []configv1alpha1.RuleInput{exposure},
-		Condition:            "exposure.external.exposed",
-		PropertiesExpression: ptr.To("{'urgency': 'high'}"),
+		Inputs:            []configv1alpha1.RuleInput{exposure},
+		Condition:         "!exposure.external.exposed",
+		UrgencyExpression: ptr.To("finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"),
 	}
 }
 
@@ -109,7 +109,7 @@ func mustCompile(t *testing.T, rule configv1alpha1.RuleSpec, decls rules.Declara
 func TestCompileAcceptsTheDesignsRules(t *testing.T) {
 	for name, rule := range map[string]configv1alpha1.RuleSpec{
 		"package-removed":     packageRemoved(),
-		"exposed-to-internet": exposedToInternet(),
+		"urgency-not-exposed": urgencyNotExposed(),
 		"read-only":           readOnly(),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -190,7 +190,7 @@ func TestCompileRefusesWhatCannotRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rule, decls := exposedToInternet(), rules.Declarations{Finding: true}
+			rule, decls := urgencyNotExposed(), rules.Declarations{Finding: true}
 			rule.MessageExpression = ptr.To("'exposed'")
 			tc.change(&rule, &decls)
 			_, err := rules.Compile(rule, decls)
