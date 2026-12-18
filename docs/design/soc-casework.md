@@ -1,7 +1,9 @@
 # vexplain: the SOC's casework
 
-- **Status:** written on 2026-12-17 from the owner's design session of that day; waits for the owner's approval. What
-  the session agreed is written as it was agreed. Statements marked **[call]** are the designer's proposals.
+- **Status:** approved by the owner on 2026-12-17, from the owner's design session of that day and the review that
+  followed. Statements marked **[call]** were the designer's proposals. The owner approved them with the design, so they
+  stand, and they are the first candidates to revisit. It is built by the plan in
+  [docs/plans](../plans/2026-12-18-soc-casework.md).
 - **Part of:** the [architecture](architecture.md); it builds on the [triage plane](triage-plane.md), and on the labels
   of the [fleet view](fleet-view.md) and of [what needs action](needs-action.md).
 - **Covers:** how an analyst works on the fleet's findings through `vexplain-mcp`, with an agent of their own: signing

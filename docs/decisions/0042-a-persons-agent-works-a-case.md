@@ -1,6 +1,6 @@
 # 0042 A person's own agent can work a case
 
-- **Status:** Proposed on 2026-12-17, from the owner's design session on the SOC's casework. It changes
+- **Status:** Accepted on 2026-12-17, from the owner's design session on the SOC's casework. It changes
   [0016](0016-a2a-dispatch-for-triage.md): not every case is handed out over A2A.
 - **Design:** [the SOC's casework](../design/soc-casework.md), section 9.
 

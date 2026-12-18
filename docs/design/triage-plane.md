@@ -3,8 +3,8 @@
 - **Status:** approved by the owner on 2026-12-04. Phase 7 builds it, by the plan in [docs/plans](../plans/2026-12-04-v1-phase7-triage-plane.md).
   Its revision of 2026-12-13, from the owner's design session on the triage collector, was approved by the owner that
   day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22. Its
-  revision of 2026-12-17, from the owner's design session on [the SOC's casework](soc-casework.md), waits for the
-  owner's approval: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
+  revision of 2026-12-17, from the owner's design session on [the SOC's casework](soc-casework.md), was approved by
+  the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.

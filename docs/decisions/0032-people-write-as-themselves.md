@@ -1,6 +1,6 @@
 # 0032 People sign in to `vexplain-mcp`, and write through it as themselves
 
-- **Status:** Proposed on 2026-12-17, from the owner's design session on the SOC's casework. It changes
+- **Status:** Accepted on 2026-12-17, from the owner's design session on the SOC's casework. It changes
   [0015](0015-mcp-deployment-and-collector-boundary.md): a person's view is no longer read-only.
 - **Design:** [the SOC's casework](../design/soc-casework.md), sections 4 and 6.
 

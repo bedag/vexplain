@@ -1,6 +1,6 @@
 # 0033 A person says yes in their own client before `vexplain-mcp` writes
 
-- **Status:** Proposed on 2026-12-17, from the owner's design session on the SOC's casework. It builds on
+- **Status:** Accepted on 2026-12-17, from the owner's design session on the SOC's casework. It builds on
   [0032](0032-people-write-as-themselves.md).
 - **Design:** [the SOC's casework](../design/soc-casework.md), sections 6.2, 6.3 and 10.
 

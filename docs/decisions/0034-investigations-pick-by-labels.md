@@ -1,6 +1,6 @@
 # 0034 An Investigation picks its results by labels, and narrows them with CEL
 
-- **Status:** Proposed on 2026-12-17, from the owner's design session on the SOC's casework. It builds on
+- **Status:** Accepted on 2026-12-17, from the owner's design session on the SOC's casework. It builds on
   [0031](0031-labels-that-find-results.md) and [0041](0041-one-label-for-what-needs-action.md).
 - **Design:** [the SOC's casework](../design/soc-casework.md), section 7.1.
 
