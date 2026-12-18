@@ -142,12 +142,12 @@ func (d *declarations) types() []string {
 // stale or it is past its maximum age, else Partial where it covers less than all of its subject, and else Current.
 func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceState {
 	d.mu.Lock()
+	defer d.mu.Unlock() // so that the maximum age and the freshness come from the same heartbeats
 	if !d.due.IsZero() && !now.Before(d.due) {
 		// An entry went stale since the catalog last looked, and with it, maybe, the maximum age that it gave.
 		d.catalog.Tick(now)
 		d.plan(now)
 	}
-	d.mu.Unlock()
 	current, _ := playbook.Current(r.evidenceType, playbook.Record{Source: r.source, Cluster: r.cluster, Time: r.made},
 		now, d.catalog.MaxAge, func(source, cluster string) bool { return d.catalog.Fresh(source, cluster, now) })
 	switch {
