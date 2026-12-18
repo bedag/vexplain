@@ -1,6 +1,7 @@
 # What the hub's part adds to config/prometheus: the alerts, and a ServiceMonitor for vexplain-mcp and
-# vexplain-agent, which only the hub runs. It lies beside config/prometheus, since kustomize refuses a directory that takes its own parent as a
-# resource. The hub's manager names it in its [PROMETHEUS] section (config/hub/part/manager), commented out.
+# vexplain-agent, which only the hub runs. It lies beside config/prometheus, since kustomize refuses a
+# directory that takes its own parent as a resource. The hub's manager names it in its [PROMETHEUS] section
+# (config/hub/part/manager), commented out.
 resources:
 - ../prometheus
 - monitor.yaml

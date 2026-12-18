@@ -124,7 +124,8 @@ The alerts are in the PrometheusRule `vexplain-hub-alerts`, which the hub's part
 `warning`, and each links to its section here. The text of an alert names the cluster, the playbook or the object
 that it is about. Where one cause explains another, only the cause is told: a Spoke or a Collector that isn't Ready
 silences what gets old because of it, and a ModelConfig or an MCPServer that isn't Ready silences its failing calls.
-The commands run against the hub, and the log is that of the hub's manager:
+The commands run against the hub, except where one says `--context <cluster>`: a Collector lives on its own cluster,
+and its status, the refusals among it, is there. The log is that of the hub's manager:
 
 ```sh
 kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager
@@ -139,7 +140,7 @@ Look at the Spokes and the Collectors, then at the log of the hub's manager for 
 
 ```sh
 kubectl get spokes -o wide
-kubectl get collectors
+kubectl --context <cluster> get collectors
 ```
 
 A Spoke or a Collector that isn't Ready is told by [VexplainNotReady](#vexplainnotready) and not here, so a cluster
@@ -164,8 +165,7 @@ kubectl get collector vulnerabilities -o yaml
 ```
 
 Look at `status.feeds` for the time that its database was built. If it is old, look at how the collector reaches its
-source. If the database is new, the log of the
-hub's manager says which answers fail to be renewed.
+source. If the database is new, the log of the hub's manager says which answers fail to be renewed.
 
 ### VexplainNotReady
 
@@ -175,6 +175,8 @@ isn't in effect, or its last change wasn't picked up. The alert names its kind, 
 ```sh
 kubectl describe <kind> <name>
 ```
+
+For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`.
 
 The message of its `Ready` condition says why. A Playbook that isn't Ready judges nothing, and its findings are not on
 the list of what needs action. A broken Rule makes the Playbooks that use it not Ready, so several alerts may come
@@ -192,15 +194,15 @@ kubectl get resourcereports -A
 kubectl get clusterresourcereports
 ```
 
-On the hub, this lists the playbook's results on the cluster:
+On the hub, this lists the playbook's results on the cluster that are errors:
 
 ```sh
 kubectl get results.fleet.vexplain.bedag.ch \
-  -l fleet.vexplain.bedag.ch/playbook=<playbook>,fleet.vexplain.bedag.ch/cluster=<cluster>
+  -l fleet.vexplain.bedag.ch/playbook=<playbook>,fleet.vexplain.bedag.ch/cluster=<cluster> \
+  -o jsonpath='{range .items[?(@.outcome=="error")]}{.metadata.name}{"\t"}{.message}{"\n"}{end}'
 ```
 
- If the Playbook or a Rule it
-uses isn't Ready, that is the cause and [VexplainNotReady](#vexplainnotready) says so.
+If the Playbook or a Rule it uses isn't Ready, that is the cause and [VexplainNotReady](#vexplainnotready) says so.
 
 ### VexplainRecordRefused
 
@@ -209,7 +211,7 @@ last day. Nothing about the record's subject is known until it is taken. The hub
 10 minutes, so the alert goes on until the record is taken or stops being offered.
 
 ```sh
-kubectl get collector <name> -o jsonpath='{.status.refusals}'
+kubectl --context <cluster> get collector <name> -o jsonpath='{.status.refusals}'
 ```
 
 `status.refusals` names the type and the reason. If it is empty, the log of the hub's manager does. A record that is
@@ -270,8 +272,8 @@ kubectl describe mcpserver <name>
 ```
 
 Each error is in the ledger of the run that called the tool, as `kubectl get ledgerentries.fleet.vexplain.bedag.ch`
-shows; [triage](triage.md) says how to find a run's entries. The alert names the MCPServer, empty for `vexplain-mcp`'s
-own tools, and the tool.
+shows; [triage](triage.md) says how to find a run's entries. The alert names the MCPServer and the tool. For
+`vexplain-mcp`'s own tools it has no `name`, and the errors are in the log of `vexplain-mcp`.
 
 ## Recorded series
 
@@ -326,8 +328,9 @@ fixed, or set it as long as the fix will take.
 
 Its Spoke isn't Ready while it is off, and [VexplainNotReady](#vexplainnotready) fires after 15 minutes. Mute the
 alerts of that `cluster` in Alertmanager for those hours, with a recurring mute timing for the route that sends them.
-The other alerts of that cluster are held back by the Spoke that isn't Ready, so the mute only needs to cover
-`VexplainNotReady`.
+Only VexplainOutOfDate is held back by the Spoke that isn't Ready. VexplainNotJudged and the two Action alerts go
+quiet because the hub leaves out the count of what needs action while the Spoke isn't Ready. A night refuses no
+records, and the Collectors' series go with their stopped workers. So the mute only needs to cover `VexplainNotReady`.
 
 ## What the counts can't say
 
