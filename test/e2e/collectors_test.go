@@ -337,7 +337,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 					HaveField("Properties", Equal(ratedBy("OutOfCycle", urgencyNotExposed))))))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
-		By("finding the hub's metrics as the selector and the reports say")
+		By("finding the hub's metrics as the selector and the hub's Results say")
 		Eventually(func(g Gomega) {
 			families := scrape(g, hubManager+"-metrics-service", 8443)
 			needing := needingActionTold(families, hubCluster)
@@ -345,25 +345,14 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 			g.Expect(needing).To(HaveKeyWithValue(needsAction+"/OutOfCycle",
 				float64(len(listed(g, needsAction, "OutOfCycle")))))
 
-			var namespaced clusterv1alpha1.ResourceReportList
-			g.Expect(k8s.List(ctx, &namespaced)).To(Succeed())
-			var cluster clusterv1alpha1.ClusterResourceReportList
-			g.Expect(k8s.List(ctx, &cluster)).To(Succeed())
-			summed := map[string]float64{}
-			add := func(s clusterv1alpha1.ReportSummary) {
-				for outcome, n := range map[string]*int32{"pass": s.Pass, "fail": s.Fail, "warn": s.Warn, "error": s.Error,
-					"skip": s.Skip} {
-					summed[outcome] += float64(ptr.Deref(n, 0))
-				}
-			}
-			for _, r := range namespaced.Items {
-				add(r.Summary)
-			}
-			for _, r := range cluster.Items {
-				add(r.Summary)
+			var held fleetv1alpha1.ResultList
+			g.Expect(k8s.List(ctx, &held, client.MatchingLabels{fleetv1alpha1.LabelCluster: hubCluster})).To(Succeed())
+			counted := map[string]float64{}
+			for _, r := range held.Items {
+				counted[string(r.Outcome)]++
 			}
 			told, _ := resultsTold(families, hubCluster)
-			for outcome, n := range summed {
+			for outcome, n := range counted {
 				g.Expect(told).To(HaveKeyWithValue(outcome, n), "the results told as %s", outcome)
 			}
 		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())

@@ -132,8 +132,10 @@ vexplain_results{playbook="container-cves", cluster="cluster-a", outcome="error"
 | whether a rule hides more than it used to | `outcome="skip"`, by rule |
 | what couldn't be judged | `outcome="error"` |
 
-- **It counts results,** not findings or images, as the summaries of the reports do. So anyone can check a cluster's
-  total against its reports. One vulnerability in an image that 200 workloads run counts 200 times.
+- **It counts the results that the hub holds,** not findings or images. One vulnerability in an image that 200
+  workloads run counts 200 times. A report's summary counts the same results, but some have no report: those of a
+  namespace that is gone or ending, of a kind that the cluster can't place, or one that the cluster refused. So a
+  cluster's total can be larger than what its reports add up to.
 - **`rule` is the one that the result names:** the rule that decided, the one that couldn't run and so holds the finding
   open, or the one that failed. It is empty where no rule settled the finding. When a collector stops, what is open
   grows under the rule that lacks its evidence.
@@ -432,8 +434,8 @@ flowchart LR
   playbook or a Spoke is gone. What needs action is missing during each kind of outage, until all is judged again. It
   isn't missing for a cluster that never had the collector, and reads 0 for a playbook without an urgency.
 - **On kind, with a Prometheus:** a plain install raises no alert, and without the right to read one cluster's evidence,
-  `VexplainOutOfDate` fires for that cluster alone. In the end-to-end suite, a cluster's counts equal the summaries of
-  its reports, and the Spoke of a stopped cluster reads 0.
+  `VexplainOutOfDate` fires for that cluster alone. In the end-to-end suite, a cluster's counts equal the hub's own
+  Results of that cluster, by outcome, and the Spoke of a stopped cluster reads 0.
 
 ## 14. Left to the builder
 
