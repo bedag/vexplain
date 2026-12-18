@@ -79,7 +79,9 @@ To follow the fleet over weeks, look at:
 A missing series means that the hub can't tell, and 0 means that there is none. `vexplain_results` is missing for a
 playbook that the hub hasn't read yet, and stays told while a cluster is out of reach. `vexplain_results_needing_action`
 goes for that cluster, since findings that somebody passed count as open again then, and is back once everything there
-has been judged. Whoever does without a collector for good deletes it, since no finding is told while it is away.
+has been judged. Whoever does without a collector for good deletes it, since no finding is told while it is away. A
+single run of the hub that keeps failing, for any reason but a refused result, leaves something unjudged everywhere:
+then `vexplain_results_needing_action` goes for every cluster until it succeeds, and so do the alerts that read it.
 
 ### When each part was last up to date
 
