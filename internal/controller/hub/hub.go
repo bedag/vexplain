@@ -108,10 +108,30 @@ type Hub struct {
 }
 
 // heldBeat is what the catalog holds of a heartbeat: its version, and the names of the entries that it gave, one per
-// stream.
+// stream, and its last sign of life.
 type heldBeat struct {
 	version string
 	names   []string
+	beat    Beat
+}
+
+// Beat is the last sign of life of a collector, as its heartbeat says.
+type Beat struct {
+	Cluster, Collector string
+	Role               configv1alpha1.CollectorRole
+	// Time is the oldest renewal of its streams, or when the heartbeat was made if that is later.
+	Time time.Time
+}
+
+// Beats returns the last sign of life of each collector whose heartbeat the hub holds. The cluster is the heartbeat's
+// own, also for the hub's own collectors, which Options.Beat tells as "".
+func (h *Hub) Beats() []Beat {
+	var out []Beat
+	h.beats.Range(func(_, v any) bool {
+		out = append(out, v.(heldBeat).beat)
+		return true
+	})
+	return out
 }
 
 // New returns a Hub that runs the engine in mgr, through opts.
@@ -400,7 +420,12 @@ func (h *Hub) beat(ctx context.Context, b *fleetv1alpha1.CollectorHeartbeat) {
 			h.opts.Beat(e.Source, e.Cluster, e.Time)
 		}
 	}
-	h.beats.Store(b.Name, heldBeat{version: b.ResourceVersion, names: names})
+	last, _ := b.OldestRenewal()
+	if made := b.CreationTimestamp.Time; last.Before(made) {
+		last = made
+	}
+	h.beats.Store(b.Name, heldBeat{version: b.ResourceVersion, names: names, beat: Beat{Cluster: b.Cluster,
+		Collector: b.Collector, Role: configv1alpha1.CollectorRole(b.Labels[fleetv1alpha1.LabelRole]), Time: last}})
 }
 
 // forget takes the entries of the heartbeat of name out of the catalog, once it went.

@@ -860,7 +860,12 @@ func TestTheMCPRoleHoldsWhatVexplainMCPUses(t *testing.T) {
 		}
 		// The manager reads the submissions and deletes a deleted Assessment's entries; vexplain-mcp alone writes the ledger.
 		require.NotContains(t, verbsOn(role.Rules, groupHub, ledgerEntries), verbCreate, name)
-		require.Empty(t, verbsOn(role.Rules, groupConfig, "mcpservers"), name)
+		// The hub's manager alone reads the MCPServers, for the metrics.
+		if name == clusterRoleHub {
+			require.ElementsMatch(t, []string{verbList, "watch"}, verbsOn(role.Rules, groupConfig, "mcpservers"), name)
+		} else {
+			require.Empty(t, verbsOn(role.Rules, groupConfig, "mcpservers"), name)
+		}
 	}
 }
 

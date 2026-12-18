@@ -1,0 +1,237 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package metrics tells Prometheus what the hub's manager knows of its own configuration, from memory alone: a scrape
+// calls no API server and waits for no cache.
+package metrics
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+)
+
+// Only the hub's manager reads the MCPServers, so the marker stands here and not with the agent's.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=mcpservers,verbs=list;watch
+
+const (
+	labelCluster = "cluster"
+	labelName    = "name"
+)
+
+var (
+	readyDesc = prometheus.NewDesc("vexplain_ready",
+		"1 when the object's Ready condition is True for its latest generation, else 0.",
+		[]string{"kind", labelName, labelCluster}, nil)
+	refusedDesc = prometheus.NewDesc("vexplain_records_refused_total",
+		"Records of the collector that its cluster's manager refused, or that the hub didn't copy.",
+		[]string{labelCluster, labelName}, nil)
+	upToDateDesc = prometheus.NewDesc("vexplain_up_to_date_timestamp_seconds",
+		"When the part of the picture was last up to date.", []string{"part", labelCluster, labelName}, nil)
+	awaitedDesc = prometheus.NewDesc("vexplain_verdict_awaited_since_timestamp_seconds",
+		"When the oldest proposal of the playbook that waits for a person's Verdict was made.",
+		[]string{"playbook"}, nil)
+)
+
+// Options are what a scrape reads, all of it in memory. A later task adds a field for each part.
+type Options struct {
+	// Reader is the manager's cache: Spokes, Rules, Playbooks, ModelConfigs, MCPServers and Assessments.
+	Reader client.Reader
+	// Registry holds what the hub last read of each cluster's Collectors.
+	Registry *clusters.Registry
+	// Beats tells the last sign of life of every collector; nil: none is told.
+	Beats func() []hub.Beat
+	// Now is the clock; nil: time.Now.
+	Now func() time.Time
+}
+
+// Metrics is a prometheus.Collector and a runnable of the leader.
+type Metrics struct {
+	o     Options
+	start atomic.Pointer[time.Time] // when the leader began; nil before
+}
+
+// New returns the collector of o.
+func New(o Options) *Metrics { return &Metrics{o: o} }
+
+// SetupWithManager asks the manager's cache for the informer of each kind, so that the manager has synced them before
+// it starts m, and adds m.
+func (m *Metrics) SetupWithManager(mgr ctrl.Manager) error {
+	for _, obj := range []client.Object{&configv1alpha1.Spoke{}, &configv1alpha1.Rule{}, &configv1alpha1.Playbook{},
+		&configv1alpha1.ModelConfig{}, &configv1alpha1.MCPServer{}, &triagev1alpha1.Assessment{}} {
+		if _, err := mgr.GetCache().GetInformer(context.Background(), obj); err != nil {
+			return fmt.Errorf("watch %T for the metrics: %w", obj, err)
+		}
+	}
+	return mgr.Add(m)
+}
+
+// NeedLeaderElection makes m run on the leader alone, whose memory holds what the metrics tell.
+func (m *Metrics) NeedLeaderElection() bool { return true }
+
+// Start keeps m in controller-runtime's registry until ctx ends.
+func (m *Metrics) Start(ctx context.Context) error {
+	now := time.Now()
+	if m.o.Now != nil {
+		now = m.o.Now()
+	}
+	m.start.Store(&now)
+	if err := ctrlmetrics.Registry.Register(m); err != nil {
+		return fmt.Errorf("register the hub's metrics: %w", err)
+	}
+	<-ctx.Done()
+	ctrlmetrics.Registry.Unregister(m)
+	return nil
+}
+
+// Describe sends the descriptors of the series.
+func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
+	ch <- readyDesc
+	ch <- awaitedDesc
+	ch <- refusedDesc
+	ch <- upToDateDesc
+}
+
+// Collect reads memory alone. A kind that can't be listed is logged and left out, since controller-runtime fails the
+// whole scrape when one collector errors.
+func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
+	ctx := context.Background()
+	m.ready(ctx, ch)
+	m.awaited(ctx, ch)
+	m.collectors(ch)
+	m.silent(ch)
+}
+
+// list fills list from the reader without copying what it holds: nothing of it is changed.
+func (m *Metrics) list(ctx context.Context, list client.ObjectList) error {
+	if err := m.o.Reader.List(ctx, list, client.UnsafeDisableDeepCopy); err != nil {
+		logf.FromContext(ctx).Error(err, "list for the metrics", "list", fmt.Sprintf("%T", list))
+		return err
+	}
+	return nil
+}
+
+func (m *Metrics) ready(ctx context.Context, ch chan<- prometheus.Metric) {
+	emit := func(kind, name, cluster string, o metav1.Object, observed *int64, conds []metav1.Condition) {
+		v := 0.0
+		if c := meta.FindStatusCondition(conds, "Ready"); c != nil && c.Status == metav1.ConditionTrue &&
+			observed != nil && *observed == o.GetGeneration() {
+			v = 1
+		}
+		ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, kind, name, cluster)
+	}
+	if l := (&configv1alpha1.SpokeList{}); m.list(ctx, l) == nil {
+		for i := range l.Items {
+			o := &l.Items[i]
+			emit("Spoke", o.Name, o.Name, o, o.Status.ObservedGeneration, o.Status.Conditions)
+		}
+	}
+	if l := (&configv1alpha1.RuleList{}); m.list(ctx, l) == nil {
+		for i := range l.Items {
+			o := &l.Items[i]
+			emit("Rule", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
+		}
+	}
+	if l := (&configv1alpha1.PlaybookList{}); m.list(ctx, l) == nil {
+		for i := range l.Items {
+			o := &l.Items[i]
+			emit("Playbook", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
+		}
+	}
+	if l := (&configv1alpha1.ModelConfigList{}); m.list(ctx, l) == nil {
+		for i := range l.Items {
+			o := &l.Items[i]
+			emit("ModelConfig", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
+		}
+	}
+	if l := (&configv1alpha1.MCPServerList{}); m.list(ctx, l) == nil {
+		for i := range l.Items {
+			o := &l.Items[i]
+			emit("MCPServer", o.Name, "", o, o.Status.ObservedGeneration, o.Status.Conditions)
+		}
+	}
+}
+
+func (m *Metrics) awaited(ctx context.Context, ch chan<- prometheus.Metric) {
+	l := &triagev1alpha1.AssessmentList{}
+	if m.list(ctx, l) != nil {
+		return
+	}
+	oldest := map[string]time.Time{}
+	for i := range l.Items {
+		a := &l.Items[i]
+		c := meta.FindStatusCondition(a.Status.Conditions, triagev1alpha1.ConditionInForce)
+		if c == nil || c.Reason != triagev1alpha1.ReasonAwaitingVerdict || a.Status.CompletionTime == nil {
+			continue
+		}
+		t := a.Status.CompletionTime.Time
+		if old, ok := oldest[a.Spec.PlaybookRef.Name]; !ok || t.Before(old) {
+			oldest[a.Spec.PlaybookRef.Name] = t
+		}
+	}
+	for playbook, t := range oldest {
+		ch <- prometheus.MustNewConstMetric(awaitedDesc, prometheus.GaugeValue, float64(t.Unix()), playbook)
+	}
+}
+
+// collectors tells each Collector that the registry holds, of every cluster, once.
+func (m *Metrics) collectors(ch chan<- prometheus.Metric) {
+	if m.o.Registry == nil {
+		return
+	}
+	for _, c := range m.o.Registry.Collectors() {
+		v := 0.0
+		if c.Ready {
+			v = 1
+		}
+		ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, "Collector", c.Name, c.Cluster)
+		ch <- prometheus.MustNewConstMetric(refusedDesc, prometheus.CounterValue, float64(c.Refused), c.Cluster, c.Name)
+	}
+}
+
+// silent tells since when each collector has given no sign of life. A time from before this replica led is told as the
+// start, since the replica waited as the standby and hasn't judged anything older; a beat without a time gets it too.
+func (m *Metrics) silent(ch chan<- prometheus.Metric) {
+	if m.o.Beats == nil {
+		return
+	}
+	var start time.Time
+	if s := m.start.Load(); s != nil {
+		start = *s
+	}
+	for _, b := range m.o.Beats() {
+		t := b.Time
+		if t.Before(start) {
+			t = start
+		}
+		ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), "collector",
+			b.Cluster, b.Collector)
+	}
+}

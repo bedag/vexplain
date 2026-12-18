@@ -89,10 +89,14 @@ func (r *Reconciler) workersOf(name string, clients remote.Clients) []worker {
 		return r.newWorkers(name, clients)
 	}
 	return []worker{
-		{"copier", copier.New(copier.Options{Spoke: clients.Cluster, Hub: r.Hub, HubReader: r.Hub, Cluster: name})},
+		{"copier", copier.New(copier.Options{Spoke: clients.Cluster, Hub: r.Hub, HubReader: r.Hub, Cluster: name,
+			Refused: func(source string) { r.Registry.Refuse(name, source) }})},
 		{"reports", reports.New(reports.Options{Results: r.Hub, Cluster: name, Client: clients.Cluster})},
 		{"heartbeats", heartbeats.New(heartbeats.Options{Collectors: clients.Kube, Hub: r.Hub, HubReader: r.Hub,
 			Cluster: func(context.Context) (string, error) { return name, nil }, Role: configv1alpha1.CollectorRoleSpoke,
+			Note: func(cluster, collector string, c *configv1alpha1.Collector) {
+				r.Registry.SetCollector(cluster, configv1alpha1.CollectorRoleSpoke, collector, c)
+			},
 			Queue: "heartbeats-" + name})},
 		{"namespaces", &namespaces{cluster: name, kube: clients.Kube, registry: r.Registry, changed: r.NamespacesChanged}},
 		{"discovery", discoveryReader{cluster: name, discovery: clients.Discovery, registry: r.Registry}},
@@ -165,6 +169,7 @@ func (r *Reconciler) start(parent context.Context, name string, key credential, 
 			if err != nil && ctx.Err() == nil {
 				log.Error(err, "A worker of the cluster failed; its set stops, and starts again after a back-off",
 					"worker", w.name)
+				r.Registry.Stopped(name)
 				cancel()
 				if healthy {
 					r.backoff.Forget(name)
@@ -207,6 +212,8 @@ func (r *Reconciler) stop(ctx context.Context, name string) {
 	r.mu.Unlock()
 	if s != nil {
 		s.stop(ctx)
+		// After the workers end, so that a note still in flight can't put a Collector back.
+		r.Registry.Stopped(name)
 	}
 }
 
