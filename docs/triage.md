@@ -741,4 +741,4 @@ its claims cite entries that nobody can read.
   type, the subject's key, a JSON pointer into a detail and, for a list, the value of one member that picks its
   elements, and writes that part as an entry of its own, comes when a use case asks for it.
 - **Expiring verdicts, budgets across Investigations, tool search, a sandbox, and replaying a case against another model.**
-  Metrics come with phase 8.
+  What the agent and `vexplain-mcp` tell Prometheus is in [the metrics guide](metrics.md).

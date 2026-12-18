@@ -20,6 +20,8 @@ package e2e
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
@@ -27,12 +29,16 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -66,9 +72,9 @@ var (
 // forwardedPort finds the local port in the first line of kubectl port-forward: "Forwarding from 127.0.0.1:<port> ->".
 var forwardedPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
-// forwardTo forwards a local port to the Service until the spec ends, and returns its address.
-func forwardTo(service string) string {
-	forward := exec.Command("kubectl", "port-forward", "-n", hubNamespace, "service/"+service, ":443")
+// forwardTo forwards a local port to a port of the Service until the spec ends, and returns its address.
+func forwardTo(service string, port int) string {
+	forward := exec.Command("kubectl", "port-forward", "-n", hubNamespace, "service/"+service, ":"+strconv.Itoa(port))
 	stdout, err := forward.StdoutPipe()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(forward.Start()).To(Succeed())
@@ -85,6 +91,46 @@ func forwardTo(service string) string {
 	go func() { _, _ = io.Copy(io.Discard, lines) }()
 	return "127.0.0.1:" + found[1]
 }
+
+// scrapeStatus reads /metrics of a port of the Service with the token, or without one if it is empty, and returns the
+// status and the body. The Service's certificate is the one that the manager publishes.
+func scrapeStatus(service string, port int, token string) (int, []byte) {
+	var published corev1.ConfigMap
+	Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap},
+		&published)).To(Succeed())
+	roots := x509.NewCertPool()
+	Expect(roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key]))).To(BeTrue())
+	transport := &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: roots, ServerName: service + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
+	DeferCleanup(transport.CloseIdleConnections)
+	response, err := (&http.Client{Transport: bearer{token: token, next: transport}}).Get(
+		"https://" + forwardTo(service, port) + "/metrics")
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	Expect(err).NotTo(HaveOccurred())
+	return response.StatusCode, body
+}
+
+// scrape reads /metrics of a port of the Service as the ServiceAccount e2e-scraper, which the suite binds to
+// vexplain-metrics-reader, and returns the families by name. Every call starts a port-forward: poll it every few
+// seconds, not at Eventually's default.
+func scrape(g Gomega, service string, port int) map[string]*dto.MetricFamily {
+	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-scraper", "-n", hubNamespace))
+	g.Expect(err).NotTo(HaveOccurred())
+	status, body := scrapeStatus(service, port, strings.TrimSpace(token))
+	g.Expect(status).To(Equal(http.StatusOK), string(body))
+	parser := expfmt.NewTextParser(model.UTF8Validation)
+	families, err := parser.TextToMetricFamilies(bytes.NewReader(body))
+	g.Expect(err).NotTo(HaveOccurred())
+	return families
+}
+
+// getCaseTool is the tool of vexplain-mcp that hands a run its case.
+const getCaseTool = "get_case"
+
+// metricsPort is the port of vexplain-agent's and vexplain-mcp's Services that serves their metrics.
+const metricsPort = 8444
 
 // bearer adds a token to every request, unless it is empty.
 type bearer struct {
@@ -135,7 +181,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		transport := &http.Transport{TLSClientConfig: &tls.Config{
 			RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 		DeferCleanup(transport.CloseIdleConnections)
-		endpoint := "https://" + forwardTo(mcpName) + "/mcp"
+		endpoint := "https://" + forwardTo(mcpName, 443) + "/mcp"
 		// status is the answer to a request that lists the tools, with the token.
 		status := func(token string) int {
 			request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint,
@@ -176,7 +222,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 
 		By("calling as the runner's ServiceAccount")
 		session, tools := toolsOf(tokenOf(builtinRunner, identity.AudienceMCP))
-		caseTools := []string{"get_case", "query_evidence", "search_evidence", "read_evidence", "submit_proposal",
+		caseTools := []string{getCaseTool, "query_evidence", "search_evidence", "read_evidence", "submit_proposal",
 			"submit_no_verdict"}
 		Expect(tools).To(ContainElements(caseTools))
 		// Besides, the tools of the MCP servers that the runner's profiles allow, once vexplain-mcp has listed them: the
@@ -187,7 +233,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		// vexplain-mcp looks the case up with its own role: a read that the cluster refused would be answered as one
 		// to try again.
 		By("asking for a case that nobody was handed")
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_case",
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: getCaseTool,
 			Arguments: map[string]any{"case": "e2e-no-such-case.1"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.IsError).To(BeTrue())
