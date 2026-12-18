@@ -21,7 +21,6 @@ package e2e
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
@@ -93,15 +92,11 @@ func forwardTo(service string, port int) string {
 }
 
 // scrapeStatus reads /metrics of a port of the Service with the token, or without one if it is empty, and returns the
-// status and the body. The Service's certificate is the one that the manager publishes.
+// status and the body. The metrics servers sign their certificate themselves, so it isn't verified, as a
+// ServiceMonitor does not either.
 func scrapeStatus(service string, port int, token string) (int, []byte) {
-	var published corev1.ConfigMap
-	Expect(k8s.Get(context.Background(), client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap},
-		&published)).To(Succeed())
-	roots := x509.NewCertPool()
-	Expect(roots.AppendCertsFromPEM([]byte(published.Data[cabundle.Key]))).To(BeTrue())
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
-		RootCAs: roots, ServerName: service + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
+		InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}} //nolint:gosec // see above
 	DeferCleanup(transport.CloseIdleConnections)
 	response, err := (&http.Client{Transport: bearer{token: token, next: transport}}).Get(
 		"https://" + forwardTo(service, port) + "/metrics")
