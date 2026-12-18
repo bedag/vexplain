@@ -336,6 +336,37 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 				And(HaveField("Resource", deploymentInTeamC("reader")), HaveField("Rule", knownExploited),
 					HaveField("Properties", Equal(ratedBy("OutOfCycle", urgencyNotExposed))))))
 		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("finding the hub's metrics as the selector and the reports say")
+		Eventually(func(g Gomega) {
+			families := scrape(g, hubManager+"-metrics-service", 8443)
+			needing := needingActionTold(families, hubCluster)
+			g.Expect(needing).To(HaveKeyWithValue(needsAction+"/Immediate", float64(len(listed(g, needsAction, "Immediate")))))
+			g.Expect(needing).To(HaveKeyWithValue(needsAction+"/OutOfCycle",
+				float64(len(listed(g, needsAction, "OutOfCycle")))))
+
+			var namespaced clusterv1alpha1.ResourceReportList
+			g.Expect(k8s.List(ctx, &namespaced)).To(Succeed())
+			var cluster clusterv1alpha1.ClusterResourceReportList
+			g.Expect(k8s.List(ctx, &cluster)).To(Succeed())
+			summed := map[string]float64{}
+			add := func(s clusterv1alpha1.ReportSummary) {
+				for outcome, n := range map[string]*int32{"pass": s.Pass, "fail": s.Fail, "warn": s.Warn, "error": s.Error,
+					"skip": s.Skip} {
+					summed[outcome] += float64(ptr.Deref(n, 0))
+				}
+			}
+			for _, r := range namespaced.Items {
+				add(r.Summary)
+			}
+			for _, r := range cluster.Items {
+				add(r.Summary)
+			}
+			told, _ := resultsTold(families, hubCluster)
+			for outcome, n := range summed {
+				g.Expect(told).To(HaveKeyWithValue(outcome, n), "the results told as %s", outcome)
+			}
+		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
 	})
 
 	It("holds a collector's findings open while it is out of reach, and settles them again once it is back", func() {

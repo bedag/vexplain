@@ -404,6 +404,16 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
 		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
 
+		By("reading what the hub counts of cluster-b's results, and what needs action there")
+		var told, needing map[string]float64
+		Eventually(func(g Gomega) {
+			families := scrape(g, hubManager+"-metrics-service", 8443)
+			told, _ = resultsTold(families, remoteCluster)
+			needing = needingActionTold(families, remoteCluster)
+			g.Expect(told).NotTo(BeEmpty())
+			g.Expect(needing).To(HaveKeyWithValue(remoteRunning+"/Immediate", BeNumerically(">=", 0)))
+		}).WithTimeout(collectTimeout).WithPolling(5 * time.Second).Should(Succeed())
+
 		// The node starts again as the spec ends, whether it passes or not, so that no failure leaves it paused.
 		nodes := remoteNodes()
 		DeferCleanup(func() {
@@ -431,6 +441,15 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(ready).To(HaveKeyWithValue("Spoke/"+remoteCluster, 0.0))
 			g.Expect(ready).NotTo(HaveKey("Collector/" + remoteCluster))
 			g.Expect(ready).To(HaveKeyWithValue("Collector/"+hubCluster, 1.0))
+		}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("seeing what needs action on cluster-b go, while its results stay counted")
+		Eventually(func(g Gomega) {
+			families := scrape(g, hubManager+"-metrics-service", 8443)
+			g.Expect(needingActionTold(families, remoteCluster)).To(BeEmpty())
+			now, series := resultsTold(families, remoteCluster)
+			g.Expect(series).To(BeNumerically(">", 0))
+			g.Expect(now).To(HaveKey("pass"))
 		}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
 		By("waiting for shop's own result to be held, once the grace of workloads, 120 seconds, has passed")
@@ -472,6 +491,10 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, remoteRunning))).To(ContainElement(before))
 		}).WithTimeout(5 * time.Minute).Should(Succeed())
+		By("finding what needs action on cluster-b back, as many as before the pause")
+		Eventually(func(g Gomega) {
+			g.Expect(needingActionTold(scrape(g, hubManager+"-metrics-service", 8443), remoteCluster)).To(Equal(needing))
+		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 		_, was := reportsViewOf(shown.ObjectMeta, shown.Scope, shown.Summary, shown.Results)
 		Eventually(func(g Gomega) {
 			var after clusterv1alpha1.ResourceReport
@@ -704,6 +727,39 @@ func upToDateOf(families map[string]*dto.MetricFamily) map[string]time.Time {
 		out[labels["part"]+"/"+labels["cluster"]+"/"+labels["name"]] = time.Unix(int64(metric.GetGauge().GetValue()), 0)
 	}
 	return out
+}
+
+// resultsTold returns the sum of the vexplain_results series of the cluster, by outcome, over all playbooks and rules,
+// and how many series there are.
+func resultsTold(families map[string]*dto.MetricFamily, cluster string) (map[string]float64, int) {
+	sums, series := map[string]float64{}, 0
+	for _, metric := range families["vexplain_results"].GetMetric() {
+		labels := labelsOf(metric)
+		if labels["cluster"] == cluster {
+			sums[labels["outcome"]] += metric.GetGauge().GetValue()
+			series++
+		}
+	}
+	return sums, series
+}
+
+// needingActionTold returns each vexplain_results_needing_action series of the cluster, by "<playbook>/<urgency>".
+func needingActionTold(families map[string]*dto.MetricFamily, cluster string) map[string]float64 {
+	out := map[string]float64{}
+	for _, metric := range families["vexplain_results_needing_action"].GetMetric() {
+		if labels := labelsOf(metric); labels["cluster"] == cluster {
+			out[labels["playbook"]+"/"+labels["urgency"]] = metric.GetGauge().GetValue()
+		}
+	}
+	return out
+}
+
+func labelsOf(metric *dto.Metric) map[string]string {
+	labels := map[string]string{}
+	for _, pair := range metric.GetLabel() {
+		labels[pair.GetName()] = pair.GetValue()
+	}
+	return labels
 }
 
 // haveCondition matches a condition of the type with the status and the reason.

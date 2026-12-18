@@ -56,10 +56,30 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_ready` | 1 for an object whose `Ready` condition is `True` and whose status speaks about its latest change, else 0: Spokes, Rules, Playbooks, ModelConfigs, MCPServers, and the Collectors of every cluster while the hub reads them (those of a cluster whose Spoke is not Ready have no series) | `kind`; `name`; `cluster`, the Spoke's name for a Spoke, the cluster of a Collector, else empty |
 | `vexplain_records_refused_total` | records of a collector that its cluster's manager refused, or that the hub did not copy; a counter that only grows. The hub offers a refused record again every 10 minutes and counts it each time, so one record counts many times. What was refused before the hub knew the cluster does not show as an increase: the series appears with that sum, and an increase counts from a series' first value | `cluster`; `name`, the Collector |
 | `vexplain_verdict_awaited_since_timestamp_seconds` | when the oldest proposal of a playbook that waits for a person's verdict was made; a playbook with none has no series | `playbook` |
+| `vexplain_results` | the results that the hub holds, one for each finding and resource that a playbook judges; a cluster's total is what the summaries of its reports add up to. A playbook is told once the hub has read its stored results, so after a restart it is missing for a while rather than partly counted | `playbook`; `cluster`; `outcome`: `pass`, `fail`, `warn`, `error`, `skip`; `rule`, the rule that the result names, empty where none settled it |
+| `vexplain_results_needing_action` | the results that carry the label `fleet.vexplain.bedag.ch/needs-action`, as `kubectl get results -l` finds them. A playbook whose rules give no urgency reads 0. A cluster has no series while its Spoke is not Ready, or while something there has yet to be judged again, as after an outage or while a collector is away | `playbook`; `cluster`; `urgency`: `Immediate`, `OutOfCycle` |
 | `vexplain_rows_missing_records` | with the fleet view: records that the hub's rows lack | set with the fleet view |
 
 The model's series come from `vexplain-agent`, and the tool calls from `vexplain-mcp`. A ModelConfig that has not asked
 yet shows its requests at 0, and a tool that is allowed shows its calls at 0.
+
+### Following the results
+
+Each outcome without a rule is told for every playbook and cluster, also at 0, so a rate or a sum never meets a gap.
+To follow the fleet over weeks, look at:
+
+| To see | Look at |
+|---|---|
+| what is open, for people and the agent | `outcome="warn"` |
+| what has a fix that nobody installed | the rule that says so, as `outcome="fail"` by `rule` |
+| whether a rule hides more than it used to | `outcome="skip"`, by `rule` |
+| what couldn't be judged | `outcome="error"` |
+| what needs action now | `vexplain_results_needing_action`, `urgency="Immediate"` |
+
+A missing series means that the hub can't tell, and 0 means that there is none. `vexplain_results` is missing for a
+playbook that the hub hasn't read yet, and stays told while a cluster is out of reach. `vexplain_results_needing_action`
+goes for that cluster, since findings that somebody passed count as open again then, and is back once everything there
+has been judged. Whoever does without a collector for good deletes it, since no finding is told while it is away.
 
 ### When each part was last up to date
 
