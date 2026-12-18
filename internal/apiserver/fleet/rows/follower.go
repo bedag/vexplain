@@ -1,0 +1,724 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package rows
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/klog/v2"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/playbook"
+)
+
+// The resources of the hub's store that the rows follow.
+var (
+	evidence   = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "hubevidences"}
+	heartbeats = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "collectorheartbeats"}
+)
+
+const (
+	batchSize = 64       // the records that one transaction of the file makes
+	pageBytes = 32 << 20 // the most bytes of data that a page of the store's lists holds
+	patience  = 3 * time.Second
+	reopen    = 10 * time.Second
+	pause     = time.Second // after a change of the file that failed, or a fill
+)
+
+// errStopped is wait's error once run has ended.
+var errStopped = errors.New("the rows have stopped")
+
+// follower keeps the rows' file equal to the hub's store: it follows the store's evidence into the file, and the
+// collectors' heartbeats into the declarations.
+//
+// Its methods may be called by several goroutines at once; run once. Run's goroutine is the reader: it alone takes in
+// the store's watches, and only notes the names of the records that changed, so that it never holds a watch up for
+// long, and the store never waits for it: a watch that falls behind is closed by the store, and the reader lists
+// again. A worker, which run starts, makes the noted records' rows. One mutex guards what both share with wait,
+// failed and behind; nobody holds it during a call of the store or the file.
+//
+// How it knows that it has everything: the store puts each change up to CurrentVersion in the channel of every watch
+// that it hasn't closed. So a wait asks the reader, which reads that version, takes in as many events as its channels
+// hold then, and looks whether one has closed, which lost a change: then it lists again. Each note takes the next
+// number, and the file holds every change whose note has a number up to done.
+type follower struct {
+	store    store.Store
+	open     func(context.Context) (*file, error)
+	decl     *declarations
+	patience time.Duration // how long wait waits
+	reopen   time.Duration // how long it waits to open the file again after it couldn't
+	marks    chan chan mark
+	breaks   chan struct{} // the file broke, once in a while: the reader stops following it
+
+	mu      sync.Mutex
+	changed chan struct{} // closed and replaced whenever what a waiter or the worker waits for changes
+	file    *file         // nil while none is open
+	gen     uint64        // counts the files opened, so that a mark of one never vouches for the next
+	openErr error         // why no file is open: the last open's error, or errStopped; nil while one may open
+	closing bool          // the file broke or closes: no change or snapshot begins on it
+	full    error         // the last change's error that the file is full; nil once one went through
+	listed  bool          // the file was compared with the store, and no watch has closed since
+	using   int           // changes and snapshots that run, or are about to begin, on file
+	seq     uint64        // the number of the last note
+	pending map[string]*entry
+	queue   []queued // by number
+	taken   []queued // what the worker makes, by number
+	heldAll time.Time
+
+	// The reader's own.
+	asked []chan mark       // the waiters that it answers once it has taken in everything up to the store's version
+	beats map[string]uint64 // the heartbeats held in decl, with the version held
+}
+
+// entry is a record whose rows wait to be made.
+type entry struct {
+	since time.Time // when it began to wait: a record that changes again goes on waiting since then
+	seq   uint64    // the number of its place in the queue; 0 while it has none
+	gone  bool      // the store holds it no more, as its last note said
+}
+
+// queued is a record in the queue, by its name, at the number of its note.
+type queued struct {
+	name string
+	seq  uint64
+	gone bool // set when the worker takes it
+}
+
+// mark is what a waiter waits for: a file to hold every note up to seq.
+type mark struct{ gen, seq uint64 }
+
+// newFollower returns a follower of s. open is openFile with its arguments: the follower opens its file itself, every
+// 10 seconds again while it can't, and once more after it discarded a broken one.
+func newFollower(s store.Store, open func(context.Context) (*file, error), d *declarations) *follower {
+	return &follower{store: s, open: open, decl: d, patience: patience, reopen: reopen,
+		marks: make(chan chan mark), breaks: make(chan struct{}, 1), changed: make(chan struct{}),
+		pending: map[string]*entry{}, heldAll: time.Now(), beats: map[string]uint64{}}
+}
+
+// run follows the store until ctx ends, and then closes the file, once every snapshot is rolled back.
+func (f *follower) run(ctx context.Context) {
+	tell(f)
+	defer running.CompareAndSwap(f, nil)
+	worker := make(chan struct{})
+	go func() {
+		defer close(worker)
+		f.work(ctx)
+	}()
+	for f.opened(ctx) {
+		f.follow(ctx)
+		f.mu.Lock()
+		discard := f.closing && ctx.Err() == nil
+		f.mu.Unlock()
+		if discard {
+			f.shut(ctx, true)
+		}
+	}
+	<-worker
+	f.mu.Lock()
+	f.openErr = errStopped
+	f.mu.Unlock()
+	f.shut(ctx, false)
+}
+
+// opened opens the file unless one is open, and tries again every reopen until ctx ends; false: ctx ended.
+func (f *follower) opened(ctx context.Context) bool {
+	for ctx.Err() == nil {
+		f.mu.Lock()
+		open := f.file != nil
+		f.mu.Unlock()
+		if open {
+			return true
+		}
+		fl, err := f.open(ctx)
+		f.mu.Lock()
+		if err == nil {
+			f.file, f.openErr, f.closing, f.full, f.listed = fl, nil, false, nil, false
+			f.gen++
+			select {
+			case <-f.breaks: // of the file before
+			default:
+			}
+		} else {
+			f.openErr = err
+		}
+		f.signal()
+		f.mu.Unlock()
+		if err == nil {
+			return true
+		}
+		klog.FromContext(ctx).Error(err, "Can't open the rows' file")
+		sleep(ctx, f.reopen)
+	}
+	return false
+}
+
+// shut closes the file, or discards it, once no change and no snapshot uses it.
+func (f *follower) shut(ctx context.Context, discard bool) {
+	f.mu.Lock()
+	fl := f.file
+	if fl == nil {
+		f.mu.Unlock()
+		return
+	}
+	f.update(time.Now())
+	f.closing, f.listed = true, false
+	f.signal()
+	f.mu.Unlock()
+	// The file's last connection deletes its log by the file's path, so the file goes before another takes the path.
+	for {
+		f.mu.Lock()
+		idle := f.using == 0 && fl.read.Stats().InUse == 0
+		if idle {
+			f.file = nil
+			f.signal()
+		}
+		f.mu.Unlock()
+		if idle {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	end := fl.close
+	if discard {
+		end = fl.discard
+	}
+	if err := end(); err != nil {
+		klog.FromContext(ctx).Error(err, "Can't close the rows' file")
+	}
+}
+
+// follow fills the file, and then notes every change and answers the waiters, until a watch closes, the file breaks or
+// ctx ends.
+func (f *follower) follow(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx) // ends the watches
+	defer cancel()
+	beats, events, err := f.fill(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			_ = f.failed(err)
+			klog.FromContext(ctx).Error(err, "Can't fill the rows' file")
+			sleep(ctx, pause)
+		}
+		return
+	}
+	for {
+		select {
+		case e, ok := <-beats:
+			if !ok {
+				return
+			}
+			f.beat(ctx, e)
+		case e, ok := <-events:
+			if !ok {
+				return
+			}
+			f.note(e)
+		case reply := <-f.marks:
+			f.asked = append(f.asked, reply)
+			if !f.catchUp(ctx, beats, events) {
+				return
+			}
+			f.answer()
+		case <-f.breaks:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// catchUp takes in every change up to the store's version; false: a watch has closed, or the version can't be read.
+func (f *follower) catchUp(ctx context.Context, beats, events <-chan store.Event) bool {
+	if _, err := f.store.CurrentVersion(ctx); err != nil {
+		return false
+	}
+	for range len(beats) {
+		e, ok := <-beats
+		if !ok {
+			return false
+		}
+		f.beat(ctx, e)
+	}
+	for range len(events) {
+		e, ok := <-events
+		if !ok {
+			return false
+		}
+		f.note(e)
+	}
+	select { // a closed channel shows here, once its events are taken
+	case e, ok := <-beats:
+		if !ok {
+			return false
+		}
+		f.beat(ctx, e)
+	default:
+	}
+	select {
+	case e, ok := <-events:
+		if !ok {
+			return false
+		}
+		f.note(e)
+	default:
+	}
+	return true
+}
+
+// answer tells the waiters that asked what the file has to hold.
+func (f *follower) answer() {
+	f.mu.Lock()
+	m := mark{gen: f.gen, seq: f.seq}
+	f.mu.Unlock()
+	for _, reply := range f.asked {
+		reply <- m
+	}
+	f.asked = nil
+}
+
+// fill lists the heartbeats and the evidence, notes each record whose version in the file differs, and watches both
+// from their lists' versions.
+func (f *follower) fill(ctx context.Context) (beats, events <-chan store.Event, err error) {
+	f.mu.Lock()
+	fl := f.file
+	f.update(time.Now())
+	f.listed = false
+	since := f.heldAll // the lost changes wait since the file last held everything
+	// What the worker makes may have been read before a deletion that a closed watch lost, and be written after the
+	// file's versions are read: it is made again.
+	taken := slices.Clone(f.taken)
+	f.mu.Unlock()
+
+	held := map[string]bool{}
+	version, err := f.list(ctx, heartbeats, func(o store.Object) {
+		held[o.Name] = true
+		f.hold(ctx, o)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for name := range f.beats {
+		if !held[name] {
+			f.decl.forget(name, time.Now())
+			delete(f.beats, name)
+		}
+	}
+	if beats, err = f.store.Watch(ctx, heartbeats, store.WatchOptions{ResourceVersion: version}); err != nil {
+		return nil, nil, err
+	}
+
+	inStore := map[string]uint64{}
+	if version, err = f.list(ctx, evidence, func(o store.Object) { inStore[o.Name] = o.ResourceVersion }); err != nil {
+		return nil, nil, err
+	}
+	inFile, err := fl.versions(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	f.mu.Lock()
+	for name, v := range inStore {
+		if inFile[name] != v {
+			f.noteLocked(name, false, since)
+		}
+	}
+	for name := range inFile {
+		if _, ok := inStore[name]; !ok {
+			f.noteLocked(name, true, since)
+		}
+	}
+	for _, q := range taken {
+		_, ok := inStore[q.name]
+		f.noteLocked(q.name, !ok, since)
+	}
+	f.signal()
+	f.mu.Unlock()
+	if events, err = f.store.Watch(ctx, evidence, store.WatchOptions{ResourceVersion: version}); err != nil {
+		return nil, nil, err
+	}
+	f.mu.Lock()
+	f.listed = true
+	f.mu.Unlock()
+	f.answer() // the lists hold every change up to the store's version when the waiters asked
+	return beats, events, nil
+}
+
+// list calls each for every object of resource, a page at a time, and returns the list's version.
+func (f *follower) list(ctx context.Context, resource schema.GroupResource, each func(store.Object)) (uint64, error) {
+	opts := store.ListOptions{MaxBytes: pageBytes}
+	for {
+		page, err := f.store.List(ctx, resource, opts)
+		if err != nil {
+			return 0, err
+		}
+		for _, o := range page.Objects {
+			each(o)
+		}
+		if page.Continue == "" {
+			return page.ResourceVersion, nil
+		}
+		opts.Continue = page.Continue
+	}
+}
+
+// beat holds what a heartbeat's change declares, unless the heartbeat's list showed a later one.
+func (f *follower) beat(ctx context.Context, e store.Event) {
+	if e.Object.ResourceVersion <= f.beats[e.Object.Name] {
+		return
+	}
+	if e.Type == watch.Deleted {
+		f.decl.forget(e.Object.Name, time.Now())
+		delete(f.beats, e.Object.Name)
+		return
+	}
+	f.hold(ctx, e.Object)
+}
+
+// hold holds what the heartbeat o declares.
+func (f *follower) hold(ctx context.Context, o store.Object) {
+	var h fleetv1alpha1.CollectorHeartbeat
+	if err := json.Unmarshal(o.Data, &h); err != nil {
+		klog.FromContext(ctx).Error(err, "Can't read a CollectorHeartbeat", "name", o.Name)
+		return
+	}
+	f.decl.put(&h, time.Now())
+	f.beats[o.Name] = o.ResourceVersion
+}
+
+// note notes the record of an event of the evidence.
+func (f *follower) note(e store.Event) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.noteLocked(e.Object.Name, e.Type == watch.Deleted, time.Now())
+	f.signal()
+}
+
+// noteLocked notes that the record of name changed, and is gone or not; since is when it began to wait unless it
+// waits already. f.mu is held.
+func (f *follower) noteLocked(name string, gone bool, since time.Time) {
+	f.seq++
+	e := f.pending[name]
+	if e == nil {
+		e = &entry{since: since}
+		f.pending[name] = e
+	}
+	e.gone = gone
+	if e.seq == 0 {
+		e.seq = f.seq
+		f.queue = append(f.queue, queued{name: name, seq: f.seq})
+	}
+}
+
+// work makes the rows of the noted records, a batch at a time, until ctx ends.
+func (f *follower) work(ctx context.Context) {
+	for {
+		fl, records := f.take(ctx)
+		if fl == nil {
+			return
+		}
+		err := fl.change(ctx, func(b *batch) error {
+			for _, q := range records {
+				if err := f.build(ctx, b, q); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		f.settle(err)
+		if err != nil && ctx.Err() == nil && !broken(err) {
+			klog.FromContext(ctx).Error(err, "Can't make the rows of the hub's evidence")
+			sleep(ctx, pause)
+		}
+	}
+}
+
+// take waits until records wait and a file is open, and takes up to a batch of them; nil once ctx ends.
+func (f *follower) take(ctx context.Context) (*file, []queued) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ctx.Err() == nil {
+		if f.file != nil && !f.closing {
+			for len(f.queue) > 0 && len(f.taken) < batchSize {
+				q := f.queue[0]
+				f.queue = f.queue[1:]
+				if e := f.pending[q.name]; e != nil && e.seq == q.seq {
+					e.seq, q.gone = 0, e.gone
+					f.taken = append(f.taken, q)
+				}
+			}
+			if len(f.taken) > 0 {
+				f.using++
+				return f.file, slices.Clone(f.taken)
+			}
+		}
+		changed := f.changed
+		f.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+		}
+		f.mu.Lock()
+	}
+	return nil, nil
+}
+
+// build puts the record of q in the batch as the store holds it now, or drops it.
+func (f *follower) build(ctx context.Context, b *batch, q queued) error {
+	if q.gone {
+		return b.drop(q.name)
+	}
+	o, err := f.store.Get(ctx, store.Key{Resource: evidence, Name: q.name})
+	if errors.Is(err, store.ErrNotFound) {
+		return b.drop(q.name)
+	}
+	if err != nil {
+		return err
+	}
+	r, err := recordOf(o)
+	if err != nil {
+		return fmt.Errorf("read the HubEvidence %s: %w", q.name, err)
+	}
+	return b.put(r)
+}
+
+// settle ends the worker's batch: after err, its records wait again in their places.
+func (f *follower) settle(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.using--
+	if err == nil {
+		for _, q := range f.taken {
+			if f.pending[q.name].seq == 0 {
+				delete(f.pending, q.name)
+			}
+		}
+		f.full = nil
+	} else {
+		// A record noted again meanwhile has a later place, which its earlier one stands for.
+		for _, q := range f.taken {
+			f.pending[q.name].seq = q.seq
+		}
+		f.queue = append(f.taken, f.queue...)
+		switch {
+		case broken(err):
+			f.breakLocked()
+		case errors.Is(err, errFull):
+			f.full = err
+		}
+	}
+	f.taken = nil
+	f.signal()
+}
+
+// wait waits until the file holds everything that the store held when wait was called, and returns a snapshot of it,
+// taken before anything else changes it. After patience, its error is a Timeout that asks to try again in a second
+// and says how many records are left; with a full file, it says so at once. While no file is open because it can't
+// be, its error says why at once, and names the file's path.
+func (f *follower) wait(ctx context.Context) (*sql.Tx, error) {
+	timer := time.NewTimer(f.patience)
+	defer timer.Stop()
+	var (
+		m     mark
+		asked bool
+	)
+	for {
+		f.mu.Lock()
+		if f.file == nil && f.openErr != nil {
+			err := f.openErr
+			f.mu.Unlock()
+			return nil, apierrors.NewServiceUnavailable(err.Error())
+		}
+		ready := asked && f.file != nil && !f.closing && m.gen == f.gen
+		if ready && f.done() >= m.seq {
+			fl := f.file
+			f.using++
+			f.mu.Unlock()
+			tx, err := fl.snapshot(ctx)
+			f.mu.Lock()
+			f.using--
+			f.mu.Unlock()
+			if err != nil {
+				return nil, f.failed(err)
+			}
+			return tx, nil
+		}
+		if ready && f.full != nil {
+			err := f.full
+			f.mu.Unlock()
+			return nil, apierrors.NewServiceUnavailable(err.Error())
+		}
+		ask := !asked || m.gen != f.gen
+		changed := f.changed
+		f.mu.Unlock()
+
+		if ask {
+			reply := make(chan mark, 1)
+			select {
+			case f.marks <- reply:
+			case <-timer.C:
+				return nil, f.late()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			select {
+			case m = <-reply:
+				asked = true
+				continue
+			case <-timer.C:
+				return nil, f.late()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return nil, f.late()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// done returns the number up to which the file holds every note. f.mu is held.
+func (f *follower) done() uint64 {
+	switch {
+	case len(f.taken) > 0:
+		return f.taken[0].seq - 1
+	case len(f.queue) > 0:
+		return f.queue[0].seq - 1 // a place left behind by a record noted again stands for less, never more
+	}
+	return f.seq
+}
+
+// late is wait's error after its patience.
+func (f *follower) late() error {
+	n, _ := f.behind()
+	return apierrors.NewTimeoutError(fmt.Sprintf("the rows wait for %d of the hub's records", n), 1)
+}
+
+// failed takes an error that a reader got from the file. Of a broken file it has a new one made, and returns a
+// Timeout as wait does; any other error it returns as it is.
+func (f *follower) failed(err error) error {
+	if !broken(err) {
+		return err
+	}
+	f.mu.Lock()
+	f.breakLocked()
+	f.mu.Unlock()
+	return f.late()
+}
+
+// breakLocked has the reader discard the file, which broke. f.mu is held.
+func (f *follower) breakLocked() {
+	if f.file == nil || f.closing {
+		return
+	}
+	f.update(time.Now())
+	f.closing, f.listed = true, false
+	f.signal()
+	select {
+	case f.breaks <- struct{}{}:
+	default:
+	}
+}
+
+// behind returns how many records wait, and when none did last; before that, newFollower's time.
+func (f *follower) behind() (records int, heldAll time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.update(time.Now())
+	records = len(f.pending)
+	if f.file == nil || f.closing || !f.listed {
+		records = max(records, 1) // whatever it knows, the file may lack more
+	}
+	return records, f.heldAll
+}
+
+// update moves heldAll to now, or to when the record that waits longest began to wait, while the file is open and
+// compared with the store; else it stands. f.mu is held.
+func (f *follower) update(now time.Time) {
+	if f.file == nil || f.closing || !f.listed {
+		return
+	}
+	// shortcut: a walk of every waiting record, at most once a scrape and a fill, upgrade to an order by since if the
+	// records that wait become millions
+	held := now
+	for _, e := range f.pending {
+		if e.since.Before(held) {
+			held = e.since
+		}
+	}
+	if held.After(f.heldAll) {
+		f.heldAll = held
+	}
+}
+
+// signal wakes whoever waits for a change of f. f.mu is held.
+func (f *follower) signal() {
+	close(f.changed)
+	f.changed = make(chan struct{})
+}
+
+// stored is what the rows need of a HubEvidence: all of it but its data, which json steps over.
+type stored struct {
+	Cluster         *string                   `json:"cluster"`
+	Type            string                    `json:"type"`
+	Source          string                    `json:"source"`
+	Time            metav1.Time               `json:"time"`
+	CoveragePercent *int32                    `json:"coveragePercent"`
+	Subject         fleetv1alpha1.ObjectRef   `json:"subject"`
+	Resources       []fleetv1alpha1.ObjectRef `json:"resources"`
+}
+
+// recordOf returns what the file holds of the HubEvidence o.
+func recordOf(o store.Object) (record, error) {
+	var s stored
+	if err := json.Unmarshal(o.Data, &s); err != nil {
+		return record{}, err
+	}
+	r := record{name: o.Name, evidenceType: s.Type, source: s.Source, version: o.ResourceVersion, made: s.Time.Time,
+		coverage: s.CoveragePercent, subject: playbook.RefOf(s.Subject)}
+	if s.Cluster != nil {
+		r.cluster = *s.Cluster
+	}
+	for _, ref := range s.Resources {
+		r.resources = append(r.resources, playbook.RefOf(ref))
+	}
+	return r, nil
+}
+
+// sleep waits for d, or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}

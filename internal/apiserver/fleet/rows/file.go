@@ -82,7 +82,7 @@ type file struct {
 }
 
 // openFile opens the file at path, and makes it anew when it is broken or another program made it. madeBy names the
-// program, which executable gives. The file grows to maxBytes at most.
+// program, which executable gives. The file grows to maxBytes at most. Its error names the path.
 func openFile(ctx context.Context, path string, maxBytes int64, madeBy string) (*file, error) {
 	f, err := open(ctx, path, maxBytes, madeBy)
 	if broken(err) || errors.Is(err, errAnotherProgram) {
@@ -91,7 +91,10 @@ func openFile(ctx context.Context, path string, maxBytes int64, madeBy string) (
 		}
 		f, err = open(ctx, path, maxBytes, madeBy)
 	}
-	return f, err
+	if err != nil {
+		return nil, fmt.Errorf("can't open the rows' file %s: %w", path, err)
+	}
+	return f, nil
 }
 
 func open(ctx context.Context, path string, maxBytes int64, madeBy string) (*file, error) {
@@ -134,11 +137,10 @@ func (f *file) initialize(ctx context.Context, madeBy string) error {
 	if tables > 0 {
 		var by string
 		if meta == 0 {
-			return fmt.Errorf("%s holds a database that vexplain didn't make: give --rows-sqlite-path a path of its own",
-				f.path)
+			return errors.New("it holds a database that vexplain didn't make: give --rows-sqlite-path a path of its own")
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT made_by FROM meta`).Scan(&by); err != nil {
-			return fmt.Errorf("%s holds a database whose maker can't be read: %w", f.path, err)
+			return fmt.Errorf("it holds a database whose maker can't be read: %w", err)
 		}
 		if by != madeBy {
 			return errAnotherProgram

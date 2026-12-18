@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -32,16 +31,13 @@ import (
 // seriesName finds the name of a series in a string literal of the Go code.
 var seriesName = regexp.MustCompile(`"(vexplain_[a-z0-9_]+)"`)
 
-// comingSeries are the series that no Go file names yet: the fleet view's, which its pull requests bring.
-var comingSeries = []string{"vexplain_up_to_date_timestamp_seconds", "vexplain_rows_missing_records"}
-
 // TestTheGuideNamesEverySeries checks that docs/metrics.md names every series that the Go code of the repository
-// registers, the collectors' modules included, and those that come later.
+// registers, the collectors' modules included.
 func TestTheGuideNamesEverySeries(t *testing.T) {
 	guide, err := os.ReadFile("../docs/metrics.md")
 	require.NoError(t, err)
 
-	series := slices.Clone(comingSeries)
+	var series []string
 	require.NoError(t, filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err

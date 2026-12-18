@@ -210,7 +210,7 @@ func TestAPathThatCantBeUsedIsAnError(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(path, "kept"), nil, 0o600))
 
 	_, err := openFile(t.Context(), path, 1<<30, testMadeBy)
-	require.Error(t, err)
+	require.ErrorContains(t, err, path)
 	require.False(t, broken(err))
 	require.FileExists(t, filepath.Join(path, "kept"))
 }
