@@ -59,9 +59,10 @@ func (s *Server) records(ctx context.Context, c cases.Case, t configv1alpha1.Tri
 	[]evidence.Record, error) {
 	records, err := cases.Records(ctx, s.o.Evidence, c, t, key)
 	err = s.explained(ctx, err)
-	// A refusal here is the caller's own: its key. The same refusal in get_case is the playbook's, and stays an error.
+	// A refusal is the caller's own only when it is about the key that the caller gave. Any other, and the same in
+	// get_case, is the playbook's or the hub's, and stays an error.
 	var refusal *cases.Refusal
-	if errors.As(err, &refusal) {
+	if errors.As(err, &refusal) && key != "" && refusal.Reason == cases.RefusedKey {
 		err = gateway.Refuse("%s", refusal.Message)
 	}
 	return records, err

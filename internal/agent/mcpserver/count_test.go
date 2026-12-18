@@ -159,6 +159,9 @@ func TestACallCountsByWhatBecameOfIt(t *testing.T) {
 				return map[string]any{argCase: h, argMessage: "No verdict.",
 					argClaims: []any{map[string]any{argText: "Nothing.", argEvidenceIDs: []string{"ev-9"}}}}
 			}},
+		"a type that nothing serves, asked for without a key": {before: read, tool: queryEvidence, outcome: metrics.OutcomeError,
+			args:    func(h string) map[string]any { return map[string]any{argCase: h, argType: mcpservertest.PresenceType} },
+			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { delete(c.Types, mcpservertest.PresenceType) }}},
 		"a case that the hub holds no result of": {tool: getCase, outcome: metrics.OutcomeRefused,
 			prepare: []func(*mcpservertest.Setup){func(c *mcpservertest.Setup) { c.Objects = nil }}},
 		"a case without a fresh record of its finding": {tool: getCase, outcome: metrics.OutcomeRefused,
@@ -195,11 +198,14 @@ func TestACallCountsByWhatBecameOfIt(t *testing.T) {
 
 func TestAPersonsCallCounts(t *testing.T) {
 	s := persons(t)
-	grant(t, user(t), right{verbList, triageGroup, resVerdicts})
+	grant(t, user(t), right{verbList, triageGroup, resVerdicts}, right{verbGet, triageGroup, resAssessments})
 
 	counts(t, "", listVerdicts, metrics.OutcomeOK, func() { answer(t, s.Session(t, userOf(t)), listVerdicts, map[string]any{}) })
 	counts(t, "", listAssessments, metrics.OutcomeRefused, func() {
 		refused(t, s.Session(t, userOf(t)), listAssessments, map[string]any{})
+	})
+	counts(t, "", getAssessment, metrics.OutcomeRefused, func() {
+		refused(t, s.Session(t, userOf(t)), getAssessment, map[string]any{argName: "missing"})
 	})
 	counts(t, "", listVerdicts, metrics.OutcomeRefused, func() {
 		refused(t, s.Session(t, "nobody-"+flat(t)), listVerdicts, map[string]any{})

@@ -257,7 +257,7 @@ func (s *Server) getAssessment(ctx context.Context, args nameArgs) (any, error) 
 	var assessment triagev1alpha1.Assessment
 	switch err := s.o.Reader.Get(ctx, client.ObjectKey{Name: args.Name}, &assessment); {
 	case apierrors.IsNotFound(err):
-		return nil, fmt.Errorf("there is no Assessment named %q", args.Name)
+		return nil, gateway.Refuse("there is no Assessment named %q", args.Name)
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the Assessment", err)
 	}

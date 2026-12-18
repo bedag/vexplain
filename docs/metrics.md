@@ -47,7 +47,7 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_llm_requests_total` | requests to a model endpoint | `name`, the ModelConfig; `model`; `outcome`: `ok`, `unauthorized` (HTTP 401 or 403), `timeout`, `error` |
 | `vexplain_llm_tokens_total` | tokens that the endpoint reported | `name`; `model`; `kind`: `prompt` for the tokens read, `completion` for those written |
 | `vexplain_llm_request_duration_seconds` | how long a request took, until the whole answer was read (histogram) | `name`; `model` |
-| `vexplain_tool_calls_total` | calls of a tool, of `vexplain-mcp` and of the registered MCP servers | `name`, the MCPServer, empty for `vexplain-mcp`'s own; `tool`; `outcome`: `ok`, `refused` for a call that was itself wrong, `error` |
+| `vexplain_tool_calls_total` | calls of a tool, of `vexplain-mcp` and of the registered MCP servers | `name`, the MCPServer, empty for `vexplain-mcp`'s own; `tool`, for a forwarded tool its full name, such as `advisories__fetch`; `outcome`: `ok`, `refused` for a call that was itself wrong, `error` |
 | `vexplain_collector_requests_total` | calls of a collector's API | `cluster`; `method`; `code` |
 | `vexplain_scanner_scans_total` | scans of images | `cluster`; `result`: `Succeeded`, the reason of the failure, or `Error` for a scan that couldn't run |
 | `vexplain_scanner_scan_duration_seconds` | how long a scan held its slot (histogram) | `cluster`; `result` |

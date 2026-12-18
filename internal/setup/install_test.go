@@ -919,7 +919,7 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 			}
 		}
 
-		// Only the port that asks for a token is open to its pods, and to them alone.
+		// Two rules: the port that asks for a token is open to all, and the metrics port to labelled namespaces.
 		require.Contains(t, objects, "NetworkPolicy/vexplain-allow-callers-to-mcp", dir)
 		policy := as[networkingv1.NetworkPolicy](t, objects["NetworkPolicy/vexplain-allow-callers-to-mcp"])
 		require.Equal(t, pod.Labels, policy.Spec.PodSelector.MatchLabels, dir)
