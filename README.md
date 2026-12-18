@@ -106,6 +106,10 @@ subject, and a playbook's triage rule reads them, as the sample playbook `contai
 each finding decided, by a person or by an agent's fail that counts at once, awaiting a person's review, being
 investigated, or without a verdict. The agent doesn't learn from earlier decisions yet.
 
+Phase 8 added metrics and alerts: every part tells Prometheus how current its picture is, what the results count and what
+the agent spends, and the hub's alerts say when the picture can't be trusted. [Metrics](docs/metrics.md) says what to do
+when each fires.
+
 ## Installing
 
 CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,

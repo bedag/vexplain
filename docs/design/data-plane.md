@@ -747,7 +747,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
    ([triage plane](triage-plane.md#10-how-decisions-come-back)) follows in three steps: rules as expressions
    (section 3) with the property `missingEvidence` (section 6.4), the deciding Verdict's message and properties on the
    Assessment, and the triage collector.
-8. **Metrics and alerts,** after [their design](metrics.md).
+8. **Metrics and alerts,** after [their design](metrics.md): built.
 
 The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier
 goes in phase 1.

@@ -1,6 +1,6 @@
 # vexplain: metrics and alerts
 
-- **Status:** approved by the owner on 2026-12-17, with one change from that day's joint review, which is in it: when
+- **Status:** built. Approved by the owner on 2026-12-17, with one change from that day's joint review, which is in it: when
   the alert about overdue findings fires (section 6). It comes from the owner's design session of the same day.
   Statements marked **[call]**, and the names of the series and alerts, were the designer's proposals. The owner
   approved them with the design, so they stand, and they are the first candidates to revisit.
