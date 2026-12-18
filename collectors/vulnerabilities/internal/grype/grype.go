@@ -343,7 +343,8 @@ func (c *cli) Match(ctx context.Context, sbomPath string) ([]Match, error) {
 }
 
 // dayAdded returns the day on which an entry of the catalog was added; "" where it names none, or none that the
-// record's schema takes. An entry is read leniently, since its being there already says that the vulnerability is exploited.
+// record's schema takes. An entry is read leniently, since its being there already says that the vulnerability is
+// exploited.
 func dayAdded(entry json.RawMessage) string {
 	var e struct {
 		DateAdded string `json:"dateAdded"`
