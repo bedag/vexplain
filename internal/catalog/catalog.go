@@ -221,7 +221,7 @@ func (c *Catalog) Tick(now time.Time) (Changes, []Collector) {
 			flipped = append(flipped, col)
 		}
 	}
-	for col := range c.reported {
+	for col := range joined(c.reported, c.returned) {
 		if _, held := c.expiries[col]; !held {
 			flipped = append(flipped, col)
 		}

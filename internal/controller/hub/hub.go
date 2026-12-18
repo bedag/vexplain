@@ -108,7 +108,8 @@ type Hub struct {
 	beats       sync.Map                        // by heartbeat, the heldBeat that the catalog holds of it
 	loaded      atomic.Bool                     // the hub has loaded its records, and queued the runs that wait for them
 	runsStarted atomic.Int64
-	counts      *counts // of the results that the runs leave stored
+	counts      *counts          // of the results that the runs leave stored
+	now         func() time.Time // the clock that Counts asks about freshness; a test stands in for it
 
 	// mu keeps together a tick, a plan or the end of a read of stored results with the runs that it queues, and the
 	// noting of when the judging started over, so that Counts never sees a change without its runs. It is taken before
@@ -160,6 +161,7 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 		stored:      ctrlutil.NewIdleQueue("hub-stored", workqueue.DefaultTypedControllerRateLimiter[stored]()),
 		changes:     make(chan event.GenericEvent, pendingChanges),
 		counts:      &counts{},
+		now:         time.Now,
 		over:        startedOver{clusters: map[string]time.Time{}, playbooks: map[string]time.Time{}},
 	}
 	if opts.Places == nil {
@@ -243,17 +245,21 @@ type PlaybookCounts struct {
 func (h *Hub) Counts(clusterNames []string) []PlaybookCounts {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	now, empty := time.Now(), h.runs.LastEmpty()
+	// The runs count without mu. So the counts are copied after the runs were last empty, and hold every run that
+	// Judged waits for, and before the time that freshness is asked about, so that a run which found a collector stale
+	// before the copy finds it away.
+	empty := h.runs.LastEmpty()
 	names := h.counts.readWhole()
 	out := make([]PlaybookCounts, 0, len(names))
 	for _, name := range names {
-		judged := make(map[string]bool, len(clusterNames))
+		out = append(out, PlaybookCounts{Playbook: name, Results: h.counts.sumsOf(name)})
+	}
+	now := h.now()
+	for i := range out {
+		out[i].Judged = make(map[string]bool, len(clusterNames))
 		for _, cluster := range clusterNames {
-			judged[cluster] = h.judged(name, cluster, empty, now)
+			out[i].Judged[cluster] = h.judged(out[i].Playbook, cluster, empty, now)
 		}
-		// The runs count without mu, so the counts are copied after what is judged: they hold every run that it
-		// waited for.
-		out = append(out, PlaybookCounts{Playbook: name, Results: h.counts.sumsOf(name), Judged: judged})
 	}
 	return out
 }

@@ -557,6 +557,7 @@ func TestNoScrapeSeesTheCountOfAnOutage(t *testing.T) {
 
 	var seenJudged, unjudged atomic.Int32
 	done, scraped := make(chan struct{}), make(chan struct{})
+	defer func() { close(done); <-scraped }() // also when the test fails, so that nothing reports after it ended
 	go func() {
 		defer close(scraped)
 		for {
@@ -590,8 +591,6 @@ func TestNoScrapeSeesTheCountOfAnOutage(t *testing.T) {
 		renewed(time.Now())
 		require.Eventually(t, reaches(4), 10*time.Second, time.Millisecond, "the collector is back")
 	}
-	close(done)
-	<-scraped
 	require.Positive(t, seenJudged.Load())
 	require.Positive(t, unjudged.Load())
 }
@@ -602,14 +601,49 @@ type outageCounts struct{ counts *counts }
 
 func (o outageCounts) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result,
 	_ []engine.Kept, _ time.Time) error {
-	urgent := fleetv1alpha1.Result{Outcome: warn, Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA)},
-		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{fleetv1alpha1.LabelNeedsAction: immediate}}}
 	n := 10
 	if len(results) == 1 && results[0].Outcome == pass {
 		n = 1
 	}
-	o.counts.hold(name, subject, slices.Repeat([]fleetv1alpha1.Result{urgent}, n))
+	o.counts.hold(name, subject, needingAction(n))
 	return nil
+}
+
+// needingAction returns n results on cluster-a that need action at once.
+func needingAction(n int) []fleetv1alpha1.Result {
+	urgent := fleetv1alpha1.Result{Outcome: warn, Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA)},
+		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{fleetv1alpha1.LabelNeedsAction: immediate}}}
+	return slices.Repeat([]fleetv1alpha1.Result{urgent}, n)
+}
+
+// A scrape asks about freshness after it copies the counts. A heartbeat can expire while it goes on, and a run, which
+// a record queued, then find the collector stale and hold its findings open: the copy must not hold that run unless
+// the scrape finds the collector away.
+func TestAScrapeAsksAboutFreshnessAfterItCopies(t *testing.T) {
+	config, _ := serveBeating(t)
+	h := idleHub(t, config, Options{Places: playbooktest.Places{}})
+	renewed := time.Now().Truncate(time.Second)
+	beat := rbacHeartbeat()
+	beat.Streams[0].RenewTime = metav1.NewTime(renewed)
+	h.beat(t.Context(), beat)
+	h.catalog.Tick(time.Now())
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	_, err := h.readStored(t.Context(), take(t, h))
+	require.NoError(t, err)
+	h.over.clusters[""] = time.Now().Add(-time.Minute) // as the start notes it
+	h.counts.hold(roleReview, role(viewer), needingAction(1))
+
+	expiry := renewed.Add(time.Duration(beat.GraceSeconds) * time.Second)
+	h.now = func() time.Time {
+		// The clock is read just before the expiry, and right after it a run finds the collector stale.
+		h.counts.hold(roleReview, role(viewer), needingAction(10))
+		return expiry.Add(-time.Millisecond)
+	}
+	got := h.Counts([]string{clusterA})
+	require.Len(t, got, 1)
+	require.True(t, got[0].Judged[clusterA], "fresh at the time asked about")
+	require.Equal(t, 1, got[0].Results[Counted{Cluster: clusterA, Outcome: warn, Urgency: immediate}],
+		"the counts from before the run, which the time asked about can't see")
 }
 
 // What needs action is told for a cluster once everything there has been judged with what its collectors say now.
@@ -674,6 +708,7 @@ func TestWhatIsJudged(t *testing.T) {
 		},
 		want: map[string]bool{clusterA: true, clusterB: false},
 	}, {
+		// cluster-b never had rbac: this row asks that it stays judged over several ticks.
 		name: "one that the cluster never had",
 		do:   func(*testing.T, *Hub, client.Client, *stalling) func() { return nil },
 		want: map[string]bool{clusterA: true, clusterB: true},

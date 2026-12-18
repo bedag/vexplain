@@ -579,6 +579,14 @@ func TestALapseBetweenTwoTicksIsFound(t *testing.T) {
 		c.Delete(workloads(t0).Name, gone.Add(-500*time.Millisecond))
 		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
 	})
+	t.Run("back, and gone before the tick", func(t *testing.T) {
+		c := ticked(t)
+		require.Equal(t, 1, flips(c, gone.Add(9*time.Second)))
+		c.Put(workloads(gone.Add(10*time.Second)), gone.Add(10*time.Second))
+		c.Delete(workloads(t0).Name, gone.Add(11*time.Second))
+		require.Equal(t, 1, flips(c, gone.Add(19*time.Second)), "what ran in its moment has to run again")
+		require.Zero(t, flips(c, gone.Add(29*time.Second)))
+	})
 }
 
 // A collector is away while its heartbeat is stale, and still once a heartbeat brought it back, until the tick that
