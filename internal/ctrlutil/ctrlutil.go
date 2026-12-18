@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package ctrlutil holds what the controllers of both managers share: the bound on a call to another server, and the
-// retry back-off.
+// Package ctrlutil holds what the controllers of both managers share: the bound on a call to another server, the
+// retry back-off, and a work queue that knows when it was last empty.
 package ctrlutil
 
 import (

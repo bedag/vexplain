@@ -43,6 +43,7 @@ import (
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/engine"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
@@ -99,11 +100,12 @@ type Hub struct {
 	reader      client.Reader // the manager's API reader, so that no record or result enters the cache whole
 	watchSpokes bool          // the places are the Spokes', whose changes queue runs
 
-	records     workqueue.TypedRateLimitingInterface[string]     // the names of the records to index
-	runs        workqueue.TypedRateLimitingInterface[engine.Key] // the runs to make
-	changes     chan event.GenericEvent                          // the playbooks to compile again
-	listed      sync.Map                                         // by playbook, the UID of the Playbook whose results in the hub were last queued
-	beats       sync.Map                                         // by heartbeat, the heldBeat that the catalog holds of it
+	records     *ctrlutil.IdleQueue[string]     // the names of the records to index
+	runs        *ctrlutil.IdleQueue[engine.Key] // the runs to make
+	changes     chan event.GenericEvent         // the playbooks to compile again
+	listed      sync.Map                        // by playbook, the UID of the Playbook whose results in the hub were last queued
+	beats       sync.Map                        // by heartbeat, the heldBeat that the catalog holds of it
+	loaded      atomic.Bool                     // the hub has loaded its records, and queued the runs that wait for them
 	runsStarted atomic.Int64
 }
 
@@ -141,8 +143,8 @@ func New(mgr ctrl.Manager, opts Options) *Hub {
 		cache:       mgr.GetCache(),
 		reader:      mgr.GetAPIReader(),
 		watchSpokes: opts.Places == nil,
-		records:     workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
-		runs:        workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[engine.Key]()),
+		records:     ctrlutil.NewIdleQueue("hub-records", workqueue.DefaultTypedControllerRateLimiter[string]()),
+		runs:        ctrlutil.NewIdleQueue("hub-runs", workqueue.DefaultTypedControllerRateLimiter[engine.Key]()),
 		changes:     make(chan event.GenericEvent, pendingChanges),
 	}
 	if opts.Places == nil {
@@ -236,6 +238,7 @@ func (h *Hub) Start(ctx context.Context) error {
 	h.tick(ctx)
 	h.catalog.MarkSynced()
 	h.Queue(h.engine.MarkSynced())
+	h.loaded.Store(true)
 	workers.Go(func() { wait.UntilWithContext(ctx, h.tick, h.opts.Tick) })
 	// The runs go through one workqueue, which hands a key to one worker at a time, so two runs of one key never
 	// overlap: each forgets at its start what the key's last run read.
@@ -245,6 +248,20 @@ func (h *Hub) Start(ctx context.Context) error {
 	}
 	<-ctx.Done()
 	return nil
+}
+
+// UpToDate returns when the results were last up to date: when last no record was left to index and no run to make,
+// the earlier of both, since a record that hangs or fails holds back the runs that it would queue. It is zero until the
+// hub has loaded its records, before which no run starts.
+func (h *Hub) UpToDate() time.Time {
+	if !h.loaded.Load() {
+		return time.Time{}
+	}
+	indexed, judged := h.records.LastEmpty(), h.runs.LastEmpty()
+	if judged.Before(indexed) {
+		return judged
+	}
+	return indexed
 }
 
 // probed probes the hub API server every APIPoll until it answers, and logs once while it waits; false when ctx ends

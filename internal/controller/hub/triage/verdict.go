@@ -29,6 +29,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -75,7 +76,7 @@ type verdicts struct {
 
 // registerVerdicts sets up the Verdict controller with the manager, and the field index of the Assessments by the
 // Verdict that decides them.
-func registerVerdicts(mgr ctrl.Manager) error {
+func registerVerdicts(mgr ctrl.Manager, q *queues) error {
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &triagev1alpha1.Assessment{}, verdictIndex,
 		decidingVerdictOf); err != nil {
 		return fmt.Errorf("index the Assessments by the Verdict that decides them: %w", err)
@@ -87,7 +88,8 @@ func registerVerdicts(mgr ctrl.Manager) error {
 		// An Assessment that comes, goes, or changes its labels or what counts of it changes the counts of the Verdicts
 		// that select it, before the change and after it.
 		Watches(&triagev1alpha1.Assessment{}, both(r.verdictsOfAssessments)).
-		Named("triage-verdict").
+		WithOptions(controller.Options{NewQueue: q.newQueue}).
+		Named(verdictController).
 		Complete(r)
 }
 

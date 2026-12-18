@@ -270,3 +270,16 @@ func TestTheTimesBeginWithTheLeader(t *testing.T) {
 	beats[0].Time = next
 	require.Equal(t, float64(next.Unix()), told()[fmt.Sprintf(key, "workloads")])
 }
+
+// The results and the decisions are each told as one series, once they say when they were last up to date.
+func TestTheResultsAndTheDecisionsAreToldOnceKnown(t *testing.T) {
+	var results, decisions time.Time
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
+		Results: func() time.Time { return results }, Decisions: func() time.Time { return decisions }})
+	const name = "vexplain_up_to_date_timestamp_seconds"
+	require.Empty(t, gather(t, m, name), "nothing is told before they know")
+
+	results, decisions = time.Unix(1_800_000_000, 0), time.Unix(1_800_000_060, 0)
+	require.Equal(t, map[string]float64{"cluster=,name=,part=results,": 1_800_000_000,
+		"cluster=,name=,part=decisions,": 1_800_000_060}, gather(t, m, name))
+}

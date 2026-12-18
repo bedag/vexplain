@@ -81,7 +81,7 @@ type assessments struct {
 
 // registerAssessments sets up the Assessment controller with the manager, its look at the running and queued cases
 // every lookEvery, and its watch of the submissions in the hub API server.
-func registerAssessments(mgr ctrl.Manager, o Options) error {
+func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 	events := make(chan event.GenericEvent)
 	r := &assessments{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o, handouts: newHandouts()}
 	r.wake = func(name string) {
@@ -115,8 +115,8 @@ func registerAssessments(mgr ctrl.Manager, o Options) error {
 		WatchesRawSource(source.Channel(events, &handler.EnqueueRequestForObject{})).
 		// One Assessment at a time, so that two hand-outs never count the running cases at once. The worker never waits
 		// on a runner: every call to one runs outside the reconcile.
-		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
-		Named("triage-assessment").
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1, NewQueue: q.newQueue}).
+		Named(assessmentController).
 		Complete(r)
 }
 

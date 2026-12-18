@@ -68,6 +68,9 @@ type Options struct {
 	Registry *clusters.Registry
 	// Beats tells the last sign of life of every collector; nil: none is told.
 	Beats func() []hub.Beat
+	// Results and Decisions tell when the hub's results and what triage decides were last up to date, zero while
+	// they can't tell; nil: it isn't told.
+	Results, Decisions func() time.Time
 	// Now is the clock; nil: time.Now.
 	Now func() time.Time
 }
@@ -127,6 +130,8 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 	m.awaited(ctx, ch)
 	m.collectors(ch)
 	m.silent(ch)
+	m.upToDate(ch, "results", m.o.Results)
+	m.upToDate(ch, "decisions", m.o.Decisions)
 }
 
 // list fills list from the reader without copying what it holds: nothing of it is changed.
@@ -213,6 +218,16 @@ func (m *Metrics) collectors(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(readyDesc, prometheus.GaugeValue, v, "Collector", c.Name, c.Cluster)
 		ch <- prometheus.MustNewConstMetric(refusedDesc, prometheus.CounterValue, float64(c.Refused), c.Cluster, c.Name)
+	}
+}
+
+// upToDate tells when the part of the hub as a whole, which has no cluster or name, was last up to date, once it knows.
+func (m *Metrics) upToDate(ch chan<- prometheus.Metric, part string, at func() time.Time) {
+	if at == nil {
+		return
+	}
+	if t := at(); !t.IsZero() {
+		ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), part, "", "")
 	}
 }
 
