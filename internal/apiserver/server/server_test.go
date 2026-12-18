@@ -629,6 +629,9 @@ func TestEachBinaryLinksOnlyItsOwnCode(t *testing.T) {
 		packages := deps(t, binary)
 		require.Contains(t, packages, binary)
 		for _, p := range packages {
+			if p == module+"/internal/collector/records" {
+				continue // the records as vexplain stores them, which the rows read the collectors' declarations by
+			}
 			for _, other := range others {
 				require.False(t, p == other || strings.HasPrefix(p, other+"/"), "%s links %s", binary, p)
 			}

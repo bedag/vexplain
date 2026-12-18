@@ -39,15 +39,16 @@ const (
 )
 
 func image(digest string) playbook.Ref {
-	return playbook.Ref{Cluster: clusterA, Group: "vexplain.bedag.ch", Kind: "Image", Name: digest}
+	return playbook.Ref{Cluster: clusterA, Group: imageGK.Group, Kind: imageGK.Kind, Name: digest}
 }
 
 func deployment(name string) playbook.Ref {
-	return playbook.Ref{Cluster: clusterA, Group: "apps", Kind: "Deployment", Namespace: "team-a", Name: name}
+	return playbook.Ref{Cluster: clusterA, Group: deploymentGK.Group, Kind: deploymentGK.Kind, Namespace: "team-a",
+		Name: name}
 }
 
 func sbom(name string, version uint64, subject playbook.Ref, resources ...playbook.Ref) record {
-	return record{name: name, evidenceType: "sbom", source: "scanner", cluster: clusterA, version: version,
+	return record{name: name, evidenceType: sbomType, source: scanner, cluster: clusterA, version: version,
 		made: time.Date(2026, 12, 18, 10, 0, 0, int(version), time.UTC), coverage: ptr.To[int32](100),
 		subject: subject, resources: resources}
 }
