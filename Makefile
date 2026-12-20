@@ -134,12 +134,14 @@ vet: ## Run go vet against code.
 # three times over: their concurrency shows only under the race detector, and seldom in one run. The report builder's
 # suite runs under the race detector once more, and only once: its tests start API servers in the process, which takes
 # most of a minute, and its concurrency is one worker beside its watch and its drift check. So does the identity
-# package's, whose token source is called from several goroutines and whose suite starts an API server.
+# package's, whose token source is called from several goroutines and whose suite starts an API server. Three runs of
+# the hub controller's suite under the race detector take close to go test's default 10 minutes on CI's runners, so
+# that step has 20.
 .PHONY: test
 test: manifests generate fmt vet setup-envtest kustomize promtool ## Run tests.
 	KUSTOMIZE="$(KUSTOMIZE)" PROMTOOL="$(PROMTOOL)" KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
-	go test -race -count=3 ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ ./internal/apiserver/storage/ \
-		./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
+	go test -race -count=3 -timeout 20m ./internal/apiserver/store/... ./internal/apiserver/sqlstore/ \
+		./internal/apiserver/storage/ ./internal/engine/ ./internal/playbook/ ./internal/catalog/ ./internal/controller/hub/ \
 		./internal/collector/streams/ ./internal/controller/hub/operations/ ./internal/controller/hub/copier/ \
 		./internal/apiserver/fleet/rows/
 	go test -race -count=1 ./internal/controller/hub/reports/ ./internal/agent/identity/
