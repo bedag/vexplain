@@ -29,6 +29,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -215,4 +216,19 @@ func TestDeclarationsAnswerWhileTheyChange(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestASchemaThatBreaksTheReaderLeavesItsTypeWithoutATable(t *testing.T) {
+	was := readTable
+	t.Cleanup(func() { readTable = was })
+	readTable = func([][]byte, evidenceschema.Marks) (evidenceschema.Table, error) { panic("broken") }
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	d := newDeclarations()
+	pt := produced(sbomType, 0, imageKind)
+	pt.Schema = ptr.To(`{"type":"object"}`)
+	d.put(beat(clusterA, scanner, now, []configv1alpha1.ProducedType{pt}), now)
+	got, ok := d.of(sbomType)
+	require.True(t, ok)
+	require.Empty(t, got.table.Lists)
+	require.Equal(t, "its schema couldn't be read", got.noTable)
 }

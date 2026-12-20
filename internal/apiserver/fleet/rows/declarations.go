@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -175,7 +176,7 @@ func (d *declarations) reshape() {
 		}
 		sh := shape{schemas: raw}
 		var err error
-		sh.table, err = evidenceschema.TableOf(raw, evidenceschema.MarksOf(evidenceType, raw...))
+		sh.table, err = safeTableOf(evidenceType, raw)
 		if err != nil {
 			sh.table, sh.noTable = evidenceschema.Table{}, err.Error()
 		}
@@ -186,6 +187,20 @@ func (d *declarations) reshape() {
 		}
 	}
 }
+
+// safeTableOf reads the table of a type's schemas. A schema is an author's, so a panic of the reader is an error here,
+// not the end of the hub API server.
+func safeTableOf(evidenceType string, raw [][]byte) (t evidenceschema.Table, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			t, err = evidenceschema.Table{}, errors.New("its schema couldn't be read")
+		}
+	}()
+	return readTable(raw, evidenceschema.MarksOf(evidenceType, raw...))
+}
+
+// readTable is evidenceschema.TableOf; a test replaces it with a reader that panics.
+var readTable = evidenceschema.TableOf
 
 // shapes returns what the held declarations say of each type, and the version of the types and their fingerprints.
 func (d *declarations) shapes() (map[string]declared, uint64) {
