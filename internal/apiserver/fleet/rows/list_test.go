@@ -17,6 +17,9 @@ limitations under the License.
 package rows
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -152,6 +155,18 @@ func TestPagesAddUpToTheWhole(t *testing.T) {
 	for _, limit := range []int64{1, 2, 3} {
 		require.Equal(t, names(whole), pagesOf(t, st, selector, limit, nil), limit)
 	}
+	for _, each := range []string{"workloads.pods.containers", "workloads.pods", packagesList} {
+		selector := "type=" + sdkevidence.TypePresence + ",each=" + each
+		if each == packagesList {
+			selector = "type=" + sdkevidence.TypeSBOM + ",each=packages"
+		}
+		whole, _, err := listed(t, st, selector, 0, "")
+		require.NoError(t, err)
+		require.NotEmpty(t, whole.Items, each)
+		for _, limit := range []int64{1, 2, 3} {
+			require.Equal(t, names(whole), pagesOf(t, st, selector, limit, nil), each, limit)
+		}
+	}
 
 	// Between two pages cc33's record is replaced, aa11's is deleted and another is added.
 	for _, limit := range []int64{1, 2, 3} {
@@ -242,7 +257,7 @@ func TestTheTableOfRecords(t *testing.T) {
 		heads := make([]string, 0, len(tbl.ColumnDefinitions))
 		for _, c := range tbl.ColumnDefinitions {
 			heads = append(heads, c.Name)
-			require.Equal(t, c.Name == "Coverage" || c.Name == "Age", c.Priority == 1, c.Name)
+			require.Equal(t, c.Name == coverageColumn || c.Name == ageColumn, c.Priority == 1, c.Name)
 		}
 		cells := make([][]any, 0, len(tbl.Rows))
 		for _, row := range tbl.Rows {
@@ -252,7 +267,7 @@ func TestTheTableOfRecords(t *testing.T) {
 	}
 	heads, cells := table("type=" + sdkevidence.TypeExposure + ",resource.cluster=cluster-a,resource.namespace=" +
 		teamA + ",subject.name=shop")
-	require.Equal(t, []string{"Name", "Subject", "Resources", "State", "Coverage", "Age"}, heads)
+	require.Equal(t, []string{nameColumn, subjectColumn, resourcesColumn, stateColumn, coverageColumn, ageColumn}, heads)
 	require.Len(t, cells, 1)
 	require.Equal(t, []any{"Deployment.apps/team-a/shop", "cluster-a/team-a/Deployment/shop",
 		string(fleetv1alpha1.EvidenceCurrent)}, cells[0][1:4])
@@ -274,4 +289,248 @@ func TestANegativeLimitIsNoLimit(t *testing.T) {
 	_, err := answer(t.Context(), w.tx, w.choose("type="+sdkevidence.TypeSBOM), w.decl, w.now, -1, "",
 		bounds{rows: 2, bytes: maxAnswerBytes})
 	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+}
+
+// rowsOf lists the rows that selector chooses, whole.
+func rowsOf(t *testing.T, st rest.Storage, selector string) *fleetv1alpha1.EvidenceRowList {
+	t.Helper()
+	list, _, err := listed(t, st, selector, 0, "")
+	require.NoError(t, err, selector)
+	return list
+}
+
+// dataOf decodes the data of a row.
+func dataOf(t *testing.T, row fleetv1alpha1.EvidenceRow) map[string]any {
+	t.Helper()
+	require.NotNil(t, row.Data, row.Name)
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(row.Data.Raw, &data))
+	return data
+}
+
+// at returns what lies at the names in data.
+func at(data map[string]any, names ...string) any {
+	var v any = data
+	for _, n := range names {
+		m, _ := v.(map[string]any)
+		v = m[n]
+	}
+	return v
+}
+
+func TestTheRowsOfAListAreWhatAPlainWalkFinds(t *testing.T) {
+	now := time.Now()
+	records, beats := fixture(t, now)
+	_, st := served(t, records, beats, nil)
+	tables := walkedTables(beats)
+	require.Len(t, tables, 7)
+	seen := 0
+	for _, evidenceType := range slices.Sorted(maps.Keys(tables)) {
+		for _, l := range tables[evidenceType].Lists[1:] {
+			for _, cluster := range []string{"", clusterA} {
+				for _, namespace := range []string{"", teamA, teamB} {
+					for _, kind := range []string{"", kindDeployment} {
+						for _, name := range []string{"", shop} {
+							selector := join("type="+evidenceType, "each="+l.Path, term("resource.cluster", cluster),
+								term("resource.namespace", namespace), term("resource.kind", kind), term("resource.name", name))
+							got, _, err := listed(t, st, selector, 0, "")
+							require.NoError(t, err, selector)
+							want, err := walk(records, beats, selector, now)
+							require.NoError(t, err, selector)
+							require.Equal(t, want, got, selector)
+							seen += len(got.Items)
+						}
+					}
+				}
+			}
+		}
+	}
+	require.Greater(t, seen, 500)
+}
+
+func TestTheEntriesOfWorkloadsInANamespace(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	found := make([]string, 0, 4)
+	for _, row := range rowsOf(t, st, "type="+sdkevidence.TypePresence+",each=workloads,resource.namespace="+teamA).Items {
+		data := dataOf(t, row)
+		found = append(found, fmt.Sprintf("%v/%v/%v", at(data, "workloads", kindField), at(data, "workloads", namespaceField),
+			at(data, "workloads", "name")))
+	}
+	// shop in two clusters, legacy, and the Rollout, whose resource is its Pod.
+	require.ElementsMatch(t, []string{"Deployment/team-a/shop", "Deployment/team-a/shop", "Deployment/team-a/legacy",
+		"Rollout/team-a/canary"}, found)
+
+	pods := make([]string, 0, 4)
+	for _, row := range rowsOf(t, st, "type="+sdkevidence.TypePresence+",each=workloads.pods,resource.namespace="+teamA).Items {
+		data := dataOf(t, row)
+		pods = append(pods, fmt.Sprint(at(data, "workloads", "pods", "name")))
+		require.Equal(t, teamA, at(data, "workloads", "namespace")) // the workload's own fields come along
+	}
+	require.ElementsMatch(t, []string{"shop-team-a", "shop-team-a", "legacy-team-a", "canary-7f9c-x2"}, pods)
+}
+
+func TestAnEntryThatNamesAPolicyRunsWhereTheRecordsResourcesAre(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	list := rowsOf(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy,resource.name="+shop)
+	require.Len(t, list.Items, 1)
+	row := list.Items[0]
+	require.Equal(t, "allow-monitoring", at(dataOf(t, row), "widenedBy", "name"))
+	require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterA, teamA, shop)}, row.Resources)
+	// A resource that isn't the Deployment's namespace finds none of its entries.
+	require.Empty(t, rowsOf(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy,resource.namespace="+teamB).Items)
+}
+
+func TestAnEntryWithoutANamespaceFollowsItsKey(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	// readBy names a kind and a name and no namespace, so it has the resources of its key and its record: both
+	// Deployments that read the key, whichever one it names.
+	list := rowsOf(t, st, "type="+configSecretsType+",each=keys.readBy,resource.kind=Deployment")
+	require.Len(t, list.Items, 2)
+	for _, row := range list.Items {
+		require.Equal(t, ptr.To[int32](2), row.ResourceCount, row.Name)
+		require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterA, teamA, shop),
+			deploymentRef(clusterA, teamA, "worker")}, row.Resources)
+	}
+}
+
+func TestACvssRowHasItsVulnerabilitysValues(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	list := rowsOf(t, st, "type="+sdkevidence.TypeVulnerablePackages+",each=vulnerabilities.cvss")
+	require.Len(t, list.Items, 2)
+	for _, row := range list.Items {
+		data := dataOf(t, row)
+		require.Equal(t, "Critical", at(data, "vulnerabilities", "severity"))
+		require.Equal(t, "CVE-2021-44228", at(data, "vulnerabilities", "vulnerabilityID"))
+		require.Equal(t, true, at(data, "vulnerabilities", "knownExploited"))
+		require.Equal(t, float64(944), at(data, "vulnerabilities", "epssPermille"))
+		require.Equal(t, map[string]int32{"vulnerabilities": 2, "vulnerabilities.cvss": 2}, row.Counts)
+		require.Equal(t, ptr.To("vulnerabilities.cvss"), row.Each)
+	}
+	require.Equal(t, []any{"3.1", "2.0"}, []any{at(dataOf(t, list.Items[0]), "vulnerabilities", "cvss", "version"),
+		at(dataOf(t, list.Items[1]), "vulnerabilities", "cvss", "version")})
+}
+
+func TestARowsName(t *testing.T) {
+	w := theWorld(t)
+	vulnerable := w.recordOf(sdkevidence.TypeVulnerablePackages, aa11, "")
+	list := w.list(w.choose("type=" + sdkevidence.TypeVulnerablePackages + ",each=vulnerabilities"))
+	require.Equal(t, []string{vulnerable + "-0", vulnerable + "-1"}, names(list))
+	// The number counts a record's entries of the list, also where it lies inside another: the pods of two
+	// workloads are numbered through.
+	presence := w.recordOf(sdkevidence.TypePresence, aa11, clusterA)
+	list = w.list(w.choose("type=" + sdkevidence.TypePresence + ",each=workloads.pods,subject.name=" + aa11 +
+		",resource.cluster=" + clusterA))
+	require.Equal(t, []string{presence + "-0", presence + "-1"}, names(list))
+}
+
+func TestASearchReturnsHitsAlone(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	// cluster-a's Deployment team-b/cart is a missing subject of exposure, and has no entry.
+	list := rowsOf(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy")
+	require.Len(t, list.Items, 1)
+	require.NotNil(t, list.Summary.Missing)
+	require.Positive(t, *list.Summary.Missing)
+	_, _, err := listed(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy,state=Missing", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "state=Missing")
+}
+
+func TestAListThatDoesntExist(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	for _, each := range []string{"package", "", "platforms.catalogerFailure"} {
+		_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM+",each="+each, 0, "")
+		require.True(t, apierrors.IsBadRequest(err), "%v", err)
+		for _, l := range []string{packagesList, platformsList, "platforms.catalogerFailures"} {
+			require.ErrorContains(t, err, l)
+		}
+	}
+	_, _, err := listed(t, st, "each=packages", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "type")
+}
+
+// The titled type has a record with an entry for each of items, and the schema of its columns.
+const titledType = "com.example.titled.v1alpha1"
+
+const titledSchema = `{"title":"Titled","type":"object","properties":{
+	"region":{"title":"Region","type":"string"},
+	"items":{"type":"array","items":{"type":"object","properties":{
+		"id":{"title":"Name","type":"string"},
+		"label":{"title":"Name","type":"string"},
+		"tags":{"type":"array","items":{"type":"string"}},
+		"attrs":{"type":"object","additionalProperties":{"type":"string"}},
+		"labels":{"type":"array","items":{"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"}}}},
+		"note":{"x-vexplain-wide":true,"type":"string"},
+		"count":{"type":"integer"}}}}}}`
+
+// titled returns records of the titled type for the subjects, each with items, and the heartbeat that declares it.
+func titled(t *testing.T, now time.Time, items map[string][]any) ([]fleetv1alpha1.HubEvidence,
+	[]fleetv1alpha1.CollectorHeartbeat) {
+	t.Helper()
+	beats := []fleetv1alpha1.CollectorHeartbeat{hubHeartbeat("titled", now, withSchema(produced(titledType, 0, imageKind),
+		titledSchema))}
+	records := make([]fleetv1alpha1.HubEvidence, 0, len(items))
+	for _, digest := range slices.Sorted(maps.Keys(items)) {
+		records = append(records, hubRecord(t, "", titledType, "titled", imageRef(digest),
+			map[string]any{"region": "eu", itemsList: items[digest]}))
+	}
+	return records, beats
+}
+
+func TestAPageThatEndsInsideARecordResumesThere(t *testing.T) {
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: {
+		map[string]any{"id": "a"}, map[string]any{"id": "b"}, map[string]any{"id": "c"}}})
+	s, _, st := servedOver(t, records, beats, nil)
+	selector := "type=" + titledType + ",each=items"
+	whole := names(rowsOf(t, st, selector))
+	require.Len(t, whole, 3)
+	require.Equal(t, whole, pagesOf(t, st, selector, 1, nil))
+
+	// The record is replaced after the first page: it is read again from its first entry, so that no entry of it is
+	// lost, and the first one comes twice.
+	replaced := records[0]
+	raw, err := json.Marshal(map[string]any{itemsList: []any{map[string]any{"id": "a"}, map[string]any{"id": "b"},
+		map[string]any{"id": "c"}, map[string]any{"id": "d"}}})
+	require.NoError(t, err)
+	replaced.Data.Raw = raw
+	var first []string
+	got := pagesOf(t, st, selector, 1, func(page []string) {
+		first = page
+		_, err := s.Update(t.Context(), objectOf(t, &replaced))
+		require.NoError(t, err)
+	})
+	prefix := records[0].Name
+	require.Equal(t, []string{prefix + "-0", prefix + "-0", prefix + "-1", prefix + "-2", prefix + "-3"}, got)
+	require.Equal(t, []string{prefix + "-0"}, first)
+}
+
+func TestAPageOfRecordsWithoutEntriesEndsEarlyWithContinue(t *testing.T) {
+	items := map[string][]any{}
+	for _, digest := range []string{aa11, bb22, cc33, dd44, ee55} {
+		items[digest] = []any{}
+	}
+	records, beats := titled(t, time.Now(), items)
+	last := slices.MaxFunc(records, func(a, b fleetv1alpha1.HubEvidence) int { return strings.Compare(a.Name, b.Name) })
+	for i := range records {
+		if records[i].Name == last.Name {
+			raw, err := json.Marshal(map[string]any{itemsList: []any{map[string]any{"id": "z"}}})
+			require.NoError(t, err)
+			records[i].Data.Raw = raw
+		}
+	}
+	_, st := served(t, records, beats, nil)
+	selector := "type=" + titledType + ",each=items"
+	first, _, err := listed(t, st, selector, 1, "")
+	require.NoError(t, err)
+	// Two records were read, neither with an entry, and three remain: the page is empty and says so.
+	require.Empty(t, first.Items)
+	require.NotEmpty(t, first.Continue)
+	require.Equal(t, []string{last.Name + "-0"}, pagesOf(t, st, selector, 1, nil))
+	require.Equal(t, []string{last.Name + "-0"}, pagesOf(t, st, selector, 2, nil))
 }

@@ -40,7 +40,7 @@ const (
 
 var (
 	imageGK        = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Image"}
-	deploymentGK   = schema.GroupKind{Group: "apps", Kind: "Deployment"}
+	deploymentGK   = schema.GroupKind{Group: "apps", Kind: kindDeployment}
 	imageKind      = configv1alpha1.GroupKind{Group: ptr.To(imageGK.Group), Kind: imageGK.Kind}
 	deploymentKind = configv1alpha1.GroupKind{Group: ptr.To(deploymentGK.Group), Kind: deploymentGK.Kind}
 )

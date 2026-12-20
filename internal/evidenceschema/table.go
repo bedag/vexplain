@@ -39,6 +39,8 @@ type List struct {
 	Segs   []string // the names that Path joins, from the root of the data; a name may hold a dot
 	Within int      // the index in Lists of what the list lies in; -1 for the record itself
 	Fields []Field  // its own columns, in the schema's order
+	// Withheld: the list lies in a field that the schema withholds from models, so its length and its entries are too.
+	Withheld bool
 }
 
 // Field is one column.
@@ -404,6 +406,13 @@ func touches(places [][]string, path []string) bool {
 	})
 }
 
+// inside says whether path lies at or inside one of the places, which a list inside a withheld field does.
+func inside(places [][]string, path []string) bool {
+	return slices.ContainsFunc(places, func(p []string) bool {
+		return len(p) > 0 && len(p) <= len(path) && slices.Equal(p, path[:len(p)])
+	})
+}
+
 type flattener struct {
 	withheld, details [][]string
 	t                 *Table
@@ -413,7 +422,7 @@ type flattener struct {
 // list adds the list of n, whose fields lie under segs, and then the lists inside it.
 func (f *flattener) list(n *node, segs []string, path string, within int) {
 	idx := len(f.t.Lists)
-	f.t.Lists = append(f.t.Lists, List{Path: path, Segs: segs, Within: within})
+	f.t.Lists = append(f.t.Lists, List{Path: path, Segs: segs, Within: within, Withheld: inside(f.withheld, segs)})
 	f.fieldsOf(n, segs, idx)
 	// A list that only details fill has nothing to ask for with each; the record itself stays.
 	if within >= 0 && len(f.t.Lists[idx].Fields) == 0 && len(f.t.Lists) == idx+1 {

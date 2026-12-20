@@ -144,7 +144,7 @@ func objects(t *testing.T, f *file) []playbook.Ref {
 
 func TestAFileHoldsItsRecords(t *testing.T) {
 	f := openTestFile(t, filepath.Join(t.TempDir(), "rows.db"), 1<<30, testMadeBy)
-	shared, onlyA := deployment("web"), deployment("worker")
+	shared, onlyA := deployment(webName), deployment("worker")
 	a := sbom("a", 1, image("aa11"), shared, onlyA)
 	b := sbom("b", 2, image("bb22"), shared)
 	put(t, f, a, b)
@@ -244,7 +244,7 @@ func TestTheLogIsCutBack(t *testing.T) {
 
 func TestAFullFileKeepsWhatItHolds(t *testing.T) {
 	f := openTestFile(t, filepath.Join(t.TempDir(), "rows.db"), 256<<10, testMadeBy)
-	before := sbom("before", 1, image("aa11"), deployment("web"))
+	before := sbom("before", 1, image("aa11"), deployment(webName))
 	put(t, f, before)
 
 	err := f.change(t.Context(), func(b *batch) error {
@@ -284,7 +284,7 @@ func TestWritersAndReadersShareAFile(t *testing.T) {
 		wg.Go(func() {
 			for i := range 50 {
 				r := sbom(fmt.Sprintf("w%d", w), uint64(i+1), image(fmt.Sprintf("%d-%d", w, i)),
-					deployment("web"))
+					deployment(webName))
 				if err := f.change(ctx, func(b *batch) error { return b.put(r, evidenceschema.Table{}, nil) }); err != nil {
 					t.Error(err)
 					return

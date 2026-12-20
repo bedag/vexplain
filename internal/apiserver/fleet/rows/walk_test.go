@@ -17,18 +17,24 @@ limitations under the License.
 package rows
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"k8s.io/apimachinery/pkg/runtime"
+
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
 // The walk's names of a kind and of an object.
@@ -65,8 +71,11 @@ func readWalkAsk(selector string) (walkAsk, error) {
 			a.want[name] = value
 		}
 	}
-	if a.want["type"] == "" && len(a.states)+len(a.notStates) > 0 {
-		return a, errors.New("state needs a type")
+	if a.want["type"] == "" && (len(a.states)+len(a.notStates) > 0 || a.want["each"] != "") {
+		return a, errors.New("state and each need a type")
+	}
+	if a.want["each"] != "" && slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing)) {
+		return a, errors.New("each and state=Missing are two searches")
 	}
 	return a, nil
 }
@@ -93,6 +102,7 @@ func (a walkAsk) gapsListed() bool {
 type walker struct {
 	walkAsk
 	records []fleetv1alpha1.HubEvidence
+	tables  map[string]evidenceschema.Table // by type, read from the heartbeats' schemas
 }
 
 // runs says where a record's subject runs: the record's resources and its subject where that is a cluster's object,
@@ -172,7 +182,7 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 	if err != nil {
 		return nil, err
 	}
-	w := walker{walkAsk: ask, records: records}
+	w := walker{walkAsk: ask, records: records, tables: walkedTables(heartbeats)}
 	// What every heartbeat declares of each type: its subjects' kinds, and when the operations that produce it run.
 	subjects := map[string][]walkedKind{}
 	produced := map[string][]configv1alpha1.OperationWhen{}
@@ -198,15 +208,16 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 		}
 		items, summary, gaps := w.ofType(t, heartbeats, produced, subjects[t], now)
 		if w.want["type"] == "" {
+			title, lists := walkedLists(w.tables[t])
 			list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: t}, Type: t,
-				Summary: &summary})
+				Summary: &summary, Title: title, Lists: lists})
 			continue
 		}
 		list.Summary, list.Items = &summary, items
 		if slices.Equal(w.states, []string{string(fleetv1alpha1.EvidenceMissing)}) {
 			list.Items = []fleetv1alpha1.EvidenceRow{} // nothing but the gaps
 		}
-		if w.gapsListed() {
+		if w.gapsListed() && w.want["each"] == "" {
 			for _, g := range gaps {
 				where := namedFor(w.records, g)
 				if g.Cluster != nil {
@@ -231,7 +242,10 @@ func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
 		fleetv1alpha1.EvidenceStale: 3}
 	worst := map[walkedObject]fleetv1alpha1.EvidenceState{}
 	items := []fleetv1alpha1.EvidenceRow{}
-	for _, e := range w.records {
+	byName := slices.SortedFunc(slices.Values(w.records), func(a, b fleetv1alpha1.HubEvidence) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	for _, e := range byName {
 		if e.Type != t || !w.reaches(w.runs(e), e.Subject) {
 			continue
 		}
@@ -239,14 +253,24 @@ func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
 		if rank[state] > rank[worst[walkedOf(e.Subject)]] {
 			worst[walkedOf(e.Subject)] = state
 		}
-		if w.listed(state) {
-			count, resources := w.shown(w.runs(e))
-			items = append(items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: e.Name}, Type: t,
-				Subject: ptr.To(e.Subject), Source: ptr.To(e.Source), Cluster: e.Cluster, State: ptr.To(state),
-				Time: ptr.To(e.Time), CoveragePercent: e.CoveragePercent, ResourceCount: count, Resources: resources})
+		if !w.listed(state) {
+			continue
 		}
+		row := fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: e.Name}, Type: t,
+			Subject: ptr.To(e.Subject), Source: ptr.To(e.Source), Cluster: e.Cluster, State: ptr.To(state),
+			Time: ptr.To(e.Time), CoveragePercent: e.CoveragePercent}
+		if each := w.want["each"]; each != "" {
+			items = append(items, w.entriesOf(e, row, w.tables[t], each)...)
+			continue
+		}
+		row.ResourceCount, row.Resources = w.shown(w.runs(e))
+		if table := w.tables[t]; len(table.Lists) > 0 {
+			if rows := walkedEntries(e, table, 0); len(rows) > 0 {
+				row.Data, row.Counts = walkedData(table, rows[0])
+			}
+		}
+		items = append(items, row)
 	}
-	slices.SortFunc(items, func(a, b fleetv1alpha1.EvidenceRow) int { return strings.Compare(a.Name, b.Name) })
 	counts := map[fleetv1alpha1.EvidenceState]int32{}
 	for _, s := range worst {
 		counts[s]++
@@ -334,4 +358,245 @@ func walkedMissing(records []fleetv1alpha1.HubEvidence, produced map[string][]co
 		}
 	}
 	return out
+}
+
+// walkedTables reads each type's table from the schemas that its heartbeats declare, each distinct schema once, by the
+// order of the heartbeats' names. A type whose schema can't be read has none.
+func walkedTables(beats []fleetv1alpha1.CollectorHeartbeat) map[string]evidenceschema.Table {
+	// The walk runs thousands of times over a few heartbeats: read the same schemas once.
+	var key strings.Builder
+	for _, h := range beats {
+		for _, p := range h.Declaration.Produces {
+			key.WriteString(h.Name + "\x00" + p.Type + "\x00" + ptr.Deref(p.Schema, "") + "\x00")
+		}
+	}
+	tablesMu.Lock()
+	defer tablesMu.Unlock()
+	if t, ok := tablesRead[key.String()]; ok {
+		return t
+	}
+	t := walkedTablesOf(beats)
+	tablesRead[key.String()] = t
+	return t
+}
+
+var (
+	tablesMu   sync.Mutex
+	tablesRead = map[string]map[string]evidenceschema.Table{}
+)
+
+func walkedTablesOf(beats []fleetv1alpha1.CollectorHeartbeat) map[string]evidenceschema.Table {
+	sorted := slices.SortedFunc(slices.Values(beats), func(a, b fleetv1alpha1.CollectorHeartbeat) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	schemas := map[string][][]byte{}
+	for _, h := range sorted {
+		for _, p := range h.Declaration.Produces {
+			raw := []byte(ptr.Deref(p.Schema, ""))
+			if len(raw) > 0 && !slices.ContainsFunc(schemas[p.Type], func(s []byte) bool { return bytes.Equal(s, raw) }) {
+				schemas[p.Type] = append(schemas[p.Type], raw)
+			}
+		}
+	}
+	out := map[string]evidenceschema.Table{}
+	for t, raw := range schemas {
+		if table, err := evidenceschema.TableOf(raw, evidenceschema.MarksOf(t, raw...)); err == nil {
+			out[t] = table
+		}
+	}
+	return out
+}
+
+// walkedLists is what a type's row says of its title and lists: the record itself if it has fields, then each list
+// that has some.
+func walkedLists(t evidenceschema.Table) (*string, []fleetv1alpha1.EvidenceRowFields) {
+	var title *string
+	if t.Title != "" {
+		title = ptr.To(t.Title)
+	}
+	var lists []fleetv1alpha1.EvidenceRowFields
+	for j, l := range t.Lists {
+		if len(l.Fields) == 0 {
+			continue
+		}
+		fields := fleetv1alpha1.EvidenceRowFields{}
+		if j > 0 {
+			fields.Each = ptr.To(l.Path)
+		}
+		for _, f := range l.Fields {
+			field := fleetv1alpha1.EvidenceRowField{Path: f.Path}
+			if f.Title != "" {
+				field.Title = ptr.To(f.Title)
+			}
+			fields.Fields = append(fields.Fields, field)
+		}
+		lists = append(lists, fields)
+	}
+	return title, lists
+}
+
+// walkedEntry is one entry of a list of a record: its number in the record, and the objects of the entries around it,
+// the record's own first, with the numbers of their lists.
+type walkedEntry struct {
+	number int
+	chain  []map[string]any
+	lists  []int
+}
+
+// walkedEntries returns the entries of table's list in the record e, by decoding its data and following the lists
+// down from the record itself.
+func walkedEntries(e fleetv1alpha1.HubEvidence, table evidenceschema.Table, list int) []walkedEntry {
+	var root map[string]any
+	dec := json.NewDecoder(bytes.NewReader(e.Data.Raw))
+	dec.UseNumber()
+	if len(e.Data.Raw) == 0 || dec.Decode(&root) != nil {
+		return nil
+	}
+	var at func(j int) []walkedEntry
+	at = func(j int) []walkedEntry {
+		if j == 0 {
+			return []walkedEntry{{chain: []map[string]any{root}, lists: []int{0}}}
+		}
+		l := table.Lists[j]
+		var out []walkedEntry
+		for _, parent := range at(l.Within) {
+			for _, elem := range walkedArray(parent.chain[len(parent.chain)-1], l.Segs[len(table.Lists[l.Within].Segs):]) {
+				if m, ok := elem.(map[string]any); ok {
+					out = append(out, walkedEntry{number: len(out), chain: append(slices.Clone(parent.chain), m),
+						lists: append(slices.Clone(parent.lists), j)})
+				}
+			}
+		}
+		return out
+	}
+	return at(list)
+}
+
+// walkedValue returns what lies at segs in obj.
+func walkedValue(obj map[string]any, segs []string) (any, bool) {
+	var v any = obj
+	for _, s := range segs {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if v, ok = m[s]; !ok {
+			return nil, false
+		}
+	}
+	return v, true
+}
+
+func walkedArray(obj map[string]any, segs []string) []any {
+	v, _ := walkedValue(obj, segs)
+	a, _ := v.([]any)
+	return a
+}
+
+// walkedData is the data and the counts of the row of an entry: the fields of each object around it, the entry's last,
+// each in place, and how long the lists are that lie directly in each of them.
+func walkedData(table evidenceschema.Table, we walkedEntry) (*runtime.RawExtension, map[string]int32) {
+	data, counts := map[string]any{}, map[string]int32{}
+	for k, j := range we.lists {
+		l := table.Lists[j]
+		for _, f := range l.Fields {
+			v, ok := walkedValue(we.chain[k], f.Segs[len(l.Segs):])
+			if !ok || v == nil {
+				continue
+			}
+			into := data
+			for _, s := range f.Segs[:len(f.Segs)-1] {
+				next, ok := into[s].(map[string]any)
+				if !ok {
+					next = map[string]any{}
+					into[s] = next
+				}
+				into = next
+			}
+			into[f.Segs[len(f.Segs)-1]] = v
+		}
+		for _, inner := range table.Lists {
+			if inner.Within == j {
+				counts[inner.Path] = int32(len(walkedArray(we.chain[k], inner.Segs[len(l.Segs):])))
+			}
+		}
+	}
+	var out *runtime.RawExtension
+	if len(data) > 0 {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			panic(err)
+		}
+		out = &runtime.RawExtension{Raw: raw}
+	}
+	if len(counts) == 0 {
+		counts = nil
+	}
+	return out, counts
+}
+
+// entriesOf returns the rows of the entries of the list each in the record e, which row describes, that the choice's
+// resources reach.
+func (w walker) entriesOf(e fleetv1alpha1.HubEvidence, row fleetv1alpha1.EvidenceRow, table evidenceschema.Table,
+	each string) []fleetv1alpha1.EvidenceRow {
+	j := slices.IndexFunc(table.Lists, func(l evidenceschema.List) bool { return l.Path == each })
+	if j < 1 {
+		return nil
+	}
+	var out []fleetv1alpha1.EvidenceRow
+	for _, we := range walkedEntries(e, table, j) {
+		r := row
+		r.Name, r.Each = fmt.Sprintf("%s-%d", e.Name, we.number), ptr.To(each)
+		var count *int32
+		count, r.Resources = w.shown(w.entryRuns(e, table, we))
+		r.ResourceCount = count
+		chosen := false
+		for name := range w.want {
+			chosen = chosen || strings.HasPrefix(name, "resource.")
+		}
+		if chosen && *count == 0 {
+			continue
+		}
+		r.Data, r.Counts = walkedData(table, we)
+		out = append(out, r)
+	}
+	return out
+}
+
+// entryRuns says where an entry runs: an entry that names an object by kind, namespace and name runs as the record's
+// resource of that name, or else as those that share its namespace, or else as all of them; one that names none follows
+// the entry around it, and the record itself has its own.
+func (w walker) entryRuns(e fleetv1alpha1.HubEvidence, table evidenceschema.Table, we walkedEntry) []walkedObject {
+	base := w.runs(e)
+	for k := len(we.lists) - 1; k >= 1; k-- {
+		l := table.Lists[we.lists[k]]
+		named := 0
+		for _, f := range l.Fields {
+			if len(f.Segs) == len(l.Segs)+1 && f.Form == evidenceschema.One &&
+				slices.Contains([]string{kindField, namespaceField, nameField}, f.Segs[len(f.Segs)-1]) {
+				named++
+			}
+		}
+		text := func(key string) string { s, _ := we.chain[k][key].(string); return s }
+		if named < 3 || text(kindField) == "" || text(nameField) == "" {
+			continue
+		}
+		var same, inNamespace []walkedObject
+		for _, o := range base {
+			if o.namespace == text("namespace") {
+				inNamespace = append(inNamespace, o)
+				if o.kind == text(kindField) && o.name == text(nameField) {
+					same = append(same, o)
+				}
+			}
+		}
+		switch {
+		case len(same) > 0:
+			return same
+		case len(inNamespace) > 0:
+			return inNamespace
+		}
+		return base
+	}
+	return base
 }

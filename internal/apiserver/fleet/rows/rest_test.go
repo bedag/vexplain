@@ -276,15 +276,17 @@ func TestTheTableOfTypes(t *testing.T) {
 	for _, c := range table.ColumnDefinitions {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{"Name", "Subjects", string(fleetv1alpha1.EvidenceCurrent),
+	require.Equal(t, []string{nameColumn, "Each", "Subjects", string(fleetv1alpha1.EvidenceCurrent),
 		string(fleetv1alpha1.EvidencePartial), string(fleetv1alpha1.EvidenceStale),
 		string(fleetv1alpha1.EvidenceMissing)}, names)
 	cells := map[string][]any{}
 	for _, row := range table.Rows {
 		cells[row.Cells[0].(string)] = row.Cells[1:]
 	}
-	require.Equal(t, []any{int32(5), int32(2), int32(1), int32(0), "2"}, cells[sdkevidence.TypeSBOM])
-	require.Equal(t, []any{int32(1), int32(1), int32(0), int32(0), "-"}, cells[advisoryType])
+	require.Equal(t, []any{"packages,platforms,platforms.catalogerFailures", int32(5), int32(2), int32(1), int32(0), "2"},
+		cells[sdkevidence.TypeSBOM])
+	// A type without a schema has no list to ask for, which a - says.
+	require.Equal(t, []any{"-", int32(1), int32(1), int32(0), int32(0), "-"}, cells[advisoryType])
 }
 
 // A list refuses labels, a field that no row has, and what a choice makes no sense of. Field selectors are served now:
@@ -329,4 +331,108 @@ func TestAnAuthorizerThatFailsIsAnErrorForATypeToo(t *testing.T) {
 	_, w, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
 	require.True(t, apierrors.IsInternalError(err), "%v", err)
 	require.Empty(t, w)
+}
+
+func TestATypesFields(t *testing.T) {
+	now := time.Now()
+	records, heartbeats := fixture(t, now)
+	_, st := served(t, records, heartbeats, allowing(sdkevidence.TypeSBOM))
+	var w warnings
+	obj, err := st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeSBOM, &metav1.GetOptions{})
+	require.NoError(t, err)
+	row := obj.(*fleetv1alpha1.EvidenceRow)
+	require.Equal(t, ptr.To("SBOM"), row.Title)
+	// The record itself has no field of its own, so its entry is left out.
+	require.Len(t, row.Lists, 3)
+	require.Equal(t, ptr.To(packagesList), row.Lists[0].Each)
+	require.Equal(t, fleetv1alpha1.EvidenceRowField{Path: "packages.id"}, row.Lists[0].Fields[0])
+	require.Equal(t, []string{packagesList, platformsList, "platforms.catalogerFailures"},
+		[]string{*row.Lists[0].Each, *row.Lists[1].Each, *row.Lists[2].Each})
+	require.Equal(t, itemOf(t, walked(t, records, heartbeats, now), sdkevidence.TypeSBOM), *row)
+
+	// The record's own fields come first, without each.
+	_, st = served(t, records, heartbeats, nil)
+	obj, err = st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeExposure, &metav1.GetOptions{})
+	require.NoError(t, err)
+	exposure := obj.(*fleetv1alpha1.EvidenceRow)
+	require.Nil(t, exposure.Lists[0].Each)
+	require.Equal(t, "external.exposed", exposure.Lists[0].Fields[0].Path)
+}
+
+func TestATypeWithoutATable(t *testing.T) {
+	now := time.Now()
+	records, heartbeats := fixture(t, now)
+	_, st := served(t, records, heartbeats, nil)
+	var w warnings
+	obj, err := st.(rest.Getter).Get(asked(t, &w), pullsType, &metav1.GetOptions{})
+	require.NoError(t, err)
+	row := obj.(*fleetv1alpha1.EvidenceRow)
+	require.Nil(t, row.Title)
+	require.Empty(t, row.Lists)
+
+	list, _, err := listed(t, st, "type="+pullsType, 0, "")
+	require.NoError(t, err)
+	require.NotEmpty(t, list.Items)
+	for _, r := range list.Items {
+		require.Nil(t, r.Data, r.Name)
+		require.Empty(t, r.Counts, r.Name)
+	}
+	_, _, err = listed(t, st, "type="+pullsType+",each=items", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "schema")
+}
+
+func TestTheColumnsOfAList(t *testing.T) {
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: {
+		map[string]any{"id": "a", "label": "A", "tags": []string{"x", "y"}, "attrs": map[string]string{"b": "2", "a": "1"},
+			"labels": []any{map[string]any{keyField: "team", "value": "payments"}, map[string]any{keyField: "tier", "value": webName}},
+			"note":   "n", "count": 3},
+		map[string]any{"id": "b"}}})
+	_, st := served(t, records, beats, nil)
+	list, _, err := listed(t, st, "type="+titledType+",each=items", 0, "")
+	require.NoError(t, err)
+	tbl, err := st.(rest.Lister).ConvertToTable(t.Context(), list, nil)
+	require.NoError(t, err)
+	heads := make([]string, 0, len(tbl.ColumnDefinitions))
+	priority := map[string]int32{}
+	for _, c := range tbl.ColumnDefinitions {
+		heads = append(heads, c.Name)
+		priority[c.Name] = c.Priority
+	}
+	// The record's field and then the entry's, as the schema orders them; two titles that are equal show both paths.
+	require.Equal(t, []string{nameColumn, subjectColumn, resourcesColumn, stateColumn, coverageColumn, ageColumn, "Region", "items.id",
+		"items.label", "items.tags", "items.attrs", "items.labels", "items.note", "items.count"}, heads)
+	require.Equal(t, map[string]int32{nameColumn: 0, subjectColumn: 0, resourcesColumn: 0, stateColumn: 0, coverageColumn: 1, ageColumn: 1,
+		"Region": 0, "items.id": 0, "items.label": 0, "items.tags": 1, "items.attrs": 1, "items.labels": 1,
+		"items.note": 1, "items.count": 0}, priority)
+	require.Equal(t, []any{"eu", "a", "A", "x,y", "a=1,b=2", "team=payments,tier=web", "n", "3"}, tbl.Rows[0].Cells[6:])
+	// An entry without values has the same columns, and nothing in them.
+	require.Equal(t, []any{"eu", "b", nil, nil, nil, nil, nil, nil}, tbl.Rows[1].Cells[6:])
+
+	// An answer without a row has the plain columns.
+	empty, _, err := listed(t, st, "type="+titledType+",each=items,subject.name=none", 0, "")
+	require.NoError(t, err)
+	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), empty, nil)
+	require.NoError(t, err)
+	require.Equal(t, nameColumn, tbl.ColumnDefinitions[0].Name)
+	require.Len(t, tbl.ColumnDefinitions, 6)
+}
+
+func TestAWithheldFieldIsLeftOutForACallerWhoMayNotReadIt(t *testing.T) {
+	_, beats := fixture(t, time.Now())
+	table := walkedTables(beats)[sdkevidence.TypePresence]
+	pathsOf := func(withheld bool) []string {
+		_, lists := visible(table, withheld).described()
+		var paths []string
+		for _, l := range lists {
+			for _, f := range l.Fields {
+				paths = append(paths, f.Path)
+			}
+		}
+		return paths
+	}
+	require.Contains(t, pathsOf(true), "workloads.labels")
+	require.Contains(t, pathsOf(false), "workloads.name")
+	require.NotContains(t, pathsOf(false), "workloads.labels")
+	require.NotContains(t, pathsOf(false), "workloads.namespaceLabels")
 }

@@ -96,7 +96,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 	resources := make([]string, 0, 56)
 	for _, cluster := range []string{"", "cluster-a", "cluster-b"} {
 		for _, namespace := range []string{"", teamA, teamB} {
-			for _, kind := range []string{"", "Deployment"} {
+			for _, kind := range []string{"", kindDeployment} {
 				for _, name := range []string{"", "shop", "cart"} {
 					resources = append(resources, join(term("resource.cluster", cluster),
 						term("resource.namespace", namespace), term("resource.kind", kind), term("resource.name", name)))

@@ -63,6 +63,18 @@ const (
 	amd64             = "linux/amd64"
 	javaArchive       = "java-archive"
 	log4jCore         = "log4j-core"
+	kindDeployment    = "Deployment"
+	webName           = "web"
+	platformsList     = "platforms"
+	packagesList      = "packages"
+	itemsList         = "items"
+	keyField          = "key"
+	nameColumn        = "Name"
+	ageColumn         = "Age"
+	stateColumn       = "State"
+	subjectColumn     = "Subject"
+	coverageColumn    = "Coverage"
+	resourcesColumn   = "Resources"
 )
 
 // The files of the schemas that collectors outside the SDK declare, which their collectors embed.
@@ -134,8 +146,8 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 			DigestKind: sdkevidence.DigestKindRepoDigest, Workloads: []sdkevidence.PresenceWorkload{
 				{APIGroup: "argoproj.io", Kind: "Rollout", Namespace: teamA, Name: "canary", UID: "u-canary",
 					Pods: []sdkevidence.PresencePod{{Name: pod.Name}}},
-				{APIGroup: deploymentGK.Group, Kind: deploymentGK.Kind, Namespace: teamB, Name: "web", UID: "u-web"},
-			}}, pod, deploymentRef(clusterA, teamB, "web")),
+				{APIGroup: deploymentGK.Group, Kind: deploymentGK.Kind, Namespace: teamB, Name: webName, UID: "u-web"},
+			}}, pod, deploymentRef(clusterA, teamB, webName)),
 		hubRecord(t, clusterA, sdkevidence.TypeExposure, networkReach, deploymentRef(clusterA, teamA, shop),
 			sdkevidence.Exposure{External: sdkevidence.ExternalExposure{EntryPoints: []sdkevidence.EntryPoint{}},
 				InternalReach: "Namespaces", WidenedBy: []sdkevidence.Widening{{Kind: "NetworkPolicy", Namespace: teamA,
@@ -157,9 +169,9 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 				PackageName: log4jCore, PackageVersion: log4jVersion, PackageType: javaArchive, Severity: "Critical",
 				FixState: "fixed", FixedVersions: []string{"2.16.0"}, FixTarget: "2.16.0",
 			}}}),
-		hubRecord(t, "", imageContentsType, scanner, imageRef(aa11), map[string]any{"platforms": []any{map[string]any{
+		hubRecord(t, "", imageContentsType, scanner, imageRef(aa11), map[string]any{platformsList: []any{map[string]any{
 			"platform": amd64, "digest": "sha256:a1a1",
-			"packages": []any{map[string]any{"id": pkg1, "filesListed": 1, "filesPresent": 1, "sharedLibraries": 0,
+			packagesList: []any{map[string]any{"id": pkg1, "filesListed": 1, "filesPresent": 1, "sharedLibraries": 0,
 				"otherElfFiles": 0}},
 			"elf": map[string]any{"total": 1, "owned": 1},
 			"libraries": []any{map[string]any{"path": "/usr/lib/libz.so.1", "soname": "libz.so.1", "reachedCount": 0,
@@ -173,9 +185,9 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 		}}}),
 		hubRecord(t, clusterA, configSecretsType, configSecrets, fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA),
 			Kind: "ConfigMap", Namespace: ptr.To(teamA), Name: "settings"}, map[string]any{"keys": []any{map[string]any{
-			"key": "API_TOKEN", "detectors": []string{"generic-api-key"}, "suspiciousName": true, "readBy": []any{
-				map[string]any{"group": deploymentGK.Group, "kind": deploymentGK.Kind, "name": shop, "via": []string{"env"}},
-				map[string]any{"group": deploymentGK.Group, "kind": deploymentGK.Kind, "name": "worker",
+			keyField: "API_TOKEN", "detectors": []string{"generic-api-key"}, "suspiciousName": true, "readBy": []any{
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "name": shop, "via": []string{"env"}},
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "name": "worker",
 					"via": []string{"volume"}},
 			}}}}, deploymentRef(clusterA, teamA, shop), deploymentRef(clusterA, teamA, "worker")),
 	}
@@ -211,7 +223,7 @@ func labelled(t *testing.T, e fleetv1alpha1.HubEvidence) fleetv1alpha1.HubEviden
 	require.NoError(t, json.Unmarshal(e.Data.Raw, &data))
 	for i, w := range data.Workloads {
 		if w.Namespace == teamA && w.Name == shop {
-			data.Workloads[i].Labels = []sdkevidence.KeyValue{{Key: "team", Value: "payments"}, {Key: "tier", Value: "web"}}
+			data.Workloads[i].Labels = []sdkevidence.KeyValue{{Key: "team", Value: "payments"}, {Key: "tier", Value: webName}}
 			data.Workloads[i].NamespaceLabels = []sdkevidence.KeyValue{{Key: "app.kubernetes.io/name", Value: shop}}
 		}
 	}
