@@ -32,6 +32,30 @@ deliver shows in `kubectl get spokes`.
 
 `kubectl get evidencerow <type> -o yaml` gives one type's row, with its counts under `summary`.
 
+## Choosing records, and finding the gaps
+
+With `type`, the list is a row for each record, and one for each subject that has none. Select with
+`--field-selector`: `type`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`, `resource.kind` and
+`resource.name`. `state` and `data.<path>` also take `!=`. A row shows its subject and its first 10 resources, with
+`+N` for the rest.
+
+| `STATE` | The row's record |
+|---|---|
+| `Current` | is fresh, and covers all of its subject |
+| `Partial` | is fresh, and covers less than all of it |
+| `Stale` | settles nothing: its collector or cluster is out of reach, or it is past its maximum age |
+| `Missing` | doesn't exist, though a streamed record names the subject |
+
+To find what nobody looked at, ask for the gaps of a type, such as the images that have no SBOM:
+
+```console
+$ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1alpha1,state=Missing
+```
+
+With `resource.namespace=team-a` instead of `state`, the list says what the hub knows about that namespace. A search
+by `each` or `data.<path>` returns only what matches, and `state=Missing` only what has no record: the two don't mix,
+and the answer's warning says how many subjects a search couldn't speak for.
+
 ## How it stays right
 
 The rows live in a SQLite file of their own on the hub API server's volume, `--rows-sqlite-path`, at most

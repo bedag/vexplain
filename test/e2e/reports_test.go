@@ -255,6 +255,19 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		}).Should(Succeed())
 	})
 
+	It("lists the image that can't be scanned as one without a record", func() {
+		// The workloads collector of the install streams presences too, so other images are missing as well: the list
+		// holds the image, with its StatefulSet, and none of the images that have a record.
+		Eventually(func(g Gomega) {
+			out, err := kubectl("", "get", "evidencerows", "--no-headers", "--field-selector",
+				"type="+reportsPackagesType+",state=Missing")
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			g.Expect(out).To(MatchRegexp(`(?m)^.*sha256:cc33.*` + reportsCluster + `/team-a/StatefulSet/legacy`))
+			g.Expect(out).NotTo(ContainSubstring("sha256:ee55"))
+			g.Expect(out).NotTo(ContainSubstring("sha256:dd44"))
+		}).Should(Succeed())
+	})
+
 	It("an image scanned only in part, with no findings, reads as partly checked", func() {
 		Eventually(func(g Gomega) {
 			_, view := reportsRead(g, partial)
