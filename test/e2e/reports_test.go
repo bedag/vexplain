@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"maps"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -262,7 +263,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 			out, err := kubectl("", "get", "evidencerows", "--no-headers", "--field-selector",
 				"type="+reportsPackagesType+",state=Missing")
 			g.Expect(err).NotTo(HaveOccurred(), out)
-			g.Expect(out).To(MatchRegexp(`(?m)^.*sha256:cc33.*` + reportsCluster + `/team-a/StatefulSet/legacy`))
+			g.Expect(out).To(MatchRegexp(`sha256:cc33.*` + regexp.QuoteMeta(reportsCluster+"/team-a/StatefulSet/legacy")))
 			g.Expect(out).NotTo(ContainSubstring("sha256:ee55"))
 			g.Expect(out).NotTo(ContainSubstring("sha256:dd44"))
 		}).Should(Succeed())
