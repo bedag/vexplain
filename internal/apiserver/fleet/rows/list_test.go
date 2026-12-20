@@ -19,6 +19,7 @@ package rows
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,8 +121,8 @@ func TestTheRightToATypeIncludesWhereItsSubjectsRun(t *testing.T) {
 	require.True(t, apierrors.IsForbidden(err), "%v", err)
 }
 
-// pagesOf lists selector in pages of limit, and calls between after the first page.
-func pagesOf(t *testing.T, st rest.Storage, selector string, limit int64, between func()) []string {
+// pagesOf lists selector in pages of limit, and calls between with the names of the first page after it.
+func pagesOf(t *testing.T, st rest.Storage, selector string, limit int64, between func(first []string)) []string {
 	t.Helper()
 	var out []string
 	token := ""
@@ -135,7 +136,7 @@ func pagesOf(t *testing.T, st rest.Storage, selector string, limit int64, betwee
 		}
 		token = list.Continue
 		if page == 0 && between != nil {
-			between()
+			between(slices.Clone(out))
 		}
 	}
 }
@@ -153,19 +154,25 @@ func TestPagesAddUpToTheWhole(t *testing.T) {
 	}
 
 	// Between two pages cc33's record is replaced, aa11's is deleted and another is added.
-	for _, limit := range []int64{1, 2} {
+	for _, limit := range []int64{1, 2, 3} {
 		s, _, st := servedOver(t, records, beats, nil)
 		w := &world{t: t, records: records}
 		keptCC33, keptDD44 := w.recordOf(sdkevidence.TypeSBOM, cc33, ""), w.recordOf(sdkevidence.TypeSBOM, dd44, "")
-		got := pagesOf(t, st, selector, limit, func() {
-			replaced, added := sbomOf(t, cc33, 100), sbomOf(t, "sha256:ff66", 100)
+		replaced, added, deleted := sbomOf(t, cc33, 100), sbomOf(t, "sha256:ff66", 100), sbomOf(t, aa11, 100)
+		var first []string
+		got := pagesOf(t, st, selector, limit, func(page []string) {
+			first = page
 			_, err := s.Update(t.Context(), objectOf(t, &replaced))
 			require.NoError(t, err)
 			_, err = s.Create(t.Context(), objectOf(t, &added))
 			require.NoError(t, err)
-			_, err = s.Delete(t.Context(), objectOf(t, ptr.To(sbomOf(t, aa11, 100))).Key, 0)
+			_, err = s.Delete(t.Context(), objectOf(t, &deleted).Key, 0)
 			require.NoError(t, err)
 		})
+		require.NotContains(t, got[len(first):], deleted.Name, limit)
+		if added.Name > first[len(first)-1] && !strings.HasPrefix(first[len(first)-1], "missing-") {
+			require.Contains(t, got, added.Name, limit)
+		}
 		require.Contains(t, got, keptCC33, limit)
 		require.Contains(t, got, keptDD44, limit)
 		require.Len(t, got, len(slices.Compact(slices.Sorted(slices.Values(got)))), "a row came twice")
@@ -248,9 +255,23 @@ func TestTheTableOfRecords(t *testing.T) {
 	require.Equal(t, []string{"Name", "Subject", "Resources", "State", "Coverage", "Age"}, heads)
 	require.Len(t, cells, 1)
 	require.Equal(t, []any{"Deployment.apps/team-a/shop", "cluster-a/team-a/Deployment/shop",
-		fleetv1alpha1.EvidenceCurrent}, cells[0][1:4])
+		string(fleetv1alpha1.EvidenceCurrent)}, cells[0][1:4])
 
 	_, cells = table("type=" + sdkevidence.TypeSBOM + ",subject.name=" + aa11 + ",resource.cluster=cluster-a")
 	require.Len(t, cells, 1)
 	require.Equal(t, []any{"Image.vexplain.bedag.ch/" + aa11, "cluster-a/team-a/Deployment/shop +1"}, cells[0][1:3])
+}
+
+func TestABadContinueTokenIsABadRequest(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 1, "!!")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+}
+
+func TestANegativeLimitIsNoLimit(t *testing.T) {
+	w := theWorld(t)
+	_, err := answer(t.Context(), w.tx, w.choose("type="+sdkevidence.TypeSBOM), w.decl, w.now, -1, "",
+		bounds{rows: 2, bytes: maxAnswerBytes})
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
 }

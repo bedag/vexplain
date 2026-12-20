@@ -46,10 +46,9 @@ const (
 // bounds are the most rows and bytes of text that an answer holds.
 type bounds struct{ rows, bytes int }
 
-// position is where a page ended: a record, at the version that was read, or a missing subject by its key.
+// position is where a page ended: a record by its name, or a missing subject by its key.
 type position struct {
 	Record  string `json:"r,omitempty"`
-	Version uint64 `json:"v,omitempty"`
 	Missing string `json:"m,omitempty"`
 }
 
@@ -138,7 +137,7 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		return false, nil
 	}
 	for _, s := range r.records {
-		if full, err := add(s.row, position{Record: s.name, Version: s.version}); err != nil {
+		if full, err := add(s.row, position{Record: s.name}); err != nil {
 			return nil, err
 		} else if full {
 			break
@@ -156,7 +155,7 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 			}
 		}
 	}
-	if more && limit == 0 {
+	if more && limit <= 0 {
 		return nil, apierrors.NewBadRequest(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: choose "+
 			"less, such as with resource.namespace, or ask for pages with limit", b.rows, b.bytes))
 	}

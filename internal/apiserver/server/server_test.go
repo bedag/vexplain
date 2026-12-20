@@ -1147,12 +1147,9 @@ func TestAListOfRowsSaysWhenToTryAgain(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp
 	}
-	// The type is declared once the rows have read the heartbeat, which they do before they wait for the records.
-	var resp *http.Response
-	require.Eventually(t, func() bool {
-		resp = get("type=" + exampleType)
-		return resp.StatusCode != http.StatusBadRequest
-	}, 15*time.Second, 50*time.Millisecond)
+	// The very first answer asks to try again: the choice is read once the rows have caught up with the heartbeat, so
+	// the type is never unknown to a list right after a write.
+	resp := get("type=" + exampleType)
 	require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
 	require.Equal(t, "1", resp.Header.Get("Retry-After"))
 }

@@ -148,7 +148,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		}
 		warning.AddWarning(ctx, "", "the hub knows no evidence type that you may read: "+
 			"the right to a type is get on evidencerows/<type>")
-	} else if !known {
+	} else if !known && !selector.Empty() {
 		warnKnowsNothing(ctx, selector)
 	}
 	return list, nil
@@ -251,7 +251,7 @@ var recordsTable = registry.NewTableConvertor([]registry.Column{
 	}},
 	{Definition: registry.StringColumn("State", "How far the record can be relied on, or Missing."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			return ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).State, "")
+			return string(ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).State, ""))
 		}},
 	{Definition: priority(registry.StringColumn("Coverage", "How much of the subject the record covers.")),
 		Cell: func(obj runtime.Object, _ time.Time) any {
