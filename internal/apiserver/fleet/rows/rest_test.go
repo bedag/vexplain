@@ -114,6 +114,14 @@ func itemOf(t *testing.T, list *fleetv1alpha1.EvidenceRowList, evidenceType stri
 	return fleetv1alpha1.EvidenceRow{}
 }
 
+// walked is walk's overview, without a choice.
+func walked(t require.TestingT, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
+	now time.Time) *fleetv1alpha1.EvidenceRowList {
+	list, err := walk(records, beats, "", now)
+	require.NoError(t, err)
+	return list
+}
+
 func summary(current, partial, stale int32, missing *int32) *fleetv1alpha1.EvidenceRowSummary {
 	return &fleetv1alpha1.EvidenceRowSummary{Current: ptr.To(current), Partial: ptr.To(partial), Stale: ptr.To(stale),
 		Missing: missing}
@@ -132,7 +140,7 @@ func TestTheOverviewCountsSubjects(t *testing.T) {
 	list, w, err := overview(t, st)
 	require.NoError(t, err)
 	require.Empty(t, w)
-	require.Equal(t, walk(records, heartbeats, now), list)
+	require.Equal(t, walked(t, records, heartbeats, now), list)
 
 	// aa11 counts once, by its stale record; cc33 runs in cluster-c alone, which is silent.
 	require.Equal(t, summary(2, 0, 2, ptr.To[int32](0)), itemOf(t, list, sdkevidence.TypePresence).Summary)
@@ -176,7 +184,7 @@ func TestAListThatMeetsABrokenFileAsksToTryAgain(t *testing.T) {
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		list, _, err := overview(t, st)
 		if assert.NoError(c, err) {
-			assert.Equal(c, walk(records, heartbeats, now), list)
+			assert.Equal(c, walked(c, records, heartbeats, now), list)
 		}
 	}, 20*time.Second, 100*time.Millisecond)
 }
@@ -201,7 +209,7 @@ func TestAnOverviewThatMeetsABrokenFileAsksToTryAgain(t *testing.T) {
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		list, _, err := overview(t, st)
 		if assert.NoError(c, err) {
-			assert.Equal(c, walk(records, heartbeats, now), list)
+			assert.Equal(c, walked(c, records, heartbeats, now), list)
 		}
 	}, 20*time.Second, 100*time.Millisecond)
 }
@@ -227,7 +235,7 @@ func TestAType(t *testing.T) {
 	var w warnings
 	row, err := st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeSBOM, &metav1.GetOptions{})
 	require.NoError(t, err)
-	require.Equal(t, itemOf(t, walk(records, heartbeats, now), sdkevidence.TypeSBOM), *row.(*fleetv1alpha1.EvidenceRow))
+	require.Equal(t, itemOf(t, walked(t, records, heartbeats, now), sdkevidence.TypeSBOM), *row.(*fleetv1alpha1.EvidenceRow))
 
 	_, err = st.(rest.Getter).Get(asked(t, &w), "com.example.none", &metav1.GetOptions{})
 	require.True(t, apierrors.IsNotFound(err), "%v", err)
@@ -253,7 +261,8 @@ func TestTheTableOfTypes(t *testing.T) {
 	for _, c := range table.ColumnDefinitions {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{"Name", "Subjects", "Current", "Partial", "Stale", "Missing"}, names)
+	require.Equal(t, []string{"Name", "Subjects", string(fleetv1alpha1.EvidenceCurrent),
+		string(fleetv1alpha1.EvidencePartial), string(fleetv1alpha1.EvidenceStale), string(fleetv1alpha1.EvidenceMissing)}, names)
 	cells := map[string][]any{}
 	for _, row := range table.Rows {
 		cells[row.Cells[0].(string)] = row.Cells[1:]

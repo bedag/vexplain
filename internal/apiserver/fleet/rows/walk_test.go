@@ -17,8 +17,11 @@ limitations under the License.
 package rows
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,11 +41,110 @@ func walkedOf(r fleetv1alpha1.ObjectRef) walkedObject {
 	return walkedObject{ptr.Deref(r.Cluster, ""), ptr.Deref(r.Group, ""), r.Kind, ptr.Deref(r.Namespace, ""), r.Name}
 }
 
-// walk returns the overview of records at now, as the design's section 3 says it, in plain loops over the decoded
-// records and heartbeats: every answer of the rows is compared with it, so it shares no code with them. The fixture
-// declares no maximum age, so the walk reads none.
-func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.CollectorHeartbeat,
-	now time.Time) *fleetv1alpha1.EvidenceRowList {
+// walkAsk is a selector as the walk reads it: the fields by their names, and the states that it asks for or leaves out.
+type walkAsk struct {
+	want              map[string]string
+	states, notStates []string
+}
+
+func readWalkAsk(selector string) (walkAsk, error) {
+	a := walkAsk{want: map[string]string{}}
+	for term := range strings.SplitSeq(selector, ",") {
+		switch name, value, ok := strings.Cut(term, "="); {
+		case term == "":
+		case !ok:
+			return a, fmt.Errorf("no value in %q", term)
+		case strings.HasSuffix(name, "!"):
+			if name != "state!" {
+				return a, fmt.Errorf("%s takes = alone", name)
+			}
+			a.notStates = append(a.notStates, value)
+		case name == "state":
+			a.states = append(a.states, value)
+		default:
+			a.want[name] = value
+		}
+	}
+	if a.want["type"] == "" && len(a.states)+len(a.notStates) > 0 {
+		return a, errors.New("state needs a type")
+	}
+	return a, nil
+}
+
+// listed says whether a record in state is listed.
+func (a walkAsk) listed(state fleetv1alpha1.EvidenceState) bool {
+	for _, s := range a.states {
+		if string(state) != s {
+			return false
+		}
+	}
+	return !slices.Contains(a.notStates, string(state))
+}
+
+// gapsListed says whether the subjects without a record are: as no state is asked for, or Missing alone, or only
+// other states are left out.
+func (a walkAsk) gapsListed() bool {
+	missing := string(fleetv1alpha1.EvidenceMissing)
+	if len(a.states) > 0 {
+		return slices.Equal(a.states, []string{missing})
+	}
+	return !slices.Contains(a.notStates, missing)
+}
+
+// walker holds the records that a walk reads.
+type walker struct {
+	walkAsk
+	records []fleetv1alpha1.HubEvidence
+}
+
+// runs says where a record's subject runs: the record's resources and its subject where that is a cluster's object,
+// or, for a record that names no resource, those that other records name for its subject.
+func (w walker) runs(e fleetv1alpha1.HubEvidence) []walkedObject {
+	var out []walkedObject
+	for _, r := range e.Resources {
+		out = append(out, walkedOf(r))
+	}
+	if e.Subject.Cluster != nil {
+		out = append(out, walkedOf(e.Subject))
+	}
+	if len(e.Resources) == 0 {
+		out = append(out, namedFor(w.records, e.Subject)...)
+	}
+	return out
+}
+
+// reaches says whether the choice reaches a subject that runs where.
+func (w walker) reaches(where []walkedObject, subject fleetv1alpha1.ObjectRef) bool {
+	if v, ok := w.want["subject.name"]; ok && v != subject.Name {
+		return false
+	}
+	chosen := false
+	for name := range w.want {
+		chosen = chosen || strings.HasPrefix(name, "resource.")
+	}
+	return !chosen || slices.ContainsFunc(where, func(o walkedObject) bool {
+		for name, got := range map[string]string{"resource.cluster": o.cluster, "resource.namespace": o.namespace,
+			"resource.kind": o.kind, "resource.name": o.name} {
+			if v, ok := w.want[name]; ok && v != got {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// walk returns what a list with selector asks for at now, as the design's section 3 says it, in plain loops over the
+// decoded records and heartbeats: every answer of the rows is compared with it, so it shares no code with them. Without
+// a type it is the overview of the choice; with one it is a row for each record that the choice's state allows,
+// named after the record, and one for each missing subject, named after it, with the summary of the subjects that the
+// choice reaches. The fixture declares no maximum age, so the walk reads none.
+func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.CollectorHeartbeat, selector string,
+	now time.Time) (*fleetv1alpha1.EvidenceRowList, error) {
+	ask, err := readWalkAsk(selector)
+	if err != nil {
+		return nil, err
+	}
+	w := walker{walkAsk: ask, records: records}
 	// What every heartbeat declares of each type: its subjects' kinds, and when the operations that produce it run.
 	subjects := map[string][]walkedKind{}
 	produced := map[string][]configv1alpha1.OperationWhen{}
@@ -61,32 +163,89 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 			}
 		}
 	}
-	rank := map[fleetv1alpha1.EvidenceState]int{fleetv1alpha1.EvidenceCurrent: 1, fleetv1alpha1.EvidencePartial: 2,
-		fleetv1alpha1.EvidenceStale: 3}
 	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
 	for _, t := range slices.Sorted(maps.Keys(subjects)) {
-		worst := map[walkedObject]fleetv1alpha1.EvidenceState{}
-		for _, e := range records {
-			if state := walkedState(e, heartbeats, now); e.Type == t && rank[state] > rank[worst[walkedOf(e.Subject)]] {
-				worst[walkedOf(e.Subject)] = state
+		if w.want["type"] != "" && w.want["type"] != t {
+			continue
+		}
+		items, summary, gaps := w.ofType(t, heartbeats, produced, subjects[t], now)
+		if w.want["type"] == "" {
+			list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: t}, Type: t,
+				Summary: &summary})
+			continue
+		}
+		list.Summary, list.Items = &summary, items
+		if slices.Equal(w.states, []string{string(fleetv1alpha1.EvidenceMissing)}) {
+			list.Items = []fleetv1alpha1.EvidenceRow{} // nothing but the gaps
+		}
+		if w.gapsListed() {
+			for _, g := range gaps {
+				list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: g.Name},
+					Type: t, Subject: ptr.To(g), State: ptr.To(fleetv1alpha1.EvidenceMissing)})
 			}
 		}
-		counts := map[fleetv1alpha1.EvidenceState]int32{}
-		for _, s := range worst {
-			counts[s]++
-		}
-		summary := fleetv1alpha1.EvidenceRowSummary{Current: ptr.To(counts[fleetv1alpha1.EvidenceCurrent]),
-			Partial: ptr.To(counts[fleetv1alpha1.EvidencePartial]), Stale: ptr.To(counts[fleetv1alpha1.EvidenceStale])}
-		// A type that is answered on request alone misses nothing.
-		if len(produced[t]) == 0 || slices.ContainsFunc(produced[t], func(w configv1alpha1.OperationWhen) bool {
-			return w != configv1alpha1.OperationWhenOnRequest
-		}) {
-			summary.Missing = ptr.To(walkedMissing(records, produced, subjects[t], worst))
-		}
-		list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: t}, Type: t,
-			Summary: &summary})
 	}
-	return list
+	return list, nil
+}
+
+// ofType returns the rows of the records of t that the choice reaches and its state allows, by their names, the summary
+// of the subjects that it reaches, and its gaps, by their keys.
+func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
+	produced map[string][]configv1alpha1.OperationWhen, kinds []walkedKind, now time.Time) (
+	[]fleetv1alpha1.EvidenceRow, fleetv1alpha1.EvidenceRowSummary, []fleetv1alpha1.ObjectRef) {
+	rank := map[fleetv1alpha1.EvidenceState]int{fleetv1alpha1.EvidenceCurrent: 1, fleetv1alpha1.EvidencePartial: 2,
+		fleetv1alpha1.EvidenceStale: 3}
+	worst := map[walkedObject]fleetv1alpha1.EvidenceState{}
+	items := []fleetv1alpha1.EvidenceRow{}
+	for _, e := range w.records {
+		if e.Type != t || !w.reaches(w.runs(e), e.Subject) {
+			continue
+		}
+		state := walkedState(e, heartbeats, now)
+		if rank[state] > rank[worst[walkedOf(e.Subject)]] {
+			worst[walkedOf(e.Subject)] = state
+		}
+		if w.listed(state) {
+			items = append(items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: e.Name}, Type: t,
+				Subject: ptr.To(e.Subject), State: ptr.To(state)})
+		}
+	}
+	slices.SortFunc(items, func(a, b fleetv1alpha1.EvidenceRow) int { return strings.Compare(a.Name, b.Name) })
+	counts := map[fleetv1alpha1.EvidenceState]int32{}
+	for _, s := range worst {
+		counts[s]++
+	}
+	summary := fleetv1alpha1.EvidenceRowSummary{Current: ptr.To(counts[fleetv1alpha1.EvidenceCurrent]),
+		Partial: ptr.To(counts[fleetv1alpha1.EvidencePartial]), Stale: ptr.To(counts[fleetv1alpha1.EvidenceStale])}
+	var gaps []fleetv1alpha1.ObjectRef
+	// A type that is answered on request alone misses nothing.
+	if len(produced[t]) == 0 || slices.ContainsFunc(produced[t], func(w configv1alpha1.OperationWhen) bool {
+		return w != configv1alpha1.OperationWhenOnRequest
+	}) {
+		gaps = walkedMissing(w.records, produced, kinds, worst, w.reaches)
+		summary.Missing = ptr.To(int32(len(gaps)))
+	}
+	slices.SortFunc(gaps, func(a, b fleetv1alpha1.ObjectRef) int { return strings.Compare(walkedKey(a), walkedKey(b)) })
+	return items, summary, gaps
+}
+
+// walkedKey orders subjects by cluster, group, kind, namespace and name, as the rows do.
+func walkedKey(r fleetv1alpha1.ObjectRef) string {
+	o := walkedOf(r)
+	return strings.Join([]string{o.cluster, o.group, o.kind, o.namespace, o.name}, "\x00")
+}
+
+// namedFor returns the resources that records name for subject.
+func namedFor(records []fleetv1alpha1.HubEvidence, subject fleetv1alpha1.ObjectRef) []walkedObject {
+	var out []walkedObject
+	for _, e := range records {
+		if walkedOf(e.Subject) == walkedOf(subject) {
+			for _, r := range e.Resources {
+				out = append(out, walkedOf(r))
+			}
+		}
+	}
+	return out
 }
 
 // walkedState is the state of record e at now: stale unless its collector has a stream from its cluster, or from the
@@ -111,21 +270,32 @@ func walkedState(e fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collect
 	return fleetv1alpha1.EvidenceStale
 }
 
-// walkedMissing counts the objects of kinds that a stream's record is about or names among its resources, and that
-// have no state in has: only a stream says that a subject exists.
+// walkedMissing returns the objects of kinds that a stream's record is about or names among its resources, that the
+// choice reaches by where they run (themselves where they are a cluster's object, and what records name for them), and
+// that have no state in has: only a stream says that a subject exists.
 func walkedMissing(records []fleetv1alpha1.HubEvidence, produced map[string][]configv1alpha1.OperationWhen,
-	kinds []walkedKind, has map[walkedObject]fleetv1alpha1.EvidenceState) int32 {
-	missing := map[walkedObject]bool{}
+	kinds []walkedKind, has map[walkedObject]fleetv1alpha1.EvidenceState,
+	reaches func([]walkedObject, fleetv1alpha1.ObjectRef) bool) []fleetv1alpha1.ObjectRef {
+	var out []fleetv1alpha1.ObjectRef
+	seen := map[walkedObject]bool{}
 	for _, e := range records {
 		if len(produced[e.Type]) > 0 {
 			continue
 		}
 		for _, o := range append([]fleetv1alpha1.ObjectRef{e.Subject}, e.Resources...) {
 			k := walkedOf(o)
-			if _, ok := has[k]; !ok && slices.Contains(kinds, walkedKind{k.group, k.kind}) {
-				missing[k] = true
+			if _, ok := has[k]; ok || seen[k] || !slices.Contains(kinds, walkedKind{k.group, k.kind}) {
+				continue
+			}
+			where := namedFor(records, o)
+			if o.Cluster != nil {
+				where = append(where, k)
+			}
+			if reaches(where, o) {
+				seen[k] = true
+				out = append(out, o)
 			}
 		}
 	}
-	return int32(len(missing))
+	return out
 }

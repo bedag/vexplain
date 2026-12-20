@@ -50,6 +50,39 @@ type EvidenceRow struct {
 	// +k8s:validation:minLength=1
 	// +k8s:validation:maxLength=253
 	Type string `json:"type,omitempty"`
+	// subject is what the row is about: the record's subject, or the subject that has no record.
+	// +optional
+	Subject *ObjectRef `json:"subject,omitempty"`
+	// source is the name of the Collector that delivered the record.
+	// +optional
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Source *string `json:"source,omitempty"`
+	// cluster is the cluster that the record came from; absent for the hub's own.
+	// +optional
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=63
+	Cluster *string `json:"cluster,omitempty"`
+	// state says how far the record can be relied on, or that there is none.
+	// +optional
+	State *EvidenceState `json:"state,omitempty"`
+	// time is when the record was made.
+	// +optional
+	Time *metav1.Time `json:"time,omitempty"`
+	// coveragePercent is how much of the subject the record covers, 0-100.
+	// +optional
+	// +k8s:validation:minimum=0
+	// +k8s:validation:maximum=100
+	CoveragePercent *int32 `json:"coveragePercent,omitempty"`
+	// resourceCount is how many resources the subject runs as, of those that the choice reaches.
+	// +optional
+	// +k8s:validation:minimum=0
+	ResourceCount *int32 `json:"resourceCount,omitempty"`
+	// resources are the first 10 of them.
+	// +optional
+	// +listType=atomic
+	// +k8s:validation:maxItems=10
+	Resources []ObjectRef `json:"resources,omitempty"`
 	// summary counts the subjects of the type, on the row of a type alone.
 	// +optional
 	Summary *EvidenceRowSummary `json:"summary,omitempty"`

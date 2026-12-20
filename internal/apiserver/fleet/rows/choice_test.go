@@ -1,0 +1,280 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package rows
+
+import (
+	"database/sql"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/utils/ptr"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/playbook"
+	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+)
+
+// world is the fixture's rows, held in a snapshot.
+type world struct {
+	t         *testing.T
+	tx        *sql.Tx
+	decl      *declarations
+	records   []fleetv1alpha1.HubEvidence
+	heartbeat []fleetv1alpha1.CollectorHeartbeat
+	now       time.Time
+}
+
+func theWorld(t *testing.T) *world {
+	t.Helper()
+	now := time.Now()
+	records, beats := fixture(t, now)
+	_, st := served(t, records, beats, nil)
+	s := st.(*storage)
+	tx, err := s.snapshot(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	return &world{t: t, tx: tx, decl: s.rows.decl, records: records, heartbeat: beats, now: now}
+}
+
+func allowAll(string) (bool, error) { return true, nil }
+
+// choose reads selector, which must make sense.
+func (w *world) choose(selector string) choice {
+	w.t.Helper()
+	sel, err := fields.ParseSelector(selector)
+	require.NoError(w.t, err)
+	c, err := choose(sel, w.decl, allowAll)
+	require.NoError(w.t, err, selector)
+	return c
+}
+
+// reach is what selector reaches.
+func (w *world) reach(selector string) reach {
+	w.t.Helper()
+	c := w.choose(selector)
+	r, err := reached(w.t.Context(), w.tx, c, w.decl, w.now)
+	require.NoError(w.t, err, selector)
+	return r
+}
+
+func refObject(r playbook.Ref) fleetv1alpha1.ObjectRef {
+	o := fleetv1alpha1.ObjectRef{Kind: r.Kind, Name: r.Name}
+	for p, v := range map[**string]string{&o.Cluster: r.Cluster, &o.Group: r.Group, &o.Namespace: r.Namespace} {
+		if v != "" {
+			*p = ptr.To(v)
+		}
+	}
+	return o
+}
+
+// listOf is what reach makes of a choice's list: a row for each record, and one for each missing subject that the
+// choice's state allows.
+func listOf(c choice, r reach) *fleetv1alpha1.EvidenceRowList {
+	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}
+	for _, s := range r.records {
+		list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: s.name},
+			Type: s.evidenceType, Subject: ptr.To(refObject(s.subject)), State: ptr.To(s.state)})
+	}
+	if c.state == nil || c.state(fleetv1alpha1.EvidenceMissing) {
+		for _, g := range r.missing {
+			list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: g.Name},
+				Type: c.evidenceType, Subject: ptr.To(refObject(g)), State: ptr.To(fleetv1alpha1.EvidenceMissing)})
+		}
+	}
+	return list
+}
+
+func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
+	w := theWorld(t)
+	types := append([]string{""}, w.decl.types()...)
+	subjects := []string{"", "subject.name=" + aa11, "subject.name=" + bb22, "subject.name=shop", "subject.name=none"}
+	var states []string
+	for _, s := range []fleetv1alpha1.EvidenceState{fleetv1alpha1.EvidenceCurrent, fleetv1alpha1.EvidencePartial,
+		fleetv1alpha1.EvidenceStale, fleetv1alpha1.EvidenceMissing} {
+		states = append(states, "state="+string(s), "state!="+string(s))
+	}
+	states = append([]string{""}, states...)
+	resources := make([]string, 0, 56)
+	for _, cluster := range []string{"", "cluster-a", "cluster-b"} {
+		for _, namespace := range []string{"", teamA, teamB} {
+			for _, kind := range []string{"", "Deployment"} {
+				for _, name := range []string{"", "shop", "cart"} {
+					resources = append(resources, join(term("resource.cluster", cluster),
+						term("resource.namespace", namespace), term("resource.kind", kind), term("resource.name", name)))
+				}
+			}
+		}
+	}
+	// A resource that is chosen by an empty value finds what has none: a Pod of the core group has no group, an
+	// object of a fleet-wide kind no namespace.
+	resources = append(resources, "resource.namespace=", "resource.kind=Pod,resource.namespace="+teamA)
+	checked := 0
+	for _, evidenceType := range types {
+		for _, state := range states {
+			if evidenceType == "" && state != "" {
+				continue
+			}
+			for _, subject := range subjects {
+				for _, resource := range resources {
+					selector := join(term("type", evidenceType), state, subject, resource)
+					c := w.choose(selector)
+					if evidenceType != "" {
+						want, err := walk(w.records, w.heartbeat, selector, w.now)
+						require.NoError(t, err, selector)
+						r, err := reached(t.Context(), w.tx, c, w.decl, w.now)
+						require.NoError(t, err, selector)
+						require.Equal(t, want, listOf(c, r), selector)
+						checked++
+						continue
+					}
+					want, err := walk(w.records, w.heartbeat, selector, w.now)
+					require.NoError(t, err, selector)
+					for _, row := range want.Items {
+						c.evidenceType = row.Type
+						r, err := reached(t.Context(), w.tx, c, w.decl, w.now)
+						require.NoError(t, err, selector)
+						require.Equal(t, row.Summary, &r.summary, selector+" "+row.Type)
+						checked++
+					}
+				}
+			}
+		}
+	}
+	require.Greater(t, checked, 1000)
+}
+
+// join joins the terms that are not empty with commas.
+func join(terms ...string) string {
+	return strings.Join(slices.DeleteFunc(terms, func(s string) bool { return s == "" }), ",")
+}
+
+// term is field=value, or nothing for an empty value: a choice that asks for none.
+func term(field, value string) string {
+	if value == "" {
+		return ""
+	}
+	return field + "=" + value
+}
+
+func (w *world) namesOf(r reach) []string {
+	out := make([]string, 0, len(r.records))
+	for _, s := range r.records {
+		out = append(out, s.name)
+	}
+	return out
+}
+
+// recordOf returns the name of the record of evidenceType about digest from cluster, "" for the hub's own.
+func (w *world) recordOf(evidenceType, digest, cluster string) string {
+	for _, e := range w.records {
+		if e.Type == evidenceType && e.Subject.Name == digest && ptr.Deref(e.Cluster, "") == cluster {
+			return e.Name
+		}
+	}
+	require.Failf(w.t, "no record", "%s of %s from %q", evidenceType, digest, cluster)
+	return ""
+}
+
+func gaps(r reach) []string {
+	out := make([]string, 0, len(r.missing))
+	for _, g := range r.missing {
+		out = append(out, g.Cluster+"/"+g.Namespace+"/"+g.Name)
+	}
+	return out
+}
+
+func TestAChoiceReachesWhatItNames(t *testing.T) {
+	w := theWorld(t)
+	// aa11 runs in both clusters, but never in team-b of cluster-b.
+	require.Empty(t, w.reach("type="+sdkevidence.TypePresence+",resource.cluster=cluster-b,resource.namespace="+teamB).records)
+
+	sbom := w.reach("type=" + sdkevidence.TypeSBOM + ",resource.namespace=" + teamB)
+	require.Contains(t, w.namesOf(sbom), w.recordOf(sdkevidence.TypeSBOM, aa11, ""))
+	presence := w.namesOf(w.reach("type=" + sdkevidence.TypePresence + ",resource.namespace=" + teamB))
+	require.Contains(t, presence, w.recordOf(sdkevidence.TypePresence, aa11, clusterA))
+	require.NotContains(t, presence, w.recordOf(sdkevidence.TypePresence, aa11, clusterB))
+
+	exposure := gaps(w.reach("type=" + sdkevidence.TypeExposure + ",resource.cluster=cluster-a"))
+	require.Contains(t, exposure, "cluster-a/team-b/shop")
+	require.Contains(t, exposure, "cluster-a/team-b/cart")
+	require.NotContains(t, exposure, "cluster-a/team-a/shop")
+
+	// dd44 runs nowhere, and its SBOM counts as current; nothing says that it exists, so nothing of it is missing.
+	require.NotContains(t, gaps(w.reach("type="+sdkevidence.TypePresence)), "//"+dd44)
+	require.Contains(t, w.namesOf(w.reach("type="+sdkevidence.TypeSBOM+",state=Current")),
+		w.recordOf(sdkevidence.TypeSBOM, dd44, ""))
+
+	// One cluster's record is enough, unless the choice asks for another cluster.
+	require.NotContains(t, gaps(w.reach("type="+pullsType)), "//"+aa11)
+	require.Contains(t, gaps(w.reach("type="+pullsType+",resource.cluster=cluster-b")), "//"+aa11)
+}
+
+func TestAChoiceThatMakesNoSense(t *testing.T) {
+	w := theWorld(t)
+	for _, selector := range []string{"stat=Current", "cluster=cluster-a", "type=nothing", "type=" + sdkevidence.TypeSBOM +
+		",state=Fresh", "state=Missing", "state=Current", "state!=Current", "data.packages.name=a", "each=packages",
+		"type=" + sdkevidence.TypeSBOM + ",subject.name!=x", "subject.name!=x", "resource.cluster!=a",
+		"type=" + sdkevidence.TypeSBOM + ",resource.cluster=a,resource.cluster=b", "type=", "type!=" + sdkevidence.TypeSBOM,
+	} {
+		sel, err := fields.ParseSelector(selector)
+		require.NoError(t, err)
+		_, err = choose(sel, w.decl, allowAll)
+		require.True(t, apierrors.IsBadRequest(err), "%s: %v", selector, err)
+	}
+	for selector, names := range map[string]string{"stat=Current": fieldSubjectName, "type=nothing": sdkevidence.TypeSBOM,
+		"type=" + sdkevidence.TypeSBOM + ",state=Fresh": string(fleetv1alpha1.EvidenceStale), "state=Missing": "needs a type"} {
+		sel, err := fields.ParseSelector(selector)
+		require.NoError(t, err)
+		_, err = choose(sel, w.decl, allowAll)
+		require.ErrorContains(t, err, names, selector)
+	}
+	// Not a nonsense: another state than one that exists is, but != of one is not.
+	w.choose("type=" + sdkevidence.TypeSBOM + ",state!=Current")
+	w.choose("subject.name=" + aa11 + ",resource.namespace=" + teamA)
+}
+
+func TestAChoiceOfATypeThatTheCallerMayNotGet(t *testing.T) {
+	w := theWorld(t)
+	may := func(evidenceType string) (bool, error) {
+		return slices.Contains([]string{sdkevidence.TypeSBOM, "com.example.unknown.v1alpha1"}, evidenceType), nil
+	}
+	choose := func(selector string) error {
+		sel, err := fields.ParseSelector(selector)
+		require.NoError(t, err)
+		_, err = choose(sel, w.decl, may)
+		return err
+	}
+	exists := choose("type=" + sdkevidence.TypePresence)
+	missing := choose("type=com.example.absent.v1alpha1")
+	require.True(t, apierrors.IsForbidden(exists), "%v", exists)
+	require.True(t, apierrors.IsForbidden(missing), "%v", missing)
+	require.ErrorContains(t, exists, "get on evidencerows/"+sdkevidence.TypePresence)
+	require.Equal(t, strings.ReplaceAll(exists.Error(), sdkevidence.TypePresence, "T"),
+		strings.ReplaceAll(missing.Error(), "com.example.absent.v1alpha1", "T"))
+
+	// The BadRequest of a type that the caller may get, but there is none of, names only those that it may get.
+	unknown := choose("type=com.example.unknown.v1alpha1")
+	require.True(t, apierrors.IsBadRequest(unknown), "%v", unknown)
+	require.Contains(t, unknown.Error(), sdkevidence.TypeSBOM)
+	require.NotContains(t, unknown.Error(), sdkevidence.TypePresence)
+}
