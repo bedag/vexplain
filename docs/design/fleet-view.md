@@ -190,7 +190,9 @@ So `resource.namespace=team-a` asks "what runs in team-a?" and "which SBOMs matt
   outlive what they are about: an image that no longer runs keeps its SBOM for a day, and nothing is missing for it.
 - **A type that is only asked for on request has nothing missing** **[call]**: its records exist where a rule wanted
   one ([collector API](collector-api.md), section 8).
-- **A record whose data can't be read** has a row without data, and reads `Partial` **[call]**. It holds up no list.
+- **A record whose data can't be read as tables** has a row without data, and reads `Partial` **[call]**. It holds up
+  no list. A record whose object can't be decoded at all gets no rows: it is logged and left out, and so may count as
+  missing.
 - **What no record names can't be missing.** Whether every cluster's collectors deliver shows in `kubectl get spokes`.
 
 **There are two searches, never mixed:**
@@ -412,7 +414,8 @@ flowchart LR
   for each column of single values; the records without their data; and the objects that they name. So an answer reads
   one snapshot, and its rows, names, resources and gaps always fit together. The names in the database are numbers: no
   text of an author becomes SQL.
-- **Of the evidence, the hub keeps nothing in memory** but the names of the records whose rows wait to be made.
+- **Of the evidence, the hub keeps nothing in memory** but the names of the records whose rows wait to be made. During
+  a fill it also holds the name and version of every record, of the store and of the file.
 
 ### 6.2 How it stays right
 
@@ -462,18 +465,21 @@ takes, in two runs:
 
 ### 6.4 Its limits
 
-- **2 GB, unless an admin sets another size,** so that the file never fills the volume that evidence and results need.
+- **2 GiB, unless an admin sets another size,** so that the file never fills the volume that evidence and results need.
   Past it, no more rows are made, and every list whose rows are behind fails with an error that names the setting.
   Evidence and results go on.
-- **A broken file is deleted and filled again,** and so is one that another version of vexplain made. One that can't be
-  opened stops nothing else: the hub goes on trying, and every list says why.
+- **A broken file is deleted and filled again,** and so is one that another build of vexplain made: the file is made
+  anew whenever the program's digest changes. One that can't be opened stops nothing else: the hub goes on trying, and
+  every list says why.
 - **Making rows takes little memory** **[call]**. A record's data can be 64 MiB, so it is read as a stream, and one
   large record at a time. The hub's memory limit is measured again with the largest record that it takes.
 
 ### 6.5 How far behind, for Prometheus
 
-The hub's API server says how many records wait for their rows, and when none did last. The metrics' design names the
-two and alerts on them.
+The hub's API server says how many records wait for their rows, and the time up to which the rows are up to date. The
+time is a watermark: the scrape's time while no record waits, else when the record that has waited longest began to
+wait. While the file is shut or not yet compared with the store, at least one record is behind and the time stands still.
+The metrics' design names the two and alerts on them.
 
 ## 7. Finding results
 

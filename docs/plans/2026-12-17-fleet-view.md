@@ -25,7 +25,7 @@ has already, controller-runtime and envtest, Ginkgo for e2e on kind. No new depe
 |---|---|---|---|
 | 1 | `feat/fleet-view-results` | The SOC finds everything that was decided about a vulnerability with one selector. `kubectl get results` says something | The hub writes every result once more: 4 to 7 minutes for 100,000 results, in which its one run worker does little else. With the labels alone a result keeps its time, and no report is written again. The urgency in the same release also changes the properties of nearly every result of the sample playbook, so these get a new time, and their reports are written again. Until the new manager runs, the API server refuses the old one's results, which it tries again |
 | 2 | `feat/fleet-view-schemas` | A collector's author learns from an event that a type has no schema, or one that can't be read as a table | Nothing |
-| 3 | `feat/fleet-view-overview` | `kubectl get evidencerows` says for each type how many subjects are current, partial, stale or missing. Two numbers for Prometheus | A new file on the hub's volume, filled at the first start, and again after each later upgrade. Perhaps a higher memory limit |
+| 3 | `feat/fleet-view-overview` | `kubectl get evidencerows` says for each type how many subjects are current, partial, stale or missing. Two numbers for Prometheus | A new file on the hub's volume, filled at the first start, and again after each later upgrade. The memory limits stay, as measured |
 | 4 | `feat/fleet-view-records` | "Which images have no SBOM?", and "what does the hub know about this namespace?" | Nothing more |
 | 5 | `feat/fleet-view-lists` | A record's lists as rows: the packages of an image, the workloads that run it | The file grows to about the size of the evidence. Filling it takes seconds for 1,000 images, and a minute for 10,000. In one release with PR 6 |
 | 6 | `feat/fleet-view-search` | "Which images hold this package?", for the whole fleet. Limits of the hub's API server that were measured with all of it | Perhaps a higher memory limit |
@@ -457,6 +457,8 @@ Reading the code for the plan showed seven points that the design left open or g
 ### Task 8: The kind
 
 **Files:**
+- Modify: `internal/apiserver/fleet/kinds.go` (registers the internal types, and a conversion of field labels that takes
+  every label), `.golangci.yml` (an exclusion for `EvidenceRowList.Items`)
 - Create: `api/fleet/v1alpha1/evidencerow_types.go`; regenerate deepcopy and the OpenAPI
 - Modify: `api/fleet/v1alpha1/groupversion_info.go`; `.golangci.yml:201-210`, which takes `EvidenceRow.Type` too, with a
   reason of its own: nobody writes this kind, and the server never leaves a required field out
@@ -551,7 +553,9 @@ Reading the code for the plan showed seven points that the design left open or g
 - [ ] **Step 3: Implement** with a write-ahead log and `synchronous(NORMAL)`, so that a power loss can lose the last
   rows and never break the file unnoticed; one connection that writes; and `max_page_count` for the size. Past it,
   SQLite gives code 13 and ends the transaction by itself, so that the rollback after it fails too. The objects that
-  records name are a table of their own, which subjects and resources refer to.
+  records name are a table of their own, which subjects and resources refer to. `openFile` makes a file anew only when
+  it is broken or another build made it; a database without `meta` is an error, and stays. `journal_size_limit` (64
+  MiB) cuts the log back, and the tests list grows with it.
 - [ ] **Step 4: Run them and see them pass,** with `-race`.
 - [ ] **Step 5: Commit**: `feat: keep what rows need of the hub's records in a file`
 
@@ -560,11 +564,14 @@ Reading the code for the plan showed seven points that the design left open or g
 **Files:**
 - Create: `internal/apiserver/fleet/rows/declarations.go`
 - Modify: `internal/apiserver/server/server_test.go:574-587` (`TestEachBinaryLinksOnlyItsOwnCode`): `cmd/apiserver` may
-  link `internal/collector/records`, and no other package under `internal/collector`
+  link `internal/collector/records`, and no other package under `internal/collector`; the `Makefile`'s race list takes
+  the rows
 - Test: `internal/apiserver/fleet/rows/declarations_test.go`
 
 **Interfaces:**
-- Consumes: `catalog.HeartbeatsOf`, `Catalog.Put`, `Delete`, `Tick`, `Fresh` and `MaxAge`; `playbook.Current`.
+- Consumes: `catalog.HeartbeatsOf`, and of the catalog only `Tick`, `Fresh` and `MaxAge`, which answer `state`;
+  `playbook.Current`. `declarations` keeps its own held entries from `catalog.HeartbeatsOf`: a role that a heartbeat no
+  longer has goes, and `subjects`, `streamed` and `onRequest` come from every held declaration.
 - Produces, inside the package:
   ```go
   // declared is what every declaration that the hub holds says of a type.
@@ -602,9 +609,9 @@ Reading the code for the plan showed seven points that the design left open or g
 
 **Files:**
 - Create: `internal/apiserver/fleet/rows/follower.go`, `metrics.go`
-- Modify: `docs/metrics.md`, once the metrics' first pull request is merged: its table of series names both numbers.
-  From then on, `TestTheGuideNamesEverySeries` in `hack/` asks for every literal `"vexplain_…"` of a Go file that is no
-  test
+- Modify: `docs/metrics.md`: fill the rows of its table that name both numbers (rows 72 and 107), and delete
+  `comingSeries` in `hack/guide_test.go`. `TestTheGuideNamesEverySeries` asks for every literal `"vexplain_…"` of a Go
+  file that is no test
 - Test: `internal/apiserver/fleet/rows/follower_test.go`
 
 **Interfaces:**
@@ -617,12 +624,15 @@ Reading the code for the plan showed seven points that the design left open or g
   func (f *follower) run(ctx context.Context) // until ctx ends
   // wait waits until the file holds everything that the store held when wait was called, and returns a snapshot of it,
   // taken before anything else changes it. After patience, its error is a Timeout that asks to try again in a second
-  // and says how many records are left; with a full file, it says so at once.
+  // and says how many records are left. Without an open file it fails at once with the open error, a 503 that names the
+  // path; with a full file, a 503 that names the flag; after the server stops, "the rows have stopped".
   func (f *follower) wait(ctx context.Context) (*sql.Tx, error)
   // failed takes an error that a reader got from the file. Of a broken file it has a new one made, and returns a
   // Timeout as wait does; any other error it returns as it is.
   func (f *follower) failed(err error) error
-  // behind returns how many records wait, and when none did last; before that, newFollower's time.
+  // behind returns how many records wait, and the time up to which the file is up to date: the scrape's time while none
+  // waits, else when the record that has waited longest began to wait. While the file is shut or not yet compared, at
+  // least 1 record is behind and the time stands; before the first fill it is newFollower's time.
   func (f *follower) behind() (records int, heldAll time.Time)
   ```
 - **How it knows that it has everything:** the store promises that each change up to `CurrentVersion` is already in the
@@ -652,8 +662,10 @@ Reading the code for the plan showed seven points that the design left open or g
     with a full file, 100 creates in the store end within a second. `wait` gives up, with a full file at once and with
     the name of the flag.
   - `TestTheNumbersForPrometheus`: `vexplain_rows_missing_records` is 2 while two records wait, and then 0.
-    `vexplain_up_to_date_timestamp_seconds{part="rows"}` stands still meanwhile, and then is the time of the scrape.
-    Before the first fill is done, it is the time of the start.
+    `vexplain_up_to_date_timestamp_seconds{part="rows"}` is meanwhile the time when the longest-waiting record began
+    to wait, and then the time of the scrape. Before the first fill is done, it is the time of the start.
+  - The tests of the time: `TestAHeartbeatIsDeclaredBeforeAWait`, `TestTheTimeStandsStillWhileTheFileIsShut`,
+    `TestHeartbeatsDuringTheEvidencesListAreTakenUpAlone` and `TestARecordThatCantBeReadHoldsNothingUp`.
 - [ ] **Step 2: Run them and see them fail:** `go test -race ./internal/apiserver/fleet/rows/`
 - [ ] **Step 3: Implement.** It follows `hubevidences` and `collectorheartbeats`. The store holds an object as its JSON,
   so `encoding/json` reads a record into a struct without the two fields of the data, and steps over them: the largest
@@ -665,10 +677,12 @@ Reading the code for the plan showed seven points that the design left open or g
 ### Task 12: `kubectl get evidencerows`
 
 **Files:**
-- Create: `internal/apiserver/fleet/rows/rows.go`, `rest.go`
+- Create: `internal/apiserver/fleet/rows/rows.go`, `rest.go`, `table.go` (`NewTableConvertor`), `registry.go`
+  (`APIGroupInfo` takes `others`, and refuses a resource that is served twice) and `registry_test.go`; the two
+  validate cases that were edited
 - Modify: `internal/apiserver/server/server.go` (`Options`, `AddFlags`, `Validate`, `New`, `Run`),
   `internal/apiserver/server/servertest/servertest.go` (a hub gets its rows in a temporary folder),
-  `internal/apiserver/fleet/kinds.go` (`Install` registers the kind), `cmd/apiserver/main.go` (its comment)
+  `cmd/apiserver/main.go` (its comment). EvidenceRow is served by its own storage, outside `fleet.Kinds()`
 - Modify: `config/apiserver/hub/kustomization.yaml` (`--rows-sqlite-path=/var/lib/vexplain/rows.db`, and the limits),
   `config/apiserver/hub/roles.yaml` (`evidencerows` with get and list for `soc-reader`)
 - Create: `docs/fleet-view.md`, the guide: what the overview says, and who may read which type
@@ -689,9 +703,12 @@ Reading the code for the plan showed seven points that the design left open or g
   func (r *Rows) REST(a authorizer.Authorizer) rest.Storage // a nil authorizer allows everything, as the chain does
   func (r *Rows) Close() error // waits for the end of Run, if it ever ran
   ```
+- `Options.Rows(s) *rows.Rows` builds the rows for both `Run` and servertest, so that the path and `MaxWaiting` are
+  written once.
 - `server.New(mode, config, s, kept, r *rows.Rows)`: nil for the spoke. A post-start hook `evidence-rows` starts `Run`
-  and returns at once, so that readiness doesn't wait for it. `Options.Run` gives the rows half of
-  `--max-requests-inflight` as `MaxWaiting`, so that the engine's reads always find room while lists wait.
+  and returns at once, so that readiness doesn't wait for it. `Options.Rows` gives the rows half of
+  `--max-requests-inflight` as `MaxWaiting`, at least 1 when that is bounded, so that the engine's reads always find
+  room while lists wait. A list that finds the cap full answers 429 with `Retry-After: 1`.
   kube-apiserver refuses lists at once while its watch cache fills, for the same reason (KEP-4568).
 
 - [ ] **Step 1: Write the failing tests**
@@ -732,12 +749,16 @@ Reading the code for the plan showed seven points that the design left open or g
   'Overview|AType|TableOfTypes|Refused|Broken|Rows|Waiting|Opened|Right|Serves|Discovery|Options|AdminsAndTheSOC'`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Each call checks the rights, and then reads the snapshot that `wait` returns, and nothing
-  else. The second check asks `a` for `get` on `evidencerows` with the type as its name, for the request's user.
+- [ ] **Step 3: Implement.** `Get` checks the rights, and then waits. `List` waits, and then checks each type, since the
+  types are known only after the wait; it reads the snapshot that `wait` returns, and nothing else. The check asks `a`
+  for `get` on `evidencerows` with the type as its name, for the request's user. An authorizer's error is a 500, never a
+  refusal. `choice.go` (`choice`, `reach{summary}` and `reached`), `fixture_test.go`, `walk_test.go` and the overview's
+  count were made in this task, so that the oracle checks every overview assertion. Task 13 extends them.
 - [ ] **Step 4: Run them and see them pass,** with the same command
 - [ ] **Step 5: Measure, on a kind cluster of its own,** the create of the largest record that the hub takes, 50 MiB
   gzipped, while the follower reads it. The comment in `config/apiserver/hub/kustomization.yaml` says how, and the rule
-  for the limits: 256 MiB above the highest peak, and `GOMEMLIMIT` with it. `TestEachAPIServerHasTheLimitsOfItsMode`
+  for the limits: they stay at 1280Mi and `GOMEMLIMIT` at 1000MiB, which leave about 237 MiB above the highest
+  anonymous peak and 280 MiB above the runtime's soft limit. `TestEachAPIServerHasTheLimitsOfItsMode`
   follows.
 - [ ] **Step 6: Run** `make test-e2e`, which writes such a record and fails when a server restarts. Expected: PASS.
 - [ ] **Step 7: Commit** (`feat: show how the hub's evidence stands, by type`)**, and open PR 3.**
@@ -747,7 +768,8 @@ Reading the code for the plan showed seven points that the design left open or g
 ### Task 13: What a choice reaches
 
 **Files:**
-- Create: `internal/apiserver/fleet/rows/choice.go`, `fixture_test.go`, `walk_test.go`
+- Extend (made in task 12): `internal/apiserver/fleet/rows/choice.go`, `fixture_test.go`, `walk_test.go`. `walk` gains
+  its selector, `missing` returns the subjects, and the fixture gains an on-request type
 - Modify: `api/fleet/v1alpha1/evidencerow_types.go`
 - Test: `internal/apiserver/fleet/rows/choice_test.go`
 
@@ -767,7 +789,8 @@ Reading the code for the plan showed seven points that the design left open or g
   }
   // choose reads a selector. A type that may refuses is Forbidden, whether there is one of that name or not. Any other
   // error is a BadRequest that says what there is, and of the types only those that may allows.
-  func choose(s fields.Selector, d *declarations, may func(evidenceType string) bool) (choice, error)
+  // may returns (bool, error), as the authorizer's check does, so choose takes that form or wraps it.
+  func choose(s fields.Selector, d *declarations, may func(evidenceType string) (bool, error)) (choice, error)
   // reach is what a choice reaches of its type: the records by their names, each with its state, the subjects without
   // one by kind, group, cluster, namespace and name, and how many subjects there are in each state.
   type reach struct {
@@ -811,20 +834,23 @@ Reading the code for the plan showed seven points that the design left open or g
   - `TestAChoiceThatMakesNoSense`: `stat=Current`, `cluster=cluster-a`, an unknown type, `state=Fresh`, `state=Missing`
     without a type, and `subject.name!=x` are each a BadRequest that names what there is. `state!=Current` isn't.
   - `TestATypeThatTheCallerMayNotGet`: one that exists and one that doesn't give the same Forbidden, which names `get`
-    on `evidencerows/<type>`. The BadRequest for `type=x` names only the types that the caller may get.
+    on `evidencerows/<type>`. The BadRequest for `type=x` names only the types that the caller may get. The run command
+    of steps 2 and 4 must name it.
 - [ ] **Step 2: Run them and see them fail:**
   `go test ./internal/apiserver/fleet/rows/ -run Choice`
 - [ ] **Step 3: Implement**
 - [ ] **Step 4: Run them and see them pass,** with the same command
-- [ ] **Step 5: Commit**: `feat: choose the hub's evidence by subject, resource and state`
+- [ ] **Step 5: Run `make manifests generate`,** since the kind gains fields.
+- [ ] **Step 6: Commit**: `feat: choose the hub's evidence by subject, resource and state`
 
 ### Task 14: A row for each record, and for each gap
 
 **Files:**
 - Create: `internal/apiserver/fleet/rows/list.go`
-- Modify: `internal/apiserver/fleet/rows/rest.go`, `internal/apiserver/fleet/kinds.go` (the conversion of field labels
-  takes every label, so that it is `choose` that refuses one)
-- Test: `internal/apiserver/fleet/rows/list_test.go`, `internal/apiserver/server/{server,delegation}_test.go`
+- Modify: `internal/apiserver/fleet/rows/rest.go`. The conversion of field labels in `kinds.go` already takes every
+  label (task 8), so that it is `choose` that refuses one
+- Test: `internal/apiserver/fleet/rows/list_test.go`, `rest_test.go` (`TestAListIsRefusedWhatItCantDo` is rewritten,
+  since field selectors become valid), `internal/apiserver/server/{server,delegation}_test.go`
 
 **Interfaces:**
 - Produces, inside the package:
@@ -1081,21 +1107,21 @@ Reading the code for the plan showed seven points that the design left open or g
 ### Task 21: Indexes, and where SQLite sorts
 
 **Files:**
-- Modify: `internal/apiserver/fleet/rows/file.go`, `follower.go`; `config/apiserver/hub/kustomization.yaml` (the
-  variable `SQLITE_TMPDIR`, the folder of the rows' file)
-- Test: `internal/apiserver/fleet/rows/tables_test.go`, `internal/setup/install_test.go`
+- Modify: `internal/apiserver/fleet/rows/file.go`, `follower.go`. `SQLITE_TMPDIR` (the folder of the rows' file, in
+  `config/apiserver/hub/kustomization.yaml`) and its test in `install_test.go` were made in PR 3, since the overview's
+  `missing` query needs it on a large fleet
+- Test: `internal/apiserver/fleet/rows/tables_test.go`
 
 - [ ] **Step 1: Write the failing tests**
   - `TestASearchUsesAnIndex`: `EXPLAIN QUERY PLAN` of a search for a One field names an index, for a list of the record
     and for one inside another.
   - `TestATypesIndexesComeAfterItsRows`: during a fill from nothing, the type's tables have none; `wait` returns once
     they have them all. A single changed record later drops none.
-  - `install_test.go`: the hub's server has `SQLITE_TMPDIR` set to the folder of `--rows-sqlite-path` (review focus 5).
 - [ ] **Step 2: Run them and see them fail:**
-  `go test ./internal/apiserver/fleet/rows/ ./internal/setup/ -run 'Index|LimitsOfItsMode|Rows'`
+  `go test ./internal/apiserver/fleet/rows/ -run 'Index'`
 - [ ] **Step 3: Implement:** an index for each One field, over the rows that have a value, made one after the other once
   a type's tables are filled from nothing, with `temp_store(FILE)` and a comment that says why the store's `MEMORY`
-  won't do. The variable has to be there when the program starts: set by the program itself, SQLite didn't see it.
+  won't do. `SQLITE_TMPDIR` is already set by the deployment: the program can't set it itself, SQLite wouldn't see it.
 - [ ] **Step 4: Run them and see them pass,** with the same command
 - [ ] **Step 5: Commit**: `feat: index the rows after a fill`
 
@@ -1139,9 +1165,9 @@ Reading the code for the plan showed seven points that the design left open or g
   - a start without the rows' file.
 
   Write down `memory.peak`, its anonymous share, and the slowest write of a result in each.
-- [ ] **Step 2: Set the limits:** the container's memory 256 MiB above the highest peak, as today, and `GOMEMLIMIT` with
-  it. If 16 answers alone need more than half of the hub's memory of today, `maxRows` or `maxAnswerBytes` goes down
-  instead.
+- [ ] **Step 2: Set the limits:** the container's memory with the measured headroom of PR 3, about 237 MiB above the
+  highest anonymous peak and 280 MiB above the runtime's soft limit, and `GOMEMLIMIT` with it. If 16 answers alone need
+  more than half of the hub's memory of today, `maxRows` or `maxAnswerBytes` goes down instead.
 - [ ] **Step 3: Run** `go test ./internal/setup/ ./internal/apiserver/...`, then `make test-e2e` with the spec of task
   22. Expected: PASS.
 - [ ] **Step 4: Commit** (`chore: size the hub's API server for its rows`)**, and open PR 6.**
