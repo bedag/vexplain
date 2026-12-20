@@ -157,6 +157,7 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 		for i := range 8 {
 			r.Finding[fmt.Sprintf("f%d", i)] = strings.Repeat("v", 1024)
 		}
+		r.Labels = r.DerivedLabels()
 		return r
 	}
 	require.Empty(t, validate(t, full()))
@@ -201,6 +202,7 @@ func TestAResultTakesWhatTheEngineWritesAndNoMore(t *testing.T) {
 			} else {
 				r.Finding = map[string]string{key: "v"}
 			}
+			r.Labels = r.DerivedLabels()
 			refused(t, r, field.ErrorTypeTooLong, m)
 		})
 	}
@@ -235,11 +237,19 @@ func TestAResultsLabelsAndNameFollowItsFields(t *testing.T) {
 	}
 	for _, key := range []string{
 		fleetv1alpha1.LabelPlaybook, fleetv1alpha1.LabelSubject, fleetv1alpha1.LabelResource, fleetv1alpha1.LabelCluster,
+		fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID",
 	} {
 		path := field.NewPath("metadata", "labels").Key(key).String()
 		cases["without "+key] = change{func(r *fleetv1alpha1.Result) { delete(r.Labels, key) }, field.ErrorTypeRequired, path}
 		cases["with another "+key] = change{func(r *fleetv1alpha1.Result) { r.Labels[key] = "other" }, field.ErrorTypeInvalid, path}
 	}
+	forbidden := func(key, value string) change {
+		return change{func(r *fleetv1alpha1.Result) { r.Labels[key] = value }, field.ErrorTypeForbidden,
+			field.NewPath("metadata", "labels").Key(key).String()}
+	}
+	cases["with a finding label of no field"] = forbidden(fleetv1alpha1.FindingLabelPrefix+"other", "x")
+	cases["with none as the finding beside one"] = forbidden(fleetv1alpha1.LabelFinding, fleetv1alpha1.FindingNone)
+	cases["with another label of the group"] = forbidden("fleet.vexplain.bedag.ch/other", "x")
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := example(t)
@@ -520,6 +530,34 @@ func TestTheLedgersTableShowsItsColumns(t *testing.T) {
 	require.Equal(t, []any{"ev-3", "ToolResult", "query_evidence", "Succeeded", "5m"}, cells)
 	e.Tool = nil
 	require.Nil(t, columns[2].Cell(e, e.Time.Time), "no tool")
+}
+
+func TestTheResultsTableShowsItsColumns(t *testing.T) {
+	var columns []registry.Column
+	for _, k := range fleet.Kinds() {
+		if k.Resource.Resource == "results" {
+			columns = k.Columns
+		}
+	}
+	r := example(t)
+	cells := func() []any {
+		cells := make([]any, 0, len(columns))
+		for _, c := range columns {
+			cells = append(cells, c.Cell(r, r.Time.Add(5*time.Minute)))
+		}
+		return cells
+	}
+	names := make([]any, 0, len(columns))
+	for _, c := range columns {
+		names = append(names, c.Definition.Name)
+	}
+	require.Equal(t, []any{"Cluster", "Resource", "Outcome", "Urgency", "Rule", "Message", "Age", "Finding"}, names)
+	require.Equal(t, int32(1), columns[7].Definition.Priority)
+	require.Equal(t, []any{"cluster-a", "Deployment/team-a/shop", "pass", "high", "mitigated-by-config",
+		"the vulnerable feature is turned off in this workload's configuration", "5m",
+		"packageID=pkg:deb/debian/openssl@3.0.13,vulnerabilityID=CVE-2026-1111"}, cells())
+	r.Rule, r.Message, r.Properties, r.Finding = nil, nil, nil, nil
+	require.Equal(t, []any{"cluster-a", "Deployment/team-a/shop", "pass", nil, nil, nil, "5m", nil}, cells())
 }
 
 // A stream is available while its renewal and the grace are still ahead of now, so a heartbeat renewed 19 minutes ago

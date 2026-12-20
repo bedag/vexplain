@@ -24,11 +24,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/cases"
@@ -255,16 +256,14 @@ func (r *reconciler) labelsOf(ctx context.Context, c cases.Case) map[string]stri
 		triagev1alpha1.LabelSubject:  cases.Ref(c.Subject).LabelValue(),
 		triagev1alpha1.LabelCase:     triagev1alpha1.CaseDigest(c.Playbook, c.Subject, c.FindingKey),
 	}
-	for field, value := range c.FindingKey {
-		key := triagev1alpha1.FindingLabelPrefix + field
-		if len(validation.IsQualifiedName(key)) > 0 {
+	maps.Copy(labels, fleetv1alpha1.FindingLabels(c.FindingKey))
+	for field := range c.FindingKey {
+		if _, ok := labels[fleetv1alpha1.FindingLabelPrefix+field]; !ok {
 			if _, said := r.warned.LoadOrStore(c.Playbook+"/"+field, true); !said {
 				logf.FromContext(ctx).Info("A field of a finding's key is no label key, so its Assessments have no label for it",
 					"playbook", c.Playbook, "field", field)
 			}
-			continue
 		}
-		labels[key] = triagev1alpha1.LabelValue(value)
 	}
 	return labels
 }

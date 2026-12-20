@@ -846,7 +846,7 @@ spec:
       %svulnerabilityID: %s
   outcome: Pass
   message: Checked against the distribution's advisory, which names the installed version as fixed.
-`, triagev1alpha1.LabelPlaybook, triageCVEs, triagev1alpha1.LabelOutcome, triagev1alpha1.FindingLabelPrefix, vuln)
+`, triagev1alpha1.LabelPlaybook, triageCVEs, triagev1alpha1.LabelOutcome, fleetv1alpha1.FindingLabelPrefix, vuln)
 }
 
 // waitForOpen waits until the playbook holds the vulnerability open on the image of the digest: a result that warns.
@@ -884,7 +884,7 @@ func investigate(name, playbook string, maxCases int32, vuln, digest string) *tr
 func assessmentsOf(g Gomega, playbook, digest, vuln string) []triagev1alpha1.Assessment {
 	var list triagev1alpha1.AssessmentList
 	g.Expect(k8s.List(context.Background(), &list, client.MatchingLabels{triagev1alpha1.LabelPlaybook: playbook,
-		triagev1alpha1.FindingLabelPrefix + "vulnerabilityID": vuln})).To(Succeed())
+		fleetv1alpha1.FindingLabelPrefix + "vulnerabilityID": vuln})).To(Succeed())
 	return slices.DeleteFunc(list.Items, func(a triagev1alpha1.Assessment) bool { return a.Spec.Subject.Name != digest })
 }
 

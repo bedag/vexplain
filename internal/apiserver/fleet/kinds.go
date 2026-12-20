@@ -19,15 +19,16 @@ limitations under the License.
 package fleet
 
 import (
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
@@ -125,16 +126,10 @@ func Kinds() []registry.Kind {
 			// The engine lists a playbook's and subject's results by their labels, and deletes those that a run didn't
 			// make; the report builder lists a cluster's by its label. A result whose labels disagreed with its fields
 			// would hide from the one and show to the other.
-			derived, labels := r.DerivedLabels(), field.NewPath("metadata", "labels")
-			for _, key := range slices.Sorted(maps.Keys(derived)) {
-				detail := "must be " + derived[key] + ", as the result's fields give it"
-				switch value, ok := r.Labels[key]; {
-				case !ok:
-					errs = append(errs, field.Required(labels.Key(key), detail))
-				case value != derived[key]:
-					errs = append(errs, field.Invalid(labels.Key(key), value, detail))
-				}
-			}
+			derived := r.DerivedLabels()
+			errs = append(errs, registry.DerivedLabels(r.Labels, derived, "result")...)
+			errs = append(errs, registry.UnderivedLabels(r.Labels, derived, "result",
+				"fleet.vexplain.bedag.ch/", v1alpha1.FindingLabelPrefix)...)
 			// Only the name's form: the engine hashes the finding as the rule gave it, before it fits the finding into
 			// the result, so that two findings that read alike once they fit keep two names.
 			if d, ok := strings.CutPrefix(r.Name, r.Playbook+"-"); !ok || !digest.MatchString(d) {
@@ -151,6 +146,47 @@ func Kinds() []registry.Kind {
 				}
 			}
 			return errs
+		},
+		// The engine is a result's one writer, and nothing applies one, so recording which program set which field
+		// would be work for nothing.
+		KeepsNoManagedFields: true,
+		Columns: []registry.Column{
+			{Definition: registry.StringColumn("Cluster", "The cluster of the resource."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return ptr.Deref(obj.(*v1alpha1.Result).Resource.Cluster, "")
+				}},
+			{Definition: registry.StringColumn("Resource", "The resource that the result is about."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					r := obj.(*v1alpha1.Result).Resource
+					return registry.SubjectCell(nil, r.Kind, r.Namespace, r.Name)
+				}},
+			{Definition: registry.StringColumn("Outcome", "What the rule found."),
+				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1alpha1.Result).Outcome) }},
+			{Definition: registry.StringColumn("Urgency", "How soon the result needs a person, where a rule says."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return nilIfEmpty(obj.(*v1alpha1.Result).Properties["urgency"])
+				}},
+			{Definition: registry.StringColumn("Rule", "The rule that settled the result."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Rule, ""))
+				}},
+			{Definition: registry.StringColumn("Message", "Why the rule found what it did."),
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					return nilIfEmpty(ptr.Deref(obj.(*v1alpha1.Result).Message, ""))
+				}},
+			{Definition: registry.StringColumn("Age", "How long ago the result last changed."),
+				Cell: func(obj runtime.Object, now time.Time) any {
+					return registry.AgeCell(obj.(*v1alpha1.Result).Time.Time, now)
+				}},
+			{Definition: metav1.TableColumnDefinition{Name: "Finding", Type: "string", Priority: 1,
+				Description: "The fields of the finding that the result is about."},
+				Cell: func(obj runtime.Object, _ time.Time) any {
+					f := obj.(*v1alpha1.Result).Finding
+					if len(f) == 0 {
+						return nil
+					}
+					return labels.FormatLabels(f)
+				}},
 		},
 	}, {
 		Resource:   schema.GroupResource{Group: group, Resource: "ledgerentries"},
@@ -252,6 +288,14 @@ func Kinds() []registry.Kind {
 				}},
 		},
 	}}
+}
+
+// nilIfEmpty returns s as a cell, nil when it is empty: <none>.
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // Install adds the group to scheme at v1alpha1 and at the internal version, and prefers v1alpha1.

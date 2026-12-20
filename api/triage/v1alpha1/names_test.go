@@ -64,15 +64,6 @@ func TestACasesNameIsAStableDigestOfItsIdentity(t *testing.T) {
 	require.Empty(t, validation.IsDNS1123Subdomain(v1alpha1.CaseName(strings.Repeat("a", 63), image, finding)))
 }
 
-func TestALabelValueThatDoesntFitIsDigested(t *testing.T) {
-	require.Equal(t, "CVE-2026-0001", v1alpha1.LabelValue("CVE-2026-0001"))
-	digested := v1alpha1.LabelValue(libbrotli)
-	require.Regexp(t, hexDigest, digested)
-	require.Equal(t, digested, v1alpha1.LabelValue(libbrotli))
-	require.Empty(t, v1alpha1.LabelValue(""))
-	require.Regexp(t, hexDigest, v1alpha1.LabelValue(strings.Repeat("a", 64)), "too long")
-}
-
 func TestAnEmptyClusterOrNamespaceIsAbsent(t *testing.T) {
 	empty := image
 	empty.Cluster, empty.Namespace = ptr.To(""), ptr.To("")

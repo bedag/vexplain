@@ -331,6 +331,22 @@ func TestEvidenceRefusesServerSideApply(t *testing.T) {
 	})
 }
 
+// A result has one writer, so the hub keeps no record of which program set which field of it.
+func TestAResultKeepsNoManagedFields(t *testing.T) {
+	c, _ := start(t, server.ModeHub, newSQLite(t))
+	r := result()
+	stored := func() []metav1.ManagedFieldsEntry {
+		var got fleetv1alpha1.Result
+		require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(r), &got))
+		return got.ManagedFields
+	}
+	require.NoError(t, c.Create(t.Context(), r))
+	require.Empty(t, stored())
+	r.Message = ptr.To("changed")
+	require.NoError(t, c.Update(t.Context(), r))
+	require.Empty(t, stored())
+}
+
 // The ledger can't be rebuilt, so it lives in the kept store, and a wipe of the server's store, the data plane's,
 // leaves it.
 func TestAWipeOfTheStoreLeavesTheLedger(t *testing.T) {
@@ -488,6 +504,40 @@ func result() *fleetv1alpha1.Result {
 	}
 	r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 	return r
+}
+
+// A Result's finding is found by the label of each of its fields, and one without a finding by the label that says so.
+func TestAFindingsLabelFindsItsResults(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			c, _ := start(t, server.ModeHub, db.open(t))
+			const id = "vulnerabilityID"
+			about := func(shopName string, finding map[string]string) *fleetv1alpha1.Result {
+				r := result()
+				r.Resource.Name, r.Finding = shopName, finding
+				r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+				return r
+			}
+			for _, r := range []*fleetv1alpha1.Result{
+				about("a", map[string]string{id: "CVE-1"}), about("b", map[string]string{id: "CVE-1"}),
+				about("c", map[string]string{id: "CVE-2"}), about("d", nil),
+			} {
+				require.NoError(t, c.Create(t.Context(), r))
+			}
+			resourcesOf := func(key, value string) []string {
+				var list fleetv1alpha1.ResultList
+				require.NoError(t, c.List(t.Context(), &list, client.MatchingLabels{key: value}))
+				names := make([]string, 0, len(list.Items))
+				for _, r := range list.Items {
+					names = append(names, r.Resource.Name)
+				}
+				slices.Sort(names)
+				return names
+			}
+			require.Equal(t, []string{"a", "b"}, resourcesOf(fleetv1alpha1.FindingLabelPrefix+id, "CVE-1"))
+			require.Equal(t, []string{"d"}, resourcesOf(fleetv1alpha1.LabelFinding, fleetv1alpha1.FindingNone))
+		})
+	}
 }
 
 // Evidence keeps no managed fields, so the field manager, which skips an object without them, never walks the data of
