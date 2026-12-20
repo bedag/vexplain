@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,10 +111,11 @@ func (g *gatedStore) Get(ctx context.Context, key store.Key) (store.Object, erro
 	return g.Store.Get(ctx, key)
 }
 
+// counted returns a copy of the counts, which its Gets go on changing.
 func (g *gatedStore) counted() map[string]int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.gets
+	return maps.Clone(g.gets)
 }
 
 // newTestFollower returns a follower of s on the file at path, which it doesn't start.

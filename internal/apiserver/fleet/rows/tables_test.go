@@ -253,15 +253,21 @@ func seeded(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1al
 
 // setBeat creates the heartbeat h in s, or updates it.
 func setBeat(t require.TestingT, s store.Store, h *fleetv1alpha1.CollectorHeartbeat) {
+	require.NoError(t, putBeat(s, h))
+}
+
+// putBeat creates the heartbeat h in s, or updates it.
+func putBeat(s store.Store, h *fleetv1alpha1.CollectorHeartbeat) error {
 	data, err := json.Marshal(h)
-	require.NoError(t, err)
-	o := store.Object{Key: store.Key{Resource: heartbeats, Name: h.Name}, Data: data}
-	if _, err := s.Update(context.Background(), o); errors.Is(err, store.ErrNotFound) {
-		_, err = s.Create(context.Background(), o)
-		require.NoError(t, err)
-	} else {
-		require.NoError(t, err)
+	if err != nil {
+		return err
 	}
+	o := store.Object{Key: store.Key{Resource: heartbeats, Name: h.Name}, Data: data}
+	_, err = s.Update(context.Background(), o)
+	if errors.Is(err, store.ErrNotFound) {
+		_, err = s.Create(context.Background(), o)
+	}
+	return err
 }
 
 // scannerOf returns the hub's scanner's heartbeat, with the SBOM's schema made by change from the built-in one.
@@ -426,6 +432,7 @@ func TestNoListIsShortWhileFieldsChange(t *testing.T) {
 	sbomNow(t, f)
 	plain, wide := scannerOf(t, beats, unchanged), scannerOf(t, beats, widened)
 
+	// The changer reports through assert, which may be called off the test's goroutine, and ends with the test.
 	changing := make(chan struct{})
 	go func() {
 		defer close(changing)
@@ -434,10 +441,17 @@ func TestNoListIsShortWhileFieldsChange(t *testing.T) {
 			if i%2 == 0 {
 				h = wide
 			}
-			setBeat(t, s, h)
-			time.Sleep(50 * time.Millisecond) // long enough for the worker to begin making them again
+			if !assert.NoError(t, putBeat(s, h)) {
+				return
+			}
+			select {
+			case <-time.After(50 * time.Millisecond): // long enough for the worker to begin making them again
+			case <-t.Context().Done():
+				return
+			}
 		}
 	}()
+	t.Cleanup(func() { <-changing })
 	var answered, retried int
 	for asking := true; asking; {
 		select {
