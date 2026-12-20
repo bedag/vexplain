@@ -60,6 +60,11 @@ patches:
 # 887 MiB of it anonymous: the Go heap under the runtime's soft limit of 800MiB, and SQLite's allocations beside it.
 # The rest is file cache, which the kernel reclaims. A create of plain data of about 48 MiB took it to 941 MiB, 731 MiB
 # of it anonymous, as an earlier measurement, with the engine running, found 969 MiB, 701 to 847 MiB of it anonymous.
+# The rows read each record once more after its create. Measured again on kind with the server alone, half-second
+# samples and a restart before each create: the gzipped record took memory.peak to 859 and 875 MiB, against 730 MiB
+# without the rows, and the plain one to 1077 to 1147 MiB, 988 to 1043 MiB anonymous, as without them (1115 and 1140
+# MiB). The plain create holds the heap at the runtime's soft limit, and a soft limit raised by 128 MiB took it 150 MiB
+# higher, so the limits stay.
 # shortcut: requests of 68 MiB admit plain data of about 66 MiB, which no measurement covered; only an admin writes
 # plain data above 64 KiB, so measure such a write before anyone does. The limit leaves 256 MiB above that peak, and the
 # runtime's soft limit rises with it.
