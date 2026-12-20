@@ -50,6 +50,14 @@ import (
 func served(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
 	a authorizer.Authorizer) (string, rest.Storage) {
 	t.Helper()
+	_, path, st := servedOver(t, records, beats, a)
+	return path, st
+}
+
+// servedOver is served, with the store that the rows follow.
+func servedOver(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
+	a authorizer.Authorizer) (store.Store, string, rest.Storage) {
+	t.Helper()
 	s := store.NewMemory(storeOptions)
 	for i := range records {
 		_, err := s.Create(t.Context(), objectOf(t, &records[i]))
@@ -62,10 +70,16 @@ func served(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1al
 		require.NoError(t, err)
 	}
 	path := filepath.Join(t.TempDir(), rowsFile)
+	return s, path, following(t, s, path).REST(a)
+}
+
+// following runs rows over s in the file at path until the test ends.
+func following(t *testing.T, s store.Store, path string) *Rows {
+	t.Helper()
 	r := New(s, Options{Path: path, MaxBytes: maxTestBytes})
 	go r.Run(context.Background())
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	return path, r.REST(a)
+	return r
 }
 
 // warnings records the warnings of a request.
@@ -235,7 +249,8 @@ func TestAType(t *testing.T) {
 	var w warnings
 	row, err := st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeSBOM, &metav1.GetOptions{})
 	require.NoError(t, err)
-	require.Equal(t, itemOf(t, walked(t, records, heartbeats, now), sdkevidence.TypeSBOM), *row.(*fleetv1alpha1.EvidenceRow))
+	require.Equal(t, itemOf(t, walked(t, records, heartbeats, now), sdkevidence.TypeSBOM),
+		*row.(*fleetv1alpha1.EvidenceRow))
 
 	_, err = st.(rest.Getter).Get(asked(t, &w), "com.example.none", &metav1.GetOptions{})
 	require.True(t, apierrors.IsNotFound(err), "%v", err)
@@ -262,7 +277,8 @@ func TestTheTableOfTypes(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	require.Equal(t, []string{"Name", "Subjects", string(fleetv1alpha1.EvidenceCurrent),
-		string(fleetv1alpha1.EvidencePartial), string(fleetv1alpha1.EvidenceStale), string(fleetv1alpha1.EvidenceMissing)}, names)
+		string(fleetv1alpha1.EvidencePartial), string(fleetv1alpha1.EvidenceStale),
+		string(fleetv1alpha1.EvidenceMissing)}, names)
 	cells := map[string][]any{}
 	for _, row := range table.Rows {
 		cells[row.Cells[0].(string)] = row.Cells[1:]
@@ -271,15 +287,46 @@ func TestTheTableOfTypes(t *testing.T) {
 	require.Equal(t, []any{int32(1), int32(1), int32(0), int32(0), "-"}, cells[advisoryType])
 }
 
+// A list refuses labels, a field that no row has, and what a choice makes no sense of. Field selectors are served now:
+// a list by type is no longer refused, but a type that nobody knows is.
 func TestAListIsRefusedWhatItCantDo(t *testing.T) {
 	_, st := served(t, nil, nil, nil)
 	for _, options := range []*metainternalversion.ListOptions{
 		{LabelSelector: labels.SelectorFromSet(labels.Set{"app": "shop"})},
 		{FieldSelector: fields.OneTermEqualSelector("metadata.name", sdkevidence.TypeSBOM)},
 		{FieldSelector: fields.OneTermEqualSelector("type", sdkevidence.TypeSBOM)},
+		{FieldSelector: fields.OneTermEqualSelector("state", string(fleetv1alpha1.EvidenceMissing))},
+		{FieldSelector: fields.OneTermNotEqualSelector("resource.namespace", teamA)},
 	} {
 		var w warnings
 		_, err := st.(rest.Lister).List(asked(t, &w), options)
 		require.True(t, apierrors.IsBadRequest(err), "%v", err)
 	}
+}
+
+// listed lists the rows that selector chooses, a page of limit after token.
+func listed(t *testing.T, st rest.Storage, selector string, limit int64, token string) (
+	*fleetv1alpha1.EvidenceRowList, warnings, error) {
+	t.Helper()
+	sel, err := fields.ParseSelector(selector)
+	require.NoError(t, err)
+	var w warnings
+	list, err := st.(rest.Lister).List(asked(t, &w), &metainternalversion.ListOptions{FieldSelector: sel, Limit: limit,
+		Continue: token})
+	if err != nil {
+		return nil, w, err
+	}
+	return list.(*fleetv1alpha1.EvidenceRowList), w, nil
+}
+
+// An authorizer that fails is an internal error for a list of a type too, never a refusal.
+func TestAnAuthorizerThatFailsIsAnErrorForATypeToo(t *testing.T) {
+	records, heartbeats := fixture(t, time.Now())
+	_, st := served(t, records, heartbeats, authorizer.AuthorizerFunc(func(context.Context, authorizer.Attributes) (
+		authorizer.Decision, string, error) {
+		return authorizer.DecisionNoOpinion, "", errors.New("kube-apiserver is out of reach")
+	}))
+	_, w, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+	require.True(t, apierrors.IsInternalError(err), "%v", err)
+	require.Empty(t, w)
 }

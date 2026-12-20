@@ -25,12 +25,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
-	"github.com/bedag/vexplain/internal/playbook"
 	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
@@ -77,30 +75,11 @@ func (w *world) reach(selector string) reach {
 	return r
 }
 
-func refObject(r playbook.Ref) fleetv1alpha1.ObjectRef {
-	o := fleetv1alpha1.ObjectRef{Kind: r.Kind, Name: r.Name}
-	for p, v := range map[**string]string{&o.Cluster: r.Cluster, &o.Group: r.Group, &o.Namespace: r.Namespace} {
-		if v != "" {
-			*p = ptr.To(v)
-		}
-	}
-	return o
-}
-
-// listOf is what reach makes of a choice's list: a row for each record, and one for each missing subject that the
-// choice's state allows.
-func listOf(c choice, r reach) *fleetv1alpha1.EvidenceRowList {
-	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}
-	for _, s := range r.records {
-		list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: s.name},
-			Type: s.evidenceType, Subject: ptr.To(refObject(s.subject)), State: ptr.To(s.state)})
-	}
-	if c.state == nil || c.state(fleetv1alpha1.EvidenceMissing) {
-		for _, g := range r.missing {
-			list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: g.Name},
-				Type: c.evidenceType, Subject: ptr.To(refObject(g)), State: ptr.To(fleetv1alpha1.EvidenceMissing)})
-		}
-	}
+// list is what selector's list holds, whole.
+func (w *world) list(c choice) *fleetv1alpha1.EvidenceRowList {
+	w.t.Helper()
+	list, err := answer(w.t.Context(), w.tx, c, w.decl, w.now, 0, "", bounds{rows: maxRows, bytes: maxAnswerBytes})
+	require.NoError(w.t, err)
 	return list
 }
 
@@ -113,7 +92,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 		fleetv1alpha1.EvidenceStale, fleetv1alpha1.EvidenceMissing} {
 		states = append(states, "state="+string(s), "state!="+string(s))
 	}
-	states = append([]string{""}, states...)
+	states = append([]string{"", "state=Missing,state!=Missing"}, states...)
 	resources := make([]string, 0, 56)
 	for _, cluster := range []string{"", "cluster-a", "cluster-b"} {
 		for _, namespace := range []string{"", teamA, teamB} {
@@ -141,9 +120,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 					if evidenceType != "" {
 						want, err := walk(w.records, w.heartbeat, selector, w.now)
 						require.NoError(t, err, selector)
-						r, err := reached(t.Context(), w.tx, c, w.decl, w.now)
-						require.NoError(t, err, selector)
-						require.Equal(t, want, listOf(c, r), selector)
+						require.Equal(t, want, w.list(c), selector)
 						checked++
 						continue
 					}
@@ -206,7 +183,8 @@ func gaps(r reach) []string {
 func TestAChoiceReachesWhatItNames(t *testing.T) {
 	w := theWorld(t)
 	// aa11 runs in both clusters, but never in team-b of cluster-b.
-	require.Empty(t, w.reach("type="+sdkevidence.TypePresence+",resource.cluster=cluster-b,resource.namespace="+teamB).records)
+	require.Empty(t, w.reach("type="+sdkevidence.TypePresence+
+		",resource.cluster=cluster-b,resource.namespace="+teamB).records)
 
 	sbom := w.reach("type=" + sdkevidence.TypeSBOM + ",resource.namespace=" + teamB)
 	require.Contains(t, w.namesOf(sbom), w.recordOf(sdkevidence.TypeSBOM, aa11, ""))
@@ -242,7 +220,8 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 		require.True(t, apierrors.IsBadRequest(err), "%s: %v", selector, err)
 	}
 	for selector, names := range map[string]string{"stat=Current": fieldSubjectName, "type=nothing": sdkevidence.TypeSBOM,
-		"type=" + sdkevidence.TypeSBOM + ",state=Fresh": string(fleetv1alpha1.EvidenceStale), "state=Missing": "needs a type"} {
+		"type=" + sdkevidence.TypeSBOM + ",state=Fresh": string(fleetv1alpha1.EvidenceStale),
+		"state=Missing": "needs a type"} {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
 		_, err = choose(sel, w.decl, allowAll)

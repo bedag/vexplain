@@ -81,14 +81,12 @@ func (a walkAsk) listed(state fleetv1alpha1.EvidenceState) bool {
 	return !slices.Contains(a.notStates, string(state))
 }
 
-// gapsListed says whether the subjects without a record are: as no state is asked for, or Missing alone, or only
-// other states are left out.
+// gapsListed says whether the subjects without a record are: as no state is asked for, or Missing alone, and never
+// where Missing is left out.
 func (a walkAsk) gapsListed() bool {
 	missing := string(fleetv1alpha1.EvidenceMissing)
-	if len(a.states) > 0 {
-		return slices.Equal(a.states, []string{missing})
-	}
-	return !slices.Contains(a.notStates, missing)
+	return !slices.ContainsFunc(a.states, func(s string) bool { return s != missing }) &&
+		!slices.Contains(a.notStates, missing)
 }
 
 // walker holds the records that a walk reads.
@@ -122,15 +120,45 @@ func (w walker) reaches(where []walkedObject, subject fleetv1alpha1.ObjectRef) b
 	for name := range w.want {
 		chosen = chosen || strings.HasPrefix(name, "resource.")
 	}
-	return !chosen || slices.ContainsFunc(where, func(o walkedObject) bool {
-		for name, got := range map[string]string{"resource.cluster": o.cluster, "resource.namespace": o.namespace,
-			"resource.kind": o.kind, "resource.name": o.name} {
-			if v, ok := w.want[name]; ok && v != got {
-				return false
-			}
+	return !chosen || slices.ContainsFunc(where, w.chosen)
+}
+
+// chosen says whether the choice's resources, all of them, choose o.
+func (w walker) chosen(o walkedObject) bool {
+	for name, got := range map[string]string{"resource.cluster": o.cluster, "resource.namespace": o.namespace,
+		"resource.kind": o.kind, "resource.name": o.name} {
+		if v, ok := w.want[name]; ok && v != got {
+			return false
 		}
-		return true
-	})
+	}
+	return true
+}
+
+// shown returns the resources among where that the choice chooses, each once by the order of cluster, group, kind,
+// namespace and name: how many, and the first 10.
+func (w walker) shown(where []walkedObject) (*int32, []fleetv1alpha1.ObjectRef) {
+	var out []fleetv1alpha1.ObjectRef
+	seen := map[walkedObject]bool{}
+	for _, o := range where {
+		if !seen[o] && w.chosen(o) {
+			seen[o] = true
+			out = append(out, walkedRef(o))
+		}
+	}
+	slices.SortFunc(out, func(a, b fleetv1alpha1.ObjectRef) int { return strings.Compare(walkedKey(a), walkedKey(b)) })
+	count := ptr.To(int32(len(out)))
+	return count, out[:min(len(out), 10)]
+}
+
+// walkedRef is o as the API names it: what is empty is left out.
+func walkedRef(o walkedObject) fleetv1alpha1.ObjectRef {
+	r := fleetv1alpha1.ObjectRef{Kind: o.kind, Name: o.name}
+	for p, v := range map[**string]string{&r.Cluster: o.cluster, &r.Group: o.group, &r.Namespace: o.namespace} {
+		if v != "" {
+			*p = ptr.To(v)
+		}
+	}
+	return r
 }
 
 // walk returns what a list with selector asks for at now, as the design's section 3 says it, in plain loops over the
@@ -180,8 +208,14 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 		}
 		if w.gapsListed() {
 			for _, g := range gaps {
-				list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: g.Name},
-					Type: t, Subject: ptr.To(g), State: ptr.To(fleetv1alpha1.EvidenceMissing)})
+				where := namedFor(w.records, g)
+				if g.Cluster != nil {
+					where = append(where, walkedOf(g))
+				}
+				count, resources := w.shown(where)
+				list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{
+					ObjectMeta: metav1.ObjectMeta{Name: "missing-" + g.LabelValue()}, Type: t, Subject: ptr.To(g),
+					State: ptr.To(fleetv1alpha1.EvidenceMissing), ResourceCount: count, Resources: resources})
 			}
 		}
 	}
@@ -206,8 +240,10 @@ func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
 			worst[walkedOf(e.Subject)] = state
 		}
 		if w.listed(state) {
+			count, resources := w.shown(w.runs(e))
 			items = append(items, fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: e.Name}, Type: t,
-				Subject: ptr.To(e.Subject), State: ptr.To(state)})
+				Subject: ptr.To(e.Subject), Source: ptr.To(e.Source), Cluster: e.Cluster, State: ptr.To(state),
+				Time: ptr.To(e.Time), CoveragePercent: e.CoveragePercent, ResourceCount: count, Resources: resources})
 		}
 	}
 	slices.SortFunc(items, func(a, b fleetv1alpha1.EvidenceRow) int { return strings.Compare(a.Name, b.Name) })

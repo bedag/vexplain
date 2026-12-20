@@ -22,11 +22,13 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metainternalversion "k8s.io/apimachinery/pkg/apis/meta/internalversion"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
@@ -81,25 +83,47 @@ func (s *storage) Get(ctx context.Context, name string, _ *metav1.GetOptions) (r
 	if _, ok := s.rows.decl.of(name); !ok {
 		return nil, apierrors.NewNotFound(resource, name)
 	}
-	return s.row(ctx, tx, name, time.Now())
+	return s.row(ctx, tx, choice{evidenceType: name}, time.Now())
 }
 
-// List returns the overview: the row of each type that the caller may get. The rows have no labels, and are chosen by
-// no field so far.
+// List returns the overview, the row of each type that the caller may get, or, of one type, a row for each record that
+// the field selector chooses and for each subject that has none. Both are chosen by where the subjects run.
 func (s *storage) List(ctx context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
-	if options != nil && options.LabelSelector != nil && !options.LabelSelector.Empty() {
+	if options == nil {
+		options = &metainternalversion.ListOptions{}
+	}
+	if options.LabelSelector != nil && !options.LabelSelector.Empty() {
 		return nil, apierrors.NewBadRequest("evidence rows have no labels to choose them by")
 	}
-	if options != nil && options.FieldSelector != nil && !options.FieldSelector.Empty() {
-		return nil, apierrors.NewBadRequest(fmt.Sprintf("evidence rows can't be chosen by %q", options.FieldSelector))
+	selector := options.FieldSelector
+	if selector == nil {
+		selector = fields.Everything()
 	}
+	// The rows wait before the choice is read: until they have caught up, a type that a heartbeat has just declared
+	// would be unknown, and a list right after a write would be refused instead of asked to try again.
 	tx, err := s.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
+	c, err := choose(selector, s.rows.decl, func(t string) (bool, error) { return s.may(ctx, t) })
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
+	if c.evidenceType != "" {
+		list, err := answer(ctx, tx, c, s.rows.decl, now, options.Limit, options.Continue,
+			bounds{rows: maxRows, bytes: maxAnswerBytes})
+		if err != nil {
+			return nil, s.rows.follower.failed(err)
+		}
+		if options.Continue == "" && len(list.Items) == 0 && knowsNothing(*list.Summary) {
+			warnKnowsNothing(ctx, selector)
+		}
+		return list, nil
+	}
+	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
+	known := false
 	for _, t := range s.rows.decl.types() {
 		may, err := s.may(ctx, t)
 		if err != nil {
@@ -108,10 +132,12 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		if !may {
 			continue
 		}
-		row, err := s.row(ctx, tx, t, now)
+		c.evidenceType = t
+		row, err := s.row(ctx, tx, c, now)
 		if err != nil {
 			return nil, err
 		}
+		known = known || !knowsNothing(*row.Summary)
 		list.Items = append(list.Items, *row)
 	}
 	if len(list.Items) == 0 {
@@ -122,18 +148,32 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		}
 		warning.AddWarning(ctx, "", "the hub knows no evidence type that you may read: "+
 			"the right to a type is get on evidencerows/<type>")
+	} else if !known {
+		warnKnowsNothing(ctx, selector)
 	}
 	return list, nil
 }
 
-// row returns the row of evidenceType, as tx holds it at now.
-func (s *storage) row(ctx context.Context, tx *sql.Tx, evidenceType string, now time.Time) (*fleetv1alpha1.EvidenceRow,
-	error) {
-	r, err := reached(ctx, tx, choice{evidenceType: evidenceType}, s.rows.decl, now)
+// knowsNothing says whether a summary counts no subject at all.
+func knowsNothing(s fleetv1alpha1.EvidenceRowSummary) bool {
+	return *s.Current+*s.Partial+*s.Stale+ptr.Deref(s.Missing, 0) == 0
+}
+
+// warnKnowsNothing warns that no subject or record of the hub is what selector chooses, which a misspelt namespace
+// would otherwise show as a clean answer.
+func warnKnowsNothing(ctx context.Context, selector fields.Selector) {
+	warning.AddWarning(ctx, "", fmt.Sprintf("the hub knows nothing of %q: no subject and no record is what it chooses",
+		selector))
+}
+
+// row returns the row of c's type, as tx holds it at now: a summary of the subjects that c reaches.
+func (s *storage) row(ctx context.Context, tx *sql.Tx, c choice, now time.Time) (*fleetv1alpha1.EvidenceRow, error) {
+	c.page.summaryOnly = true
+	r, err := reached(ctx, tx, c, s.rows.decl, now)
 	if err != nil {
 		return nil, s.rows.follower.failed(err)
 	}
-	return &fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: evidenceType}, Type: evidenceType,
+	return &fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: c.evidenceType}, Type: c.evidenceType,
 		Summary: &r.summary}, nil
 }
 
@@ -195,7 +235,66 @@ var table = registry.NewTableConvertor([]registry.Column{
 		}},
 })
 
+// recordsTable is kubectl's table of the rows of one type's records, which is the list with a summary.
+var recordsTable = registry.NewTableConvertor([]registry.Column{
+	{Definition: registry.StringColumn("Subject", "What the record is about, or what has none."),
+		Cell: func(obj runtime.Object, _ time.Time) any {
+			s := obj.(*fleetv1alpha1.EvidenceRow).Subject
+			if s == nil {
+				return nil
+			}
+			return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
+		}},
+	{Definition: registry.StringColumn("Resources", "Where the subject runs, as cluster/namespace/Kind/name, and how "+
+		"many more."), Cell: func(obj runtime.Object, _ time.Time) any {
+		return resourcesCell(obj.(*fleetv1alpha1.EvidenceRow))
+	}},
+	{Definition: registry.StringColumn("State", "How far the record can be relied on, or Missing."),
+		Cell: func(obj runtime.Object, _ time.Time) any {
+			return ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).State, "")
+		}},
+	{Definition: priority(registry.StringColumn("Coverage", "How much of the subject the record covers.")),
+		Cell: func(obj runtime.Object, _ time.Time) any {
+			return registry.CoverageCell(obj.(*fleetv1alpha1.EvidenceRow).CoveragePercent)
+		}},
+	{Definition: priority(registry.StringColumn("Age", "How long ago the record was made.")),
+		Cell: func(obj runtime.Object, now time.Time) any {
+			if t := obj.(*fleetv1alpha1.EvidenceRow).Time; t != nil {
+				return registry.AgeCell(t.Time, now)
+			}
+			return nil
+		}},
+})
+
+// priority marks a column that kubectl shows with -o wide alone.
+func priority(c metav1.TableColumnDefinition) metav1.TableColumnDefinition {
+	c.Priority = 1
+	return c
+}
+
+// resourcesCell writes the first resource as cluster/namespace/Kind/name, and how many more the row counts.
+func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
+	if len(row.Resources) == 0 {
+		return nil
+	}
+	r := row.Resources[0]
+	var parts []string
+	for _, p := range []string{ptr.Deref(r.Cluster, ""), ptr.Deref(r.Namespace, ""), r.Kind, r.Name} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	cell := strings.Join(parts, "/")
+	if more := ptr.Deref(row.ResourceCount, 0) - 1; more > 0 {
+		cell += fmt.Sprintf(" +%d", more)
+	}
+	return cell
+}
+
 func (*storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
+	if l, ok := object.(*fleetv1alpha1.EvidenceRowList); ok && l.Summary != nil {
+		return recordsTable.ConvertToTable(ctx, object, options)
+	}
 	return table.ConvertToTable(ctx, object, options)
 }
 

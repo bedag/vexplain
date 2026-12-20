@@ -42,6 +42,12 @@ type choice struct {
 	resource     struct{ cluster, namespace, kind, name *string }
 	state        func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
 	missing      bool                                   // state=Missing: no record is listed
+	page         struct {
+		after       string // a record's name: the records up to it were listed before
+		none        bool   // every record was listed before
+		keep        int    // the most records to keep; 0: all
+		summaryOnly bool   // keep none: only the summary is wanted
+	}
 }
 
 var states = []fleetv1alpha1.EvidenceState{fleetv1alpha1.EvidenceCurrent, fleetv1alpha1.EvidencePartial,
@@ -118,6 +124,9 @@ func (c *choice) chooseType(reqs fields.Requirements, d *declarations, may func(
 			readable = append(readable, t)
 		}
 	}
+	if len(readable) == 0 {
+		return apierrors.NewBadRequest(fmt.Sprintf("there is no evidence type %q, and you may read none", c.evidenceType))
+	}
 	return apierrors.NewBadRequest(fmt.Sprintf("there is no evidence type %q; there are %s", c.evidenceType,
 		strings.Join(readable, ", ")))
 }
@@ -183,14 +192,21 @@ func (c *choice) addState(r fields.Requirement) error {
 // reach is what a choice reaches of its type.
 type reach struct {
 	records []standing                       // by the records' names, those that the choice's state allows
-	missing []playbook.Ref                   // the subjects without a record, by cluster, group, kind, namespace and name
+	missing []gap                            // the subjects without a record, by cluster, group, kind, namespace and name
 	summary fleetv1alpha1.EvidenceRowSummary // of every subject that the choice reaches, whatever its state says
 }
 
-// standing is a record with its state.
+// standing is a record with its state, and the file's numbers of the record and of its subject.
 type standing struct {
 	record
-	state fleetv1alpha1.EvidenceState
+	state         fleetv1alpha1.EvidenceState
+	id, subjectID int64
+}
+
+// gap is a subject without a record, with the file's number of it.
+type gap struct {
+	playbook.Ref
+	id int64
 }
 
 // worse orders the states of records, the worst last.
@@ -223,7 +239,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	declared, _ := d.of(c.evidenceType)
 	has := map[int64]fleetv1alpha1.EvidenceState{} // by subject
 	var out reach
-	rows, err := tx.QueryContext(ctx, `SELECT r.name, r.source, r.cluster, r.made, r.coverage, r.subject,
+	rows, err := tx.QueryContext(ctx, `SELECT r.name, r.source, r.cluster, r.made, r.coverage, r.subject, r.id, r.version,
 			s.cluster, s.api_group, s.kind, s.namespace, s.name
 		FROM records r JOIN objects s ON s.id = r.subject
 		WHERE r.type = ?1 AND (?2 IS NULL OR s.name = ?2) AND (`+noResourceChosen+` OR EXISTS (
@@ -240,12 +256,13 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
-			id       int64
+			id, rid  int64
 			made     int64
 			coverage sql.NullInt32
 		)
 		r := record{evidenceType: c.evidenceType}
-		if err := rows.Scan(&r.name, &r.source, &r.cluster, &made, &coverage, &id, &r.subject.Cluster,
+		if err := rows.Scan(&r.name, &r.source, &r.cluster, &made, &coverage, &id, &rid, &r.version,
+			&r.subject.Cluster,
 			&r.subject.Group, &r.subject.Kind, &r.subject.Namespace, &r.subject.Name); err != nil {
 			return reach{}, err
 		}
@@ -257,8 +274,9 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 		if worse[s] > worse[has[id]] {
 			has[id] = s
 		}
-		if !c.missing && (c.state == nil || c.state(s)) {
-			out.records = append(out.records, standing{record: r, state: s})
+		if !c.missing && !c.page.summaryOnly && !c.page.none && r.name > c.page.after && (c.state == nil || c.state(s)) &&
+			(c.page.keep == 0 || len(out.records) < c.page.keep) {
+			out.records = append(out.records, standing{record: r, state: s, id: rid, subjectID: id})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -290,7 +308,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 // resources, and that have no record of t, which are those of has. A subject is reached by where it runs: itself where
 // it is a cluster's object, and what any record names as resources for it.
 func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c choice,
-	has map[int64]fleetv1alpha1.EvidenceState) ([]playbook.Ref, error) {
+	has map[int64]fleetv1alpha1.EvidenceState) ([]gap, error) {
 	var streams []string
 	for _, other := range d.types() {
 		if o, _ := d.of(other); o.streamed {
@@ -318,17 +336,14 @@ func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c cho
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []playbook.Ref
+	var out []gap
 	for rows.Next() {
-		var (
-			id int64
-			r  playbook.Ref
-		)
-		if err := rows.Scan(&id, &r.Cluster, &r.Group, &r.Kind, &r.Namespace, &r.Name); err != nil {
+		var g gap
+		if err := rows.Scan(&g.id, &g.Cluster, &g.Group, &g.Kind, &g.Namespace, &g.Name); err != nil {
 			return nil, err
 		}
-		if _, ok := has[id]; !ok && slices.Contains(t.subjects, schema.GroupKind{Group: r.Group, Kind: r.Kind}) {
-			out = append(out, r)
+		if _, ok := has[g.id]; !ok && slices.Contains(t.subjects, schema.GroupKind{Group: g.Group, Kind: g.Kind}) {
+			out = append(out, g)
 		}
 	}
 	return out, rows.Err()
