@@ -516,3 +516,34 @@ func TestATypeThatNobodyDeclaresHasNoRows(t *testing.T) {
 		require.Contains(t, held(t, tx), name, "the records stay, without rows")
 	}
 }
+
+// A hub that stops in the middle of making a type's rows again leaves records made with other fields than their type's
+// tables have, whose versions the store still holds: the next start makes them all the same.
+func TestAStartEndsARemakeThatStopped(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	s := seeded(t, records, beats)
+	path := filepath.Join(t.TempDir(), rowsFile)
+	first := newTestFollower(s, path, maxTestBytes)
+	stop := start(t, first)
+	d := sbomNow(t, first)
+	tx, err := first.wait(t.Context(), d)
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	stop()
+
+	// What the change that made the type's tables anew leaves before the remake's first batch.
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `UPDATE records SET fields = '' WHERE type = ?`, sdkevidence.TypeSBOM)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	f := follow(t, s, path)
+	d = sbomNow(t, f)
+	tx, err = f.wait(t.Context(), d)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	requirePackages(t, t, tx, d, sbomNames(records))
+	waiting, _ := f.behind()
+	require.Zero(t, waiting)
+}

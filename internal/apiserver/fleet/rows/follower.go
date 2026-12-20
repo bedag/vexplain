@@ -511,7 +511,7 @@ func (f *follower) work(ctx context.Context) {
 					return err
 				}
 			}
-			if !changed && w.stale == 0 {
+			if !changed && !w.fresh && w.stale == 0 {
 				return nil
 			}
 			names, _, err := b.unmade(max(batchSize-len(w.records), 1))
@@ -548,6 +548,7 @@ type work struct {
 	types   map[string]declared // what the declarations say of each type
 	version uint64              // of the declarations' types
 	stale   int                 // the records made with other fields, before the change and, once it went through, after
+	fresh   bool                // the first change on its file to go through: a stopped remake may have left records
 }
 
 // take waits until records wait, or the tables differ from the declarations, and a file is open, and takes up to a
@@ -573,7 +574,7 @@ func (f *follower) take(ctx context.Context) work {
 			if len(f.taken) > 0 || f.stale > 0 || f.alignedFile != f.gen || f.alignedDecl != version {
 				f.using++
 				return work{file: f.file, gen: f.gen, records: slices.Clone(f.taken), types: types, version: version,
-					stale: f.stale}
+					stale: f.stale, fresh: f.alignedFile != f.gen}
 			}
 		}
 		changed := f.changed
