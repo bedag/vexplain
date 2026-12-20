@@ -69,7 +69,8 @@ const logSize = 64 << 20
 //
 // The file keeps a write-ahead log, so that readers never wait for the writer, and syncs it only at checkpoints: a
 // power loss may lose the last changes, never break the file unnoticed. Its temporary files stay on disk, not in
-// memory as the store's do, since a sort of millions of rows would take hundreds of megabytes there.
+// memory as the store's do, since a sort of millions of rows would take hundreds of megabytes there. SQLite puts them
+// in the folder that SQLITE_TMPDIR names, which the hub's deployment sets to the file's own, as its root is read-only.
 //
 // The size given to openFile bounds the file, not its log. The log holds what changed since its last checkpoint that
 // no snapshot held back: at least the largest transaction, such as an index made after a fill, and while snapshots

@@ -686,3 +686,69 @@ func TestARecordThatCantBeReadHoldsNothingUp(t *testing.T) {
 		require.Zero(t, records)
 	})
 }
+
+// cutStore fails the heartbeats' list once fail is set, and closes the heartbeats' watch once cut is closed.
+type cutStore struct {
+	store.Store
+	fail atomic.Bool
+	cut  chan struct{}
+}
+
+func (c *cutStore) List(ctx context.Context, resource schema.GroupResource, opts store.ListOptions) (
+	store.ListResult, error) {
+	if resource == heartbeats && c.fail.Load() {
+		return store.ListResult{}, errors.New("the store is away")
+	}
+	return c.Store.List(ctx, resource, opts)
+}
+
+func (c *cutStore) Watch(ctx context.Context, resource schema.GroupResource, opts store.WatchOptions) (
+	<-chan store.Event, error) {
+	events, err := c.Store.Watch(ctx, resource, opts)
+	if err != nil || resource != heartbeats {
+		return events, err
+	}
+	out := make(chan store.Event)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case e, ok := <-events:
+				if !ok {
+					return
+				}
+				select {
+				case out <- e:
+				case <-ctx.Done():
+					return
+				}
+			case <-c.cut:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+func TestAListThatKeepsFailingIsNotUpToDate(t *testing.T) {
+	s := store.NewMemory(storeOptions)
+	write(t, s, 0, 1)
+	failing := &cutStore{Store: s, cut: make(chan struct{})}
+	f := follow(t, failing, filepath.Join(t.TempDir(), rowsFile))
+	requireEqual(t, f, s)
+	records, _ := f.behind()
+	require.Zero(t, records)
+
+	failing.fail.Store(true)
+	close(failing.cut)
+	require.Eventually(t, func() bool {
+		records, _ := f.behind()
+		return records > 0
+	}, 5*time.Second, 10*time.Millisecond)
+	_, stands := f.behind()
+	time.Sleep(1100 * time.Millisecond)
+	_, still := f.behind()
+	require.Equal(t, stands, still)
+}

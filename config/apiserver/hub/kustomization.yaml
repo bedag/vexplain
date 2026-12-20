@@ -81,6 +81,9 @@ patches:
             env:
             - name: GOMEMLIMIT
               value: 1000MiB
+            # SQLite's temporary files go beside the rows' file: the root of the container is read-only.
+            - name: SQLITE_TMPDIR
+              value: /var/lib/vexplain
             resources:
               limits:
                 memory: 1280Mi

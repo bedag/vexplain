@@ -1402,6 +1402,14 @@ func TestTheAPIServersRunOneReplicaThatRecreates(t *testing.T) {
 			require.NotEmpty(t, paths["--sqlite-path"], name)
 			if name == hubServer {
 				require.NotEmpty(t, paths["--rows-sqlite-path"], name)
+				// SQLite sorts in a folder of its own choosing, and the container's root is read-only.
+				var tmp string
+				for _, env := range container.Env {
+					if env.Name == "SQLITE_TMPDIR" {
+						tmp = env.Value
+					}
+				}
+				require.Equal(t, filepath.Dir(paths["--rows-sqlite-path"]), tmp, name)
 			}
 			require.Len(t, slices.Compact(slices.Sorted(maps.Values(paths))), len(paths), "%s: %v", name, paths)
 			for _, path := range paths {

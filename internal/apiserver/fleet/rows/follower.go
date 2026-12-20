@@ -234,6 +234,10 @@ func (f *follower) follow(ctx context.Context) {
 		}
 		if err != nil {
 			if ctx.Err() == nil {
+				f.mu.Lock()
+				f.update(time.Now())
+				f.listed = false // nothing is followed until a fill succeeds
+				f.mu.Unlock()
 				_ = f.failed(err)
 				klog.FromContext(ctx).Error(err, "Can't follow the hub's evidence into the rows' file")
 				sleep(ctx, pause)
