@@ -23,6 +23,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -409,7 +410,7 @@ func TestTheColumnsOfAList(t *testing.T) {
 	// An entry without values has the same columns, and nothing in them.
 	require.Equal(t, []any{"eu", "b", nil, nil, nil, nil, nil, nil}, tbl.Rows[1].Cells[6:])
 
-	// An answer without a row has the plain columns.
+	// A whole answer without a row has the plain columns.
 	empty, _, err := listed(t, st, "type="+titledType+",each=items,subject.name=none", 0, "")
 	require.NoError(t, err)
 	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), empty, nil)
@@ -435,4 +436,29 @@ func TestAWithheldFieldIsLeftOutForACallerWhoMayNotReadIt(t *testing.T) {
 	require.Contains(t, pathsOf(false), "workloads.name")
 	require.NotContains(t, pathsOf(false), "workloads.labels")
 	require.NotContains(t, pathsOf(false), "workloads.namespaceLabels")
+}
+
+func TestAnEmptyPageWithContinueHasNoColumns(t *testing.T) {
+	items := map[string][]any{}
+	for _, digest := range []string{aa11, bb22, cc33, dd44, ee55} {
+		items[digest] = []any{}
+	}
+	records, beats := titled(t, time.Now(), items)
+	last := slices.MaxFunc(records, func(a, b fleetv1alpha1.HubEvidence) int { return strings.Compare(a.Name, b.Name) })
+	for i := range records {
+		if records[i].Name == last.Name {
+			raw, err := json.Marshal(map[string]any{"items": []any{map[string]any{"id": "z"}}})
+			require.NoError(t, err)
+			records[i].Data.Raw = raw
+		}
+	}
+	_, st := served(t, records, beats, nil)
+	page, _, err := listed(t, st, "type="+titledType+",each=items", 1, "")
+	require.NoError(t, err)
+	require.Empty(t, page.Items)
+	require.NotEmpty(t, page.Continue)
+	tbl, err := st.(rest.Lister).ConvertToTable(t.Context(), page, nil)
+	require.NoError(t, err)
+	require.Empty(t, tbl.ColumnDefinitions) // kubectl keeps the columns of the page before
+	require.Equal(t, page.Continue, tbl.Continue)
 }

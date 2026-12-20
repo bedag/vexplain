@@ -321,8 +321,14 @@ func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
 
 func (s *storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
 	if l, ok := object.(*fleetv1alpha1.EvidenceRowList); ok && l.Summary != nil {
-		return registry.NewTableConvertor(append(slices.Clone(recordColumns), s.fieldColumns(l)...)).
+		tbl, err := registry.NewTableConvertor(append(slices.Clone(recordColumns), s.fieldColumns(l)...)).
 			ConvertToTable(ctx, object, options)
+		if err == nil && len(l.Items) == 0 && l.Continue != "" {
+			// An empty page can't tell the entry's columns, and kubectl takes a page without any as having the last
+			// page's, so that the pages print as one table.
+			tbl.ColumnDefinitions = nil
+		}
+		return tbl, err
 	}
 	return table.ConvertToTable(ctx, object, options)
 }
