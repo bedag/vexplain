@@ -45,7 +45,8 @@ type choice struct {
 	page         struct {
 		after       string // a record's name: the records up to it were listed before
 		none        bool   // every record was listed before
-		keep        int    // the most records to keep; 0: all
+		afterGap    string // a gap's key: the gaps up to it were listed before
+		keep        int    // the most records, and the most gaps, to keep; 0: all
 		summaryOnly bool   // keep none: only the summary is wanted
 	}
 }
@@ -124,6 +125,10 @@ func (c *choice) chooseType(reqs fields.Requirements, d *declarations, may func(
 			readable = append(readable, t)
 		}
 	}
+	if len(d.types()) == 0 {
+		return apierrors.NewBadRequest(fmt.Sprintf("there is no evidence type %q: the hub knows no evidence type yet",
+			c.evidenceType))
+	}
 	if len(readable) == 0 {
 		return apierrors.NewBadRequest(fmt.Sprintf("there is no evidence type %q, and you may read none", c.evidenceType))
 	}
@@ -192,7 +197,8 @@ func (c *choice) addState(r fields.Requirement) error {
 // reach is what a choice reaches of its type.
 type reach struct {
 	records []standing                       // by the records' names, those that the choice's state allows
-	missing []gap                            // the subjects without a record, by cluster, group, kind, namespace and name
+	missing []gap                            // the subjects without a record that a page holds, by cluster, group, kind, namespace and name
+	gaps    int32                            // how many subjects have no record, held or not
 	summary fleetv1alpha1.EvidenceRowSummary // of every subject that the choice reaches, whatever its state says
 }
 
@@ -295,20 +301,20 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	}
 	out.summary = fleetv1alpha1.EvidenceRowSummary{Current: &current, Partial: &partial, Stale: &stale}
 	if !declared.onRequest {
-		out.missing, err = missing(ctx, tx, declared, d, c, has)
+		out.missing, out.gaps, err = missing(ctx, tx, declared, d, c, has)
 		if err != nil {
 			return reach{}, err
 		}
-		out.summary.Missing = ptr.To(int32(len(out.missing)))
+		out.summary.Missing = ptr.To(out.gaps)
 	}
 	return out, nil
 }
 
-// missing returns the subjects of t's kinds that c reaches, that a stream's record is about or names among its
+// missing counts the subjects of t's kinds that c reaches, that a stream's record is about or names among its
 // resources, and that have no record of t, which are those of has. A subject is reached by where it runs: itself where
 // it is a cluster's object, and what any record names as resources for it.
 func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c choice,
-	has map[int64]fleetv1alpha1.EvidenceState) ([]gap, error) {
+	has map[int64]fleetv1alpha1.EvidenceState) (held []gap, count int32, err error) {
 	var streams []string
 	for _, other := range d.types() {
 		if o, _ := d.of(other); o.streamed {
@@ -316,11 +322,11 @@ func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c cho
 		}
 	}
 	if len(streams) == 0 || len(t.subjects) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	types, err := json.Marshal(streams)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT o.id, o.cluster, o.api_group, o.kind, o.namespace, o.name FROM objects o
 		WHERE o.id IN (
@@ -333,18 +339,21 @@ func missing(ctx context.Context, tx *sql.Tx, t declared, d *declarations, c cho
 		ORDER BY o.cluster, o.api_group, o.kind, o.namespace, o.name`, string(types), opt(c.subjectName),
 		opt(c.resource.cluster), opt(c.resource.namespace), opt(c.resource.kind), opt(c.resource.name))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []gap
 	for rows.Next() {
 		var g gap
 		if err := rows.Scan(&g.id, &g.Cluster, &g.Group, &g.Kind, &g.Namespace, &g.Name); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		if _, ok := has[g.id]; !ok && slices.Contains(t.subjects, schema.GroupKind{Group: g.Group, Kind: g.Kind}) {
-			out = append(out, g)
+		if _, ok := has[g.id]; ok || !slices.Contains(t.subjects, schema.GroupKind{Group: g.Group, Kind: g.Kind}) {
+			continue
+		}
+		count++
+		if !c.page.summaryOnly && gapKey(g.Ref) > c.page.afterGap && (c.page.keep == 0 || len(held) < c.page.keep) {
+			held = append(held, g)
 		}
 	}
-	return out, rows.Err()
+	return held, count, rows.Err()
 }

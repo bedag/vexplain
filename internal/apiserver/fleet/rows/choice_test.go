@@ -257,3 +257,35 @@ func TestAChoiceOfATypeThatTheCallerMayNotGet(t *testing.T) {
 	require.Contains(t, unknown.Error(), sdkevidence.TypeSBOM)
 	require.NotContains(t, unknown.Error(), sdkevidence.TypePresence)
 }
+
+func TestAChoiceWhenTheHubKnowsNoTypeYet(t *testing.T) {
+	sel, err := fields.ParseSelector("type=" + sdkevidence.TypeSBOM)
+	require.NoError(t, err)
+	_, err = choose(sel, newDeclarations(), allowAll)
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "the hub knows no evidence type yet")
+	require.NotContains(t, err.Error(), "you may read none")
+}
+
+func TestAPageHoldsAPageOfGapsAndCountsTheRest(t *testing.T) {
+	w := theWorld(t)
+	selector := "type=" + sdkevidence.TypeSBOM
+	all := w.reach(selector)
+	require.Greater(t, len(all.missing), 1)
+	require.Equal(t, int(all.gaps), len(all.missing))
+
+	c := w.choose(selector)
+	c.page.keep, c.page.afterGap = 1, gapKey(all.missing[0].Ref)
+	r, err := reached(t.Context(), w.tx, c, w.decl, w.now)
+	require.NoError(t, err)
+	require.Len(t, r.missing, 1)
+	require.Equal(t, all.missing[1], r.missing[0])
+	require.Equal(t, all.gaps, r.gaps)
+	require.Equal(t, all.summary, r.summary)
+
+	c.page.summaryOnly = true
+	r, err = reached(t.Context(), w.tx, c, w.decl, w.now)
+	require.NoError(t, err)
+	require.Empty(t, r.missing)
+	require.Equal(t, all.gaps, r.gaps)
+}

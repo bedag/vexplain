@@ -100,7 +100,7 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 	if limit > 0 {
 		size = int(min(limit, int64(b.rows)))
 	}
-	c.page.after, c.page.none, c.page.keep = pos.Record, pos.Missing != "", size+1
+	c.page.after, c.page.none, c.page.afterGap, c.page.keep = pos.Record, pos.Missing != "", pos.Missing, size+1
 	r, err := reached(ctx, tx, c, d, now)
 	if err != nil {
 		return nil, err
@@ -145,9 +145,6 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 	}
 	if !more && (c.state == nil || c.state(fleetv1alpha1.EvidenceMissing)) {
 		for _, g := range r.missing {
-			if gapKey(g.Ref) <= pos.Missing {
-				continue
-			}
 			if full, err := add(g.row(c.evidenceType), position{Missing: gapKey(g.Ref)}); err != nil {
 				return nil, err
 			} else if full {

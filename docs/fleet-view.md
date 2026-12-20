@@ -36,10 +36,11 @@ deliver shows in `kubectl get spokes`.
 
 With `type`, the list is a row for each record, and one for each subject that has none. Select with
 `--field-selector`: `type`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`, `resource.kind` and
-`resource.name`. `state` also takes `!=`. A row shows its subject and its first 10 resources, with
-`+N` for the rest.
+`resource.name`. `state` also takes `!=`. The table shows a row's subject and its first resource, with
+`+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
 
-The `STATE` of a row is that of its record: `Current`, `Partial`, `Stale` or `Missing`, as the overview counts them above.
+The `STATE` of a row is that of its record: `Current`, `Partial`, `Stale` or `Missing`, as the overview counts them
+above.
 
 To find what nobody looked at, ask for the gaps of a type, such as the images that have no SBOM:
 
@@ -47,7 +48,11 @@ To find what nobody looked at, ask for the gaps of a type, such as the images th
 $ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1alpha1,state=Missing
 ```
 
-With `resource.namespace=team-a` instead of `state`, the list says what the hub knows about that namespace.
+To see what the hub knows about one namespace, select it without a type:
+
+```console
+$ kubectl get evidencerows --field-selector resource.namespace=team-a
+```
 
 ## How it stays right
 
