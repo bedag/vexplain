@@ -246,7 +246,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	has := map[int64]fleetv1alpha1.EvidenceState{} // by subject
 	var out reach
 	rows, err := tx.QueryContext(ctx, `SELECT r.name, r.source, r.cluster, r.made, r.coverage, r.subject, r.id, r.version,
-			s.cluster, s.api_group, s.kind, s.namespace, s.name
+			r.unreadable, s.cluster, s.api_group, s.kind, s.namespace, s.name
 		FROM records r JOIN objects s ON s.id = r.subject
 		WHERE r.type = ?1 AND (?2 IS NULL OR s.name = ?2) AND (`+noResourceChosen+` OR EXISTS (
 			SELECT 1 FROM objects w WHERE `+resourceChosen+` AND (
@@ -267,7 +267,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 			coverage sql.NullInt32
 		)
 		r := record{evidenceType: c.evidenceType}
-		if err := rows.Scan(&r.name, &r.source, &r.cluster, &made, &coverage, &id, &rid, &r.version,
+		if err := rows.Scan(&r.name, &r.source, &r.cluster, &made, &coverage, &id, &rid, &r.version, &r.unreadable,
 			&r.subject.Cluster,
 			&r.subject.Group, &r.subject.Kind, &r.subject.Namespace, &r.subject.Name); err != nil {
 			return reach{}, err

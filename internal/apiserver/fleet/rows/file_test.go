@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -65,7 +66,7 @@ func put(t *testing.T, f *file, records ...record) {
 	t.Helper()
 	require.NoError(t, f.change(t.Context(), func(b *batch) error {
 		for _, r := range records {
-			if err := b.put(r); err != nil {
+			if err := b.put(r, evidenceschema.Table{}, nil); err != nil {
 				return err
 			}
 		}
@@ -249,7 +250,7 @@ func TestAFullFileKeepsWhatItHolds(t *testing.T) {
 	err := f.change(t.Context(), func(b *batch) error {
 		for i := range 10_000 {
 			r := sbom(fmt.Sprintf("many-%d", i), 1, image(strings.Repeat("f", 64)+fmt.Sprint(i)))
-			if err := b.put(r); err != nil {
+			if err := b.put(r, evidenceschema.Table{}, nil); err != nil {
 				return err
 			}
 		}
@@ -284,7 +285,7 @@ func TestWritersAndReadersShareAFile(t *testing.T) {
 			for i := range 50 {
 				r := sbom(fmt.Sprintf("w%d", w), uint64(i+1), image(fmt.Sprintf("%d-%d", w, i)),
 					deployment("web"))
-				if err := f.change(ctx, func(b *batch) error { return b.put(r) }); err != nil {
+				if err := f.change(ctx, func(b *batch) error { return b.put(r, evidenceschema.Table{}, nil) }); err != nil {
 					t.Error(err)
 					return
 				}

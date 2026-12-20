@@ -27,12 +27,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -44,6 +48,7 @@ type record struct {
 	coverage                            *int32
 	subject                             playbook.Ref
 	resources                           []playbook.Ref
+	unreadable                          bool // its data can't be read as its type's table says, so it has no rows
 }
 
 // errFull is change's error once the file would grow past its size.
@@ -61,6 +66,13 @@ const logSize = 64 << 20
 
 // file is the rows' SQLite file. The objects that records name, their subjects and resources, are a table of their
 // own, which the records and their resources refer to, and an object goes with the last record that names it.
+//
+// Each list of a type that has a table is a table of rows, l<type>_<list>, numbered by the type's row in types and the
+// list's index in the type's table: names in its SQL are numbers, and whatever an author or a record chooses is a
+// value. A row names its record, its number in the record's list and the number of the row that it lies in, and holds
+// a column c<i> for each of its list's own fields and n<j> for the count of each list that lies directly in it. Each
+// record holds the fingerprint of the fields that its rows were made with, and types the fingerprint of the tables that
+// the file holds, so that a snapshot shows whether a type's rows are whole.
 //
 // Its methods may be called by several goroutines at once. The changes run one after another, on the file's one
 // connection that writes; a snapshot and versions read beside them on connections of their own, and see what the
@@ -153,10 +165,13 @@ func (f *file) initialize(ctx context.Context, madeBy string) error {
 		`CREATE TABLE objects (id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, api_group TEXT NOT NULL,
 			kind TEXT NOT NULL, namespace TEXT NOT NULL, name TEXT NOT NULL,
 			UNIQUE (cluster, api_group, kind, namespace, name))`,
+		`CREATE TABLE types (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL)`,
 		`CREATE TABLE records (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL,
 			source TEXT NOT NULL, cluster TEXT NOT NULL, version INTEGER NOT NULL, made INTEGER NOT NULL,
-			coverage INTEGER, subject INTEGER NOT NULL REFERENCES objects (id))`,
+			coverage INTEGER, subject INTEGER NOT NULL REFERENCES objects (id), fields TEXT NOT NULL,
+			unreadable INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE INDEX records_by_subject ON records (subject)`,
+		`CREATE INDEX records_by_type ON records (type, fields)`,
 		`CREATE TABLE resources (record INTEGER NOT NULL REFERENCES records (id) ON DELETE CASCADE,
 			position INTEGER NOT NULL, object INTEGER NOT NULL REFERENCES objects (id), PRIMARY KEY (record, position))`,
 		`CREATE INDEX resources_by_object ON resources (object)`,
@@ -196,7 +211,8 @@ func (f *file) versions(ctx context.Context) (map[string]uint64, error) {
 type batch struct {
 	ctx     context.Context
 	tx      *sql.Tx
-	orphans map[int64]struct{} // the objects that a record named before the change, which may be named no more
+	orphans map[int64]struct{}   // the objects that a record named before the change, which may be named no more
+	inserts map[string]*sql.Stmt // by table, which the transaction closes
 }
 
 // change runs write in one transaction, which takes the file's write lock when it begins, and commits it when write
@@ -207,7 +223,7 @@ func (f *file) change(ctx context.Context, write func(*batch) error) error {
 	if err != nil {
 		return full(err)
 	}
-	b := &batch{ctx: ctx, tx: tx, orphans: map[int64]struct{}{}}
+	b := &batch{ctx: ctx, tx: tx, orphans: map[int64]struct{}{}, inserts: map[string]*sql.Stmt{}}
 	err = write(b)
 	if err == nil {
 		err = b.sweep()
@@ -231,8 +247,9 @@ func full(err error) error {
 	return err
 }
 
-// put puts r in place of what the file holds of the record.
-func (b *batch) put(r record) error {
+// put puts r in place of what the file holds of the record, with the rows of data, which t, its type's table, reads.
+// The file holds t's tables, as align made them. Where data can't be read as t says, r stays without rows, marked so.
+func (b *batch) put(r record, t evidenceschema.Table, data io.Reader) error {
 	if err := b.drop(r.name); err != nil {
 		return err
 	}
@@ -240,10 +257,23 @@ func (b *batch) put(r record) error {
 	if err != nil {
 		return err
 	}
+	fields := fingerprint(t)
+	var typeID int64
+	if fields != "" {
+		var have string
+		err := b.tx.QueryRowContext(b.ctx, `SELECT id, fingerprint FROM types WHERE name = ?`, r.evidenceType).
+			Scan(&typeID, &have)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && have != fields {
+			return fmt.Errorf("the file holds no tables of the fields of %s", r.evidenceType)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	var id int64
 	if err := b.tx.QueryRowContext(b.ctx, `INSERT INTO records (name, type, source, cluster, version, made, coverage,
-		subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, r.name, r.evidenceType, r.source, r.cluster, r.version,
-		r.made.UnixNano(), r.coverage, subject).Scan(&id); err != nil {
+		subject, fields) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, r.name, r.evidenceType, r.source, r.cluster,
+		r.version, r.made.UnixNano(), r.coverage, subject, fields).Scan(&id); err != nil {
 		return err
 	}
 	for i, ref := range r.resources {
@@ -256,7 +286,204 @@ func (b *batch) put(r record) error {
 			return err
 		}
 	}
+	if fields == "" {
+		return nil
+	}
+	// The rows are written as they are read: data that fails halfway takes back the rows before.
+	if _, err := b.tx.ExecContext(b.ctx, `SAVEPOINT r`); err != nil {
+		return err
+	}
+	err = readRows(data, t, func(w row) error { return b.row(typeID, id, w) })
+	if errors.Is(err, errUnreadable) {
+		if _, err := b.tx.ExecContext(b.ctx, `ROLLBACK TO r`); err != nil {
+			return err
+		}
+		_, err = b.tx.ExecContext(b.ctx, `UPDATE records SET unreadable = 1 WHERE id = ?`, id)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = b.tx.ExecContext(b.ctx, `RELEASE r`)
+	return err
+}
+
+// row inserts w, a row of the record id, into the table of its list.
+func (b *batch) row(typeID, id int64, w row) error {
+	name := listTable(typeID, w.list)
+	insert := b.inserts[name]
+	if insert == nil {
+		values := 3 + len(w.cells) + len(w.counts)
+		var err error
+		insert, err = b.tx.PrepareContext(b.ctx, fmt.Sprintf(`INSERT INTO %s VALUES (?%s)`, name,
+			strings.Repeat(", ?", values-1)))
+		if err != nil {
+			return err
+		}
+		b.inserts[name] = insert
+	}
+	args := make([]any, 0, 3+len(w.cells)+len(w.counts))
+	args = append(args, id, w.number, w.within)
+	for _, c := range w.cells {
+		if c == "" {
+			args = append(args, nil)
+		} else {
+			args = append(args, c)
+		}
+	}
+	for _, n := range w.counts {
+		args = append(args, n)
+	}
+	_, err := insert.ExecContext(b.ctx, args...)
+	return err
+}
+
+// listTable names the table of a type's list by their numbers.
+func listTable(typeID int64, list int) string { return fmt.Sprintf("l%d_%d", typeID, list) }
+
+// align makes the file's tables those of want, the declared types by name: it makes the tables of a type that is new,
+// or whose fields changed, and drops those of one that nothing declares. The records of a type whose tables it makes
+// again lose their rows, and wait to be made again. changed: it changed a type.
+func (b *batch) align(want map[string]declared) (changed bool, err error) {
+	type held struct {
+		id          int64
+		fingerprint string
+	}
+	have := map[string]held{}
+	rows, err := b.tx.QueryContext(b.ctx, `SELECT id, name, fingerprint FROM types`)
+	if err != nil {
+		return false, err
+	}
+	for rows.Next() {
+		var (
+			name string
+			h    held
+		)
+		if err := rows.Scan(&h.id, &name, &h.fingerprint); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		have[name] = h
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(have)) {
+		h := have[name]
+		d, ok := want[name]
+		if ok && d.fingerprint == h.fingerprint {
+			continue
+		}
+		changed = true
+		if err := b.dropTables(name, h.id); err != nil {
+			return false, err
+		}
+		if !ok {
+			_, err = b.tx.ExecContext(b.ctx, `DELETE FROM types WHERE id = ?`, h.id)
+		} else if err = b.createTables(h.id, d.table); err == nil {
+			_, err = b.tx.ExecContext(b.ctx, `UPDATE types SET fingerprint = ? WHERE id = ?`, d.fingerprint, h.id)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if _, ok := have[name]; ok {
+			continue
+		}
+		changed = true
+		var id int64
+		if err := b.tx.QueryRowContext(b.ctx, `INSERT INTO types (name, fingerprint) VALUES (?, ?) RETURNING id`, name,
+			want[name].fingerprint).Scan(&id); err != nil {
+			return false, err
+		}
+		if err := b.createTables(id, want[name].table); err != nil {
+			return false, err
+		}
+	}
+	return changed, nil
+}
+
+// dropTables drops the tables of the type of name with id, and marks its records as made without them.
+func (b *batch) dropTables(name string, id int64) error {
+	var n int
+	if err := b.tx.QueryRowContext(b.ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name GLOB ?`,
+		fmt.Sprintf("l%d_*", id)).Scan(&n); err != nil {
+		return err
+	}
+	for j := range n {
+		if _, err := b.tx.ExecContext(b.ctx, `DROP TABLE `+listTable(id, j)); err != nil {
+			return err
+		}
+	}
+	_, err := b.tx.ExecContext(b.ctx, `UPDATE records SET fields = '', unreadable = 0 WHERE type = ?`, name)
+	return err
+}
+
+// createTables makes a table for each list of t, the table of the type with id.
+func (b *batch) createTables(id int64, t evidenceschema.Table) error {
+	for j, l := range t.Lists {
+		var columns strings.Builder
+		for i := range l.Fields {
+			fmt.Fprintf(&columns, ", c%d TEXT", i)
+		}
+		counts := 0
+		for _, inner := range t.Lists {
+			if inner.Within == j {
+				fmt.Fprintf(&columns, ", n%d INTEGER NOT NULL", counts)
+				counts++
+			}
+		}
+		if _, err := b.tx.ExecContext(b.ctx, fmt.Sprintf(`CREATE TABLE %s (
+			record INTEGER NOT NULL REFERENCES records (id) ON DELETE CASCADE, number INTEGER NOT NULL,
+			within INTEGER NOT NULL%s, PRIMARY KEY (record, number))`, listTable(id, j), columns.String())); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// unmade returns the names of up to limit records whose rows were made with other fields than their type's tables
+// have, and how many there are.
+func (b *batch) unmade(limit int) (names []string, count int, err error) {
+	const unmade = `FROM records r JOIN types t ON t.name = r.type WHERE r.fields <> t.fingerprint`
+	if err := b.tx.QueryRowContext(b.ctx, `SELECT count(*) `+unmade).Scan(&count); err != nil || count == 0 {
+		return nil, count, err
+	}
+	rows, err := b.tx.QueryContext(b.ctx, `SELECT r.name `+unmade+` ORDER BY r.name LIMIT ?`, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, 0, err
+		}
+		names = append(names, name)
+	}
+	return names, count, rows.Err()
+}
+
+// whole says whether the snapshot tx holds every row of each of types, in the tables of the fields that it was read
+// with: the file's tables of it are those of its fingerprint, and each record of it was made with them. A type that
+// has no table has none in the file either.
+func whole(ctx context.Context, tx *sql.Tx, types []declared) (bool, error) {
+	for _, d := range types {
+		var have string
+		err := tx.QueryRowContext(ctx, `SELECT fingerprint FROM types WHERE name = ?`, d.name).Scan(&have)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if have != d.fingerprint {
+			return false, nil
+		}
+		var other bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records WHERE type = ? AND fields <> ?)`,
+			d.name, d.fingerprint).Scan(&other); err != nil || other {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // drop drops what the file holds of the record with the name. A record that it doesn't hold is no error.

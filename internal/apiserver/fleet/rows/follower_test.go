@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,6 +44,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/playbook"
+	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
@@ -51,6 +53,12 @@ const (
 )
 
 var storeOptions = store.Options{History: 100, Buffer: 100}
+
+// packagesSchema reads the data of evidenceOf's records.
+const packagesSchema = `{"type": "object", "properties": {"packages": {"type": "array", "items": {"type": "object",
+	"properties": {"name": {"type": "string"}, "version": {"type": "string"}}}}}}`
+
+const ff66 = "sha256:ff66"
 
 // eachStore runs test over a store in memory and over one in SQLite, each with opts.
 func eachStore(t *testing.T, opts store.Options, test func(t *testing.T, s store.Store)) {
@@ -291,6 +299,8 @@ func TestAListHoldsWhatWasWrittenBeforeIt(t *testing.T) {
 func TestAStartMakesOnlyWhatDiffers(t *testing.T) {
 	eachStore(t, storeOptions, func(t *testing.T, s store.Store) {
 		path := filepath.Join(t.TempDir(), rowsFile)
+		setBeat(t, s, beat(clusterA, scanner, time.Now(), []configv1alpha1.ProducedType{withSchema(
+			produced(sbomType, 0, imageKind), packagesSchema)}))
 		for n := range 10 {
 			write(t, s, n, 1)
 		}
@@ -306,6 +316,17 @@ func TestAStartMakesOnlyWhatDiffers(t *testing.T) {
 		f := follow(t, counting, path)
 		requireEqual(t, f, s)
 		require.Equal(t, map[string]int{changed: 1, created: 1}, counting.counted())
+
+		d, _ := f.decl.of(sbomType)
+		tx, err := f.wait(t.Context(), d)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		packages := rowsIn(t, tx, d, "packages")
+		require.Len(t, packages, 10)
+		for name := range inStore(t, s) {
+			require.Len(t, packages[name], 1, name)
+			require.Equal(t, `"log4j-core"`, cell(t, d.table, packages[name][0], "packages.name"))
+		}
 	})
 }
 
@@ -691,6 +712,48 @@ func TestARecordThatCantBeReadHoldsNothingUp(t *testing.T) {
 		records, _ := f.behind()
 		require.Zero(t, records)
 	})
+
+	// ff66 runs in cluster-a as team-c/batch, and its SBOM isn't the gzip that it says. A subtest of its own keeps its
+	// files' paths free of a #, which would end their URIs.
+	t.Run("ff66", func(t *testing.T) {
+		eachStore(t, storeOptions, func(t *testing.T, s store.Store) { notGzip(t, s) })
+	})
+}
+
+// notGzip checks that ff66's SBOM, which isn't the gzip that it says, has no rows and holds nothing up.
+func notGzip(t *testing.T, s store.Store) {
+	{
+		records, beats := fixture(t, time.Now())
+		broken := sbomOf(t, ff66, 100)
+		broken.Data.Raw = nil
+		broken.BinaryData = []byte(`{"packages": []}`)
+		broken.DataContentEncoding = ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+		records = append(records, presenceOf(t, clusterA, ff66, deploymentRef(clusterA, "team-c", "batch")), broken)
+		for i := range records {
+			_, err := s.Create(t.Context(), objectOf(t, &records[i]))
+			require.NoError(t, err)
+		}
+		for i := range beats {
+			setBeat(t, s, &beats[i])
+		}
+		f := follow(t, s, filepath.Join(t.TempDir(), rowsFile))
+		d := sbomNow(t, f)
+		tx, err := f.wait(t.Context(), d)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		require.Contains(t, held(t, tx), broken.Name)
+		for _, l := range d.table.Lists {
+			require.NotContains(t, rowsIn(t, tx, d, l.Path), broken.Name, l.Path)
+		}
+		require.Contains(t, rowsIn(t, tx, d, "packages"), sbomOf(t, aa11, 100).Name)
+		r, err := reached(t.Context(), tx, choice{evidenceType: sdkevidence.TypeSBOM}, f.decl, time.Now())
+		require.NoError(t, err)
+		i := slices.IndexFunc(r.records, func(s standing) bool { return s.name == broken.Name })
+		require.GreaterOrEqual(t, i, 0)
+		require.Equal(t, fleetv1alpha1.EvidencePartial, r.records[i].state, "whatever its coverage")
+		missing, _ := f.behind()
+		require.Zero(t, missing)
+	}
 }
 
 // cutStore fails the heartbeats' list once fail is set, and closes the heartbeats' watch once cut is closed.

@@ -22,18 +22,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -67,6 +71,11 @@ var errStopped = errors.New("the rows have stopped")
 // that it hasn't closed. So a wait asks the reader, which reads that version, takes in as many events as its channels
 // hold then, and looks whether one has closed, which lost a change: then it lists again. Each note takes the next
 // number, and the file holds every change whose note has a number up to done.
+//
+// The fields of a type change with the heartbeats, not with the evidence: the worker brings the file's tables in line
+// with the declarations at the start of each change, and makes the rows of every record that was made with other fields
+// again, which the file itself names. Those are no notes, so that no other type waits for them; a wait for the type
+// itself looks in its snapshot whether its rows are whole.
 type follower struct {
 	store    store.Store
 	open     func(context.Context) (*file, error)
@@ -90,6 +99,11 @@ type follower struct {
 	queue   []queued // by number
 	taken   []queued // what the worker makes, by number
 	heldAll time.Time
+	beaten  bool // the heartbeats were listed once, so the declarations are whole and the tables may follow them
+	// The file whose tables are those of the declarations' version, as the last change that went through left them, and
+	// how many records it holds whose rows were made with other fields.
+	alignedFile, alignedDecl uint64
+	stale                    int
 
 	// The reader's own.
 	asked []chan mark       // the waiters that it answers once it has taken in everything up to the store's version
@@ -158,7 +172,7 @@ func (f *follower) opened(ctx context.Context) bool {
 		fl, err := f.open(ctx)
 		f.mu.Lock()
 		if err == nil {
-			f.file, f.openErr, f.closing, f.full, f.listed = fl, nil, false, nil, false
+			f.file, f.openErr, f.closing, f.full, f.listed, f.stale = fl, nil, false, nil, false, 0
 			f.gen++
 			select {
 			case <-f.breaks: // of the file before
@@ -346,6 +360,10 @@ func (f *follower) fillBeats(ctx context.Context) (<-chan store.Event, error) {
 			delete(f.beats, name)
 		}
 	}
+	f.mu.Lock()
+	f.beaten = true
+	f.signal()
+	f.mu.Unlock()
 	return f.store.Watch(ctx, heartbeats, store.WatchOptions{ResourceVersion: version})
 }
 
@@ -424,9 +442,11 @@ func (f *follower) beat(ctx context.Context, e store.Event) {
 	if e.Type == watch.Deleted {
 		f.decl.forget(e.Object.Name, time.Now())
 		delete(f.beats, e.Object.Name)
+		f.wake()
 		return
 	}
 	f.hold(ctx, e.Object)
+	f.wake()
 }
 
 // hold holds what the heartbeat o declares.
@@ -438,6 +458,13 @@ func (f *follower) hold(ctx context.Context, o store.Object) {
 	}
 	f.decl.put(&h, time.Now())
 	f.beats[o.Name] = o.ResourceVersion
+}
+
+// wake has the worker look whether the declarations changed a type.
+func (f *follower) wake() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signal()
 }
 
 // note notes the record of an event of the evidence.
@@ -464,23 +491,42 @@ func (f *follower) noteLocked(name string, gone bool, since time.Time) {
 	}
 }
 
-// work makes the rows of the noted records, a batch at a time, until ctx ends.
+// work makes the rows of the noted records, a batch at a time, until ctx ends. Each change first makes the file's
+// tables those of the declarations, and then, where a batch has room, makes again the rows of records that were made
+// with other fields.
 func (f *follower) work(ctx context.Context) {
 	var failing string // the last error logged, so that a full file isn't logged at every try
 	for {
-		fl, records := f.take(ctx)
-		if fl == nil {
+		w := f.take(ctx)
+		if w.file == nil {
 			return
 		}
-		err := fl.change(ctx, func(b *batch) error {
-			for _, q := range records {
-				if err := f.build(ctx, b, q); err != nil {
+		err := w.file.change(ctx, func(b *batch) error {
+			changed, err := b.align(w.types)
+			if err != nil {
+				return err
+			}
+			for _, q := range w.records {
+				if err := f.build(ctx, b, q.name, q.gone, w.types); err != nil {
 					return err
 				}
 			}
-			return nil
+			if !changed && w.stale == 0 {
+				return nil
+			}
+			names, _, err := b.unmade(max(batchSize-len(w.records), 1))
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				if err := f.build(ctx, b, name, false, w.types); err != nil {
+					return err
+				}
+			}
+			_, w.stale, err = b.unmade(0)
+			return err
 		})
-		f.settle(err)
+		f.settle(w, err)
 		switch {
 		case err == nil:
 			failing = ""
@@ -494,12 +540,23 @@ func (f *follower) work(ctx context.Context) {
 	}
 }
 
-// take waits until records wait and a file is open, and takes up to a batch of them; nil once ctx ends.
-func (f *follower) take(ctx context.Context) (*file, []queued) {
+// work is what one change of the worker does.
+type work struct {
+	file    *file
+	gen     uint64              // of the file
+	records []queued            // the noted records that it makes
+	types   map[string]declared // what the declarations say of each type
+	version uint64              // of the declarations' types
+	stale   int                 // the records made with other fields, before the change and, once it went through, after
+}
+
+// take waits until records wait, or the tables differ from the declarations, and a file is open, and takes up to a
+// batch of the records; its file is nil once ctx ends.
+func (f *follower) take(ctx context.Context) work {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for ctx.Err() == nil {
-		if f.file != nil && !f.closing {
+		if f.file != nil && !f.closing && f.beaten {
 			popped := len(f.queue) > 0
 			for len(f.queue) > 0 && len(f.taken) < batchSize {
 				q := f.queue[0]
@@ -512,9 +569,11 @@ func (f *follower) take(ctx context.Context) (*file, []queued) {
 			if popped {
 				f.signal() // a place left behind by a record noted again may have gone, and done risen
 			}
-			if len(f.taken) > 0 {
+			types, version := f.decl.shapes()
+			if len(f.taken) > 0 || f.stale > 0 || f.alignedFile != f.gen || f.alignedDecl != version {
 				f.using++
-				return f.file, slices.Clone(f.taken)
+				return work{file: f.file, gen: f.gen, records: slices.Clone(f.taken), types: types, version: version,
+					stale: f.stale}
 			}
 		}
 		changed := f.changed
@@ -525,33 +584,34 @@ func (f *follower) take(ctx context.Context) (*file, []queued) {
 		}
 		f.mu.Lock()
 	}
-	return nil, nil
+	return work{}
 }
 
-// build puts the record of q in the batch as the store holds it now, or drops it. Only a record that can't be read is
-// at fault itself: every value of one that can fits its columns, so a put fails for the file's sake alone.
-func (f *follower) build(ctx context.Context, b *batch, q queued) error {
-	if q.gone {
-		return b.drop(q.name)
+// build puts the record of name in the batch as the store holds it now, with the rows of the table that types says of
+// its type, or drops it. Only a record that can't be read is at fault itself: every value of one that can fits its
+// columns, so a put fails for the file's sake alone.
+func (f *follower) build(ctx context.Context, b *batch, name string, gone bool, types map[string]declared) error {
+	if gone {
+		return b.drop(name)
 	}
-	o, err := f.store.Get(ctx, store.Key{Resource: evidence, Name: q.name})
+	o, err := f.store.Get(ctx, store.Key{Resource: evidence, Name: name})
 	if errors.Is(err, store.ErrNotFound) {
-		return b.drop(q.name)
+		return b.drop(name)
 	}
 	if err != nil {
 		return err
 	}
-	r, err := recordOf(o)
+	r, data, err := recordOf(o)
 	if err != nil {
 		// The record's own fault holds no other back: it has no rows, as if it were missing.
-		klog.FromContext(ctx).Error(err, "Can't read a HubEvidence for its rows", "name", q.name)
-		return b.drop(q.name)
+		klog.FromContext(ctx).Error(err, "Can't read a HubEvidence for its rows", "name", name)
+		return b.drop(name)
 	}
-	return b.put(r)
+	return b.put(r, types[r.evidenceType].table, data)
 }
 
-// settle ends the worker's batch: after err, its records wait again in their places.
-func (f *follower) settle(err error) {
+// settle ends the worker's change: after err, its records wait again in their places.
+func (f *follower) settle(w work, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.using--
@@ -562,6 +622,9 @@ func (f *follower) settle(err error) {
 			}
 		}
 		f.full = nil
+		if w.gen == f.gen {
+			f.alignedFile, f.alignedDecl, f.stale = w.gen, w.version, w.stale
+		}
 	} else {
 		// A record noted again meanwhile has a later place, which its earlier one stands for.
 		for _, q := range f.taken {
@@ -580,10 +643,12 @@ func (f *follower) settle(err error) {
 }
 
 // wait waits until the file holds everything that the store held when wait was called, and returns a snapshot of it,
-// taken before anything else changes it. After patience, its error is a Timeout that asks to try again in a second
-// and says how many records are left; with a full file, it says so at once. While no file is open because it can't
-// be, its error says why at once, and names the file's path.
-func (f *follower) wait(ctx context.Context) (*sql.Tx, error) {
+// taken before anything else changes it. The snapshot also holds every row of types, in the tables of the fields that
+// the caller read: where the declarations' fields of one differ from those, its error at once is a Timeout that asks to
+// try again. After patience, its error is a Timeout that asks to try again in a second and says how many records are
+// left; with a full file, it says so at once. While no file is open because it can't be, its error says why at once,
+// and names the file's path.
+func (f *follower) wait(ctx context.Context, types ...declared) (*sql.Tx, error) {
 	timer := time.NewTimer(f.patience)
 	defer timer.Stop()
 	var (
@@ -591,6 +656,9 @@ func (f *follower) wait(ctx context.Context) (*sql.Tx, error) {
 		asked bool
 	)
 	for {
+		if err := f.changedFields(types); err != nil {
+			return nil, err
+		}
 		f.mu.Lock()
 		if f.file == nil && f.openErr != nil {
 			err := f.openErr
@@ -599,17 +667,22 @@ func (f *follower) wait(ctx context.Context) (*sql.Tx, error) {
 		}
 		ready := asked && f.file != nil && !f.closing && m.gen == f.gen
 		if ready && f.done() >= m.seq {
-			fl := f.file
+			fl, changed := f.file, f.changed
 			f.using++
 			f.mu.Unlock()
-			tx, err := fl.snapshot(ctx)
-			f.mu.Lock()
-			f.using--
-			f.mu.Unlock()
-			if err != nil {
-				return nil, f.failed(err)
+			tx, err := f.snapshotOf(ctx, fl, types)
+			if err != nil || tx != nil {
+				return tx, err
 			}
-			return tx, nil
+			// The rows of a type are made again: the next change that goes through may end it.
+			select {
+			case <-changed:
+				continue
+			case <-timer.C:
+				return nil, f.late()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
 		if ready && f.full != nil {
 			err := f.full
@@ -647,6 +720,42 @@ func (f *follower) wait(ctx context.Context) (*sql.Tx, error) {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// changedFields returns wait's error where the declarations' fields of one of types differ from those that it has.
+func (f *follower) changedFields(types []declared) error {
+	for _, t := range types {
+		if now, _ := f.decl.of(t.name); now.fingerprint != t.fingerprint {
+			return apierrors.NewTimeoutError(fmt.Sprintf("the fields of %s changed while it was read: try again", t.name), 1)
+		}
+	}
+	return nil
+}
+
+// snapshotOf returns a snapshot of fl, which wait counts in using, that holds every row of types; nil while the rows
+// of one are made again, unless the file is full.
+func (f *follower) snapshotOf(ctx context.Context, fl *file, types []declared) (*sql.Tx, error) {
+	tx, err := fl.snapshot(ctx)
+	f.mu.Lock()
+	f.using--
+	f.mu.Unlock()
+	if err != nil {
+		return nil, f.failed(err)
+	}
+	ok, err := whole(ctx, tx, types)
+	if err == nil && ok {
+		return tx, nil
+	}
+	_ = tx.Rollback()
+	if err != nil {
+		return nil, f.failed(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.full != nil {
+		return nil, apierrors.NewServiceUnavailable(f.full.Error())
+	}
+	return nil, nil
 }
 
 // done returns the number up to which the file holds every note. f.mu is held.
@@ -693,15 +802,15 @@ func (f *follower) breakLocked() {
 }
 
 // behind returns how many records wait, and when none did last; before that, newFollower's time.
-func (f *follower) behind() (records int, heldAll time.Time) {
+func (f *follower) behind() (waiting int, heldAll time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.update(time.Now())
-	records = len(f.pending)
+	waiting = len(f.pending) + f.stale
 	if f.file == nil || f.closing || !f.listed {
-		records = max(records, 1) // whatever it knows, the file may lack more
+		waiting = max(waiting, 1) // whatever it knows, the file may lack more
 	}
-	return records, f.heldAll
+	return waiting, f.heldAll
 }
 
 // update moves heldAll to now, or to when the record that waits longest began to wait, while the file is open and
@@ -729,22 +838,25 @@ func (f *follower) signal() {
 	f.changed = make(chan struct{})
 }
 
-// stored is what the rows need of a HubEvidence: all of it but its data, which json steps over.
+// stored is what the rows need of a HubEvidence.
 type stored struct {
-	Cluster         *string                   `json:"cluster"`
-	Type            string                    `json:"type"`
-	Source          string                    `json:"source"`
-	Time            metav1.Time               `json:"time"`
-	CoveragePercent *int32                    `json:"coveragePercent"`
-	Subject         fleetv1alpha1.ObjectRef   `json:"subject"`
-	Resources       []fleetv1alpha1.ObjectRef `json:"resources"`
+	Cluster             *string                            `json:"cluster"`
+	Type                string                             `json:"type"`
+	Source              string                             `json:"source"`
+	Time                metav1.Time                        `json:"time"`
+	CoveragePercent     *int32                             `json:"coveragePercent"`
+	Subject             fleetv1alpha1.ObjectRef            `json:"subject"`
+	Resources           []fleetv1alpha1.ObjectRef          `json:"resources"`
+	Data                json.RawMessage                    `json:"data"`
+	BinaryData          []byte                             `json:"binaryData"`
+	DataContentEncoding *fleetv1alpha1.DataContentEncoding `json:"dataContentEncoding"`
 }
 
-// recordOf returns what the file holds of the HubEvidence o.
-func recordOf(o store.Object) (record, error) {
+// recordOf returns what the file holds of the HubEvidence o, and its data. Data that can't be opened fails to read.
+func recordOf(o store.Object) (record, io.Reader, error) {
 	var s stored
 	if err := json.Unmarshal(o.Data, &s); err != nil {
-		return record{}, err
+		return record{}, nil, err
 	}
 	r := record{name: o.Name, evidenceType: s.Type, source: s.Source, version: o.ResourceVersion, made: s.Time.Time,
 		coverage: s.CoveragePercent, subject: playbook.RefOf(s.Subject)}
@@ -754,8 +866,18 @@ func recordOf(o store.Object) (record, error) {
 	for _, ref := range s.Resources {
 		r.resources = append(r.resources, playbook.RefOf(ref))
 	}
-	return r, nil
+	data, err := records.Open(runtime.RawExtension{Raw: s.Data}, s.BinaryData, string(ptr.Deref(s.DataContentEncoding,
+		"")))
+	if err != nil {
+		data = unopened{err}
+	}
+	return r, data, nil
 }
+
+// unopened is data that can't be opened: reading it fails with why.
+type unopened struct{ err error }
+
+func (u unopened) Read([]byte) (int, error) { return 0, u.err }
 
 // sleep waits for d, or until ctx ends.
 func sleep(ctx context.Context, d time.Duration) {
