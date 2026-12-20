@@ -22,6 +22,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -229,6 +230,9 @@ func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, others map[string]rest.S
 		resources = make(map[string]rest.Storage, len(kinds))
 	}
 	for _, k := range kinds {
+		if _, ok := resources[k.Resource.Resource]; ok {
+			return nil, fmt.Errorf("%s is served twice", k.Resource)
+		}
 		s, err := NewStore(k, scheme, options)
 		if err != nil {
 			return nil, err

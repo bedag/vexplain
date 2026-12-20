@@ -323,6 +323,12 @@ func TestAClosedWatchIsTakenUpAgain(t *testing.T) {
 // corrupt overwrites all of the file at path but its first 4 KiB, once its log is in it.
 func corrupt(t *testing.T, path string) {
 	t.Helper()
+	corruptAfter(t, path, 1)
+}
+
+// corruptAfter overwrites every page of the file at path after its first pages, once its log is in it.
+func corruptAfter(t *testing.T, path string, pages int64) {
+	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	var busy, logged, moved int
@@ -332,13 +338,13 @@ func corrupt(t *testing.T, path string) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Greater(t, info.Size(), int64(4*pageSize))
-	garbage := make([]byte, info.Size()-pageSize)
+	garbage := make([]byte, info.Size()-pages*pageSize)
 	for i := range garbage {
 		garbage[i] = 0xa5
 	}
 	fd, err := os.OpenFile(path, os.O_WRONLY, 0)
 	require.NoError(t, err)
-	_, err = fd.WriteAt(garbage, pageSize)
+	_, err = fd.WriteAt(garbage, pages*pageSize)
 	require.NoError(t, err)
 	require.NoError(t, fd.Close())
 }

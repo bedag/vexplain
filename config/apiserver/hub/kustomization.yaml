@@ -66,8 +66,8 @@ patches:
 # MiB). The plain create holds the heap at the runtime's soft limit, and a soft limit raised by 128 MiB took it 150 MiB
 # higher, so the limits stay.
 # shortcut: requests of 68 MiB admit plain data of about 66 MiB, which no measurement covered; only an admin writes
-# plain data above 64 KiB, so measure such a write before anyone does. The limit leaves 256 MiB above that peak, and the
-# runtime's soft limit rises with it.
+# plain data above 64 KiB, so measure such a write before anyone does. The limit leaves about 237 MiB above the highest
+# anonymous peak, which the kernel can't reclaim, and 280 MiB above the runtime's soft limit, which rises with it.
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment

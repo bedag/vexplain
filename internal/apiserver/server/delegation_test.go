@@ -45,8 +45,8 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/store"
 )
 
-// serviceAccount is the kind of a binding's subject that is a ServiceAccount, and defaultNamespace the namespace of most
-// accounts.
+// serviceAccount is the kind of a binding's subject that is a ServiceAccount, and defaultNamespace the namespace of
+// most accounts.
 const serviceAccount, defaultNamespace = "ServiceAccount", "default"
 
 // The hub reaches a spoke's API server directly with the bearer token of a ServiceAccount, which the server checks and

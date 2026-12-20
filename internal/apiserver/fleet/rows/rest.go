@@ -17,9 +17,11 @@ limitations under the License.
 package rows
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -68,8 +70,8 @@ func (*storage) ShortNames() []string { return []string{"er"} }
 
 // Get returns the row of the type name, with its summary.
 func (s *storage) Get(ctx context.Context, name string, _ *metav1.GetOptions) (runtime.Object, error) {
-	if !s.may(ctx, name) {
-		return nil, forbidden(name)
+	if may, err := s.may(ctx, name); err != nil || !may {
+		return nil, cmp.Or(err, forbidden(name))
 	}
 	tx, err := s.snapshot(ctx)
 	if err != nil {
@@ -99,7 +101,11 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
 	now := time.Now()
 	for _, t := range s.rows.decl.types() {
-		if !s.may(ctx, t) {
+		may, err := s.may(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		if !may {
 			continue
 		}
 		row, err := s.row(ctx, tx, t, now)
@@ -108,7 +114,12 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		}
 		list.Items = append(list.Items, *row)
 	}
-	if len(list.Items) == 0 && !s.may(ctx, "") {
+	if len(list.Items) == 0 {
+		if may, err := s.may(ctx, ""); err != nil {
+			return nil, err
+		} else if may {
+			return list, nil
+		}
 		warning.AddWarning(ctx, "", "the hub knows no evidence type that you may read: "+
 			"the right to a type is get on evidencerows/<type>")
 	}
@@ -140,16 +151,20 @@ func (s *storage) snapshot(ctx context.Context) (*sql.Tx, error) {
 	return s.rows.follower.wait(ctx)
 }
 
-// may says whether the caller may get the row of evidenceType, "" for every type. An error of the authorizer refuses.
-func (s *storage) may(ctx context.Context, evidenceType string) bool {
+// may says whether the caller may get the row of evidenceType, "" for every type. An error of the authorizer without
+// an allow is an internal error, as the handler chain answers it, so that an outage never reads as a refusal.
+func (s *storage) may(ctx context.Context, evidenceType string) (bool, error) {
 	if s.authorizer == nil {
-		return true
+		return true, nil
 	}
 	user, _ := genericapirequest.UserFrom(ctx) // as the handler chain asks, also for a request without a user
 	decision, _, err := s.authorizer.Authorize(ctx, authorizer.AttributesRecord{User: user, Verb: "get",
 		APIGroup: resource.Group, APIVersion: fleetv1alpha1.SchemeGroupVersion.Version, Resource: resource.Resource,
 		Name: evidenceType, ResourceRequest: true})
-	return err == nil && decision == authorizer.DecisionAllow
+	if decision != authorizer.DecisionAllow && err != nil {
+		return false, apierrors.NewInternalError(err)
+	}
+	return decision == authorizer.DecisionAllow, nil
 }
 
 // forbidden is the refusal of a type, whether it exists or not.
@@ -174,7 +189,7 @@ var table = registry.NewTableConvertor([]registry.Column{
 	{Definition: registry.StringColumn("Missing", "The subjects without a record; - where nothing can be missing."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
 			if m := summaryOf(obj).Missing; m != nil {
-				return *m
+				return strconv.Itoa(int(*m))
 			}
 			return "-"
 		}},

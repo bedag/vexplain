@@ -262,6 +262,8 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 	if o.RowsSQLitePath == "" {
 		return nil
 	}
+	// shortcut: a server that takes a single read at once lets it wait, since 0 means no bound; refuse to wait there
+	// if anyone runs the hub so.
 	waiting := o.MaxRequestsInFlight / 2
 	if o.MaxRequestsInFlight > 0 {
 		waiting = max(waiting, 1)
@@ -271,10 +273,11 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 
 // New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
 // The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. The hub serves
-// r, the rows of s, which it runs from a post-start hook, so that readiness never waits for them; the spoke takes none. It stores no
-// object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL
-// store has, fails the server's readiness and liveness while Err reports an error: a store that refuses writes after a
-// commit that it couldn't settle does so until it is opened again, so its pod is restarted, and its clients list again.
+// r, the rows of s, which it runs from a post-start hook, so that readiness never waits for them; the spoke takes none.
+// It stores no object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err
+// method, as the SQL store has, fails the server's readiness and liveness while Err reports an error: a store that
+// refuses writes after a commit that it couldn't settle does so until it is opened again, so its pod is restarted, and
+// its clients list again.
 func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.Store, r *rows.Rows) (
 	*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion

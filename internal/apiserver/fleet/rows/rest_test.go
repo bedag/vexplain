@@ -18,7 +18,9 @@ package rows
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -179,6 +181,45 @@ func TestAListThatMeetsABrokenFileAsksToTryAgain(t *testing.T) {
 	}, 20*time.Second, 100*time.Millisecond)
 }
 
+// The snapshot begins on meta's page, which stays whole, and the overview's own reads meet the break.
+func TestAnOverviewThatMeetsABrokenFileAsksToTryAgain(t *testing.T) {
+	now := time.Now()
+	records, heartbeats := fixture(t, now)
+	path, st := served(t, records, heartbeats, nil)
+	_, _, err := overview(t, st)
+	require.NoError(t, err)
+
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	var meta int64
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_schema WHERE name = 'meta'`).
+		Scan(&meta))
+	require.NoError(t, db.Close())
+	corruptAfter(t, path, meta)
+	_, _, err = overview(t, st)
+	require.True(t, apierrors.IsTimeout(err), "%v", err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		list, _, err := overview(t, st)
+		if assert.NoError(c, err) {
+			assert.Equal(c, walk(records, heartbeats, now), list)
+		}
+	}, 20*time.Second, 100*time.Millisecond)
+}
+
+// An authorizer that fails is an internal error, never a refusal or an empty overview.
+func TestAnAuthorizerThatFailsIsAnError(t *testing.T) {
+	records, heartbeats := fixture(t, time.Now())
+	_, st := served(t, records, heartbeats, authorizer.AuthorizerFunc(func(context.Context, authorizer.Attributes) (
+		authorizer.Decision, string, error) {
+		return authorizer.DecisionNoOpinion, "", errors.New("kube-apiserver is out of reach")
+	}))
+	_, w, err := overview(t, st)
+	require.True(t, apierrors.IsInternalError(err), "%v", err)
+	require.Empty(t, w)
+	_, err = st.(rest.Getter).Get(asked(t, &w), sdkevidence.TypeSBOM, &metav1.GetOptions{})
+	require.True(t, apierrors.IsInternalError(err), "%v", err)
+}
+
 func TestAType(t *testing.T) {
 	now := time.Now()
 	records, heartbeats := fixture(t, now)
@@ -217,7 +258,7 @@ func TestTheTableOfTypes(t *testing.T) {
 	for _, row := range table.Rows {
 		cells[row.Cells[0].(string)] = row.Cells[1:]
 	}
-	require.Equal(t, []any{int32(5), int32(2), int32(1), int32(0), int32(2)}, cells[sdkevidence.TypeSBOM])
+	require.Equal(t, []any{int32(5), int32(2), int32(1), int32(0), "2"}, cells[sdkevidence.TypeSBOM])
 	require.Equal(t, []any{int32(1), int32(1), int32(0), int32(0), "-"}, cells[advisoryType])
 }
 
