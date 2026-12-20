@@ -823,3 +823,25 @@ func TestAListThatKeepsFailingIsNotUpToDate(t *testing.T) {
 	_, still := f.behind()
 	require.Equal(t, stands, still)
 }
+
+func TestTheRowsAreNotUpToDateWhileATypeIsMadeAgain(t *testing.T) {
+	s := store.NewMemory(storeOptions)
+	write(t, s, 0, 1)
+	f := follow(t, s, filepath.Join(t.TempDir(), rowsFile))
+	requireEqual(t, f, s)
+	_, was := f.behind()
+
+	f.mu.Lock()
+	f.stale = 1
+	f.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	waiting, held := f.behind()
+	require.Equal(t, 1, waiting)
+	require.Equal(t, was, held)
+
+	f.mu.Lock()
+	f.stale = 0
+	f.mu.Unlock()
+	_, held = f.behind()
+	require.True(t, held.After(was))
+}

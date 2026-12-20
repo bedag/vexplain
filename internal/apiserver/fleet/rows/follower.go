@@ -815,9 +815,9 @@ func (f *follower) behind() (waiting int, heldAll time.Time) {
 }
 
 // update moves heldAll to now, or to when the record that waits longest began to wait, while the file is open and
-// compared with the store; else it stands. f.mu is held.
+// compared with the store and with no record waiting to be made again; else it stands. f.mu is held.
 func (f *follower) update(now time.Time) {
-	if f.file == nil || f.closing || !f.listed {
+	if f.file == nil || f.closing || !f.listed || f.stale > 0 {
 		return
 	}
 	// shortcut: a walk of every waiting record, at most once a scrape and a fill, upgrade to an order by since if the
