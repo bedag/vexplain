@@ -46,6 +46,9 @@ import (
 	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
+// verbGet is the verb of the rights to a type and to its withheld fields.
+const verbGet = "get"
+
 // resource is EvidenceRow's resource.
 var resource = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "evidencerows"}
 
@@ -89,7 +92,11 @@ func (s *storage) Get(ctx context.Context, name string, _ *metav1.GetOptions) (r
 	if !ok {
 		return nil, apierrors.NewNotFound(resource, name)
 	}
-	return s.row(ctx, tx, choice{evidenceType: name, typ: t}, time.Now())
+	withheld, err := s.mayWithheld(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return s.row(ctx, tx, choice{evidenceType: name, typ: t, withheld: withheld}, time.Now())
 }
 
 // List returns the overview, the row of each type that the caller may get, or, of one type, a row for each record that
@@ -112,7 +119,8 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	c, err := choose(selector, s.rows.decl, func(t string) (bool, error) { return s.may(ctx, t) })
+	c, err := choose(selector, s.rows.decl, func(t string) (bool, error) { return s.may(ctx, t) },
+		func(t string) (bool, error) { return s.mayWithheld(ctx, t) })
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +155,9 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		}
 		c.evidenceType = t
 		c.typ, _ = s.rows.decl.of(t)
+		if c.withheld, err = s.mayWithheld(ctx, t); err != nil {
+			return nil, err
+		}
 		row, err := s.row(ctx, tx, c, now)
 		if err != nil {
 			return nil, err
@@ -187,7 +198,7 @@ func (s *storage) row(ctx context.Context, tx *sql.Tx, c choice, now time.Time) 
 	if err != nil {
 		return nil, s.rows.follower.failed(err)
 	}
-	title, lists := visible(c.typ.table, true).described()
+	title, lists := visible(c.typ.table, c.withheld).described()
 	return &fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: c.evidenceType}, Type: c.evidenceType,
 		Summary: &r.summary, Title: title, Lists: lists}, nil
 }
@@ -209,13 +220,23 @@ func (s *storage) snapshot(ctx context.Context, types ...declared) (*sql.Tx, err
 // may says whether the caller may get the row of evidenceType, "" for every type. An error of the authorizer without
 // an allow is an internal error, as the handler chain answers it, so that an outage never reads as a refusal.
 func (s *storage) may(ctx context.Context, evidenceType string) (bool, error) {
+	return s.authorize(ctx, evidenceType, "")
+}
+
+// mayWithheld says whether the caller may read the fields that evidenceType's schema withholds from models: get on
+// evidencerows/withheld, named by the type.
+func (s *storage) mayWithheld(ctx context.Context, evidenceType string) (bool, error) {
+	return s.authorize(ctx, evidenceType, "withheld")
+}
+
+func (s *storage) authorize(ctx context.Context, evidenceType, subresource string) (bool, error) {
 	if s.authorizer == nil {
 		return true, nil
 	}
 	user, _ := genericapirequest.UserFrom(ctx) // as the handler chain asks, also for a request without a user
-	decision, _, err := s.authorizer.Authorize(ctx, authorizer.AttributesRecord{User: user, Verb: "get",
+	decision, _, err := s.authorizer.Authorize(ctx, authorizer.AttributesRecord{User: user, Verb: verbGet,
 		APIGroup: resource.Group, APIVersion: fleetv1alpha1.SchemeGroupVersion.Version, Resource: resource.Resource,
-		Name: evidenceType, ResourceRequest: true})
+		Subresource: subresource, Name: evidenceType, ResourceRequest: true})
 	if decision != authorizer.DecisionAllow && err != nil {
 		return false, apierrors.NewInternalError(err)
 	}
@@ -321,7 +342,11 @@ func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
 
 func (s *storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
 	if l, ok := object.(*fleetv1alpha1.EvidenceRowList); ok && l.Summary != nil {
-		tbl, err := registry.NewTableConvertor(append(slices.Clone(recordColumns), s.fieldColumns(l)...)).
+		extra, err := s.fieldColumns(ctx, l)
+		if err != nil {
+			return nil, err
+		}
+		tbl, err := registry.NewTableConvertor(append(slices.Clone(recordColumns), extra...)).
 			ConvertToTable(ctx, object, options)
 		if err == nil && len(l.Items) == 0 && l.Continue != "" {
 			// An empty page can't tell the entry's columns, and kubectl takes a page without any as having the last
@@ -346,15 +371,19 @@ func summaryOf(obj runtime.Object) fleetv1alpha1.EvidenceRowSummary {
 // fieldColumns returns the columns of a list of entries: the fields of the list and of the lists that it lies in, the
 // record's first, each as the table says, which the first row names; none for any other list. The columns are the
 // type's, so that every page of an answer has the same.
-func (s *storage) fieldColumns(l *fleetv1alpha1.EvidenceRowList) []registry.Column {
+func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRowList) ([]registry.Column, error) {
 	if len(l.Items) == 0 || l.Items[0].Each == nil {
-		return nil
+		return nil, nil
 	}
 	d, _ := s.rows.decl.of(l.Items[0].Type)
-	v := visible(d.table, true)
+	withheld, err := s.mayWithheld(ctx, l.Items[0].Type)
+	if err != nil {
+		return nil, err
+	}
+	v := visible(d.table, withheld)
 	j := slices.IndexFunc(d.table.Lists, func(list evidenceschema.List) bool { return list.Path == *l.Items[0].Each })
 	if j < 1 {
-		return nil
+		return nil, nil
 	}
 	var shown []evidenceschema.Field
 	for ; j >= 0; j = d.table.Lists[j].Within {
@@ -409,7 +438,7 @@ func (s *storage) fieldColumns(l *fleetv1alpha1.EvidenceRowList) []registry.Colu
 			return cellOf(f.Form, v)
 		}})
 	}
-	return columns
+	return columns, nil
 }
 
 // cellOf writes a field's value for a table: a single value as it is, the values of a list with commas between, a map

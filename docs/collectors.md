@@ -446,7 +446,8 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
 The triage plane shows an agent the records of a case, and some of what a record holds is no business of a model: the
 labels and annotations that name a workload's owner, for one. A type marks such fields in its schema with
 `x-vexplain-withheld: true`, a keyword of its own that JSON Schema ignores. `vexplain-mcp` leaves a marked field out of
-everything that it shows the model, whatever the playbook asks for. The ledger keeps the marked fields, for people.
+everything that it shows the model, whatever the playbook asks for. The ledger keeps the marked fields, for people. The rows of the fleet view leave them out too, unless the caller may
+`get` `evidencerows/withheld` by the type's name, which `vexplain-hub-soc-reader` may for every type.
 
 The built-in presence schema is the example. Its workloads list the labels that the owner attribution allows, and
 marks the three fields that hold them:

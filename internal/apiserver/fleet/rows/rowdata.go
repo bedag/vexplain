@@ -145,7 +145,7 @@ func newTableReader(ctx context.Context, tx *sql.Tx, c choice) (*tableReader, er
 	if err != nil {
 		return nil, err
 	}
-	v := visible(t, true)
+	v := visible(t, c.withheld)
 	tr := &tableReader{v: v}
 	for j := c.list; j >= 0; j = t.Lists[j].Within {
 		tr.levels = append(tr.levels, v.levelOf(j))

@@ -223,7 +223,7 @@ func labelled(t *testing.T, e fleetv1alpha1.HubEvidence) fleetv1alpha1.HubEviden
 	require.NoError(t, json.Unmarshal(e.Data.Raw, &data))
 	for i, w := range data.Workloads {
 		if w.Namespace == teamA && w.Name == shop {
-			data.Workloads[i].Labels = []sdkevidence.KeyValue{{Key: "team", Value: "payments"}, {Key: "tier", Value: webName}}
+			data.Workloads[i].Labels = []sdkevidence.KeyValue{{Key: "team", Value: owner}, {Key: "tier", Value: webName}}
 			data.Workloads[i].NamespaceLabels = []sdkevidence.KeyValue{{Key: "app.kubernetes.io/name", Value: shop}}
 		}
 	}

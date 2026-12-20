@@ -90,7 +90,7 @@ func (w *warnings) AddWarning(_, text string) { *w = append(*w, text) }
 
 // asked returns the context of a request by alice, whose warnings w records.
 func asked(t *testing.T, w *warnings) context.Context {
-	return warning.WithWarningRecorder(genericapirequest.WithUser(t.Context(), &user.DefaultInfo{Name: "alice"}), w)
+	return warning.WithWarningRecorder(genericapirequest.WithUser(t.Context(), &user.DefaultInfo{Name: alice}), w)
 }
 
 // overview lists the rows without a selector, and returns them and the warnings.
@@ -108,7 +108,7 @@ func overview(t *testing.T, st rest.Storage) (*fleetv1alpha1.EvidenceRowList, wa
 func allowing(types ...string) authorizer.Authorizer {
 	return authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attributes) (authorizer.Decision, string,
 		error) {
-		if a.GetUser().GetName() == "alice" && a.GetVerb() == "get" && a.GetAPIGroup() == resource.Group &&
+		if a.GetUser().GetName() == alice && a.GetVerb() == verbGet && a.GetAPIGroup() == resource.Group &&
 			a.GetResource() == resource.Resource && a.GetSubresource() == "" && a.IsResourceRequest() &&
 			slices.Contains(types, a.GetName()) {
 			return authorizer.DecisionAllow, "", nil
@@ -386,7 +386,7 @@ func TestATypeWithoutATable(t *testing.T) {
 func TestTheColumnsOfAList(t *testing.T) {
 	records, beats := titled(t, time.Now(), map[string][]any{aa11: {
 		map[string]any{"id": "a", "label": "A", "tags": []string{"x", "y"}, "attrs": map[string]string{"b": "2", "a": "1"},
-			"labels": []any{map[string]any{keyField: "team", "value": "payments"}, map[string]any{keyField: "tier", "value": webName}},
+			"labels": []any{map[string]any{keyField: "team", "value": owner}, map[string]any{keyField: "tier", "value": webName}},
 			"note":   "n", "count": 3},
 		map[string]any{"id": "b"}}})
 	_, st := served(t, records, beats, nil)
@@ -461,4 +461,105 @@ func TestAnEmptyPageWithContinueHasNoColumns(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, tbl.ColumnDefinitions) // kubectl keeps the columns of the page before
 	require.Equal(t, page.Continue, tbl.Continue)
+}
+
+// allowingRights allows alice to get evidencerows/<name>: a type's name for its rows, name/withheld for its withheld
+// fields.
+func allowingRights(rights ...string) authorizer.Authorizer {
+	return authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attributes) (authorizer.Decision, string,
+		error) {
+		right := a.GetName()
+		if a.GetSubresource() != "" {
+			right += "/" + a.GetSubresource()
+		}
+		if a.GetUser().GetName() == alice && a.GetVerb() == verbGet && a.GetResource() == resource.Resource &&
+			slices.Contains(rights, right) {
+			return authorizer.DecisionAllow, "", nil
+		}
+		return authorizer.DecisionNoOpinion, "", nil
+	})
+}
+
+// owner is a label value that a withheld field holds; alice is who the tests ask as.
+const (
+	owner = "payments"
+	alice = "alice"
+)
+
+const secretType = "com.example.secret.v1alpha1"
+
+// secretSchema withholds a field, a list, and a field inside a JSON one.
+const secretSchema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{
+	"region":{"type":"string"},
+	"owner":{"x-vexplain-withheld":true,"type":"string"},
+	"hidden":{"x-vexplain-withheld":true,"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}},
+	"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},
+		"secrets":{"x-vexplain-withheld":true,"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}}}}}}}`
+
+func TestWithheldFieldsNeedTheirRight(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	beats = append(beats, hubHeartbeat("secret", time.Now(), withSchema(produced(secretType, 0, imageKind), secretSchema)))
+	records = append(records, hubRecord(t, "", secretType, "secret", imageRef(aa11), map[string]any{"region": "eu",
+		"owner": owner, "hidden": []any{map[string]any{"id": "h1"}, map[string]any{"id": "h2"}},
+		"items": []any{map[string]any{"id": "i1", "secrets": []any{map[string]any{"id": "s1"}}}}}))
+	presence, sbom := sdkevidence.TypePresence, sdkevidence.TypeSBOM
+	_, st := served(t, records, beats, allowingRights(presence, sbom, secretType, presence+"/withheld"))
+	got := func(selector string) string {
+		list, _, err := listed(t, st, selector, 0, "")
+		require.NoError(t, err, selector)
+		raw, err := json.Marshal(list)
+		require.NoError(t, err)
+		tbl, err := st.(rest.Lister).ConvertToTable(asked(t, new(warnings)), list, nil)
+		require.NoError(t, err)
+		cols, err := json.Marshal(tbl.ColumnDefinitions)
+		require.NoError(t, err)
+		return string(raw) + string(cols)
+	}
+	// With the right, for presence alone: labels are there.
+	require.Contains(t, got("type="+presence+",each=workloads"), owner)
+	require.Contains(t, got("type="+presence+",each=workloads"), "workloads.labels")
+	// Without it, for another type, neither the field, the list, nor the list's count is there.
+	items := got("type=" + secretType + ",each=items")
+	require.Contains(t, items, "i1")
+	require.Contains(t, items, "eu")
+	for _, leak := range []string{owner, "owner", "hidden", "h1", "secrets", "s1"} {
+		require.NotContains(t, items, leak)
+		require.NotContains(t, got("type="+secretType), leak)
+	}
+	_, _, err := listed(t, st, "type="+secretType+",each=hidden", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	obj, err := st.(rest.Getter).Get(asked(t, new(warnings)), secretType, &metav1.GetOptions{})
+	require.NoError(t, err)
+	raw, err := json.Marshal(obj)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "owner")
+	require.NotContains(t, string(raw), "hidden")
+	// Without the right to presence's withheld fields, labels are gone from rows, columns and lists.
+	_, st = served(t, records, beats, allowingRights(presence))
+	for _, selector := range []string{"type=" + presence, "type=" + presence + ",each=workloads"} {
+		require.NotContains(t, got2(t, st, selector), owner)
+		require.NotContains(t, got2(t, st, selector), "labels")
+	}
+	// An authorizer that fails on the withheld right is an internal error.
+	_, st = served(t, records, beats, authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attributes) (
+		authorizer.Decision, string, error) {
+		if a.GetSubresource() == "withheld" {
+			return authorizer.DecisionNoOpinion, "", errors.New("out of reach")
+		}
+		return authorizer.DecisionAllow, "", nil
+	}))
+	_, _, err = listed(t, st, "type="+presence, 0, "")
+	require.True(t, apierrors.IsInternalError(err), "%v", err)
+}
+
+// got2 lists the rows that selector chooses and returns them, and their table's columns, as JSON.
+func got2(t *testing.T, st rest.Storage, selector string) string {
+	t.Helper()
+	list, _, err := listed(t, st, selector, 0, "")
+	require.NoError(t, err, selector)
+	tbl, err := st.(rest.Lister).ConvertToTable(asked(t, new(warnings)), list, nil)
+	require.NoError(t, err)
+	raw, err := json.Marshal([]any{list, tbl.ColumnDefinitions})
+	require.NoError(t, err)
+	return string(raw)
 }

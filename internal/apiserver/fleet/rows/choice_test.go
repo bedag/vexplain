@@ -61,7 +61,7 @@ func (w *world) choose(selector string) choice {
 	w.t.Helper()
 	sel, err := fields.ParseSelector(selector)
 	require.NoError(w.t, err)
-	c, err := choose(sel, w.decl, allowAll)
+	c, err := choose(sel, w.decl, allowAll, allowAll)
 	require.NoError(w.t, err, selector)
 	return c
 }
@@ -216,7 +216,7 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 	} {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
-		_, err = choose(sel, w.decl, allowAll)
+		_, err = choose(sel, w.decl, allowAll, allowAll)
 		require.True(t, apierrors.IsBadRequest(err), "%s: %v", selector, err)
 	}
 	for selector, names := range map[string]string{"stat=Current": fieldSubjectName, "type=nothing": sdkevidence.TypeSBOM,
@@ -224,7 +224,7 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 		"state=Missing": "needs a type"} {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
-		_, err = choose(sel, w.decl, allowAll)
+		_, err = choose(sel, w.decl, allowAll, allowAll)
 		require.ErrorContains(t, err, names, selector)
 	}
 	// Not a nonsense: another state than one that exists is, but != of one is not.
@@ -240,7 +240,7 @@ func TestAChoiceOfATypeThatTheCallerMayNotGet(t *testing.T) {
 	choose := func(selector string) error {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
-		_, err = choose(sel, w.decl, may)
+		_, err = choose(sel, w.decl, may, allowAll)
 		return err
 	}
 	exists := choose("type=" + sdkevidence.TypePresence)
@@ -261,7 +261,7 @@ func TestAChoiceOfATypeThatTheCallerMayNotGet(t *testing.T) {
 func TestAChoiceWhenTheHubKnowsNoTypeYet(t *testing.T) {
 	sel, err := fields.ParseSelector("type=" + sdkevidence.TypeSBOM)
 	require.NoError(t, err)
-	_, err = choose(sel, newDeclarations(), allowAll)
+	_, err = choose(sel, newDeclarations(), allowAll, allowAll)
 	require.True(t, apierrors.IsBadRequest(err), "%v", err)
 	require.ErrorContains(t, err, "the hub knows no evidence type yet")
 	require.NotContains(t, err.Error(), "you may read none")

@@ -82,10 +82,21 @@ rules:
   resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
 ```
 
+A type's schema can mark fields `x-vexplain-withheld`, the labels of a workload for one. Rows, columns and the lists of
+fields leave them out, and a list inside one, with its count, unless the caller may also `get`
+`evidencerows/withheld`, again named by the type:
+
+```yaml
+- apiGroups: [fleet.vexplain.bedag.ch]
+  resources: [evidencerows/withheld]
+  verbs: [get]
+  resourceNames: [ch.bedag.vexplain.presence.v1alpha1]
+```
+
 `get` and `list` without names read every type. The hub asks the cluster about each type for whoever lists, by their
 name and their groups, so the same works for a ServiceAccount and for a group of an identity provider.
 `kubectl auth can-i get evidencerows/<type>` answers who may read a type.
 
 - A type that you may not read is forbidden, whether it exists or not.
 - With `list` and no type to read, the overview is empty, and kubectl warns of the missing right.
-- The ClusterRole `vexplain-hub-soc-reader` gets and lists every type. vexplain binds it to nobody: bind it to your SOC.
+- The ClusterRole `vexplain-hub-soc-reader` gets and lists every type, withheld fields included. vexplain binds it to nobody: bind it to your SOC.

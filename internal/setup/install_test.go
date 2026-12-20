@@ -1741,6 +1741,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	}
 	// The rows have no watch.
 	require.Equal(t, []string{verbGet, verbList}, verbsOn(socHub, groupHub, evidenceRows))
+	require.Equal(t, []string{verbGet}, verbsOn(socHub, groupHub, evidenceRows+"/withheld"))
 	socSpoke := as[rbacv1.ClusterRole](t, spoke["ClusterRole/vexplain-spoke-soc-reader"]).Rules
 	for _, resource := range []string{spokeEvidences, reports, clusterReports} {
 		require.Equal(t, readVerbs, verbsOn(socSpoke, groupSpoke, resource), resource)
