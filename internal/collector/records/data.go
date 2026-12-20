@@ -33,7 +33,20 @@ import (
 // collector.MaxDataBytes. encoding is the record's dataContentEncoding, "" when absent.
 func Data(data runtime.RawExtension, binaryData []byte, encoding string) ([]byte, error) {
 	if len(binaryData) == 0 {
-		return data.Raw, nil
+		return data.Raw, nil // no copy: callers only read it
+	}
+	r, err := Open(data, binaryData, encoding)
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(r)
+}
+
+// Open returns the JSON of a stored record's data as a stream, as Data reads it: a read fails once more than
+// collector.MaxDataBytes come out of it.
+func Open(data runtime.RawExtension, binaryData []byte, encoding string) (io.Reader, error) {
+	if len(binaryData) == 0 {
+		return bytes.NewReader(data.Raw), nil
 	}
 	if encoding != "gzip" {
 		return nil, fmt.Errorf("the data content encoding %q is not gzip", encoding)
@@ -42,13 +55,23 @@ func Data(data runtime.RawExtension, binaryData []byte, encoding string) ([]byte
 	if err != nil {
 		return nil, fmt.Errorf("the binary data isn't gzip: %w", err)
 	}
-	// One byte past the cap tells a record that is too large from one that fills the cap exactly.
-	out, err := io.ReadAll(io.LimitReader(zr, collector.MaxDataBytes+1))
+	return &capped{r: zr}, nil
+}
+
+// capped reads a gzip stream, and fails past the most that a record holds.
+type capped struct {
+	r io.Reader
+	n int64
+}
+
+func (c *capped) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
 	switch {
-	case err != nil:
-		return nil, fmt.Errorf("the binary data doesn't decode: %w", err)
-	case len(out) > collector.MaxDataBytes:
-		return nil, errors.New("the binary data decodes to more than the most that a record holds")
+	case c.n > collector.MaxDataBytes:
+		return n, errors.New("the binary data decodes to more than the most that a record holds")
+	case err != nil && !errors.Is(err, io.EOF):
+		return n, fmt.Errorf("the binary data doesn't decode: %w", err)
 	}
-	return out, nil
+	return n, err
 }

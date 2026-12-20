@@ -72,6 +72,7 @@ func TestTheBuiltInSchemasReadAsTables(t *testing.T) {
 			"", "keys", "keys.readBy"},
 		"../../collectors/scanner/internal/result/schema/ch.bedag.vexplain.scanner.image-contents.v1alpha1.json": {
 			"", platforms, platforms + ".packages", platforms + ".libraries"},
+		"../../collectors/triage/internal/server/schema/ch.bedag.vexplain.triage.v1alpha1.json": {"", "cases"},
 	} {
 		raw, err := os.ReadFile(file)
 		require.NoError(t, err)
@@ -253,4 +254,28 @@ func TestListsSayWhichListTheyLieIn(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"", "a", "a.b"}, listPaths(tb))
 	require.Equal(t, []int{-1, 0, 1}, []int{tb.Lists[0].Within, tb.Lists[1].Within, tb.Lists[2].Within})
+}
+
+// A property's name may hold dots: its segments keep it apart from the objects around it.
+func TestADottedNameIsOneSegment(t *testing.T) {
+	tb, err := tableOf(t, `{"type":"object","properties":{"app.kubernetes.io/name":{"type":"string"},
+		"a":{"type":"array","items":{"type":"object","properties":{
+			"b":{"type":"object","properties":{"c":{"type":"string"}}}}}}}}`)
+	require.NoError(t, err)
+	require.Equal(t, []string{"app.kubernetes.io/name"}, fieldsOf(tb, "")["app.kubernetes.io/name"].Segs)
+	require.Empty(t, tb.Lists[0].Segs)
+	require.Equal(t, []string{"a"}, tb.Lists[1].Segs)
+	require.Equal(t, []string{"a", "b", "c"}, fieldsOf(tb, "a")["a.b.c"].Segs)
+}
+
+// Two places whose paths join the same would share a column or an each: the type has no table.
+func TestTwoPathsThatJoinTheSameAreRefused(t *testing.T) {
+	_, err := tableOf(t, `{"type":"object","properties":{"a.b":{"type":"string"},
+		"a":{"type":"object","properties":{"b":{"type":"string"}}}}}`)
+	require.EqualError(t, err, `two fields have the path "a.b"`)
+	_, err = tableOf(t, `{"type":"object","properties":{
+		"a.b":{"type":"array","items":{"type":"object","properties":{"x":{"type":"string"}}}},
+		"a":{"type":"object","properties":{
+			"b":{"type":"array","items":{"type":"object","properties":{"y":{"type":"string"}}}}}}}}`)
+	require.EqualError(t, err, `two lists have the path "a.b"`)
 }
