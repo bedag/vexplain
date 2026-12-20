@@ -27,7 +27,7 @@ has already, controller-runtime and envtest, Ginkgo for e2e on kind. No new depe
 | 2 | `feat/fleet-view-schemas` | A collector's author learns from an event that a type has no schema, or one that can't be read as a table | Nothing |
 | 3 | `feat/fleet-view-overview` | `kubectl get evidencerows` says for each type how many subjects are current, partial, stale or missing. Two numbers for Prometheus | A new file on the hub's volume, filled at the first start, and again after each later upgrade. The memory limits stay, as measured |
 | 4 | `feat/fleet-view-records` | "Which images have no SBOM?", and "what does the hub know about this namespace?" | Nothing more |
-| 5 | `feat/fleet-view-lists` | A record's lists as rows: the packages of an image, the workloads that run it | The file grows to about the size of the evidence. Filling it takes seconds for 1,000 images, and a minute for 10,000. In one release with PR 6 |
+| 5 | `feat/fleet-view-lists` | A record's lists as rows: the packages of an image, the workloads that run it | The file stays below the size of the evidence: it holds no `x-vexplain-detail` document. Filling it takes seconds for 1,000 images, minutes for 10,000, and more with large SBOM documents; task 23 measures it. In one release with PR 6 |
 | 6 | `feat/fleet-view-search` | "Which images hold this package?", for the whole fleet. Limits of the hub's API server that were measured with all of it | Perhaps a higher memory limit |
 | 7 | `feat/fleet-view-names` | Images by name and tag instead of a digest, and columns with short titles | Every image is judged once more for each cluster. Rules read presence, exposure and config-secrets untyped until every cluster runs the new collectors |
 | 8 | `feat/fleet-view-dashboards` | A role for dashboards, and the guide for admins with both ways to sign in | Nothing |
@@ -122,6 +122,7 @@ Reading the code for the plan showed seven points that the design left open or g
 | `…/rows/choice.go` | Reads a selector, and finds what it reaches |
 | `…/rows/read.go` | A record's data as rows, read as a stream |
 | `…/rows/list.go` | An answer, from one snapshot |
+| `…/rows/rowdata.go` | Reads a list's entries: their data, counts and resources, and what a caller may see of them |
 | `…/rows/rest.go` | Get and List, the rights, and kubectl's table |
 | `…/rows/fixture_test.go`, `walk_test.go` | Invented records, and the plain walk that every answer is compared with |
 
@@ -946,7 +947,9 @@ Reading the code for the plan showed seven points that the design left open or g
 
 **Files:**
 - Create: `internal/apiserver/fleet/rows/read.go`
-- Modify: `internal/collector/records/data.go`
+- Modify: `internal/collector/records/data.go`; `internal/evidenceschema/table.go` and `table_test.go`, for `Segs`,
+  `List.Withheld`, and the error where two lists or fields have one path; triage's
+  `schema/ch.bedag.vexplain.triage.v1alpha1.json` and its `server.go`, which embeds it with `go:embed`
 - Test: `internal/apiserver/fleet/rows/{read,fixture}_test.go`, `internal/collector/records/data_test.go`
 
 **Interfaces:**
@@ -992,15 +995,17 @@ Reading the code for the plan showed seven points that the design left open or g
 ### Task 17: The tables of a type
 
 **Files:**
+- Create: `internal/apiserver/fleet/rows/choice.go`
 - Modify: `internal/apiserver/fleet/rows/file.go`, `follower.go`, `declarations.go`
-- Test: `internal/apiserver/fleet/rows/tables_test.go`, `follower_test.go`
+- Test: `internal/apiserver/fleet/rows/tables_test.go`, `follower_test.go`, `file_test.go`
 
 **Interfaces:**
 - Produces, inside the package:
   - `declared.table evidenceschema.Table` and `declared.noTable string`, the reason why a type has none, from every
     schema that the hub holds of the type, in the order of the heartbeats' names;
   - `func fingerprint(t evidenceschema.Table) string`: a digest of the lists, and of their fields' paths and forms.
-    Titles and the marks wide and withheld aren't in it;
+    Titles and the marks wide and withheld aren't in it. `declared.fingerprint` holds it, and
+    `declarations.shapes()` gives the declared types with a version that moves when a fingerprint does;
   - `func (b *batch) put(r record, t evidenceschema.Table, data io.Reader) error`, which writes the rows as it reads
     them. Where the data can't be read, the record stays, without rows and marked so;
   - `func (f *follower) wait(ctx context.Context, types ...declared) (*sql.Tx, error)`: the snapshot also holds all rows
@@ -1017,15 +1022,20 @@ Reading the code for the plan showed seven points that the design left open or g
     times, and another goes on asking. Each snapshot that it gets has a row for every package of the fixture, with its
     name under `packages.name`.
   - `TestATypeThatNobodyDeclaresHasNoRows`: with its last heartbeat, its tables go. With a silent collector, they stay.
-  - `TestARecordThatCantBeReadHoldsNothingUp`: the fixture gains `ff66`, which runs in `cluster-a` as `team-c/batch` and
-    whose SBOM isn't the gzip that it says. It has no rows, `wait` returns, and its state is Partial, whatever its
-    coverage.
+  - `TestARecordThatCantBeReadHoldsNothingUp`: the test's own records gain `ff66`, not `fixture()`,
+    which runs in `cluster-a` as `team-c/batch` and whose SBOM isn't the gzip that it says. It has no rows, `wait`
+    returns, and its state is Partial, whatever its coverage.
   - `TestAnAuthorsNamesAreNoSQL` (review focus 4): a schema with the fields `a"b`, `x'); DROP TABLE records;--`, `50%`
     and `select` gives rows that hold each value under its own field.
   - `TestAStartMakesOnlyWhatDiffers` also counts rows: nothing is made again at an unchanged fingerprint.
 - [ ] **Step 2: Run them and see them fail:** `go test -race ./internal/apiserver/fleet/rows/`
-- [ ] **Step 3: Implement.** Each list is a table, with a column for each field. A list's row names the row that it lies
-  in, and repeats none of its values.
+- [ ] **Step 3: Implement.** The file holds `types(id, name, fingerprint)`, `records.fields` (the fingerprint that a
+  record's rows were made with) and `records.unreadable`. Each list is a table `l<type id>_<list>`, with a column
+  `c<i>` for each field and `n<j>` for each count. A list's row names the row that it lies in, and repeats none of its
+  values. The worker aligns the file with the declarations at the start of each change: it drops the tables of a type
+  whose fields changed, and makes the records that the file names as made with other fields again. This deviates from
+  the design's F5, which asked for the tables to be made at once. The first align waits for the first list of the
+  heartbeats, so that a start never drops every table against declarations that are still empty.
 - [ ] **Step 4: Run them and see them pass,** with the same command
 - [ ] **Step 5: Commit**: `feat: keep the rows of every type's lists`
 
@@ -1033,7 +1043,7 @@ Reading the code for the plan showed seven points that the design left open or g
 
 **Files:**
 - Modify: `internal/apiserver/fleet/rows/choice.go`, `list.go`, `rest.go`, `walk_test.go`;
-  `api/fleet/v1alpha1/evidencerow_types.go`; `.golangci.yml:201-210`, for `EvidenceRowFields.Fields` and
+  `api/fleet/v1alpha1/evidencerow_types.go`; `.golangci.yml:216`, for `EvidenceRowFields.Fields` and
   `EvidenceRowField.Path`, as for the row's type
 - Test: `internal/apiserver/fleet/rows/list_test.go`, `rest_test.go`; `internal/apiserver/openapi/openapi_test.go`,
   whose rule that the values of a map have a `maxLength` then asks it of strings alone
@@ -1056,10 +1066,12 @@ Reading the code for the plan showed seven points that the design left open or g
 - `choice` gains `each string`. The overview gains the column `Each` after the name.
 - **Paging seam:** `reached` keeps `keep = size+1` records, which assumes that each record gives at least one row.
   With `each`, a record whose list is empty gives none, and a page could end without `Continue` while records remain.
-  Count the records that have at least one matching entry, in SQL, or don't cap. `position` gets `Version` and `Row`
+  What was built is `reach.capped` and a token, `pastTheEnd`: a page may be short or empty and still carry `Continue`,
+  and there is no count in SQL. `position` gets `Version` and `Row`
   back, and `reached` still selects `r.version` for them.
-- **Which resources an entry has:** one with a `kind`, a `namespace` and a `name` of its own is read by them, also
-  inside another entry. One without them has those of the entry around it.
+- **Which resources an entry has,** as spec 3.4 says: an entry that names another object has the record's resources in
+  its namespace, else all of them. An entry with `kind` and `name` but no `namespace` of its own follows the entry
+  around it, so that readBy matches both Deployments.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestTheRowsOfAListAreWhatAPlainWalkFinds`: for every list of every built-in type and each subset of `resource.*`.
@@ -1081,7 +1093,8 @@ Reading the code for the plan showed seven points that the design left open or g
   - `TestATypeWithoutATable`: it has rows without `data`, `-` under `Each`, and `each=items` is a BadRequest that says
     why.
 - [ ] **Step 2: Run them and see them fail:** `go test ./internal/apiserver/...`
-- [ ] **Step 3: Implement.** A table learns its type and list from the first row of the answer.
+- [ ] **Step 3: Implement.** A table learns its type and list from the first row of the answer, so an empty page that
+  carries `Continue` has no column definitions, and an empty whole answer has the fixed columns alone.
 - [ ] **Step 4: Run them and see them pass,** with the same command
 - [ ] **Step 5: Commit**: `feat: make each entry of a record's list a row`
 

@@ -117,7 +117,9 @@ data:
 ```
 
 - **`data` has the record's own shape,** with the one entry in place of its list, and the single values around it. The
-  record's other lists of objects are left out, and `counts` says how long they are.
+  record's other lists of objects are left out. `counts` holds the length of each list that lies directly in each row
+  up the chain, so that a pod's row counts its containers. A record's own row, with no `each`, has its own fields in
+  `data` and the counts of its lists.
 - **The number** counts the record's entries of that list, also where the list lies inside another one. The row of a
   subject without a record is named after the subject **[call]**.
 
@@ -159,8 +161,13 @@ data:
   and not by that of another workload with the same image.
 - **An entry that names another object** has those of the record's resources that share its namespace, or all of them
   where none does **[call]**. So it is with the workload of a custom controller, whose pods are the resources.
-- **An entry of a list inside another one** that names no object itself follows the entry around it, as a pod follows
-  its workload **[call]**.
+- **Only an entry's own single values, named exactly `kind`, `namespace` and `name`,** name an object. An entry with
+  a `kind` and a `name` but no `namespace` follows the entry around it, as a pod follows its workload **[call]**, so
+  that a record that says what reads a ConfigMap matches both Deployments.
+- **A caller without the right to withheld fields** doesn't narrow by a `kind`, `namespace` or `name` that the schema
+  withholds, as it can't see them. So one entry can have different resources for two callers, and a selector on
+  `resource.*` can find different entries. Nothing leaks, since each caller only gets what it may read. No built-in
+  type is affected, as none withholds one of the three.
 - **Any other row has its record's resources,** and its subject too where that is a Kubernetes object.
 - **A record that names no resource,** such as an SBOM, has those that other records name for its subject.
 
@@ -216,6 +223,9 @@ well.
   part of the rows.
 - **A page and a whole answer are also bounded in bytes** **[call]**. As many whole answers at once as the install lets
   in, 16 today, have to fit the hub's memory beside evidence and results. If they don't, the 10,000 goes down.
+- **A page may be short, or empty, and still carry `continue`.** A page stops at its size or its bytes, whichever comes
+  first, and records whose lists give no matching entry add nothing, so the end of the answer is only known when the
+  token no longer comes.
 - **The order is fixed** **[call]**: by the record's name, then by the entry's number, and last the missing subjects.
 - **A record that changes between two pages is read again from its first entry** **[call]**. So an entry can come twice,
   and one that was there all along never goes missing. The continue token names the record, so it outlives a restart.
@@ -231,7 +241,8 @@ well.
 - **A list of `key` and `value` pairs is one map,** as OpenTelemetry writes attributes: `team=payments,tier=web`.
 - **What the reading can't follow is one column that holds its JSON,** such as a `oneOf`, an object with `patternProperties` and a `$ref` that can't be followed. What a record holds beyond
   its schema isn't shown **[call]**.
-- **A type has the same columns in every answer,** so that pages print as one table.
+- **A type has the same columns in every answer that has rows,** so that pages print as one table. A page without a
+  row, though it carries `continue`, has no columns, and an answer without a row has the fixed columns alone.
 - **A type with more than 1,000 columns is read as one without a schema** (section 4.4). SQLite takes 2,000.
 
 ### 4.2 What an author can add
@@ -449,7 +460,12 @@ Measured on a laptop with invented data:
 | 1,000 | 186,000 | 3.6 s | 70 MB, 79 MB | 0.2 to 13 ms |
 | 10,000 | 1,924,000 | 62 s | 680 MB, 800 MB | 0.4 to 33 ms |
 
-So a start without the file costs a big fleet a minute in which lists fail. **A type's indexes are made after its rows
+The figures come from invented data, with about 190 packages for each image and no platform's document. The file holds
+no `x-vexplain-detail` document, so it stays below the size of the evidence. The fill still reads and decodes all of a
+record's data. So a start without the file costs a big fleet seconds for 1,000 images and minutes for 10,000, more with
+large SBOM documents, in which lists fail; task 23 measures it with real scanner records.
+
+**A type's indexes are made after its rows
 when its tables are filled from nothing** **[call]**: with the indexes there from the start, the same fills took 8.6 and
 178 seconds.
 
