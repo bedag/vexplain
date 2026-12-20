@@ -411,42 +411,48 @@ func TestAWaitGivesUp(t *testing.T) {
 	})
 }
 
+// Evidence and results never wait for the rows: nothing of the rows takes a lock of the store, and the store's feed
+// never waits for the follower. So writes end while the follower can take nothing in, and while the rows' file is full;
+// a write that waited for either would never end, and the test would time out.
 func TestWritesNeverWaitForTheRows(t *testing.T) {
 	eachStore(t, storeOptions, func(t *testing.T, s store.Store) {
-		// Another connection holds the file's write lock.
+		// A list holds a snapshot of the file, another connection its write lock, and the follower's mutex is held, so
+		// that its reader notes no change and its worker makes no row.
 		path := filepath.Join(t.TempDir(), rowsFile)
 		f := newTestFollower(s, path, maxTestBytes)
 		f.patience = 200 * time.Millisecond
 		start(t, f)
 		requireEqual(t, f, s)
+		snapshot, err := f.wait(t.Context())
+		require.NoError(t, err)
 		db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate")
 		require.NoError(t, err)
 		defer func() { _ = db.Close() }()
 		lock, err := db.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
-		began := time.Now()
-		for n := range 100 {
-			write(t, s, n, 1)
-		}
-		require.Less(t, time.Since(began), time.Second)
+		func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for n := range storeOptions.History + 2*storeOptions.Buffer { // past what the reader's watch holds
+				write(t, s, n, 1)
+			}
+		}()
 		_, err = f.wait(t.Context())
 		require.True(t, apierrors.IsTimeout(err), "%v", err)
+		require.NoError(t, snapshot.Rollback())
 		require.NoError(t, lock.Rollback())
 		f.patience = patience
 		eventuallyEqual(t, f, s)
 
-		// The file is full.
+		// The file is full. A wait that waited out its patience would answer a Timeout: a long patience shows that a
+		// full file is said as soon as the follower finds it.
 		f = newTestFollower(s, filepath.Join(t.TempDir(), rowsFile), 32*pageSize)
-		f.patience = 10 * time.Second
+		f.patience = time.Minute
 		start(t, f)
-		began = time.Now()
-		for n := 100; n < 200; n++ {
+		for n := range 100 {
 			write(t, s, n, 30)
 		}
-		require.Less(t, time.Since(began), time.Second)
-		began = time.Now()
 		_, err = f.wait(t.Context())
-		require.Less(t, time.Since(began), time.Second)
 		require.True(t, apierrors.IsServiceUnavailable(err), "%v", err)
 		require.ErrorContains(t, err, "--rows-max-bytes")
 	})

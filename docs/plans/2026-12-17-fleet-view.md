@@ -658,9 +658,10 @@ Reading the code for the plan showed seven points that the design left open or g
     `wait` ends with a file that equals the store.
   - `TestAWaitGivesUp`: with a store whose `Get` hangs, and patience set to 50 ms for the test, the error is a Timeout
     with `RetryAfterSeconds: 1` and the number of records.
-  - `TestWritesNeverWaitForTheRows` (review focus 2): while another connection holds the file's write lock, and again
-    with a full file, 100 creates in the store end within a second. `wait` gives up, with a full file at once and with
-    the name of the flag.
+  - `TestWritesNeverWaitForTheRows` (review focus 2): while a list holds a snapshot, another connection the file's
+    write lock and the test the follower's mutex, more writes than the reader's watch holds end, which they never would
+    if they waited for the rows; then `wait` gives up, and the rows catch up. With a full file and a patience of a
+    minute, `wait` answers ServiceUnavailable, not a Timeout, with the name of the flag. No bound on time.
   - `TestTheNumbersForPrometheus`: `vexplain_rows_missing_records` is 2 while two records wait, and then 0.
     `vexplain_up_to_date_timestamp_seconds{part="rows"}` is meanwhile the time when the longest-waiting record began
     to wait, and then the time of the scrape. Before the first fill is done, it is the time of the start.
