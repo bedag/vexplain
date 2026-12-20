@@ -783,30 +783,46 @@ Reading the code for the plan showed seven points that the design left open or g
   // choice is what a list asks for, read from its field selector.
   type choice struct {
   	evidenceType string // "": the overview
-  	subjectName  string
+  	subjectName  *string
   	resource     struct{ cluster, namespace, kind, name *string }
   	state        func(fleetv1alpha1.EvidenceState) bool
   	missing      bool // state=Missing
+  	// page holds the cursor and the cap, which go into reached: the records and the gaps up to after and afterGap were
+  	// listed before, at most keep of each are held, and summaryOnly holds none.
+  	page struct {
+  		after, afterGap string
+  		none            bool
+  		keep            int
+  		summaryOnly     bool
+  	}
   }
   // choose reads a selector. A type that may refuses is Forbidden, whether there is one of that name or not. Any other
   // error is a BadRequest that says what there is, and of the types only those that may allows.
   // may returns (bool, error), as the authorizer's check does, so choose takes that form or wraps it.
   func choose(s fields.Selector, d *declarations, may func(evidenceType string) (bool, error)) (choice, error)
   // reach is what a choice reaches of its type: the records by their names, each with its state, the subjects without
-  // one by kind, group, cluster, namespace and name, and how many subjects there are in each state.
+  // one by cluster, group, kind, namespace and name, and how many subjects there are in each state. It holds only a
+  // page of the records and of the gaps, and counts the rest: `gaps` is every gap.
   type reach struct {
   	records []standing
-  	missing []playbook.Ref
+  	missing []gap
+  	gaps    int32
   	summary fleetv1alpha1.EvidenceRowSummary
+  }
+  type gap struct { // a playbook.Ref with the file's id
+  	playbook.Ref
+  	id int64
   }
   type standing struct {
   	record
-  	state fleetv1alpha1.EvidenceState
+  	state     fleetv1alpha1.EvidenceState
+  	id        int64 // the file's numbers of the record and of its subject
+  	subjectID int64
   }
   func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time) (reach, error)
   ```
 - Produces, for the tests of this and the next pull requests:
-  - `fixture(t *testing.T) ([]fleetv1alpha1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat)`. The collectors of
+  - `fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat)`. The collectors of
     `cluster-a` and `cluster-b` and the hub's scanner are fresh, and those of `cluster-c` silent:
     - image `aa11` runs in `cluster-a` as the Deployments `team-a/shop` and `team-b/shop` and in `cluster-b` as
       `team-a/shop`, and has a whole SBOM;
@@ -823,18 +839,21 @@ Reading the code for the plan showed seven points that the design left open or g
 
 - [ ] **Step 1: Write the failing tests**
   - `TestAChoiceReachesWhatAPlainWalkFinds`: for every combination of `type`, `state` with `=` and `!=`, `subject.name`
-    and each subset of `resource.*` over the values in the fixture, `reached` gives the same records, states, missing
-    subjects and summary as `walk`.
-  - By name, so that a wrong walk is noticed too:
+    and each subset of `resource.*` over the values in the fixture, a typed choice gives the same whole answer
+    (`answer` against `walk`) and a typeless one the same summary. `state` is combined only with a type.
+  - `TestAChoiceReachesWhatItNames`, by name, so that a wrong walk is noticed too:
     - `resource.cluster=cluster-b,resource.namespace=team-b` reaches nothing, though `aa11` runs in both;
     - `resource.namespace=team-b` reaches the SBOM of `aa11`, and of its presence the record of `cluster-a` alone;
-    - exposure is missing for `cluster-a`'s `team-b/shop` and `team-b/cart`, and not for its `team-a/shop`;
+    - exposure, asked with `resource.cluster=cluster-a`, is missing for `team-b/shop`, and not for
+      `team-a/shop`; it is checked with Contains, since other subjects are gaps too;
     - presence isn't missing for `dd44`, whose SBOM counts as current;
     - one cluster's record is enough: `com.example.pulls.v1alpha1` isn't missing for `aa11`, but is with
       `resource.cluster=cluster-b`.
-  - `TestAChoiceThatMakesNoSense`: `stat=Current`, `cluster=cluster-a`, an unknown type, `state=Fresh`, `state=Missing`
-    without a type, and `subject.name!=x` are each a BadRequest that names what there is. `state!=Current` isn't.
-  - `TestATypeThatTheCallerMayNotGet`: one that exists and one that doesn't give the same Forbidden, which names `get`
+  - `TestAChoiceThatMakesNoSense`: `stat=Current`, `cluster=cluster-a`, an unknown type, `state=Fresh`, `state=Current`
+    or `state!=Current` without a type, and `subject.name!=x` are each a BadRequest that names what there is.
+    `state!=Current` with a type isn't. `each` and `data.<path>` are a BadRequest, "not served yet", until tasks 18
+    and 20. A hub that knows no type says so, and does not say that the caller may read none.
+  - `TestAChoiceOfATypeThatTheCallerMayNotGet`: one that exists and one that doesn't give the same Forbidden, which names `get`
     on `evidencerows/<type>`. The BadRequest for `type=x` names only the types that the caller may get. The run command
     of steps 2 and 4 must name it.
 - [ ] **Step 2: Run them and see them fail:**
@@ -858,15 +877,18 @@ Reading the code for the plan showed seven points that the design left open or g
   ```go
   const (
   	maxRows        = 10000
-  	maxAnswerBytes = 16 << 20 // of the text in an answer's rows; task 23 measures what the hub can hold
+  	maxAnswerBytes = 16 << 20 // of the text in an answer's rows: 16 answers of it fit in the hub's memory
   )
-  // position is where a page ended: a record at a version, and the number of its last row; or a missing subject.
+  // position is where a page ended: a record by its name, or a missing subject by its key. Task 18 adds `Version`
+  // and `Row`, a record at a version and the number of its last row, which `each` needs.
   type position struct {
   	Record  string `json:"r,omitempty"`
-  	Version uint64 `json:"v,omitempty"`
-  	Row     int    `json:"n,omitempty"`
   	Missing string `json:"m,omitempty"`
   }
+  // bounds are the most rows and bytes of an answer.
+  type bounds struct{ rows, bytes int }
+  func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time.Time, limit int64, token string,
+  	b bounds) (*fleetv1alpha1.EvidenceRowList, error)
   ```
 
 - [ ] **Step 1: Write the failing tests**
@@ -881,12 +903,20 @@ Reading the code for the plan showed seven points that the design left open or g
   - `TestPagesAddUpToTheWhole`: with limits of 1, 2 and 3, the pages hold the same rows once each. `cc33`'s record is
     replaced, `aa11`'s is deleted and one is added between two pages: every record that was there all along comes.
   - `TestAPageOutlivesARestart`: the second page comes from rows that were opened again over an empty file.
-  - `TestAnAnswerIsWholeOrAnError`: 10,001 records without a limit are a BadRequest that names `resource.namespace` and
-    `limit`. 10,000 come. Rows of more than `maxAnswerBytes` are the same error, and with a limit the page ends early.
-  - `TestWhatTheHubKnowsNothingOf`: `resource.namespace=nowhere` gives an empty list and a warning.
+  - `TestAnAnswerIsWholeOrAnError`: with small `bounds` instead of 10,001 records, one row more than the bounds allow
+    without a limit is a BadRequest that names `resource.namespace` and `limit`, and the rows that fit come. Rows of
+    more bytes than the bounds are the same error, and with a limit the page ends early.
+  - `TestAPageHoldsAPageOfGapsAndCountsTheRest`: `reached` holds the gaps after the cursor, at most `keep`, and counts
+    every one. The records are held the same way.
+  - `TestWhatTheHubKnowsNothingOf`: `type=...,resource.namespace=nowhere` gives an empty list and a warning. An empty
+    selector gives none, and the overview gives it too.
+  - `TestABadContinueTokenIsABadRequest`, `TestANegativeLimitIsNoLimit` (`limit <= 0` is no limit) and
+    `TestAnAuthorizerThatFailsIsAnErrorForATypeToo`.
   - `TestTheTableOfRecords`: `Subject`, `Resources`, `State`, and with priority 1 `Coverage` and `Age`. A subject with a
-    namespace reads `team-a/Deployment/shop`, and two resources read `cluster-a/team-a/Deployment/shop +1`.
-  - `server_test.go`, `TestAListOfRowsSaysWhenToTryAgain`: behind a hanging store, the answer is 504 with
+    namespace reads `Deployment.apps/team-a/shop` (`registry.SubjectCell`), and two resources read
+    `cluster-a/team-a/Deployment/shop +1`.
+  - `server_test.go`, `TestAListOfRowsSaysWhenToTryAgain`: a list waits for the rows before it reads its selector,
+    so that a type that a heartbeat has just declared is known. Behind a hanging store, the first answer is 504 with
     `Retry-After: 1`. `TestAMisspeltFieldNamesTheOthers`: `stat=Current` through the server gives the BadRequest of
     `choose`.
   - `delegation_test.go`, `TestTheHubAsksForTheRightToEachType` also lists: both accounts get the rows of their one
@@ -903,10 +933,12 @@ Reading the code for the plan showed seven points that the design left open or g
 - Test: `test/e2e/reports_test.go`, after "the workloads of an image that can't be scanned show error, never pass"
 
 - [ ] **Step 1: Write the failing spec** `It("lists the image that can't be scanned as one without a record")`: `kubectl
-  get evidencerows --field-selector type=<the suite's findings type>,state=Missing` shows `sha256:cc33` with the
-  StatefulSet `legacy`, and no image that has a record.
+  get evidencerows --field-selector type=<the suite's findings type>,state=Missing` shows a line with `sha256:cc33`
+  and `<the hub's cluster>/team-a/StatefulSet/legacy`, and none with `ee55` or `dd44`.
 - [ ] **Step 2: Run** `make test-e2e`. Expected: PASS with tasks 13 and 14.
-- [ ] **Step 3: Write the guide's part, commit** (`docs: find what nobody looked at`)**, and open PR 4.**
+- [ ] **Step 3: Write the guide's part, commit** (`docs: find what nobody looked at`)**, and open PR 4.** The guide
+  covers type, state, subject and resources; `each`, `data.<path>` and the search's warning come with the PRs that
+  serve them.
 
 ## PR 5: lists as rows
 
@@ -1022,6 +1054,10 @@ Reading the code for the plan showed seven points that the design left open or g
   }
   ```
 - `choice` gains `each string`. The overview gains the column `Each` after the name.
+- **Paging seam:** `reached` keeps `keep = size+1` records, which assumes that each record gives at least one row.
+  With `each`, a record whose list is empty gives none, and a page could end without `Continue` while records remain.
+  Count the records that have at least one matching entry, in SQL, or don't cap. `position` gets `Version` and `Row`
+  back, and `reached` still selects `r.version` for them.
 - **Which resources an entry has:** one with a `kind`, a `namespace` and a `name` of its own is read by them, also
   inside another entry. One without them has those of the entry around it.
 
