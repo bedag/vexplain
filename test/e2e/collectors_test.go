@@ -230,6 +230,23 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
+	It("counts for each evidence type how many subjects are current", func() {
+		Eventually(func(g Gomega) {
+			out, err := kubectl("", "get", "evidencerows", "-o", "json")
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			var rows fleetv1alpha1.EvidenceRowList
+			g.Expect(json.Unmarshal([]byte(out), &rows)).To(Succeed())
+			current := map[string]int32{}
+			for _, row := range rows.Items {
+				if row.Summary != nil {
+					current[row.Name] = ptr.Deref(row.Summary.Current, 0)
+				}
+			}
+			g.Expect(current).To(HaveKeyWithValue(evidence.TypePresence, BeNumerically(">=", 1)), out)
+			g.Expect(current).To(HaveKeyWithValue(evidence.TypeSBOM, BeNumerically(">=", 1)), out)
+		}).WithTimeout(collectTimeout).Should(Succeed())
+	})
+
 	It("stores an SBOM above 64 KiB gzipped, and kubectl shows its encoding", func() {
 		name := fleetv1alpha1.EvidenceName(evidence.TypeSBOM, linkedImage(), scanner, nil)
 		Eventually(func(g Gomega) {

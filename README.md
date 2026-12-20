@@ -110,6 +110,16 @@ Phase 8 added metrics and alerts: every part tells Prometheus how current its pi
 the agent spends, and the hub's alerts say when the picture can't be trusted. [Metrics](docs/metrics.md) says what to do
 when each fires.
 
+The fleet view shows the hub's evidence as rows. For each evidence type that the caller may read, the overview counts
+how many subjects are current, partial, stale and missing:
+
+```sh
+kubectl get evidencerows
+```
+
+The right to a type is `get` on its row, by the type's name. [The fleet view](docs/fleet-view.md) says what the
+overview counts, and who may read which type.
+
 ## Installing
 
 CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `manager`, `apiserver`, `mcp`, `agent`,
@@ -191,6 +201,8 @@ with `-b`. Run `make help` for every target.
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
 - [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
 - [Metrics](docs/metrics.md), for admins who scrape vexplain, on its [design](docs/design/metrics.md)
+- [The fleet view](docs/fleet-view.md), for the SOC and the admins who give rights to evidence, on its
+  [design](docs/design/fleet-view.md)
 - [Decision records](docs/decisions/README.md)
 - [Implementation plans](docs/plans/), one per phase
 - [AGENTS.md](AGENTS.md), the conventions for contributors and coding agents

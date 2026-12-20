@@ -93,5 +93,10 @@ func tableOf(k Kind) rest.TableConvertor {
 	if k.Columns == nil {
 		return rest.NewDefaultTableConvertor(k.Resource)
 	}
-	return tableConvertor{columns: k.Columns, now: time.Now}
+	return NewTableConvertor(k.Columns)
+}
+
+// NewTableConvertor returns the table convertor of a kind with columns, for a storage of its own.
+func NewTableConvertor(columns []Column) rest.TableConvertor {
+	return tableConvertor{columns: columns, now: time.Now}
 }

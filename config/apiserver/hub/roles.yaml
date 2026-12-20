@@ -17,3 +17,11 @@ rules:
   - get
   - list
   - watch
+# Every evidence type as rows, with get on each type's row. They have no watch.
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - evidencerows
+  verbs:
+  - get
+  - list

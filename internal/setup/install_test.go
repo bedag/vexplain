@@ -1334,6 +1334,7 @@ const (
 	hubEvidences   = "hubevidences"
 	ledgerEntries  = "ledgerentries"
 	heartbeats     = "collectorheartbeats"
+	evidenceRows   = "evidencerows"
 )
 
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
@@ -1389,25 +1390,34 @@ func TestTheAPIServersRunOneReplicaThatRecreates(t *testing.T) {
 			require.EqualValues(t, 1, *deployment.Spec.Replicas, name)
 			require.Equal(t, appsv1.RecreateDeploymentStrategyType, deployment.Spec.Strategy.Type, name)
 
-			var path string
+			// The store, and on the hub the kept store and the rows, each a file of its own on the claim.
+			paths := map[string]string{}
 			for _, arg := range container.Args {
-				if v, ok := strings.CutPrefix(arg, "--sqlite-path="); ok {
-					path = v
-				}
-			}
-			require.NotEmpty(t, path, name)
-			var claim string
-			for _, mount := range container.VolumeMounts {
-				if strings.HasPrefix(path, mount.MountPath+"/") {
-					for _, volume := range pod.Volumes {
-						if volume.Name == mount.Name && volume.PersistentVolumeClaim != nil {
-							claim = volume.PersistentVolumeClaim.ClaimName
-						}
+				for _, flag := range []string{"--sqlite-path", "--kept-sqlite-path", "--rows-sqlite-path"} {
+					if v, ok := strings.CutPrefix(arg, flag+"="); ok {
+						paths[flag] = v
 					}
 				}
 			}
-			require.NotEmpty(t, claim, "%s: no claim is mounted at %s", name, path)
-			require.Contains(t, objects, "PersistentVolumeClaim/"+claim)
+			require.NotEmpty(t, paths["--sqlite-path"], name)
+			if name == hubServer {
+				require.NotEmpty(t, paths["--rows-sqlite-path"], name)
+			}
+			require.Len(t, slices.Compact(slices.Sorted(maps.Values(paths))), len(paths), "%s: %v", name, paths)
+			for _, path := range paths {
+				var claim string
+				for _, mount := range container.VolumeMounts {
+					if strings.HasPrefix(path, mount.MountPath+"/") {
+						for _, volume := range pod.Volumes {
+							if volume.Name == mount.Name && volume.PersistentVolumeClaim != nil {
+								claim = volume.PersistentVolumeClaim.ClaimName
+							}
+						}
+					}
+				}
+				require.NotEmpty(t, claim, "%s: no claim is mounted at %s", name, path)
+				require.Contains(t, objects, "PersistentVolumeClaim/"+claim)
+			}
 
 			require.True(t, *pod.SecurityContext.RunAsNonRoot, name)
 			require.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, pod.SecurityContext.SeccompProfile.Type, name)
@@ -1678,7 +1688,8 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 // of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a
 // verb on them, but the hub's reader on a spoke, which TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
-	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries, heartbeats}
+	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries, heartbeats, evidenceRows,
+		evidenceRows + "/withheld"}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
 		require.Equal(t, streamGrants,
@@ -1716,10 +1727,12 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 		}
 	}
 	hub, spoke := render(t, installHub), render(t, installSpoke)
+	socHub := as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules
 	for _, resource := range []string{hubEvidences, "results", ledgerEntries, heartbeats} {
-		require.Equal(t, readVerbs,
-			verbsOn(as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules, groupHub, resource), resource)
+		require.Equal(t, readVerbs, verbsOn(socHub, groupHub, resource), resource)
 	}
+	// The rows have no watch.
+	require.Equal(t, []string{verbGet, verbList}, verbsOn(socHub, groupHub, evidenceRows))
 	socSpoke := as[rbacv1.ClusterRole](t, spoke["ClusterRole/vexplain-spoke-soc-reader"]).Rules
 	for _, resource := range []string{spokeEvidences, reports, clusterReports} {
 		require.Equal(t, readVerbs, verbsOn(socSpoke, groupSpoke, resource), resource)

@@ -261,7 +261,7 @@ func TestAPIGroupInfoServesEachKindAtItsVersion(t *testing.T) {
 		codecs := serializer.NewCodecFactory(scheme)
 		options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
 			Codec: codecs.LegacyCodec(g.gv)}
-		info, err := registry.APIGroupInfo(g.gv, g.kinds, scheme, codecs, options)
+		info, err := registry.APIGroupInfo(g.gv, g.kinds, nil, scheme, codecs, options)
 		require.NoError(t, err)
 		scopes := map[string]bool{}
 		for resource, s := range info.VersionedResourcesStorageMap[g.gv.Version] {
