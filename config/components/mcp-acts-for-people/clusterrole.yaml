@@ -1,0 +1,29 @@
+# What vexplain-mcp may do for anybody: start and stop Investigations, record and take back Verdicts, and their dry
+# runs. Kubernetes refuses it every other request in a person's name, the group system:masters, and groups beside a
+# ServiceAccount, which Kubernetes knows the groups of. It holds no right of its own to write these kinds, so a request
+# that names nobody fails.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+  name: vexplain-mcp-acts-for-people
+rules:
+# For whoever is signed in: a person with the groups from their token, or a ServiceAccount alone.
+- apiGroups: [authentication.k8s.io]
+  resources: [users, groups]
+  verbs: ["impersonate:user-info"]
+- apiGroups: [authentication.k8s.io]
+  resources: [serviceaccounts]
+  verbs: ["impersonate:serviceaccount"]
+# And only for these requests.
+- apiGroups: [triage.vexplain.bedag.ch]
+  resources: [investigations]
+  verbs: ["impersonate-on:user-info:create", "impersonate-on:user-info:patch",
+          "impersonate-on:serviceaccount:create", "impersonate-on:serviceaccount:patch"]
+- apiGroups: [triage.vexplain.bedag.ch]
+  resources: [verdicts]
+  verbs: ["impersonate-on:user-info:create", "impersonate-on:user-info:delete",
+          "impersonate-on:serviceaccount:create", "impersonate-on:serviceaccount:delete"]

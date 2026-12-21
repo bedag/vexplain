@@ -1,0 +1,38 @@
+# The API server writes who wrote each Investigation and Verdict into the annotation triage.vexplain.bedag.ch/author:
+# who created it, and for a Verdict whoever last changed its spec. A name that a request brings along is overwritten,
+# and an object from before the policy says unknown once it changes. Status updates are a subresource, which the
+# policy doesn't match, so the triage controller's writes keep the author. It needs Kubernetes 1.36, which the hub's
+# cluster has.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: author
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [triage.vexplain.bedag.ch]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [investigations, verdicts]
+  variables:
+  - name: author
+    expression: >-
+      request.operation == 'CREATE' || (request.resource.resource == 'verdicts' && object.spec != oldObject.spec)
+      ? request.userInfo.username
+      : oldObject.metadata.?annotations['triage.vexplain.bedag.ch/author'].orValue('unknown')
+  mutations:
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: >-
+        Object{metadata: Object.metadata{annotations: {'triage.vexplain.bedag.ch/author': variables.author}}}
+---
+# The policy does nothing without its binding, and nothing says so. kustomizeconfig.yaml makes policyName follow the
+# install's prefix.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: author
+spec:
+  policyName: author

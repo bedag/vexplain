@@ -6,10 +6,11 @@ resources:
 - scraper.yaml
 # Components run in their order: scope names the cluster cluster-a, in its OperatorConfig and its Spoke, and puts only
 # the namespaces that the specs label in the collectors' scope; offline gives the vulnerabilities collector and the
-# scanner their settings.
+# scanner their settings; mcp-acts-for-people lets vexplain-mcp write in a person's name, as an admin adds it.
 components:
 - scope
 - ../offline
+- ../../../config/components/mcp-acts-for-people
 # The hub's own tokens live 20 minutes rather than a day, so that the suite renews them, its own cluster's every 10
 # minutes, and each still outlasts the pause of the remote cluster's API server that a spec makes.
 patches:
