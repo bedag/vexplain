@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -506,20 +507,12 @@ func (f *follower) noteLocked(name string, gone bool, since time.Time) {
 // tables those of the declarations, and then, where a batch has room, makes again the rows of records that were made
 // with other fields.
 func (f *follower) work(ctx context.Context) {
-	var failing string // the last error logged, so that a full file isn't logged at every try
-	// The types whose index failed in the pass of a file and a version of the declarations.
-	var (
-		skipped            = map[string]bool{}
-		skipFile, skipDecl uint64
-	)
+	var failing string            // the last error logged, so that a full file isn't logged at every try
+	skipped := map[string]error{} // the types whose index failed since the indexes were last tried all
 	for {
 		w := f.take(ctx)
 		if w.file == nil {
 			return
-		}
-		if w.index && (w.gen != skipFile || w.version != skipDecl) {
-			clear(skipped)
-			skipFile, skipDecl = w.gen, w.version
 		}
 		err := w.file.change(ctx, func(b *batch) error {
 			changed, err := b.align(w.types)
@@ -533,7 +526,16 @@ func (f *follower) work(ctx context.Context) {
 			}
 			if w.index && !changed {
 				made, err := b.index(w.types, skipped)
-				w.indexed = !made
+				if err == nil && !made && len(skipped) > 0 {
+					// Every other type has its indexes: those that failed are tried again after a pause.
+					var errs []error
+					for _, name := range slices.Sorted(maps.Keys(skipped)) {
+						errs = append(errs, skipped[name])
+					}
+					err = errors.Join(errs...)
+					clear(skipped)
+				}
+				w.indexed = err == nil && !made
 				return err
 			}
 			if !changed && !w.fresh && w.stale == 0 {

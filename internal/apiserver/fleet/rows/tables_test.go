@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -565,6 +566,9 @@ func TestAStartEndsARemakeThatStopped(t *testing.T) {
 	require.Zero(t, waiting)
 }
 
+// packageName is the path of a package's name in an SBOM.
+const packageName = "packages.name"
+
 // indexesOfType counts the indexes that the snapshot holds of the type numbered id.
 func indexesOfType(t *testing.T, tx *sql.Tx, id int64) int {
 	t.Helper()
@@ -600,7 +604,7 @@ func TestASearchUsesAnIndex(t *testing.T) {
 		d           declared
 		list, field string
 	}{
-		{sbom, packagesList, "packages.name"},               // a list of the record
+		{sbom, packagesList, packageName},                   // a list of the record
 		{presence, "workloads.pods", "workloads.pods.name"}, // a list inside another
 	} {
 		id, ok := typeID(t, tx, search.d.name)
@@ -838,7 +842,7 @@ func TestAnIndexThatFailsHoldsNoOtherTypeBack(t *testing.T) {
 		return err
 	}))
 
-	skipped := map[string]bool{}
+	skipped := map[string]error{}
 	for made := true; made; {
 		require.NoError(t, f.change(t.Context(), func(b *batch) error {
 			var err error
@@ -846,7 +850,8 @@ func TestAnIndexThatFailsHoldsNoOtherTypeBack(t *testing.T) {
 			return err
 		}))
 	}
-	require.Equal(t, map[string]bool{broken.name: true}, skipped)
+	require.Equal(t, []string{broken.name}, slices.Sorted(maps.Keys(skipped)))
+	require.ErrorContains(t, skipped[broken.name], "malformed JSON")
 	tx, err := f.snapshot(t.Context())
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
@@ -858,4 +863,52 @@ func TestAnIndexThatFailsHoldsNoOtherTypeBack(t *testing.T) {
 		}
 		require.Equal(t, want, indexesOfType(t, tx, id), d.name)
 	}
+}
+
+// A type whose index failed is tried again: once what failed it is gone, its lists answer.
+func TestAFailedIndexIsTriedAgain(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	s := seeded(t, records, beats)
+	path := filepath.Join(t.TempDir(), rowsFile)
+	f := follow(t, s, path)
+	d := sbomNow(t, f)
+	tx, err := f.wait(t.Context(), d)
+	require.NoError(t, err)
+	id, _ := typeID(t, tx, d.name)
+	require.NoError(t, tx.Rollback())
+	settled(t, f)
+	j := slices.IndexFunc(d.table.Lists, func(l evidenceschema.List) bool { return l.Path == packagesList })
+	i := slices.IndexFunc(d.table.Lists[j].Fields, func(fl evidenceschema.Field) bool {
+		return fl.Path == packageName
+	})
+	set := func(db *sql.DB, value string) {
+		_, err := db.ExecContext(t.Context(), fmt.Sprintf(`UPDATE %s SET c%d = ? WHERE c%d IS NOT NULL`,
+			listTable(id, j), i, i), value)
+		require.NoError(t, err)
+	}
+
+	// Without its index, and with a cell that isn't JSON, which fails it.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.ExecContext(t.Context(), `DROP INDEX `+indexName(id, j, i))
+	require.NoError(t, err)
+	set(db, `{`)
+	// A new type begins a pass of the indexes, in which the SBOM's comes first, and fails.
+	const extraType = "com.example.extra.v1alpha1"
+	extra := hubHeartbeat("extra", time.Now(), withSchema(produced(extraType, 0, imageKind),
+		`{"type": "object", "properties": {"x": {"type": "string"}}}`))
+	setBeat(t, s, &extra)
+	require.Eventually(t, func() bool {
+		var n int
+		require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_schema s JOIN types t
+			ON s.name GLOB 'x' || t.id || '_*' WHERE s.type = 'index' AND t.name = ?`, extraType).Scan(&n))
+		return n == 1
+	}, testPatience, 10*time.Millisecond)
+	set(db, `"`+log4jCore+`"`)
+
+	tx, err = f.wait(t.Context(), d)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.Equal(t, singleFields(d.table), indexesOfType(t, tx, id))
 }

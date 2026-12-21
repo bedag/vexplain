@@ -36,8 +36,6 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"k8s.io/klog/v2"
-
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -382,12 +380,13 @@ func lacking(ctx context.Context, tx *sql.Tx, id int64, d declared) (names, stat
 }
 
 // index makes one index that the tables of types lack, the declared types by name, but those in skip; made: it made
-// one, and others may still lack. A type whose index fails goes into skip, so that it holds no other back. A type's
-// indexes come after its rows, since a fill into tables without them is several times faster.
-func (b *batch) index(types map[string]declared, skip map[string]bool) (made bool, err error) {
+// one, and others may still lack. A type whose index fails goes into skip with the error, so that it holds no other
+// back, unless the error ended the transaction or is the file's. A type's indexes come after its rows, since a fill
+// into tables without them is several times faster.
+func (b *batch) index(types map[string]declared, skip map[string]error) (made bool, err error) {
 	for _, name := range slices.Sorted(maps.Keys(types)) {
 		d := types[name]
-		if d.fingerprint == "" || skip[name] {
+		if _, skipped := skip[name]; d.fingerprint == "" || skipped {
 			continue
 		}
 		var id int64
@@ -401,15 +400,25 @@ func (b *batch) index(types map[string]declared, skip map[string]bool) (made boo
 		if len(statements) == 0 {
 			continue
 		}
-		_, err = b.tx.ExecContext(b.ctx, statements[0])
-		if err == nil {
-			return true, nil
+		if _, err := b.tx.ExecContext(b.ctx, `SAVEPOINT x`); err != nil {
+			return false, err
+		}
+		if _, err = b.tx.ExecContext(b.ctx, statements[0]); err == nil {
+			_, err = b.tx.ExecContext(b.ctx, `RELEASE x`)
+			return err == nil, err
 		}
 		if broken(err) || code(err) == sqlite3.SQLITE_FULL || b.ctx.Err() != nil { // the file's fault, not the type's
 			return false, err
 		}
-		klog.FromContext(b.ctx).Error(err, "Can't make an index of the rows", "type", name)
-		skip[name] = true
+		// Where SQLite rolled back the whole transaction, as it may after an error of memory or I/O, the savepoint
+		// is gone with it, and the change fails.
+		if _, rollback := b.tx.ExecContext(b.ctx, `ROLLBACK TO x`); rollback != nil {
+			return false, err
+		}
+		if _, err := b.tx.ExecContext(b.ctx, `RELEASE x`); err != nil {
+			return false, err
+		}
+		skip[name] = fmt.Errorf("can't make an index of %s: %w", name, err)
 	}
 	return false, nil
 }
