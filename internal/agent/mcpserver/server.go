@@ -326,7 +326,8 @@ func (s *Server) Handler(verify auth.TokenVerifier, metadata *Metadata) http.Han
 			panic(fmt.Sprintf("the resource %q is no URL: %v", metadata.Resource, err))
 		}
 		options.ResourceMetadataURL = resource.Scheme + "://" + resource.Host + metadataPath
-		mux.Handle("GET "+metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+		// No method in the pattern: the handler answers a browser's preflight (OPTIONS) and refuses the rest itself.
+		mux.Handle(metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 			Resource:               metadata.Resource,
 			AuthorizationServers:   metadata.Issuers,
 			ScopesSupported:        metadata.Scopes,

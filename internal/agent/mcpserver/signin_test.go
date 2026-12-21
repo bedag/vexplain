@@ -63,3 +63,16 @@ func TestWithoutMetadataNothingIsServed(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	require.NotContains(t, response.Header().Get("WWW-Authenticate"), "resource_metadata")
 }
+
+// A browser asks with OPTIONS before it reads the metadata from another origin.
+func TestTheMetadataAnswersAPreflight(t *testing.T) {
+	request := httptest.NewRequest(http.MethodOptions, testMetadataPath, nil)
+	request.Header.Set("Origin", "https://app.example")
+	request.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	response := httptest.NewRecorder()
+	signInHandler().ServeHTTP(response, request)
+
+	require.Equal(t, http.StatusNoContent, response.Code)
+	require.NotEmpty(t, response.Header().Get("Access-Control-Allow-Origin"))
+	require.NotEmpty(t, response.Header().Get("Access-Control-Allow-Methods"))
+}

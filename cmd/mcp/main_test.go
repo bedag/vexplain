@@ -128,6 +128,8 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 func TestTheFileNeedsTheExternalURL(t *testing.T) {
 	for name, external := range map[string]string{
 		"none": "", "http": "http://mcp.example/mcp", "relative": "/mcp", "other path": "https://mcp.example/other",
+		"query": "https://mcp.example/mcp?a=b", "fragment": "https://mcp.example/mcp#x",
+		"userinfo": "https://me@mcp.example/mcp",
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := run(t.Context(), func() (*rest.Config, error) {
@@ -139,4 +141,8 @@ func TestTheFileNeedsTheExternalURL(t *testing.T) {
 			require.ErrorContains(t, err, "--external-url")
 		})
 	}
+}
+
+func TestScopesAreTrimmed(t *testing.T) {
+	require.Equal(t, []string{"openid", "profile"}, splitScopes("openid, profile,,"))
 }

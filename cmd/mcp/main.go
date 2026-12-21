@@ -168,7 +168,8 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	if o.authenticationConfig != "" {
 		if external, err := url.Parse(o.externalURL); err != nil || external.Scheme != "https" || external.Host == "" ||
-			external.Path != "/mcp" {
+			external.Path != "/mcp" ||
+			external.RawQuery != "" || external.Fragment != "" || external.User != nil {
 			return errors.New("--external-url must be the https URL of /mcp, such as https://vexplain-mcp.example/mcp, " +
 				"with --authentication-config")
 		}
@@ -242,7 +243,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 			return fmt.Errorf("read the identity providers: %w", err)
 		}
 		metadata = &mcpserver.Metadata{Resource: o.externalURL, Issuers: providers.Issuers(),
-			Scopes: strings.Split(o.oauthScopes, ",")}
+			Scopes: splitScopes(o.oauthScopes)}
 	}
 	// The server serves /mcp to a request with a token, and the metadata of where to sign in to anybody.
 	if err := mgr.Add(&serving.Server{
@@ -257,4 +258,15 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	}
 	setupLog.Info("Starting vexplain-mcp", "address", o.bindAddress)
 	return mgr.Start(ctx)
+}
+
+// splitScopes returns the comma-separated scopes without the blanks around them, and without empty entries.
+func splitScopes(list string) []string {
+	var scopes []string
+	for scope := range strings.SplitSeq(list, ",") {
+		if scope = strings.TrimSpace(scope); scope != "" {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
 }
