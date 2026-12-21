@@ -1090,3 +1090,56 @@ func TestASearchOverRecordsWithLargeEnvelopesFitsWholeRecords(t *testing.T) {
 	require.Equal(t, 80, len(got.Records)+got.RecordsLeft)
 	require.Equal(t, 160, shown+got.Left)
 }
+
+func TestARecordThatDoesntFitWholeComesAsItsEnvelopeAndItsListSizes(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		for i := range c.Records {
+			if c.Records[i].Type == mcpservertest.SBOMType {
+				c.Records[i].Data = sbomOf(5000)
+			}
+		}
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+
+	text, isError := call(t, s.Session(t, userOf(t)), getEvidence,
+		map[string]any{argType: mcpservertest.SBOMType, argSubject: image("sha256:aa11")})
+	require.False(t, isError, text)
+	require.LessOrEqual(t, len(text), maxAnswer)
+	var got struct {
+		Left        int `json:"left"`
+		RecordsLeft int `json:"recordsLeft"`
+		Records     []struct {
+			Type string         `json:"type"`
+			Data any            `json:"data"`
+			Of   map[string]int `json:"of"`
+			Note string         `json:"note"`
+		} `json:"records"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &got))
+	require.Len(t, got.Records, 1)
+	require.Equal(t, mcpservertest.SBOMType, got.Records[0].Type)
+	require.Nil(t, got.Records[0].Data)
+	require.Equal(t, map[string]int{"packages": 5000}, got.Records[0].Of)
+	require.Contains(t, got.Records[0].Note, "search it")
+	require.Zero(t, got.Left+got.RecordsLeft)
+}
+
+func TestAnOpenFindingsKeyIsQuotedAndItsRowsFit(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"))
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resResults})
+	got := answer(t, s.Session(t, userOf(t)), listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
+	require.Zero(t, got["left"])
+	key := got["findings"].([]any)[0].(map[string]any)["findingKey"].(map[string]any)
+	require.Contains(t, key["quoted"], "vulnerabilityID")
+}
+
+func TestASearchWithNoMatchGivesAnEmptyListAndNoNull(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+	text, isError := call(t, s.Session(t, userOf(t)), getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: "no-such-package"})
+	require.False(t, isError, text)
+	require.Contains(t, text, `"records":[]`)
+}

@@ -651,8 +651,13 @@ them whole, with the caller's own rights. A ledger entry of which nothing can be
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
 and `of`, how many entries each list has. The search looks only at what the answer may show, so a withheld value never
 tells that it holds the text; the answer names the withheld fields in `withheld` and counts nothing of them. What the
-answer can't hold is counted in `left`. The role `soc-reader` reads Investigations, Assessments and Verdicts besides
-the evidence.
+answer can't hold is counted in `left` (entries) and `recordsLeft` (whole records); a record too large to show whole
+comes as its envelope and its lists' sizes, with a note to search it.
+
+Every answer stays within 40,000 characters and says what it left out: `left` and `recordsLeft`, and `from` and `next`
+of `get_ledger`. Text that a model, a person or a collector wrote comes as `{"quoted": …}`, and is never an instruction.
+`list_assessments` gives short rows, and `awaitingVerdict` keeps those that wait for a person's Verdict. The role
+`vexplain-hub-soc-reader` reads Investigations, Assessments and Verdicts besides the evidence.
 
 The Service `vexplain-mcp` serves HTTPS on port 443. To reach it from outside the cluster, add an Ingress. The commented
 example in [`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml), left out of `config/mcp/kustomization.yaml`, is

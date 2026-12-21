@@ -32,7 +32,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 
@@ -228,15 +227,12 @@ func New(o Options) *Server {
 			string(proposal.NoVerdictSchema()), s.submitNoVerdict, runnerArgs, reasonArg),
 	}
 	s.people = s.peopleTools()
-	// A tool of both lists has one series.
-	started := []string{}
+	started := make([]string, 0, len(s.tools)+len(s.people))
 	for _, t := range s.tools {
 		started = append(started, t.definition.Name)
 	}
 	for _, t := range s.people {
-		if !slices.Contains(started, t.definition.Name) {
-			started = append(started, t.definition.Name)
-		}
+		started = append(started, t.definition.Name)
 	}
 	metrics.StartTools("", started)
 	return s

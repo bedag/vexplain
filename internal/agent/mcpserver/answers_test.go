@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 )
 
 func TestAnAnswerStopsAtWholeRows(t *testing.T) {
@@ -54,3 +56,29 @@ func TestTextOfOthersIsQuoted(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"quoted":{"abcd":["abcd",12345678901234567890,true]}}`, string(got))
 }
+
+func TestTwoKeysThatBecomeOneKeepTheFirst(t *testing.T) {
+	// "a" sorts before "a" with a zero-width space, which is stripped to "a".
+	for range 20 {
+		got := stripped(map[string]any{"a\u200b": "second", "a": "first"})
+		require.Equal(t, map[string]any{"a": "first"}, got)
+	}
+}
+
+func TestAnAssessmentViewPastAnAnswerGivesUpItsProperties(t *testing.T) {
+	props := map[string]string{}
+	for i := range 3000 {
+		props[strings.Repeat("k", 20)+string(rune('a'+i%26))+strings.Repeat("v", i%7)+json2(i)] = strings.Repeat("v", 20)
+	}
+	a := triagev1alpha1.Assessment{}
+	a.Status.Proposal = &triagev1alpha1.Proposal{Message: "m", Properties: props}
+	view, err := assessmentView(a)
+	require.NoError(t, err)
+	raw, err := json.Marshal(view)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(raw), maxAnswerChars)
+	require.Contains(t, string(raw), `"propertiesLeft":3000`)
+}
+
+// json2 returns i as text.
+func json2(i int) string { raw, _ := json.Marshal(i); return string(raw) }

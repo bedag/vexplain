@@ -19,6 +19,8 @@ package mcpserver
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -87,9 +89,13 @@ func stripped(v any) any {
 			v[i] = stripped(v[i])
 		}
 	case map[string]any:
+		// Two keys can become one once their invisible characters are out: the first in the order of the keys is kept.
 		out := make(map[string]any, len(v))
-		for k, e := range v {
-			out[stripped(k).(string)] = stripped(e)
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			clean := stripped(k).(string)
+			if _, taken := out[clean]; !taken {
+				out[clean] = stripped(v[k])
+			}
 		}
 		return out
 	}
@@ -197,6 +203,21 @@ func assessmentView(a triagev1alpha1.Assessment) (any, error) {
 			proposal["claims"] = quote(kept)
 			if left > 0 {
 				proposal["claimsLeft"] = left
+			}
+		}
+	}
+	// A last guard: properties are a model's or a person's map of any size, so past an answer they give way to counts.
+	if raw, err := json.Marshal(view); err == nil && len(raw) > maxAnswerChars {
+		for _, part := range []string{"proposal", "verdict"} {
+			if m, ok := status[part].(map[string]any); ok {
+				if p, ok := m["properties"].(quoted); ok {
+					n := 0
+					if props, ok := p.Quoted.(map[string]any); ok {
+						n = len(props)
+					}
+					delete(m, "properties")
+					m["propertiesLeft"] = n
+				}
 			}
 		}
 	}

@@ -185,7 +185,8 @@ func (s *Server) peopleTools() []personTool {
 		personal(s, toolGetEvidence, "Read the hub's records of a type about a subject, without their details, such "+
 			"as an SBOM's documents, and without the fields that the type withholds. With search, give the entries of the "+
 			"record's lists that hold the text, in place of the data: a record can hold thousands of entries. "+
-			"What an answer can't hold is counted, entries in left and whole records in recordsLeft.",
+			"What an answer can't hold is counted: whole records in recordsLeft, and with a search entries in left. A "+
+			"record too large to show whole comes as its envelope and the sizes of its lists, with a note.",
 			peopleGetEvidenceArg, right{verbList, fleetGroup, "hubevidences"}, nil, s.getEvidence),
 	}
 }
@@ -234,7 +235,7 @@ type listArgs struct {
 type openFinding struct {
 	Name       string                 `json:"name"`
 	Subject    triagev1alpha1.Subject `json:"subject"`
-	FindingKey map[string]string      `json:"findingKey,omitempty"`
+	FindingKey *quoted                `json:"findingKey,omitempty"`
 	Warn       int                    `json:"warn"`
 	Clusters   int                    `json:"clusters"`
 	Namespaces int                    `json:"namespaces"`
@@ -259,12 +260,18 @@ func (s *Server) listOpenFindings(ctx context.Context, args listArgs) (any, erro
 	found := struct {
 		Findings []openFinding `json:"findings"`
 		Total    int           `json:"total"`
+		Left     int           `json:"left"`
 	}{Findings: []openFinding{}, Total: len(open)}
 	for _, c := range open[:min(len(open), limitOf(args.Limit))] {
-		found.Findings = append(found.Findings, openFinding{Name: c.Name(), Subject: c.Subject, FindingKey: c.FindingKey,
-			Warn: c.Results.Warn, Clusters: c.Results.Clusters, Namespaces: c.Results.Namespaces,
-			Resources: c.Results.Resources, Since: c.Since})
+		f := openFinding{Name: c.Name(), Subject: c.Subject, Warn: c.Results.Warn, Clusters: c.Results.Clusters,
+			Namespaces: c.Results.Namespaces, Resources: c.Results.Resources, Since: c.Since}
+		if len(c.FindingKey) > 0 { // a collector's data
+			k := quote(c.FindingKey)
+			f.FindingKey = &k
+		}
+		found.Findings = append(found.Findings, f)
 	}
+	found.Findings, found.Left = fit(found.Findings, answerAround)
 	return found, nil
 }
 
@@ -456,7 +463,12 @@ type peopleRecord struct {
 	Data    *quoted             `json:"data,omitempty"`
 	Matches map[string][]quoted `json:"matches,omitempty"`
 	Of      map[string]int      `json:"of,omitempty"`
+	Note    string              `json:"note,omitempty"`
 }
+
+// tooLarge is the note of a record that doesn't fit an answer whole: its envelope and the sizes of its lists stand in
+// for its data.
+const tooLarge = "too large to show whole: search it"
 
 // holdsText says whether a value of entry, not a key, holds the lower-case text.
 func holdsText(entry any, lower string) bool {
@@ -490,8 +502,9 @@ func searched(data json.RawMessage, text string) (map[string][]quoted, map[strin
 
 // getEvidence returns the hub's records of the type about the subject, through the reader that the case tools read
 // through. With a search it gives, of the records that hold a match, the matching entries of their lists, in place of
-// their data. What doesn't fit an answer is counted: left holds the entries and recordsLeft the records, whole,
-// that it leaves out.
+// their data. What doesn't fit an answer is counted: recordsLeft holds the records, whole, that it leaves out, and
+// left, with a search, the entries. A record whose data alone doesn't fit is shown without it: its envelope, the
+// sizes of its lists and a note say so.
 func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error) {
 	served, ok, err := s.o.Evidence.Type(args.Type)
 	switch {
@@ -517,6 +530,7 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 	}
 	around, _ := json.Marshal(found)
 	around = append(around, make([]byte, answerAround)...)
+	var whole []wholeRecord     // without a search: the records, in order
 	var withMatches [][]matched // for a search: the matches of each record that has any, in order
 	for _, r := range records {
 		// A search reads what is shown: a match in a withheld value would tell that the value holds the text.
@@ -528,7 +542,7 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 		shown := peopleRecord{envelope: *envelopeOf(r, maxShownResources)}
 		if args.Search == "" {
 			shown.Data = ptr.To(quote(data))
-			found.Records = append(found.Records, shown)
+			whole = append(whole, wholeRecord{shown, data})
 			continue
 		}
 		var matches map[string][]quoted
@@ -547,13 +561,29 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 		withMatches = append(withMatches, entries)
 	}
 	if args.Search == "" {
-		found.Records, found.Left = fit(found.Records, len(around))
+		used := len(around)
+		for _, w := range whole {
+			raw, _ := json.Marshal(w.record)
+			if used+len(raw)+1 > maxAnswerChars {
+				// Not shown whole, a record still shows that it exists and how long its lists are: an empty answer would
+				// read as "nothing there".
+				w.record.Data, w.record.Note = nil, tooLarge
+				_, w.record.Of = searched(w.data, "")
+				raw, _ = json.Marshal(w.record)
+			}
+			if used+len(raw)+1 > maxAnswerChars {
+				found.RecordsLeft++
+				continue
+			}
+			used += len(raw) + 1
+			found.Records = append(found.Records, w.record)
+		}
 		return found, nil
 	}
 	// Whole records, an envelope with its matches, in order, until an envelope or a match doesn't fit: what is after
 	// it is counted, the records in recordsLeft and the entries in left.
 	used, full := len(around), false
-	var shown []peopleRecord
+	shown := make([]peopleRecord, 0, len(withMatches))
 	for i, entries := range withMatches {
 		r := found.Records[i]
 		raw, _ := json.Marshal(r)
@@ -581,6 +611,12 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 	}
 	found.Records = shown
 	return found, nil
+}
+
+// wholeRecord is a record of an answer without a search, and its data as it is shown.
+type wholeRecord struct {
+	record peopleRecord
+	data   json.RawMessage
 }
 
 // matched is one match of a search: the entry of a record's list. Its fields are exported for the count of what it
