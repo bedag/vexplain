@@ -104,7 +104,8 @@ spends tokens only for an Investigation. [Running the triage plane](docs/triage.
 What the triage plane decides reaches the reports as evidence: the triage collector delivers the cases about each
 subject, and a playbook's triage rule reads them, as the sample playbook `container-cves` does. A report then shows
 each finding decided, by a person or by an agent's fail that counts at once, awaiting a person's review, being
-investigated, or without a verdict. The agent doesn't learn from earlier decisions yet.
+investigated, or without a verdict. The agent doesn't learn from earlier decisions yet. An analyst's own agent can look a vulnerability up and see the state of
+its cases, and what the answer can't tell ([Look a vulnerability up](docs/triage.md#look-a-vulnerability-up)).
 
 Phase 8 added metrics and alerts: every part tells Prometheus how current its picture is, what the results count and what
 the agent spends, and the hub's alerts say when the picture can't be trusted. [Metrics](docs/metrics.md) says what to do

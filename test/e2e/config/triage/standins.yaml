@@ -72,6 +72,20 @@ subjects:
   name: e2e-reviewer
   namespace: vexplain-hub
 ---
+# find_cases lists results and Assessments, which this role grants.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-reviewer-soc-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-hub-soc-reader
+subjects:
+- kind: ServiceAccount
+  name: e2e-reviewer
+  namespace: vexplain-hub
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

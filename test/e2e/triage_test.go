@@ -323,6 +323,19 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 				HaveField("Outcome", triagev1alpha1.OutcomePass),
 				HaveField("Message", HavePrefix("Checked against the distribution's advisory")))))
 		}).WithTimeout(triageTimeout).Should(Succeed())
+
+		By("looking the vulnerability up with find_cases, as a reviewer who may read results and Assessments")
+		var found struct {
+			Playbooks []struct {
+				Playbook string
+				Groups   []struct{ State, Verdict string }
+			}
+		}
+		answer := peopleCall(ctx, "find_cases", map[string]any{"value": vuln})
+		Expect(json.Unmarshal([]byte(answer), &found)).To(Succeed(), answer)
+		Expect(answer).To(ContainSubstring(`"cannotTell"`))
+		Expect(found.Playbooks).To(ContainElement(HaveField("Groups", ContainElement(
+			And(HaveField("State", "Decided"), HaveField("Verdict", "e2e-triage-pass"))))), answer)
 	})
 
 	It("counts what a run used of its model, and the calls of its tools", func() {
@@ -1043,6 +1056,11 @@ func firstRunOf(ctx context.Context, assessment string) []fleetv1alpha1.LedgerEn
 // peopleRead reads the Assessment with vexplain-mcp's people's tool get_assessment, as the ServiceAccount e2e-reviewer,
 // which the suite lets get Assessments, and returns the answer's text.
 func peopleRead(ctx context.Context, name string) string {
+	return peopleCall(ctx, "get_assessment", map[string]any{"name": name})
+}
+
+// peopleCall calls a people's tool of vexplain-mcp as the ServiceAccount e2e-reviewer and returns the answer's text.
+func peopleCall(ctx context.Context, tool string, args map[string]any) string {
 	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", hubNamespace,
 		"--audience", identity.AudienceMCP))
 	Expect(err).NotTo(HaveOccurred())
@@ -1058,8 +1076,7 @@ func peopleRead(ctx context.Context, name string) string {
 			HTTPClient: &http.Client{Transport: bearer{token: strings.TrimSpace(token), next: transport}}}, nil)
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_assessment",
-		Arguments: map[string]any{"name": name}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	Expect(err).NotTo(HaveOccurred())
 	var text bytes.Buffer
 	for _, c := range result.Content {

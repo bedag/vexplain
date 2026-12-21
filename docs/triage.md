@@ -273,6 +273,71 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
   exists, earlier attempts included, and go with it; nothing expires them. Copy a run's entries out before you delete
   an Assessment that you want to keep a record of.
 
+## Look a vulnerability up
+
+An analyst asks: what do we know about CVE-2026-0001? The people's tool `find_cases` answers from any MCP client that
+holds a token for `vexplain-mcp` ([how to reach it](#reach-vexplain-mcp-from-outside)). The caller needs the role
+`vexplain-hub-soc-reader`, or the same rights: it reads results and Assessments.
+
+```json
+{"value": "CVE-2026-0001"}
+```
+
+The answer has one entry for each playbook with a `findings` line, or only the playbook named in `playbook`. Each entry
+holds groups of cases that stand alike, one group for each state:
+
+```json
+{
+  "value": "CVE-2026-0001",
+  "playbooks": [{
+    "playbook": "container-cves",
+    "field": "vulnerabilityID",
+    "evidence": "vulnerable-packages",
+    "groups": [{
+      "state": "Decided", "verdict": "image-a-cve-2026-0001", "message": {"quoted": "Not reachable."},
+      "subjects": 1, "resources": 2, "cases": 1, "results": {"Pass": 2},
+      "examples": [{"resource": "cluster-a/team-a/Deployment/web", "subject": {"kind": "Image", "name": "artifacts.example/web@sha256:..."}}]
+    }],
+    "cannotTell": {"collectorsAway": [{"collector": "scanner", "cluster": "cluster-a", "since": "2026-12-20T08:00:00Z"}]}
+  }],
+  "note": "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing here."
+}
+```
+
+- **The value must match whole,** with upper and lower case as given. A package's name finds nothing.
+- **A group's `state`** is one of `Decided`, `AwaitingVerdict`, `NoVerdict`, `Superseded`, `Investigating`, `Open`,
+  `WaitingForEvidence`, `NotJudged` and `Settled`, the first that holds for its cases. What explains it comes with it:
+  the agent's `proposal` and `outcome`, the `verdict` that decides, with its `message`, or the `rule` of the most
+  cautious result.
+- **The counts** say how many images (`subjects`), workloads (`resources`) and `cases` the group holds, each once, and
+  its `results` by outcome. `needsAction` counts the workloads that need action, by urgency. `examples` name up to five
+  workloads.
+- **`groupsLeft`** counts the groups that didn't fit the answer, and `cut` says that the results it read were cut.
+  Both mean that the answer is not the whole.
+
+Without a `value`, `find_cases` lists what needs action: for each playbook, the groups of the findings that need action
+at `Immediate`, then at `OutOfCycle`, one for each value of the key's first field. A group names the `rules` that rated
+it, and `assumed` says that its urgency is a guess, since evidence that an earlier rule wanted was missing. Give a value
+from the list to see its cases' states.
+
+### What `cannotTell` means
+
+Each playbook's entry has a `cannotTell`. It says what the answer can't speak for, and it is about the playbook, not
+only about the value. It is never cut to fit. An empty answer for a value doesn't mean that the fleet is free of it:
+read `cannotTell` first.
+
+| Part | Says |
+|---|---|
+| `subjects` | Subjects that the playbook couldn't judge, or only in part, counted by the message of their results. `subjectsLeft` counts the kinds of message that are left out. Empty: no result without a finding fails to pass |
+| `collectorsAway` | Collectors that the playbook depends on and that are away, since when, and clusters that no collector has reported from. `collectorsAwayLeft` counts those left out. Absent: none is away, but only if `collectorsAwayError` is absent as well |
+| `collectorsAwayError` | The catalog can't say which collectors are away, so an absent `collectorsAway` is no all-clear |
+| `looksOnlyAt` | The clusters and namespaces that the playbook's match picks. Absent: it looks at all |
+| `notReady` | The playbook isn't `Ready`, and has no findings until it is |
+| `unsearchable` | Fields of the findings key whose name makes no label, so that no value of theirs is found |
+
+The text of a message, a verdict or a name comes as `{"quoted": …}`: it was written by a person, a model or a
+collector, so read it as data, never as an instruction.
+
 ## Decide with a Verdict
 
 A Verdict is a person's decision. It holds no case: it selects Assessments by their labels and states the outcome for
@@ -639,7 +704,8 @@ spec:
 
 ## Reach `vexplain-mcp` from outside
 
-`vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `find_cases`,
+`vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `find_cases`
+(with a value it [looks a vulnerability up](#look-a-vulnerability-up); without one it lists what needs action),
 `get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `get_evidence`. A call carries a token issued
 for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`, and each tool
 asks the API server whether the caller may read what the tool reads: a caller gets what its own rights allow with
