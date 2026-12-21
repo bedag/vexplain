@@ -443,9 +443,11 @@ func TestWritesNeverWaitForTheRows(t *testing.T) {
 		// that its reader notes no change and its worker makes no row.
 		path := filepath.Join(t.TempDir(), rowsFile)
 		f := newTestFollower(s, path, maxTestBytes)
-		f.patience = 200 * time.Millisecond
 		start(t, f)
 		requireEqual(t, f, s)
+		// The short patience is for the wait that times out below, not for the file's opening, which a busy machine
+		// slows; wait alone reads it.
+		f.patience = 200 * time.Millisecond
 		snapshot, err := f.wait(t.Context())
 		require.NoError(t, err)
 		db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate")

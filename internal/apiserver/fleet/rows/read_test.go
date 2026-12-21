@@ -275,6 +275,9 @@ func liveHeap() uint64 {
 }
 
 func TestALargeRecordTakesLittleMemory(t *testing.T) {
+	if underRace {
+		t.Skip("one goroutine streams 64 MiB, in which the race detector finds nothing; the run without it checks the heap")
+	}
 	raw, ok := sdkevidence.Schema(sdkevidence.TypeSBOM)
 	require.True(t, ok)
 	tb := tableOf(t, string(raw))

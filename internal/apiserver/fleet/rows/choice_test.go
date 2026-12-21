@@ -107,7 +107,14 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 	// A resource that is chosen by an empty value finds what has none: a Pod of the core group has no group, an
 	// object of a fleet-wide kind no namespace.
 	resources = append(resources, "resource.namespace=", "resource.kind=Pod,resource.namespace="+teamA)
-	checked := 0
+	// The sweep runs in one goroutine, where the race detector finds nothing and only slows SQLite: under it, every
+	// 13th selector is checked, which walks through every resource as the others change, and the whole sweep runs
+	// without it.
+	stride := 1
+	if underRace {
+		stride = 13
+	}
+	checked, selectors := 0, 0
 	for _, evidenceType := range types {
 		for _, state := range states {
 			if evidenceType == "" && state != "" {
@@ -115,6 +122,9 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 			}
 			for _, subject := range subjects {
 				for _, resource := range resources {
+					if selectors++; selectors%stride != 0 {
+						continue
+					}
 					selector := join(term("type", evidenceType), state, subject, resource)
 					c := w.choose(selector)
 					if evidenceType != "" {
@@ -137,7 +147,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 			}
 		}
 	}
-	require.Greater(t, checked, 1000)
+	require.Greater(t, checked, 1000/stride)
 }
 
 // join joins the terms that are not empty with commas.
