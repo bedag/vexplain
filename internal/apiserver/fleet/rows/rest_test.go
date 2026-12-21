@@ -213,6 +213,7 @@ func TestAnOverviewThatMeetsABrokenFileAsksToTryAgain(t *testing.T) {
 	_, _, err := overview(t, st)
 	require.NoError(t, err)
 
+	settled(t, running.Load()) // an index made meanwhile would change the schema under this test's own read
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	var meta int64
