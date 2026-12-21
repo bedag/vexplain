@@ -35,6 +35,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -312,11 +313,29 @@ type Metadata struct {
 // metadataPath is where the metadata of /mcp is served: the well-known path with the resource's own path after it.
 const metadataPath = "/.well-known/oauth-protected-resource/mcp"
 
-// Handler serves /mcp, stateless: every request carries a token for identity.AudienceMCP, which verify reviews. A
-// TokenReview returns no expiry, so a token without one is taken, and every request is reviewed anew. With metadata,
-// a refusal names where the metadata is, and the metadata is served to anybody; without it, neither is.
+// statelessProtocol is the first protocol of MCP without sessions, in which a server can ask a person within a call.
+const statelessProtocol = "2026-07-28"
+
+// idleSession is how long a session of an older client lives without a request. A restart ends every session, and the
+// client opens a new one.
+var idleSession = time.Hour
+
+// Handler serves /mcp: every request carries a token for identity.AudienceMCP, which verify reviews. A TokenReview
+// returns no expiry, so a token without one is taken, and every request is reviewed anew. A client of statelessProtocol
+// or later is served without a session; any other gets one, which belongs to the caller who opened it, so that the
+// library can ask a person in the older form. With metadata, a refusal names where the metadata is, and the metadata
+// is served to anybody; without it, neither is.
 func (s *Server) Handler(verify auth.TokenVerifier, metadata *Metadata) http.Handler {
-	served := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{Stateless: true})
+	stateless := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{Stateless: true})
+	sessions := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{SessionTimeout: idleSession})
+	served := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Versions are dates, which compare as text. An older client's initialize names no version at all.
+		if r.Header.Get("Mcp-Protocol-Version") >= statelessProtocol {
+			stateless.ServeHTTP(w, r)
+			return
+		}
+		sessions.ServeHTTP(w, r)
+	})
 	options := &auth.RequireBearerTokenOptions{AllowMissingExpiration: true}
 	mux := http.NewServeMux()
 	if metadata != nil {
@@ -360,8 +379,8 @@ Lookups are by whole values: a name, a digest, a CVE's ID. A part of a value fin
 // serverFor returns the MCP server of one request: the case tools and the tools of MCP servers for a caller that is a
 // runner, the people's view for any other caller, and no tool at all when who the caller is can't be told.
 func (s *Server) serverFor(request *http.Request) *mcp.Server {
-	// The capability is stated, so that a caller without tools gets an empty list and no error. A stateless server
-	// can't tell anybody that its list changed.
+	// The capability is stated, so that a caller without tools gets an empty list and no error. The list never
+	// changes within a session, since a session is its opener's.
 	server := mcp.NewServer(&mcp.Implementation{Name: identity.AudienceMCP, Version: prompt.ContractVersion},
 		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 			Instructions: serverInstructions})
@@ -376,19 +395,36 @@ func (s *Server) serverFor(request *http.Request) *mcp.Server {
 		logf.FromContext(request.Context()).Error(err, "Could not list the AgentProfiles, so a caller gets no tools")
 		return server
 	case !isRunner:
-		s.addPeople(server, info)
+		s.addPeople(server)
 		return server
 	}
-	caller := info.UserID
 	for _, t := range s.tools {
 		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return s.call(ctx, caller, t, call.Params.Arguments), nil
+			who, ok := callerOf(call.Extra)
+			if !ok {
+				return s.result(ctx, nil, errNoCaller), nil
+			}
+			return s.call(ctx, who.Name, t, call.Params.Arguments), nil
 		})
 	}
 	if s.o.Forwarder != nil {
-		server.AddReceivingMiddleware(s.forwarding(caller))
+		server.AddReceivingMiddleware(s.forwarding())
 	}
 	return server
+}
+
+// errNoCaller refuses a call whose request names nobody.
+var errNoCaller = gateway.Refuse("the call names no caller")
+
+// callerOf returns who made a request, as its own token says. A session's context keeps its first request's token,
+// and a renewed token may hold other groups, so the caller is never taken from the context.
+func callerOf(extra *mcp.RequestExtra) (identity.Caller, bool) {
+	if extra == nil || extra.TokenInfo == nil || extra.TokenInfo.UserID == "" {
+		return identity.Caller{}, false
+	}
+	who := identity.Caller{Name: extra.TokenInfo.UserID}
+	who.Groups, _ = extra.TokenInfo.Extra["groups"].([]string)
+	return who, true
 }
 
 // runner says whether the caller is a runner: vexplain's own, or the agent of any AgentProfile. It is an error when the

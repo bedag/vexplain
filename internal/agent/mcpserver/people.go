@@ -25,7 +25,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
@@ -217,16 +216,18 @@ func (s *Server) peopleTools() []personTool {
 	}
 }
 
-// addPeople gives the server the people's tools, for the caller that the token names. Without an Authorizer it gives
-// none: a tool that can't ask whether the caller may read would have to take its word for it.
-func (s *Server) addPeople(server *mcp.Server, info *auth.TokenInfo) {
+// addPeople gives the server the people's tools, each for the caller that its call's token names. Without an
+// Authorizer it gives none: a tool that can't ask whether the caller may read would have to take its word for it.
+func (s *Server) addPeople(server *mcp.Server) {
 	if s.o.Authorizer == nil {
 		return
 	}
-	who := identity.Caller{Name: info.UserID}
-	who.Groups, _ = info.Extra["groups"].([]string)
 	for _, t := range s.people {
 		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			who, ok := callerOf(call.Extra)
+			if !ok {
+				return s.result(ctx, nil, errNoCaller), nil
+			}
 			answer, err := t.serve(ctx, who, call.Params.Arguments)
 			count("", t.definition.Name, err)
 			return s.result(ctx, answer, err), nil

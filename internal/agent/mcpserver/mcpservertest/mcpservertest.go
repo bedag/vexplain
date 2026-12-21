@@ -284,24 +284,32 @@ func (s *Served) Token(t *testing.T, user string, groups ...string) string {
 	return token
 }
 
-// bearer adds a token to every request.
+// bearer adds the token that token returns to every request.
 type bearer struct {
-	token string
+	token func() string
 	next  http.RoundTripper
 }
 
 func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
+	r.Header.Set("Authorization", "Bearer "+b.token())
 	return b.next.RoundTrip(r)
 }
 
 // Session connects the SDK's client to the server as the user, with the groups, until the test ends.
 func (s *Served) Session(t *testing.T, user string, groups ...string) *mcp.ClientSession {
 	t.Helper()
-	httpClient := &http.Client{Transport: bearer{token: s.Token(t, user, groups...), next: s.HTTP.Transport}}
+	token := s.Token(t, user, groups...)
+	return s.Connect(t, func() string { return token }, nil)
+}
+
+// Connect connects the SDK's client to the server with the options, such as an older protocol, until the test ends.
+// Each request carries the token that token returns then, so that a test can renew it.
+func (s *Served) Connect(t *testing.T, token func() string, options *mcp.ClientSessionOptions) *mcp.ClientSession {
+	t.Helper()
+	httpClient := &http.Client{Transport: bearer{token: token, next: s.HTTP.Transport}}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(),
-		&mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
+		&mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, DisableStandaloneSSE: true}, options)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	return session

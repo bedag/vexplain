@@ -58,24 +58,28 @@ const recordTimeout = 15 * time.Second
 // readTheAllowedTools is the step that failed when the MCPServers that a profile names can't be read.
 const readTheAllowedTools = "read which tools of MCP servers the profile allows"
 
-// forwarding returns the middleware that serves the tools of MCP servers to the caller, a runner: tools/list names
-// them after the case tools, and a call of a tool that is no case tool is forwarded. They are no tools of the SDK's
-// server, which is made anew for every request: to add them there, every request would ask every MCP server for its
-// tools, which only a list of them needs.
-func (s *Server) forwarding(caller string) mcp.Middleware {
+// forwarding returns the middleware that serves the tools of MCP servers to the caller of each request, a runner:
+// tools/list names them after the case tools, and a call of a tool that is no case tool is forwarded. They are no
+// tools of the SDK's server, which is made anew for every request or session: to add them there, each would ask every
+// MCP server for its tools, which only a list of them needs.
+func (s *Server) forwarding() mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			who, known := callerOf(request.GetExtra())
 			switch method {
 			case methodListTools:
 				result, err := next(ctx, method, request)
-				if listed, isList := result.(*mcp.ListToolsResult); isList && err == nil {
-					listed.Tools = append(listed.Tools, s.forwardedTools(ctx, caller)...)
+				if listed, isList := result.(*mcp.ListToolsResult); isList && err == nil && known {
+					listed.Tools = append(listed.Tools, s.forwardedTools(ctx, who.Name)...)
 				}
 				return result, err
 			case methodCallTool:
 				params, isCall := request.GetParams().(*mcp.CallToolParamsRaw)
 				if isCall && !slices.ContainsFunc(s.tools, func(t tool) bool { return t.definition.Name == params.Name }) {
-					answer, err := s.forward(ctx, caller, params.Name, params.Arguments)
+					if !known {
+						return s.result(ctx, nil, errNoCaller), nil
+					}
+					answer, err := s.forward(ctx, who.Name, params.Name, params.Arguments)
 					return s.result(ctx, answer, err), nil
 				}
 			}
