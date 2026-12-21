@@ -197,50 +197,64 @@ func caseNameOf(playbook string, r fleetv1alpha1.Result) string {
 // cases in groups, as many groups as fit an answer. Without a value it lists what needs action instead. What a
 // playbook can't tell never gives way to the groups, and its lists are bounded, with ...Left counts.
 func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
+	byValue, needed, err := s.lookup(ctx, args)
+	switch {
+	case err != nil:
+		return nil, err
+	case byValue != nil:
+		fitAnswer(byValue)
+		return *byValue, nil
+	}
+	fitAnswer(needed)
+	return *needed, nil
+}
+
+// lookup returns what find_cases answers, with every group: the value's cases by playbook, or without a value what
+// needs action, of which the other is nil.
+func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGroup], *findAnswer[actionGroup],
+	error) {
 	value := strings.TrimSpace(args.Value)
 	if args.Value != "" && value == "" {
-		return nil, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
+		return nil, nil, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
 	}
 	var list configv1alpha1.PlaybookList
 	if err := s.o.Client.List(ctx, &list); err != nil {
-		return nil, s.unavailable(ctx, "list the Playbooks", err)
+		return nil, nil, s.unavailable(ctx, "list the Playbooks", err)
 	}
 	playbooks := slices.DeleteFunc(list.Items, func(p configv1alpha1.Playbook) bool {
 		return p.Spec.Findings == nil || args.Playbook != "" && p.Name != args.Playbook
 	})
 	if args.Playbook != "" && len(playbooks) == 0 {
-		return nil, gateway.Refuse("there is no Playbook %q with a findings line", args.Playbook)
+		return nil, nil, gateway.Refuse("there is no Playbook %q with a findings line", args.Playbook)
 	}
 	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
 	fleet, err := s.readFleet(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if value == "" {
-		answer := findAnswer[actionGroup]{Playbooks: make([]playbookFound[actionGroup], 0, len(playbooks)),
+		answer := &findAnswer[actionGroup]{Playbooks: make([]playbookFound[actionGroup], 0, len(playbooks)),
 			Note: fmt.Sprintf(needsActionNote, maxOutOfCycle)}
 		for i := range playbooks {
 			found, err := s.needingAction(ctx, &playbooks[i], fleet)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			answer.Playbooks = append(answer.Playbooks, found)
 		}
-		fitAnswer(&answer)
-		return answer, nil
+		return nil, answer, nil
 	}
-	answer := findAnswer[caseGroup]{Value: value, Playbooks: make([]playbookFound[caseGroup], 0, len(playbooks)),
+	answer := &findAnswer[caseGroup]{Value: value, Playbooks: make([]playbookFound[caseGroup], 0, len(playbooks)),
 		Note: lookupNote}
 	names := map[string]*quoted{} // by subject, for the call
 	for i := range playbooks {
 		found, err := s.lookUp(ctx, &playbooks[i], value, names, fleet)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		answer.Playbooks = append(answer.Playbooks, found)
 	}
-	fitAnswer(&answer)
-	return answer, nil
+	return answer, nil, nil
 }
 
 // fitAnswer keeps each playbook's groups, in order, as many as fit beside everything else, which counts as if no group

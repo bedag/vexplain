@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bedag/vexplain/internal/agent/ask"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -50,3 +51,6 @@ func (s *Server) AddAsking(name string, question func(context.Context) (ask.Ques
 		},
 	})
 }
+
+// ActingFor returns the client that writes in who's name.
+func (s *Server) ActingFor(who identity.Caller) (client.Client, error) { return s.actingFor(who) }

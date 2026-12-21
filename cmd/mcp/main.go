@@ -81,6 +81,8 @@ type options struct {
 	authenticationConfig string
 	externalURL          string
 	oauthScopes          string
+	// investigationNamespace is where an Investigation goes that a person starts without naming a namespace.
+	investigationNamespace string
 }
 
 func (o *options) addFlags(flags *flag.FlagSet) {
@@ -102,6 +104,8 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"https://vexplain-mcp.example/mcp. Required with --authentication-config.")
 	flags.StringVar(&o.oauthScopes, "oauth-scopes", defaultScopes, "The scopes, comma-separated, that a client is "+
 		"told to ask the identity provider for. No token is refused for lacking one.")
+	flags.StringVar(&o.investigationNamespace, "investigation-namespace", "", "The namespace of the Investigations "+
+		"that people start without naming one. Without it, each call names its namespace.")
 }
 
 func main() {
@@ -233,6 +237,11 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		BuiltinRunner:     identity.ServiceAccountName(o.operatorNamespace, o.builtinRunner),
 		OperatorNamespace: o.operatorNamespace,
 		Clock:             clock.RealClock{},
+		// It writes only in a person's name, from its own configuration, with the manager's mapper, so that no write
+		// asks the discovery.
+		Config:                 mgr.GetConfig(),
+		Mapper:                 mgr.GetRESTMapper(),
+		InvestigationNamespace: o.investigationNamespace,
 	})
 
 	// The manager renews the certificate in its Secret, and the watcher serves the files as they are now.

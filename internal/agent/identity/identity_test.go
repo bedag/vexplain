@@ -49,6 +49,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -613,4 +614,22 @@ func writeFile(t *testing.T, content string) string {
 	path := filepath.Join(t.TempDir(), "authentication.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	return path
+}
+
+// A request in a person's name carries their groups; one in a ServiceAccount's carries its name alone, since Kubernetes
+// knows its groups and refuses any other beside it. Neither carries extras or a UID, which acting for people doesn't
+// grant, and the config it was made from stays as it was.
+func TestImpersonatingNamesThePersonOrTheServiceAccount(t *testing.T) {
+	own := &rest.Config{Host: "https://kubernetes.example", BearerToken: "own"}
+
+	const alice, soc = "idp:alice", "idp:soc"
+	person := identity.Impersonating(own, identity.Caller{Name: alice, Groups: []string{soc}})
+	require.Equal(t, rest.ImpersonationConfig{UserName: alice, Groups: []string{soc}}, person.Impersonate)
+	require.Equal(t, "own", person.BearerToken, "the request carries vexplain-mcp's own token")
+
+	robot := identity.Impersonating(own, identity.Caller{Name: identity.ServiceAccountName("soc", "robot"),
+		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:soc"}})
+	require.Equal(t, rest.ImpersonationConfig{UserName: "system:serviceaccount:soc:robot"}, robot.Impersonate)
+
+	require.Empty(t, own.Impersonate, "the own config acts for nobody")
 }

@@ -50,6 +50,10 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 	require.NoError(t, flags.Parse(nil))
 	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
 		oauthScopes: "openid,profile", builtinRunner: builtinRunner}, o)
+	require.NotNil(t, flags.Lookup("investigation-namespace"), "without a default namespace, each call names one")
+
+	require.NoError(t, flags.Parse([]string{"--investigation-namespace=soc"}))
+	require.Equal(t, "soc", o.investigationNamespace)
 }
 
 // Tokens and cases never travel in the clear: without a certificate vexplain-mcp stops before it asks the cluster for

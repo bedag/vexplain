@@ -16,8 +16,8 @@ limitations under the License.
 
 // Package mcpserver is vexplain-mcp: the MCP server through which an agent does everything for a case. It serves the
 // case, reads the hub's evidence for it, records every step in the run's ledger and takes the agent's submission after
-// checking it. It also gives a person, or a person's assistant, a read-only view of what the caller's own Kubernetes
-// rights allow. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
+// checking it. It also gives a person, or a person's assistant, a view of what the caller's own Kubernetes rights
+// allow, and starts and stops Investigations in the person's name once they said yes in their client. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
 // tool checks its own call. What the server knows is in the Kubernetes API, the hub and the ledger, but for the
 // sessions of clients of an older protocol, which live in the process's memory.
 //
@@ -41,6 +41,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -96,6 +98,13 @@ type Options struct {
 	OperatorNamespace string
 	// Clock gives every entry its time, and tells whether a run's deadline has passed.
 	Clock clock.PassiveClock
+	// Config is vexplain-mcp's own configuration of the Kubernetes API, from which it writes in a person's name, and
+	// Mapper maps the kinds that it writes, so that no write asks the API server's discovery. Without both, nothing
+	// is written.
+	Config *rest.Config
+	Mapper meta.RESTMapper
+	// InvestigationNamespace is where an Investigation goes that a call starts without naming a namespace; "" for none.
+	InvestigationNamespace string
 }
 
 // Server serves the case tools.

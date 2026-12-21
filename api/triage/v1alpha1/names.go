@@ -37,6 +37,10 @@ const (
 	OutcomeLabelNoVerdict = "NoVerdict"
 )
 
+// AnnotationAuthor holds who wrote an Investigation or a Verdict, as the API server's admission policy records it: who
+// created an Investigation, and who last changed what a Verdict says. An object without it reads as unknown.
+const AnnotationAuthor = "triage.vexplain.bedag.ch/author"
+
 // The conditions of the triage plane's records besides kstatus's, and their reasons.
 const (
 	// ConditionInForce says whether something of an Assessment counts, and why.

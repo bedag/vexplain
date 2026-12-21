@@ -73,19 +73,26 @@ func (s *Server) asking(ctx context.Context, request *mcp.CallToolRequest, who i
 	if !canAsk(request.ClientCapabilities()) {
 		return s.result(ctx, unwritten{Manifest: manifest, Command: command, Note: cantAsk}, nil), nil
 	}
-	state := request.Params.RequestState
-	answer, answered := request.Params.InputResponses[confirm].(*mcp.ElicitResult)
-	if !answered || answer == nil {
+	if !answers(request) {
 		q, err := question(ctx)
 		if err != nil {
 			return nil, err
 		}
 		return s.asks(who, tool, q), nil
 	}
+	action := request.Params.InputResponses[confirm].(*mcp.ElicitResult).Action
 	var result *mcp.CallToolResult
 	var err error
-	s.asker.Serially(func() { result, err = s.answered(ctx, state, answer.Action, who, tool, question, write) })
+	s.asker.Serially(func() {
+		result, err = s.answered(ctx, request.Params.RequestState, action, who, tool, question, write)
+	})
 	return result, err
+}
+
+// answers says whether the call carries the person's answer to a question, which asking then serves.
+func answers(request *mcp.CallToolRequest) bool {
+	answer, ok := request.Params.InputResponses[confirm].(*mcp.ElicitResult)
+	return ok && answer != nil
 }
 
 // answered serves the answer to the state, within the Asker's Serially.

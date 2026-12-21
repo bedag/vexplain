@@ -32,12 +32,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -96,15 +101,23 @@ const maxAnswer = 40000
 // libssl is what the searches of the tests look for.
 const libssl = "libssl"
 
-var peopleTools = []string{findCases, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
+var peopleTools = []string{findCases, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence,
+	startInvestigation, getInvestigation, stopInvestigation}
 
-// cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
-// first test needs it, and TestMain stops it.
+// cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it, and that holds the
+// Investigations that they write, with the author's policy, the people's roles and an audit log. vexplain-mcp is a
+// user of its own there, mcp, which the component binds, and bare, which it doesn't: the admin is in system:masters,
+// which the plain impersonation of older clusters lets act for anybody, so a write as the admin would pass without
+// the component. It starts when the first test needs it, and TestMain stops it.
 var cluster struct {
-	once sync.Once
-	env  *envtest.Environment
-	api  client.Client
-	err  error
+	once      sync.Once
+	env       *envtest.Environment
+	api       client.Client
+	mcp, bare *rest.Config
+	mapper    meta.RESTMapper
+	auditLog  string
+	dir       string
+	err       error
 }
 
 func TestMain(m *testing.M) {
@@ -114,6 +127,9 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "stopping the API server:", err)
 			code = 1
 		}
+	}
+	if cluster.dir != "" {
+		_ = os.RemoveAll(cluster.dir)
 	}
 	os.Exit(code)
 }
@@ -136,25 +152,119 @@ func assetsDirectory() string {
 	return ""
 }
 
+// The users that vexplain-mcp is in the API server of the tests: mcpUser as the component's binding names its account.
+const (
+	mcpUser  = "system:serviceaccount:vexplain-hub:vexplain-mcp"
+	bareUser = "system:serviceaccount:vexplain-hub:vexplain-mcp-bare"
+)
+
+// auditPolicy records who wrote what of the triage plane's kinds, and nothing else.
+const auditPolicy = `apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+- level: Metadata
+  resources:
+  - group: triage.vexplain.bedag.ch
+- level: None
+`
+
 // apiServer returns a client of the API server, which it starts once.
 func apiServer(t *testing.T) client.Client {
 	t.Helper()
-	cluster.once.Do(func() {
-		cluster.env = &envtest.Environment{BinaryAssetsDirectory: assetsDirectory()}
-		cfg, err := cluster.env.Start()
-		if err != nil {
-			cluster.err = err
-			return
-		}
-		scheme := runtime.NewScheme()
-		if cluster.err = clientgoscheme.AddToScheme(scheme); cluster.err != nil {
-			return
-		}
-		cluster.api, cluster.err = client.New(cfg, client.Options{Scheme: scheme})
-	})
+	cluster.once.Do(func() { cluster.err = startAPIServer() })
 	require.NoError(t, cluster.err,
 		"start the API server: KUBEBUILDER_ASSETS names its binaries, which `make setup-envtest` fetches")
 	return cluster.api
+}
+
+// startAPIServer starts the API server, with the triage plane's CRDs and the audit log, binds the component's role to
+// mcpUser, applies the author's policy and the people's roles, and waits until the policy writes the author.
+func startAPIServer() error {
+	var err error
+	if cluster.dir, err = os.MkdirTemp("", "mcpserver-audit-"); err != nil {
+		return err
+	}
+	policy := filepath.Join(cluster.dir, "policy.yaml")
+	cluster.auditLog = filepath.Join(cluster.dir, "audit.log")
+	if err := os.WriteFile(policy, []byte(auditPolicy), 0o600); err != nil {
+		return err
+	}
+	cluster.env = &envtest.Environment{
+		BinaryAssetsDirectory: assetsDirectory(),
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "..", "config", "crd", "bases")},
+		ErrorIfCRDPathMissing: true,
+	}
+	cluster.env.ControlPlane.GetAPIServer().Configure().
+		Set("audit-policy-file", policy).Set("audit-log-path", cluster.auditLog)
+	cfg, err := cluster.env.Start()
+	if err != nil {
+		return err
+	}
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return err
+	}
+	if err := triagev1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	httpClient, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	if cluster.mapper, err = apiutil.NewDynamicRESTMapper(cfg, httpClient); err != nil {
+		return err
+	}
+	if cluster.api, err = client.New(cfg, client.Options{Scheme: scheme, Mapper: cluster.mapper}); err != nil {
+		return err
+	}
+	for name, config := range map[string]**rest.Config{mcpUser: &cluster.mcp, bareUser: &cluster.bare} {
+		user, err := cluster.env.AddUser(envtest.User{Name: name}, nil)
+		if err != nil {
+			return err
+		}
+		*config = user.Config()
+	}
+	for _, file := range []string{"components/mcp-acts-for-people/clusterrole.yaml",
+		"components/mcp-acts-for-people/clusterrolebinding.yaml", "mcp/people-roles.yaml", "mcp/author.yaml"} {
+		if err := applyFile(cluster.api, file); err != nil {
+			return err
+		}
+	}
+	// The API server takes a moment to load the policy: a dry run says when it has.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		probe := &triagev1alpha1.Investigation{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "probe"},
+			Spec: triagev1alpha1.InvestigationSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: "probe"}, MaxCases: 1}}
+		if err := cluster.api.Create(context.Background(), probe, client.DryRunAll); err == nil &&
+			probe.Annotations[authorKey] != "" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the author's policy wrote no author within 30 seconds")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// applyFile creates the objects of a YAML file of config, relative to it.
+func applyFile(c client.Client, file string) error {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", file))
+	if err != nil {
+		return err
+	}
+	for doc := range strings.SplitSeq(string(raw), "\n---") {
+		object := &unstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(doc), &object.Object); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		if len(object.Object) == 0 {
+			continue
+		}
+		if err := c.Create(context.Background(), object); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	return nil
 }
 
 // persons serves the case of Default, and lets the people's tools ask the API server what a caller may read.
@@ -176,6 +286,9 @@ func authorizedBy(c client.Client) func(*mcpservertest.Setup) {
 		}
 	}
 }
+
+// clusterRole is the kind of a role that a binding grants.
+const clusterRole = "ClusterRole"
 
 // right is one thing that a person may do.
 type right struct{ verb, group, resource string }
@@ -211,7 +324,7 @@ func grant(t *testing.T, subject rbacv1.Subject, rights ...right) {
 	}
 	require.NoError(t, api.Create(t.Context(), role))
 	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRole, Name: name},
 		Subjects: []rbacv1.Subject{subject}}))
 	who := identity.Caller{Name: subject.Name}
 	if subject.Kind == rbacv1.GroupKind {
@@ -324,7 +437,7 @@ func TestARightByNameIsARightToThatNameAlone(t *testing.T) {
 		Rules: []rbacv1.PolicyRule{{APIGroups: []string{triageGroup}, Resources: []string{resAssessments},
 			ResourceNames: []string{s.Assessment.Name}, Verbs: []string{verbGet}}}}))
 	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRole, Name: name},
 		Subjects: []rbacv1.Subject{user(t)}}))
 	require.Eventually(t, func() bool {
 		ok, err := identity.Allowed(t.Context(), api, identity.Caller{Name: userOf(t)}, verbGet, triageGroup,
@@ -800,8 +913,8 @@ func TestALedgerReadsOnFromAnEntry(t *testing.T) {
 	require.Equal(t, 30, kept+left)
 	require.Equal(t, fmt.Sprintf("ev-%d", kept+1), first["next"])
 
-	rest := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": first["next"]})
-	require.Equal(t, first["next"], rest["entries"].([]any)[0].(map[string]any)["id"])
+	onward := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": first["next"]})
+	require.Equal(t, first["next"], onward["entries"].([]any)[0].(map[string]any)["id"])
 	require.Contains(t, refused(t, person, getLedger,
 		map[string]any{argAssessment: name, argAttempt: 1, "from": "ev-99"}), "ev-99")
 }

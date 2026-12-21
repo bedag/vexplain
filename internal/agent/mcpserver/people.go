@@ -172,15 +172,13 @@ func (s *Server) mayListResults(ctx context.Context) bool {
 // every object. A refusal names every right that the caller lacks. An answer that can't be had is an error and never
 // a yes.
 func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs []right, name string) error {
-	var missing []string
+	asked := make([]access, 0, len(needs))
 	for _, n := range needs {
-		allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, n.verb, n.group, n.resource, "", name)
-		if err != nil {
-			return s.unavailable(ctx, "ask whether the caller may "+n.verb+" "+n.resource, err)
-		}
-		if !allowed {
-			missing = append(missing, n.verb+" "+n.resource+"."+n.group)
-		}
+		asked = append(asked, access{right: n, name: name})
+	}
+	missing, err := s.missing(ctx, who, asked...)
+	if err != nil {
+		return err
 	}
 	if len(missing) > 0 {
 		return gateway.Refuse("the caller may not %s, which this tool reads", strings.Join(missing, " nor "))
@@ -188,9 +186,36 @@ func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs []right
 	return nil
 }
 
+// access is a right in a namespace, "" for a cluster-scoped resource or every namespace, to an object by name, "" for
+// every object.
+type access struct {
+	right
+	namespace, name string
+}
+
+// missing returns what of needs the API server says that the caller may not do, each as verb resource.group, and in
+// the namespace where one is named. An answer that can't be had is an error and never a yes.
+func (s *Server) missing(ctx context.Context, who identity.Caller, needs ...access) ([]string, error) {
+	var missing []string
+	for _, n := range needs {
+		allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, n.verb, n.group, n.resource, n.namespace, n.name)
+		if err != nil {
+			return nil, s.unavailable(ctx, "ask whether the caller may "+n.verb+" "+n.resource, err)
+		}
+		if !allowed {
+			text := n.verb + " " + n.resource + "." + n.group
+			if n.namespace != "" {
+				text += " in " + n.namespace
+			}
+			missing = append(missing, text)
+		}
+	}
+	return missing, nil
+}
+
 // peopleTools returns the people's tools.
 func (s *Server) peopleTools() []personTool {
-	return []personTool{
+	return append([]personTool{
 		personal(s, toolFindCases, "Look a value of a finding up over the fleet, such as a CVE's ID: for each playbook with "+
 			"a findings line, its cases in groups that stand alike, with what explains where they stand, the images, "+
 			"workloads and cases each once, the results by outcome, the workloads that need action, and up to five "+
@@ -215,7 +240,7 @@ func (s *Server) peopleTools() []personTool {
 			"What an answer can't hold is counted: whole records in recordsLeft, and with a search entries in left. A "+
 			"record too large to show whole comes as its envelope and the sizes of its lists, with a note.",
 			peopleGetEvidenceArg, nil, s.getEvidence, right{verbList, fleetGroup, "hubevidences"}),
-	}
+	}, s.investigationTools()...)
 }
 
 // addPeople gives the server the people's tools, each for the caller that its call's token names. Without an

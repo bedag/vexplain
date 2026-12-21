@@ -29,11 +29,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apiserver/pkg/authentication/serviceaccount"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -137,4 +139,17 @@ func Allowed(ctx context.Context, c client.Client, who Caller, verb, group, reso
 // system:serviceaccount:<namespace>:<name>.
 func ServiceAccountName(namespace, name string) string {
 	return serviceaccount.MakeUsername(namespace, name)
+}
+
+// Impersonating returns a copy of cfg whose requests act for who: a person with the groups from their token, or a
+// ServiceAccount by its name alone, since Kubernetes knows its groups and refuses any other beside it. It sets neither
+// extras nor a UID, which the right to act for people doesn't grant. A caller without a name makes a config that acts
+// for nobody, whose requests run as cfg's own account: a caller of this refuses such a caller first.
+func Impersonating(cfg *rest.Config, who Caller) *rest.Config {
+	acting := rest.CopyConfig(cfg)
+	acting.Impersonate = rest.ImpersonationConfig{UserName: who.Name}
+	if !strings.HasPrefix(who.Name, serviceaccount.ServiceAccountUsernamePrefix) {
+		acting.Impersonate.Groups = slices.Clone(who.Groups)
+	}
+	return acting
 }
