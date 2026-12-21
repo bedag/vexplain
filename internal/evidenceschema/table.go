@@ -85,7 +85,8 @@ const (
 // WideKeyword is the keyword of a field's schema that shows its column with -o wide alone.
 const WideKeyword = "x-vexplain-wide"
 
-// SubjectNameKeyword is the keyword of a field's schema that says the field holds what people call the record's subject.
+// SubjectNameKeyword is the keyword of a field's schema that says the field holds what people call
+// the record's subject.
 const SubjectNameKeyword = "x-vexplain-subject-name"
 
 var (

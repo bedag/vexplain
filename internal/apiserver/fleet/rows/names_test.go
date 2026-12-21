@@ -93,7 +93,8 @@ func TestEveryRowSaysWhatItsSubjectIsCalled(t *testing.T) {
 }
 
 // listWithin lists selector's rows, giving up after d.
-func listWithin(t *testing.T, st rest.Storage, selector string, d time.Duration) (*fleetv1alpha1.EvidenceRowList, error) {
+func listWithin(t *testing.T, st rest.Storage, selector string,
+	d time.Duration) (*fleetv1alpha1.EvidenceRowList, error) {
 	t.Helper()
 	sel, err := fields.ParseSelector(selector)
 	require.NoError(t, err)

@@ -132,7 +132,8 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 			configv1alpha1.GroupKind{Kind: "ConfigMap"}), schemaFile(t, configSecretsSchema))),
 	}
 
-	pod := fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA), Kind: "Pod", Namespace: ptr.To(teamA), Name: "canary-7f9c-x2"}
+	pod := fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA), Kind: "Pod", Namespace: ptr.To(teamA),
+		Name: "canary-7f9c-x2"}
 	records := []fleetv1alpha1.HubEvidence{
 		labelled(t, presenceOf(t, clusterA, aa11, deploymentRef(clusterA, teamA, shop),
 			deploymentRef(clusterA, teamB, shop))),
@@ -186,7 +187,8 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 		hubRecord(t, clusterA, configSecretsType, configSecrets, fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA),
 			Kind: "ConfigMap", Namespace: ptr.To(teamA), Name: "settings"}, map[string]any{"keys": []any{map[string]any{
 			keyField: "API_TOKEN", "detectors": []string{"generic-api-key"}, "suspiciousName": true, "readBy": []any{
-				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "namespace": teamA, "name": shop, "via": []string{"env"}},
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "namespace": teamA,
+					"name": shop, "via": []string{"env"}},
 				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "namespace": teamA,
 					"name": "worker", "via": []string{"volume"}},
 			}}}}, deploymentRef(clusterA, teamA, shop), deploymentRef(clusterA, teamA, "worker")),
@@ -274,7 +276,8 @@ func deploymentRef(cluster, namespace, name string) fleetv1alpha1.ObjectRef {
 }
 
 // presenceOf returns the presence of digest in cluster, run by deployments.
-func presenceOf(t *testing.T, cluster, digest string, deployments ...fleetv1alpha1.ObjectRef) fleetv1alpha1.HubEvidence {
+func presenceOf(t *testing.T, cluster, digest string,
+	deployments ...fleetv1alpha1.ObjectRef) fleetv1alpha1.HubEvidence {
 	t.Helper()
 	data := sdkevidence.Presence{DigestKind: sdkevidence.DigestKindRepoDigest,
 		Repositories: []string{"artifacts.example/team-a/app"}}

@@ -773,7 +773,8 @@ func readBy(who []reader, readers map[reader]access, namespace, key string) []Re
 			continue
 		}
 		slices.Sort(via)
-		found = append(found, Reader{Group: r.group, Kind: r.kind, Namespace: namespace, Name: r.name, Via: slices.Compact(via)})
+		found = append(found, Reader{Group: r.group, Kind: r.kind, Namespace: namespace, Name: r.name,
+			Via: slices.Compact(via)})
 	}
 	return found
 }

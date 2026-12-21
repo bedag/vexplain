@@ -591,9 +591,9 @@ func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64
 // maxSubjectName is the most characters of a name, which EvidenceRow's schema bounds: a longer value names nothing.
 const maxSubjectName = 1024
 
-// nameReader joins what people call a subject to the rows about it, from the types that name subjects: the first, by bytes, of
-// the text that their marked fields hold in any record of the subject, over every cluster and source. Nothing is stored
-// per subject, so a new name changes the rows and writes none.
+// nameReader joins what people call a subject to the rows about it, from the types that name subjects: the first, by
+// bytes, of the text that their marked fields hold in any record of the subject, over every cluster and source. Nothing
+// is stored per subject, so a new name changes the rows and writes none.
 type nameReader struct {
 	ctx   context.Context
 	stmts []*sql.Stmt
@@ -601,8 +601,8 @@ type nameReader struct {
 	known map[int64]*string // by the subject's number
 }
 
-// newNameReader prepares reading the names that c's namers give, in tx, whose tables were made with the fields that they
-// have; none for a choice without namers.
+// newNameReader prepares reading the names that c's namers give, in tx, whose tables were made with the fields that
+// they have; none for a choice without namers.
 func newNameReader(ctx context.Context, tx *sql.Tx, c choice) (*nameReader, error) {
 	n := &nameReader{ctx: ctx, known: map[int64]*string{}}
 	for _, t := range c.namers {
@@ -624,7 +624,9 @@ func newNameReader(ctx context.Context, tx *sql.Tx, c choice) (*nameReader, erro
 		// json_each reads a Many's values, and a One's alone.
 		stmt, err := tx.PrepareContext(ctx, fmt.Sprintf(`SELECT min(j.value) FROM records r
 			JOIN %s x ON x.record = r.id, json_each(x.c%d) j
-			WHERE r.type = ?1 AND r.subject = ?2 AND j.type = 'text' AND j.value <> '' AND length(j.value) <= ?3`, listTable(typeID, 0), field))
+			WHERE r.type = ?1 AND r.subject = ?2 AND j.type = 'text' AND j.value <> ''
+				AND length(j.value) <= ?3`,
+			listTable(typeID, 0), field))
 		if err != nil {
 			n.close()
 			return nil, err
