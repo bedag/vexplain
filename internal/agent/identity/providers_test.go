@@ -20,9 +20,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
@@ -36,7 +39,7 @@ import (
 func TestAProvidersTokenSignsIn(t *testing.T) {
 	p := newStandIn(t)
 	providers := p.load(t, prefixed)
-	require.Equal(t, []string{p.server.URL}, providers.Issuers())
+	require.Equal(t, []string{issuer}, providers.Issuers())
 
 	who, claimed, err := providers.Authenticate(ctx, sign(t, p.key, p.claims()))
 	require.NoError(t, err)
@@ -93,13 +96,20 @@ func TestTokensThatAreRefused(t *testing.T) {
 			}
 			token := sign(t, key, claims)
 
-			who, claimed, err := providers.Authenticate(ctx, token)
+			var logged strings.Builder
+			log := funcr.New(func(prefix, args string) { logged.WriteString(prefix + " " + args + "\n") },
+				funcr.Options{})
+			who, claimed, err := providers.Authenticate(logr.NewContext(ctx, log), token)
 			require.True(t, claimed, "the issuer is the file's")
 			require.ErrorIs(t, err, auth.ErrInvalidToken)
 			require.Empty(t, who)
-			requireNoPieceOf(t, token, err.Error())
-			for _, text := range []string{"alice", "admin", "masters", "soc"} {
-				require.NotContains(t, err.Error(), text, "the error quotes no claim")
+			require.Contains(t, logged.String(), issuer, "the log names the issuer")
+			for what, text := range map[string]string{"the error": err.Error(), "the log": logged.String()} {
+				requireNoPieceOf(t, token, text)
+				// The claims' values, and the audience that the provider's own error would quote.
+				for _, claim := range []string{"alice", "admin", "masters", "soc", identity.AudienceAgent} {
+					require.NotContains(t, text, claim, "%s quotes no claim", what)
+				}
 			}
 		})
 	}
@@ -113,6 +123,12 @@ func TestAFileWithoutAPrefixIsRefused(t *testing.T) {
 		"groups": `
       username: {claim: preferred_username, prefix: "idp:"}
       groups: {claim: groups, prefix: ""}`,
+		"username without the key": `
+      username: {claim: preferred_username}
+      groups: {claim: groups, prefix: "idp:"}`,
+		"groups without the key": `
+      username: {claim: preferred_username, prefix: "idp:"}
+      groups: {claim: groups}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := identity.LoadProviders(t.Context(), writeFile(t, `apiVersion: apiserver.config.k8s.io/v1
@@ -125,6 +141,14 @@ jwt:
 			require.ErrorContains(t, err, "prefix")
 		})
 	}
+}
+
+func TestAFileWithoutAnIssuerIsRefused(t *testing.T) {
+	_, err := identity.LoadProviders(t.Context(), writeFile(t, `apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt: []
+`))
+	require.ErrorContains(t, err, "names no issuer")
 }
 
 func TestAFileThatLetsAnybodyInIsRefused(t *testing.T) {

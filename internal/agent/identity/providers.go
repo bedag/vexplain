@@ -43,8 +43,8 @@ type Providers struct {
 }
 
 // LoadProviders reads and validates the file, and refuses a claim mapping without a prefix for the name or the
-// groups, and a file that lets anonymous callers in. The providers fetch their keys in the background for as long as
-// ctx lives; a token that comes before an issuer's keys are known is refused.
+// groups, a file that names no issuer and one that lets anonymous callers in. The providers fetch their keys in the
+// background for as long as ctx lives; a token that comes before an issuer's keys are known is refused.
 func LoadProviders(ctx context.Context, path string) (*Providers, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -62,6 +62,9 @@ func LoadProviders(ctx context.Context, path string) (*Providers, error) {
 	}
 	if conf.Anonymous != nil {
 		return nil, fmt.Errorf("%s sets anonymous, which vexplain-mcp doesn't take: every caller needs a token", path)
+	}
+	if len(conf.JWT) == 0 {
+		return nil, fmt.Errorf("%s names no issuer under jwt, so nobody could sign in with it", path)
 	}
 	compiler := authenticationcel.NewDefaultCompiler()
 	if err := validation.ValidateAuthenticationConfiguration(compiler, conf, nil).ToAggregate(); err != nil {
@@ -97,26 +100,28 @@ func LoadProviders(ctx context.Context, path string) (*Providers, error) {
 
 // Authenticate checks a token whose issuer the file names; claimed is false for any other token. It refuses a token
 // that the issuer's entry doesn't take, and one that names nobody, or a user or a group in system:, with an error that
-// wraps auth.ErrInvalidToken and says nothing of the token or its claims; the context's log gets the provider's
-// reason.
+// wraps auth.ErrInvalidToken. The error and the context's log say why in a fixed text, the log with the issuer;
+// neither quotes the token, its claims or the provider's own error, which can hold a claim's value.
 func (p *Providers) Authenticate(ctx context.Context, token string) (who Caller, claimed bool, err error) {
 	for i, a := range p.authenticators {
+		refuse := func(why string) error {
+			logf.FromContext(ctx).Info("Refused a token of an identity provider", "issuer", p.issuers[i], "why", why)
+			return fmt.Errorf("%w: %s", auth.ErrInvalidToken, why)
+		}
 		answer, ok, err := a.AuthenticateToken(ctx, token)
 		if err != nil {
-			logf.FromContext(ctx).Info("Refused a token of an identity provider", "issuer", p.issuers[i],
-				"reason", err.Error())
-			return Caller{}, true, fmt.Errorf("%w: the identity provider's token isn't valid", auth.ErrInvalidToken)
+			return Caller{}, true, refuse("the identity provider's token isn't valid")
 		}
 		if !ok {
 			continue
 		}
 		who = Caller{Name: answer.User.GetName(), Groups: answer.User.GetGroups()}
 		if who.Name == "" {
-			return Caller{}, true, fmt.Errorf("%w: the identity provider's token names nobody", auth.ErrInvalidToken)
+			return Caller{}, true, refuse("the identity provider's token names nobody")
 		}
 		if system(who.Name) || slices.ContainsFunc(who.Groups, system) {
-			return Caller{}, true, fmt.Errorf("%w: the identity provider's token names a user or a group that "+
-				"starts with system:, which are Kubernetes' own", auth.ErrInvalidToken)
+			return Caller{}, true, refuse("the identity provider's token names a user or a group that starts " +
+				"with system:, which are Kubernetes' own")
 		}
 		return who, true, nil
 	}

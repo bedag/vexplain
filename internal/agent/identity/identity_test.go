@@ -476,10 +476,15 @@ func TestAFileTokenIsReadOnEveryCall(t *testing.T) {
 	require.Error(t, err, "an empty file holds no token")
 }
 
+// issuer is the stand-in provider's issuer, which its discovery document names and its tokens carry; the document
+// itself is at the stand-in's own address.
+const issuer = "https://idp.example"
+
 // keyID is the key id under which the stand-in provider publishes its key, and under which every token is signed.
 const keyID = "key-a"
 
-// standIn is a stand-in identity provider: a TLS server with the discovery document and a JWKS of one RSA key.
+// standIn is a stand-in identity provider of the issuer: a TLS server with the discovery document and a JWKS of one RSA
+// key.
 type standIn struct {
 	server *httptest.Server
 	key    *rsa.PrivateKey
@@ -492,7 +497,7 @@ func newStandIn(t *testing.T) *standIn {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, w, map[string]any{
-			"issuer":                                p.server.URL,
+			"issuer":                                issuer,
 			"jwks_uri":                              p.server.URL + "/keys",
 			"authorization_endpoint":                p.server.URL + "/authorize",
 			"token_endpoint":                        p.server.URL + "/token",
@@ -529,7 +534,7 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 func (p *standIn) claims() map[string]any {
 	now := time.Now()
 	return map[string]any{
-		"iss": p.server.URL, "aud": identity.AudienceMCP, "sub": "1f0c2a",
+		"iss": issuer, "aud": identity.AudienceMCP, "sub": "1f0c2a",
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
 		nameClaim: "alice", groupsClaim: []string{"soc"},
 	}
@@ -581,7 +586,8 @@ func (p *standIn) load(t *testing.T, mappings map[string]any) *identity.Provider
 		"apiVersion": "apiserver.config.k8s.io/v1",
 		"kind":       "AuthenticationConfiguration",
 		"jwt": []map[string]any{{
-			"issuer": map[string]any{"url": p.server.URL, "audiences": []string{identity.AudienceMCP},
+			"issuer": map[string]any{"url": issuer, "audiences": []string{identity.AudienceMCP},
+				"discoveryURL":         p.server.URL + "/.well-known/openid-configuration",
 				"certificateAuthority": string(ca)},
 			"claimMappings": mappings,
 		}},
