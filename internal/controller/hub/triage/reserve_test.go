@@ -78,7 +78,7 @@ func newWorld(t *testing.T, investigation *triagev1alpha1.Investigation, funcs i
 	objects := make([]client.Object, 0, 5)
 	objects = append(objects, pb, investigation)
 	for _, image := range []string{"a", "b", "c"} {
-		r := resultOf(reservedPlaybook, imageRef(image), nil, workload(cluster1, "team-a", image), warn)
+		r := resultOf(reservedPlaybook, imageRef(image), nil, workload(image), warn)
 		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 		objects = append(objects, &r)
 	}

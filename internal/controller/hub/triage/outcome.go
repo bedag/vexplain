@@ -697,3 +697,11 @@ func (s *submissions) Start(ctx context.Context) error {
 
 // submitted selects the submissions among the ledger's entries.
 var submitted = client.MatchingLabels{fleetv1alpha1.LabelSubmission: "true"}
+
+// nonEmpty returns a pointer to s, or nil for "", which names nothing.
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

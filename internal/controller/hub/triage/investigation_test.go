@@ -100,7 +100,7 @@ func (s *scene) reset() {
 func (s *scene) open(image string, n int) {
 	GinkgoHelper()
 	for i := range n {
-		s.result(image, nil, workload(cluster1, "team-a", fmt.Sprintf("%s-w%d", image, i)), fleetv1alpha1.OutcomeWarn)
+		s.result(image, nil, workload(fmt.Sprintf("%s-w%d", image, i)), fleetv1alpha1.OutcomeWarn)
 	}
 	for _, t := range s.types {
 		s.record(t, image, fmt.Sprintf(`{"packages":["%s"]}`, image))
@@ -353,7 +353,7 @@ var _ = Describe("The Investigation controller", func() {
 		s := newScene(nil, sbomType)
 		s.record(sbomType, "a", `{"packages":["a"]}`)
 		// The engine holds the case's one warn open for a record that a rule reads and that is missing.
-		r := resultOf(s.playbook, imageRef("a"), nil, workload(cluster1, "team-a", "shop"), fleetv1alpha1.OutcomeWarn)
+		r := resultOf(s.playbook, imageRef("a"), nil, workload("shop"), fleetv1alpha1.OutcomeWarn)
 		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
 		r.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.presence.v1alpha1"}
 		Expect(hub.Create(ctx, &r)).To(Succeed())
@@ -709,7 +709,7 @@ var _ = Describe("The Investigation controller", func() {
 		})
 		s.fake.Serve(findingsType, evidence.Type{})
 		finding := map[string]string{idUnderscore: "x", "path": long, idField: cve1}
-		s.result("a", finding, workload(cluster1, "team-a", "shop"), fleetv1alpha1.OutcomeWarn)
+		s.result("a", finding, workload("shop"), fleetv1alpha1.OutcomeWarn)
 		s.fake.Put(findingsRecord(imageRef("a"), map[string]any{
 			idUnderscore: "x", "path": long, idField: cve1}))
 		inv := s.investigate(5)
