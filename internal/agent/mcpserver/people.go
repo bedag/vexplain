@@ -143,9 +143,23 @@ func personal[A any](s *Server, name, description, schema string, needs right, o
 			if err := s.mayRead(ctx, who, needs, named); err != nil {
 				return nil, err
 			}
-			return read(ctx, args)
+			return read(context.WithValue(ctx, callerKey{}, who), args)
 		},
 	}
+}
+
+// callerKey keys the caller of a people's tool in the context that its read gets.
+type callerKey struct{}
+
+// mayListResults says whether the caller of the tool may list the hub's Results, as the tool's other checks ask: an
+// answer that can't be had is a no.
+func (s *Server) mayListResults(ctx context.Context) bool {
+	who, ok := ctx.Value(callerKey{}).(identity.Caller)
+	if !ok {
+		return false
+	}
+	allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, verbList, fleetGroup, "results", "", "")
+	return err == nil && allowed
 }
 
 // A caller's right is asked with a SubjectAccessReview, which only an account that may create one can ask.
@@ -322,10 +336,13 @@ func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error
 			break
 		}
 	}
+	withState := s.mayListResults(ctx) // a state is told from the results, which the caller may not read
 	rows := make([]assessmentRow, 0, min(len(read), limit))
 	for i := range read[:min(len(read), limit)] {
 		row := rowOf(&read[i])
-		row.State = s.stateOf(ctx, &read[i])
+		if withState {
+			row.State = s.stateOf(ctx, &read[i])
+		}
 		rows = append(rows, row)
 	}
 	rows, left := fit(rows, answerAround)

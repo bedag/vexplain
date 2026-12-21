@@ -747,7 +747,8 @@ func judged(n int) func(*mcpservertest.Setup) {
 
 func TestListAssessmentsGivesShortRows(t *testing.T) {
 	s := persons(t, judged(2000))
-	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbGet, triageGroup, resAssessments})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbGet, triageGroup, resAssessments},
+		right{verbList, fleetGroup, resResults})
 	person := s.Session(t, userOf(t))
 
 	got := answer(t, person, listAssessments, map[string]any{argLimit: 200, argSelector: teamA})
@@ -780,12 +781,31 @@ func TestARowWhoseResultsCantBeReadHasNoState(t *testing.T) {
 			o.Hub = deadHub{o.Hub}
 		}
 	})
-	grant(t, user(t), right{verbList, triageGroup, resAssessments})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbList, fleetGroup, resResults})
 	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
 	require.Len(t, rows, 3)
 	for _, r := range rows {
 		require.NotContains(t, r, "state", "never a guess: a case without results would read as settled")
 		require.Contains(t, r, "inForce")
+	}
+}
+
+func TestRowsHaveStateOnlyForACallerWhoMayListResults(t *testing.T) {
+	s := persons(t, judged(2))
+	only := rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "only-" + flat(t)}
+	grant(t, only, right{verbList, triageGroup, resAssessments})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbList, fleetGroup, resResults})
+
+	for _, session := range []struct {
+		who  *mcp.ClientSession
+		want bool
+	}{{s.Session(t, "reader-"+flat(t), only.Name), false}, {s.Session(t, userOf(t)), true}} {
+		rows := answer(t, session.who, listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+		require.Len(t, rows, 2)
+		for _, r := range rows {
+			require.Equal(t, session.want, r.(map[string]any)["state"] != nil)
+			require.Contains(t, r, "inForce")
+		}
 	}
 }
 
@@ -796,7 +816,7 @@ func TestARowWhoseCaseHasNoResultHasNoState(t *testing.T) {
 		a.Spec.FindingKey = map[string]string{vulnerabilityID: "CVE-2026-9999"}
 		c.Objects = append(c.Objects, a)
 	})
-	grant(t, user(t), right{verbList, triageGroup, resAssessments})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbList, fleetGroup, resResults})
 	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
 	require.Len(t, rows, 1)
 	require.NotContains(t, rows[0], "state")
