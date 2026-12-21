@@ -33,6 +33,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -47,6 +48,8 @@ type choice struct {
 	resource     struct{ cluster, namespace, kind, name *string }
 	state        func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
 	missing      bool                                   // state=Missing: no record is listed
+	data         []wanted                               // what data.<path> asks for, all of it
+	hits         map[int64]bool                         // nil: every record; else those, by number, that data may find
 	page         struct {
 		after       string // a record's name: the records up to it were listed before; with each, it is listed again
 		none        bool   // every record was listed before
@@ -54,6 +57,14 @@ type choice struct {
 		keep        int    // the most records, and the most gaps, to keep; 0: all
 		summaryOnly bool   // keep none: only the summary is wanted
 	}
+}
+
+// wanted is a value that data.<path> asks for: in field field of list list of the type's table, under key where the
+// field is a map, and != where not is set.
+type wanted struct {
+	list, field int
+	key, value  string
+	not         bool
 }
 
 var states = []fleetv1alpha1.EvidenceState{fleetv1alpha1.EvidenceCurrent, fleetv1alpha1.EvidencePartial,
@@ -92,9 +103,17 @@ func choose(s fields.Selector, d *declarations, may, mayWithheld func(evidenceTy
 			return c, err
 		}
 	}
-	if c.each != "" && c.missing {
-		return c, apierrors.NewBadRequest("each lists the entries that match and state=Missing the subjects that have no " +
-			"record, which are two searches: ask for them without each, or without state=Missing")
+	// The parser sorts the terms, so data.<path> comes before each, which says where its field may lie.
+	for _, r := range reqs {
+		if strings.HasPrefix(r.Field, fieldData) {
+			if err := c.addData(r); err != nil {
+				return c, err
+			}
+		}
+	}
+	if (c.each != "" || len(c.data) > 0) && c.missing {
+		return c, apierrors.NewBadRequest("each and data.<path> list what matches and state=Missing the subjects that " +
+			"have no record, which are two searches: ask for them without each and data.<path>, or without state=Missing")
 	}
 	return c, nil
 }
@@ -188,9 +207,79 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 		if !isData {
 			return apierrors.NewBadRequest(fmt.Sprintf("there is no field %q; there are %s", f, fieldsHelp))
 		}
-		return apierrors.NewBadRequest("data.<path> is not served yet")
 	}
 	return nil
+}
+
+// addData reads what data.<path> asks for: a field of the list that each asks for, or of one that it lies in, that the
+// caller may read and that isn't JSON, with a map's key after the map's path.
+func (c *choice) addData(r fields.Requirement) error {
+	t := c.typ.table
+	if len(t.Lists) == 0 {
+		return apierrors.NewBadRequest(fmt.Sprintf("%s has no fields to search with data.<path>: %s", c.evidenceType,
+			cmp.Or(c.typ.noTable, errNoLists)))
+	}
+	v := visible(t, c.withheld)
+	path := strings.TrimPrefix(r.Field, fieldData)
+	w, ok := fieldAt(t, path)
+	if !ok {
+		var there []string
+		for j, l := range t.Lists {
+			for i, f := range l.Fields {
+				if v.field(j, i) && f.Form != evidenceschema.JSON {
+					there = append(there, f.Path)
+				}
+			}
+		}
+		return apierrors.NewBadRequest(fmt.Sprintf("%s has no field %q to search; there are %s", c.evidenceType, path,
+			strings.Join(there, ", ")))
+	}
+	f := t.Lists[w.list].Fields[w.field]
+	switch {
+	case !v.field(w.list, w.field):
+		return apierrors.NewForbidden(resource, c.evidenceType, fmt.Errorf("searching %s, which %s withholds from "+
+			"models, takes get on evidencerows/withheld, named by the type", f.Path, c.evidenceType))
+	case f.Form == evidenceschema.JSON:
+		return apierrors.NewBadRequest(fmt.Sprintf("%s holds JSON and can't be searched", f.Path))
+	case w.key == "" && (f.Form == evidenceschema.Map || f.Form == evidenceschema.Pairs):
+		return apierrors.NewBadRequest(fmt.Sprintf("%s is a map: a map's key follows its path, as in data.%s.<key>",
+			f.Path, f.Path))
+	}
+	in := false
+	for j := c.list; j >= 0; j = t.Lists[j].Within {
+		in = in || j == w.list
+	}
+	if !in {
+		l := t.Lists[w.list].Path
+		return apierrors.NewBadRequest(fmt.Sprintf("%s lies in the list %s: ask with each=%s, or a list inside it",
+			f.Path, l, l))
+	}
+	w.value, w.not = r.Value, r.Operator == selection.NotEquals
+	c.data = append(c.data, w)
+	return nil
+}
+
+// fieldAt finds the field that path names in t: the field of that path, or else the map whose path is the longest that
+// path starts with, and the key after it. Paths are unique, so neither is ambiguous. The cost is that a key that
+// spells another field's path after its map's is that field, and that a key can't hold a comma or an equals sign, as
+// a selector doesn't unescape its keys.
+func fieldAt(t evidenceschema.Table, path string) (wanted, bool) {
+	var (
+		found wanted
+		long  = -1
+	)
+	for j, l := range t.Lists {
+		for i, f := range l.Fields {
+			if f.Path == path {
+				return wanted{list: j, field: i}, true
+			}
+			if (f.Form == evidenceschema.Map || f.Form == evidenceschema.Pairs) && len(f.Path) > long &&
+				strings.HasPrefix(path, f.Path+".") {
+				found, long = wanted{list: j, field: i, key: path[len(f.Path)+1:]}, len(f.Path)
+			}
+		}
+	}
+	return found, long >= 0
 }
 
 // addEach reads the list whose entries are the rows. The type declares it, and the caller may read it.
@@ -324,7 +413,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 			has[id] = s
 		}
 		if !c.missing && !c.page.summaryOnly && !c.page.none && (r.name > c.page.after ||
-			c.each != "" && r.name == c.page.after) && (c.state == nil || c.state(s)) {
+			c.each != "" && r.name == c.page.after) && (c.state == nil || c.state(s)) && (c.hits == nil || c.hits[rid]) {
 			if c.page.keep == 0 || len(out.records) < c.page.keep {
 				out.records = append(out.records, standing{record: r, state: s, id: rid, subjectID: id})
 			} else {

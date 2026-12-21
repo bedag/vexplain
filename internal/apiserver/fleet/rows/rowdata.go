@@ -124,8 +124,10 @@ type elem struct {
 // them.
 type tableReader struct {
 	v      view
+	typeID int64   // the number of the type's tables
 	levels []level // from the record itself to the list
 	query  *sql.Stmt
+	args   []any // the values of the query's search, after the record and the first entry
 }
 
 // newTableReader prepares reading list c.list of c's type in tx, whose tables were made with the fields that c.typ
@@ -146,12 +148,14 @@ func newTableReader(ctx context.Context, tx *sql.Tx, c choice) (*tableReader, er
 		return nil, err
 	}
 	v := visible(t, c.withheld)
-	tr := &tableReader{v: v}
+	tr := &tableReader{v: v, typeID: typeID}
 	for j := c.list; j >= 0; j = t.Lists[j].Within {
 		tr.levels = append(tr.levels, v.levelOf(j))
 	}
 	slices.Reverse(tr.levels)
-	tr.query, err = tx.PrepareContext(ctx, entriesSQL(typeID, tr.levels))
+	var q string
+	q, tr.args = entriesSQL(typeID, tr.levels, t, c.data)
+	tr.query, err = tx.PrepareContext(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -188,10 +192,11 @@ func (v view) levelOf(j int) level {
 	return l
 }
 
-// entriesSQL selects the entries of a record that are numbered from ?2 on, each with the rows around it, as many levels
-// as the list lies deep: the entry's own table is a0, the table of what it lies in a1, and so on up to the record. The
-// columns come from the record down. The names of tables and columns are numbers that the table made.
-func entriesSQL(typeID int64, levels []level) string {
+// entriesSQL selects the entries of a record that are numbered from ?2 on and hold what data asks for in t's fields,
+// each with the rows around it, as many levels as the list lies deep: the entry's own table is a0, the table of what it
+// lies in a1, and so on up to the record. The columns come from the record down. The names of tables and columns are
+// numbers that the table made, and the values that data asks for are bound from ?3 on: they are returned.
+func entriesSQL(typeID int64, levels []level, t evidenceschema.Table, data []wanted) (string, []any) {
 	var cols, from strings.Builder
 	for k, lv := range levels {
 		alias := fmt.Sprintf("a%d", len(levels)-1-k)
@@ -215,14 +220,22 @@ func entriesSQL(typeID int64, levels []level) string {
 		fmt.Fprintf(&from, " JOIN %s a%d ON a%d.record = a0.record AND a%d.number = a%d.within",
 			listTable(typeID, lv.list), k, k, k, k-1)
 	}
-	return fmt.Sprintf("SELECT %s FROM %s WHERE a0.record = ?1 AND a0.number >= ?2 ORDER BY a0.number", cols.String(),
-		from.String())
+	where := make([]string, 0, 1+len(data))
+	where = append(where, "a0.record = ?1 AND a0.number >= ?2")
+	a := &sqlArgs{first: 3}
+	for _, w := range data {
+		k := slices.IndexFunc(levels, func(l level) bool { return l.list == w.list })
+		where = append(where, w.sql(fmt.Sprintf("a%d.c%d", len(levels)-1-k, w.field), t.Lists[w.list].Fields[w.field].Form,
+			a))
+	}
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY a0.number", cols.String(), from.String(),
+		strings.Join(where, " AND ")), a.vals
 }
 
 // entries calls yield with the entries of the list in a record, those numbered from from on, in the order of their
 // numbers, until it says to stop.
 func (tr *tableReader) entries(ctx context.Context, record int64, from int, yield func(elem) (stop bool, err error)) error {
-	rows, err := tr.query.QueryContext(ctx, record, from)
+	rows, err := tr.query.QueryContext(ctx, append([]any{record, from}, tr.args...)...)
 	if err != nil {
 		return err
 	}

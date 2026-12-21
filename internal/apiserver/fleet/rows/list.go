@@ -23,14 +23,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apiserver/pkg/warning"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -114,6 +119,16 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		// bounds decide; hold fewer if a type ever has millions of records.
 		c.page.keep = size + 1
 	}
+	tr, err := newTableReader(ctx, tx, c)
+	if err != nil {
+		return nil, err
+	}
+	if tr != nil {
+		defer func() { _ = tr.query.Close() }()
+		if c.hits, err = tr.hits(ctx, tx, c.data); err != nil {
+			return nil, err
+		}
+	}
 	r, err := reached(ctx, tx, c, d, now)
 	if err != nil {
 		return nil, err
@@ -123,13 +138,6 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		return nil, err
 	}
 	defer func() { _ = stmt.Close() }()
-	tr, err := newTableReader(ctx, tx, c)
-	if err != nil {
-		return nil, err
-	}
-	if tr != nil {
-		defer func() { _ = tr.query.Close() }()
-	}
 	var base *sql.Stmt
 	if c.each != "" {
 		if base, err = tx.PrepareContext(ctx, baseSQL); err != nil {
@@ -142,28 +150,8 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 	p.runs = func(record, subject int64) ([]fleetv1alpha1.ObjectRef, int32, error) {
 		return runsOf(ctx, stmt, c, record, subject)
 	}
-	for _, s := range r.records {
-		if err := p.record(s); err != nil {
-			return nil, err
-		}
-		if p.more {
-			break
-		}
-	}
-	if !p.more && c.each == "" && (c.state == nil || c.state(fleetv1alpha1.EvidenceMissing)) {
-		for _, g := range r.missing {
-			if err := p.gap(g); err != nil {
-				return nil, err
-			}
-			if p.more {
-				break
-			}
-		}
-	}
-	if !p.more && r.capped && c.each != "" && len(r.records) > 0 {
-		// The records that the page read had no entry for the rows that it lacks, and more records follow.
-		k := r.records[len(r.records)-1]
-		p.more, p.last = true, position{Record: k.name, Version: k.version, Row: pastTheEnd}
+	if err := p.fill(r); err != nil {
+		return nil, err
 	}
 	if p.more && limit <= 0 {
 		return nil, apierrors.NewBadRequest(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: choose "+
@@ -172,7 +160,199 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 	if p.more {
 		p.list.Continue = p.last.String()
 	}
+	if token == "" && len(p.list.Items) == 0 && tr != nil {
+		if err := tr.warnKeys(ctx, tx, c); err != nil {
+			return nil, err
+		}
+	}
 	return p.list, nil
+}
+
+// warnKeys warns of each map's key that c asks for and that no row of its type has: no schema knows a map's keys, so
+// a misspelt one would look like a clean answer.
+func (tr *tableReader) warnKeys(ctx context.Context, tx *sql.Tx, c choice) error {
+	for _, w := range c.data {
+		if w.key == "" {
+			continue
+		}
+		f := tr.v.t.Lists[w.list].Fields[w.field]
+		a := &sqlArgs{first: 1}
+		from, pick, _, _ := elementsOf(fmt.Sprintf("x.c%d", w.field), f.Form, w.key, a)
+		var has bool
+		if err := tx.QueryRowContext(ctx, fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %s x, %s WHERE %s)",
+			listTable(tr.typeID, w.list), from, pick), a.vals...).Scan(&has); err != nil {
+			return err
+		}
+		if !has {
+			warning.AddWarning(ctx, "", fmt.Sprintf("no row of %s has the key %q in %s", c.evidenceType, w.key, f.Path))
+		}
+	}
+	return nil
+}
+
+// hits returns the records that may hold the value of the first One field that data asks for with = and a value, nil
+// where it asks for none: an index finds them, and only their entries are searched.
+func (tr *tableReader) hits(ctx context.Context, tx *sql.Tx, data []wanted) (map[int64]bool, error) {
+	for _, w := range data {
+		if w.not || w.value == "" || tr.v.t.Lists[w.list].Fields[w.field].Form != evidenceschema.One {
+			continue
+		}
+		_, vals := plainOf(w.value)
+		rows, err := tx.QueryContext(ctx, hitsSQL(tr.typeID, w.list, w.field), vals[0], vals[len(vals)-1])
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		out := map[int64]bool{}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			out[id] = true
+		}
+		return out, rows.Err()
+	}
+	return nil, nil
+}
+
+// hitsSQL selects the records that hold in the One field field of list a value that is ?1 or ?2, of whatever JSON
+// type: an index on json_extract(c<field>, '$') over the rows that have the field serves it, and the search then
+// checks the type.
+func hitsSQL(typeID int64, list, field int) string {
+	return fmt.Sprintf("SELECT DISTINCT record FROM %s WHERE c%d IS NOT NULL AND json_extract(c%d, '$') IN (?1, ?2)",
+		listTable(typeID, list), field, field)
+}
+
+// sqlArgs are the values that a query binds, numbered from first on.
+type sqlArgs struct {
+	first int
+	vals  []any
+}
+
+// bind adds v, and returns where the query names it.
+func (a *sqlArgs) bind(v any) string {
+	a.vals = append(a.vals, v)
+	return fmt.Sprintf("?%d", a.first+len(a.vals)-1)
+}
+
+// plainTypes are the JSON types of plain values, as SQLite's JSON functions name them.
+const plainTypes = "'text', 'integer', 'real', 'true', 'false'"
+
+// plainOf returns the JSON types that a plain value that is v may have, and its SQL values, as SQLite's JSON functions
+// give them: the string v, the number that v writes, and true or false as 1 or 0.
+func plainOf(v string) (types []string, vals []any) {
+	types, vals = []string{"'text'"}, []any{v}
+	if n, ok := number(v); ok {
+		types, vals = append(types, "'integer'", "'real'"), append(vals, n)
+	}
+	if b, err := strconv.ParseBool(v); err == nil && strconv.FormatBool(b) == v {
+		types, vals = append(types, "'"+v+"'"), append(vals, b)
+	}
+	return types, vals
+}
+
+// number returns the number that v writes as JSON, as an integer where it is one.
+func number(v string) (any, bool) {
+	if !json.Valid([]byte(v)) {
+		return nil, false
+	}
+	if i, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return i, true
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	return f, err == nil
+}
+
+// valueIs is the SQL that says a plain value, of the JSON type typ and the SQL value val, is v by its JSON meaning.
+// Bound values compare without conversion, so a string never equals a number, and the type keeps a boolean, which is
+// 1 or 0, apart from a number.
+func valueIs(typ, val, v string, a *sqlArgs) string {
+	types, vals := plainOf(v)
+	marks := make([]string, 0, len(vals))
+	for _, x := range vals {
+		marks = append(marks, a.bind(x))
+	}
+	return fmt.Sprintf("%s IN (%s) AND %s IN (%s)", val, strings.Join(marks, ", "), typ, strings.Join(types, ", "))
+}
+
+// elementsOf is what a field of form holds in the column col, as the rows e of json_each: where they come from, the
+// condition that picks those of key, "" for a list of values, and the JSON type and the SQL value of each. An entry of
+// a list of pairs that isn't an object is no pair, and isn't read as one.
+func elementsOf(col string, form evidenceschema.Form, key string, a *sqlArgs) (from, pick, typ, val string) {
+	from = "json_each(" + col + ") e"
+	switch form {
+	case evidenceschema.Map:
+		return from, "e.key = " + a.bind(key), "e.type", "e.value"
+	case evidenceschema.Pairs:
+		in := func(p string) string { return "CASE WHEN e.type = 'object' THEN " + p + " END" }
+		return from, in("json_extract(e.value, '$.key')") + " = " + a.bind(key), in("json_type(e.value, '$.value')"),
+			in("json_extract(e.value, '$.value')")
+	}
+	return from, "", "e.type", "e.value"
+}
+
+// sql is the SQL that says the field of form in the column col holds what w asks for: one of its plain values is w's
+// value, and an empty value also where it has no plain value at all; != is the opposite. It is never NULL, so that NOT
+// is its opposite. Every value is bound.
+func (w wanted) sql(col string, form evidenceschema.Form, a *sqlArgs) string {
+	var holds string
+	switch {
+	case form == evidenceschema.One && w.value == "":
+		holds = col + " IS NULL OR " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", "", a)
+	case form == evidenceschema.One:
+		holds = col + " IS NOT NULL AND " + valueIs("json_type("+col+")", "json_extract("+col+", '$')", w.value, a)
+	default:
+		from, pick, typ, val := elementsOf(col, form, w.key, a)
+		holds = fmt.Sprintf("EXISTS (SELECT 1 FROM %s WHERE %s)", from, and(pick, valueIs(typ, val, w.value, a)))
+		if w.value == "" {
+			from, pick, typ, _ := elementsOf(col, form, w.key, a)
+			holds = fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s) OR %s", from,
+				and(pick, typ+" IN ("+plainTypes+")"), holds)
+		}
+	}
+	if w.not {
+		return "NOT (" + holds + ")"
+	}
+	return "(" + holds + ")"
+}
+
+// and joins the conditions that aren't empty.
+func and(conds ...string) string {
+	return strings.Join(slices.DeleteFunc(conds, func(c string) bool { return c == "" }), " AND ")
+}
+
+// fill lists the rows of r's records, and then its missing subjects unless the choice searches, while the page has
+// room.
+func (p *asking) fill(r reach) error {
+	c := p.c
+	for _, s := range r.records {
+		if err := p.record(s); err != nil {
+			return err
+		}
+		if p.more {
+			return nil
+		}
+	}
+	if c.each == "" && len(c.data) == 0 && (c.state == nil || c.state(fleetv1alpha1.EvidenceMissing)) {
+		for _, g := range r.missing {
+			if err := p.gap(g); err != nil {
+				return err
+			}
+			if p.more {
+				return nil
+			}
+		}
+	}
+	if r.capped && (c.each != "" || len(c.data) > 0) && len(r.records) > 0 {
+		// The records that the page read had no match for the rows that it lacks, and more records follow.
+		k := r.records[len(r.records)-1]
+		p.more, p.last = true, position{Record: k.name}
+		if c.each != "" {
+			p.last.Version, p.last.Row = k.version, pastTheEnd
+		}
+	}
+	return nil
 }
 
 // asking is a page that answer fills: the rows of a list, a record or a missing subject after another.
@@ -219,19 +399,29 @@ func (p *asking) record(s standing) error {
 	if p.full() {
 		return nil
 	}
-	row, err := s.row(p.runs)
-	if err != nil {
-		return err
-	}
-	if p.tr != nil { // its data and the lengths of its lists, where its rows are in the table
+	var (
+		data   *runtime.RawExtension
+		counts map[string]int32
+		found  bool
+	)
+	if p.tr != nil { // its data and the lengths of its lists, where its rows are in the table and hold what data asks for
 		if err := p.tr.entries(p.ctx, s.id, 0, func(e elem) (bool, error) {
 			var err error
-			row.Data, row.Counts, err = p.tr.dataOf(e)
+			found = true
+			data, counts, err = p.tr.dataOf(e)
 			return true, err
 		}); err != nil {
 			return err
 		}
 	}
+	if len(p.c.data) > 0 && !found {
+		return nil
+	}
+	row, err := s.row(p.runs)
+	if err != nil {
+		return err
+	}
+	row.Data, row.Counts = data, counts
 	return p.push(row, position{Record: s.name})
 }
 

@@ -1,0 +1,405 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package rows
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/utils/ptr"
+
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
+	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
+)
+
+const (
+	arm64        = "linux/arm64"
+	nothingHas   = "nothing-has-this"
+	twoPlatform  = "zlib"
+	noVersion    = "busybox"
+	exploited    = "CVE-2021-44228"
+	notExploited = "CVE-2021-45046"
+	quoted       = `a"b`
+	yes          = "true"
+	attrsField   = "attrs"
+	labelsField  = "labels"
+	countField   = "count"
+	tagsField    = "tags"
+	valueField   = "value"
+)
+
+// searched returns the fixture with an SBOM of ff66 besides, whose package zlib has two platforms and busybox no
+// version.
+func searched(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat) {
+	t.Helper()
+	records, beats := fixture(t, now)
+	e := hubRecord(t, "", sdkevidence.TypeSBOM, scanner, imageRef(ff66), sdkevidence.SBOM{
+		Packages: []sdkevidence.SBOMPackage{
+			{ID: pkg1, Name: twoPlatform, Version: "1.3", Type: "deb", Platforms: []string{amd64, arm64}},
+			{ID: "pkg-2", Name: noVersion, Type: "binary", Platforms: []string{arm64}}},
+		Platforms: []sdkevidence.SBOMPlatform{{Platform: amd64, CoveragePercent: 100},
+			{Platform: arm64, CoveragePercent: 100}}})
+	e.CoveragePercent = ptr.To[int32](100)
+	return append(records, e), beats
+}
+
+// meaning is list with each row's data written anew from what it means, so that two lists compare by their values and
+// not by how their JSON is written.
+func meaning(t *testing.T, list *fleetv1alpha1.EvidenceRowList) *fleetv1alpha1.EvidenceRowList {
+	t.Helper()
+	out := list.DeepCopy()
+	for _, row := range out.Items {
+		if row.Data == nil {
+			continue
+		}
+		var v any
+		require.NoError(t, json.Unmarshal(row.Data.Raw, &v))
+		raw, err := json.Marshal(v)
+		require.NoError(t, err)
+		row.Data.Raw = raw
+	}
+	return out
+}
+
+// requireSameRows checks that got holds the rows of want, their data compared by what it means.
+func requireSameRows(t *testing.T, want, got *fleetv1alpha1.EvidenceRowList, msg string) {
+	t.Helper()
+	require.Equal(t, meaning(t, want), meaning(t, got), msg)
+}
+
+// plainText writes a plain value of decoded JSON as a selector asks for it; ok is false for anything else.
+func plainText(v any) (string, bool) {
+	switch v := v.(type) {
+	case string:
+		return v, true
+	case json.Number:
+		return v.String(), true
+	case bool:
+		return strconv.FormatBool(v), true
+	}
+	return "", false
+}
+
+// search is what data.<path> can ask of a type: the path, the list of its field, and the values to ask for.
+type search struct {
+	list   int
+	values map[string]bool
+}
+
+// searchesOf returns what data.<path> can ask of table, by path: each field that isn't JSON, with each key of a map,
+// and for each the values that records hold there, an empty one and one that nothing has.
+func searchesOf(records []fleetv1alpha1.HubEvidence, evidenceType string, table evidenceschema.Table) map[string]search {
+	out := map[string]search{}
+	add := func(path string, list int, v any) {
+		s, ok := out[path]
+		if !ok {
+			s = search{list: list, values: map[string]bool{"": true, nothingHas: true}}
+			out[path] = s
+		}
+		if text, ok := plainText(v); ok {
+			s.values[text] = true
+		}
+	}
+	for j, l := range table.Lists {
+		for _, f := range l.Fields {
+			if f.Form == evidenceschema.One || f.Form == evidenceschema.Many {
+				add(f.Path, j, nil)
+			}
+		}
+	}
+	for _, e := range records {
+		if e.Type != evidenceType {
+			continue
+		}
+		for j, l := range table.Lists {
+			for _, we := range walkedEntries(e, table, j) {
+				for _, f := range l.Fields {
+					v, _ := walkedValue(we.chain[len(we.chain)-1], f.Segs[len(l.Segs):])
+					switch f.Form {
+					case evidenceschema.One:
+						add(f.Path, j, v)
+					case evidenceschema.Many:
+						values, _ := v.([]any)
+						for _, x := range values {
+							add(f.Path, j, x)
+						}
+					case evidenceschema.Map:
+						m, _ := v.(map[string]any)
+						for k, x := range m {
+							add(f.Path+"."+k, j, x)
+						}
+					case evidenceschema.Pairs:
+						pairs, _ := v.([]any)
+						for _, p := range pairs {
+							if p, ok := p.(map[string]any); ok {
+								add(f.Path+"."+p[keyField].(string), j, p[valueField])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// inside says whether list j of table is list within or lies in it.
+func inside(table evidenceschema.Table, j, within int) bool {
+	for ; j >= 0; j = table.Lists[j].Within {
+		if j == within {
+			return true
+		}
+	}
+	return false
+}
+
+func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
+	now := time.Now()
+	records, beats := searched(t, now)
+	_, st := served(t, records, beats, nil)
+	tables := walkedTables(beats)
+	seen, asked := 0, 0
+	for _, evidenceType := range slices.Sorted(maps.Keys(tables)) {
+		table := tables[evidenceType]
+		searches := searchesOf(records, evidenceType, table)
+		for _, path := range slices.Sorted(maps.Keys(searches)) {
+			s := searches[path]
+			for each := range table.Lists {
+				if !inside(table, each, s.list) {
+					continue
+				}
+				for _, value := range slices.Sorted(maps.Keys(s.values)) {
+					for _, op := range []string{"=", "!="} {
+						for _, namespace := range []string{"", teamA} {
+							eachTerm := ""
+							if each > 0 {
+								eachTerm = "each=" + table.Lists[each].Path
+							}
+							selector := join("type="+evidenceType, eachTerm, "data."+path+op+fields.EscapeValue(value),
+								term("resource.namespace", namespace))
+							got, _, err := listed(t, st, selector, 0, "")
+							require.NoError(t, err, selector)
+							want, err := walk(records, beats, selector, now)
+							require.NoError(t, err, selector)
+							requireSameRows(t, want, got, selector)
+							seen += len(got.Items)
+							asked++
+						}
+					}
+				}
+			}
+		}
+	}
+	require.Greater(t, asked, 1000)
+	require.Greater(t, seen, 1000)
+
+	vulnerabilities := "type=" + sdkevidence.TypeVulnerablePackages + ",each=vulnerabilities,data.vulnerabilities."
+	idsOf := func(selector string) []any {
+		list := rowsOf(t, st, selector)
+		out := make([]any, 0, len(list.Items))
+		for _, row := range list.Items {
+			out = append(out, at(dataOf(t, row), "vulnerabilities", "vulnerabilityID"))
+		}
+		return out
+	}
+	// true and 944 find a boolean and a number, and an empty value what has none.
+	require.Equal(t, []any{exploited}, idsOf(vulnerabilities+"knownExploited=true"))
+	require.Equal(t, []any{exploited}, idsOf(vulnerabilities+"epssPermille=944"))
+	require.Equal(t, []any{notExploited}, idsOf(vulnerabilities+"epssPermille="))
+	require.Equal(t, []any{notExploited}, idsOf(vulnerabilities+"epssPermille!=944"))
+
+	packagesOf := func(selector string) []any {
+		list := rowsOf(t, st, "type="+sdkevidence.TypeSBOM+",each=packages,"+selector)
+		out := make([]any, 0, len(list.Items))
+		for _, row := range list.Items {
+			out = append(out, at(dataOf(t, row), "packages", "name"))
+		}
+		return out
+	}
+	// A package of two platforms is found by either, and != of one doesn't find it.
+	require.Contains(t, packagesOf("data.packages.platforms="+amd64), twoPlatform)
+	require.Equal(t, []any{twoPlatform, noVersion}, packagesOf("data.packages.platforms="+arm64))
+	require.Equal(t, []any{noVersion}, packagesOf("data.packages.platforms!="+amd64))
+	// != finds a package without a version.
+	require.Equal(t, []any{twoPlatform, noVersion}, packagesOf("data.packages.version!="+log4jVersion))
+
+	// A map's key holds dots and a slash.
+	list := rowsOf(t, st, "type="+sdkevidence.TypePresence+
+		",each=workloads,data.workloads.namespaceLabels.app.kubernetes.io/name="+shop)
+	require.Len(t, list.Items, 1)
+	require.Equal(t, shop, at(dataOf(t, list.Items[0]), "workloads", "name"))
+	require.Equal(t, teamA, at(dataOf(t, list.Items[0]), "workloads", "namespace"))
+	require.Equal(t, clusterA, ptr.Deref(list.Items[0].Cluster, ""))
+}
+
+func TestValuesArentReadAsAnythingElse(t *testing.T) {
+	values := []string{`a'b`, quoted, `a%b`, `a_b`, `a\b`, `a,b`, `a=b`, "a\nb", "ab", "aXb", `a\\b`, `a''b`}
+	items := make([]any, 0, len(values))
+	for _, v := range values {
+		items = append(items, map[string]any{"id": v, tagsField: []string{v}, attrsField: map[string]string{"k": v, v: "x"},
+			labelsField: []any{map[string]string{keyField: "k", valueField: v}, map[string]string{keyField: v, valueField: "x"}}})
+	}
+	records, beats := titled(t, time.Now(), map[string][]any{aa11: items})
+	_, st := served(t, records, beats, nil)
+	idsOf := func(selector string) []any {
+		list, _, err := listed(t, st, "type="+titledType+",each=items,"+selector, 0, "")
+		require.NoError(t, err, selector)
+		out := make([]any, 0, len(list.Items))
+		for _, row := range list.Items {
+			out = append(out, at(dataOf(t, row), itemsList, "id"))
+		}
+		return out
+	}
+	for _, v := range values {
+		escaped := fields.EscapeValue(v)
+		for _, path := range []string{"id", tagsField, "attrs.k", "labels.k"} {
+			require.Equal(t, []any{v}, idsOf("data.items."+path+"="+escaped), "%s=%q", path, v)
+			require.Len(t, idsOf("data.items."+path+"!="+escaped), len(values)-1, "%s!=%q", path, v)
+		}
+	}
+	// A key holds them too, where a selector can write it: a comma or an equals sign can't be in its key.
+	for _, v := range []string{`a'b`, quoted, `a%b`, `a_b`, "a\nb", "ab", "aXb"} {
+		for _, path := range []string{"attrs.", "labels."} {
+			require.Equal(t, []any{v}, idsOf("data.items."+path+v+"=x"), "%s%q", path, v)
+		}
+	}
+
+	// A value is found by its JSON meaning: a number by any way of writing it, a boolean by true or false, and neither
+	// by the other, though SQLite holds a boolean as 1 or 0.
+	typed := map[string]any{"n1": 1, "n0": 0, "s1": "1", "b-true": true, "b-false": false, "s-true": yes}
+	items = items[:0]
+	for _, id := range slices.Sorted(maps.Keys(typed)) {
+		items = append(items, map[string]any{"id": id, countField: typed[id], tagsField: []any{typed[id]},
+			attrsField: map[string]any{"k": typed[id]}, labelsField: []any{map[string]any{keyField: "k", valueField: typed[id]}}})
+	}
+	records, beats = titled(t, time.Now(), map[string][]any{aa11: items})
+	_, st = served(t, records, beats, nil)
+	for value, ids := range map[string][]any{"1": {"n1", "s1"}, "1.0": {"n1"}, "1e0": {"n1"}, "0": {"n0"},
+		yes: {"b-true", "s-true"}, "false": {"b-false"}, "": {}} {
+		for _, path := range []string{countField, tagsField, "attrs.k", "labels.k"} {
+			got := idsOf("data.items." + path + "=" + value)
+			if len(ids) == 0 {
+				require.Empty(t, got, "%s=%s", path, value)
+				continue
+			}
+			require.ElementsMatch(t, ids, got, "%s=%s", path, value)
+		}
+	}
+}
+
+func TestASearchReturnsHitsAlone(t *testing.T) {
+	records, beats := searched(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	exposure := "type=" + sdkevidence.TypeExposure
+	// cluster-a's Deployment team-b/cart is a missing subject of exposure, and has no entry.
+	require.True(t, slices.ContainsFunc(rowsOf(t, st, exposure).Items, func(row fleetv1alpha1.EvidenceRow) bool {
+		return *row.State == fleetv1alpha1.EvidenceMissing
+	}))
+	for _, search := range []string{"each=widenedBy", "each=widenedBy,data.widenedBy.kind=NetworkPolicy",
+		"data.internalReach!=Nowhere", "data.internalReach="} {
+		for _, state := range []string{"", "state=Current", "state!=Current", "state!=Missing", "state=Stale"} {
+			selector := join(exposure, search, state)
+			list := rowsOf(t, st, selector)
+			for _, row := range list.Items {
+				require.NotEqual(t, fleetv1alpha1.EvidenceMissing, *row.State, selector)
+			}
+			require.NotNil(t, list.Summary.Missing, selector)
+			require.Positive(t, *list.Summary.Missing, selector)
+		}
+		_, _, err := listed(t, st, join(exposure, search, "state=Missing"), 0, "")
+		require.True(t, apierrors.IsBadRequest(err), "%v", err)
+		require.ErrorContains(t, err, "state=Missing")
+		require.ErrorContains(t, err, "without each and data.<path>")
+	}
+	// Pages of a search add up to the whole, also where records that don't match end a page early: ee55's presence
+	// alone has no repositories.
+	for _, search := range []string{"data.repositories=", "data.repositories=artifacts.example/team-a/app"} {
+		selector := "type=" + sdkevidence.TypePresence + "," + search
+		whole := names(rowsOf(t, st, selector))
+		require.NotEmpty(t, whole)
+		for _, limit := range []int64{1, 2} {
+			require.Equal(t, whole, pagesOf(t, st, selector, limit, nil), limit)
+		}
+	}
+	sboms := "type=" + sdkevidence.TypeSBOM + ",each=packages,data.packages.name=" + noVersion
+	require.Equal(t, names(rowsOf(t, st, sboms)), pagesOf(t, st, sboms, 1, nil))
+}
+
+func TestAFieldThatDoesntExist(t *testing.T) {
+	records, beats := searched(t, time.Now())
+	_, st := served(t, records, beats, nil)
+	sbom := "type=" + sdkevidence.TypeSBOM
+	_, _, err := listed(t, st, sbom+",each=packages,data.packages.nam=x", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	for _, there := range []string{"packages.name", "packages.version", "platforms.platform"} {
+		require.ErrorContains(t, err, there)
+	}
+	_, _, err = listed(t, st, sbom+",data.packages.name=x", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "each=packages")
+	_, _, err = listed(t, st, sbom+",each=platforms,data.packages.name=x", 0, "")
+	require.ErrorContains(t, err, "each=packages")
+	_, _, err = listed(t, st, "type="+pullsType+",data.pulls=3", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+
+	cases := "type=" + triageType + ",each=cases,data.cases."
+	_, _, err = listed(t, st, cases+"findingKey=x", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "data.cases.findingKey.<key>")
+	// A map's key that no row has gives an empty list, and says so.
+	list, w, err := listed(t, st, cases+"findingKey.nokey=x", 0, "")
+	require.NoError(t, err)
+	require.Empty(t, list.Items)
+	require.Len(t, w, 1)
+	require.Contains(t, w[0], `"nokey"`)
+	require.Contains(t, w[0], "cases.findingKey")
+	// One that a row has doesn't, though it holds a dot.
+	list, w, err = listed(t, st, cases+"properties.triage.state=AwaitingVerdict", 0, "")
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1)
+	require.Empty(t, w)
+	list, w, err = listed(t, st, cases+"findingKey.cve=CVE-0000-0000", 0, "")
+	require.NoError(t, err)
+	require.Empty(t, list.Items)
+	require.Empty(t, w)
+}
+
+func TestAWithheldFieldCantBeSearched(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	presence := sdkevidence.TypePresence
+	selector := "type=" + presence + ",each=workloads,data.workloads.namespaceLabels.app.kubernetes.io/name=" + shop
+	_, st := served(t, records, beats, allowingRights(presence))
+	_, _, err := listed(t, st, selector, 0, "")
+	require.True(t, apierrors.IsForbidden(err), "%v", err)
+	require.ErrorContains(t, err, "get on evidencerows/withheld")
+	// What there is to search names no withheld field.
+	_, _, err = listed(t, st, "type="+presence+",each=workloads,data.workloads.nam=x", 0, "")
+	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+	require.ErrorContains(t, err, "workloads.name")
+	require.NotContains(t, err.Error(), "labels")
+
+	_, st = served(t, records, beats, allowingRights(presence, presence+"/withheld"))
+	require.Len(t, rowsOf(t, st, selector).Items, 1)
+}
