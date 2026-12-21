@@ -42,6 +42,8 @@ import (
 const (
 	// maxUnjudged is the most kinds of message that cannotTell shows of the subjects that a playbook couldn't judge.
 	maxUnjudged = 20
+	// maxAway is the most collectors and clusters that cannotTell names as away.
+	maxAway = 50
 	// maxMessageRunes is the longest message of a result that cannotTell shows.
 	maxMessageRunes = 200
 	// collectorsUnknown is what cannotTell says when the catalog can't say which collectors are away.
@@ -76,7 +78,10 @@ type cannotTell struct {
 	SubjectsLeft int `json:"subjectsLeft,omitempty"`
 	// CollectorsAway are the collectors that the playbook depends on and that are away, and the clusters that no
 	// collector has reported from. It is absent when none is, and CollectorsAwayError says why when it can't be told.
-	CollectorsAway      []away `json:"collectorsAway,omitempty"`
+	CollectorsAway []away `json:"collectorsAway,omitempty"`
+	// CollectorsAwayLeft counts the collectors and clusters that CollectorsAway leaves out, so that a cut list never
+	// reads as all that is away.
+	CollectorsAwayLeft  int    `json:"collectorsAwayLeft,omitempty"`
 	CollectorsAwayError string `json:"collectorsAwayError,omitempty"`
 	// LooksOnlyAt is where the playbook looks: the clusters and the namespaces that its match picks.
 	LooksOnlyAt *looksOnlyAt `json:"looksOnlyAt,omitempty"`
@@ -140,7 +145,23 @@ func (s *Server) tellOf(ctx context.Context, p *configv1alpha1.Playbook, fleet f
 		tell.NotReady = c.Message
 	}
 	tell.CollectorsAway, tell.CollectorsAwayError = s.awayFor(p, fleet)
-	return s.unjudgedBy(ctx, p.Name, tell)
+	if err := s.unjudgedBy(ctx, p.Name, tell); err != nil {
+		return err
+	}
+	tell.shrink(maxUnjudged, maxAway)
+	return nil
+}
+
+// shrink cuts the lists to at most subjects and collectors entries, and counts what it cuts.
+func (t *cannotTell) shrink(subjects, collectors int) {
+	if len(t.Subjects) > subjects {
+		t.SubjectsLeft += len(t.Subjects) - subjects
+		t.Subjects = t.Subjects[:subjects]
+	}
+	if len(t.CollectorsAway) > collectors {
+		t.CollectorsAwayLeft += len(t.CollectorsAway) - collectors
+		t.CollectorsAway = t.CollectorsAway[:collectors]
+	}
 }
 
 // looksAt returns the selectors of the match as text, nil when it picks everything: an empty selector picks every
@@ -169,15 +190,16 @@ func (s *Server) awayFor(p *configv1alpha1.Playbook, fleet fleetOf) ([]away, str
 	if s.o.Collectors == nil {
 		return nil, collectorsUnknown
 	}
+	// Clusters first: it fails until the catalog is synced, so that TypesAbout below never answers from part of it.
+	clusters, err := s.o.Collectors.Clusters()
+	if err != nil {
+		return nil, collectorsUnknown
+	}
 	types := playbook.TypesOf(p, fleet.rules)
 	types = append(types, s.o.Collectors.TypesAbout(schema.GroupKind{Group: ptr.Deref(p.Spec.Subject.Group, ""),
 		Kind: p.Spec.Subject.Kind})...)
 	slices.Sort(types)
 	absences, err := s.o.Collectors.Absences(slices.Compact(types))
-	if err != nil {
-		return nil, collectorsUnknown
-	}
-	clusters, err := s.o.Collectors.Clusters()
 	if err != nil {
 		return nil, collectorsUnknown
 	}
@@ -193,8 +215,8 @@ func (s *Server) awayFor(p *configv1alpha1.Playbook, fleet fleetOf) ([]away, str
 	return out, ""
 }
 
-// unjudgedBy adds to tell the subjects of the playbook's results without a finding that no rule passed, counted by their
-// message with its digits masked, so that "3 of 12 images" and "4 of 12 images" are one cause.
+// unjudgedBy adds to tell the subjects of the playbook's results without a finding that no rule passed, counted by
+// their message with its digits masked, so that "3 of 12 images" and "4 of 12 images" are one cause.
 func (s *Server) unjudgedBy(ctx context.Context, playbookName string, tell *cannotTell) error {
 	type group struct {
 		first    string
@@ -231,9 +253,5 @@ func (s *Server) unjudgedBy(ctx context.Context, playbookName string, tell *cann
 		return cmp.Or(cmp.Compare(b.Subjects, a.Subjects),
 			strings.Compare(a.Message.Quoted.(string), b.Message.Quoted.(string)))
 	})
-	if len(tell.Subjects) > maxUnjudged {
-		tell.SubjectsLeft = len(tell.Subjects) - maxUnjudged
-		tell.Subjects = tell.Subjects[:maxUnjudged]
-	}
 	return nil
 }

@@ -39,6 +39,7 @@ const (
 	clusterC           = "cluster-c"
 	subjectsKey        = "subjects"
 	workloadsCollector = "workloads"
+	scannerCollector   = "scanner"
 )
 
 // collectorsOf is what the catalog says: the absences of the types asked, the clusters it holds a heartbeat of, and
@@ -121,11 +122,11 @@ func TestACollectorThatIsAway(t *testing.T) {
 	var asked []string
 	got := tell(t, asking(collectorsOf{
 		away: []catalog.Absence{{Collector: workloadsCollector, Cluster: clusterC, Since: since},
-			{Collector: "scanner", Since: since}},
+			{Collector: scannerCollector, Since: since}},
 		clusters: []string{clusterC}, about: []string{mcpservertest.PresenceType}, asked: &asked}))
 	require.Equal(t, []any{
 		map[string]any{"collector": workloadsCollector, "cluster": clusterC, "since": since.Format(time.RFC3339)},
-		map[string]any{"collector": "scanner", "since": since.Format(time.RFC3339)},
+		map[string]any{"collector": scannerCollector, "since": since.Format(time.RFC3339)},
 	}, got["collectorsAway"], "one on the hub has no cluster")
 	require.Contains(t, asked, mcpservertest.FindingsType, "the findings type is asked about")
 	require.Contains(t, asked, mcpservertest.PresenceType, "and the types about the subject's kind")
@@ -197,4 +198,27 @@ func TestAKeyFieldWithoutALabelIsUnsearchable(t *testing.T) {
 		c.Playbook.Spec.Findings.Key = []string{vulnerabilityID, "not a label key"}
 	})
 	require.Equal(t, []any{"not a label key"}, got["unsearchable"])
+}
+
+func TestManyAbsencesAreCutAndCounted(t *testing.T) {
+	away := make([]catalog.Absence, 0, 150)
+	for c := range 50 {
+		for _, name := range []string{workloadsCollector, scannerCollector, "network-reach"} {
+			away = append(away, catalog.Absence{Collector: name, Cluster: fmt.Sprintf("cluster-%02d", c),
+				Since: mcpservertest.Start})
+		}
+	}
+	s := persons(t, asking(collectorsOf{away: away}), func(c *mcpservertest.Setup) {
+		other := c.Playbook.DeepCopy()
+		other.Name = "other-cves"
+		c.Objects = append(c.Objects, other)
+	})
+	grant(t, user(t), lookupRights...)
+	got, text := lookUp(t, s, map[string]any{argValue: "CVE-2099-0000"})
+	require.Len(t, got.Playbooks, 2)
+	for _, p := range got.Playbooks {
+		require.Len(t, p.CannotTell["collectorsAway"], 50)
+		require.Equal(t, float64(100), p.CannotTell["collectorsAwayLeft"], "a cut list says how much it left out")
+	}
+	require.LessOrEqual(t, len(text), 40000)
 }

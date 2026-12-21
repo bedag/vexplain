@@ -220,12 +220,23 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 		answer.Playbooks = append(answer.Playbooks, found)
 	}
 	// Each playbook's groups, in order, as many as fit beside everything else, which counts as if no group fit.
-	bare := answer
-	bare.Playbooks = slices.Clone(answer.Playbooks)
-	for i := range bare.Playbooks {
-		bare.Playbooks[i].Groups, bare.Playbooks[i].GroupsLeft = []caseGroup{}, len(bare.Playbooks[i].Groups)
+	bare := func() lookupAnswer {
+		b := answer
+		b.Playbooks = slices.Clone(answer.Playbooks)
+		for i := range b.Playbooks {
+			b.Playbooks[i].Groups, b.Playbooks[i].GroupsLeft = []caseGroup{}, len(b.Playbooks[i].Groups)
+		}
+		return b
 	}
-	raw, _ := json.Marshal(bare)
+	raw, _ := json.Marshal(bare())
+	// What a playbook can't tell never gives way to its groups, but it has to fit itself: its lists shrink, each into
+	// its count of what is left, until the answer without groups does.
+	for n := maxAway; len(raw) > maxAnswerChars-answerAround && n > 0; n /= 2 {
+		for i := range answer.Playbooks {
+			answer.Playbooks[i].CannotTell.shrink(min(n, maxUnjudged), n)
+		}
+		raw, _ = json.Marshal(bare())
+	}
 	used := len(raw) + answerAround
 	for i := range answer.Playbooks {
 		p := &answer.Playbooks[i]
