@@ -90,6 +90,9 @@ const teamA = "team=a"
 // maxAnswer is what a client shows of an answer.
 const maxAnswer = 40000
 
+// libssl is what the searches of the tests look for.
+const libssl = "libssl"
+
 var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
 
 // cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
@@ -935,7 +938,7 @@ func TestASearchFitsItsMatchesAndCountsWhatItLeavesOut(t *testing.T) {
 	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
 
 	text, isError := call(t, s.Session(t, userOf(t)), getEvidence, map[string]any{argType: mcpservertest.SBOMType,
-		argSubject: image("sha256:aa11"), argSearch: "libssl"})
+		argSubject: image("sha256:aa11"), argSearch: libssl})
 	require.False(t, isError)
 	require.LessOrEqual(t, len(text), 40000)
 	var got struct {
@@ -1028,7 +1031,7 @@ func TestASearchOverManyRecordsStaysWithinAnAnswerAndCountsWhatItLeavesOut(t *te
 	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
 
 	text, isError := call(t, s.Session(t, userOf(t)), getEvidence, map[string]any{argType: mcpservertest.SBOMType,
-		argSubject: image("sha256:aa11"), argSearch: "libssl"})
+		argSubject: image("sha256:aa11"), argSearch: libssl})
 	require.False(t, isError, text)
 	require.LessOrEqual(t, len(text), maxAnswer)
 	var got struct {
@@ -1046,4 +1049,44 @@ func TestASearchOverManyRecordsStaysWithinAnAnswerAndCountsWhatItLeavesOut(t *te
 	require.Positive(t, got.Left)
 	require.Equal(t, 600, shown+got.Left)
 	require.Equal(t, 1, got.WithoutMatch)
+}
+
+func TestASearchOverRecordsWithLargeEnvelopesFitsWholeRecords(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		base := c.Records[0]
+		c.Records = nil
+		for i := range 80 {
+			r := base
+			r.Type = mcpservertest.SBOMType
+			r.Cluster = ptr.To(fmt.Sprintf("cluster-%02d", i))
+			r.Resources = nil
+			for j := range 32 {
+				r.Resources = append(r.Resources, fleetv1alpha1.ObjectRef{Cluster: r.Cluster, Group: ptr.To("apps"),
+					Kind: "Deployment", Namespace: ptr.To("shop"), Name: fmt.Sprintf("deployment-%02d", j)})
+			}
+			r.Data = json.RawMessage(`{"packages":[{"name":"libssl3"},{"name":"libssl-dev"}]}`)
+			c.Records = append(c.Records, r)
+		}
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+
+	text, isError := call(t, s.Session(t, userOf(t)), getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: libssl})
+	require.False(t, isError, text)
+	require.LessOrEqual(t, len(text), maxAnswer)
+	var got struct {
+		Left        int `json:"left"`
+		RecordsLeft int `json:"recordsLeft"`
+		Records     []struct {
+			Matches map[string][]any `json:"matches"`
+		} `json:"records"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &got))
+	shown := 0
+	for _, r := range got.Records {
+		shown += len(r.Matches["packages"])
+	}
+	require.Positive(t, got.RecordsLeft, "the envelopes alone pass an answer")
+	require.Equal(t, 80, len(got.Records)+got.RecordsLeft)
+	require.Equal(t, 160, shown+got.Left)
 }

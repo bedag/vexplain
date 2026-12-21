@@ -184,7 +184,8 @@ func (s *Server) peopleTools() []personTool {
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
 		personal(s, toolGetEvidence, "Read the hub's records of a type about a subject, without their details, such "+
 			"as an SBOM's documents, and without the fields that the type withholds. With search, give the entries of the "+
-			"record's lists that hold the text, in place of the data: a record can hold thousands of entries.",
+			"record's lists that hold the text, in place of the data: a record can hold thousands of entries. "+
+			"What an answer can't hold is counted, entries in left and whole records in recordsLeft.",
 			peopleGetEvidenceArg, right{verbList, fleetGroup, "hubevidences"}, nil, s.getEvidence),
 	}
 }
@@ -489,7 +490,8 @@ func searched(data json.RawMessage, text string) (map[string][]quoted, map[strin
 
 // getEvidence returns the hub's records of the type about the subject, through the reader that the case tools read
 // through. With a search it gives, of the records that hold a match, the matching entries of their lists, in place of
-// their data. What doesn't fit an answer is counted, in left.
+// their data. What doesn't fit an answer is counted: left holds the entries and recordsLeft the records, whole,
+// that it leaves out.
 func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error) {
 	served, ok, err := s.o.Evidence.Type(args.Type)
 	switch {
@@ -505,6 +507,7 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 	found := struct {
 		Records      []peopleRecord `json:"records"`
 		Left         int            `json:"left"`
+		RecordsLeft  int            `json:"recordsLeft,omitempty"`
 		WithoutMatch int            `json:"withoutMatch,omitempty"`
 		Withheld     []string       `json:"withheld,omitempty"`
 		Note         string         `json:"note,omitempty"`
@@ -547,15 +550,20 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 		found.Records, found.Left = fit(found.Records, len(around))
 		return found, nil
 	}
-	// The envelopes and counts of the records that hold a match, and then their matches, in order, until one doesn't
-	// fit; the rest is counted.
-	used := len(around)
-	for i := range found.Records {
-		raw, _ := json.Marshal(found.Records[i])
+	// Whole records, an envelope with its matches, in order, until an envelope or a match doesn't fit: what is after
+	// it is counted, the records in recordsLeft and the entries in left.
+	used, full := len(around), false
+	var shown []peopleRecord
+	for i, entries := range withMatches {
+		r := found.Records[i]
+		raw, _ := json.Marshal(r)
+		if full || used+len(raw)+1 > maxAnswerChars {
+			full = true
+			found.RecordsLeft++
+			found.Left += len(entries)
+			continue
+		}
 		used += len(raw) + 1
-	}
-	full := false
-	for _, entries := range withMatches {
 		for _, m := range entries {
 			raw, _ := json.Marshal(m)
 			if full || used+len(raw)+1 > maxAnswerChars {
@@ -564,13 +572,14 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 				continue
 			}
 			used += len(raw) + 1
-			r := &found.Records[m.Record]
 			if r.Matches == nil {
 				r.Matches = map[string][]quoted{}
 			}
 			r.Matches[m.List] = append(r.Matches[m.List], m.Entry)
 		}
+		shown = append(shown, r)
 	}
+	found.Records = shown
 	return found, nil
 }
 
