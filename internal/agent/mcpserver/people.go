@@ -36,6 +36,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -85,10 +86,12 @@ const (
   "name": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."}}}`
 	listAssessmentsArg = `{"type": "object", "additionalProperties": false, "properties": {
   "selector": {"type": "string", "maxLength": 1024, "description": "A label selector, such as team=a. Without it, every Assessment."},
+  "awaitingVerdict": {"type": "boolean", "description": "Only the Assessments whose proposal waits for a person's Verdict."},
   "limit": ` + limitArg + `}}`
 	getLedgerArg = `{"type": "object", "additionalProperties": false, "required": ["assessment", "attempt"], "properties": {
   "assessment": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."},
-  "attempt": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The run: the Assessment's attempt."}}}`
+  "attempt": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The run: the Assessment's attempt."},
+  "from": {"type": "string", "pattern": "^ev-[1-9][0-9]*$", "description": "The ID of the first entry to return, such as ev-41: the next of an answer that left entries out."}}}`
 	peopleQueryEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "subject"], "properties": {
   "type": {"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence, such as ch.bedag.vexplain.sbom.v1alpha1."},
   "subject": {"type": "object", "additionalProperties": false, "required": ["kind", "name"], "properties": {
@@ -163,12 +166,13 @@ func (s *Server) peopleTools() []personTool {
 			right{verbList, fleetGroup, "results"}, nil, s.listOpenFindings),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			right{verbGet, triageGroup, "assessments"}, func(a nameArgs) string { return a.Name }, s.getAssessment),
-		personal(s, toolListAssessments, "List Assessments, by a label selector.", listAssessmentsArg,
+		personal(s, toolListAssessments, "List Assessments, by a label selector: a short row each, and the count of rows left out to fit.", listAssessmentsArg,
 			right{verbList, triageGroup, "assessments"}, nil, s.listAssessments),
 		personal(s, toolListVerdicts, "List the Verdicts with their status: what each selects, and what it decides.",
 			listVerdictsArg, right{verbList, triageGroup, "verdicts"}, nil, s.listVerdicts),
 		personal(s, toolGetLedger, "Read a run's ledger: everything the agent was given, called and submitted, in order. "+
-			"An output is cut at 4000 bytes, which the entry says.", getLedgerArg,
+			"An output is cut at 4000 bytes, which the entry says. An answer holds as many entries as fit, and says where to read "+
+			"on, with from.", getLedgerArg,
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
 		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without their details, such "+
 			"as an SBOM's documents, and without the fields that the type withholds.", peopleQueryEvidenceArg,
@@ -212,6 +216,8 @@ type listArgs struct {
 	Playbook string `json:"playbook"`
 	Selector string `json:"selector"`
 	Limit    *int   `json:"limit"`
+	// AwaitingVerdict keeps the Assessments whose proposal waits for a person, as list_assessments reads it.
+	AwaitingVerdict bool `json:"awaitingVerdict"`
 }
 
 // openFinding is an open case, as list_open_findings shows it. The counts are of the warn results.
@@ -261,52 +267,80 @@ func (s *Server) getAssessment(ctx context.Context, args nameArgs) (any, error) 
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the Assessment", err)
 	}
-	assessment.ManagedFields = nil
-	return assessment, nil
+	return assessmentView(assessment), nil
 }
 
 // Assessments and Verdicts are listed through the API reader, without a cache: a person reads them as they are now.
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments;verdicts,verbs=list
 
-// listAssessments returns the Assessments that the selector selects, up to the limit, and whether there are more.
+// listAssessments returns the Assessments that the selector selects, up to the limit, as short rows that fit an
+// answer, and whether there are more, and how many rows it read and left out to fit.
+//
+// shortcut: with awaitingVerdict it pages through every Assessment until the limit is met, since a label can't select
+// by a condition; give an Assessment a label of its reason when their number shows in the time of a call.
 func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error) {
 	selector, err := labels.Parse(args.Selector)
 	if err != nil {
 		return nil, gateway.Refuse("the selector is no label selector: %v", err)
 	}
 	limit := limitOf(args.Limit)
-	var list triagev1alpha1.AssessmentList
-	if err := s.o.Reader.List(ctx, &list, client.MatchingLabelsSelector{Selector: selector}, client.Limit(limit)); err != nil {
-		return nil, s.unavailable(ctx, "list the Assessments", err)
+	var read []triagev1alpha1.Assessment
+	var more string
+	for {
+		var list triagev1alpha1.AssessmentList
+		if err := s.o.Reader.List(ctx, &list, client.MatchingLabelsSelector{Selector: selector}, client.Limit(limit),
+			client.Continue(more)); err != nil {
+			return nil, s.unavailable(ctx, "list the Assessments", err)
+		}
+		for _, a := range list.Items {
+			if !args.AwaitingVerdict || awaitsVerdict(&a) {
+				read = append(read, a)
+			}
+		}
+		if more = list.Continue; more == "" || len(read) >= limit {
+			break
+		}
 	}
-	found := struct {
-		Assessments []triagev1alpha1.Assessment `json:"assessments"`
-		Truncated   bool                        `json:"truncated"`
-	}{Assessments: list.Items[:min(len(list.Items), limit)], Truncated: len(list.Items) > limit || list.Continue != ""}
-	for i := range found.Assessments {
-		found.Assessments[i].ManagedFields = nil
+	rows := make([]assessmentRow, 0, min(len(read), limit))
+	for i := range read[:min(len(read), limit)] {
+		rows = append(rows, rowOf(&read[i]))
 	}
-	return found, nil
+	rows, left := fit(rows, answerAround)
+	return struct {
+		Assessments []assessmentRow `json:"assessments"`
+		Truncated   bool            `json:"truncated"`
+		Left        int             `json:"left"`
+	}{Assessments: rows, Truncated: len(read) > limit || more != "", Left: left}, nil
 }
 
-// listVerdicts returns every Verdict, with its status.
+// listVerdicts returns the Verdicts with their status, as many as fit an answer, and how many it left out.
 func (s *Server) listVerdicts(ctx context.Context, _ struct{}) (any, error) {
 	var list triagev1alpha1.VerdictList
 	if err := s.o.Reader.List(ctx, &list); err != nil {
 		return nil, s.unavailable(ctx, "list the Verdicts", err)
 	}
-	for i := range list.Items {
-		list.Items[i].ManagedFields = nil
+	rows := make([]verdictRow, 0, len(list.Items))
+	for _, v := range list.Items {
+		row := verdictRow{Name: v.Name, Selector: v.Spec.AssessmentSelector, Outcome: v.Spec.Outcome,
+			Message: quote(v.Spec.Message), Status: v.Status}
+		if len(v.Spec.Properties) > 0 {
+			p := quote(v.Spec.Properties)
+			row.Properties = &p
+		}
+		rows = append(rows, row)
 	}
+	rows, left := fit(rows, answerAround)
 	return struct {
-		Verdicts []triagev1alpha1.Verdict `json:"verdicts"`
-	}{Verdicts: list.Items}, nil
+		Verdicts []verdictRow `json:"verdicts"`
+		Left     int          `json:"left"`
+	}{Verdicts: rows, Left: left}, nil
 }
 
 // ledgerArgs are the arguments of get_ledger.
 type ledgerArgs struct {
 	Assessment string `json:"assessment"`
 	Attempt    int32  `json:"attempt"`
+	From       string `json:"from"`
 }
 
 // ledgerEntry is an entry of a run's ledger as get_ledger shows it: an output of more than maxLedgerOutput bytes is
@@ -314,34 +348,49 @@ type ledgerArgs struct {
 // output is shown as the case tools show it, without the fields that its type withholds, and Note says why an entry
 // shows none.
 type ledgerEntry struct {
-	ID             string          `json:"id"`
-	Kind           string          `json:"kind"`
-	Tool           string          `json:"tool,omitempty"`
-	Arguments      json.RawMessage `json:"arguments,omitempty"`
-	OK             bool            `json:"ok"`
-	Error          string          `json:"error,omitempty"`
-	DurationMillis int64           `json:"durationMillis"`
-	Record         *envelope       `json:"record,omitempty"`
-	Output         string          `json:"output"`
-	Note           string          `json:"note,omitempty"`
-	OutputBytes    int             `json:"outputBytes"`
-	Cut            bool            `json:"cut"`
-	Time           time.Time       `json:"time"`
+	ID             string    `json:"id"`
+	Kind           string    `json:"kind"`
+	Tool           string    `json:"tool,omitempty"`
+	Arguments      *quoted   `json:"arguments,omitempty"`
+	OK             bool      `json:"ok"`
+	Error          *quoted   `json:"error,omitempty"`
+	DurationMillis int64     `json:"durationMillis"`
+	Record         *envelope `json:"record,omitempty"`
+	Output         quoted    `json:"output"`
+	Note           string    `json:"note,omitempty"`
+	OutputBytes    int       `json:"outputBytes"`
+	Cut            bool      `json:"cut"`
+	Time           time.Time `json:"time"`
 }
 
-// getLedger returns the entries of the run, in the order of their IDs, which the ledger keeps them in.
+// getLedger returns the entries of the run, in the order of their IDs, which the ledger keeps them in, from the entry
+// that from names, and as many as fit an answer. What an answer leaves out is counted in left, and next names the
+// first of it.
 func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 	stored, err := s.o.Ledger.Entries(ctx, args.Assessment, args.Attempt)
 	if err != nil {
 		return nil, s.unavailable(ctx, "read the run's ledger", err)
 	}
-	found := struct {
-		Entries []ledgerEntry `json:"entries"`
-	}{Entries: make([]ledgerEntry, 0, len(stored))}
+	if args.From != "" {
+		i := slices.IndexFunc(stored, func(e ledger.Entry) bool { return e.ID == args.From })
+		if i < 0 {
+			return nil, gateway.Refuse("the run's ledger has no entry %s", args.From)
+		}
+		stored = stored[i:]
+	}
+	shownEntries := make([]ledgerEntry, 0, len(stored))
 	for _, e := range stored {
 		out, err := s.text(e)
-		shown := ledgerEntry{ID: e.ID, Kind: string(e.Kind), Tool: e.Tool, Arguments: e.Arguments, OK: e.OK, Error: e.Error,
+		shown := ledgerEntry{ID: e.ID, Kind: string(e.Kind), Tool: e.Tool, OK: e.OK,
 			DurationMillis: e.Duration.Milliseconds(), OutputBytes: len(out), Time: e.Time}
+		if len(e.Arguments) > 0 {
+			a := quote(e.Arguments)
+			shown.Arguments = &a
+		}
+		if e.Error != "" {
+			x := quote(e.Error)
+			shown.Error = &x
+		}
 		if err != nil {
 			shown.Note = err.Error()
 		}
@@ -358,8 +407,17 @@ func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 				n = maxLedgerOutput
 			}
 		}
-		shown.Output = string(out[:n])
-		found.Entries = append(found.Entries, shown)
+		shown.Output = quote(string(out[:n]))
+		shownEntries = append(shownEntries, shown)
+	}
+	kept, left := fit(shownEntries, answerAround)
+	found := struct {
+		Entries []ledgerEntry `json:"entries"`
+		Left    int           `json:"left"`
+		Next    string        `json:"next,omitempty"`
+	}{Entries: kept, Left: left}
+	if left > 0 {
+		found.Next = shownEntries[len(kept)].ID
 	}
 	return found, nil
 }

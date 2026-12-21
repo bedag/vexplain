@@ -51,6 +51,8 @@ import (
 )
 
 // The tools of the people's view, and the API groups whose resources they read.
+const teamA = "team=a"
+
 const (
 	listOpenFindings = "list_open_findings"
 	getAssessment    = "get_assessment"
@@ -527,17 +529,18 @@ func TestAPersonsLedgerHoldsNoOwnerValuesAndNoOutputThatCantBeShown(t *testing.T
 
 	got := answer(t, s.Session(t, userOf(t)), getLedger, map[string]any{argAssessment: name, argAttempt: 1})["entries"].([]any)
 	require.Len(t, got, 4)
-	shown := got[0].(map[string]any)["output"].(string)
+	shown := got[0].(map[string]any)["output"].(map[string]any)["quoted"].(string)
 	require.Contains(t, shown, `"name": "web"`)
 	for _, withheld := range []string{"team-a", "a@example.org", "labels", "Labels", "namespaceAnnotations"} {
 		require.NotContains(t, shown, withheld)
 	}
 	for _, e := range got[1:3] {
 		entry := e.(map[string]any)
-		require.Empty(t, entry["output"], "fails closed: never the raw output")
+		require.Empty(t, entry["output"].(map[string]any)["quoted"], "fails closed: never the raw output")
 		require.Contains(t, entry["note"], "nothing of")
 	}
-	require.Equal(t, "team-a answered", got[3].(map[string]any)["output"], "other entries show their output as they are")
+	require.Equal(t, map[string]any{"quoted": "team-a answered"}, got[3].(map[string]any)["output"],
+		"other entries show their output as they are, quoted")
 }
 
 // manyAssessments adds n Assessments labelled team=a to the setup.
@@ -558,7 +561,8 @@ func TestALimitAboveTwoHundredIsTwoHundred(t *testing.T) {
 
 	count := func(args map[string]any) (int, bool) {
 		got := answer(t, person, listAssessments, args)
-		return len(got["assessments"].([]any)), got["truncated"].(bool)
+		// What doesn't fit an answer is counted in left: the rows that were read are the limit.
+		return len(got["assessments"].([]any)) + int(got["left"].(float64)), got["truncated"].(bool)
 	}
 	n, truncated := count(map[string]any{argLimit: 1000})
 	require.Equal(t, 200, n)
@@ -566,7 +570,7 @@ func TestALimitAboveTwoHundredIsTwoHundred(t *testing.T) {
 	n, truncated = count(map[string]any{})
 	require.Equal(t, 50, n, "no limit is 50")
 	require.True(t, truncated)
-	n, truncated = count(map[string]any{argLimit: 7, argSelector: "team=a"})
+	n, truncated = count(map[string]any{argLimit: 7, argSelector: teamA})
 	require.Equal(t, 7, n)
 	require.True(t, truncated)
 	n, truncated = count(map[string]any{argLimit: 200, argSelector: "team=b"})
@@ -666,7 +670,7 @@ func TestALedgerIsReadInTheOrderOfItsIDsAndEachOutputIsCut(t *testing.T) {
 	for _, e := range got["entries"].([]any) {
 		entry := e.(map[string]any)
 		ids = append(ids, entry["id"].(string))
-		output, isCut := entry["output"].(string), entry["cut"].(bool)
+		output, isCut := entry["output"].(map[string]any)["quoted"].(string), entry["cut"].(bool)
 		if entry["id"] != "ev-3" {
 			require.False(t, isCut, entry["id"])
 			continue
@@ -685,4 +689,89 @@ func TestALedgerIsReadInTheOrderOfItsIDsAndEachOutputIsCut(t *testing.T) {
 	// A run without entries is an empty answer.
 	empty := answer(t, s.Session(t, userOf(t)), getLedger, map[string]any{argAssessment: name, argAttempt: 2})
 	require.Empty(t, empty["entries"])
+}
+
+// longMessage is a proposal's message at its longest, with characters that a person never sees.
+var longMessage = "\u202e" + strings.Repeat("m", 250) + "\u200b"
+
+// judged adds n Assessments labelled team=a, each with a proposal of a long message; every third waits for a Verdict.
+func judged(n int) func(*mcpservertest.Setup) {
+	return func(c *mcpservertest.Setup) {
+		for i := range n {
+			a := &triagev1alpha1.Assessment{
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("judged-%04d", i), Labels: map[string]string{"team": "a"}},
+				Spec:       c.Assessment.Spec}
+			a.Status.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeWarn, Message: longMessage,
+				Summary: "summary", Claims: make([]triagev1alpha1.Claim, 30)}
+			for j := range a.Status.Proposal.Claims {
+				a.Status.Proposal.Claims[j] = triagev1alpha1.Claim{Text: "claim \u202e" + strings.Repeat("c", 100)}
+			}
+			inForce := metav1.Condition{Type: triagev1alpha1.ConditionInForce, Status: metav1.ConditionTrue,
+				Reason: triagev1alpha1.ReasonVerdict, LastTransitionTime: metav1.NewTime(mcpservertest.Start)}
+			if i%3 == 0 {
+				inForce.Status, inForce.Reason = metav1.ConditionFalse, triagev1alpha1.ReasonAwaitingVerdict
+			}
+			a.Status.Conditions = []metav1.Condition{inForce}
+			c.Objects = append(c.Objects, a)
+		}
+	}
+}
+
+func TestListAssessmentsGivesShortRows(t *testing.T) {
+	s := persons(t, judged(2000))
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbGet, triageGroup, resAssessments})
+	person := s.Session(t, userOf(t))
+
+	got := answer(t, person, listAssessments, map[string]any{argLimit: 200, argSelector: teamA})
+	rows := got["assessments"].([]any)
+	require.NotEmpty(t, rows)
+	require.Positive(t, got["left"], "200 long rows don't fit")
+	require.Equal(t, 200, len(rows)+int(got["left"].(float64)), "left counts the rows that were read and didn't fit")
+	text, _ := call(t, person, listAssessments, map[string]any{argLimit: 200, argSelector: teamA})
+	require.Less(t, len(text), 40000)
+	row := rows[0].(map[string]any)
+	require.NotContains(t, row, "claims")
+	require.NotContains(t, row, "state")
+	require.Equal(t, "AwaitingVerdict", row["inForce"], "the first of them waits")
+	require.Equal(t, map[string]any{"quoted": strings.Repeat("m", 250)}, row["message"], "quoted, without invisible characters")
+
+	// get_assessment gives the claims, quoted.
+	full := answer(t, person, getAssessment, map[string]any{argName: "judged-0001"})
+	claims := full["status"].(map[string]any)["proposal"].(map[string]any)["claims"].(map[string]any)["quoted"].([]any)
+	require.Len(t, claims, 30)
+	require.Equal(t, "claim "+strings.Repeat("c", 100), claims[0].(map[string]any)["text"])
+}
+
+func TestListAssessmentsKeepsThoseAwaitingAVerdict(t *testing.T) {
+	s := persons(t, judged(9))
+	grant(t, user(t), right{verbList, triageGroup, resAssessments})
+	got := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{"awaitingVerdict": true})
+	rows := got["assessments"].([]any)
+	require.Len(t, rows, 3)
+	for _, r := range rows {
+		require.Equal(t, "AwaitingVerdict", r.(map[string]any)["inForce"])
+	}
+}
+
+func TestALedgerReadsOnFromAnEntry(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbList, fleetGroup, resLedgerEntries})
+	name := s.Assessment.Name
+	big := strings.Repeat("o", 3000)
+	for range 30 {
+		_, err := s.Ledger.Append(t.Context(), name, 1, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryToolResult,
+			Tool: "t", OK: true, Output: []byte(big), Time: mcpservertest.Start})
+		require.NoError(t, err)
+	}
+	person := s.Session(t, userOf(t))
+
+	first := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1})
+	kept, left := len(first["entries"].([]any)), int(first["left"].(float64))
+	require.Positive(t, left)
+	require.Equal(t, 30, kept+left)
+	require.Equal(t, fmt.Sprintf("ev-%d", kept+1), first["next"])
+
+	rest := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": first["next"]})
+	require.Equal(t, first["next"], rest["entries"].([]any)[0].(map[string]any)["id"])
+	require.Contains(t, refused(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": "ev-99"}), "ev-99")
 }
