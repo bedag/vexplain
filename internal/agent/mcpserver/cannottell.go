@@ -139,10 +139,13 @@ func (s *Server) readFleet(ctx context.Context) (fleetOf, error) {
 // tellOf fills in what the playbook can't speak for, beyond its unsearchable fields.
 func (s *Server) tellOf(ctx context.Context, p *configv1alpha1.Playbook, fleet fleetOf, tell *cannotTell) error {
 	tell.LooksOnlyAt = looksAt(p.Spec.Match)
+	if l := tell.LooksOnlyAt; l != nil {
+		l.Clusters, l.Namespaces = shortened(l.Clusters), shortened(l.Namespaces)
+	}
 	if c := meta.FindStatusCondition(p.Status.Conditions, configv1alpha1.ConditionReady); c == nil {
 		tell.NotReady = notChecked
 	} else if c.Status != metav1.ConditionTrue {
-		tell.NotReady = c.Message
+		tell.NotReady = shortened(c.Message)
 	}
 	tell.CollectorsAway, tell.CollectorsAwayError = s.awayFor(p, fleet)
 	if err := s.unjudgedBy(ctx, p.Name, tell); err != nil {
@@ -243,15 +246,19 @@ func (s *Server) unjudgedBy(ctx context.Context, playbookName string, tell *cann
 		return s.unavailable(ctx, "read the results of the playbook "+playbookName+" without a finding", err)
 	}
 	for _, g := range groups {
-		message := g.first
-		if utf8.RuneCountInString(message) > maxMessageRunes {
-			message = string([]rune(message)[:maxMessageRunes])
-		}
-		tell.Subjects = append(tell.Subjects, unjudged{Message: quote(message), Subjects: g.subjects.Len()})
+		tell.Subjects = append(tell.Subjects, unjudged{Message: quote(shortened(g.first)), Subjects: g.subjects.Len()})
 	}
 	slices.SortFunc(tell.Subjects, func(a, b unjudged) int {
 		return cmp.Or(cmp.Compare(b.Subjects, a.Subjects),
 			strings.Compare(a.Message.Quoted.(string), b.Message.Quoted.(string)))
 	})
 	return nil
+}
+
+// shortened returns text cut to maxMessageRunes, with an ellipsis where it was cut.
+func shortened(text string) string {
+	if utf8.RuneCountInString(text) <= maxMessageRunes {
+		return text
+	}
+	return string([]rune(text)[:maxMessageRunes]) + "…"
 }

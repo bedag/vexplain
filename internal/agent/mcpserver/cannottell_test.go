@@ -19,6 +19,7 @@ package mcpserver_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ import (
 
 const (
 	clusterC           = "cluster-c"
+	nothingHeld        = "CVE-2099-0000"
 	subjectsKey        = "subjects"
 	workloadsCollector = "workloads"
 	scannerCollector   = "scanner"
@@ -87,7 +89,7 @@ func tell(t *testing.T, prepare ...func(*mcpservertest.Setup)) map[string]any {
 	t.Run(fmt.Sprint("serving-", calls.Add(1)), func(t *testing.T) {
 		s := persons(t, prepare...)
 		grant(t, user(t), lookupRights...)
-		got, _ := lookUp(t, s, map[string]any{argValue: "CVE-2099-0000"})
+		got, _ := lookUp(t, s, map[string]any{argValue: nothingHeld})
 		require.Len(t, got.Playbooks, 1)
 		out = got.Playbooks[0].CannotTell
 	})
@@ -214,11 +216,43 @@ func TestManyAbsencesAreCutAndCounted(t *testing.T) {
 		c.Objects = append(c.Objects, other)
 	})
 	grant(t, user(t), lookupRights...)
-	got, text := lookUp(t, s, map[string]any{argValue: "CVE-2099-0000"})
+	got, text := lookUp(t, s, map[string]any{argValue: nothingHeld})
 	require.Len(t, got.Playbooks, 2)
 	for _, p := range got.Playbooks {
 		require.Len(t, p.CannotTell["collectorsAway"], 50)
 		require.Equal(t, float64(100), p.CannotTell["collectorsAwayLeft"], "a cut list says how much it left out")
 	}
 	require.LessOrEqual(t, len(text), 40000)
+}
+
+// Many playbooks that each can't tell much still give an answer that fits: their lists shrink into their counts.
+func TestWhatEightPlaybooksCantTellStillFits(t *testing.T) {
+	away := make([]catalog.Absence, 0, 60)
+	for c := range 60 {
+		away = append(away, catalog.Absence{Collector: workloadsCollector, Cluster: fmt.Sprintf("cluster-%02d", c),
+			Since: mcpservertest.Start})
+	}
+	s := persons(t, asking(collectorsOf{away: away}), func(c *mcpservertest.Setup) {
+		for i := range 8 {
+			other := c.Playbook.DeepCopy()
+			other.Name = fmt.Sprintf("cves-%c", 'a'+i)
+			other.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+				Status: metav1.ConditionFalse, Message: strings.Repeat("n", 5000)}}
+			c.Objects = append(c.Objects, other)
+			for j := range 30 {
+				r := found(other.Name, fmt.Sprintf("sha256:%04d", j), nil, fleetv1alpha1.OutcomeError, "web", nil)
+				r.Message = ptr.To(strings.Repeat("m", 190) + string(rune('a'+j)) + string(rune('a'+j)))
+				c.Objects = append(c.Objects, r)
+			}
+		}
+	})
+	grant(t, user(t), lookupRights...)
+	got, text := lookUp(t, s, map[string]any{argValue: nothingHeld})
+	require.LessOrEqual(t, len(text), 40000)
+	require.GreaterOrEqual(t, len(got.Playbooks), 9)
+	for _, p := range got.Playbooks[1:] {
+		require.Positive(t, p.CannotTell["collectorsAwayLeft"], p.Playbook)
+		require.Positive(t, p.CannotTell["subjectsLeft"], p.Playbook)
+		require.LessOrEqual(t, len([]rune(p.CannotTell["notReady"].(string))), 201, "cut, and marked")
+	}
 }
