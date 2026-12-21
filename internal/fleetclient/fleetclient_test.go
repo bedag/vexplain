@@ -110,6 +110,23 @@ func TestListResultsUpToCutsWhereAskedTo(t *testing.T) {
 	}
 }
 
+// List reads in pages and answers whole, a list of metadata as well: one more result than a page holds takes two.
+func TestListReadsInPagesAndAnswersWhole(t *testing.T) {
+	hub, want := hubWith(t, PageSize+1)
+	var whole fleetv1alpha1.ResultList
+	require.NoError(t, List(t.Context(), hub, &whole, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName}))
+	got := make([]string, 0, len(whole.Items))
+	for _, r := range whole.Items {
+		got = append(got, r.Name)
+	}
+	require.ElementsMatch(t, want, got)
+
+	names := &metav1.PartialObjectMetadataList{}
+	names.SetGroupVersionKind(fleetv1alpha1.SchemeGroupVersion.WithKind("ResultList"))
+	require.NoError(t, List(t.Context(), hub, names))
+	require.Len(t, names.Items, PageSize+1)
+}
+
 // recorder lists and watches the hub's results, and records the lists that it sends: their options, and the errors of
 // those that the hub refuses. Its first watch fails when failWatch is set, which makes an informer list again at the
 // version it knows, and its first list with a continue token fails as expired when expire is set, as one does after

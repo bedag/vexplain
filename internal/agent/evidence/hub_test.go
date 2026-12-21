@@ -43,6 +43,7 @@ import (
 	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/sdk/collector"
@@ -368,7 +369,7 @@ func TestStalenessAgreesWithTheEngine(t *testing.T) {
 func gathered(t *testing.T, c client.Client) *catalog.Catalog {
 	t.Helper()
 	var list fleetv1alpha1.CollectorHeartbeatList
-	require.NoError(t, c.List(t.Context(), &list))
+	require.NoError(t, fleetclient.List(t.Context(), c, &list))
 	cat := catalog.New()
 	for _, b := range list.Items {
 		for _, e := range catalog.HeartbeatsOf(&b) {

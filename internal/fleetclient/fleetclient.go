@@ -84,6 +84,26 @@ func ListResultsUpTo(ctx context.Context, r client.Reader, f func([]fleetv1alpha
 	}
 }
 
+// List lists what opts select into list, in pages of PageSize, and answers whole: the hub API server answers a list
+// without a limit only when it fits in one page of its own, which a few ledger entries can fill.
+func List(ctx context.Context, r client.Reader, list client.ObjectList, opts ...client.ListOption) error {
+	var items []runtime.Object
+	for next := ""; ; {
+		page := list.DeepCopyObject().(client.ObjectList) // keeps the kind of a list of metadata
+		if err := r.List(ctx, page, append(slices.Clip(opts), client.Limit(PageSize), client.Continue(next))...); err != nil {
+			return err
+		}
+		some, err := meta.ExtractList(page)
+		if err != nil {
+			return err
+		}
+		items = append(items, some...)
+		if next = page.GetContinue(); next == "" {
+			return meta.SetList(list, items)
+		}
+	}
+}
+
 // NoWatchList turns client-go's watch-list off in this process, for every informer made after it, so that each starts
 // with a list, which InPages reads in pages: vexplain's API servers keep no watch cache, and a watch-list that fails
 // falls back to a list that, at a version the informer knows, carries no limit.

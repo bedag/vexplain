@@ -37,6 +37,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 )
 
 // hub starts a hub API server for the test, with configure applied to its options, and returns its config.
@@ -45,14 +46,15 @@ func hub(t *testing.T, configure ...func(*server.Options)) *rest.Config {
 	return servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}), configure...)
 }
 
-// newClient returns a new client of the hub of config, as a replica of vexplain-mcp has its own.
+// newClient returns a new client of the hub of config, as a replica of vexplain-mcp has its own, whose lists of the hub's
+// kinds must be paged.
 func newClient(t *testing.T, config *rest.Config) client.Client {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
-	c, err := client.New(config, client.Options{Scheme: scheme})
+	c, err := client.NewWithWatch(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
-	return c
+	return apitest.Paged(c)
 }
 
 func TestTheLedgerInTheHubAPIServer(t *testing.T) {
