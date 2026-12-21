@@ -448,7 +448,8 @@ labels and annotations that name a workload's owner, for one. A type marks such 
 `x-vexplain-withheld: true`, a keyword of its own that JSON Schema ignores. `vexplain-mcp` leaves a marked field out of
 everything that it shows the model, whatever the playbook asks for. The ledger keeps the marked fields, for people. The
 rows of the fleet view leave them out too, unless the caller may `get` `evidencerows/withheld` by the type's name, which
-`vexplain-hub-soc-reader` may for every type.
+`vexplain-hub-soc-reader` may for every type, and `vexplain-hub-dashboard-reader` for every built-in type but
+config-secrets: a field that you mark in a built-in type stays visible to dashboards.
 
 The built-in presence schema is the example. Its workloads list the labels that the owner attribution allows, and
 marks the three fields that hold them:
