@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bedag/vexplain/internal/evidenceschema"
+	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
 func tableOf(t *testing.T, schemas ...string) (evidenceschema.Table, error) {
@@ -278,4 +279,47 @@ func TestTwoPathsThatJoinTheSameAreRefused(t *testing.T) {
 		"a":{"type":"object","properties":{
 			"b":{"type":"array","items":{"type":"object","properties":{"y":{"type":"string"}}}}}}}}`)
 	require.EqualError(t, err, `two lists have the path "a.b"`)
+}
+
+func TestWhichFieldNamesASubject(t *testing.T) {
+	named := func(schema string) string {
+		t.Helper()
+		const draft = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"`
+		schema = strings.Replace(schema, `{"type":"object"`, draft, 1)
+		tb, err := tableOf(t, schema)
+		require.NoError(t, err)
+		return tb.SubjectName
+	}
+	const mark = `"x-vexplain-subject-name":true`
+	require.Equal(t, "refs", named(`{"type":"object","properties":{"refs":{"type":"array","items":{"type":"string"},`+
+		mark+`},"b":{"type":"string"}}}`), "a Many")
+	require.Equal(t, "in.name", named(`{"type":"object","properties":{"in":{"type":"object","properties":{
+		"name":{"type":"string",`+mark+`},"b":{"type":"string"}}},"c":{"type":"string"}}}`), "an object of the record")
+	require.Empty(t, named(`{"type":"object","properties":{"a":{"type":"string"}}}`), "no mark")
+	require.Empty(t, named(`{"type":"object","properties":{"a":{"type":"string","x-vexplain-subject-name":false}}}`))
+	require.Empty(t, named(`{"type":"object","properties":{"a":{"type":"string",`+mark+`,"x-vexplain-withheld":true},
+		"b":{"type":"string"}}}`), "withheld")
+	require.Empty(t, named(`{"type":"object","properties":{"w":{"x-vexplain-withheld":true,"type":"object","properties":{
+		"n":{"type":"string",`+mark+`},"m":{"type":"string"}}},"b":{"type":"string"}}}`), "inside a withheld field")
+	require.Empty(t, named(`{"type":"object","properties":{"a":{"type":"string",`+mark+`,"x-vexplain-detail":true},
+		"b":{"type":"string"}}}`), "a detail")
+	require.Empty(t, named(`{"type":"object","properties":{"m":{"type":"object","additionalProperties":{"type":"string"},
+		`+mark+`},"b":{"type":"string"}}}`), "a Map")
+	require.Empty(t, named(`{"type":"object","properties":{"l":{"type":"array","items":{"type":"object","properties":{
+		"n":{"type":"string",`+mark+`},"m":{"type":"string"}}}},"b":{"type":"string"}}}`), "inside a list")
+	require.Empty(t, named(`{"type":"object","properties":{"a":{"oneOf":[{"type":"string"},{"type":"integer"}],`+mark+`},
+		"b":{"type":"string"}}}`), "JSON")
+	// Two schemas of one type: the mark of either counts.
+	tb, err := tableOf(t, `{"type":"object","properties":{"a":{"type":"string"}}}`,
+		`{"type":"object","properties":{"a":{"type":"string",`+mark+`}}}`)
+	require.NoError(t, err)
+	require.Equal(t, "a", tb.SubjectName)
+}
+
+func TestTheBuiltInPresenceNamesItsSubjectByItsReferences(t *testing.T) {
+	raw, ok := sdkevidence.Schema(sdkevidence.TypePresence)
+	require.True(t, ok)
+	tb, err := evidenceschema.TableOf([][]byte{raw}, evidenceschema.MarksIn(raw))
+	require.NoError(t, err)
+	require.Equal(t, "references", tb.SubjectName)
 }

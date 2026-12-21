@@ -278,6 +278,9 @@ func presenceOf(t *testing.T, cluster, digest string, deployments ...fleetv1alph
 	t.Helper()
 	data := sdkevidence.Presence{DigestKind: sdkevidence.DigestKindRepoDigest,
 		Repositories: []string{"artifacts.example/team-a/app"}}
+	if digest == aa11 { // the clusters tag it as they like: the first of all, in alphabetical order, is shop:1.0
+		data.References = []string{map[string]string{clusterA: "artifacts.example/shop:2.0", clusterB: shop1}[cluster]}
+	}
 	for _, d := range deployments {
 		data.Workloads = append(data.Workloads, sdkevidence.PresenceWorkload{APIGroup: deploymentGK.Group,
 			Kind: deploymentGK.Kind, Namespace: *d.Namespace, Name: d.Name, UID: "u-" + d.Name,

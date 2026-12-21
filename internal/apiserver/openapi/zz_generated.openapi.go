@@ -1486,6 +1486,14 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 							Ref:         ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
 						},
 					},
+					"subjectName": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subjectName is what people call the subject, where a type that names it has one: of an image, the first of its references, such as artifacts.example/shop:1.0, without its digest.",
+							MaxLength:   ptr.To[int64](1024),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 					"source": {
 						SchemaProps: spec.SchemaProps{
 							Description: "source is the name of the Collector that delivered the record.",

@@ -31,6 +31,9 @@ import (
 type Table struct {
 	Title string // the schema's own title; "" without one
 	Lists []List // the record itself first, then each list of objects, each before those that lie inside it
+	// SubjectName is the path of the field of the record itself, One or Many, that the schema marks as what people call
+	// the record's subject; "" without one. A field that is withheld, a detail, or inside a list never is.
+	SubjectName string
 }
 
 // List is the record itself or a list of objects in it, with the fields that lie directly in it.
@@ -81,6 +84,9 @@ const (
 
 // WideKeyword is the keyword of a field's schema that shows its column with -o wide alone.
 const WideKeyword = "x-vexplain-wide"
+
+// SubjectNameKeyword is the keyword of a field's schema that says the field holds what people call the record's subject.
+const SubjectNameKeyword = "x-vexplain-subject-name"
 
 var (
 	errNoSchema    = errors.New("it declares no schema")
@@ -216,13 +222,15 @@ type node struct {
 	form  Form // of a leaf
 	title string
 	wide  bool
+	named bool // the field names the record's subject
 	names []string
 	kids  map[string]*node
 }
 
 func leafOf(m map[string]any, form Form) *node {
 	title, _ := m["title"].(string)
-	return &node{kind: leaf, form: form, title: title, wide: m[WideKeyword] == true}
+	return &node{kind: leaf, form: form, title: title, wide: m[WideKeyword] == true,
+		named: m[SubjectNameKeyword] == true}
 }
 
 type reader struct {
@@ -359,7 +367,8 @@ func (r *reader) array(m map[string]any) *node {
 
 // merge reads two nodes of one path as one: what differs between them is JSON, and what only one has is kept.
 func merge(a, b *node) *node {
-	out := &node{kind: a.kind, form: a.form, title: cmp.Or(a.title, b.title), wide: a.wide || b.wide}
+	out := &node{kind: a.kind, form: a.form, title: cmp.Or(a.title, b.title), wide: a.wide || b.wide,
+		named: a.named || b.named}
 	switch {
 	case a.kind != b.kind || a.kind == leaf && a.form != b.form:
 		out.kind, out.form, out.names, out.kids = leaf, JSON, nil, nil
@@ -441,6 +450,10 @@ func (f *flattener) fieldsOf(n *node, segs []string, idx int) {
 		case touches(f.details, at):
 		default:
 			f.fields++
+			if c.named && idx == 0 && f.t.SubjectName == "" && !touches(f.withheld, at) &&
+				(c.form == One || c.form == Many) {
+				f.t.SubjectName = path
+			}
 			l := &f.t.Lists[idx]
 			l.Fields = append(l.Fields, Field{
 				Path: path, Segs: at, Title: c.title, Form: c.form, Wide: c.wide, Withheld: touches(f.withheld, at),

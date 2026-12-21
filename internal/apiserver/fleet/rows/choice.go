@@ -39,11 +39,12 @@ import (
 
 // choice is what a list asks for, read from its field selector.
 type choice struct {
-	evidenceType string   // "": the overview
-	typ          declared // what the declarations said of the type when it was chosen, whose tables a list reads
-	withheld     bool     // the caller may read what the type's schema withholds from models
-	each         string   // the path of the list whose entries are the rows; "": a row for each record
-	list         int      // the number of that list in the type's table; 0: the record itself
+	evidenceType string     // "": the overview
+	typ          declared   // what the declarations said of the type when it was chosen, whose tables a list reads
+	namers       []declared // the types that name the subjects of typ, as the declarations said when it was chosen
+	withheld     bool       // the caller may read what the type's schema withholds from models
+	each         string     // the path of the list whose entries are the rows; "": a row for each record
+	list         int        // the number of that list in the type's table; 0: the record itself
 	subjectName  *string
 	resource     struct{ cluster, namespace, kind, name *string }
 	state        func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
@@ -146,7 +147,7 @@ func (c *choice) chooseType(reqs fields.Requirements, d *declarations, may, mayW
 		return err
 	}
 	if t, ok := d.of(c.evidenceType); ok {
-		c.typ = t
+		c.typ, c.namers = t, d.namersOf(t)
 		return nil
 	}
 	var readable []string

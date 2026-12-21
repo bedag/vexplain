@@ -274,7 +274,7 @@ func TestTheTableOfRecords(t *testing.T) {
 
 	_, cells = table("type=" + sdkevidence.TypeSBOM + ",subject.name=" + aa11 + ",resource.cluster=cluster-a")
 	require.Len(t, cells, 1)
-	require.Equal(t, []any{"Image.vexplain.bedag.ch/" + aa11, "cluster-a/team-a/Deployment/shop +1"}, cells[0][1:3])
+	require.Equal(t, []any{"artifacts.example/shop:1.0@" + aa11, "cluster-a/team-a/Deployment/shop +1"}, cells[0][1:3])
 }
 
 func TestABadContinueTokenIsABadRequest(t *testing.T) {

@@ -116,6 +116,11 @@ func (in *EvidenceRow) DeepCopyInto(out *EvidenceRow) {
 		*out = new(ObjectRef)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.SubjectName != nil {
+		in, out := &in.SubjectName, &out.SubjectName
+		*out = new(string)
+		**out = **in
+	}
 	if in.Source != nil {
 		in, out := &in.Source, &out.Source
 		*out = new(string)
