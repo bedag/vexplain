@@ -127,13 +127,15 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 	now := time.Now()
 	if c.evidenceType != "" {
 		// The rows of a type's lists are read from tables that are made with its fields: wait for them, and answer
-		// from the snapshot that holds them.
+		// from the snapshot that holds them. It has a variable of its own, since a wait that is refused gives nil,
+		// which the first snapshot's deferred rollback must never meet.
 		_ = tx.Rollback()
-		if tx, err = s.snapshot(ctx, c.typ); err != nil {
+		typed, err := s.snapshot(ctx, c.typ)
+		if err != nil {
 			return nil, err
 		}
-		defer func() { _ = tx.Rollback() }()
-		list, err := answer(ctx, tx, c, s.rows.decl, now, options.Limit, options.Continue,
+		defer func() { _ = typed.Rollback() }()
+		list, err := answer(ctx, typed, c, s.rows.decl, now, options.Limit, options.Continue,
 			bounds{rows: maxRows, bytes: maxAnswerBytes})
 		if err != nil {
 			return nil, s.rows.follower.failed(err)

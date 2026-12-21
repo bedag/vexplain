@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,6 +60,14 @@ func served(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1al
 func servedOver(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat,
 	a authorizer.Authorizer) (store.Store, string, rest.Storage) {
 	t.Helper()
+	s := holding(t, records, beats)
+	path := filepath.Join(t.TempDir(), rowsFile)
+	return s, path, following(t, s, path).REST(a)
+}
+
+// holding returns a store that holds records and heartbeats.
+func holding(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1alpha1.CollectorHeartbeat) store.Store {
+	t.Helper()
 	s := store.NewMemory(storeOptions)
 	for i := range records {
 		_, err := s.Create(t.Context(), objectOf(t, &records[i]))
@@ -70,8 +79,7 @@ func servedOver(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleet
 		_, err = s.Create(t.Context(), store.Object{Key: store.Key{Resource: heartbeats, Name: h.Name}, Data: data})
 		require.NoError(t, err)
 	}
-	path := filepath.Join(t.TempDir(), rowsFile)
-	return s, path, following(t, s, path).REST(a)
+	return s
 }
 
 // following runs rows over s in the file at path until the test ends.
@@ -307,6 +315,36 @@ func TestAListIsRefusedWhatItCantDo(t *testing.T) {
 		_, err := st.(rest.Lister).List(asked(t, &w), options)
 		require.True(t, apierrors.IsBadRequest(err), "%v", err)
 	}
+}
+
+// A list of a type waits twice, and one whose second wait finds as many lists waiting as may is refused and asked to
+// try again in a second, as at its first, never answered with a crash.
+func TestAListRefusedAtItsSecondWaitAsksToTryAgain(t *testing.T) {
+	records, heartbeats := fixture(t, time.Now())
+	s := holding(t, records, heartbeats)
+	r := New(s, Options{Path: filepath.Join(t.TempDir(), rowsFile), MaxBytes: maxTestBytes, MaxWaiting: 1})
+	r.follower.patience = testPatience
+	go r.Run(context.Background())
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	allowed := allowing(sdkevidence.TypeSBOM)
+	var filled sync.Once
+	// The authorizer is asked between the two waits: another list takes the one place there.
+	st := r.REST(authorizer.AuthorizerFunc(func(ctx context.Context, a authorizer.Attributes) (authorizer.Decision,
+		string, error) {
+		filled.Do(func() { r.waiting <- struct{}{} })
+		return allowed.Authorize(ctx, a)
+	}))
+
+	_, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+	require.True(t, apierrors.IsTooManyRequests(err), "%v", err)
+	delay, ok := apierrors.SuggestsClientDelay(err)
+	require.True(t, ok)
+	require.Equal(t, 1, delay)
+
+	<-r.waiting
+	list, _, err := listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+	require.NoError(t, err)
+	require.NotEmpty(t, list.Items)
 }
 
 // listed lists the rows that selector chooses, a page of limit after token.
