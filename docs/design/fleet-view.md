@@ -221,8 +221,11 @@ well.
 - **Pages,** with `limit` and `continue`, as for any Kubernetes list. kubectl reads 500 rows at a time by itself.
 - **Without a limit, an answer is whole, up to 10,000 rows.** More is an error that says how to narrow it, and never a
   part of the rows.
-- **A page and a whole answer are also bounded in bytes** **[call]**. As many whole answers at once as the install lets
-  in, 16 today, have to fit the hub's memory beside evidence and results. If they don't, the 10,000 goes down.
+- **A page and a whole answer are also bounded in bytes, to 4 MiB of rows** **[call]**. As many whole answers at once as
+  the install lets in, 16 today, have to fit in half of the hub's memory beside evidence and results. On kind an answer
+  took about 5.5 times its text: 16 answers of 16 MiB took the hub to its limit, and 16 of 4 MiB took about 400 MiB. So
+  a whole answer of rows of about 1 KB, as the scanner's packages make, ends near 4,000 rows, and a longer one asks for
+  pages.
 - **A page may be short, or empty, and still carry `continue`.** A page stops at its size or its bytes, whichever comes
   first, and records whose lists give no matching entry add nothing, so the end of the answer is only known when the
   token no longer comes.
@@ -463,11 +466,18 @@ Measured on a laptop with invented data:
 The figures come from invented data, with about 190 packages for each image and no platform's document. The file holds
 no `x-vexplain-detail` document, so it stays below the size of the evidence. The fill still reads and decodes all of a
 record's data. So a start without the file costs a big fleet seconds for 1,000 images and minutes for 10,000, more with
-large SBOM documents, in which lists fail; task 23 measures it with real scanner records.
+large SBOM documents, in which lists fail.
 
-**A type's indexes are made after its rows
-when its tables are filled from nothing** **[call]**: with the indexes there from the start, the same fills took 8.6 and
-178 seconds.
+Measured again on kind, with records of the built-in scanner's shape and invented content: 1,000 images, each with its
+presence, an SBOM of about 190 packages with each platform's Syft document, its contents and its matches, 0.95 GB of
+data, 222 MB as the hub stores it. A start without the file made the rows in 22 seconds and their indexes in about 1.5
+more, at little more than one core, while 100 results a second were written, the slowest in 79 ms. The file grew to 129
+MiB, its WAL to 15 MiB and SQLite's temporary files to 2 MiB; the rows of a record of 230,000 packages took the WAL to
+210 MiB and the temporary files to 58 MiB. The fill reads every record's data once, so 10,000 such images take about
+four minutes, and more if their indexes grow as the laptop's did.
+
+**A type's indexes are made after its rows when its tables are filled from nothing** **[call]**: with the indexes there
+from the start, the laptop's fills took 8.6 and 178 seconds.
 
 **Why a file of its own.** While the rows are filled, the hub goes on writing results. How long a result's write then
 takes, in two runs:
