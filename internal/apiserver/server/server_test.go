@@ -1211,6 +1211,7 @@ func TestASelectorThatDoesntParse(t *testing.T) {
 	require.Contains(t, body, "a comma, an equals sign and a backslash in a value take a backslash before them")
 	require.Contains(t, body, `arch\\=amd64`)
 
-	status, body = get(`data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64`)
-	require.NotContains(t, body, "invalid field selector", "the selector parses; the list may still refuse it: %d", status)
+	// The hub of this test declares no type, so the escaped value goes to a field that needs none: the list answers.
+	status, body = get(`subject.name=pkg:deb/debian/openssl@3.0.13?arch\=amd64`)
+	require.Equal(t, http.StatusOK, status, body)
 }
