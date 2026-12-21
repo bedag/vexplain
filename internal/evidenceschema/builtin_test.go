@@ -43,11 +43,14 @@ func TestTheBuiltInTypesHaveShortColumns(t *testing.T) {
 		}
 		for _, l := range tb.Lists {
 			for _, f := range l.Fields {
-				if !shownByDefault(f) {
+				if shownByDefault(f) {
+					require.NotEmpty(t, f.Title, "%s: %s", file, f.Path)
+					require.LessOrEqual(t, len(f.Title), 20, "%s: %s", file, f.Path)
+				}
+				// A wide field's title counts too: with -o wide it is a header beside the others.
+				if f.Title == "" {
 					continue
 				}
-				require.NotEmpty(t, f.Title, "%s: %s", file, f.Path)
-				require.LessOrEqual(t, len(f.Title), 20, "%s: %s", file, f.Path)
 				other, taken := seen[strings.ToUpper(f.Title)]
 				require.False(t, taken, "%s: %s has the title %q, as %s does", file, f.Path, f.Title, other)
 				seen[strings.ToUpper(f.Title)] = f.Path
