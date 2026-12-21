@@ -179,6 +179,11 @@ func inside(table evidenceschema.Table, j, within int) bool {
 func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 	now := time.Now()
 	records, beats := searched(t, now)
+	// The hub judges freshness when it answers and the walk at now: a grace of ten minutes, not one, keeps the fresh
+	// collectors fresh while the sweep runs on a slow runner under the race detector, and cluster-c's silent.
+	for i := range beats {
+		beats[i].GraceSeconds = int32((10 * time.Minute).Seconds())
+	}
 	_, st := served(t, records, beats, nil)
 	tables := walkedTables(beats)
 	seen, asked := 0, 0
