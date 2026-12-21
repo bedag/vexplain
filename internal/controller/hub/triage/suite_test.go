@@ -107,6 +107,13 @@ func (s *swappable) Type(evidenceType string) (evidence.Type, bool, error) {
 	return s.current.Load().Type(evidenceType)
 }
 
+func (s *swappable) Namers(kind schema.GroupKind) (map[string][]string, error) {
+	if s.unsynced.Load() {
+		return nil, evidence.ErrNotSynced
+	}
+	return s.current.Load().Namers(kind)
+}
+
 // TestMain discards the klog of the in-process API server, so that the output is the suite's alone.
 func TestMain(m *testing.M) {
 	klog.SetLogger(logr.Discard())

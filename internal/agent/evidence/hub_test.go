@@ -550,6 +550,32 @@ func TestTheMarkedFieldsOfPresenceAreWithheld(t *testing.T) {
 	]}`, string(evidence.Withhold(got[0].Data, served.Withheld)))
 }
 
+// A type whose schema marks the field that names its subject says so, for the kinds that it is about: presence names
+// an image by its references, and a type without the mark names nothing.
+func TestATypeSaysWhichFieldNamesItsSubject(t *testing.T) {
+	c := hubAPI(t)
+	presenceSchema, ok := sdkevidence.Schema(sdkevidence.TypePresence)
+	require.True(t, ok)
+	heartbeat(t, c, "workloads", clusterA, now, collector.EvidenceType{
+		Type: sdkevidence.TypePresence, Subjects: []schema.GroupKind{imageKind}, Schema: presenceSchema,
+	}, exampleType)
+	h := started(t, c)
+
+	served, ok, err := h.Type(sdkevidence.TypePresence)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []string{"references"}, served.SubjectName)
+	namers, err := h.Namers(imageKind)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]string{sdkevidence.TypePresence: {"references"}}, namers)
+	namers, err = h.Namers(schema.GroupKind{Kind: "Node"})
+	require.NoError(t, err)
+	require.Empty(t, namers)
+
+	_, err = evidence.NewHub(c, testingclock.NewFakePassiveClock(now)).Namers(imageKind)
+	require.ErrorIs(t, err, evidence.ErrNotSynced)
+}
+
 // The marks are found by a walk of the schema as its producer declared it, which follows properties,
 // patternProperties, additionalProperties, unevaluatedProperties, items, prefixItems, additionalItems,
 // unevaluatedItems, contains, allOf, anyOf, oneOf, not, if, then, else, dependentSchemas and each local reference

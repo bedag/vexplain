@@ -58,6 +58,9 @@ type Type struct {
 	Subjects []schema.GroupKind
 	Withheld []string // JSON pointers of the fields that the schema marks withheld
 	Details  []string // JSON pointers of the fields that the schema marks as details, which a Reader's records lack
+	// SubjectName is the path, from the root of the data, of the field that holds what people call the subject, such
+	// as an image's reference; nil when the schema marks none.
+	SubjectName []string
 }
 
 // ErrNotSynced is a Reader's error until it has read the hub: it can say nothing of a type or its records yet, and a
@@ -72,6 +75,9 @@ type Reader interface {
 	// Type returns what the catalog says of the type; false while nothing produces it. Its error is ErrNotSynced while
 	// the reader can't tell yet.
 	Type(evidenceType string) (Type, bool, error)
+	// Namers returns, by type, the SubjectName of each type about the kind whose schema marks one. Its error is
+	// ErrNotSynced while the reader can't tell yet.
+	Namers(kind schema.GroupKind) (map[string][]string, error)
 }
 
 // Finding returns the entry of a playbook's findings record that has the key, and the record it is in; nil when no
