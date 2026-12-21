@@ -50,55 +50,97 @@ type unwritten struct {
 	Note     string `json:"note"`
 }
 
-// asking asks the person q, unless the request answers it, and then writes. A client that can't ask gets manifest and
-// its command, and nothing is written.
+// spent is what a yes, or a no, led to: the result of the call, or the error of a write that failed.
+type spent struct {
+	result mcp.CallToolResult
+	err    error
+}
+
+// asking asks the person the question, unless the request answers it, and then writes. A client that can't ask gets
+// manifest and its command, and nothing is written.
 //
-// The question goes back as the call's result, with a state that binds it to the person, the tool and what q is
-// about. A client of the latest protocol repeats the call with the answer and the state; for a client of an older
-// one, the SDK asks through its session and calls the tool again within the same request. Either way the answer
-// comes here. A state that isn't the caller's own for the tool, or is too old, is asked anew, so nobody's answer is
-// taken for another's. A yes writes once: what it led to is remembered, and a repeat of it, also one that arrives
-// while the first writes or after the write changed what q is about, gets that answer again. Only when its yes is
-// unspent does a changed q ask anew.
+// The question goes back as the call's result, with a state that binds it to the person, the tool and the question.
+// A client of the latest protocol repeats the call with the answer and the state; for a client of an older one, the
+// SDK asks through its session and calls the tool again within the same request. Either way the answer comes here.
+// The question is read again, the state checked and the write made one call at a time, so that what a write changes
+// is seen by the next. A state that isn't the caller's own for the tool, or is too old, is asked anew, so nobody's
+// answer is taken for another's. An answer counts once: what it led to is remembered, and a repeat of it, also one
+// after the write changed the question, gets that answer again. Only when its answer is unspent does a changed
+// question ask anew.
 func (s *Server) asking(ctx context.Context, request *mcp.CallToolRequest, who identity.Caller, tool string,
-	q ask.Question, manifest, command string, write func(context.Context) (any, error)) (*mcp.CallToolResult, error) {
-	if capabilities := request.ClientCapabilities(); capabilities == nil || capabilities.Elicitation == nil {
+	question func(context.Context) (ask.Question, error), manifest, command string,
+	write func(context.Context) (any, error)) (*mcp.CallToolResult, error) {
+	if !canAsk(request.ClientCapabilities()) {
 		return s.result(ctx, unwritten{Manifest: manifest, Command: command, Note: cantAsk}, nil), nil
 	}
 	state := request.Params.RequestState
 	answer, answered := request.Params.InputResponses[confirm].(*mcp.ElicitResult)
 	if !answered || answer == nil {
-		return s.question(who, tool, q), nil
+		q, err := question(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return s.asks(who, tool, q), nil
 	}
-	checked := s.asker.Check(state, who, tool, q)
-	if errors.Is(checked, ask.ErrRefused) {
-		return s.question(who, tool, q), nil
-	}
+	var result *mcp.CallToolResult
+	var err error
+	s.asker.Serially(func() { result, err = s.answered(ctx, state, answer.Action, who, tool, question, write) })
+	return result, err
+}
 
-	s.asker.Lock()
-	defer s.asker.Unlock()
-	if first, spent := s.asker.Spent(state); spent {
-		again := first.(mcp.CallToolResult) // a copy each time: the SDK marks the result it sends
-		return &again, nil
-	}
-	if checked != nil {
-		return s.question(who, tool, q), nil
-	}
-	if answer.Action != accepted {
-		return s.result(ctx, unwritten{Note: declined}, nil), nil
-	}
-	written, err := write(ctx)
-	// A write that failed is spent too: it may have written before it failed.
-	result := s.result(ctx, written, err)
-	s.asker.Spend(state, *result)
+// answered serves the answer to the state, within the Asker's Serially.
+func (s *Server) answered(ctx context.Context, state, action string, who identity.Caller, tool string,
+	question func(context.Context) (ask.Question, error), write func(context.Context) (any, error),
+) (*mcp.CallToolResult, error) {
+	q, err := question(ctx)
 	if err != nil {
 		return nil, err
 	}
+	checked := s.asker.Check(state, who, tool, q)
+	if errors.Is(checked, ask.ErrRefused) {
+		return s.asks(who, tool, q), nil
+	}
+	if first, wasSpent := s.asker.Spent(state); wasSpent {
+		earlier, ok := first.(spent)
+		if !ok {
+			return nil, errors.New("vexplain-mcp could not read what the answer led to: ask the person again")
+		}
+		if earlier.err != nil {
+			return nil, earlier.err
+		}
+		again := earlier.result // a copy each time: the SDK marks the result it sends
+		return &again, nil
+	}
+	if checked != nil {
+		return s.asks(who, tool, q), nil
+	}
+	if action != accepted {
+		// A no is spent too, so that the same state with a yes later writes nothing.
+		result := s.result(ctx, unwritten{Note: declined}, nil)
+		s.asker.Spend(state, spent{result: *result})
+		return result, nil
+	}
+	written, err := write(ctx)
+	if err != nil {
+		// A write that failed is spent too: it may have written before it failed.
+		s.asker.Spend(state, spent{err: err})
+		return nil, err
+	}
+	result := s.result(ctx, written, nil)
+	s.asker.Spend(state, spent{result: *result})
 	return result, nil
 }
 
-// question returns the result that asks the person q, in three lines, with the state that binds a yes to it.
-func (s *Server) question(who identity.Caller, tool string, q ask.Question) *mcp.CallToolResult {
+// canAsk says whether a client can ask its person a question with a form: one that offers only a URL can't.
+func canAsk(capabilities *mcp.ClientCapabilities) bool {
+	if capabilities == nil || capabilities.Elicitation == nil {
+		return false
+	}
+	return capabilities.Elicitation.Form != nil || capabilities.Elicitation.URL == nil
+}
+
+// asks returns the result that asks the person q, in three lines, with the state that binds an answer to it.
+func (s *Server) asks(who identity.Caller, tool string, q ask.Question) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		RequestState: s.asker.State(who, tool, q),
 		InputRequests: mcp.InputRequestMap{confirm: &mcp.ElicitParams{

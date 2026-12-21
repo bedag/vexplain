@@ -47,6 +47,11 @@ func TestAStateChecksForItsPersonToolAndQuestion(t *testing.T) {
 	changed := asked
 	changed.About = []byte("kind: Investigation\n13 3\n")
 	require.ErrorIs(t, a.Check(state, alice, start, changed), ask.ErrChanged)
+	shown := asked
+	shown.Lines[2] = "Note: another line."
+	require.ErrorIs(t, a.Check(state, alice, start, shown), ask.ErrChanged, "a yes is bound to the lines too")
+	require.ErrorIs(t, a.Check(state[:10]+"\n"+state[10:], alice, start, asked), ask.ErrRefused,
+		"a state with a line break is no state of this server's")
 
 	bob := identity.Caller{Name: "idp:bob", Groups: alice.Groups}
 	require.ErrorIs(t, a.Check(state, bob, start, asked), ask.ErrRefused, "another person")

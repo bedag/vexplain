@@ -40,13 +40,13 @@ func CutOutOfCycleAt(t interface{ Cleanup(func()) }, n int) {
 }
 
 // AddAsking gives the people's view a tool that takes no arguments, asks the caller the question that question
-// returns at each call, as a tool that writes does, and then calls write.
-func (s *Server) AddAsking(name string, question func() ask.Question, manifest, command string,
+// returns, as a tool that writes does, and then calls write.
+func (s *Server) AddAsking(name string, question func(context.Context) (ask.Question, error), manifest, command string,
 	write func(context.Context) (any, error)) {
 	s.people = append(s.people, personTool{
 		definition: &mcp.Tool{Name: name, InputSchema: json.RawMessage(schemaObject)},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
-			return s.asking(ctx, call, who, name, question(), manifest, command, write)
+			return s.asking(ctx, call, who, name, question, manifest, command, write)
 		},
 	})
 }

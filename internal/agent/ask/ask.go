@@ -47,8 +47,8 @@ var (
 	ErrChanged = errors.New("what the question was about has changed since it was asked")
 )
 
-// Question is what a person is asked: three lines, and what a yes is bound to, such as the cases, their attempts and
-// the numbers that the lines show.
+// Question is what a person is asked: three lines, and what a yes is bound to besides them, such as the cases, their
+// attempts and the numbers that the lines show.
 type Question struct {
 	Lines [3]string
 	About []byte
@@ -56,13 +56,14 @@ type Question struct {
 
 // Asker signs a question's state with a key of its process, and remembers for ten minutes what each yes led to.
 //
-// Its lock is held by a caller from Spent through its write to Spend, so that a repeat of a yes that arrives while
-// the first one writes waits for it, and gets its answer.
+// A caller reads the question, checks the answer and writes within Serially, so that a repeat of a yes, or a yes to
+// the same question asked twice, that arrives while the first one writes waits for it, and finds it spent or the
+// question changed.
 //
-// shortcut: one lock for every person's writes, which are rare and paced by people; take a lock per state when they
+// shortcut: one lock for every person's writes, which are rare and paced by people; take a lock per person when they
 // wait on each other.
 type Asker struct {
-	sync.Mutex
+	writing sync.Mutex
 
 	key []byte
 	clk clock.PassiveClock
@@ -77,8 +78,8 @@ type spentYes struct {
 	at     time.Time
 }
 
-// The parts of a state: when it was issued, the digest of what the question was about, and the signature over both
-// with the person and the tool.
+// The parts of a state: when it was issued, the digest of the question, and the signature over both with the person
+// and the tool.
 const (
 	issuedSize = 8
 	digestSize = sha256.Size
@@ -96,8 +97,7 @@ func NewAsker(clk clock.PassiveClock) *Asker {
 func (a *Asker) State(who identity.Caller, tool string, q Question) string {
 	raw := make([]byte, 0, stateSize)
 	raw = binary.BigEndian.AppendUint64(raw, uint64(a.clk.Now().UnixNano()))
-	digest := sha256.Sum256(q.About)
-	raw = append(raw, digest[:]...)
+	raw = append(raw, digest(q)...)
 	raw = append(raw, a.sign(who, tool, raw)...)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
@@ -107,7 +107,8 @@ func (a *Asker) State(who identity.Caller, tool string, q Question) string {
 // about, so that ErrChanged says that the state is the caller's own.
 func (a *Asker) Check(state string, who identity.Caller, tool string, q Question) error {
 	raw, err := base64.RawURLEncoding.DecodeString(state)
-	if err != nil || len(raw) != stateSize {
+	// The decoder skips line breaks: a state is taken only as it was written, since a spent yes is known by its text.
+	if err != nil || len(raw) != stateSize || base64.RawURLEncoding.EncodeToString(raw) != state {
 		return ErrRefused
 	}
 	signed, signature := raw[:issuedSize+digestSize], raw[issuedSize+digestSize:]
@@ -118,11 +119,28 @@ func (a *Asker) Check(state string, who identity.Caller, tool string, q Question
 	if age := a.clk.Since(issued); age > validFor || age < 0 {
 		return ErrRefused
 	}
-	digest := sha256.Sum256(q.About)
-	if !hmac.Equal(digest[:], raw[issuedSize:issuedSize+digestSize]) {
+	if !hmac.Equal(digest(q), raw[issuedSize:issuedSize+digestSize]) {
 		return ErrChanged
 	}
 	return nil
+}
+
+// digest returns the digest of the question's lines and what it is about, each line written with its length.
+func digest(q Question) []byte {
+	h := sha256.New()
+	for _, line := range q.Lines {
+		_, _ = h.Write(binary.BigEndian.AppendUint32(nil, uint32(len(line))))
+		_, _ = h.Write([]byte(line))
+	}
+	_, _ = h.Write(q.About)
+	return h.Sum(nil)
+}
+
+// Serially runs f while no other f of the Asker runs.
+func (a *Asker) Serially(f func()) {
+	a.writing.Lock()
+	defer a.writing.Unlock()
+	f()
 }
 
 // sign returns the signature of the state's issue and digest for the person, with their groups in any order, and the
