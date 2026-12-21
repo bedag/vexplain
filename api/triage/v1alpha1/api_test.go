@@ -265,8 +265,15 @@ var _ = Describe("The triage plane's records", func() {
 		empty := investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{}})
 		Expect(k8sClient.Create(ctx, empty)).To(
 			refusedWith("spec.resultSelector", "a selector names at least one label"))
-		emptyLabels := investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{
-			MatchLabels: map[string]string{}}})
+		// Unstructured, since a typed matchLabels that is empty never reaches the API server.
+		fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(
+			investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{}}))
+		Expect(err).NotTo(HaveOccurred())
+		emptyLabels := &unstructured.Unstructured{Object: fields}
+		Expect(unstructured.SetNestedMap(emptyLabels.Object, map[string]any{}, "spec", "resultSelector", "matchLabels")).
+			To(Succeed())
+		emptyLabels.SetAPIVersion(v1alpha1.SchemeGroupVersion.String())
+		emptyLabels.SetKind("Investigation")
 		Expect(k8sClient.Create(ctx, emptyLabels)).To(
 			refusedWith("spec.resultSelector", "a selector names at least one label"))
 		createObject(investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{

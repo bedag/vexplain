@@ -177,8 +177,8 @@ func selectCases(ctx context.Context, reader evidence.Reader, pb *configv1alpha1
 // readsFinding says whether one of the conditions' expressions names the case's finding.
 //
 // shortcut: a text search, which reads a finding that an expression names only in a string as well; it costs a read of
-// the finding's record where none is needed, and is exact where it matters, since no expression reads the finding without
-// naming it.
+// the finding's record where none is needed, and is exact where it matters, since no expression reads the finding
+// without naming it.
 func readsFinding(conditions []configv1alpha1.MatchCondition) bool {
 	for _, c := range conditions {
 		if strings.Contains(c.Expression, "finding") {
