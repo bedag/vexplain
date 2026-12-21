@@ -176,3 +176,29 @@ func TestANewNameMakesNoRowAgain(t *testing.T) {
 	require.Equal(t, ptr.To("artifacts.example/shop:0.9"), nameOf())
 	require.Equal(t, made, gets())
 }
+
+func TestAMissingSubjectIsNamedAndALongNameIsNot(t *testing.T) {
+	now := time.Now()
+	records, beats := fixture(t, now)
+	const named, long = "sha256:ff66", "sha256:ff77"
+	presence := func(digest string, refs ...string) fleetv1alpha1.HubEvidence {
+		return hubRecord(t, clusterA, sdkevidence.TypePresence, workloads, imageRef(digest), sdkevidence.Presence{
+			DigestKind: sdkevidence.DigestKindRepoDigest, References: refs})
+	}
+	records = append(records, presence(named, "artifacts.example/new:1"),
+		presence(long, strings.Repeat("a", maxSubjectName+1)))
+	_, st := served(t, records, beats, nil)
+	selector := "type=" + sdkevidence.TypeVulnerablePackages + ",state=Missing"
+	got, _, err := listed(t, st, selector, 0, "")
+	require.NoError(t, err)
+	want, err := walk(records, beats, selector, now)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	byName := map[string]*string{}
+	for _, row := range got.Items {
+		byName[row.Subject.Name] = row.SubjectName
+	}
+	require.Equal(t, ptr.To("artifacts.example/new:1"), byName[named])
+	require.Contains(t, byName, long)
+	require.Nil(t, byName[long], "a name over the schema's bound names nothing")
+}

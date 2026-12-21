@@ -588,6 +588,9 @@ func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64
 	return refs, total, rows.Err()
 }
 
+// maxSubjectName is the most characters of a name, which EvidenceRow's schema bounds: a longer value names nothing.
+const maxSubjectName = 1024
+
 // nameReader joins what people call a subject to the rows about it, from the types that name subjects: the first, by bytes, of
 // the text that their marked fields hold in any record of the subject, over every cluster and source. Nothing is stored
 // per subject, so a new name changes the rows and writes none.
@@ -621,7 +624,7 @@ func newNameReader(ctx context.Context, tx *sql.Tx, c choice) (*nameReader, erro
 		// json_each reads a Many's values, and a One's alone.
 		stmt, err := tx.PrepareContext(ctx, fmt.Sprintf(`SELECT min(j.value) FROM records r
 			JOIN %s x ON x.record = r.id, json_each(x.c%d) j
-			WHERE r.type = ?1 AND r.subject = ?2 AND j.type = 'text' AND j.value <> ''`, listTable(typeID, 0), field))
+			WHERE r.type = ?1 AND r.subject = ?2 AND j.type = 'text' AND j.value <> '' AND length(j.value) <= ?3`, listTable(typeID, 0), field))
 		if err != nil {
 			n.close()
 			return nil, err
@@ -645,7 +648,7 @@ func (n *nameReader) of(id int64) (*string, error) {
 	var out *string
 	for i, s := range n.stmts {
 		var name sql.NullString
-		if err := s.QueryRowContext(n.ctx, n.types[i], id).Scan(&name); err != nil {
+		if err := s.QueryRowContext(n.ctx, n.types[i], id, maxSubjectName).Scan(&name); err != nil {
 			return nil, err
 		}
 		if name.Valid && (out == nil || name.String < *out) {

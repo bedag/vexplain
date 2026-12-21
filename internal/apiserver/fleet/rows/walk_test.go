@@ -141,7 +141,7 @@ func (w walker) subjectName(t string, subject fleetv1alpha1.ObjectRef) *string {
 				values = []any{v}
 			}
 			for _, x := range values {
-				if s, ok := x.(string); ok && s != "" && (out == nil || s < *out) {
+				if s, ok := x.(string); ok && s != "" && len(s) <= 1024 && (out == nil || s < *out) {
 					out = ptr.To(s)
 				}
 			}
