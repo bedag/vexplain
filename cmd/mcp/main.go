@@ -128,6 +128,10 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // their metadata for the triage controller. It reads no record by name.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=list;watch
 
+// The Rules that a playbook reads its evidence types from, and the Spokes, whose names are the clusters that the hub
+// serves: find_cases tells which collectors a playbook depends on, and which cluster has none, from the cache.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=rules;spokes,verbs=list;watch
+
 // The collectors' heartbeats, which its Hub lists and watches for what each declares and whether its streams are fresh.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=get;list;watch
 
@@ -135,7 +139,8 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // anything is served: a call must not be the first to find that a kind can't be listed.
 var cached = []client.Object{
 	&configv1alpha1.AgentProfile{}, &configv1alpha1.Playbook{}, &configv1alpha1.MCPServer{},
-	&configv1alpha1.OperatorConfig{}, &triagev1alpha1.Investigation{}, &corev1.ConfigMap{}, &corev1.Secret{},
+	&configv1alpha1.OperatorConfig{}, &configv1alpha1.Rule{}, &configv1alpha1.Spoke{}, &triagev1alpha1.Investigation{},
+	&corev1.ConfigMap{}, &corev1.Secret{},
 }
 
 // run serves vexplain-mcp until ctx ends. It checks the options before it reads the cluster's configuration with
@@ -190,6 +195,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		Authorizer: mgr.GetClient(),
 		Ledger:     ledgerapi.New(hub),
 		Evidence:   hubEvidence,
+		Collectors: hubEvidence,
 		Forwarder:  forwarder,
 		Disabled: func(ctx context.Context) (bool, error) {
 			effective, err := settings.Load(ctx, mgr.GetClient())

@@ -307,6 +307,62 @@ func (c *Catalog) Away(types []string, cluster string, now time.Time) bool {
 	return false
 }
 
+// Absence is a collector that is away: its cluster, "" for one on the hub, which is away for every cluster, and when
+// its heartbeat went stale.
+type Absence struct {
+	Collector, Cluster string
+	Since              time.Time
+}
+
+// Absences returns the collectors that declare one of types and whose heartbeat is stale at now, one per collector and
+// cluster, sorted by them. It judges staleness alone: a collector that came back and waits for the next Tick isn't
+// listed, since that wait says nothing of what the collector holds.
+func (c *Catalog) Absences(types []string, now time.Time) []Absence {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	declares := func(d records.DeclaredType) bool { return slices.Contains(types, d.Type) }
+	seen := map[Collector]bool{}
+	var out []Absence
+	for _, h := range c.heartbeats {
+		expiry := c.expiries[h.Collector]
+		if !seen[h.Collector] && !expiry.After(now) && slices.ContainsFunc(h.Declaration.Types, declares) {
+			seen[h.Collector] = true
+			out = append(out, Absence{Collector: h.Source, Cluster: h.Cluster, Since: expiry})
+		}
+	}
+	slices.SortFunc(out, func(a, b Absence) int {
+		return cmp.Or(cmp.Compare(a.Collector, b.Collector), cmp.Compare(a.Cluster, b.Cluster))
+	})
+	return out
+}
+
+// Clusters returns the clusters that some heartbeat comes from, sorted. The hub's own collectors name none.
+func (c *Catalog) Clusters() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set := map[string]bool{}
+	for _, h := range c.heartbeats {
+		if h.Cluster != "" {
+			set[h.Cluster] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(set))
+}
+
+// TypesAbout returns the types that some collector declares about gk, sorted.
+func (c *Catalog) TypesAbout(gk schema.GroupKind) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for name, e := range c.view.types {
+		if slices.Contains(e.Subjects, gk) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Expiry returns when the freshest heartbeat of the collector source from cluster, "" for the hub's own, goes stale, or
 // went; false without any.
 func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {

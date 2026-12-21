@@ -23,6 +23,8 @@ rules:
   - mcpservers
   - operatorconfigs
   - playbooks
+  - rules
+  - spokes
   verbs:
   - list
   - watch

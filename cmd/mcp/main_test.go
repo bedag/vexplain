@@ -89,7 +89,8 @@ func TestTheServerWaitsForEveryKindThatACallReads(t *testing.T) {
 		kinds = append(kinds, fmt.Sprintf("%T", kind))
 	}
 	require.ElementsMatch(t, []string{"*v1alpha1.AgentProfile", "*v1alpha1.Playbook", "*v1alpha1.MCPServer",
-		"*v1alpha1.OperatorConfig", "*v1alpha1.Investigation", "*v1.ConfigMap", "*v1.Secret"}, kinds)
+		"*v1alpha1.OperatorConfig", "*v1alpha1.Rule", "*v1alpha1.Spoke", "*v1alpha1.Investigation", "*v1.ConfigMap",
+		"*v1.Secret"}, kinds)
 }
 
 // To a cache, an empty namespace means every namespace, so the Secrets would come from the whole cluster.

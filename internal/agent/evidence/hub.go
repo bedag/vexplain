@@ -387,6 +387,33 @@ func (h *Hub) Namers(kind schema.GroupKind) (map[string][]string, error) {
 	return out, nil
 }
 
+// Absences returns the collectors that declare one of the types and whose heartbeat is stale now. Its error is
+// ErrNotSynced until the Hub holds every heartbeat, since a collector that its heartbeats don't show yet could be away.
+func (h *Hub) Absences(types []string) ([]catalog.Absence, error) {
+	if !h.synced.Load() {
+		return nil, ErrNotSynced
+	}
+	return h.catalog.Absences(types, h.clock.Now()), nil
+}
+
+// Clusters returns the clusters that a heartbeat comes from. Its error is ErrNotSynced until the Hub holds every
+// heartbeat.
+func (h *Hub) Clusters() ([]string, error) {
+	if !h.synced.Load() {
+		return nil, ErrNotSynced
+	}
+	return h.catalog.Clusters(), nil
+}
+
+// TypesAbout returns the types that some collector declares about the kind; none until the Hub holds every heartbeat,
+// which Absences says.
+func (h *Hub) TypesAbout(kind schema.GroupKind) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.catalog.Tick(h.clock.Now())
+	return h.catalog.TypesAbout(kind)
+}
+
 // nameOf returns the path of the field that names the subject of evidenceType, as the first declaration of it by its
 // entry's name marks it, so that the answer never flaps between two declarations; nil when none marks one. h.mu is
 // held.

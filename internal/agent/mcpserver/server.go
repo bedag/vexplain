@@ -77,6 +77,8 @@ type Options struct {
 	Ledger ledger.Ledger
 	// Evidence reads the hub's records and what its catalog says of their types.
 	Evidence evidence.Reader
+	// Collectors says which collectors are away. Without it, an answer says that it can't tell.
+	Collectors Collectors
 	// Forwarder serves the tools of MCP servers; nil for none.
 	Forwarder Forwarder
 	// Authorizer creates the SubjectAccessReviews with which the people's tools ask whether a caller may read what the

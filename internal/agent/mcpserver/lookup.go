@@ -83,12 +83,6 @@ type playbookFound struct {
 	CannotTell cannotTell  `json:"cannotTell"`
 }
 
-// cannotTell is what a playbook's answer can't speak for. It is never cut to fit.
-type cannotTell struct {
-	// Unsearchable are the fields of the findings key whose name makes no label, so that no value of theirs is found.
-	Unsearchable []string `json:"unsearchable,omitempty"`
-}
-
 // caseGroup is cases that stand alike: their state and what explains it, the proposal, the Verdict or the rule, their
 // images, workloads and cases each counted once, their results by outcome, the workloads that need action by urgency,
 // and a few workloads by name.
@@ -213,9 +207,13 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 	}
 	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
 	answer := lookupAnswer{Value: value, Playbooks: make([]playbookFound, 0, len(playbooks)), Note: lookupNote}
+	fleet, err := s.readFleet(ctx)
+	if err != nil {
+		return nil, err
+	}
 	names := map[string]*quoted{} // by subject, for the call
 	for i := range playbooks {
-		found, err := s.lookUp(ctx, &playbooks[i], value, names)
+		found, err := s.lookUp(ctx, &playbooks[i], value, names, fleet)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +239,7 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 // lookUp returns what the playbook holds of the value: the results labelled with it in a field of the playbook's
 // findings key, each once, grouped into cases, and the cases in groups by where they stand.
 func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value string,
-	names map[string]*quoted) (playbookFound, error) {
+	names map[string]*quoted, fleet fleetOf) (playbookFound, error) {
 	found := playbookFound{Playbook: p.Name, Evidence: p.Spec.Findings.Type, Groups: []caseGroup{}}
 	groups := cases.NewGroups(p.Name)
 	seen := sets.New[string]()
@@ -273,6 +271,9 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 			label: fleetv1alpha1.LabelValue(value)}); err != nil {
 			return playbookFound{}, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
 		}
+	}
+	if err := s.tellOf(ctx, p, fleet, &found.CannotTell); err != nil {
+		return playbookFound{}, err
 	}
 	all := groups.Cases()
 	assessments, err := s.assessmentsOf(ctx, all)

@@ -812,7 +812,7 @@ var cacheVerbs = []string{verbList, verbWatch}
 
 // What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens and asks what a
 // person may read, gets the Assessment of a call, and lists Assessments and Verdicts for a person, from the API server
-// itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
+// itself, reads the Playbooks, Rules, Spokes, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, reads
 // the hub's evidence and the collectors' heartbeats there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
 // instructions and the Secrets of the MCP servers' headers, from its cache. It runs one replica without leader
@@ -826,6 +826,8 @@ var (
 		groupConfig + "/mcpservers/status":   {verbUpdate},
 		groupConfig + "/operatorconfigs":     cacheVerbs,
 		groupConfig + "/playbooks":           cacheVerbs,
+		groupConfig + "/rules":               cacheVerbs,
+		groupConfig + "/spokes":              cacheVerbs,
 		groupHub + "/" + heartbeats:          {verbGet, verbList, verbWatch},
 		groupHub + "/" + hubEvidences:        cacheVerbs,
 		groupHub + "/" + ledgerEntries:       {verbCreate, verbList},

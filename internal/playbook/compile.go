@@ -133,15 +133,8 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 			unfedRules = append(unfedRules, entry.Rule)
 		}
 		p.steps = append(p.steps, s)
-		for _, in := range rule.Spec.Inputs {
-			p.reads = append(p.reads, in.Type)
-		}
 	}
-	if p.findings != nil {
-		p.reads = append(p.reads, p.findings.Type)
-	}
-	slices.Sort(p.reads)
-	p.reads = slices.Compact(p.reads)
+	p.reads = TypesOf(pb, byName)
 	slices.Sort(unfedRules)
 
 	p.readiness = Readiness{
@@ -168,6 +161,24 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 		}
 	}
 	return p, nil
+}
+
+// TypesOf returns the evidence types that pb reads: its findings type and the types of the inputs of every rule that
+// it names and byName holds, sorted and each once.
+func TypesOf(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule) []string {
+	var types []string
+	for _, entry := range pb.Spec.Rules {
+		if rule, ok := byName[entry.Rule]; ok {
+			for _, in := range rule.Spec.Inputs {
+				types = append(types, in.Type)
+			}
+		}
+	}
+	if pb.Spec.Findings != nil {
+		types = append(types, pb.Spec.Findings.Type)
+	}
+	slices.Sort(types)
+	return slices.Compact(types)
 }
 
 // kindNotFound returns why a kind that the playbook names doesn't exist: a subject kind is a Kubernetes kind or one

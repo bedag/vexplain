@@ -405,6 +405,10 @@ func TestAHubThatHasntSyncedSaysSo(t *testing.T) {
 	require.False(t, served)
 	_, err = h.Records(t.Context(), attest, image)
 	require.ErrorIs(t, err, evidence.ErrNotSynced)
+	_, err = h.Absences([]string{attest})
+	require.ErrorIs(t, err, evidence.ErrNotSynced, "an empty list would read as every collector present")
+	_, err = h.Clusters()
+	require.ErrorIs(t, err, evidence.ErrNotSynced)
 }
 
 func TestATypeNothingProducesIsNotServed(t *testing.T) {
