@@ -1,0 +1,473 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package mcpserver
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/gateway"
+	"github.com/bedag/vexplain/internal/fleetclient"
+)
+
+// lookupNote is what every answer of find_cases says of the value that it looked up: a label matches it exactly.
+const lookupNote = "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing here."
+
+// states are the states of a case in the order that a group of each shows when others rank it alike, the first that
+// holds first.
+var states = []cases.State{cases.Decided, cases.AwaitingVerdict, cases.NoVerdict, cases.Superseded,
+	cases.Investigating, cases.Open, cases.WaitingForEvidence, cases.NotJudged, cases.Settled}
+
+const (
+	// maxExamples is the most workloads that a group shows by name.
+	maxExamples = 5
+	// assessmentChunk is the most cases whose Assessments one list selects.
+	assessmentChunk = 100
+	// maxSubjectName is the longest name of a subject that an answer shows, as the fleet view's rows bound it.
+	maxSubjectName = 1024
+)
+
+// findArgs are the arguments of find_cases.
+type findArgs struct {
+	Value    string `json:"value"`
+	Playbook string `json:"playbook"`
+}
+
+// lookupAnswer is find_cases' answer: the value, what each playbook holds of it, and the note.
+type lookupAnswer struct {
+	Value     string          `json:"value"`
+	Playbooks []playbookFound `json:"playbooks"`
+	Note      string          `json:"note"`
+}
+
+// playbookFound is what one playbook holds of the value: the field of its findings key that holds it, the type of its
+// findings, its cases in groups, the count of the groups that didn't fit an answer, and what it can't tell.
+type playbookFound struct {
+	Playbook   string      `json:"playbook"`
+	Field      string      `json:"field,omitempty"`
+	Evidence   string      `json:"evidence"`
+	Groups     []caseGroup `json:"groups"`
+	GroupsLeft int         `json:"groupsLeft,omitempty"`
+	CannotTell cannotTell  `json:"cannotTell"`
+}
+
+// cannotTell is what a playbook's answer can't speak for. It is never cut to fit.
+type cannotTell struct {
+	// Unsearchable are the fields of the findings key whose name makes no label, so that no value of theirs is found.
+	Unsearchable []string `json:"unsearchable,omitempty"`
+}
+
+// caseGroup is cases that stand alike: their state and what explains it, the proposal, the Verdict or the rule, their
+// images, workloads and cases each counted once, their results by outcome, the workloads that need action by urgency,
+// and a few workloads by name.
+type caseGroup struct {
+	State       cases.State    `json:"state"`
+	Proposal    string         `json:"proposal,omitempty"`
+	Outcome     string         `json:"outcome,omitempty"`
+	Verdict     string         `json:"verdict,omitempty"`
+	Message     *quoted        `json:"message,omitempty"`
+	Rule        string         `json:"rule,omitempty"`
+	Subjects    int            `json:"subjects"`
+	Resources   int            `json:"resources"`
+	Cases       int            `json:"cases"`
+	Results     map[string]int `json:"results"`
+	NeedsAction map[string]int `json:"needsAction,omitempty"`
+	Examples    []example      `json:"examples"`
+}
+
+// example is a workload of a group, and its subject as get_evidence takes it, with what people call the subject when a
+// record names it.
+type example struct {
+	Resource string                  `json:"resource"`
+	Subject  fleetv1alpha1.ObjectRef `json:"subject"`
+	Name     *quoted                 `json:"name,omitempty"`
+}
+
+// explained is what a group shares besides its cases: the state and what explains it. Message is the Verdict's, raw.
+type explained struct {
+	state                            cases.State
+	proposal, outcome, verdict, rule string
+	message                          string
+	hasMessage                       bool
+}
+
+// aside is what find_cases keeps of a case besides its counts: the rule of its most cautious result, a few of its
+// workloads, and the workloads that need action, by urgency.
+type aside struct {
+	caution   int
+	rule      string
+	resources []fleetv1alpha1.ObjectRef
+	needs     map[string]sets.Set[string]
+}
+
+// newAside returns the side data of a case without any result yet.
+func newAside() *aside { return &aside{caution: noCaution, needs: map[string]sets.Set[string]{}} }
+
+// noCaution ranks below every outcome.
+const noCaution = 5
+
+// caution ranks an outcome: the lower, the more cautious. An outcome this version doesn't know counts as an error.
+func caution(o fleetv1alpha1.Outcome) int {
+	switch o {
+	case fleetv1alpha1.OutcomeFail:
+		return 0
+	case fleetv1alpha1.OutcomeWarn:
+		return 2
+	case fleetv1alpha1.OutcomePass:
+		return 3
+	case fleetv1alpha1.OutcomeSkip:
+		return 4
+	}
+	return 1
+}
+
+// add counts r into the case's side data.
+func (a *aside) add(r fleetv1alpha1.Result) {
+	rule := ptr.Deref(r.Rule, "")
+	if c := caution(r.Outcome); c < a.caution || c == a.caution && rule < a.rule {
+		a.caution, a.rule = c, rule
+	}
+	if urgency, ok := r.Labels[fleetv1alpha1.LabelNeedsAction]; ok {
+		if a.needs[urgency] == nil {
+			a.needs[urgency] = sets.New[string]()
+		}
+		a.needs[urgency].Insert(r.Resource.LabelValue())
+	}
+	i, seen := slices.BinarySearchFunc(a.resources, r.Resource, compareResources)
+	if !seen && i < maxExamples {
+		a.resources = slices.Insert(a.resources, i, r.Resource)[:min(len(a.resources)+1, maxExamples)]
+	}
+}
+
+// compareResources orders resources as an example names them.
+func compareResources(a, b fleetv1alpha1.ObjectRef) int {
+	return cmp.Compare(resourceName(a), resourceName(b))
+}
+
+// resourceName returns the resource as cluster/namespace/kind/name, without the namespace when it has none.
+func resourceName(r fleetv1alpha1.ObjectRef) string {
+	parts := []string{ptr.Deref(r.Cluster, "")}
+	if ns := ptr.Deref(r.Namespace, ""); ns != "" {
+		parts = append(parts, ns)
+	}
+	return strings.Join(append(parts, r.Kind, r.Name), "/")
+}
+
+// caseNameOf returns the name of the case of the playbook that r is a result of, as cases.Case.Name gives it.
+func caseNameOf(playbook string, r fleetv1alpha1.Result) string {
+	return triagev1alpha1.CaseName(playbook, triagev1alpha1.Subject{Group: ptr.Deref(r.Subject.Group, ""),
+		Kind: r.Subject.Kind, Cluster: r.Subject.Cluster, Namespace: r.Subject.Namespace, Name: r.Subject.Name}, r.Finding)
+}
+
+// findCases looks the value up in each playbook with a findings line, or in the one named, and answers with their
+// cases in groups, as many groups as fit an answer. What a playbook can't tell is never cut.
+func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
+	if args.Value == "" {
+		return nil, gateway.Refuse("give a value, such as a CVE's ID: find_cases without one is not yet served")
+	}
+	value := strings.TrimSpace(args.Value)
+	if value == "" {
+		return nil, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
+	}
+	var list configv1alpha1.PlaybookList
+	if err := s.o.Client.List(ctx, &list); err != nil {
+		return nil, s.unavailable(ctx, "list the Playbooks", err)
+	}
+	playbooks := slices.DeleteFunc(list.Items, func(p configv1alpha1.Playbook) bool {
+		return p.Spec.Findings == nil || args.Playbook != "" && p.Name != args.Playbook
+	})
+	if args.Playbook != "" && len(playbooks) == 0 {
+		return nil, gateway.Refuse("there is no Playbook %q with a findings line", args.Playbook)
+	}
+	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
+	answer := lookupAnswer{Value: value, Playbooks: make([]playbookFound, 0, len(playbooks)), Note: lookupNote}
+	names := map[string]*quoted{} // by subject, for the call
+	for i := range playbooks {
+		found, err := s.lookUp(ctx, &playbooks[i], value, names)
+		if err != nil {
+			return nil, err
+		}
+		answer.Playbooks = append(answer.Playbooks, found)
+	}
+	// Each playbook's groups, in order, as many as fit beside everything else, which counts as if no group fit.
+	bare := answer
+	bare.Playbooks = slices.Clone(answer.Playbooks)
+	for i := range bare.Playbooks {
+		bare.Playbooks[i].Groups, bare.Playbooks[i].GroupsLeft = []caseGroup{}, len(bare.Playbooks[i].Groups)
+	}
+	raw, _ := json.Marshal(bare)
+	used := len(raw) + answerAround
+	for i := range answer.Playbooks {
+		p := &answer.Playbooks[i]
+		p.Groups, p.GroupsLeft = fit(p.Groups, used)
+		raw, _ := json.Marshal(p.Groups)
+		used += len(raw)
+	}
+	return answer, nil
+}
+
+// lookUp returns what the playbook holds of the value: the results labelled with it in a field of the playbook's
+// findings key, each once, grouped into cases, and the cases in groups by where they stand.
+func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value string,
+	names map[string]*quoted) (playbookFound, error) {
+	found := playbookFound{Playbook: p.Name, Evidence: p.Spec.Findings.Type, Groups: []caseGroup{}}
+	groups := cases.NewGroups(p.Name)
+	seen := sets.New[string]()
+	sides := map[string]*aside{}
+	for _, field := range p.Spec.Findings.Key {
+		label := fleetv1alpha1.FindingLabelPrefix + field
+		if len(validation.IsQualifiedName(label)) > 0 {
+			found.CannotTell.Unsearchable = append(found.CannotTell.Unsearchable, field)
+			continue
+		}
+		if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+			// A label holds a digest of a value that is no label value, which another value could share.
+			page = slices.DeleteFunc(page, func(r fleetv1alpha1.Result) bool {
+				return r.Finding[field] != value || seen.Has(r.Name)
+			})
+			for _, r := range page {
+				seen.Insert(r.Name)
+				name := caseNameOf(p.Name, r)
+				if sides[name] == nil {
+					sides[name] = newAside()
+				}
+				sides[name].add(r)
+			}
+			if len(page) > 0 && found.Field == "" {
+				found.Field = field
+			}
+			groups.Add(page)
+		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
+			label: fleetv1alpha1.LabelValue(value)}); err != nil {
+			return playbookFound{}, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
+		}
+	}
+	all := groups.Cases()
+	assessments, err := s.assessmentsOf(ctx, all)
+	if err != nil {
+		return playbookFound{}, err
+	}
+	byExplanation := map[explained][]cases.Case{}
+	for _, c := range all {
+		e := explain(c, assessments[c.Name()], sides[c.Name()])
+		byExplanation[e] = append(byExplanation[e], c)
+	}
+	// In an order of their own first, so that groups that rank alike keep it.
+	for _, e := range slices.SortedFunc(maps.Keys(byExplanation), func(a, b explained) int {
+		return cmp.Or(cmp.Compare(a.state, b.state), cmp.Compare(a.proposal, b.proposal),
+			cmp.Compare(a.outcome, b.outcome), cmp.Compare(a.verdict, b.verdict), cmp.Compare(a.rule, b.rule),
+			cmp.Compare(a.message, b.message))
+	}) {
+		found.Groups = append(found.Groups, s.groupOf(ctx, groups, e, byExplanation[e], sides, names))
+	}
+	urgent := func(g caseGroup) int {
+		switch {
+		case g.NeedsAction[string(configv1alpha1.RuleUrgencyImmediate)] > 0:
+			return 0
+		case len(g.NeedsAction) > 0:
+			return 1
+		}
+		return 2
+	}
+	total := func(g caseGroup) int {
+		n := 0
+		for _, v := range g.Results {
+			n += v
+		}
+		return n
+	}
+	slices.SortStableFunc(found.Groups, func(a, b caseGroup) int {
+		return cmp.Or(cmp.Compare(urgent(a), urgent(b)), cmp.Compare(total(b), total(a)),
+			cmp.Compare(slices.Index(states, a.State), slices.Index(states, b.State)))
+	})
+	return found, nil
+}
+
+// assessmentsOf returns the Assessments of the cases by name, read without a cache by the label of their case, a chunk
+// of cases at a time.
+func (s *Server) assessmentsOf(ctx context.Context, all []cases.Case) (map[string]*triagev1alpha1.Assessment, error) {
+	out := make(map[string]*triagev1alpha1.Assessment, len(all))
+	for chunk := range slices.Chunk(all, assessmentChunk) {
+		digests := make([]string, len(chunk))
+		for i, c := range chunk {
+			digests[i] = triagev1alpha1.CaseDigest(c.Playbook, c.Subject, c.FindingKey)
+		}
+		in, err := labels.NewRequirement(triagev1alpha1.LabelCase, selection.In, digests)
+		if err != nil {
+			return nil, s.unavailable(ctx, "select the Assessments of the cases", err)
+		}
+		var list triagev1alpha1.AssessmentList
+		if err := s.o.Reader.List(ctx, &list,
+			client.MatchingLabelsSelector{Selector: labels.NewSelector().Add(*in)}); err != nil {
+			return nil, s.unavailable(ctx, "list the Assessments of the cases", err)
+		}
+		for i := range list.Items {
+			out[list.Items[i].Name] = &list.Items[i]
+		}
+	}
+	return out, nil
+}
+
+// explain returns the state of the case, whose Assessment is a, and what explains it: the proposal that waits, the
+// fail or the Verdict that decides, or the rule of the most cautious result that settles it.
+func explain(c cases.Case, a *triagev1alpha1.Assessment, side *aside) explained {
+	e := explained{state: cases.StateOf(c, a)}
+	switch e.state {
+	case cases.Decided:
+		if reasonOf(a.Status.Conditions, triagev1alpha1.ConditionInForce) == triagev1alpha1.ReasonProposedFail {
+			e.proposal = string(triagev1alpha1.OutcomeFail)
+		} else if v := a.Status.Verdict; v != nil {
+			e.outcome, e.verdict, e.message, e.hasMessage = string(v.Outcome), v.Name, v.Message, true
+		}
+	case cases.AwaitingVerdict:
+		if a.Status.Proposal != nil {
+			e.proposal = string(a.Status.Proposal.Outcome)
+		}
+	case cases.Settled:
+		if side != nil {
+			e.rule = side.rule
+		}
+	}
+	return e
+}
+
+// groupOf returns the group of the cases, which share e.
+func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs []cases.Case, sides map[string]*aside,
+	names map[string]*quoted) caseGroup {
+	group := caseGroup{State: e.state, Proposal: e.proposal, Outcome: e.outcome, Verdict: e.verdict, Rule: e.rule,
+		Cases: len(cs), Results: map[string]int{}, Examples: []example{}}
+	if e.hasMessage {
+		m := quote(e.message)
+		group.Message = &m
+	}
+	_, _, group.Resources = g.Reach(cs)
+	subjects := sets.New[string]()
+	needs := map[string]sets.Set[string]{}
+	for _, c := range cs {
+		subjects.Insert(cases.Ref(c.Subject).LabelValue())
+		for outcome, n := range map[fleetv1alpha1.Outcome]int{fleetv1alpha1.OutcomePass: c.Results.Pass,
+			fleetv1alpha1.OutcomeFail: c.Results.Fail, fleetv1alpha1.OutcomeWarn: c.Results.Warn,
+			fleetv1alpha1.OutcomeSkip: c.Results.Skip, fleetv1alpha1.OutcomeError: c.Results.Error} {
+			if n > 0 {
+				group.Results[string(outcome)] += n
+			}
+		}
+		side := sides[c.Name()]
+		for urgency, resources := range side.needs {
+			if needs[urgency] == nil {
+				needs[urgency] = sets.New[string]()
+			}
+			needs[urgency] = needs[urgency].Union(resources)
+		}
+		for _, r := range side.resources {
+			if len(group.Examples) < maxExamples {
+				ref := cases.Ref(c.Subject)
+				group.Examples = append(group.Examples, example{Resource: resourceName(r), Subject: ref,
+					Name: s.subjectName(ctx, ref, names)})
+			}
+		}
+	}
+	group.Subjects = subjects.Len()
+	if len(needs) > 0 {
+		group.NeedsAction = make(map[string]int, len(needs))
+		for urgency, resources := range needs {
+			group.NeedsAction[urgency] = resources.Len()
+		}
+	}
+	return group
+}
+
+// subjectName returns what people call the subject, quoted, as the records of the types that name its kind say it: the
+// first, by bytes, of the text that their marked field holds, as the fleet view's rows name it. It is nil where no
+// record names it, and where the records can't be read: the subject's digest still names it.
+func (s *Server) subjectName(ctx context.Context, ref fleetv1alpha1.ObjectRef, names map[string]*quoted) *quoted {
+	key := ref.LabelValue()
+	if name, ok := names[key]; ok {
+		return name
+	}
+	names[key] = nil
+	namers, err := s.o.Evidence.Namers(schema.GroupKind{Group: ptr.Deref(ref.Group, ""), Kind: ref.Kind})
+	if err != nil {
+		return nil
+	}
+	var best string
+	for _, evidenceType := range slices.Sorted(maps.Keys(namers)) {
+		served, ok, err := s.o.Evidence.Type(evidenceType)
+		if err != nil || !ok {
+			continue
+		}
+		records, err := s.o.Evidence.Records(ctx, evidenceType, ref)
+		if err != nil {
+			continue
+		}
+		for _, r := range records {
+			for _, v := range valuesAt(evidence.Withhold(r.Data, served.Withheld), namers[evidenceType]) {
+				if v != "" && utf8.RuneCountInString(v) <= maxSubjectName && (best == "" || v < best) {
+					best = v
+				}
+			}
+		}
+	}
+	if best != "" {
+		q := quote(best)
+		names[key] = &q
+	}
+	return names[key]
+}
+
+// valuesAt returns the text at the path in data: one value, or each of a list of them.
+func valuesAt(data json.RawMessage, path []string) []string {
+	v := decoded(data)
+	for _, seg := range path {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = m[seg]
+	}
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		var out []string
+		for _, item := range v {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
+}

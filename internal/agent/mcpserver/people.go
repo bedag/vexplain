@@ -51,12 +51,12 @@ import (
 // The people's get_evidence is not the runner's query_evidence: a caller is given one list or the other, and the two
 // differ in what they take and answer.
 const (
-	toolListOpenFindings = "list_open_findings"
-	toolGetAssessment    = "get_assessment"
-	toolListAssessments  = "list_assessments"
-	toolListVerdicts     = "list_verdicts"
-	toolGetLedger        = "get_ledger"
-	toolGetEvidence      = "get_evidence"
+	toolFindCases       = "find_cases"
+	toolGetAssessment   = "get_assessment"
+	toolListAssessments = "list_assessments"
+	toolListVerdicts    = "list_verdicts"
+	toolGetLedger       = "get_ledger"
+	toolGetEvidence     = "get_evidence"
 )
 
 // The bounds of what a list answers, and of a ledger entry's output.
@@ -72,19 +72,20 @@ const (
 	verbGet  = "get"
 )
 
-// The groups of the resources that the people's tools read.
+// The groups of the resources that the people's tools read, and the resource that two of them do.
 const (
 	fleetGroup  = "fleet.vexplain.bedag.ch"
 	triageGroup = "triage.vexplain.bedag.ch"
+	assessments = "assessments"
 )
 
 // The schemas of the people's tools' arguments.
 const (
 	limitArg = `{"type": "integer", "minimum": 1, "description": "The most to return: 50 without it, and at most 200."}`
 
-	listOpenFindingsArg = `{"type": "object", "additionalProperties": false, "required": ["playbook"], "properties": {
-  "playbook": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of a Playbook."},
-  "limit": ` + limitArg + `}}`
+	findCasesArg = `{"type": "object", "additionalProperties": false, "properties": {
+  "value": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "A value of a finding, such as a CVE's ID: whole, upper and lower case as written."},
+  "playbook": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of a Playbook. Without it, every playbook with a findings line."}}}`
 	listVerdictsArg  = `{"type": "object", "additionalProperties": false, "properties": {}}`
 	getAssessmentArg = `{"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
   "name": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."}}}`
@@ -119,10 +120,10 @@ type personTool struct {
 }
 
 // personal returns the people's tool whose arguments are those of the schema, a type A: a call's arguments are checked
-// against the schema, the caller's right to read what the tool reads is asked, with the name of the object when read is
-// of one, and only then is read run. A call that isn't allowed reads nothing.
-func personal[A any](s *Server, name, description, schema string, needs right, object func(A) string,
-	read func(ctx context.Context, args A) (any, error)) personTool {
+// against the schema, the caller's rights to read what the tool reads are asked, with the name of the object when read
+// is of one, and only then is read run. A call that isn't allowed reads nothing.
+func personal[A any](s *Server, name, description, schema string, object func(A) string,
+	read func(ctx context.Context, args A) (any, error), needs ...right) personTool {
 	raw := json.RawMessage(schema)
 	compiled := compile(name, raw)
 	return personTool{
@@ -165,15 +166,22 @@ func (s *Server) mayListResults(ctx context.Context) bool {
 // A caller's right is asked with a SubjectAccessReview, which only an account that may create one can ask.
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=subjectaccessreviews,verbs=create
 
-// mayRead returns nil when the API server says that the caller may do what needs says to the object, "" for every
-// object. An answer that can't be had is an error and never a yes.
-func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs right, name string) error {
-	allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, needs.verb, needs.group, needs.resource, "", name)
-	if err != nil {
-		return s.unavailable(ctx, "ask whether the caller may "+needs.verb+" "+needs.resource, err)
+// mayRead returns nil when the API server says that the caller may do what each of needs says to the object, "" for
+// every object. A refusal names every right that the caller lacks. An answer that can't be had is an error and never
+// a yes.
+func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs []right, name string) error {
+	var missing []string
+	for _, n := range needs {
+		allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, n.verb, n.group, n.resource, "", name)
+		if err != nil {
+			return s.unavailable(ctx, "ask whether the caller may "+n.verb+" "+n.resource, err)
+		}
+		if !allowed {
+			missing = append(missing, n.verb+" "+n.resource+"."+n.group)
+		}
 	}
-	if !allowed {
-		return gateway.Refuse("the caller may not %s %s.%s, which this tool reads", needs.verb, needs.resource, needs.group)
+	if len(missing) > 0 {
+		return gateway.Refuse("the caller may not %s, which this tool reads", strings.Join(missing, " nor "))
 	}
 	return nil
 }
@@ -181,27 +189,29 @@ func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs right, 
 // peopleTools returns the people's tools.
 func (s *Server) peopleTools() []personTool {
 	return []personTool{
-		personal(s, toolListOpenFindings, "List the open findings of a playbook: its cases with a result that warns, other "+
-			"than a warn that only waits for missing or stale evidence, the most warnings first. Each case's name is that of "+
-			"its Assessment.", listOpenFindingsArg,
-			right{verbList, fleetGroup, "results"}, nil, s.listOpenFindings),
+		personal(s, toolFindCases, "Look a value of a finding up over the fleet, such as a CVE's ID: for each playbook with "+
+			"a findings line, its cases in groups that stand alike, with what explains where they stand, the images, "+
+			"workloads and cases each once, the results by outcome, the workloads that need action, and up to five "+
+			"examples, each with its subject as get_evidence takes it. Groups that don't fit an answer are counted in "+
+			"groupsLeft.", findCasesArg, nil, s.findCases,
+			right{verbList, fleetGroup, "results"}, right{verbList, triageGroup, assessments}),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
-			right{verbGet, triageGroup, "assessments"}, func(a nameArgs) string { return a.Name }, s.getAssessment),
+			func(a nameArgs) string { return a.Name }, s.getAssessment, right{verbGet, triageGroup, assessments}),
 		personal(s, toolListAssessments, "List Assessments, by a label selector: a short row each, and the count of rows "+
 			"left out to fit an answer.", listAssessmentsArg,
-			right{verbList, triageGroup, "assessments"}, nil, s.listAssessments),
+			nil, s.listAssessments, right{verbList, triageGroup, assessments}),
 		personal(s, toolListVerdicts, "List the Verdicts with their status: what each selects, and what it decides.",
-			listVerdictsArg, right{verbList, triageGroup, "verdicts"}, nil, s.listVerdicts),
+			listVerdictsArg, nil, s.listVerdicts, right{verbList, triageGroup, "verdicts"}),
 		personal(s, toolGetLedger, "Read a run's ledger: everything the agent was given, called and submitted, in order. "+
 			"An output is cut at 4000 bytes, which the entry says. An answer holds as many entries as fit, and says where to read "+
 			"on, with from.", getLedgerArg,
-			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
+			nil, s.getLedger, right{verbList, fleetGroup, "ledgerentries"}),
 		personal(s, toolGetEvidence, "Read the hub's records of a type about a subject, without their details, such "+
 			"as an SBOM's documents, and without the fields that the type withholds. With search, give the entries of the "+
 			"record's lists that hold the text, in place of the data: a record can hold thousands of entries. "+
 			"What an answer can't hold is counted: whole records in recordsLeft, and with a search entries in left. A "+
 			"record too large to show whole comes as its envelope and the sizes of its lists, with a note.",
-			peopleGetEvidenceArg, right{verbList, fleetGroup, "hubevidences"}, nil, s.getEvidence),
+			peopleGetEvidenceArg, nil, s.getEvidence, right{verbList, fleetGroup, "hubevidences"}),
 	}
 }
 
@@ -236,57 +246,12 @@ type nameArgs struct {
 	Name string `json:"name"`
 }
 
-// listArgs are the arguments of a tool that lists by a selector, and of one that lists a playbook's findings.
+// listArgs are the arguments of a tool that lists by a selector.
 type listArgs struct {
-	Playbook string `json:"playbook"`
 	Selector string `json:"selector"`
 	Limit    *int   `json:"limit"`
 	// AwaitingVerdict keeps the Assessments whose proposal waits for a person, as list_assessments reads it.
 	AwaitingVerdict bool `json:"awaitingVerdict"`
-}
-
-// openFinding is an open case, as list_open_findings shows it. The counts are of the warn results.
-type openFinding struct {
-	Name       string                 `json:"name"`
-	Subject    triagev1alpha1.Subject `json:"subject"`
-	FindingKey *quoted                `json:"findingKey,omitempty"`
-	Warn       int                    `json:"warn"`
-	Clusters   int                    `json:"clusters"`
-	Namespaces int                    `json:"namespaces"`
-	Resources  int                    `json:"resources"`
-	Since      time.Time              `json:"since"`
-}
-
-// listOpenFindings returns the playbook's open cases, grouped from its warn results, the case with the most warnings
-// first. A case whose warns only wait for evidence isn't open, as an Investigation doesn't select it.
-//
-// shortcut: it reads every result of the playbook, in pages, and keeps those that warn, since a Result has no label of
-// its outcome; give it one when a playbook's results show in the time of a call.
-func (s *Server) listOpenFindings(ctx context.Context, args listArgs) (any, error) {
-	groups := cases.NewGroups(args.Playbook)
-	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
-		groups.Add(slices.DeleteFunc(page, func(r fleetv1alpha1.Result) bool { return r.Outcome != fleetv1alpha1.OutcomeWarn }))
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: args.Playbook}); err != nil {
-		return nil, s.unavailable(ctx, "read the results of the playbook", err)
-	}
-	open := slices.DeleteFunc(groups.Cases(), func(c cases.Case) bool { return !c.Open() })
-	cases.Order(open)
-	found := struct {
-		Findings []openFinding `json:"findings"`
-		Total    int           `json:"total"`
-		Left     int           `json:"left"`
-	}{Findings: []openFinding{}, Total: len(open)}
-	for _, c := range open[:min(len(open), limitOf(args.Limit))] {
-		f := openFinding{Name: c.Name(), Subject: c.Subject, Warn: c.Results.Warn, Clusters: c.Results.Clusters,
-			Namespaces: c.Results.Namespaces, Resources: c.Results.Resources, Since: c.Since}
-		if len(c.FindingKey) > 0 { // a collector's data
-			k := quote(c.FindingKey)
-			f.FindingKey = &k
-		}
-		found.Findings = append(found.Findings, f)
-	}
-	found.Findings, found.Left = fit(found.Findings, answerAround)
-	return found, nil
 }
 
 // getAssessment returns the Assessment, read without a cache.

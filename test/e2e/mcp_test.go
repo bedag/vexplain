@@ -212,7 +212,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		// A caller that is no runner is a person, who gets the read-only view, and no case tool.
 		By("calling as a ServiceAccount that is no runner")
 		_, tools := toolsOf(tokenOf("default", identity.AudienceMCP))
-		Expect(tools).To(ConsistOf("list_open_findings", "get_assessment", "list_assessments", "list_verdicts",
+		Expect(tools).To(ConsistOf("find_cases", "get_assessment", "list_assessments", "list_verdicts",
 			"get_ledger", "get_evidence"))
 
 		By("calling as the runner's ServiceAccount")

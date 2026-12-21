@@ -639,7 +639,7 @@ spec:
 
 ## Reach `vexplain-mcp` from outside
 
-`vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `list_open_findings`,
+`vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `find_cases`,
 `get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `get_evidence`. A call carries a token issued
 for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`, and each tool
 asks the API server whether the caller may read what the tool reads: a caller gets what its own rights allow with

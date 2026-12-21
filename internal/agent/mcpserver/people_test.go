@@ -42,7 +42,6 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
-	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -52,12 +51,12 @@ import (
 
 // The tools of the people's view, and the API groups whose resources they read.
 const (
-	listOpenFindings = "list_open_findings"
-	getAssessment    = "get_assessment"
-	listAssessments  = "list_assessments"
-	listVerdicts     = "list_verdicts"
-	getLedger        = "get_ledger"
-	getEvidence      = "get_evidence"
+	findCases       = "find_cases"
+	getAssessment   = "get_assessment"
+	listAssessments = "list_assessments"
+	listVerdicts    = "list_verdicts"
+	getLedger       = "get_ledger"
+	getEvidence     = "get_evidence"
 
 	fleetGroup  = "fleet.vexplain.bedag.ch"
 	triageGroup = "triage.vexplain.bedag.ch"
@@ -97,7 +96,7 @@ const maxAnswer = 40000
 // libssl is what the searches of the tests look for.
 const libssl = "libssl"
 
-var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
+var peopleTools = []string{findCases, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
 
 // cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
 // first test needs it, and TestMain stops it.
@@ -228,21 +227,21 @@ func grant(t *testing.T, subject rbacv1.Subject, rights ...right) {
 	}, wait, tick)
 }
 
-// reading is what each of the six tools needs of its caller, and arguments that it takes.
+// reading is what each of the people's tools needs of its caller, and arguments that it takes.
 var reading = map[string]struct {
 	needs right
 	args  map[string]any
 }{
-	listOpenFindings: {right{verbList, fleetGroup, resResults}, map[string]any{argPlaybook: mcpservertest.Playbook}},
-	getAssessment:    {right{verbGet, triageGroup, resAssessments}, map[string]any{argName: "any"}},
-	listAssessments:  {right{verbList, triageGroup, resAssessments}, map[string]any{}},
-	listVerdicts:     {right{verbList, triageGroup, resVerdicts}, map[string]any{}},
-	getLedger:        {right{verbList, fleetGroup, resLedgerEntries}, map[string]any{argAssessment: "any", argAttempt: 1}},
+	findCases:       {right{verbList, fleetGroup, resResults}, map[string]any{argValue: defaultCVE}},
+	getAssessment:   {right{verbGet, triageGroup, resAssessments}, map[string]any{argName: "any"}},
+	listAssessments: {right{verbList, triageGroup, resAssessments}, map[string]any{}},
+	listVerdicts:    {right{verbList, triageGroup, resVerdicts}, map[string]any{}},
+	getLedger:       {right{verbList, fleetGroup, resLedgerEntries}, map[string]any{argAssessment: "any", argAttempt: 1}},
 	getEvidence: {right{verbList, fleetGroup, resEvidences}, map[string]any{argType: mcpservertest.SBOMType,
 		argSubject: image("sha256:aa11")}},
 }
 
-// allRights returns what the six tools need together.
+// allRights returns what the people's tools need together.
 func allRights() []right {
 	rights := make([]right, 0, len(reading))
 	for _, r := range reading {
@@ -608,7 +607,6 @@ func TestALimitAboveTwoHundredIsTwoHundred(t *testing.T) {
 	require.Contains(t, refused(t, person, listAssessments, map[string]any{argLimit: 0}), "schema")
 	require.Contains(t, refused(t, person, listAssessments, map[string]any{argLimit: -3}), "schema")
 	require.Contains(t, refused(t, person, listAssessments, map[string]any{argSelector: "team in ("}), "selector")
-	require.Contains(t, refused(t, person, listOpenFindings, map[string]any{argPlaybook: "p", argLimit: 0}), "schema")
 }
 
 func TestAnAssessmentIsReadByName(t *testing.T) {
@@ -627,55 +625,6 @@ func TestVerdictsAreListedWithTheirStatus(t *testing.T) {
 	got := answer(t, s.Session(t, userOf(t)), listVerdicts, nil)["verdicts"].([]any)
 	require.Len(t, got, 1)
 	require.Equal(t, float64(3), got[0].(map[string]any)["status"].(map[string]any)["assessments"].(map[string]any)["selected"])
-}
-
-// result returns a Result of the playbook about the image, for the finding, of the Deployment, with the outcome.
-func result(imageName, vulnerability string, outcome fleetv1alpha1.Outcome, deployment string) *fleetv1alpha1.Result {
-	ref := cases.Ref(triagev1alpha1.Subject{Group: imageGroup, Kind: imageKind, Name: imageName})
-	key := map[string]string{vulnerabilityID: vulnerability}
-	r := &fleetv1alpha1.Result{
-		Playbook: mcpservertest.Playbook, Subject: ref, Finding: key, Outcome: outcome, Time: metav1.NewTime(mcpservertest.Start),
-		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
-			Namespace: ptr.To("shop"), Name: deployment},
-	}
-	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, key, r.Resource)
-	r.Labels = r.DerivedLabels()
-	return r
-}
-
-func TestOpenFindingsAreCasesInTheOrderOfTheirWarnings(t *testing.T) {
-	// A finding whose warns only wait for missing or stale evidence is no open finding either.
-	waiting := result("sha256:ee55", "CVE-2026-0005", fleetv1alpha1.OutcomeWarn, "web")
-	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.sbom.v1alpha1"}
-	s := persons(t, func(c *mcpservertest.Setup) {
-		c.Objects = append(c.Objects,
-			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"),
-			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "api"),
-			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "jobs"),
-			// A finding that failed, and one that passed, are no open finding.
-			result("sha256:cc33", "CVE-2026-0003", fleetv1alpha1.OutcomeFail, "web"),
-			result("sha256:dd44", "CVE-2026-0004", fleetv1alpha1.OutcomePass, "web"),
-			waiting,
-		)
-	})
-	grant(t, user(t), right{verbList, fleetGroup, resResults})
-	person := s.Session(t, userOf(t))
-
-	got := answer(t, person, listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
-	findings := got["findings"].([]any)
-	require.Len(t, findings, 2)
-	first, second := findings[0].(map[string]any), findings[1].(map[string]any)
-	require.Equal(t, "sha256:bb22", first["subject"].(map[string]any)["name"])
-	require.Equal(t, float64(3), first["warn"])
-	require.Equal(t, "sha256:aa11", second["subject"].(map[string]any)["name"])
-	require.Equal(t, float64(2), second["warn"])
-	require.Equal(t, s.Assessment.Name, second["name"], "the case's name is its Assessment's, for get_assessment")
-
-	one := answer(t, person, listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook, argLimit: 1})
-	require.Len(t, one["findings"], 1)
-	require.Equal(t, float64(2), one["total"])
-	none := answer(t, person, listOpenFindings, map[string]any{argPlaybook: "another"})
-	require.Empty(t, none["findings"])
 }
 
 func TestALedgerIsReadInTheOrderOfItsIDsAndEachOutputIsCut(t *testing.T) {
@@ -1176,17 +1125,6 @@ func TestARecordThatDoesntFitWholeComesAsItsEnvelopeAndItsListSizes(t *testing.T
 	require.Equal(t, map[string]int{"packages": 5000}, got.Records[0].Of)
 	require.Contains(t, got.Records[0].Note, "search it")
 	require.Zero(t, got.Left+got.RecordsLeft)
-}
-
-func TestAnOpenFindingsKeyIsQuotedAndItsRowsFit(t *testing.T) {
-	s := persons(t, func(c *mcpservertest.Setup) {
-		c.Objects = append(c.Objects, result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"))
-	})
-	grant(t, user(t), right{verbList, fleetGroup, resResults})
-	got := answer(t, s.Session(t, userOf(t)), listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
-	require.Zero(t, got["left"])
-	key := got["findings"].([]any)[0].(map[string]any)["findingKey"].(map[string]any)
-	require.Contains(t, key["quoted"], vulnerabilityID)
 }
 
 func TestASearchWithNoMatchGivesAnEmptyListAndNoNull(t *testing.T) {
