@@ -66,7 +66,8 @@ type findArgs struct {
 	Playbook string `json:"playbook"`
 }
 
-// findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the note.
+// findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the
+// note.
 type findAnswer[G any] struct {
 	Value     string             `json:"value,omitempty"`
 	Playbooks []playbookFound[G] `json:"playbooks"`
@@ -75,10 +76,10 @@ type findAnswer[G any] struct {
 
 // playbookFound is what one playbook holds: the field of its findings key that the groups are about, the type of its
 // findings, its groups, the count of the groups that didn't fit an answer, whether the results it read were cut, and
-// what it can't tell.
+// what it can't tell. Field is always given: where the value was found nowhere, it is the key's first field.
 type playbookFound[G any] struct {
 	Playbook   string     `json:"playbook"`
-	Field      string     `json:"field,omitempty"`
+	Field      string     `json:"field"`
 	Evidence   string     `json:"evidence"`
 	Groups     []G        `json:"groups"`
 	GroupsLeft int        `json:"groupsLeft,omitempty"`
@@ -256,6 +257,8 @@ func fitAnswer[G any](answer *findAnswer[G]) {
 	raw, _ := json.Marshal(bare())
 	// What a playbook can't tell never gives way to its groups, but it has to fit itself: its lists shrink, each into
 	// its count of what is left, until the answer without groups does.
+	// shortcut: a playbook's groups give way to everything else, and the lists above stop at one entry each, so more
+	// than about 40 playbooks with a findings line can pass maxAnswerChars; cap the playbooks themselves by then.
 	for n := maxAway; len(raw) > maxAnswerChars-answerAround && n > 0; n /= 2 {
 		for i := range answer.Playbooks {
 			answer.Playbooks[i].CannotTell.shrink(min(n, maxUnjudged), n)
@@ -274,8 +277,9 @@ func fitAnswer[G any](answer *findAnswer[G]) {
 // needsActionNote is what the list of what needs action says of itself, given the cap on OutOfCycle.
 const needsActionNote = "Each group is the findings of one value at one urgency, Immediate before OutOfCycle. " +
 	"assumed means the urgency is a guess, since evidence that an earlier rule wanted was missing. A playbook's cut " +
-	"means only its first %d results of OutOfCycle were read. The state of a group's cases comes with find_cases " +
-	"given the value."
+	"means only its first %d results of OutOfCycle were read. A playbook's groupsLeft counts the groups that didn't " +
+	"fit this answer, the smaller ones, so a non-zero groupsLeft means the list is not whole. The state of a group's " +
+	"cases comes with find_cases given the value."
 
 // actionGroup is the workloads that need action at one urgency, for one value of the first field of the findings key:
 // the value, quoted, the rules that rated them, whether any urgency is assumed, and their workloads and cases each
@@ -302,6 +306,7 @@ type needing struct {
 func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, fleet fleetOf) (
 	playbookFound[actionGroup], error) {
 	field := p.Spec.Findings.Key[0]
+	// A result without that field in its finding groups under the empty value.
 	found := playbookFound[actionGroup]{Playbook: p.Name, Field: field, Evidence: p.Spec.Findings.Type,
 		Groups: []actionGroup{}}
 	type groupKey struct{ urgency, value string }
@@ -349,7 +354,9 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 // findings key, each once, grouped into cases, and the cases in groups by where they stand.
 func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value string,
 	names map[string]*quoted, fleet fleetOf) (playbookFound[caseGroup], error) {
-	found := playbookFound[caseGroup]{Playbook: p.Name, Evidence: p.Spec.Findings.Type, Groups: []caseGroup{}}
+	found := playbookFound[caseGroup]{Playbook: p.Name, Field: p.Spec.Findings.Key[0], Evidence: p.Spec.Findings.Type,
+		Groups: []caseGroup{}}
+	hit := false
 	groups := cases.NewGroups(p.Name)
 	seen := sets.New[string]()
 	sides := map[string]*aside{}
@@ -372,8 +379,8 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 				}
 				sides[name].add(r)
 			}
-			if len(page) > 0 && found.Field == "" {
-				found.Field = field
+			if len(page) > 0 && !hit {
+				found.Field, hit = field, true
 			}
 			groups.Add(page)
 		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
@@ -385,13 +392,13 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 		return playbookFound[caseGroup]{}, err
 	}
 	all := groups.Cases()
-	assessments, err := s.assessmentsOf(ctx, all)
+	byName, err := s.assessmentsOf(ctx, all)
 	if err != nil {
 		return playbookFound[caseGroup]{}, err
 	}
 	byExplanation := map[explained][]cases.Case{}
 	for _, c := range all {
-		e := explain(c, assessments[c.Name()], sides[c.Name()])
+		e := explain(c, byName[c.Name()], sides[c.Name()])
 		byExplanation[e] = append(byExplanation[e], c)
 	}
 	// In an order of their own first, so that groups that rank alike keep it.
@@ -459,7 +466,7 @@ func explain(c cases.Case, a *triagev1alpha1.Assessment, side *aside) explained 
 		if reasonOf(a.Status.Conditions, triagev1alpha1.ConditionInForce) == triagev1alpha1.ReasonProposedFail {
 			e.proposal = string(triagev1alpha1.OutcomeFail)
 		} else if v := a.Status.Verdict; v != nil {
-			e.outcome, e.verdict, e.message, e.hasMessage = string(v.Outcome), v.Name, v.Message, true
+			e.outcome, e.verdict, e.message, e.hasMessage = string(v.Outcome), v.Name, v.Message, v.Message != ""
 		}
 	case cases.AwaitingVerdict:
 		if a.Status.Proposal != nil {
@@ -483,7 +490,7 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 		group.Message = &m
 	}
 	_, _, group.Resources = g.Reach(cs)
-	subjects := sets.New[string]()
+	subjects, shown := sets.New[string](), sets.New[string]()
 	needs := map[string]sets.Set[string]{}
 	for _, c := range cs {
 		subjects.Insert(cases.Ref(c.Subject).LabelValue())
@@ -502,8 +509,11 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 			needs[urgency] = needs[urgency].Union(resources)
 		}
 		for _, r := range side.resources {
-			if len(group.Examples) < maxExamples {
-				ref := cases.Ref(c.Subject)
+			ref := cases.Ref(c.Subject)
+			// Two cases on one image and one workload would show it twice.
+			key := resourceName(r) + "|" + ref.LabelValue()
+			if len(group.Examples) < maxExamples && !shown.Has(key) {
+				shown.Insert(key)
 				group.Examples = append(group.Examples, example{Resource: resourceName(r), Subject: ref,
 					Name: s.subjectName(ctx, ref, names)})
 			}

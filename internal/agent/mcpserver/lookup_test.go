@@ -262,6 +262,7 @@ func TestAVulnerabilityInTwoPackagesOfAnImage(t *testing.T) {
 	require.Len(t, groups, 1)
 	require.Equal(t, []any{float64(1), float64(1), float64(2)},
 		[]any{groups[0]["subjects"], groups[0]["resources"], groups[0]["cases"]}, "one image, one workload, two cases")
+	require.Len(t, groups[0]["examples"], 1, "the workload shows once, not once for each case")
 
 	// Once one of them is with the agent, the image stands in two groups.
 	subject := imageSubject("sha256:bb22")
@@ -329,7 +330,7 @@ func TestAValueAsPeopleTypeIt(t *testing.T) {
 	got, _ = lookUp(t, s, map[string]any{argValue: "cve-2026-0001"})
 	require.Len(t, got.Playbooks, 1, "a playbook that finds nothing still answers")
 	require.Empty(t, got.Playbooks[0].Groups)
-	require.Empty(t, got.Playbooks[0].Field)
+	require.Equal(t, vulnerabilityID, got.Playbooks[0].Field, "the key's first field, when the value is found nowhere")
 
 	// A purl is no label value: its results are found by the digest that their label holds.
 	got, _ = lookUp(t, s, map[string]any{argValue: mcpservertest.FindingKey()["packageID"]})
@@ -587,4 +588,80 @@ func (p pages) List(ctx context.Context, list client.ObjectList, opts ...client.
 	}
 	results.Items = results.Items[start:end]
 	return nil
+}
+
+// find_cases and list_assessments look at one case and give it the same state.
+func TestFindCasesAndListAssessmentsAgreeOnAState(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		a := assessed("sha256:0002", inForce(metav1.ConditionFalse, triagev1alpha1.ReasonAwaitingVerdict),
+			func(st *triagev1alpha1.AssessmentStatus) {
+				st.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.Outcome(pass), Message: "m"}
+			})
+		a.SetLabels(map[string]string{teamKey: "a", triagev1alpha1.LabelCase: a.GetLabels()[triagev1alpha1.LabelCase]})
+		c.Objects = append(c.Objects, a)
+		c.Objects = append(c.Objects, warns("sha256:0002", lookedUp, "web", "api")...)
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, _ := lookUp(t, s, map[string]any{argValue: lookedUp})
+	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+	require.Len(t, rows, 1)
+	require.Equal(t, []string{"AwaitingVerdict"}, statesOf(got.Playbooks[0].Groups))
+	require.Equal(t, rows[0].(map[string]any)["state"], got.Playbooks[0].Groups[0]["state"])
+}
+
+// A subject's name never comes from a field that its type withholds.
+func TestAWithheldNameNeverShowsAsAnExamplesName(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		presence := c.Types[mcpservertest.PresenceType]
+		presence.SubjectName = []string{"references"}
+		presence.Withheld = append(presence.Withheld, "/references")
+		c.Types[mcpservertest.PresenceType] = presence
+		withData(mcpservertest.PresenceType, json.RawMessage(
+			`{"references":["artifacts.example/shop:1.0"],"workloads":[{"namespace":"shop","name":"web"}]}`))(c)
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, text := lookUp(t, s, map[string]any{argValue: defaultCVE})
+	require.NotEmpty(t, got.Playbooks[0].Groups)
+	require.NotContains(t, text, "artifacts.example/shop")
+	for _, e := range got.Playbooks[0].Groups[0]["examples"].([]any) {
+		require.NotContains(t, e, argName)
+	}
+}
+
+// An empty message of a Verdict is quoted as nothing, not as an empty text.
+func TestAVerdictWithoutAMessageHasNoMessage(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, warns("sha256:0004", lookedUp, "web")...)
+		c.Objects = append(c.Objects, assessed("sha256:0004", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict),
+			func(st *triagev1alpha1.AssessmentStatus) {
+				st.Verdict = &triagev1alpha1.DecidingVerdict{Name: "v", Outcome: triagev1alpha1.Outcome(pass)}
+			}))
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, _ := lookUp(t, s, map[string]any{argValue: lookedUp})
+	require.Equal(t, "Decided", got.Playbooks[0].Groups[0]["state"])
+	require.NotContains(t, got.Playbooks[0].Groups[0], "message")
+}
+
+// Many values that need action fit the answer, and what doesn't is counted.
+func TestWhatNeedsActionFitsItsGroups(t *testing.T) {
+	const n = 1000
+	s := persons(t, func(c *mcpservertest.Setup) {
+		for i := range n {
+			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001",
+				keyOf(fmt.Sprintf("CVE-2026-%04d-%s", i, strings.Repeat("x", 100))), fleetv1alpha1.OutcomeWarn, "web",
+				urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", nil)))
+		}
+		c.Options = pagedBy(c.Options)
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, text := listNeedsAction(t, s)
+	entry := got.Playbooks[0]
+	require.Positive(t, entry.GroupsLeft)
+	require.Equal(t, n, len(entry.Groups)+entry.GroupsLeft)
+	require.LessOrEqual(t, len(text), 40000)
 }

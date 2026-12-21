@@ -123,7 +123,8 @@ type personTool struct {
 // against the schema, the caller's rights to read what the tool reads are asked, with the name of the object when read
 // is of one, and only then is read run. A call that isn't allowed reads nothing.
 func personal[A any](s *Server, name, description, schema string, object func(A) string,
-	read func(ctx context.Context, args A) (any, error), needs ...right) personTool {
+	read func(ctx context.Context, args A) (any, error), first right, more ...right) personTool {
+	needs := append([]right{first}, more...)
 	raw := json.RawMessage(schema)
 	compiled := compile(name, raw)
 	return personTool{
