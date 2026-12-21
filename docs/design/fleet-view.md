@@ -70,7 +70,7 @@ ch.bedag.vexplain.vulnerable-packages.v1alpha1   vulnerabilities,vulnerabilities
 $ kubectl get evidencerows --field-selector \
     type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
-SUBJECT                                                            RESOURCES                                         STATE     NAME         VERSION
+SUBJECT                                                            RESOURCES                                         STATE     PACKAGE      VERSION
 artifacts.example/team-n/calendar-sync:3.1.2@sha256:29cab0fb78df   cluster-a/registry/Deployment/calendar-sync +1    Current   log4j-core   2.14.1
 artifacts.example/logging/logstash:6.4.5@sha256:cb5976fd2d26       cluster-b/registry/DaemonSet/logstash             Current   log4j-core   2.14.1
 ```
@@ -84,7 +84,7 @@ summary: {current: 969, partial: 11, stale: 0, missing: 20}
 lists:
 - each: packages
   fields:
-  - {path: packages.name, title: Name}
+  - {path: packages.name, title: Package}
   - {path: packages.version, title: Version}
 ```
 
@@ -268,7 +268,9 @@ Nothing is needed. An author who wants a better table writes it into the schema:
   column what `priority` is to a CRD's printer column.
 - **A selector keeps the path,** since that is where the value is: `data.vulnerabilities.vulnerabilityID=…`. A CRD's
   printer column also has a name for people, and a JSON path that selects. `kubectl get evidencerow <type>` lists both.
-- **Two columns of a table with the same title both show their path.**
+- **Two columns of a table with the same title both show their path,** and so does one whose title is a fixed column's,
+  `Name`, `Subject`, `Resources`, `State`, `Coverage` or `Age`. Capitals don't tell titles apart, since kubectl writes the
+  headers in them.
 - **Changing only these makes no row again.**
 - **A subject's name:** an image's key is its digest, which nobody recognizes. The type presence marks a new field,
   `references`, which holds the image as its pods write it, with the tag and without a digest. The workloads collector

@@ -435,10 +435,14 @@ func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRow
 		}
 		shown = append(own, shown...)
 	}
-	// Two columns with one title show their paths.
+	// Two columns with one title show their paths, and so does one that clashes with a fixed column; kubectl writes the
+	// headers in capitals, so the case doesn't tell titles apart.
 	titles := map[string]int{}
+	for _, name := range []string{"Name", "Subject", "Resources", "State", "Coverage", "Age"} {
+		titles[strings.ToUpper(name)]++
+	}
 	for _, f := range shown {
-		titles[f.Title]++
+		titles[strings.ToUpper(f.Title)]++
 	}
 	var lastRow *fleetv1alpha1.EvidenceRow
 	var lastData map[string]any
@@ -459,7 +463,7 @@ func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRow
 	columns := make([]registry.Column, 0, len(shown))
 	for _, f := range shown {
 		name := f.Path
-		if f.Title != "" && titles[f.Title] == 1 {
+		if f.Title != "" && titles[strings.ToUpper(f.Title)] == 1 {
 			name = f.Title
 		}
 		def := registry.StringColumn(name, "The field "+f.Path+".")

@@ -203,10 +203,10 @@ func TestReadersAreTheWorkloadsThatReadTheConfigMap(t *testing.T) {
 	r := watchAll(t).snapshotOf(t, about(ns, appConfig))
 
 	require.Equal(t, []SuspiciousKey{{Key: dbPassword, Detectors: []string{}, SuspiciousName: true, ReadBy: []Reader{
-		{Kind: podKind.Kind, Name: "canary-0", Via: []string{ViaEnvFrom}},
-		{Group: apps, Kind: deployment, Name: web, Via: []string{ViaEnvFrom, ViaVolume}},
-		{Group: apps, Kind: statefulSet, Name: "db", Via: []string{ViaVolume}},
-		{Group: batch, Kind: cronJob, Name: "report", Via: []string{ViaEnv}},
+		{Kind: podKind.Kind, Namespace: ns, Name: "canary-0", Via: []string{ViaEnvFrom}},
+		{Group: apps, Kind: deployment, Namespace: ns, Name: web, Via: []string{ViaEnvFrom, ViaVolume}},
+		{Group: apps, Kind: statefulSet, Namespace: ns, Name: "db", Via: []string{ViaVolume}},
+		{Group: batch, Kind: cronJob, Namespace: ns, Name: "report", Via: []string{ViaEnv}},
 	}}}, secretsOf(t, r).Keys)
 	require.Equal(t, []collector.Ref{
 		{Kind: configMapKind.Kind, Namespace: ns, Name: appConfig},
@@ -250,7 +250,7 @@ func TestTheWatchFollowsConfigMapsAndPods(t *testing.T) {
 
 	create(t, pod(ns, "tool-0", nil, podSpec(readsKey("upstream"))))
 	read := changedRecord(t, sink.nextChange(t, about(ns, appConfig), 1))
-	require.Equal(t, []Reader{{Kind: podKind.Kind, Name: "tool-0", Via: []string{ViaEnv}}},
+	require.Equal(t, []Reader{{Kind: podKind.Kind, Namespace: ns, Name: "tool-0", Via: []string{ViaEnv}}},
 		secretsOf(t, read).Keys[0].ReadBy)
 	require.Equal(t, []collector.Ref{{Kind: configMapKind.Kind, Namespace: ns, Name: appConfig},
 		{Kind: podKind.Kind, Namespace: ns, Name: "tool-0"}}, read.Resources)
@@ -279,7 +279,7 @@ func TestOnlyWhatIsInScopeCounts(t *testing.T) {
 	watch(t, newWatcher(t), c, sink)
 
 	r := sink.snapshotOf(t, about(in, appConfig))
-	require.Equal(t, []Reader{{Kind: podKind.Kind, Name: "app-0", Via: []string{ViaEnvFrom}}},
+	require.Equal(t, []Reader{{Kind: podKind.Kind, Namespace: in, Name: "app-0", Via: []string{ViaEnvFrom}}},
 		secretsOf(t, r).Keys[0].ReadBy)
 	_, found := sink.inSnapshot(about(out, appConfig))
 	require.False(t, found, "a ConfigMap of a namespace that the scope leaves out has no record")
@@ -355,7 +355,7 @@ func TestAWatchNeedsNoMoreThanTheDeclaredPermissions(t *testing.T) {
 
 	watch(t, limitedWatcher(t, ""), contextWith(everything), sink)
 
-	require.Equal(t, []Reader{{Group: apps, Kind: deployment, Name: web, Via: []string{ViaEnvFrom}}},
+	require.Equal(t, []Reader{{Group: apps, Kind: deployment, Namespace: ns, Name: web, Via: []string{ViaEnvFrom}}},
 		secretsOf(t, sink.snapshotOf(t, about(ns, appConfig))).Keys[0].ReadBy)
 }
 

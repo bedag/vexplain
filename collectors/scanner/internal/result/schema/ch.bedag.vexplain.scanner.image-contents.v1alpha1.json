@@ -41,22 +41,29 @@
       ],
       "properties": {
         "id": {
+          "title": "Package ID",
+          "x-vexplain-wide": true,
           "description": "The package's ID in the manifest's SBOM.",
           "type": "string"
         },
         "filesListed": {
+          "title": "Files listed",
+          "x-vexplain-wide": true,
           "description": "The files that the package's database lists.",
           "$ref": "#/$defs/count"
         },
         "filesPresent": {
+          "title": "Files present",
           "description": "Those of the listed files that are in the final filesystem.",
           "$ref": "#/$defs/count"
         },
         "sharedLibraries": {
+          "title": "Shared libs",
           "description": "The ELF files that the package owns and that have a soname.",
           "$ref": "#/$defs/count"
         },
         "otherElfFiles": {
+          "title": "Other ELF files",
           "description": "The ELF files that the package owns and that have no soname.",
           "$ref": "#/$defs/count"
         }
@@ -72,9 +79,12 @@
       ],
       "properties": {
         "total": {
+          "title": "ELF files",
+          "x-vexplain-wide": true,
           "$ref": "#/$defs/count"
         },
         "owned": {
+          "title": "ELF owned",
           "$ref": "#/$defs/count"
         },
         "unowned": {
@@ -96,12 +106,16 @@
       ],
       "properties": {
         "path": {
+          "title": "Library",
           "type": "string"
         },
         "soname": {
+          "title": "Soname",
           "type": "string"
         },
         "packageId": {
+          "title": "Library package",
+          "x-vexplain-wide": true,
           "description": "The ID of the package that owns the library. Absent when none does.",
           "type": "string",
           "minLength": 1
@@ -113,6 +127,7 @@
           "maxItems": 20
         },
         "reachedCount": {
+          "title": "Reached by",
           "description": "The number of those ELF files.",
           "$ref": "#/$defs/count"
         },
@@ -123,6 +138,7 @@
           "maxItems": 20
         },
         "nameHitCount": {
+          "title": "Name hits",
           "description": "The number of those files.",
           "$ref": "#/$defs/count"
         }
@@ -139,12 +155,15 @@
       ],
       "properties": {
         "ldPreload": {
+          "title": "LD_PRELOAD",
           "type": "boolean"
         },
         "ldAudit": {
+          "title": "LD_AUDIT",
           "type": "boolean"
         },
         "etcLdSoPreload": {
+          "title": "ld.so.preload",
           "type": "boolean"
         }
       }
@@ -162,12 +181,15 @@
       ],
       "properties": {
         "platform": {
+          "title": "Platform",
           "description": "The platform of the manifest, as os/architecture[/variant].",
           "type": "string",
           "maxLength": 64,
           "pattern": "^[a-z0-9]+/[a-z0-9_]+(/[a-z0-9]+)?$"
         },
         "digest": {
+          "title": "Digest",
+          "x-vexplain-wide": true,
           "description": "The digest of the platform manifest.",
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"

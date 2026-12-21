@@ -186,9 +186,9 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 		hubRecord(t, clusterA, configSecretsType, configSecrets, fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA),
 			Kind: "ConfigMap", Namespace: ptr.To(teamA), Name: "settings"}, map[string]any{"keys": []any{map[string]any{
 			keyField: "API_TOKEN", "detectors": []string{"generic-api-key"}, "suspiciousName": true, "readBy": []any{
-				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "name": shop, "via": []string{"env"}},
-				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "name": "worker",
-					"via": []string{"volume"}},
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "namespace": teamA, "name": shop, "via": []string{"env"}},
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "namespace": teamA,
+					"name": "worker", "via": []string{"volume"}},
 			}}}}, deploymentRef(clusterA, teamA, shop), deploymentRef(clusterA, teamA, "worker")),
 	}
 	return records, heartbeats

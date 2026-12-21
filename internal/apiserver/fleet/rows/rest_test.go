@@ -386,7 +386,8 @@ func TestATypesFields(t *testing.T) {
 	// The record itself has no field of its own, so its entry is left out.
 	require.Len(t, row.Lists, 3)
 	require.Equal(t, ptr.To(packagesList), row.Lists[0].Each)
-	require.Equal(t, fleetv1alpha1.EvidenceRowField{Path: "packages.id"}, row.Lists[0].Fields[0])
+	require.Equal(t, fleetv1alpha1.EvidenceRowField{Path: "packages.id", Title: ptr.To("Package ID")},
+		row.Lists[0].Fields[0])
 	require.Equal(t, []string{packagesList, platformsList, "platforms.catalogerFailures"},
 		[]string{*row.Lists[0].Each, *row.Lists[1].Each, *row.Lists[2].Each})
 	require.Equal(t, itemOf(t, walked(t, records, heartbeats, now), sdkevidence.TypeSBOM), *row)

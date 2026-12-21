@@ -15,15 +15,15 @@
         "additionalProperties": false,
         "required": ["playbook", "state", "outcome", "message", "properties"],
         "properties": {
-          "playbook": {"description": "The name of the case's playbook.", "type": "string"},
+          "playbook": { "title": "Playbook", "description": "The name of the case's playbook.", "type": "string"},
           "findingKey": {
             "description": "The key of the case's finding, as the playbook's findings line gives it; absent for a playbook without one.",
             "type": "object",
             "additionalProperties": {"type": "string"}
           },
-          "state": {"description": "Decided, AwaitingVerdict, NoVerdict, Investigating or Superseded.", "type": "string"},
-          "outcome": {"description": "What counts, once the case is decided: Pass, Fail, Warn or Skip. Empty while nothing counts.", "type": "string"},
-          "message": {"description": "What the decision, the proposal or the run says, or what the case waits for.", "type": "string"},
+          "state": { "title": "Case state", "description": "Decided, AwaitingVerdict, NoVerdict, Investigating or Superseded.", "type": "string"},
+          "outcome": { "title": "Outcome", "description": "What counts, once the case is decided: Pass, Fail, Warn or Skip. Empty while nothing counts.", "type": "string"},
+          "message": { "title": "Message", "description": "What the decision, the proposal or the run says, or what the case waits for.", "type": "string"},
           "properties": {
             "description": "What the report shows: the triage.* keys, which are the collector's, and the decision's own properties as they are.",
             "type": "object",

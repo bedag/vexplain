@@ -747,7 +747,7 @@ func recordOf(cm *corev1.ConfigMap, readers map[reader]access) (built, error) {
 			continue
 		}
 		data.Keys = append(data.Keys, SuspiciousKey{
-			Key: key, Detectors: detectors, SuspiciousName: suspicious, ReadBy: readBy(who, readers, key),
+			Key: key, Detectors: detectors, SuspiciousName: suspicious, ReadBy: readBy(who, readers, cm.Namespace, key),
 		})
 	}
 	encoded, err := json.Marshal(data)
@@ -764,7 +764,7 @@ func recordOf(cm *corev1.ConfigMap, readers map[reader]access) (built, error) {
 }
 
 // readBy returns the readers among who that read key, each with how it reads it, in who's order.
-func readBy(who []reader, readers map[reader]access, key string) []Reader {
+func readBy(who []reader, readers map[reader]access, namespace, key string) []Reader {
 	found := []Reader{}
 	for _, r := range who {
 		via := slices.Collect(maps.Keys(readers[r][everyKey]))
@@ -773,7 +773,7 @@ func readBy(who []reader, readers map[reader]access, key string) []Reader {
 			continue
 		}
 		slices.Sort(via)
-		found = append(found, Reader{Group: r.group, Kind: r.kind, Name: r.name, Via: slices.Compact(via)})
+		found = append(found, Reader{Group: r.group, Kind: r.kind, Namespace: namespace, Name: r.name, Via: slices.Compact(via)})
 	}
 	return found
 }

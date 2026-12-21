@@ -516,6 +516,44 @@ and the ledger get the SBOM's packages, and not its documents.
   can't place marks nothing, and the record stays whole. Mark an owner's value withheld, never as a detail.
 - **A change inside a detail alone** changes nothing that a case reads, so it doesn't make an Assessment `Superseded`.
 
+### How a schema becomes a table
+
+The hub's API server shows each type as rows, `kubectl get evidencerows`, and it reads the type's schema to make the
+columns. A schema needs nothing for that: every single value of a list of objects becomes a column, named by its path,
+such as `packages.name`. An author who wants a better table adds three keywords to a field:
+
+| On a field | Does |
+|---|---|
+| `title` | names the column, such as `CVE` for `vulnerabilityID` |
+| `x-vexplain-wide: true` | shows the column with `-o wide` alone |
+| `x-vexplain-subject-name: true` | says that the field holds what people call the record's subject |
+
+```json
+"vulnerabilityID": { "title": "CVE", "type": "string" },
+"epssDate":        { "title": "EPSS date", "x-vexplain-wide": true, "type": "string" }
+```
+
+- **A list of objects can be asked for with `each`,** and a list inside another one too. Its row has the values around
+  it, so the row of a CVSS score has its vulnerability's values.
+- **A single value shows by default,** and a list of plain values or a map with `-o wide`. A field that the reading
+  can't follow, such as a `oneOf`, is one column that holds its JSON, shown by default.
+- **Keep a table to nine columns by default.** kubectl prints the fields of the list and of every list that it lies in,
+  the record's first, so count the whole chain and mark the rest wide.
+- **Keep a title short,** 20 characters at most, as `Fixed in` is. A selector still takes the path:
+  `data.vulnerabilities.fixTarget=1.2.3`.
+- **Give each title once in a table.** Two columns with one title show their paths instead, and so does a title that
+  the fixed columns have: `Name`, `Subject`, `Resources`, `State`, `Coverage` and `Age`. Capitals don't tell titles
+  apart. Call a package's name `Package`, not `Name`.
+- **A subject's name is a field that you mark, once in the record itself.** An image's key is its digest, so presence
+  marks `references`, the image as its pods write it, and every row about the image starts with that text.
+- **A change of titles or marks makes no row again.** A change of a field's path or form does, as it does for
+  every schema.
+- **The marks for models, `x-vexplain-withheld` and `x-vexplain-detail`,** are those above. A row leaves out a detail,
+  and a withheld field unless the caller may read `evidencerows/withheld`.
+
+The built-in types have titles in their schemas, and the built-in test refuses a title that is long, clashes or leaves
+more than nine columns.
+
 ### The catalog
 
 - **On the hub, vexplain gathers the declarations of every Collector** from the heartbeats in the hub API

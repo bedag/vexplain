@@ -8,10 +8,12 @@
   "properties": {
     "external": { "$ref": "#/$defs/external" },
     "internalReach": {
+      "title": "Internal reach",
       "description": "How far the network policies let the rest of the cluster reach the workload: its own namespace only, specific peers, several namespaces, or the whole cluster.",
       "enum": ["Namespace", "Peers", "Namespaces", "Cluster"]
     },
     "indirect": {
+      "title": "Indirect",
       "description": "True when the workload is reachable, one hop away, from a workload that is exposed from outside.",
       "type": "boolean"
     },
@@ -35,6 +37,7 @@
       "required": ["exposed", "entryPoints", "unchecked"],
       "properties": {
         "exposed": {
+          "title": "Exposed",
           "description": "True when something outside the cluster reaches the workload.",
           "type": "boolean"
         },
@@ -64,15 +67,15 @@
           "maxItems": 256,
           "items": { "type": "string", "minLength": 1 }
         },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "protocol": { "enum": ["TCP", "UDP", "SCTP"] },
+        "port": { "title": "Port", "type": "integer", "minimum": 1, "maximum": 65535 },
+        "protocol": { "title": "Protocol", "enum": ["TCP", "UDP", "SCTP"] },
         "objectRef": {
           "description": "The object that opens the way in.",
           "$ref": "#/$defs/objectRef"
         },
         "parentRef": {
           "description": "A route's Gateway.",
-          "$ref": "#/$defs/objectRef"
+          "$ref": "#/$defs/parentRef"
         }
       }
     },
@@ -81,24 +84,28 @@
       "required": ["kind", "namespace", "name", "reason"],
       "properties": {
         "kind": {
+          "title": "Widening kind",
           "description": "The kind of the object, such as NetworkPolicy, or Namespace for a namespace without a policy.",
           "type": "string",
           "minLength": 1,
           "maxLength": 63
         },
         "namespace": {
+          "title": "Widening namespace",
           "description": "Empty for an object that has no namespace.",
           "type": "string",
           "maxLength": 63
         },
-        "name": { "type": "string", "minLength": 1, "maxLength": 253 },
+        "name": { "title": "Widening", "type": "string", "minLength": 1, "maxLength": 253 },
         "rule": {
+          "title": "Rule",
           "description": "The index of the object's ingress rule that set the reach, from 0. For a Cilium policy, the index runs across the ingress rules of its spec and then of each of its specs. Absent where no one rule did.",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647
         },
         "reason": {
+          "title": "Reason",
           "description": "How the object set the reach.",
           "type": "string",
           "minLength": 1,
@@ -111,15 +118,39 @@
       "required": ["apiGroup", "kind", "namespace", "name"],
       "properties": {
         "apiGroup": {
+          "title": "Entry group",
+          "x-vexplain-wide": true,
           "description": "Empty for the core group.",
           "type": "string"
         },
-        "kind": { "type": "string", "minLength": 1 },
+        "kind": { "title": "Entry kind", "type": "string", "minLength": 1 },
         "namespace": {
+          "title": "Entry namespace",
+          "x-vexplain-wide": true,
           "description": "Empty for an object that has no namespace.",
           "type": "string"
         },
-        "name": { "type": "string", "minLength": 1 }
+        "name": { "title": "Entry point", "type": "string", "minLength": 1 }
+      }
+    },
+    "parentRef": {
+      "type": "object",
+      "required": ["apiGroup", "kind", "namespace", "name"],
+      "properties": {
+        "apiGroup": {
+          "title": "Parent group",
+          "x-vexplain-wide": true,
+          "description": "Empty for the core group.",
+          "type": "string"
+        },
+        "kind": { "title": "Parent kind", "type": "string", "minLength": 1 },
+        "namespace": {
+          "title": "Parent namespace",
+          "x-vexplain-wide": true,
+          "description": "Empty for an object that has no namespace.",
+          "type": "string"
+        },
+        "name": { "title": "Parent", "type": "string", "minLength": 1 }
       }
     }
   }
