@@ -1011,6 +1011,30 @@ func TestEveryHubInstallBindsTheAuthorPolicy(t *testing.T) {
 	require.Empty(t, kinds(spoke, kindAdmissionPolicyBinding))
 }
 
+// The people's roles for writing ship with every install of the hub, under the install's prefix: an investigator
+// starts, stops and reads Investigations, a decider records, takes back and reads Verdicts, and neither holds more of
+// the triage group or anything else. A spoke's install ships neither.
+func TestTheHubInstallsShipThePeoplesRoles(t *testing.T) {
+	triage := []string{groupTriage}
+	want := map[string][]rbacv1.PolicyRule{
+		"vexplain-soc-investigator": {{APIGroups: triage, Resources: []string{investigations},
+			Verbs: []string{verbCreate, verbPatch, verbGet, verbList, verbWatch}}},
+		"vexplain-soc-decider": {{APIGroups: triage, Resources: []string{verdicts},
+			Verbs: []string{verbCreate, verbDelete, verbGet, verbList, verbWatch}}},
+	}
+	for _, dir := range []string{installDefault, installHub, installE2E, installOneNamespace, installNamedCluster} {
+		objects := render(t, dir)
+		for name, rules := range want {
+			require.Contains(t, objects, kindClusterRole+"/"+name, dir)
+			require.Equal(t, rules, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+name]).Rules, "%s: %s", dir, name)
+		}
+	}
+	spoke := render(t, installSpoke)
+	for name := range want {
+		require.NotContains(t, spoke, kindClusterRole+"/"+name)
+	}
+}
+
 // actsForPeopleFile is the component's ClusterRole, relative to config/rbac as rolesIn reads it.
 const actsForPeopleFile = "../components/mcp-acts-for-people/clusterrole.yaml"
 

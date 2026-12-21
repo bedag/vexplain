@@ -188,9 +188,11 @@ func verdict(name string) *triagev1alpha1.Verdict {
 	return &triagev1alpha1.Verdict{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: triagev1alpha1.VerdictSpec{
-			AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{triagev1alpha1.LabelPlaybook: playbook}},
-			Outcome:            triagev1alpha1.OutcomePass,
-			Message:            "fixed",
+			AssessmentSelector: metav1.LabelSelector{
+				MatchLabels: map[string]string{triagev1alpha1.LabelPlaybook: playbook},
+			},
+			Outcome: triagev1alpha1.OutcomePass,
+			Message: "fixed",
 		},
 	}
 }
@@ -337,6 +339,7 @@ func TestTheAuthorIsWhoWrote(t *testing.T) {
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "authors"}}
 	create(t, admin, namespace)
 
+	// These two precede the policy only in a fresh API server: under -count=2 the policy is already there.
 	oldInvestigation, oldVerdict := investigation(namespace.Name, "before"), verdict("before")
 	require.NoError(t, as(alice).Create(ctx, oldInvestigation))
 	require.NoError(t, as(alice).Create(ctx, oldVerdict))
@@ -366,11 +369,14 @@ func TestTheAuthorIsWhoWrote(t *testing.T) {
 		merge(`{"metadata":{"labels":{"team":"b"},"annotations":{"`+authorKey+`":"`+alice+`"}}}`)))
 	require.Equal(t, bob, authorOf(t, admin, v))
 
-	// An Investigation's author is who started it: neither its stop nor its status changes that.
+	// An Investigation's author is who started it: neither its stop, a forged author, nor its status changes that.
 	require.NoError(t, as(bob).Patch(ctx, investigation(namespace.Name, inv.Name), stop))
 	require.Equal(t, alice, authorOf(t, admin, inv))
 	require.NoError(t, as(bob).Status().Patch(ctx, investigation(namespace.Name, inv.Name),
 		merge(`{"status":{"observedGeneration":1}}`)))
+	require.Equal(t, alice, authorOf(t, admin, inv))
+	require.NoError(t, as(bob).Patch(ctx, investigation(namespace.Name, inv.Name),
+		merge(`{"metadata":{"annotations":{"`+authorKey+`":"`+bob+`"}}}`)))
 	require.Equal(t, alice, authorOf(t, admin, inv))
 
 	// What was written before the policy says unknown once it changes.
