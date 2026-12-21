@@ -67,8 +67,8 @@ type Collectors interface {
 	Clusters() ([]string, error)
 }
 
-// cannotTell is what a playbook's answer can't speak for. It is never cut to fit, and holds no more than what its
-// fields bound.
+// cannotTell is what a playbook's answer can't speak for. It never gives way to the groups, and its lists are
+// bounded, each with a ...Left count of what it leaves out.
 type cannotTell struct {
 	// Unsearchable are the fields of the findings key whose name makes no label, so that no value of theirs is found.
 	Unsearchable []string `json:"unsearchable,omitempty"`

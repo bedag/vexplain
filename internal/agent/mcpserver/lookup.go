@@ -195,7 +195,7 @@ func caseNameOf(playbook string, r fleetv1alpha1.Result) string {
 
 // findCases looks the value up in each playbook with a findings line, or in the one named, and answers with their
 // cases in groups, as many groups as fit an answer. Without a value it lists what needs action instead. What a
-// playbook can't tell is never cut.
+// playbook can't tell never gives way to the groups, and its lists are bounded, with ...Left counts.
 func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 	value := strings.TrimSpace(args.Value)
 	if args.Value != "" && value == "" {
