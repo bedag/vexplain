@@ -15,15 +15,19 @@ limitations under the License.
 */
 
 // Package selection picks an Investigation's cases: it reads the results of the Investigation's playbook from the hub
-// API server, groups them into cases, and keeps the open ones that the conditions of the playbook and of the
-// Investigation select. The triage controller hands them out, and vexplain-mcp tells what an Investigation would pick.
+// API server, those that its selector picks or else all, groups them into cases, and keeps the open ones that the
+// conditions of the playbook and of the Investigation select. The triage controller hands them out, and vexplain-mcp tells what an Investigation would pick.
 package selection
 
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -52,15 +56,63 @@ type ConditionError struct{ error }
 
 func (e ConditionError) Unwrap() error { return e.error }
 
-// Select picks the open cases of every result of pb that meet pb's match conditions and inv's.
+// SelectorError is an Investigation's resultSelector that doesn't parse, which only an edit of the Investigation mends:
+// nothing is read.
+type SelectorError struct{ error }
+
+func (e SelectorError) Unwrap() error { return e.error }
+
+// Select picks the open cases of pb that inv selects: with a resultSelector, the cases of the results that it picks,
+// each read whole by ReadCase; without one, the cases of every result of pb. Then pb's and inv's conditions narrow
+// them.
 func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *configv1alpha1.Playbook,
 	inv *triagev1alpha1.Investigation) (Selection, error) {
 	groups := cases.NewGroups(pb.Name)
-	if err := fleetclient.ListResults(ctx, hub, groups.Add,
-		client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb.Name}); err != nil {
-		return Selection{}, fmt.Errorf("list the results of the playbook %s: %w", pb.Name, err)
+	ofPlaybook := labels.Set{fleetv1alpha1.LabelPlaybook: pb.Name}
+	if inv.Spec.ResultSelector == nil {
+		if err := fleetclient.ListResults(ctx, hub, groups.Add, client.MatchingLabels(ofPlaybook)); err != nil {
+			return Selection{}, fmt.Errorf("list the results of the playbook %s: %w", pb.Name, err)
+		}
+		return selectCases(ctx, reader, pb, inv, groups)
+	}
+	selector, err := metav1.LabelSelectorAsSelector(inv.Spec.ResultSelector)
+	if err != nil {
+		return Selection{}, SelectorError{err}
+	}
+	playbook, _ := labels.SelectorFromValidatedSet(ofPlaybook).Requirements()
+	picked := cases.NewGroups(pb.Name)
+	if err := fleetclient.ListResults(ctx, hub, picked.Add,
+		client.MatchingLabelsSelector{Selector: selector.Add(playbook...)}); err != nil {
+		return Selection{}, fmt.Errorf("list the results of the playbook %s that the selector picks: %w", pb.Name, err)
+	}
+	for _, c := range picked.Cases() {
+		if err := ReadCase(ctx, hub, groups, c); err != nil {
+			return Selection{}, err
+		}
 	}
 	return selectCases(ctx, reader, pb, inv, groups)
+}
+
+// ReadCase adds the results of the case to groups, all of them: a label can be on some of a case's results alone, and
+// a condition or the order must see its counts whole. It reads them by the labels of the case's playbook, subject and
+// finding, so that no other subject's or finding's results are read, and leaves out those of a finding that shares the
+// labels, by a field that makes no label key.
+func ReadCase(ctx context.Context, hub client.Reader, groups *cases.Groups, c cases.Case) error {
+	byCase := fleetv1alpha1.FindingLabels(c.FindingKey)
+	if len(c.FindingKey) == 0 {
+		byCase[fleetv1alpha1.LabelFinding] = fleetv1alpha1.FindingNone
+	}
+	byCase[fleetv1alpha1.LabelPlaybook] = c.Playbook
+	byCase[fleetv1alpha1.LabelSubject] = cases.Ref(c.Subject).LabelValue()
+	add := func(results []fleetv1alpha1.Result) {
+		groups.Add(slices.DeleteFunc(results, func(r fleetv1alpha1.Result) bool {
+			return !maps.Equal(r.Finding, c.FindingKey)
+		}))
+	}
+	if err := fleetclient.ListResults(ctx, hub, add, client.MatchingLabels(byCase)); err != nil {
+		return fmt.Errorf("list the results of the case %s: %w", c.Name(), err)
+	}
+	return nil
 }
 
 // selectCases returns the open cases of groups that meet the playbook's match conditions and the Investigation's, in

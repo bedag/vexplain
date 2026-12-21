@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,6 +37,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/controller/hub/triage"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
@@ -559,6 +561,41 @@ var _ = Describe("The Investigation controller", func() {
 		}
 		tick(tickEach)
 		Consistently(func() int { return len(s.assessments()) }, 2*time.Second, polling).Should(BeZero())
+	})
+
+	It("hands out only the cases of the results that its selector picks", func() {
+		s := newScene(nil, sbomType)
+		s.open("a", 2)
+		s.open("b", 1)
+		inv := s.investigate(5, func(inv *triagev1alpha1.Investigation) {
+			inv.Spec.ResultSelector = &metav1.LabelSelector{
+				MatchLabels: map[string]string{fleetv1alpha1.LabelSubject: imageRef("a").LabelValue()}}
+		})
+
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
+			counted(g, got, 1, 1, 0, 1)
+			g.Expect(got.Status.Impact.Resources).To(HaveValue(Equal(int32(2))))
+		})
+		Expect(s.assessments()).To(HaveKey(s.caseName("a", nil)))
+		Expect(s.assessments()).NotTo(HaveKey(s.caseName("b", nil)))
+	})
+
+	It("is not Ready for a selector that doesn't parse, and says so within a condition's length", func() {
+		s := newScene(nil, sbomType)
+		s.open("a", 1)
+		// A label value of 40000 characters is no label value, and the error quotes it in full.
+		inv := s.investigate(5, func(inv *triagev1alpha1.Investigation) {
+			inv.Spec.ResultSelector = &metav1.LabelSelector{
+				MatchLabels: map[string]string{fleetv1alpha1.LabelCluster: strings.Repeat("x", 40000)}}
+		})
+
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
+			notReady(g, got, configv1alpha1.ReasonInvalid, "The selector selects nothing")
+			g.Expect(meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionStalled)).To(BeTrue())
+			g.Expect(utf8.RuneCountInString(meta.FindStatusCondition(got.Status.Conditions,
+				configv1alpha1.ConditionReady).Message)).To(BeNumerically("<=", triage.MaxMessageChars))
+		})
+		Expect(s.assessments()).To(BeEmpty())
 	})
 
 	It("completes a Once Investigation when what it handed out is judged", func() {

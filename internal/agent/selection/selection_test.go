@@ -17,12 +17,19 @@ limitations under the License.
 package selection_test
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -47,6 +54,8 @@ const (
 	exploitedField  = "knownExploited"
 	cve1            = "CVE-2026-0001"
 	cve2            = "CVE-2026-0002"
+	cve3            = "CVE-2026-0003"
+	idUnderscore    = "_id"
 )
 
 // imageRef is the subject of a playbook that judges images, one per name.
@@ -70,10 +79,10 @@ func resultOf(subject fleetv1alpha1.ObjectRef, finding map[string]string,
 	}
 }
 
-// triagePlaybook is a playbook of the name with a triage section whose match conditions are conditions.
-func triagePlaybook(name string, conditions ...configv1alpha1.MatchCondition) *configv1alpha1.Playbook {
+// triagePlaybook is the playbook playbookName with a triage section whose match conditions are conditions.
+func triagePlaybook(conditions ...configv1alpha1.MatchCondition) *configv1alpha1.Playbook {
 	return &configv1alpha1.Playbook{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		ObjectMeta: metav1.ObjectMeta{Name: playbookName},
 		Spec: configv1alpha1.PlaybookSpec{
 			Subject: configv1alpha1.GroupKind{Group: ptr.To(subjectGroup), Kind: subjectKind},
 			Triage: &configv1alpha1.PlaybookTriage{
@@ -120,7 +129,7 @@ func TestOnlyOpenCasesAreSelected(t *testing.T) {
 		resultOf(imageRef("d"), nil, workload(cluster1, "team-a", "cart"), warn),
 		resultOf(imageRef("e"), nil, workload(cluster1, "team-a", "shop"), fleetv1alpha1.OutcomeError),
 	}
-	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook("cves"),
+	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(),
 		investigationOf(), r)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{nameOfImage("a"), nameOfImage("d")}, names(got.Cases))
@@ -134,7 +143,7 @@ func TestBothSetsOfConditionsMustHold(t *testing.T) {
 			r = append(r, resultOf(imageRef(image), nil, workload(cluster1, "team-a", name), warn))
 		}
 	}
-	pb := triagePlaybook("cves", condition("many", "case.results.warn >= 2"))
+	pb := triagePlaybook(condition("many", "case.results.warn >= 2"))
 	inv := investigationOf(condition("not-c", `case.subject.name != "c"`))
 
 	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, pb, inv, r)
@@ -154,8 +163,8 @@ func findingsRecord(subject fleetv1alpha1.ObjectRef, entries ...map[string]any) 
 	return evidence.Record{Name: "findings", Type: findingsType, Source: scannerSource, Subject: subject, Data: data}
 }
 
-func findingsPlaybook(name string, conditions ...configv1alpha1.MatchCondition) *configv1alpha1.Playbook {
-	pb := triagePlaybook(name, conditions...)
+func findingsPlaybook() *configv1alpha1.Playbook {
+	pb := triagePlaybook()
 	pb.Spec.Findings = &configv1alpha1.PlaybookFindings{
 		Type: findingsType, Each: vulnerabilities, Key: []string{idField},
 	}
@@ -168,13 +177,13 @@ func TestAConditionOnTheFindingReadsTheFindingsRecord(t *testing.T) {
 	for _, id := range []string{cve1, cve2} {
 		r = append(r, resultOf(image, map[string]string{idField: id}, workload(cluster1, "team-a", "shop"), warn))
 	}
-	fake := &evidence.Fake{}
-	fake.Serve(findingsType, evidence.Type{})
-	fake.Put(findingsRecord(image,
+	records := &evidence.Fake{}
+	records.Serve(findingsType, evidence.Type{})
+	records.Put(findingsRecord(image,
 		map[string]any{idField: cve1, exploitedField: true},
 		map[string]any{idField: cve2, exploitedField: false}))
 
-	got, err := selection.SelectCases(t.Context(), fake, findingsPlaybook("cves"),
+	got, err := selection.SelectCases(t.Context(), records, findingsPlaybook(),
 		investigationOf(condition("exploited", "case.finding.knownExploited")), r)
 	require.NoError(t, err)
 	require.Len(t, got.Cases, 1)
@@ -190,11 +199,11 @@ func TestACaseWhoseFindingIsGoneIsNotSelected(t *testing.T) {
 	for _, id := range []string{cve1, cve2} {
 		r = append(r, resultOf(image, map[string]string{idField: id}, workload(cluster1, "team-a", "shop"), warn))
 	}
-	fake := &evidence.Fake{}
-	fake.Serve(findingsType, evidence.Type{})
-	fake.Put(findingsRecord(image, map[string]any{idField: cve2, exploitedField: true}))
+	records := &evidence.Fake{}
+	records.Serve(findingsType, evidence.Type{})
+	records.Put(findingsRecord(image, map[string]any{idField: cve2, exploitedField: true}))
 
-	got, err := selection.SelectCases(t.Context(), fake, findingsPlaybook("cves"),
+	got, err := selection.SelectCases(t.Context(), records, findingsPlaybook(),
 		investigationOf(condition("exploited", "case.finding.knownExploited")), r)
 	require.NoError(t, err)
 	require.Len(t, got.Cases, 1)
@@ -214,7 +223,7 @@ func TestImpactCountsWhatIsBehindTheMatchedCases(t *testing.T) {
 		// c is no match: its resource and cluster count for nothing.
 		resultOf(imageRef("c"), nil, workload("cluster-c", "team-c", "shop"), warn),
 	}
-	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook("cves"),
+	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(),
 		investigationOf(condition("not-c", `case.subject.name != "c"`)), r)
 	require.NoError(t, err)
 	require.Len(t, got.Cases, 2)
@@ -230,13 +239,13 @@ func TestAConditionThatErrsSelectsNothingAndIsReported(t *testing.T) {
 		resultOf(imageRef("b"), nil, workload(cluster1, "team-a", "shop"), warn),
 	}
 	// The case of a playbook without findings has an empty finding, which has no such field.
-	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook("cves"),
+	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(),
 		investigationOf(condition("reads-a-field", `case.finding.vulnerabilityID == cve1`)), r)
 	require.ErrorContains(t, err, "reads-a-field")
 	require.Empty(t, got.Cases)
 
 	// A condition that doesn't compile is no better: the error names it, and nothing is selected.
-	got, err = selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook("cves"),
+	got, err = selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(),
 		investigationOf(condition("broken", "case.results.warn >")), r)
 	require.ErrorContains(t, err, "broken")
 	require.Empty(t, got.Cases)
@@ -245,7 +254,7 @@ func TestAConditionThatErrsSelectsNothingAndIsReported(t *testing.T) {
 func TestACaseThatOnlyWaitsForEvidenceIsNotHandedOut(t *testing.T) {
 	waiting := resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "shop"), warn)
 	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "evidence.example"}
-	pb, inv := triagePlaybook("cves"), investigationOf()
+	pb, inv := triagePlaybook(), investigationOf()
 
 	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, pb, inv,
 		[]fleetv1alpha1.Result{waiting})
@@ -275,7 +284,7 @@ func TestAConditionThatCantReadAWaitingCaseLetsItWait(t *testing.T) {
 	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "evidence.example"}
 	inv := investigationOf(condition("urgent", `"high" in case.results.propertyValues.urgency`))
 
-	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook("cves"), inv,
+	got, err := selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(), inv,
 		[]fleetv1alpha1.Result{open, waiting})
 	require.NoError(t, err)
 	require.Equal(t, []string{nameOfImage("a")}, names(got.Cases))
@@ -283,7 +292,163 @@ func TestAConditionThatCantReadAWaitingCaseLetsItWait(t *testing.T) {
 
 	// On an open case, the same error still selects nothing.
 	open.Properties = nil
-	_, err = selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook("cves"), inv,
+	_, err = selection.SelectCases(t.Context(), &evidence.Fake{}, triagePlaybook(), inv,
 		[]fleetv1alpha1.Result{open, waiting})
 	require.ErrorContains(t, err, "urgent")
+}
+
+// hubOf is a hub that holds the results, and calls list on each list of results that a reader asks for, if given.
+func hubOf(t *testing.T, list func(labels.Selector), results ...fleetv1alpha1.Result) client.Reader {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	objects := make([]client.Object, 0, len(results))
+	for _, r := range results {
+		r.Name, r.Labels = fleetv1alpha1.ResultName(r.Playbook, r.Subject, r.Finding, r.Resource), r.DerivedLabels()
+		objects = append(objects, &r)
+	}
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
+			if list != nil {
+				list(new(client.ListOptions).ApplyOptions(opts).LabelSelector)
+			}
+			return c.List(ctx, l, opts...)
+		},
+	}).Build()
+}
+
+// bySelector is an Investigation of the playbook that picks its results by the labels.
+func bySelector(matchLabels map[string]string) *triagev1alpha1.Investigation {
+	inv := investigationOf()
+	inv.Spec.ResultSelector = &metav1.LabelSelector{MatchLabels: matchLabels}
+	return inv
+}
+
+// counts returns the cases' names with their counts, which say what a condition and the order see of them.
+func counts(cs []cases.Case) map[string]cases.Results {
+	out := make(map[string]cases.Results, len(cs))
+	for _, c := range cs {
+		out[c.Name()] = c.Results
+	}
+	return out
+}
+
+// Three vulnerabilities of two images: the selector of one picks what the condition on it picks, with the same counts.
+func TestTheSameCasesAsWithTheCondition(t *testing.T) {
+	var r []fleetv1alpha1.Result
+	records := &evidence.Fake{}
+	records.Serve(findingsType, evidence.Type{})
+	for image, resources := range map[string][]string{"a": {"shop", "cart"}, "b": {"shop"}} {
+		entries := make([]map[string]any, 0, 3)
+		for _, id := range []string{cve1, cve2, cve3} {
+			entries = append(entries, map[string]any{idField: id})
+			for _, name := range resources {
+				r = append(r, resultOf(imageRef(image), map[string]string{idField: id}, workload(cluster1, "team-a", name), warn))
+			}
+		}
+		// A pass on another resource counts as well.
+		r = append(r, resultOf(imageRef(image), map[string]string{idField: cve1}, workload(cluster2, "team-a", "shop"),
+			fleetv1alpha1.OutcomePass))
+		records.Put(findingsRecord(imageRef(image), entries...))
+	}
+	hub := hubOf(t, nil, r...)
+
+	byCondition, err := selection.Select(t.Context(), hub, records, findingsPlaybook(),
+		investigationOf(condition("one", `case.finding.vulnerabilityID == "`+cve1+`"`)))
+	require.NoError(t, err)
+	byLabel, err := selection.Select(t.Context(), hub, records, findingsPlaybook(),
+		bySelector(map[string]string{fleetv1alpha1.FindingLabelPrefix + idField: cve1}))
+	require.NoError(t, err)
+
+	require.Len(t, byLabel.Cases, 2)
+	require.Equal(t, names(byCondition.Cases), names(byLabel.Cases))
+	require.Equal(t, counts(byCondition.Cases), counts(byLabel.Cases))
+	require.Equal(t, byCondition.Impact, byLabel.Impact)
+	require.Equal(t, 2, byLabel.Cases[0].Results.Clusters)
+}
+
+// The label of what needs action is on one of a case's three results: it picks the case, which keeps all three.
+func TestALabelOnSomeOfACasesResults(t *testing.T) {
+	urgent := resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "x"), warn)
+	urgent.Properties = map[string]string{fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate)}
+	hub := hubOf(t, nil, urgent,
+		resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "y"), warn),
+		resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "z"), warn),
+		resultOf(imageRef("b"), nil, workload(cluster1, "team-a", "x"), warn))
+
+	got, err := selection.Select(t.Context(), hub, &evidence.Fake{}, triagePlaybook(),
+		bySelector(map[string]string{fleetv1alpha1.LabelNeedsAction: string(configv1alpha1.RuleUrgencyImmediate)}))
+	require.NoError(t, err)
+	require.Equal(t, []string{nameOfImage("a")}, names(got.Cases))
+	require.Equal(t, 3, got.Cases[0].Results.Warn)
+	require.Equal(t, 3, got.Cases[0].Results.Resources)
+	require.Equal(t, ptr.To[int32](3), got.Impact.Resources)
+}
+
+// A selector reads the results that it picks, and then each picked case by its subject and finding: nothing of
+// another finding, subject or playbook.
+func TestASelectorReadsNoOtherResults(t *testing.T) {
+	var seen []string
+	other := resultOf(imageRef("a"), map[string]string{idField: cve1}, workload(cluster1, "team-a", "shop"), warn)
+	other.Playbook = "other"
+	hub := hubOf(t, func(s labels.Selector) { seen = append(seen, s.String()) }, other,
+		resultOf(imageRef("a"), map[string]string{idField: cve1}, workload(cluster1, "team-a", "shop"), warn),
+		resultOf(imageRef("a"), map[string]string{idField: cve2}, workload(cluster1, "team-a", "shop"), warn),
+		resultOf(imageRef("b"), map[string]string{idField: cve1}, workload(cluster1, "team-a", "shop"), warn),
+		resultOf(imageRef("c"), map[string]string{idField: cve2}, workload(cluster1, "team-a", "shop"), warn))
+
+	got, err := selection.Select(t.Context(), hub, &evidence.Fake{}, findingsPlaybook(),
+		bySelector(map[string]string{fleetv1alpha1.FindingLabelPrefix + idField: cve1}))
+	require.NoError(t, err)
+	require.Len(t, got.Cases, 2)
+	for _, c := range got.Cases {
+		require.Equal(t, map[string]string{idField: cve1}, c.FindingKey)
+		require.Equal(t, 1, c.Results.Warn)
+	}
+
+	ofCase := func(image string) string {
+		return labels.SelectorFromSet(labels.Set{
+			fleetv1alpha1.LabelPlaybook:                playbookName,
+			fleetv1alpha1.LabelSubject:                 imageRef(image).LabelValue(),
+			fleetv1alpha1.FindingLabelPrefix + idField: cve1,
+		}).String()
+	}
+	require.Len(t, seen, 3)
+	require.Equal(t, labels.SelectorFromSet(labels.Set{
+		fleetv1alpha1.LabelPlaybook: playbookName, fleetv1alpha1.FindingLabelPrefix + idField: cve1,
+	}).String(), seen[0])
+	require.ElementsMatch(t, []string{ofCase("a"), ofCase("b")}, seen[1:])
+}
+
+// A finding's field that makes no label leaves two findings with the same labels: reading one case whole leaves the
+// other out.
+func TestACaseIsReadWithoutAFindingThatSharesItsLabels(t *testing.T) {
+	finding := func(id string) map[string]string { return map[string]string{idField: cve1, idUnderscore: id} }
+	urgent := resultOf(imageRef("a"), finding("x"), workload(cluster1, "team-a", "shop"), warn)
+	urgent.Properties = map[string]string{fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate)}
+	hub := hubOf(t, nil, urgent,
+		resultOf(imageRef("a"), finding("x"), workload(cluster1, "team-a", "cart"), warn),
+		resultOf(imageRef("a"), finding("y"), workload(cluster1, "team-a", "shop"), warn))
+	pb := findingsPlaybook()
+	pb.Spec.Findings.Key = []string{idField, idUnderscore}
+
+	got, err := selection.Select(t.Context(), hub, &evidence.Fake{}, pb,
+		bySelector(map[string]string{fleetv1alpha1.LabelNeedsAction: string(configv1alpha1.RuleUrgencyImmediate)}))
+	require.NoError(t, err)
+	require.Len(t, got.Cases, 1)
+	require.Equal(t, finding("x"), got.Cases[0].FindingKey)
+	require.Equal(t, 2, got.Cases[0].Results.Warn)
+}
+
+// A selector that doesn't parse, as a label value too long to be one, is an error of its own, and reads nothing.
+func TestASelectorThatDoesntParseReadsNothing(t *testing.T) {
+	var seen int
+	hub := hubOf(t, func(labels.Selector) { seen++ },
+		resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "shop"), warn))
+
+	_, err := selection.Select(t.Context(), hub, &evidence.Fake{}, triagePlaybook(),
+		bySelector(map[string]string{fleetv1alpha1.LabelCluster: strings.Repeat("x", 100)}))
+	var invalid selection.SelectorError
+	require.ErrorAs(t, err, &invalid)
+	require.Zero(t, seen)
 }

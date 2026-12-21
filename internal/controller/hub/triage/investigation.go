@@ -169,9 +169,14 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	}
 	selected, err := selection.Select(ctx, r.opts.Hub, r.opts.Evidence, pb, inv)
 	var invalid selection.ConditionError
+	var unparsed selection.SelectorError
 	switch {
 	case errors.As(err, &invalid):
 		ready(metav1.ConditionFalse, hold{reason: reasonInvalidMatchConditions, message: invalid.Error(), progress: conditions.Stalled})
+		return nil
+	case errors.As(err, &unparsed):
+		ready(metav1.ConditionFalse, hold{reason: configv1alpha1.ReasonInvalid,
+			message: fmt.Sprintf("The selector selects nothing: %v", unparsed), progress: conditions.Stalled})
 		return nil
 	case err != nil:
 		return err
