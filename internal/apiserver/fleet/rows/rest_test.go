@@ -78,6 +78,7 @@ func servedOver(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleet
 func following(t *testing.T, s store.Store, path string) *Rows {
 	t.Helper()
 	r := New(s, Options{Path: path, MaxBytes: maxTestBytes})
+	r.follower.patience = testPatience
 	go r.Run(context.Background())
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
