@@ -19,6 +19,11 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bedag/vexplain/internal/agent/ask"
+	"github.com/bedag/vexplain/internal/agent/identity"
 )
 
 // Forward answers a call of a tool of an MCP server as the server does, for a test that ends the call's context
@@ -32,4 +37,16 @@ func CutOutOfCycleAt(t interface{ Cleanup(func()) }, n int) {
 	was := maxOutOfCycle
 	maxOutOfCycle = n
 	t.Cleanup(func() { maxOutOfCycle = was })
+}
+
+// AddAsking gives the people's view a tool that takes no arguments, asks the caller the question that question
+// returns at each call, as a tool that writes does, and then calls write.
+func (s *Server) AddAsking(name string, question func() ask.Question, manifest, command string,
+	write func(context.Context) (any, error)) {
+	s.people = append(s.people, personTool{
+		definition: &mcp.Tool{Name: name, InputSchema: json.RawMessage(schemaObject)},
+		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
+			return s.asking(ctx, call, who, name, question(), manifest, command, write)
+		},
+	})
 }

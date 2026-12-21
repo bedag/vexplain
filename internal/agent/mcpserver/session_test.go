@@ -72,7 +72,7 @@ func TestAnOlderClientGetsASession(t *testing.T) {
 	s := mcpservertest.Serve(t)
 	token := s.Token(t, mcpservertest.BuiltinRunner)
 
-	session := s.Connect(t, func() string { return token }, older)
+	session := s.Connect(t, func() string { return token }, nil, older)
 	require.NotEmpty(t, session.ID())
 	readCase(t, s, session)
 
@@ -86,7 +86,7 @@ func TestASessionChangesNoHands(t *testing.T) {
 		right{verbList, triageGroup, resVerdicts})
 	var token atomic.Value
 	token.Store(s.Token(t, "idp:alice", soc))
-	session := s.Connect(t, func() string { return token.Load().(string) }, older)
+	session := s.Connect(t, func() string { return token.Load().(string) }, nil, older)
 	answer(t, session, listVerdicts, nil)
 
 	response, err := s.HTTP.Do(message(t, s.URL, s.Token(t, "idp:bob", soc), session.ID(), listTools))

@@ -97,6 +97,8 @@ type Setup struct {
 	// Options changes what the server is built over, after the fixture filled it in: a Forwarder, or a Reader or a
 	// Ledger around the fixture's own.
 	Options func(*mcpserver.Options)
+	// Server changes the server after it is built, before it serves: a test adds a tool of its own.
+	Server func(*mcpserver.Server)
 }
 
 // Default returns a case that runs: attempt 1 of one finding of the playbook on an image, handed to vexplain's own
@@ -254,7 +256,11 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 	if setup.Options != nil {
 		setup.Options(&options)
 	}
-	server := httptest.NewTLSServer(mcpserver.New(options).Handler(s.verify, nil))
+	built := mcpserver.New(options)
+	if setup.Server != nil {
+		setup.Server(built)
+	}
+	server := httptest.NewTLSServer(built.Handler(s.verify, nil))
 	t.Cleanup(server.Close)
 	s.URL, s.HTTP = server.URL+"/mcp", server.Client()
 	return s
@@ -300,15 +306,17 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 func (s *Served) Session(t *testing.T, user string, groups ...string) *mcp.ClientSession {
 	t.Helper()
 	token := s.Token(t, user, groups...)
-	return s.Connect(t, func() string { return token }, nil)
+	return s.Connect(t, func() string { return token }, nil, nil)
 }
 
-// Connect connects the SDK's client to the server with the options, such as an older protocol, until the test ends.
-// Each request carries the token that token returns then, so that a test can renew it.
-func (s *Served) Connect(t *testing.T, token func() string, options *mcp.ClientSessionOptions) *mcp.ClientSession {
+// Connect connects the SDK's client, with the client's options, such as one that can ask a person, to the server
+// with the session's, such as an older protocol, until the test ends. Each request carries the token that token
+// returns then, so that a test can renew it.
+func (s *Served) Connect(t *testing.T, token func() string, clientOptions *mcp.ClientOptions,
+	options *mcp.ClientSessionOptions) *mcp.ClientSession {
 	t.Helper()
 	httpClient := &http.Client{Transport: bearer{token: token, next: s.HTTP.Transport}}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(),
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, clientOptions).Connect(t.Context(),
 		&mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: httpClient, DisableStandaloneSSE: true}, options)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })

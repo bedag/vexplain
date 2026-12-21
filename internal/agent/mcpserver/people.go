@@ -112,10 +112,12 @@ const (
 // right is what a caller must be allowed to do to the Kubernetes resource that a tool reads.
 type right struct{ verb, group, resource string }
 
-// personTool is one tool of the people's view: what tools/list says of it, and what answers a call.
+// personTool is one tool of the people's view: what tools/list says of it, and what answers a call. serve takes the
+// whole request, since a tool that writes reads the person's answer from it, and may answer a *mcp.CallToolResult of
+// its own, which is answered as it is, such as a question.
 type personTool struct {
 	definition *mcp.Tool
-	serve      func(ctx context.Context, who identity.Caller, arguments json.RawMessage) (any, error)
+	serve      func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error)
 }
 
 // personal returns the people's tool whose arguments are those of the schema, a type A: a call's arguments are checked
@@ -128,8 +130,8 @@ func personal[A any](s *Server, name, description, schema string, object func(A)
 	compiled := compile(name, raw)
 	return personTool{
 		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
-		serve: func(ctx context.Context, who identity.Caller, arguments json.RawMessage) (any, error) {
-			arguments, err := checked(compiled, name, arguments)
+		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
+			arguments, err := checked(compiled, name, call.Params.Arguments)
 			if err != nil {
 				return nil, err
 			}
@@ -228,8 +230,11 @@ func (s *Server) addPeople(server *mcp.Server) {
 			if !ok {
 				return s.result(ctx, nil, errNoCaller), nil
 			}
-			answer, err := t.serve(ctx, who, call.Params.Arguments)
+			answer, err := t.serve(ctx, call, who)
 			count("", t.definition.Name, err)
+			if result, own := answer.(*mcp.CallToolResult); own && err == nil {
+				return result, nil
+			}
 			return s.result(ctx, answer, err), nil
 		})
 	}

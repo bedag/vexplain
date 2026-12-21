@@ -46,6 +46,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/ask"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -103,6 +104,8 @@ type Server struct {
 	tools  []tool
 	people []personTool
 	runs   runLocks
+	// asker asks a person before a tool writes in their name.
+	asker *ask.Asker
 }
 
 // runLocks lets one call of a run's runner at a time through the gate and its tool, so that what the gate saw of the ledger
@@ -217,7 +220,7 @@ const (
 
 // New returns the server over o.
 func New(o Options) *Server {
-	s := &Server{o: o}
+	s := &Server{o: o, asker: ask.NewAsker(o.Clock)}
 	s.tools = []tool{
 		newTool(toolGetCase, "Read the case: its finding, the counts of its results, the records that it includes, "+
 			"the instructions and the limits. Call it first.", schemaObject, s.getCase),
