@@ -34,12 +34,15 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
 
 const (
 	argValue = "value"
+	// referencesField is where the presence type of these tests keeps an image's references.
+	referencesField = "references"
 	// lookupNote is what every answer of find_cases says of the value.
 	lookupNote = "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing here."
 	// fixAvailable is a rule that settles a finding.
@@ -370,6 +373,13 @@ func TestFindCasesNeedsTheRightToListResults(t *testing.T) {
 	require.Contains(t, text, "list results")
 	require.NotContains(t, text, "list assessments")
 	require.NotContains(t, text, mcpservertest.Playbook, "and no playbook's answer")
+
+	// A refusal names no image either, though every image has a name to give.
+	named := persons(t, namingImages(map[string]string{"sha256:ff66": "artifacts.example/other:2.0"}))
+	text = refused(t, named.Session(t, userOf(t)), findCases, args)
+	for _, leaked := range []string{"artifacts.example", "sha256:"} {
+		require.NotContains(t, text, leaked)
+	}
 }
 
 func TestNoPropertyReachesTheAnswer(t *testing.T) {
@@ -394,7 +404,7 @@ func TestAnImageIsNamedByItsReference(t *testing.T) {
 	const reference = "artifacts.example/shop:1.0"
 	s := persons(t, func(c *mcpservertest.Setup) {
 		presence := c.Types[mcpservertest.PresenceType]
-		presence.SubjectName = []string{"references"}
+		presence.SubjectName = []string{referencesField}
 		c.Types[mcpservertest.PresenceType] = presence
 		withData(mcpservertest.PresenceType, json.RawMessage(
 			`{"references":["`+reference+`"],"workloads":[{"namespace":"shop","name":"web"}]}`))(c)
@@ -405,6 +415,55 @@ func TestAnImageIsNamedByItsReference(t *testing.T) {
 	example := got.Playbooks[0].Groups[0]["examples"].([]any)[0].(map[string]any)
 	require.Equal(t, map[string]any{quotedKey: reference}, example[argName])
 	require.Equal(t, "sha256:aa11", example[argSubject].(map[string]any)[argName])
+}
+
+// namingImages makes the presence type name images by their references, and adds a presence record for each image, so
+// that every one of them has a name to give.
+func namingImages(references map[string]string) func(*mcpservertest.Setup) {
+	return func(c *mcpservertest.Setup) {
+		presence := c.Types[mcpservertest.PresenceType]
+		presence.SubjectName = []string{referencesField}
+		c.Types[mcpservertest.PresenceType] = presence
+		withData(mcpservertest.PresenceType, json.RawMessage(`{"references":["artifacts.example/shop:1.0"]}`))(c)
+		for digest, reference := range references {
+			c.Records = append(c.Records, evidence.Record{Name: "presence", Type: mcpservertest.PresenceType,
+				Source: "workloads", Cluster: ptr.To("cluster-a"), Subject: cases.Ref(imageSubject(digest)),
+				Time: mcpservertest.Start, Data: json.RawMessage(`{"references":["` + reference + `"]}`)})
+		}
+	}
+}
+
+// An example names only the image of a result the lookup found, however many other images have a name.
+func TestFindCasesNamesOnlyTheImagesOfWhatItFound(t *testing.T) {
+	const (
+		imageCVEs = "image-cves"
+		shown     = "artifacts.example/shop:1.0"
+		otherCVE  = "artifacts.example/other-value:2.0"
+		otherBook = "artifacts.example/other-playbook:3.0"
+		// wrongValue has results, but for another value; wrongBook has the value, but in a playbook that isn't looked in.
+		wrongValue, wrongBook = "sha256:ee55", "sha256:cc33"
+	)
+	s := persons(t, namingImages(map[string]string{wrongValue: otherCVE, wrongBook: otherBook}),
+		func(c *mcpservertest.Setup) {
+			other := c.Playbook.DeepCopy()
+			other.Name = imageCVEs
+			other.Spec.Findings.Key = []string{vulnerabilityID}
+			other.Spec.Triage = nil
+			c.Objects = append(c.Objects, other,
+				found(mcpservertest.Playbook, wrongValue, keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeWarn, "web", nil),
+				found(imageCVEs, wrongBook, keyOf(defaultCVE), fleetv1alpha1.OutcomeWarn, "web", nil))
+		})
+	grant(t, user(t), lookupRights...)
+
+	got, text := lookUp(t, s, map[string]any{argValue: defaultCVE, argPlaybook: mcpservertest.Playbook})
+	require.Len(t, got.Playbooks, 1)
+	example := got.Playbooks[0].Groups[0]["examples"].([]any)[0].(map[string]any)
+	require.Equal(t, map[string]any{quotedKey: shown}, example[argName], "the image of a found result is named")
+	require.Contains(t, text, shown)
+	require.NotContains(t, text, otherCVE)
+	require.NotContains(t, text, otherBook)
+	require.NotContains(t, text, wrongValue)
+	require.NotContains(t, text, wrongBook)
 }
 
 // Groups fit an answer whole, and the answer counts those it leaves out.
@@ -614,7 +673,7 @@ func TestFindCasesAndListAssessmentsAgreeOnAState(t *testing.T) {
 func TestAWithheldNameNeverShowsAsAnExamplesName(t *testing.T) {
 	s := persons(t, func(c *mcpservertest.Setup) {
 		presence := c.Types[mcpservertest.PresenceType]
-		presence.SubjectName = []string{"references"}
+		presence.SubjectName = []string{referencesField}
 		presence.Withheld = append(presence.Withheld, "/references")
 		c.Types[mcpservertest.PresenceType] = presence
 		withData(mcpservertest.PresenceType, json.RawMessage(
