@@ -16,8 +16,9 @@ limitations under the License.
 
 // Package identity says who calls the triage plane's servers, and what the caller may read: a caller presents a
 // Kubernetes ServiceAccount token issued for the server's audience, which the API server reviews, and a
-// SubjectAccessReview says what it may do. A person can present a token of an identity provider instead, which Providers
-// checks as the kube-apiserver would. It also gives the manager and the runner tokens of their own to call with.
+// SubjectAccessReview says what it may do. A person can present a token of an identity provider instead, which
+// Providers checks as the kube-apiserver would. It also gives the manager and the runner tokens of their own to call
+// with.
 //
 // No error of the package holds a token or a part of one.
 package identity

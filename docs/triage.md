@@ -755,7 +755,9 @@ one:
   certificate is in the ConfigMap `vexplain-ca`.
 - **Use your own host name, TLS Secret and ingress class,** and the path `/mcp`, exactly.
 - **With `--authentication-config`, route `/.well-known/oauth-protected-resource/mcp` too,** where a client asks, without a
-  token, where to sign in, and give `--external-url` the URL of `/mcp` on your host.
+  token, where to sign in, and give `--external-url` the URL of `/mcp` on your host. The file is an
+  `AuthenticationConfiguration`, as the fleet view's [guide](fleet-view.md#each-persons-own) shows, with
+  `vexplain-mcp`'s own audience and a prefix for each issuer.
 - **The NetworkPolicy [`allow-callers-to-mcp`](../config/mcp/network_policy.yaml)** opens port 8443 of the pods to every
   source, since a token decides who a caller is and what it gets on every call; it is the one port of these pods that
   anything reaches. Narrow it if your network can say who may reach it.

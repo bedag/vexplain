@@ -18,8 +18,8 @@ limitations under the License.
 // case, reads the hub's evidence for it, records every step in the run's ledger and takes the agent's submission after
 // checking it. It also gives a person, or a person's assistant, a read-only view of what the caller's own Kubernetes
 // rights allow. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
-// tool checks its own call, and the server keeps no state: what it knows is in the Kubernetes API, the hub and the
-// ledger.
+// tool checks its own call. What the server knows is in the Kubernetes API, the hub and the ledger, but for the
+// sessions of clients of an older protocol, which live in the process's memory.
 //
 // No error that a tool answers holds a secret, or the text of an error of the Kubernetes API or the hub: such an error
 // goes to the log, and the caller learns which step failed.
@@ -318,7 +318,7 @@ const statelessProtocol = "2026-07-28"
 
 // idleSession is how long a session of an older client lives without a request. A restart ends every session, and the
 // client opens a new one.
-var idleSession = time.Hour
+const idleSession = time.Hour
 
 // Handler serves /mcp: every request carries a token for identity.AudienceMCP, which verify reviews. A TokenReview
 // returns no expiry, so a token without one is taken, and every request is reviewed anew. A client of statelessProtocol

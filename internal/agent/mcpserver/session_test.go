@@ -119,6 +119,8 @@ func TestASessionEndsAfterAnHourIdle(t *testing.T) {
 
 		time.Sleep(59 * time.Minute)
 		require.Equal(t, http.StatusOK, send(id, listTools).Code, "a call within the hour")
+		time.Sleep(59 * time.Minute)
+		require.Equal(t, http.StatusOK, send(id, listTools).Code, "the hour starts again at each request")
 
 		time.Sleep(61 * time.Minute)
 		gone := send(id, listTools)

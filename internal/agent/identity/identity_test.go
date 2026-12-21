@@ -581,23 +581,30 @@ var prefixed = mappings(claim(nameClaim), claim(groupsClaim))
 // stand-in's keys are known.
 func (p *standIn) load(t *testing.T, mappings map[string]any) *identity.Providers {
 	t.Helper()
+	providers, err := identity.LoadProviders(t.Context(),
+		p.file(t, mappings, p.server.URL+"/.well-known/openid-configuration"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return identity.HealthCheck(providers) == nil }, 10*time.Second,
+		10*time.Millisecond, "the stand-in's keys are known")
+	return providers
+}
+
+// file writes a file of providers with one entry, the stand-in's issuer found at discovery, and returns its path.
+func (p *standIn) file(t *testing.T, mappings map[string]any, discovery string) string {
+	t.Helper()
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.server.Certificate().Raw})
 	file, err := json.Marshal(map[string]any{
 		"apiVersion": "apiserver.config.k8s.io/v1",
 		"kind":       "AuthenticationConfiguration",
 		"jwt": []map[string]any{{
 			"issuer": map[string]any{"url": issuer, "audiences": []string{identity.AudienceMCP},
-				"discoveryURL":         p.server.URL + "/.well-known/openid-configuration",
+				"discoveryURL":         discovery,
 				"certificateAuthority": string(ca)},
 			"claimMappings": mappings,
 		}},
 	})
 	require.NoError(t, err)
-	providers, err := identity.LoadProviders(t.Context(), writeFile(t, string(file)))
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return identity.HealthCheck(providers) == nil }, 10*time.Second,
-		10*time.Millisecond, "the stand-in's keys are known")
-	return providers
+	return writeFile(t, string(file))
 }
 
 // writeFile writes content into a file of the test's own, and returns its path.

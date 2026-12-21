@@ -212,3 +212,18 @@ func serveWith(verify auth.TokenVerifier, token string) (*httptest.ResponseRecor
 	handler.ServeHTTP(recorder, request)
 	return recorder, info
 }
+
+// A provider's keys are fetched after the start: a token that comes before them is refused, and the refusal says why.
+func TestATokenBeforeTheKeysIsRefused(t *testing.T) {
+	p := newStandIn(t)
+	unreachable := httptest.NewTLSServer(http.NotFoundHandler())
+	unreachable.Close()
+	providers, err := identity.LoadProviders(t.Context(),
+		p.file(t, prefixed, unreachable.URL+"/.well-known/openid-configuration"))
+	require.NoError(t, err)
+
+	_, claimed, err := providers.Authenticate(ctx, sign(t, p.key, p.claims()))
+	require.True(t, claimed)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+	require.EqualError(t, err, auth.ErrInvalidToken.Error()+": the identity provider's keys aren't loaded yet")
+}

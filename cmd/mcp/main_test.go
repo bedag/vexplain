@@ -37,6 +37,9 @@ const (
 	builtinRunner     = "vexplain-agent"
 	// labelled is the value with which a Secret carries a label that lets a part of vexplain read it.
 	labelled = "true"
+	// certFile and keyFile name a serving certificate, which no test reads.
+	certFile = "tls.crt"
+	keyFile  = "tls.key"
 )
 
 func TestTheFlagsHaveTheirDefaults(t *testing.T) {
@@ -96,7 +99,7 @@ func TestTheServerWaitsForEveryKindThatACallReads(t *testing.T) {
 // To a cache, an empty namespace means every namespace, so the Secrets would come from the whole cluster.
 func TestAnEmptyOperatorNamespaceIsRefused(t *testing.T) {
 	err := run(t.Context(), func() (*rest.Config, error) { return nil, errors.New("no cluster") },
-		options{bindAddress: ":0", certFile: "tls.crt", keyFile: "tls.key", builtinRunner: builtinRunner})
+		options{bindAddress: ":0", certFile: certFile, keyFile: keyFile, builtinRunner: builtinRunner})
 
 	require.ErrorContains(t, err, "--operator-namespace")
 }
@@ -135,10 +138,28 @@ func TestTheFileNeedsTheExternalURL(t *testing.T) {
 			err := run(t.Context(), func() (*rest.Config, error) {
 				t.Error("the cluster's configuration is read before the flags are checked")
 				return nil, errors.New("no cluster")
-			}, options{certFile: "tls.crt", keyFile: "tls.key", operatorNamespace: operatorNamespace,
+			}, options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace,
 				authenticationConfig: "providers.yaml", externalURL: external})
 
 			require.ErrorContains(t, err, "--external-url")
+		})
+	}
+}
+
+// What tells a client where to sign in means nothing without a file of providers, and would be ignored silently.
+func TestSignInFlagsNeedTheFile(t *testing.T) {
+	for name, o := range map[string]options{
+		"an external URL": {externalURL: "https://mcp.example/mcp", oauthScopes: defaultScopes},
+		"other scopes":    {oauthScopes: "openid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o.certFile, o.keyFile, o.operatorNamespace = certFile, keyFile, operatorNamespace
+			err := run(t.Context(), func() (*rest.Config, error) {
+				t.Error("the cluster's configuration is read before the flags are checked")
+				return nil, errors.New("no cluster")
+			}, o)
+
+			require.ErrorContains(t, err, "--authentication-config")
 		})
 	}
 }

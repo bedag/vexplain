@@ -100,7 +100,7 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"Kubernetes ServiceAccounts are taken.")
 	flags.StringVar(&o.externalURL, "external-url", "", "The URL of /mcp as people reach it, such as "+
 		"https://vexplain-mcp.example/mcp. Required with --authentication-config.")
-	flags.StringVar(&o.oauthScopes, "oauth-scopes", "openid,profile", "The scopes, comma-separated, that a client is "+
+	flags.StringVar(&o.oauthScopes, "oauth-scopes", defaultScopes, "The scopes, comma-separated, that a client is "+
 		"told to ask the identity provider for. No token is refused for lacking one.")
 }
 
@@ -157,6 +157,9 @@ var cached = []client.Object{
 	&corev1.ConfigMap{}, &corev1.Secret{},
 }
 
+// defaultScopes are what a client is told to ask for unless --oauth-scopes says otherwise.
+const defaultScopes = "openid,profile"
+
 // run serves vexplain-mcp until ctx ends. It checks the options before it reads the cluster's configuration with
 // config, so that a missing certificate stops it before anything is asked or served.
 func run(ctx context.Context, config func() (*rest.Config, error), o options) error {
@@ -165,6 +168,10 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		return errors.New("--tls-cert-file and --tls-private-key-file are required: vexplain-mcp serves over HTTPS alone")
 	case o.operatorNamespace == "":
 		return errors.New("--operator-namespace is empty")
+	}
+	if o.authenticationConfig == "" && (o.externalURL != "" || o.oauthScopes != "" && o.oauthScopes != defaultScopes) {
+		// Without the file nobody is told where to sign in, so these would be ignored without a word.
+		return errors.New("--external-url and --oauth-scopes need --authentication-config")
 	}
 	if o.authenticationConfig != "" {
 		if external, err := url.Parse(o.externalURL); err != nil || external.Scheme != "https" || external.Host == "" ||

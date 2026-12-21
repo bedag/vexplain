@@ -109,7 +109,11 @@ func (p *Providers) Authenticate(ctx context.Context, token string) (who Caller,
 			return fmt.Errorf("%w: %s", auth.ErrInvalidToken, why)
 		}
 		answer, ok, err := a.AuthenticateToken(ctx, token)
-		if err != nil {
+		switch {
+		case err != nil && a.HealthCheck() != nil:
+			// The keys are fetched after the start, and a token of the issuer comes before them.
+			return Caller{}, true, refuse("the identity provider's keys aren't loaded yet")
+		case err != nil:
 			return Caller{}, true, refuse("the identity provider's token isn't valid")
 		}
 		if !ok {
