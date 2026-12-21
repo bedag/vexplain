@@ -1688,15 +1688,18 @@ func TestTheManagersRoleHoldsWhatEveryModeRunsAndNothingOfTheHub(t *testing.T) {
 	}
 }
 
+const dashboardRole = "ClusterRole/vexplain-hub-dashboard-reader"
+
 // Evidence, results, the cluster-scoped reports and the ledger reach admins, who hold every right, the SOC, which an
 // admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose
 // copiers write the copies, whose triage controller reads the ledger's submissions and deletes a deleted Assessment's
-// entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the
-// installs that run the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results
-// of a case and writes and lists the ledger, and holds no more of the two groups. No other role of an install grants a
-// verb on them, but the hub's reader on a spoke, which TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so nothing there holds any of the hub's.
-const dashboardRole = "ClusterRole/vexplain-hub-dashboard-reader"
-
+// entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the installs that run
+// the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results of a case and
+// writes and lists the ledger, and holds no more of the two groups. The rows reach the SOC too, and dashboards, which an
+// admin binds to the dashboard-reader role that TestDashboardsReadTheBuiltInTypesButConfigSecrets pins. No other
+// role of an install grants a verb on them, but the hub's reader on a spoke, which
+// TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so
+// nothing there holds any of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries, heartbeats, evidenceRows,
 		evidenceRows + "/withheld"}
