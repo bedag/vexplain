@@ -336,3 +336,13 @@ func TestExecutableIsTheProgramsDigest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, digest, again)
 }
+
+// Sorting a large index in memory would take hundreds of megabytes more: the file sorts in files, on its volume.
+func TestTheFileSortsOnDisk(t *testing.T) {
+	f := openTestFile(t, filepath.Join(t.TempDir(), rowsFile), maxTestBytes, testMadeBy)
+	for _, db := range []*sql.DB{f.write, f.read} {
+		var store int
+		require.NoError(t, db.QueryRowContext(t.Context(), `PRAGMA temp_store`).Scan(&store))
+		require.Equal(t, 1, store, "FILE")
+	}
+}

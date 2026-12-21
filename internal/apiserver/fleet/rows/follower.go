@@ -77,9 +77,9 @@ var errStopped = errors.New("the rows have stopped")
 // again, which the file itself names. Those are no notes, so that no other type waits for them; a wait for the type
 // itself looks in its snapshot whether its rows are whole.
 //
-// The indexes come last: once the file holds every note and no record waits to be made again, the worker makes the
-// indexes that the tables lack, one in each change, and takes the noted records first again between two of them. A
-// wait for a type looks in its snapshot whether its indexes are there too.
+// The indexes come last: once the file holds every note of the store's listing and no record waits to be made again,
+// the worker makes the indexes that the tables lack, one in each change, in turns with batches of the records noted
+// since. A wait for a type looks in its snapshot whether its indexes are there too.
 type follower struct {
 	store    store.Store
 	open     func(context.Context) (*file, error)
@@ -110,6 +110,10 @@ type follower struct {
 	stale                    int
 	// The file and the declarations' version whose tables, as the last change that went through left them, lack no index.
 	indexedFile, indexedDecl uint64
+	// The number of the last note of the store's last comparison with the file, and whether an index goes before the
+	// next batch.
+	listedSeq uint64
+	indexTurn bool
 
 	// The reader's own.
 	asked []chan mark       // the waiters that it answers once it has taken in everything up to the store's version
@@ -417,7 +421,8 @@ func (f *follower) fillEvidence(ctx context.Context) (<-chan store.Event, error)
 		return nil, err
 	}
 	f.mu.Lock()
-	f.listed = true
+	f.listed, f.listedSeq = true, f.seq
+	f.signal() // the worker may wait for it to make indexes
 	f.mu.Unlock()
 	return events, nil
 }
@@ -502,10 +507,19 @@ func (f *follower) noteLocked(name string, gone bool, since time.Time) {
 // with other fields.
 func (f *follower) work(ctx context.Context) {
 	var failing string // the last error logged, so that a full file isn't logged at every try
+	// The types whose index failed in the pass of a file and a version of the declarations.
+	var (
+		skipped            = map[string]bool{}
+		skipFile, skipDecl uint64
+	)
 	for {
 		w := f.take(ctx)
 		if w.file == nil {
 			return
+		}
+		if w.index && (w.gen != skipFile || w.version != skipDecl) {
+			clear(skipped)
+			skipFile, skipDecl = w.gen, w.version
 		}
 		err := w.file.change(ctx, func(b *batch) error {
 			changed, err := b.align(w.types)
@@ -518,7 +532,7 @@ func (f *follower) work(ctx context.Context) {
 				}
 			}
 			if w.index && !changed {
-				made, err := b.index(w.types)
+				made, err := b.index(w.types, skipped)
 				w.indexed = !made
 				return err
 			}
@@ -560,18 +574,27 @@ type work struct {
 	version uint64              // of the declarations' types
 	stale   int                 // the records made with other fields, before the change and, once it went through, after
 	fresh   bool                // the first change on its file to go through: a stopped remake may have left records
-	index   bool                // it makes an index in place of rows, as nothing else waits
+	index   bool                // it makes an index in place of rows
 	indexed bool                // once it went through: the tables lack no index
 }
 
 // take waits until records wait, or the tables differ from the declarations or may lack an index, and a file is open,
 // and takes up to a batch of the records; its file is nil once ctx ends. An index waits until the file holds every
-// note of a store that it was compared with, and no record waits to be made again, so that it comes after a fill.
+// note of the store's last comparison with it, and no record waits to be made again, so that it comes after a fill;
+// then indexes and batches of what was noted since take turns, so that a stream of writes holds no index back.
 func (f *follower) take(ctx context.Context) work {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for ctx.Err() == nil {
 		if f.file != nil && !f.closing && f.beaten {
+			types, version := f.decl.shapes()
+			aligned := f.alignedFile == f.gen && f.alignedDecl == version
+			if f.stale == 0 && aligned && f.listed && f.done() >= f.listedSeq &&
+				(f.indexedFile != f.gen || f.indexedDecl != version) && (f.indexTurn || len(f.queue) == 0) {
+				f.indexTurn = false
+				f.using++
+				return work{file: f.file, gen: f.gen, types: types, version: version, index: true}
+			}
 			popped := len(f.queue) > 0
 			for len(f.queue) > 0 && len(f.taken) < batchSize {
 				q := f.queue[0]
@@ -584,14 +607,11 @@ func (f *follower) take(ctx context.Context) work {
 			if popped {
 				f.signal() // a place left behind by a record noted again may have gone, and done risen
 			}
-			types, version := f.decl.shapes()
-			aligned := f.alignedFile == f.gen && f.alignedDecl == version
-			index := len(f.taken) == 0 && f.stale == 0 && aligned && f.listed &&
-				(f.indexedFile != f.gen || f.indexedDecl != version)
-			if len(f.taken) > 0 || f.stale > 0 || !aligned || index {
+			if len(f.taken) > 0 || f.stale > 0 || !aligned {
+				f.indexTurn = true
 				f.using++
 				return work{file: f.file, gen: f.gen, records: slices.Clone(f.taken), types: types, version: version,
-					stale: f.stale, fresh: f.alignedFile != f.gen, index: index}
+					stale: f.stale, fresh: f.alignedFile != f.gen}
 			}
 		}
 		changed := f.changed

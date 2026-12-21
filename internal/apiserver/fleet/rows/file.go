@@ -36,6 +36,8 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"k8s.io/klog/v2"
+
 	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
@@ -379,12 +381,13 @@ func lacking(ctx context.Context, tx *sql.Tx, id int64, d declared) (names, stat
 	return names, statements, nil
 }
 
-// index makes one index that the tables of types lack, the declared types by name; made: it made one, and others may
-// still lack. A type's indexes come after its rows, since a fill into tables without them is several times faster.
-func (b *batch) index(types map[string]declared) (made bool, err error) {
+// index makes one index that the tables of types lack, the declared types by name, but those in skip; made: it made
+// one, and others may still lack. A type whose index fails goes into skip, so that it holds no other back. A type's
+// indexes come after its rows, since a fill into tables without them is several times faster.
+func (b *batch) index(types map[string]declared, skip map[string]bool) (made bool, err error) {
 	for _, name := range slices.Sorted(maps.Keys(types)) {
 		d := types[name]
-		if d.fingerprint == "" {
+		if d.fingerprint == "" || skip[name] {
 			continue
 		}
 		var id int64
@@ -399,7 +402,14 @@ func (b *batch) index(types map[string]declared) (made bool, err error) {
 			continue
 		}
 		_, err = b.tx.ExecContext(b.ctx, statements[0])
-		return err == nil, err
+		if err == nil {
+			return true, nil
+		}
+		if broken(err) || code(err) == sqlite3.SQLITE_FULL || b.ctx.Err() != nil { // the file's fault, not the type's
+			return false, err
+		}
+		klog.FromContext(b.ctx).Error(err, "Can't make an index of the rows", "type", name)
+		skip[name] = true
 	}
 	return false, nil
 }

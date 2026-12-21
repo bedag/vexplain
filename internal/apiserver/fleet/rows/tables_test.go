@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	runtimeschema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
@@ -699,4 +700,163 @@ func TestATypesIndexesComeAfterItsRows(t *testing.T) {
 	require.Equal(t, stored.ResourceVersion, held(t, tx)[e.Name].version)
 	require.Equal(t, singleFields(d.table), indexesOfType(t, tx, id), "a changed record drops no index")
 	require.ErrorContains(t, f.late(), "the rows' indexes are being made", "what a wait waits for once no record does")
+}
+
+// slowed is a store whose watches of the evidence begin after a pause, and whose Gets each take a while, as a busy
+// store's may.
+type slowed struct {
+	store.Store
+	watch, get time.Duration
+}
+
+func (s slowed) Watch(ctx context.Context, resource runtimeschema.GroupResource,
+	opts store.WatchOptions) (<-chan store.Event, error) {
+	if resource == evidence {
+		sleep(ctx, s.watch)
+	}
+	return s.Store.Watch(ctx, resource, opts)
+}
+
+func (s slowed) Get(ctx context.Context, key store.Key) (store.Object, error) {
+	sleep(ctx, s.get)
+	return s.Store.Get(ctx, key)
+}
+
+// A file that holds every record but lacks indexes, as one that a hub left in the middle of them, gets them without
+// another change of the store.
+func TestAFileThatLacksOnlyItsIndexesGetsThem(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	s := seeded(t, records, beats)
+	path := filepath.Join(t.TempDir(), rowsFile)
+	first := newTestFollower(s, path, maxTestBytes)
+	first.patience = 20 * time.Second
+	stop := start(t, first)
+	d := sbomNow(t, first)
+	tx, err := first.wait(t.Context(), d)
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	stop()
+
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+	require.NoError(t, err)
+	var names []string
+	rows, err := db.QueryContext(t.Context(), `SELECT name FROM sqlite_schema WHERE type = 'index' AND name GLOB 'x*'`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		names = append(names, name)
+	}
+	require.NoError(t, errors.Join(rows.Err(), rows.Close()))
+	require.NotEmpty(t, names)
+	for _, name := range names {
+		_, err := db.ExecContext(t.Context(), `DROP INDEX `+name)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	f := newTestFollower(slowed{Store: s, watch: 200 * time.Millisecond}, path, maxTestBytes)
+	f.patience = 20 * time.Second
+	start(t, f)
+	sbomNow(t, f)
+	tx, err = f.wait(t.Context(), d)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	id, _ := typeID(t, tx, d.name)
+	require.Equal(t, singleFields(d.table), indexesOfType(t, tx, id))
+}
+
+// A steady stream of writes, faster than the worker makes their rows, keeps the queue full: the indexes take turns
+// with its batches.
+func TestWritesDontKeepATypesIndexesWaiting(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	s := seeded(t, records, []fleetv1alpha1.CollectorHeartbeat{*scannerOf(t, beats, unchanged)}) // fewer indexes
+	f := newTestFollower(slowed{Store: s, get: 2 * time.Millisecond}, filepath.Join(t.TempDir(), rowsFile),
+		maxTestBytes)
+	f.patience = time.Minute
+	start(t, f)
+	d := sbomNow(t, f)
+
+	// The writer reports through assert, which may be called off the test's goroutine.
+	stop, writing := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(writing)
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond): // slow enough for the watch to keep up
+			}
+			data, err := json.Marshal(evidenceOf(n%20, 0))
+			if !assert.NoError(t, err) {
+				return
+			}
+			o := store.Object{Key: store.Key{Resource: evidence, Name: evidenceOf(n%20, 0).Name}, Data: data}
+			if _, err := s.Update(context.Background(), o); errors.Is(err, store.ErrNotFound) {
+				_, err = s.Create(context.Background(), o)
+				if !assert.NoError(t, err) {
+					return
+				}
+			} else if !assert.NoError(t, err) {
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-writing
+	}()
+	tx, err := f.wait(t.Context(), d)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	id, _ := typeID(t, tx, d.name)
+	require.Equal(t, singleFields(d.table), indexesOfType(t, tx, id))
+}
+
+// A type whose index can't be made holds no other back.
+func TestAnIndexThatFailsHoldsNoOtherTypeBack(t *testing.T) {
+	f := openTestFile(t, filepath.Join(t.TempDir(), rowsFile), maxTestBytes, testMadeBy)
+	tb := tableOf(t, `{"type": "object", "properties": {"x": {"type": "string"}, "y": {"type": "string"}}}`)
+	broken, fine := shaped("com.example.a", tb), shaped("com.example.b", tb)
+	types := map[string]declared{broken.name: broken, fine.name: fine}
+	for _, d := range []declared{broken, fine} {
+		r := sbom(d.name, 1, image(aa11))
+		r.evidenceType = d.name
+		require.NoError(t, f.change(t.Context(), func(b *batch) error {
+			if _, err := b.align(types); err != nil {
+				return err
+			}
+			return b.put(r, d.table, strings.NewReader(`{"x": "one", "y": "two"}`))
+		}))
+	}
+	// A cell that isn't JSON fails the index of its column.
+	require.NoError(t, f.change(t.Context(), func(b *batch) error {
+		var id int64
+		if err := b.tx.QueryRowContext(b.ctx, `SELECT id FROM types WHERE name = ?`, broken.name).Scan(&id); err != nil {
+			return err
+		}
+		_, err := b.tx.ExecContext(b.ctx, `UPDATE `+listTable(id, 0)+` SET c0 = '{'`)
+		return err
+	}))
+
+	skipped := map[string]bool{}
+	for made := true; made; {
+		require.NoError(t, f.change(t.Context(), func(b *batch) error {
+			var err error
+			made, err = b.index(types, skipped)
+			return err
+		}))
+	}
+	require.Equal(t, map[string]bool{broken.name: true}, skipped)
+	tx, err := f.snapshot(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	for _, d := range []declared{broken, fine} {
+		id, _ := typeID(t, tx, d.name)
+		want := 0
+		if d.name == fine.name {
+			want = singleFields(d.table)
+		}
+		require.Equal(t, want, indexesOfType(t, tx, id), d.name)
+	}
 }
