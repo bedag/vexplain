@@ -265,6 +265,10 @@ var _ = Describe("The triage plane's records", func() {
 		empty := investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{}})
 		Expect(k8sClient.Create(ctx, empty)).To(
 			refusedWith("spec.resultSelector", "a selector names at least one label"))
+		emptyLabels := investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{
+			MatchLabels: map[string]string{}}})
+		Expect(k8sClient.Create(ctx, emptyLabels)).To(
+			refusedWith("spec.resultSelector", "a selector names at least one label"))
 		createObject(investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{
 			MatchLabels: map[string]string{"fleet.vexplain.bedag.ch/cluster": "prod"}}}))
 		createObject(investigation(v1alpha1.InvestigationSpec{}))

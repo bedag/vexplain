@@ -143,10 +143,7 @@ spec:
   playbookRef: {name: container-cves}
   resultSelector:
     matchLabels:
-      fleet.vexplain.bedag.ch/cluster: prod
-  matchConditions:
-  - name: this-cve
-    expression: case.finding.vulnerabilityID == "CVE-2026-0001"
+      finding.vexplain.bedag.ch/vulnerabilityID: CVE-2026-0001
   trigger:
     type: Once                                  # Once | Schedule | Continuous
   state: Disabled                               # Enabled | Disabled
@@ -165,9 +162,10 @@ spec:
   kubectl patch investigation cve-2026-0001 -n team-a --type merge -p '{"spec":{"state":"Enabled"}}'
   ```
 
-- **`resultSelector`** picks the playbook's results that the Investigation reads, by their labels, so it selects cases
-  from those results only. An empty selector is refused, since it would pick everything. Without one, every result of
-  the playbook is read.
+- **`resultSelector`** picks cases by the labels of the playbook's results. A case is picked when one of its
+  results carries the labels, and is then read whole, with its results elsewhere too, so `status.impact` counts them
+  all. A broad selector, such as a cluster's label, picks most cases and costs one read per picked case in each pass.
+  An empty selector is refused, since it would pick everything. Without one, every result of the playbook is read.
 - **`trigger`:** `Once` selects once. `Schedule` selects again at each time of a five-field cron expression, in UTC.
   `Continuous` keeps selecting as cases open.
 - **`maxCases`** caps the cases that it hands out: in all for `Once` and `Continuous`, per run for `Schedule`. Each

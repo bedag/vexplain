@@ -67,8 +67,9 @@ func (e SelectorError) Unwrap() error { return e.error }
 // each read whole by ReadCase; without one, the cases of every result of pb. Then pb's and inv's conditions narrow
 // them.
 //
-// shortcut: one list per picked case, with no cap; a broad NotIn or DoesNotExist selector picks many cases and so
-// makes many lists, so batch the reads by subject, or cap the picks, once such a selector shows in the hub's load.
+// shortcut: one list per picked case, with no cap; any broad selector, such as a cluster's label or a NotIn or
+// DoesNotExist, picks many cases and so makes many lists; past a cap, read the playbook's results once and keep the
+// picked cases' names.
 func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *configv1alpha1.Playbook,
 	inv *triagev1alpha1.Investigation) (Selection, error) {
 	groups := cases.NewGroups(pb.Name)
@@ -175,8 +176,8 @@ func selectCases(ctx context.Context, reader evidence.Reader, pb *configv1alpha1
 
 // readsFinding says whether one of the conditions' expressions names the case's finding.
 //
-// shortcut: a text search, which reads a finding that an expression names only in a string as well; it costs a read of the
-// finding's record where none is needed, and is exact where it matters, since no expression reads the finding without
+// shortcut: a text search, which reads a finding that an expression names only in a string as well; it costs a read of
+// the finding's record where none is needed, and is exact where it matters, since no expression reads the finding without
 // naming it.
 func readsFinding(conditions []configv1alpha1.MatchCondition) bool {
 	for _, c := range conditions {
