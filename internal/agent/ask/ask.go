@@ -16,8 +16,9 @@ limitations under the License.
 
 // Package ask binds a person's yes to what they were asked. Before vexplain-mcp writes in a person's name, it asks the
 // person in their own client, and the client sends the answer back with a state that the server signed when it asked.
-// The state names the person, the tool and what the question was about, and holds for ten minutes; a yes that led to a
-// write is remembered for as long, so that a client that repeats it gets the first answer and nothing is written twice.
+// The state names the person, the tool and what the question was about, and holds for ten minutes; what each answer led
+// to, a write, a failed write or a no, is remembered for as long, so that a client that repeats it gets the first
+// answer and nothing is written twice, nor after a no.
 package ask
 
 import (

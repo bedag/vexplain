@@ -40,12 +40,15 @@ const (
 	command   = "kubectl create -f -"
 	alice     = "idp:alice"
 	slowWrite = 200 * time.Millisecond
+	// confirmKey is the key of the question, and of the person's answer.
+	confirmKey = "confirm"
 )
 
 // writes counts what the tool of writing wrote, and makes its writes fail after they wrote while failing is set.
 type writes struct {
 	atomic.Int32
 	failing atomic.Bool
+	changed atomic.Bool // changes the question without a write
 }
 
 // writing serves a people's tool that asks before it writes, and returns what it wrote. Its question holds the count
@@ -60,7 +63,7 @@ func writing(t *testing.T) (*mcpservertest.Served, *writes) {
 				return ask.Question{
 					Lines: [3]string{"Start an investigation of 12 cases.", fmt.Sprintf("Written %d times before.", n),
 						"Note: only images that serve HTTP/2."},
-					About: fmt.Appendf([]byte(manifest), "%d\n", n),
+					About: fmt.Appendf([]byte(manifest), "%d %t\n", n, w.changed.Load()),
 				}, nil
 			}, manifest, command, func(context.Context) (any, error) {
 				time.Sleep(slowWrite) // so that a call sent at once arrives while the first writes
@@ -84,7 +87,7 @@ func answeredAtOnce(t *testing.T, session *mcp.ClientSession, action string, sta
 	for i, state := range states {
 		wg.Go(func() {
 			results[i], errs[i] = session.CallTool(t.Context(), &mcp.CallToolParams{Name: writeTool, RequestState: state,
-				InputResponses: mcp.InputResponseMap{"confirm": &mcp.ElicitResult{Action: action}}})
+				InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: action}}})
 		})
 	}
 	wg.Wait()
@@ -117,7 +120,7 @@ func question(t *testing.T, session *mcp.ClientSession) (string, string) {
 	require.True(t, result.NeedsInput(), "the call asks")
 	require.Empty(t, result.Content)
 	require.NotEmpty(t, result.RequestState)
-	confirm, ok := result.InputRequests["confirm"].(*mcp.ElicitParams)
+	confirm, ok := result.InputRequests[confirmKey].(*mcp.ElicitParams)
 	require.True(t, ok, "the question is an elicitation")
 	return confirm.Message, result.RequestState
 }
@@ -126,7 +129,7 @@ func question(t *testing.T, session *mcp.ClientSession) (string, string) {
 func answered(t *testing.T, session *mcp.ClientSession, action, state string) (*mcp.CallToolResult, string) {
 	t.Helper()
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: writeTool, RequestState: state,
-		InputResponses: mcp.InputResponseMap{"confirm": &mcp.ElicitResult{Action: action}}})
+		InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: action}}})
 	require.NoError(t, err)
 	if result.NeedsInput() {
 		return result, ""
@@ -191,7 +194,7 @@ func TestTwoYesesToOneQuestionWriteOnce(t *testing.T) {
 	for _, r := range results {
 		if r.NeedsInput() {
 			asked++
-			require.Contains(t, r.InputRequests["confirm"].(*mcp.ElicitParams).Message, "Written 1 times before.")
+			require.Contains(t, r.InputRequests[confirmKey].(*mcp.ElicitParams).Message, "Written 1 times before.")
 		}
 	}
 	require.Equal(t, 1, asked, "one yes writes, the other is asked again")
@@ -224,6 +227,22 @@ func TestDeclinedAndClosedWriteNothing(t *testing.T) {
 		_, yes := answered(t, session, "accept", state)
 		require.Equal(t, text, yes, "a yes after a no with the same state")
 	}
+	require.Zero(t, writes.Load())
+}
+
+func TestANoToAChangedQuestionIsSpentToo(t *testing.T) {
+	s, writes := writing(t)
+	session := asks(t, s, alice, "decline", "", nil)
+	_, state := question(t, session)
+
+	writes.changed.Store(true)
+	result, text := answered(t, session, "decline", state)
+	require.False(t, result.NeedsInput(), "a no to a changed question isn't asked again")
+	require.Contains(t, text, "nothing was written")
+
+	writes.changed.Store(false)
+	_, yes := answered(t, session, "accept", state)
+	require.Equal(t, text, yes, "the same state with a yes, once the question is as asked again")
 	require.Zero(t, writes.Load())
 }
 

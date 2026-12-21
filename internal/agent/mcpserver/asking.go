@@ -65,8 +65,8 @@ type spent struct {
 // The question is read again, the state checked and the write made one call at a time, so that what a write changes
 // is seen by the next. A state that isn't the caller's own for the tool, or is too old, is asked anew, so nobody's
 // answer is taken for another's. An answer counts once: what it led to is remembered, and a repeat of it, also one
-// after the write changed the question, gets that answer again. Only when its answer is unspent does a changed
-// question ask anew.
+// after the write changed the question, gets that answer again. A no is spent whatever the question is now; a yes to a
+// changed question, unspent, asks anew.
 func (s *Server) asking(ctx context.Context, request *mcp.CallToolRequest, who identity.Caller, tool string,
 	question func(context.Context) (ask.Question, error), manifest, command string,
 	write func(context.Context) (any, error)) (*mcp.CallToolResult, error) {
@@ -111,14 +111,15 @@ func (s *Server) answered(ctx context.Context, state, action string, who identit
 		again := earlier.result // a copy each time: the SDK marks the result it sends
 		return &again, nil
 	}
-	if checked != nil {
-		return s.asks(who, tool, q), nil
-	}
 	if action != accepted {
-		// A no is spent too, so that the same state with a yes later writes nothing.
+		// A no is spent too, also to a question that has changed since, so that the same state with a yes later
+		// writes nothing, whatever the question is by then.
 		result := s.result(ctx, unwritten{Note: declined}, nil)
 		s.asker.Spend(state, spent{result: *result})
 		return result, nil
+	}
+	if checked != nil {
+		return s.asks(who, tool, q), nil
 	}
 	written, err := write(ctx)
 	if err != nil {
