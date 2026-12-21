@@ -179,9 +179,21 @@ func inside(table evidenceschema.Table, j, within int) bool {
 func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 	now := time.Now()
 	records, beats := searched(t, now)
+	// The hub judges freshness when it answers and the walk at now: a grace of ten minutes, not one, keeps the fresh
+	// collectors fresh while the sweep runs on a slow runner under the race detector, and cluster-c's silent.
+	for i := range beats {
+		beats[i].GraceSeconds = int32((10 * time.Minute).Seconds())
+	}
 	_, st := served(t, records, beats, nil)
 	tables := walkedTables(beats)
-	seen, asked := 0, 0
+	// The sweep runs in one goroutine, where the race detector finds nothing and only slows SQLite: under it, every
+	// 7th selector is checked, which walks through every value, operator and namespace as the others change, and the
+	// whole sweep runs without it.
+	stride := 1
+	if underRace {
+		stride = 7
+	}
+	seen, asked, selectors := 0, 0, 0
 	for _, evidenceType := range slices.Sorted(maps.Keys(tables)) {
 		table := tables[evidenceType]
 		searches := searchesOf(records, evidenceType, table)
@@ -194,6 +206,9 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 				for _, value := range slices.Sorted(maps.Keys(s.values)) {
 					for _, op := range []string{"=", "!="} {
 						for _, namespace := range []string{"", teamA} {
+							if selectors++; selectors%stride != 0 {
+								continue
+							}
 							eachTerm := ""
 							if each > 0 {
 								eachTerm = "each=" + table.Lists[each].Path
@@ -213,8 +228,8 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 			}
 		}
 	}
-	require.Greater(t, asked, 1000)
-	require.Greater(t, seen, 1000)
+	require.Greater(t, asked*stride, 1000)
+	require.Greater(t, seen*stride, 1000)
 
 	vulnerabilities := "type=" + sdkevidence.TypeVulnerablePackages + ",each=vulnerabilities,data.vulnerabilities."
 	idsOf := func(selector string) []any {
