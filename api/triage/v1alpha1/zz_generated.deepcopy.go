@@ -454,6 +454,11 @@ func (in *InvestigationReference) DeepCopy() *InvestigationReference {
 func (in *InvestigationSpec) DeepCopyInto(out *InvestigationSpec) {
 	*out = *in
 	out.PlaybookRef = in.PlaybookRef
+	if in.ResultSelector != nil {
+		in, out := &in.ResultSelector, &out.ResultSelector
+		*out = new(v1.LabelSelector)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.MatchConditions != nil {
 		in, out := &in.MatchConditions, &out.MatchConditions
 		*out = make([]configv1alpha1.MatchCondition, len(*in))
