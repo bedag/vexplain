@@ -546,8 +546,8 @@ such as `packages.name`. An author who wants a better table adds three keywords 
   apart. Call a package's name `Package`, not `Name`.
 - **A subject's name is a field that you mark, once in the record itself.** An image's key is its digest, so presence
   marks `references`, the image as its pods write it, and every row about the image starts with that text.
-- **A change of titles or marks makes no row again.** A change of a field's path or form does, as it does for
-  every schema.
+- **A change of titles, `x-vexplain-wide` or `x-vexplain-subject-name` makes no row again.** A change of a field's
+  path or form does, as it does for every schema, and so does `x-vexplain-detail`, which takes a field out of the table.
 - **The marks for models, `x-vexplain-withheld` and `x-vexplain-detail`,** are those above. A row leaves out a detail,
   and a withheld field unless the caller may read `evidencerows/withheld`.
 
@@ -802,8 +802,9 @@ maximum age.
 
 - It introduces `vexplain.bedag.ch/Image`, keyed by the digest of the image that runs, with the scope `Fleet`, and
   delivers one presence record about each digest that runs in the scope: the repositories that it was pulled from, its
-  `references` (the image as its pods write it, name and tag without the digest, sorted), and each workload that runs it, with its pods, their nodes and the platforms that the nodes' labels give, as `os/arch`
-  without a variant, and the labels that the owner attribution allows.
+  `references` (the image as its pods write it, name and tag without the digest, sorted), and each workload that runs
+  it, with its pods, their nodes and the platforms that the nodes' labels give, as `os/arch` without a variant, and the
+  labels that the owner attribution allows.
 - The resources of a record are the workloads, of the kinds that `evidence.WorkloadKinds` lists. A pod whose
   controller is of another kind is named itself.
 - A record names 4096 resources at most, the SDK's limit. The record of an image that more workloads run names the
@@ -828,9 +829,9 @@ maximum age.
 
 - It delivers a record about each ConfigMap in the scope, which lists each key whose value matches a known credential
   format, by the IDs of the rules of gitleaks' default configuration that matched, or whose name alone looks like a
-  credential's, with the workloads that read the key and how, through `env`, `envFrom` or a volume. Its resources are
-  the ConfigMap and those workloads. Its coverage is the share of the ConfigMap's keys that it read: it doesn't read
-  `binaryData`.
+  credential's, with the workloads that read the key, each with its namespace, and how, through `env`, `envFrom` or a
+  volume. Its resources are the ConfigMap and those workloads. Its coverage is the share of the ConfigMap's keys that it
+  read: it doesn't read `binaryData`.
 - It replaces each value by the IDs of the rules that matched as soon as it reads the value, and keeps no value.
 - It decodes values as gitleaks' command does, to a depth of 5, and scans each key with its value, as `key=value`.
 - A clean pass means that nothing was found, not that no credential is there: gitleaks' default rules miss some
