@@ -76,6 +76,10 @@ var errStopped = errors.New("the rows have stopped")
 // with the declarations at the start of each change, and makes the rows of every record that was made with other fields
 // again, which the file itself names. Those are no notes, so that no other type waits for them; a wait for the type
 // itself looks in its snapshot whether its rows are whole.
+//
+// The indexes come last: once the file holds every note and no record waits to be made again, the worker makes the
+// indexes that the tables lack, one in each change, and takes the noted records first again between two of them. A
+// wait for a type looks in its snapshot whether its indexes are there too.
 type follower struct {
 	store    store.Store
 	open     func(context.Context) (*file, error)
@@ -104,6 +108,8 @@ type follower struct {
 	// how many records it holds whose rows were made with other fields.
 	alignedFile, alignedDecl uint64
 	stale                    int
+	// The file and the declarations' version whose tables, as the last change that went through left them, lack no index.
+	indexedFile, indexedDecl uint64
 
 	// The reader's own.
 	asked []chan mark       // the waiters that it answers once it has taken in everything up to the store's version
@@ -511,6 +517,11 @@ func (f *follower) work(ctx context.Context) {
 					return err
 				}
 			}
+			if w.index && !changed {
+				made, err := b.index(w.types)
+				w.indexed = !made
+				return err
+			}
 			if !changed && !w.fresh && w.stale == 0 {
 				return nil
 			}
@@ -549,10 +560,13 @@ type work struct {
 	version uint64              // of the declarations' types
 	stale   int                 // the records made with other fields, before the change and, once it went through, after
 	fresh   bool                // the first change on its file to go through: a stopped remake may have left records
+	index   bool                // it makes an index in place of rows, as nothing else waits
+	indexed bool                // once it went through: the tables lack no index
 }
 
-// take waits until records wait, or the tables differ from the declarations, and a file is open, and takes up to a
-// batch of the records; its file is nil once ctx ends.
+// take waits until records wait, or the tables differ from the declarations or may lack an index, and a file is open,
+// and takes up to a batch of the records; its file is nil once ctx ends. An index waits until the file holds every
+// note of a store that it was compared with, and no record waits to be made again, so that it comes after a fill.
 func (f *follower) take(ctx context.Context) work {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -571,10 +585,13 @@ func (f *follower) take(ctx context.Context) work {
 				f.signal() // a place left behind by a record noted again may have gone, and done risen
 			}
 			types, version := f.decl.shapes()
-			if len(f.taken) > 0 || f.stale > 0 || f.alignedFile != f.gen || f.alignedDecl != version {
+			aligned := f.alignedFile == f.gen && f.alignedDecl == version
+			index := len(f.taken) == 0 && f.stale == 0 && aligned && f.listed &&
+				(f.indexedFile != f.gen || f.indexedDecl != version)
+			if len(f.taken) > 0 || f.stale > 0 || !aligned || index {
 				f.using++
 				return work{file: f.file, gen: f.gen, records: slices.Clone(f.taken), types: types, version: version,
-					stale: f.stale, fresh: f.alignedFile != f.gen}
+					stale: f.stale, fresh: f.alignedFile != f.gen, index: index}
 			}
 		}
 		changed := f.changed
@@ -625,6 +642,9 @@ func (f *follower) settle(w work, err error) {
 		f.full = nil
 		if w.gen == f.gen {
 			f.alignedFile, f.alignedDecl, f.stale = w.gen, w.version, w.stale
+			if w.indexed {
+				f.indexedFile, f.indexedDecl = w.gen, w.version
+			}
 		}
 	} else {
 		// A record noted again meanwhile has a later place, which its earlier one stands for.
@@ -645,10 +665,10 @@ func (f *follower) settle(w work, err error) {
 
 // wait waits until the file holds everything that the store held when wait was called, and returns a snapshot of it,
 // taken before anything else changes it. The snapshot also holds every row of types, in the tables of the fields that
-// the caller read: where the declarations' fields of one differ from those, its error at once is a Timeout that asks to
-// try again. After patience, its error is a Timeout that asks to try again in a second and says how many records are
-// left; with a full file, it says so at once. While no file is open because it can't be, its error says why at once,
-// and names the file's path.
+// the caller read, with their indexes: where the declarations' fields of one differ from those, its error at once is a
+// Timeout that asks to try again. After patience, its error is a Timeout that asks to try again in a second and says
+// how many records are left, or that the indexes are being made; with a full file, it says so at once. While no file
+// is open because it can't be, its error says why at once, and names the file's path.
 func (f *follower) wait(ctx context.Context, types ...declared) (*sql.Tx, error) {
 	timer := time.NewTimer(f.patience)
 	defer timer.Stop()
@@ -770,9 +790,12 @@ func (f *follower) done() uint64 {
 	return f.seq
 }
 
-// late is wait's error after its patience.
+// late is wait's error after its patience. While no record waits, what a wait waits for is an index.
 func (f *follower) late() error {
 	n, _ := f.behind()
+	if n == 0 {
+		return apierrors.NewTimeoutError("the rows' indexes are being made", 1)
+	}
 	return apierrors.NewTimeoutError(fmt.Sprintf("the rows wait for %d of the hub's records", n), 1)
 }
 

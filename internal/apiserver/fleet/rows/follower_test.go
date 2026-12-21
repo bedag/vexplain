@@ -349,15 +349,19 @@ func corrupt(t *testing.T, path string) {
 	corruptAfter(t, path, 1)
 }
 
-// corruptAfter overwrites every page of the file at path after its first pages, once its log is in it.
+// corruptAfter overwrites every page of the file at path after its first pages, once its log is in it: the follower
+// may still be making indexes, which holds the log until it ends.
 func corruptAfter(t *testing.T, path string, pages int64) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
-	var busy, logged, moved int
-	require.NoError(t, db.QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logged, &moved))
+	require.Eventually(t, func() bool {
+		var busy, logged, moved int
+		require.NoError(t, db.QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logged,
+			&moved))
+		return busy == 0
+	}, 10*time.Second, 10*time.Millisecond)
 	require.NoError(t, db.Close())
-	require.Zero(t, busy)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Greater(t, info.Size(), int64(4*pageSize))

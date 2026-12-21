@@ -81,8 +81,9 @@ const logSize = 64 << 20
 //
 // The file keeps a write-ahead log, so that readers never wait for the writer, and syncs it only at checkpoints: a
 // power loss may lose the last changes, never break the file unnoticed. Its temporary files stay on disk, not in
-// memory as the store's do, since a sort of millions of rows would take hundreds of megabytes there. SQLite puts them
-// in the folder that SQLITE_TMPDIR names, which the hub's deployment sets to the file's own, as its root is read-only.
+// memory as the store's do (temp_store), since a sort of millions of rows, as an index's, would take hundreds of
+// megabytes there. SQLite puts them in the folder that SQLITE_TMPDIR names, which the hub's deployment sets to the
+// file's own, as its root is read-only.
 //
 // The size given to openFile bounds the file, not its log. The log holds what changed since its last checkpoint that
 // no snapshot held back: at least the largest transaction, such as an index made after a fill, and while snapshots
@@ -111,7 +112,7 @@ func openFile(ctx context.Context, path string, maxBytes int64, madeBy string) (
 }
 
 func open(ctx context.Context, path string, maxBytes int64, madeBy string) (*file, error) {
-	dsn := "file:" + path + "?_pragma=busy_timeout(10000)"
+	dsn := "file:" + path + "?_pragma=busy_timeout(10000)&_pragma=temp_store(FILE)"
 	write, err := sql.Open("sqlite", dsn+"&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"+
 		fmt.Sprintf("&_pragma=journal_size_limit(%d)", logSize)+
 		fmt.Sprintf("&_pragma=max_page_count(%d)", max(maxBytes/pageSize, 1))+
@@ -340,6 +341,69 @@ func (b *batch) row(typeID, id int64, w row) error {
 // listTable names the table of a type's list by their numbers.
 func listTable(typeID int64, list int) string { return fmt.Sprintf("l%d_%d", typeID, list) }
 
+// indexName names the index of a field of a type's list by their numbers.
+func indexName(typeID int64, list, field int) string {
+	return fmt.Sprintf("x%d_%d_%d", typeID, list, field)
+}
+
+// lacking returns the indexes that the tables of d, the type numbered id, lack in tx, by name, with the statement that
+// makes each, in the order of the lists and their fields. Each field that holds one value has one, on its value and
+// over the rows that have one, which is the expression and the condition that a search by the field states.
+func lacking(ctx context.Context, tx *sql.Tx, id int64, d declared) (names, statements []string, err error) {
+	have := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'index' AND name GLOB ?`,
+		fmt.Sprintf("x%d_*", id))
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return nil, nil, err
+		}
+		have[name] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, nil, err
+	}
+	for j, l := range d.table.Lists {
+		for i, field := range l.Fields {
+			if name := indexName(id, j, i); field.Form == evidenceschema.One && !have[name] {
+				names = append(names, name)
+				statements = append(statements, fmt.Sprintf(`CREATE INDEX %s ON %s (json_extract(c%d, '$'))
+					WHERE c%d IS NOT NULL`, name, listTable(id, j), i, i))
+			}
+		}
+	}
+	return names, statements, nil
+}
+
+// index makes one index that the tables of types lack, the declared types by name; made: it made one, and others may
+// still lack. A type's indexes come after its rows, since a fill into tables without them is several times faster.
+func (b *batch) index(types map[string]declared) (made bool, err error) {
+	for _, name := range slices.Sorted(maps.Keys(types)) {
+		d := types[name]
+		if d.fingerprint == "" {
+			continue
+		}
+		var id int64
+		if err := b.tx.QueryRowContext(b.ctx, `SELECT id FROM types WHERE name = ?`, name).Scan(&id); err != nil {
+			return false, err
+		}
+		_, statements, err := lacking(b.ctx, b.tx, id, d)
+		if err != nil {
+			return false, err
+		}
+		if len(statements) == 0 {
+			continue
+		}
+		_, err = b.tx.ExecContext(b.ctx, statements[0])
+		return err == nil, err
+	}
+	return false, nil
+}
+
 // align makes the file's tables those of want, the declared types by name: it makes the tables of a type that is new,
 // or whose fields changed, and drops those of one that nothing declares. The records of a type whose tables it makes
 // again lose their rows, and wait to be made again. changed: it changed a type.
@@ -465,12 +529,15 @@ func (b *batch) unmade(limit int) (names []string, count int, err error) {
 }
 
 // whole says whether the snapshot tx holds every row of each of types, in the tables of the fields that it was read
-// with: the file's tables of it are those of its fingerprint, and each record of it was made with them. A type that
-// has no table has none in the file either.
+// with, and their indexes: the file's tables of it are those of its fingerprint, each record of it was made with them,
+// and none of its indexes lacks. A type that has no table has none in the file either.
 func whole(ctx context.Context, tx *sql.Tx, types []declared) (bool, error) {
 	for _, d := range types {
-		var have string
-		err := tx.QueryRowContext(ctx, `SELECT fingerprint FROM types WHERE name = ?`, d.name).Scan(&have)
+		var (
+			id   int64
+			have string
+		)
+		err := tx.QueryRowContext(ctx, `SELECT id, fingerprint FROM types WHERE name = ?`, d.name).Scan(&id, &have)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
@@ -480,6 +547,9 @@ func whole(ctx context.Context, tx *sql.Tx, types []declared) (bool, error) {
 		var other bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records WHERE type = ? AND fields <> ?)`,
 			d.name, d.fingerprint).Scan(&other); err != nil || other {
+			return false, err
+		}
+		if names, _, err := lacking(ctx, tx, id, d); err != nil || len(names) > 0 {
 			return false, err
 		}
 	}

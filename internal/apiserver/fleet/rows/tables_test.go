@@ -25,12 +25,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -545,8 +547,9 @@ func TestAStartEndsARemakeThatStopped(t *testing.T) {
 	require.NoError(t, tx.Rollback())
 	stop()
 
-	// What the change that made the type's tables anew leaves before the remake's first batch.
-	db, err := sql.Open("sqlite", path)
+	// What the change that made the type's tables anew leaves before the remake's first batch. The first follower may
+	// have stopped in the middle of an index, whose rollback ends after it.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `UPDATE records SET fields = '' WHERE type = ?`, sdkevidence.TypeSBOM)
 	require.NoError(t, err)
@@ -560,4 +563,140 @@ func TestAStartEndsARemakeThatStopped(t *testing.T) {
 	requirePackages(t, t, tx, d, sbomNames(records))
 	waiting, _ := f.behind()
 	require.Zero(t, waiting)
+}
+
+// indexesOfType counts the indexes that the snapshot holds of the type numbered id.
+func indexesOfType(t *testing.T, tx *sql.Tx, id int64) int {
+	t.Helper()
+	var n int
+	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_schema WHERE type = 'index'
+		AND name GLOB ?`, fmt.Sprintf("x%d_*", id)).Scan(&n))
+	return n
+}
+
+// singleFields counts the fields of tb that hold one value.
+func singleFields(tb evidenceschema.Table) int {
+	n := 0
+	for _, l := range tb.Lists {
+		for _, f := range l.Fields {
+			if f.Form == evidenceschema.One {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestASearchUsesAnIndex(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	f := follow(t, seeded(t, records, beats), filepath.Join(t.TempDir(), rowsFile))
+	sbomNow(t, f)
+	sbom, _ := f.decl.of(sdkevidence.TypeSBOM)
+	presence, _ := f.decl.of(sdkevidence.TypePresence)
+	tx, err := f.wait(t.Context(), sbom, presence)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	for _, search := range []struct {
+		d           declared
+		list, field string
+	}{
+		{sbom, packagesList, "packages.name"},               // a list of the record
+		{presence, "workloads.pods", "workloads.pods.name"}, // a list inside another
+	} {
+		id, ok := typeID(t, tx, search.d.name)
+		require.True(t, ok)
+		j := slices.IndexFunc(search.d.table.Lists, func(l evidenceschema.List) bool { return l.Path == search.list })
+		require.GreaterOrEqual(t, j, 0, search.list)
+		i := slices.IndexFunc(search.d.table.Lists[j].Fields, func(fl evidenceschema.Field) bool {
+			return fl.Path == search.field
+		})
+		require.GreaterOrEqual(t, i, 0, search.field)
+		rows, err := tx.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+hitsSQL(id, j, i), shop, shop)
+		require.NoError(t, err)
+		var plan []string
+		for rows.Next() {
+			var (
+				id, parent, unused int
+				detail             string
+			)
+			require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+			plan = append(plan, detail)
+		}
+		require.NoError(t, errors.Join(rows.Err(), rows.Close()))
+		require.Contains(t, strings.Join(plan, "\n"), "USING INDEX "+indexName(id, j, i), search.field)
+	}
+}
+
+// heldAfter is a store whose Gets after the first n wait until release closes.
+type heldAfter struct {
+	store.Store
+	n       atomic.Int64
+	release chan struct{}
+}
+
+func (h *heldAfter) Get(ctx context.Context, key store.Key) (store.Object, error) {
+	if h.n.Add(-1) < 0 {
+		select {
+		case <-h.release:
+		case <-ctx.Done():
+			return store.Object{}, ctx.Err()
+		}
+	}
+	return h.Store.Get(ctx, key)
+}
+
+func TestATypesIndexesComeAfterItsRows(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	for n := range 2 * batchSize { // so that the fill takes several changes
+		records = append(records, sbomOf(t, fmt.Sprintf("sha256:%064d", n), 100))
+	}
+	s := &heldAfter{Store: seeded(t, records, beats), release: make(chan struct{})}
+	s.n.Store(batchSize) // the fill's first change goes through, and its second waits
+	f := newTestFollower(s, filepath.Join(t.TempDir(), rowsFile), maxTestBytes)
+	f.patience = time.Minute // a wait that returns doesn't wait it out
+	start(t, f)
+
+	var during *sql.Tx
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		fl := f.file
+		f.mu.Unlock()
+		if fl == nil {
+			return false
+		}
+		tx, err := fl.snapshot(t.Context())
+		require.NoError(t, err)
+		if len(held(t, tx)) > 0 {
+			during = tx
+			return true
+		}
+		require.NoError(t, tx.Rollback())
+		return false
+	}, 10*time.Second, 10*time.Millisecond)
+	d, _ := f.decl.of(sdkevidence.TypeSBOM)
+	id, ok := typeID(t, during, d.name)
+	require.True(t, ok)
+	require.Equal(t, len(d.table.Lists), tablesOfType(t, during, id))
+	require.Less(t, len(held(t, during)), len(records), "the fill goes on")
+	require.Zero(t, indexesOfType(t, during, id), "no index while the type's tables are filled")
+	require.NoError(t, during.Rollback())
+
+	close(s.release)
+	tx, err := f.wait(t.Context(), d)
+	require.NoError(t, err)
+	require.Len(t, held(t, tx), len(records))
+	require.Equal(t, singleFields(d.table), indexesOfType(t, tx, id))
+	require.Positive(t, indexesOfType(t, tx, id))
+	require.NoError(t, tx.Rollback())
+
+	e := records[len(records)-1]
+	e.CoveragePercent = ptr.To[int32](50)
+	stored, err := s.Update(t.Context(), objectOf(t, &e))
+	require.NoError(t, err)
+	tx, err = f.wait(t.Context(), d)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.Equal(t, stored.ResourceVersion, held(t, tx)[e.Name].version)
+	require.Equal(t, singleFields(d.table), indexesOfType(t, tx, id), "a changed record drops no index")
+	require.ErrorContains(t, f.late(), "the rows' indexes are being made", "what a wait waits for once no record does")
 }
