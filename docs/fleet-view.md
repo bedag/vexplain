@@ -270,14 +270,16 @@ kube-apiserver refuses two entries with the same `issuer.url`. So if the platfor
 same issuer, the entry above can't simply be added. Adding `grafana` to the audiences of kubectl's entry is no way out:
 Grafana's tokens would then get kubectl's prefix, or none, and the prefix is what keeps them apart. Two ways keep it:
 
-- **A client or realm of Grafana's own.** If Grafana signs in through its own client in a realm of its own, its issuer
-  differs, and the entry above stands next to kubectl's. This is the plainer way, and the one to prefer: the two kinds
+- **An issuer of Grafana's own.** If Grafana signs in through a realm of its own (a second client in the same realm
+  keeps the same issuer, and its entry would be refused), its issuer differs, and the entry above stands next to
+  kubectl's. This is the plainer way, and the one to prefer: the two kinds
   of token can't be mistaken for each other. Keep Grafana's audience to itself.
 - **One entry with a mapping by claim.** Keep one entry for the issuer, and let `claimMappings.username.expression`
-  and `groups.expression` (CEL) give `grafana:` to a token by a claim that only Grafana's tokens have, such as `azp`
-  (the client that the token was issued to), and nothing to the others. This keeps the prefix only as long as the
-  expression is right and the claim can't be chosen by the person or by whoever edits a dashboard, so check it with
-  care.
+  and `groups.expression` (CEL) tell the tokens apart by `azp`, the client that the token was issued to. Grafana needs a
+  client of its own for this. The prefix must be the default: only kubectl's client, named in the expression, gets
+  bare names, and a token of any other client, or one without `azp`, gets `grafana:`. The mapping is only as safe as
+  the expression, and the claim must not be one that the person or an editor of a dashboard can choose, so check it
+  with care.
 
 A sketch of the second way (it has not been tried on kind):
 
@@ -292,14 +294,28 @@ jwt:
   claimMappings:
     username:
       expression: >-
-        ((has(claims.azp) && claims.azp == 'grafana') ? 'grafana:' : '') + claims.preferred_username
+        ((has(claims.azp) && claims.azp == 'kubectl') ? 'https://sso.example/realms/platform#' : 'grafana:')
+        + claims.preferred_username
     groups:
       expression: >-
-        claims.groups.map(g, ((has(claims.azp) && claims.azp == 'grafana') ? 'grafana:' : '') + g)
+        (has(claims.azp) && claims.azp == 'kubectl')
+        ? claims.groups.filter(g, !g.startsWith('grafana:'))
+        : claims.groups.map(g, 'grafana:' + g)
+  userValidationRules:
+  - expression: "!user.username.startsWith('system:')"
+    message: "names that start with system: are not for tokens of the identity provider"
+  - expression: "user.groups.all(g, !g.startsWith('system:'))"
+    message: "groups that start with system: are not for tokens of the identity provider"
 ```
 
+In this sketch kubectl's branch keeps what its `--oidc-*` flags gave: with no username prefix set, the flags put the
+issuer's URL and `#` before a name taken from a claim other than `email`, and no prefix before groups. Use the prefixes
+of your flags, so that the existing bindings to users go on working. It drops groups that start with `grafana:`, so a
+kubectl token can't claim Grafana's group, and the rules refuse any `system:` name or group from the identity provider.
+
 Either way, check it with `kubectl auth whoami`, using a token of Grafana's client, such as with `--token`: the name and
-the groups must start with `grafana:`.
+the groups must start with `grafana:`. Check the other way too: a token of kubectl's client must carry no `grafana:`
+name or group.
 
 A prefix keeps a token's names apart; it doesn't make the group a secret. Prefixed users still belong to
 `system:authenticated`, so keep that group bare of bindings that matter. Choose a prefix that no other authenticator of

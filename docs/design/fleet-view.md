@@ -393,10 +393,11 @@ subjects:
 
 **Left until the first deployment can try it,** since it depends on the site: the settings of the identity provider, of
 the kube-apiserver (an `AuthenticationConfiguration`) and of Grafana (its Infinity data source can pass on the person's
-OAuth token), and which group gets which role. One thing is known from the validation: the kube-apiserver takes one `jwt` entry for
-each issuer and reads the file with `--authentication-config`, in place of the `--oidc-*` flags. Where kubectl already
-signs in through the issuer, Grafana's tokens need a client or realm of their own, or a mapping by claim, to keep their
-prefix; the guide says how.
+OAuth token), and which group gets which role. One thing is known from the validation: the kube-apiserver takes one
+`jwt` entry for each issuer and reads the file with `--authentication-config`, in place of the `--oidc-*` flags. Where
+kubectl already signs in through the issuer, Grafana's tokens need an issuer of their own (a second client in the same
+realm keeps the issuer, and its entry would be refused), or a mapping by claim on one entry, which needs a client of
+their own; the guide says how.
 
 **These tokens need a prefix.** Grafana sends the person's token with whatever request a dashboard makes, and whoever
 may edit a dashboard chooses those requests. Without a prefix, the token has all the rights of the person who opens
