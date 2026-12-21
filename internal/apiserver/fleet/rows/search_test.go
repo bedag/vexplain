@@ -256,7 +256,8 @@ func TestASearchFindsWhatAPlainWalkFinds(t *testing.T) {
 }
 
 func TestValuesArentReadAsAnythingElse(t *testing.T) {
-	values := []string{`a'b`, quoted, `a%b`, `a_b`, `a\b`, `a,b`, `a=b`, "a\nb", "ab", "aXb", `a\\b`, `a''b`}
+	values := []string{`a'b`, quoted, `a%b`, `a_b`, `a\b`, `a,b`, `a=b`, "a\nb", "ab", "aXb", `a\\b`, `a''b`,
+		`a<b`, `a>b`, `a&b`}
 	items := make([]any, 0, len(values))
 	for _, v := range values {
 		items = append(items, map[string]any{"id": v, tagsField: []string{v}, attrsField: map[string]string{"k": v, v: "x"},
