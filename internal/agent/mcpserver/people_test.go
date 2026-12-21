@@ -85,7 +85,11 @@ const (
 )
 
 // teamA selects the Assessments that manyAssessments and judged add.
-const teamA = "team=a"
+const (
+	teamKey         = "team"
+	teamA           = teamKey + "=a"
+	vulnerabilityID = "vulnerabilityID"
+)
 
 // maxAnswer is what a client shows of an answer.
 const maxAnswer = 40000
@@ -572,7 +576,7 @@ func manyAssessments(n int) func(*mcpservertest.Setup) {
 	return func(c *mcpservertest.Setup) {
 		for i := range n {
 			c.Objects = append(c.Objects, &triagev1alpha1.Assessment{
-				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("extra-%03d", i), Labels: map[string]string{"team": "a"}},
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("extra-%03d", i), Labels: map[string]string{teamKey: "a"}},
 				Spec:       c.Assessment.Spec})
 		}
 	}
@@ -628,7 +632,7 @@ func TestVerdictsAreListedWithTheirStatus(t *testing.T) {
 // result returns a Result of the playbook about the image, for the finding, of the Deployment, with the outcome.
 func result(imageName, vulnerability string, outcome fleetv1alpha1.Outcome, deployment string) *fleetv1alpha1.Result {
 	ref := cases.Ref(triagev1alpha1.Subject{Group: imageGroup, Kind: imageKind, Name: imageName})
-	key := map[string]string{"vulnerabilityID": vulnerability}
+	key := map[string]string{vulnerabilityID: vulnerability}
 	r := &fleetv1alpha1.Result{
 		Playbook: mcpservertest.Playbook, Subject: ref, Finding: key, Outcome: outcome, Time: metav1.NewTime(mcpservertest.Start),
 		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
@@ -723,7 +727,7 @@ func judged(n int) func(*mcpservertest.Setup) {
 	return func(c *mcpservertest.Setup) {
 		for i := range n {
 			a := &triagev1alpha1.Assessment{
-				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("judged-%04d", i), Labels: map[string]string{"team": "a"}},
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("judged-%04d", i), Labels: map[string]string{teamKey: "a"}},
 				Spec:       c.Assessment.Spec}
 			a.Status.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeWarn, Message: longMessage,
 				Summary: "summary", Claims: make([]triagev1alpha1.Claim, 30)}
@@ -755,7 +759,7 @@ func TestListAssessmentsGivesShortRows(t *testing.T) {
 	require.Less(t, len(text), 40000)
 	row := rows[0].(map[string]any)
 	require.NotContains(t, row, "claims")
-	require.NotContains(t, row, "state")
+	require.Equal(t, "AwaitingVerdict", row["state"], "the case has two warns, and its proposal waits")
 	require.Contains(t, row["finding"], "quoted", "a finding's values are a collector's data")
 	require.Equal(t, "AwaitingVerdict", row["inForce"], "the first of them waits")
 	require.Equal(t, map[string]any{"quoted": strings.Repeat("m", 250)}, row["message"],
@@ -766,6 +770,36 @@ func TestListAssessmentsGivesShortRows(t *testing.T) {
 	claims := full["status"].(map[string]any)["proposal"].(map[string]any)["claims"].(map[string]any)["quoted"].([]any)
 	require.Len(t, claims, 30)
 	require.Equal(t, "claim "+strings.Repeat("c", 100), claims[0].(map[string]any)["text"])
+}
+
+func TestARowWhoseResultsCantBeReadHasNoState(t *testing.T) {
+	s := persons(t, judged(3), func(c *mcpservertest.Setup) {
+		previous := c.Options
+		c.Options = func(o *mcpserver.Options) {
+			previous(o)
+			o.Hub = deadHub{o.Hub}
+		}
+	})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments})
+	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+	require.Len(t, rows, 3)
+	for _, r := range rows {
+		require.NotContains(t, r, "state", "never a guess: a case without results would read as settled")
+		require.Contains(t, r, "inForce")
+	}
+}
+
+func TestARowWhoseCaseHasNoResultHasNoState(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		a := c.Assessment.DeepCopy()
+		a.Name, a.UID, a.Labels = "no-result", "", map[string]string{teamKey: "a"}
+		a.Spec.FindingKey = map[string]string{vulnerabilityID: "CVE-2026-9999"}
+		c.Objects = append(c.Objects, a)
+	})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments})
+	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+	require.Len(t, rows, 1)
+	require.NotContains(t, rows[0], "state")
 }
 
 func TestListAssessmentsKeepsThoseAwaitingAVerdict(t *testing.T) {
@@ -1132,7 +1166,7 @@ func TestAnOpenFindingsKeyIsQuotedAndItsRowsFit(t *testing.T) {
 	got := answer(t, s.Session(t, userOf(t)), listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
 	require.Zero(t, got["left"])
 	key := got["findings"].([]any)[0].(map[string]any)["findingKey"].(map[string]any)
-	require.Contains(t, key["quoted"], "vulnerabilityID")
+	require.Contains(t, key["quoted"], vulnerabilityID)
 }
 
 func TestASearchWithNoMatchGivesAnEmptyListAndNoNull(t *testing.T) {

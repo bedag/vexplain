@@ -324,7 +324,9 @@ func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error
 	}
 	rows := make([]assessmentRow, 0, min(len(read), limit))
 	for i := range read[:min(len(read), limit)] {
-		rows = append(rows, rowOf(&read[i]))
+		row := rowOf(&read[i])
+		row.State = s.stateOf(ctx, &read[i])
+		rows = append(rows, row)
 	}
 	rows, left := fit(rows, answerAround)
 	return struct {
@@ -332,6 +334,28 @@ func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error
 		Truncated   bool            `json:"truncated"`
 		Left        int             `json:"left"`
 	}{Assessments: rows, Truncated: len(read) > limit || more != "", Left: left}, nil
+}
+
+// stateOf returns which state of its case holds for a, or "" when the case's results can't be read or it has none: a
+// case without results would read as settled, which is a guess.
+//
+// shortcut: one list of the case's results per row, at most 200 small ones per call; cache by case when that shows.
+func (s *Server) stateOf(ctx context.Context, a *triagev1alpha1.Assessment) cases.State {
+	spec := a.Spec
+	groups := cases.NewGroups(spec.PlaybookRef.Name)
+	match := client.MatchingLabels(fleetv1alpha1.FindingLabels(spec.FindingKey))
+	match[fleetv1alpha1.LabelPlaybook] = spec.PlaybookRef.Name
+	match[fleetv1alpha1.LabelSubject] = cases.Ref(spec.Subject).LabelValue()
+	if err := fleetclient.ListResults(ctx, s.o.Hub, groups.Add, match); err != nil {
+		return ""
+	}
+	name := triagev1alpha1.CaseName(spec.PlaybookRef.Name, spec.Subject, spec.FindingKey)
+	for _, c := range groups.Cases() {
+		if c.Name() == name {
+			return cases.StateOf(c, a)
+		}
+	}
+	return ""
 }
 
 // listVerdicts returns the Verdicts with their status, as many as fit an answer, and how many it left out.
