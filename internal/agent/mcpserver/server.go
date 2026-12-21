@@ -32,11 +32,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -297,12 +299,41 @@ func withCase(schema []byte, more ...string) (json.RawMessage, error) {
 	return json.Marshal(object)
 }
 
+// Metadata is what a client that comes without a token is told, so that it can find where to sign in.
+type Metadata struct {
+	// Resource is the URL of /mcp as people reach it. The metadata's own URL is built from its origin.
+	Resource string
+	// Issuers are the authorization servers that a client may sign in at.
+	Issuers []string
+	// Scopes are what a client is told to ask for. They are advice: no token is refused for lacking one.
+	Scopes []string
+}
+
+// metadataPath is where the metadata of /mcp is served: the well-known path with the resource's own path after it.
+const metadataPath = "/.well-known/oauth-protected-resource/mcp"
+
 // Handler serves /mcp, stateless: every request carries a token for identity.AudienceMCP, which verify reviews. A
-// TokenReview returns no expiry, so a token without one is taken, and every request is reviewed anew.
-func (s *Server) Handler(verify auth.TokenVerifier) http.Handler {
+// TokenReview returns no expiry, so a token without one is taken, and every request is reviewed anew. With metadata,
+// a refusal names where the metadata is, and the metadata is served to anybody; without it, neither is.
+func (s *Server) Handler(verify auth.TokenVerifier, metadata *Metadata) http.Handler {
 	served := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{Stateless: true})
+	options := &auth.RequireBearerTokenOptions{AllowMissingExpiration: true}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(served))
+	if metadata != nil {
+		resource, err := url.Parse(metadata.Resource)
+		if err != nil {
+			// The flags are checked before this, so a bad URL is a bug of the caller.
+			panic(fmt.Sprintf("the resource %q is no URL: %v", metadata.Resource, err))
+		}
+		options.ResourceMetadataURL = resource.Scheme + "://" + resource.Host + metadataPath
+		mux.Handle("GET "+metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+			Resource:               metadata.Resource,
+			AuthorizationServers:   metadata.Issuers,
+			ScopesSupported:        metadata.Scopes,
+			BearerMethodsSupported: []string{"header"},
+		}))
+	}
+	mux.Handle("/mcp", auth.RequireBearerToken(verify, options)(served))
 	return mux
 }
 

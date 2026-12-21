@@ -46,7 +46,7 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 
 	require.NoError(t, flags.Parse(nil))
 	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
-		builtinRunner: builtinRunner}, o)
+		oauthScopes: "openid,profile", builtinRunner: builtinRunner}, o)
 }
 
 // Tokens and cases never travel in the clear: without a certificate vexplain-mcp stops before it asks the cluster for
@@ -120,5 +120,23 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 		default:
 			t.Errorf("the cache of %T has options that no test knows", object)
 		}
+	}
+}
+
+// A file of providers is useless without the URL that people reach /mcp by: it names the resource that a token is
+// asked for, and where a client finds out where to sign in.
+func TestTheFileNeedsTheExternalURL(t *testing.T) {
+	for name, external := range map[string]string{
+		"none": "", "http": "http://mcp.example/mcp", "relative": "/mcp", "other path": "https://mcp.example/other",
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := run(t.Context(), func() (*rest.Config, error) {
+				t.Error("the cluster's configuration is read before the flags are checked")
+				return nil, errors.New("no cluster")
+			}, options{certFile: "tls.crt", keyFile: "tls.key", operatorNamespace: operatorNamespace,
+				authenticationConfig: "providers.yaml", externalURL: external})
+
+			require.ErrorContains(t, err, "--external-url")
+		})
 	}
 }

@@ -24,7 +24,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -74,6 +76,11 @@ type options struct {
 	authorityFile     string
 	operatorNamespace string
 	builtinRunner     string
+	// authenticationConfig is the file of the identity providers that people sign in with, and externalURL the URL
+	// of /mcp as they reach it; oauthScopes are the scopes that a client is told to ask for, comma-separated.
+	authenticationConfig string
+	externalURL          string
+	oauthScopes          string
 }
 
 func (o *options) addFlags(flags *flag.FlagSet) {
@@ -88,6 +95,13 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"holds the ConfigMaps of instructions, the Secrets of the MCP servers' headers and vexplain's own runner.")
 	flags.StringVar(&o.builtinRunner, "builtin-runner", "vexplain-agent",
 		"The ServiceAccount of vexplain's own runner, in the operator's namespace.")
+	flags.StringVar(&o.authenticationConfig, "authentication-config", "", "The file of the identity providers that "+
+		"people sign in with, in the format of the API server's AuthenticationConfiguration. Without it, only "+
+		"Kubernetes ServiceAccounts are taken.")
+	flags.StringVar(&o.externalURL, "external-url", "", "The URL of /mcp as people reach it, such as "+
+		"https://vexplain-mcp.example/mcp. Required with --authentication-config.")
+	flags.StringVar(&o.oauthScopes, "oauth-scopes", "openid,profile", "The scopes, comma-separated, that a client is "+
+		"told to ask the identity provider for. No token is refused for lacking one.")
 }
 
 func main() {
@@ -152,6 +166,13 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	case o.operatorNamespace == "":
 		return errors.New("--operator-namespace is empty")
 	}
+	if o.authenticationConfig != "" {
+		if external, err := url.Parse(o.externalURL); err != nil || external.Scheme != "https" || external.Host == "" ||
+			external.Path != "/mcp" {
+			return errors.New("--external-url must be the https URL of /mcp, such as https://vexplain-mcp.example/mcp, " +
+				"with --authentication-config")
+		}
+	}
 	restConfig, err := config()
 	if err != nil {
 		return fmt.Errorf("read the cluster's configuration: %w", err)
@@ -214,14 +235,23 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	if err := mgr.Add(certificate); err != nil {
 		return fmt.Errorf("add the watcher of the serving certificate: %w", err)
 	}
-	// The server serves /mcp to a request with a token and knows no other path.
+	var providers *identity.Providers
+	var metadata *mcpserver.Metadata
+	if o.authenticationConfig != "" {
+		if providers, err = identity.LoadProviders(ctx, o.authenticationConfig); err != nil {
+			return fmt.Errorf("read the identity providers: %w", err)
+		}
+		metadata = &mcpserver.Metadata{Resource: o.externalURL, Issuers: providers.Issuers(),
+			Scopes: strings.Split(o.oauthScopes, ",")}
+	}
+	// The server serves /mcp to a request with a token, and the metadata of where to sign in to anybody.
 	if err := mgr.Add(&serving.Server{
 		Name:        "mcp",
 		Address:     o.bindAddress,
 		Informers:   mgr.GetCache(),
 		Cached:      cached,
 		Certificate: certificate.GetCertificate,
-		Handler:     server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP, nil)),
+		Handler:     server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP, providers), metadata),
 	}); err != nil {
 		return fmt.Errorf("add the server: %w", err)
 	}

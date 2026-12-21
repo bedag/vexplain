@@ -3,6 +3,9 @@
 # Kubernetes rights allow. vexplain-mcp serves HTTPS alone, so the controller must speak HTTPS to the Service and be
 # told so; the annotation below is ingress-nginx's. Use your own host name and ingress class.
 #
+# With --authentication-config, a client finds where to sign in at the metadata beside /mcp, which it asks for without
+# a token: route the second path too, and give --external-url the URL of /mcp on this host.
+#
 # apiVersion: networking.k8s.io/v1
 # kind: Ingress
 # metadata:
@@ -21,6 +24,13 @@
 #     http:
 #       paths:
 #       - path: /mcp
+#         pathType: Exact
+#         backend:
+#           service:
+#             name: mcp
+#             port:
+#               name: https
+#       - path: /.well-known/oauth-protected-resource/mcp
 #         pathType: Exact
 #         backend:
 #           service:

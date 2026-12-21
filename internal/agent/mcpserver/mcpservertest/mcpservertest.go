@@ -254,7 +254,7 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 	if setup.Options != nil {
 		setup.Options(&options)
 	}
-	server := httptest.NewTLSServer(mcpserver.New(options).Handler(s.verify))
+	server := httptest.NewTLSServer(mcpserver.New(options).Handler(s.verify, nil))
 	t.Cleanup(server.Close)
 	s.URL, s.HTTP = server.URL+"/mcp", server.Client()
 	return s
