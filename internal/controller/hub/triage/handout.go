@@ -27,7 +27,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -38,8 +37,8 @@ import (
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	agentprofile "github.com/bedag/vexplain/internal/agent/profile"
+	"github.com/bedag/vexplain/internal/agent/selection"
 	"github.com/bedag/vexplain/internal/conditions"
-	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
 )
@@ -225,23 +224,20 @@ func (r *assessments) ready(ctx context.Context, profileName string) (*configv1a
 
 // ordered returns the queued Assessments in the order of cases.Order, by their cases as the hub's results count them
 // now. A case that has no results left counts none, and goes last among those with warns.
+//
+// shortcut: one list of results per queued case, none of any other subject's; a queue of thousands of cases costs as
+// many lists each time the queue is longer than the room, so cache the counts when that shows in the hub's load.
 func (r *assessments) ordered(ctx context.Context, queued []*triagev1alpha1.Assessment) (
 	[]*triagev1alpha1.Assessment, error) {
 	byName := make(map[string]cases.Case, len(queued))
-	read := map[string]bool{}
 	for _, a := range queued {
-		pb := a.Spec.PlaybookRef.Name
-		if read[pb] {
-			continue
+		c := cases.Case{Playbook: a.Spec.PlaybookRef.Name, Subject: a.Spec.Subject, FindingKey: a.Spec.FindingKey}
+		groups := cases.NewGroups(c.Playbook)
+		if err := selection.ReadCase(ctx, r.opts.Hub, groups, c); err != nil {
+			return nil, err
 		}
-		read[pb] = true
-		groups := cases.NewGroups(pb)
-		if err := fleetclient.ListResults(ctx, r.opts.Hub, groups.Add,
-			client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb}); err != nil {
-			return nil, fmt.Errorf("list the results of the playbook %s: %w", pb, err)
-		}
-		for _, c := range groups.Cases() {
-			byName[c.Name()] = c
+		for _, read := range groups.Cases() {
+			byName[read.Name()] = read
 		}
 	}
 	held := make(map[string]*triagev1alpha1.Assessment, len(queued))

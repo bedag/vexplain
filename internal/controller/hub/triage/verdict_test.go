@@ -599,7 +599,7 @@ func TestADeletedAssessmentCountsNothingWhileItsLedgerCantBeReleased(t *testing.
 	w := newVerdictWorld(t, map[string]triagev1alpha1.Outcome{"a": outcomePass})
 	v := w.decides(t)
 	w.requireInForce(t, "a", triagev1alpha1.ReasonVerdict, decidedBy(v, outcomePass))
-	require.Contains(t, w.get(t, "a").Finalizers, "triage.vexplain.bedag.ch/ledger")
+	require.Contains(t, w.get(t, "a").Finalizers, ledgerFinalizer)
 
 	w.hubDown.Store(true)
 	require.NoError(t, w.c.Delete(t.Context(), w.get(t, "a")))
