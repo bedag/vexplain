@@ -51,6 +51,9 @@ import (
 const (
 	rowsFile     = "rows.db"
 	maxTestBytes = 1 << 30
+	// testPatience is the patience of the tests' followers, whose waits must succeed: a slow runner under the race
+	// detector may take longer than the 3 seconds of the hub's. A test of a wait that times out sets a short one.
+	testPatience = time.Minute
 )
 
 var storeOptions = store.Options{History: 100, Buffer: 100}
@@ -118,11 +121,13 @@ func (g *gatedStore) counted() map[string]int {
 	return maps.Clone(g.gets)
 }
 
-// newTestFollower returns a follower of s on the file at path, which it doesn't start.
+// newTestFollower returns a follower of s on the file at path, with testPatience, which it doesn't start.
 func newTestFollower(s store.Store, path string, maxBytes int64) *follower {
-	return newFollower(s, func(ctx context.Context) (*file, error) {
+	f := newFollower(s, func(ctx context.Context) (*file, error) {
 		return openFile(ctx, path, maxBytes, testMadeBy)
 	}, newDeclarations())
+	f.patience = testPatience
+	return f
 }
 
 // start runs f until the test ends, or until the function that it returns is called.
@@ -230,7 +235,7 @@ func eventuallyEqual(t *testing.T, f *follower, s store.Store) {
 		}
 		defer func() { _ = tx.Rollback() }()
 		assert.Equal(c, inStore(t, s), inSnapshot(t, tx))
-	}, 20*time.Second, 100*time.Millisecond)
+	}, testPatience, 100*time.Millisecond)
 }
 
 func TestTheRowsFollowTheEvidence(t *testing.T) {
@@ -422,6 +427,11 @@ func TestAWaitGivesUp(t *testing.T) {
 		start(t, f)
 		write(t, s, 0, 1)
 		write(t, s, 1, 1)
+		// The follower has noted both, and the shut store holds them back, so the count that the wait says is fixed.
+		require.Eventually(t, func() bool {
+			waiting, _ := f.behind()
+			return waiting == 2
+		}, testPatience, 10*time.Millisecond)
 
 		began := time.Now()
 		_, err := f.wait(t.Context())
@@ -466,7 +476,7 @@ func TestWritesNeverWaitForTheRows(t *testing.T) {
 		require.True(t, apierrors.IsTimeout(err), "%v", err)
 		require.NoError(t, snapshot.Rollback())
 		require.NoError(t, lock.Rollback())
-		f.patience = patience
+		f.patience = testPatience
 		eventuallyEqual(t, f, s)
 
 		// The file is full. A wait that waited out its patience would answer a Timeout: a long patience shows that a
@@ -569,7 +579,7 @@ func TestTheTimeStandsStillWhileTheFileIsShut(t *testing.T) {
 		return openFile(ctx, path, maxTestBytes, testMadeBy)
 	}, newDeclarations())
 	f.reopen = 50 * time.Millisecond
-	f.patience = 10 * time.Second
+	f.patience = testPatience
 	made := time.Now()
 	start(t, f)
 

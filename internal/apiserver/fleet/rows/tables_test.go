@@ -350,7 +350,6 @@ func TestChangedFieldsMakeATypesRowsAgain(t *testing.T) {
 	sboms := sbomNames(records)
 	s := gated(seeded(t, records, beats))
 	f := newTestFollower(s, filepath.Join(t.TempDir(), rowsFile), maxTestBytes)
-	f.patience = time.Minute // a wait that returns doesn't wait it out
 	start(t, f)
 	before := sbomNow(t, f)
 	tx, err := f.wait(t.Context(), before)
