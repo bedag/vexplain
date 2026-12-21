@@ -51,8 +51,6 @@ import (
 )
 
 // The tools of the people's view, and the API groups whose resources they read.
-const teamA = "team=a"
-
 const (
 	listOpenFindings = "list_open_findings"
 	getAssessment    = "get_assessment"
@@ -83,6 +81,9 @@ const (
 	imageGroup = "vexplain.bedag.ch"
 	imageKind  = "Image"
 )
+
+// teamA selects the Assessments that manyAssessments and judged add.
+const teamA = "team=a"
 
 var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, queryEvidence}
 
@@ -732,8 +733,10 @@ func TestListAssessmentsGivesShortRows(t *testing.T) {
 	row := rows[0].(map[string]any)
 	require.NotContains(t, row, "claims")
 	require.NotContains(t, row, "state")
+	require.Contains(t, row["finding"], "quoted", "a finding's values are a collector's data")
 	require.Equal(t, "AwaitingVerdict", row["inForce"], "the first of them waits")
-	require.Equal(t, map[string]any{"quoted": strings.Repeat("m", 250)}, row["message"], "quoted, without invisible characters")
+	require.Equal(t, map[string]any{"quoted": strings.Repeat("m", 250)}, row["message"],
+		"quoted, without invisible characters")
 
 	// get_assessment gives the claims, quoted.
 	full := answer(t, person, getAssessment, map[string]any{argName: "judged-0001"})
@@ -773,5 +776,74 @@ func TestALedgerReadsOnFromAnEntry(t *testing.T) {
 
 	rest := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": first["next"]})
 	require.Equal(t, first["next"], rest["entries"].([]any)[0].(map[string]any)["id"])
-	require.Contains(t, refused(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": "ev-99"}), "ev-99")
+	require.Contains(t, refused(t, person, getLedger,
+		map[string]any{argAssessment: name, argAttempt: 1, "from": "ev-99"}), "ev-99")
+}
+
+func TestALedgerCanBeReadPastAnEntryThatCantFit(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbList, fleetGroup, resLedgerEntries})
+	name := s.Assessment.Name
+	// "<" is six bytes escaped: this entry's output, arguments and error can't fit an answer together.
+	hostile := strings.Repeat("<", 4000)
+	add := func(e ledger.Entry) {
+		e.Kind, e.Tool, e.OK, e.Time = fleetv1alpha1.LedgerEntryToolResult, "t", true, mcpservertest.Start
+		_, err := s.Ledger.Append(t.Context(), name, 1, e)
+		require.NoError(t, err)
+	}
+	add(ledger.Entry{Output: []byte("first")})
+	add(ledger.Entry{Output: []byte(hostile), Error: hostile,
+		Arguments: json.RawMessage(`{"q":"` + strings.Repeat("<", 60000) + `"}`)})
+	add(ledger.Entry{Output: []byte("third")})
+	add(ledger.Entry{Output: []byte("submission")})
+	person := s.Session(t, userOf(t))
+
+	var ids []string
+	from := ""
+	for range 10 {
+		args := map[string]any{argAssessment: name, argAttempt: 1}
+		if from != "" {
+			args["from"] = from
+		}
+		text, _ := call(t, person, getLedger, args)
+		require.Less(t, len(text), 40000)
+		got := answer(t, person, getLedger, args)
+		entries := got["entries"].([]any)
+		require.NotEmpty(t, entries, "an answer always moves on")
+		for _, e := range entries {
+			ids = append(ids, e.(map[string]any)["id"].(string))
+		}
+		next, more := got["next"].(string)
+		if !more {
+			break
+		}
+		from = next
+	}
+	require.Equal(t, []string{ev1, ev2, "ev-3", fmt.Sprintf("ev-%d", 4)}, ids)
+}
+
+// manyClaims names the Assessment with more claims than an answer holds.
+const manyClaims = "many-claims"
+
+func TestAnAssessmentsClaimsFitTheAnswer(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		a := c.Assessment.DeepCopy()
+		a.Name = manyClaims
+		a.Status.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeWarn, Message: "m", Summary: "s"}
+		for range 32 { // "<" is six bytes escaped, so that 1,024 characters are 6 KiB
+			a.Status.Proposal.Claims = append(a.Status.Proposal.Claims,
+				triagev1alpha1.Claim{Text: strings.Repeat("<", 1024)})
+		}
+		c.Objects = append(c.Objects, a)
+	})
+	grant(t, user(t), right{verbGet, triageGroup, resAssessments})
+	person := s.Session(t, userOf(t))
+
+	text, _ := call(t, person, getAssessment, map[string]any{argName: manyClaims})
+	require.Less(t, len(text), 40000)
+	status := answer(t, person, getAssessment, map[string]any{argName: manyClaims})["status"].(map[string]any)
+	proposal := status["proposal"].(map[string]any)
+	kept := len(proposal["claims"].(map[string]any)["quoted"].([]any))
+	require.Positive(t, proposal["claimsLeft"])
+	require.Equal(t, 32, kept+int(proposal["claimsLeft"].(float64)))
 }

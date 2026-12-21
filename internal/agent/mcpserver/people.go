@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -166,7 +165,8 @@ func (s *Server) peopleTools() []personTool {
 			right{verbList, fleetGroup, "results"}, nil, s.listOpenFindings),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			right{verbGet, triageGroup, "assessments"}, func(a nameArgs) string { return a.Name }, s.getAssessment),
-		personal(s, toolListAssessments, "List Assessments, by a label selector: a short row each, and the count of rows left out to fit.", listAssessmentsArg,
+		personal(s, toolListAssessments, "List Assessments, by a label selector: a short row each, and the count of rows "+
+			"left out to fit an answer.", listAssessmentsArg,
 			right{verbList, triageGroup, "assessments"}, nil, s.listAssessments),
 		personal(s, toolListVerdicts, "List the Verdicts with their status: what each selects, and what it decides.",
 			listVerdictsArg, right{verbList, triageGroup, "verdicts"}, nil, s.listVerdicts),
@@ -267,7 +267,11 @@ func (s *Server) getAssessment(ctx context.Context, args nameArgs) (any, error) 
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the Assessment", err)
 	}
-	return assessmentView(assessment), nil
+	view, err := assessmentView(assessment)
+	if err != nil {
+		return nil, s.unavailable(ctx, "write the Assessment", err)
+	}
+	return view, nil
 }
 
 // Assessments and Verdicts are listed through the API reader, without a cache: a person reads them as they are now.
@@ -352,8 +356,10 @@ type ledgerEntry struct {
 	Kind           string    `json:"kind"`
 	Tool           string    `json:"tool,omitempty"`
 	Arguments      *quoted   `json:"arguments,omitempty"`
+	ArgumentsCut   bool      `json:"argumentsCut,omitempty"`
 	OK             bool      `json:"ok"`
 	Error          *quoted   `json:"error,omitempty"`
+	ErrorCut       bool      `json:"errorCut,omitempty"`
 	DurationMillis int64     `json:"durationMillis"`
 	Record         *envelope `json:"record,omitempty"`
 	Output         quoted    `json:"output"`
@@ -383,34 +389,34 @@ func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 		out, err := s.text(e)
 		shown := ledgerEntry{ID: e.ID, Kind: string(e.Kind), Tool: e.Tool, OK: e.OK,
 			DurationMillis: e.Duration.Milliseconds(), OutputBytes: len(out), Time: e.Time}
-		if len(e.Arguments) > 0 {
-			a := quote(e.Arguments)
-			shown.Arguments = &a
+		if len(e.Arguments) > 0 { // up to 64 KiB of JSON: shown as text, cut like an output
+			text, isCut := cut(e.Arguments, maxLedgerOutput)
+			a := quote(text)
+			shown.Arguments, shown.ArgumentsCut = &a, isCut
 		}
 		if e.Error != "" {
-			x := quote(e.Error)
-			shown.Error = &x
+			text, isCut := cut([]byte(e.Error), maxLedgerOutput)
+			x := quote(text)
+			shown.Error, shown.ErrorCut = &x, isCut
 		}
 		if err != nil {
 			shown.Note = err.Error()
 		}
 		if e.Record != nil {
-			shown.Record = envelopeOf(*e.Record, len(e.Record.Resources))
+			shown.Record = envelopeOf(*e.Record, maxShownResources)
 		}
-		n := len(out)
-		if n > maxLedgerOutput {
-			n, shown.Cut = maxLedgerOutput, true
-			for n > 0 && !utf8.RuneStart(out[n]) {
-				n--
-			}
-			if n == 0 { // no character starts within the cap: the output is no text
-				n = maxLedgerOutput
-			}
-		}
-		shown.Output = quote(string(out[:n]))
+		text, isCut := cut(out, maxLedgerOutput)
+		shown.Output, shown.Cut = quote(text), isCut
 		shownEntries = append(shownEntries, shown)
 	}
 	kept, left := fit(shownEntries, answerAround)
+	if len(kept) == 0 && len(shownEntries) > 0 {
+		// An entry whose escaped text is more than an answer holds is shown without it, so that a caller reads past it.
+		e := shownEntries[0]
+		e.Arguments, e.Error, e.Record, e.Output, e.Cut = nil, nil, nil, quoted{Quoted: ""}, true
+		e.Note = "the entry is too large to show here"
+		kept, left = []ledgerEntry{e}, len(shownEntries)-1
+	}
 	found := struct {
 		Entries []ledgerEntry `json:"entries"`
 		Left    int           `json:"left"`

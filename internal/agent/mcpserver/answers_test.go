@@ -49,7 +49,8 @@ func TestTextOfOthersIsQuoted(t *testing.T) {
 	require.Equal(t, quoted{Quoted: "abcd"}, quote(invisible))
 
 	// A record's data keeps its JSON, with the same characters out of every string, keys and numbers as they are.
-	got, err := json.Marshal(quote(json.RawMessage(`{"` + invisible + `":["` + invisible + `",12345678901234567890,true]}`)))
+	data := json.RawMessage(`{"` + invisible + `":["` + invisible + `",12345678901234567890,true]}`)
+	got, err := json.Marshal(quote(data))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"quoted":{"abcd":["abcd",12345678901234567890,true]}}`, string(got))
 }

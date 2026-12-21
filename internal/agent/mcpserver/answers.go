@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -117,7 +118,7 @@ type assessmentRow struct {
 	Name     string                 `json:"name"`
 	Playbook string                 `json:"playbook"`
 	Subject  triagev1alpha1.Subject `json:"subject"`
-	Finding  map[string]string      `json:"finding,omitempty"`
+	Finding  *quoted                `json:"finding,omitempty"`
 	InForce  string                 `json:"inForce,omitempty"`
 	Ready    string                 `json:"ready,omitempty"`
 	Outcome  string                 `json:"outcome,omitempty"`
@@ -140,9 +141,13 @@ func awaitsVerdict(a *triagev1alpha1.Assessment) bool {
 
 // rowOf returns the row of a.
 func rowOf(a *triagev1alpha1.Assessment) assessmentRow {
-	row := assessmentRow{Name: a.Name, Playbook: a.Spec.PlaybookRef.Name, Subject: a.Spec.Subject, Finding: a.Spec.FindingKey,
+	row := assessmentRow{Name: a.Name, Playbook: a.Spec.PlaybookRef.Name, Subject: a.Spec.Subject,
 		InForce: reasonOf(a.Status.Conditions, triagev1alpha1.ConditionInForce),
 		Ready:   reasonOf(a.Status.Conditions, configv1alpha1.ConditionReady)}
+	if len(a.Spec.FindingKey) > 0 { // a collector's data
+		f := quote(a.Spec.FindingKey)
+		row.Finding = &f
+	}
 	switch {
 	case a.Status.Proposal != nil:
 		row.Outcome = string(a.Status.Proposal.Outcome)
@@ -153,17 +158,23 @@ func rowOf(a *triagev1alpha1.Assessment) assessmentRow {
 	return row
 }
 
-// assessmentView returns a as get_assessment shows it: a copy whose texts that a model or a person wrote are quoted.
-func assessmentView(a triagev1alpha1.Assessment) any {
+// assessmentView returns a as get_assessment shows it: a copy whose texts that a model, a person or a collector wrote
+// are quoted, and whose claims are the first that fit an answer, with claimsLeft the count of those left out.
+func assessmentView(a triagev1alpha1.Assessment) (any, error) {
 	a.ManagedFields = nil
 	raw, err := json.Marshal(a)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	view, _ := decoded(raw).(map[string]any)
+	if spec, ok := view["spec"].(map[string]any); ok {
+		if v, ok := spec["findingKey"]; ok {
+			spec["findingKey"] = quote(v)
+		}
+	}
 	status, _ := view["status"].(map[string]any)
 	for part, keys := range map[string][]string{
-		"proposal":  {fieldMessage, "summary", "claims", "remediation", "properties"},
+		"proposal":  {fieldMessage, "summary", "remediation", "properties"},
 		"noVerdict": {fieldMessage, "missingEvidence"},
 		"verdict":   {fieldMessage, "properties"},
 	} {
@@ -175,7 +186,38 @@ func assessmentView(a triagev1alpha1.Assessment) any {
 			}
 		}
 	}
-	return view
+	if proposal, ok := status["proposal"].(map[string]any); ok {
+		if claims, ok := proposal["claims"].([]any); ok {
+			delete(proposal, "claims")
+			rest, err := json.Marshal(view)
+			if err != nil {
+				return nil, err
+			}
+			kept, left := fit(claims, len(rest)+answerAround)
+			proposal["claims"] = quote(kept)
+			if left > 0 {
+				proposal["claimsLeft"] = left
+			}
+		}
+	}
+	return view, nil
+}
+
+// cut returns at most max bytes of text, cut at the last character that fits, and whether it cut. Text that holds no
+// character within max is no text, and is cut at max.
+func cut(text []byte, max int) (string, bool) {
+	n := len(text)
+	if n <= max {
+		return string(text), false
+	}
+	n = max
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	if n == 0 {
+		n = max
+	}
+	return string(text[:n]), true
 }
 
 // verdictRow is a Verdict in list_verdicts: what it selects, what it decides and why, quoted, and its status.
