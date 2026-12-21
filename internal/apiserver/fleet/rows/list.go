@@ -44,7 +44,7 @@ const (
 	maxRows = 10000
 	// maxAnswerBytes is the most text that the rows of one answer hold. As many whole answers at once as the install
 	// lets in, 16, have to fit in half of the hub's memory limit. On kind an answer took about 5.5 times its text, so
-	// 16 answers of 16 MiB took the server to its limit, and 16 of these took about 400 MiB.
+	// 16 answers of 16 MiB took the server to its limit, and 16 of these took about 400 MiB more than at rest.
 	maxAnswerBytes = 4 << 20
 	// maxResources is how many of a row's resources it shows.
 	maxResources = 10
