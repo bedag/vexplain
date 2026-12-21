@@ -16,7 +16,8 @@ limitations under the License.
 
 // Package selection picks an Investigation's cases: it reads the results of the Investigation's playbook from the hub
 // API server, those that its selector picks or else all, groups them into cases, and keeps the open ones that the
-// conditions of the playbook and of the Investigation select. The triage controller hands them out, and vexplain-mcp tells what an Investigation would pick.
+// conditions of the playbook and of the Investigation select. The triage controller hands them out, and vexplain-mcp
+// tells what an Investigation would pick.
 package selection
 
 import (
@@ -65,6 +66,9 @@ func (e SelectorError) Unwrap() error { return e.error }
 // Select picks the open cases of pb that inv selects: with a resultSelector, the cases of the results that it picks,
 // each read whole by ReadCase; without one, the cases of every result of pb. Then pb's and inv's conditions narrow
 // them.
+//
+// shortcut: one list per picked case, with no cap; a broad NotIn or DoesNotExist selector picks many cases and so
+// makes many lists, so batch the reads by subject, or cap the picks, once such a selector shows in the hub's load.
 func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *configv1alpha1.Playbook,
 	inv *triagev1alpha1.Investigation) (Selection, error) {
 	groups := cases.NewGroups(pb.Name)

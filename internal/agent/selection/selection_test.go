@@ -19,6 +19,7 @@ package selection_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -451,4 +452,27 @@ func TestASelectorThatDoesntParseReadsNothing(t *testing.T) {
 	var invalid selection.SelectorError
 	require.ErrorAs(t, err, &invalid)
 	require.Zero(t, seen)
+}
+
+// A list that fails while a picked case is read is an error, and nothing is selected.
+func TestAFailingReadOfAPickedCaseSelectsNothing(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, fleetv1alpha1.AddToScheme(scheme))
+	res := resultOf(imageRef("a"), nil, workload(cluster1, "team-a", "shop"), warn)
+	res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource), res.DerivedLabels()
+	lists := 0
+	hub := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&res).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
+			if lists++; lists == 2 {
+				return errors.New("the hub is away")
+			}
+			return c.List(ctx, l, opts...)
+		},
+	}).Build()
+
+	got, err := selection.Select(t.Context(), hub, &evidence.Fake{}, triagePlaybook(),
+		bySelector(map[string]string{fleetv1alpha1.LabelCluster: cluster1}))
+	require.ErrorContains(t, err, "the hub is away")
+	require.Equal(t, selection.Selection{}, got)
+	require.Equal(t, 2, lists)
 }
