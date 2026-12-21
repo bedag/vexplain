@@ -1745,6 +1745,15 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	for _, resource := range []string{hubEvidences, "results", ledgerEntries, heartbeats} {
 		require.Equal(t, readVerbs, verbsOn(socHub, groupHub, resource), resource)
 	}
+	// The triage kinds are read, and nothing else of that group.
+	for _, resource := range []string{"investigations", "assessments", "verdicts"} {
+		require.Equal(t, readVerbs, verbsOn(socHub, groupTriage, resource), resource)
+	}
+	for _, rule := range socHub {
+		if slices.Contains(rule.APIGroups, groupTriage) {
+			require.ElementsMatch(t, []string{"investigations", "assessments", "verdicts"}, rule.Resources)
+		}
+	}
 	// The rows have no watch.
 	require.Equal(t, []string{verbGet, verbList}, verbsOn(socHub, groupHub, evidenceRows))
 	require.Equal(t, []string{verbGet}, verbsOn(socHub, groupHub, evidenceRows+"/withheld"))

@@ -57,11 +57,13 @@ const (
 	listAssessments  = "list_assessments"
 	listVerdicts     = "list_verdicts"
 	getLedger        = "get_ledger"
+	getEvidence      = "get_evidence"
 
 	fleetGroup  = "fleet.vexplain.bedag.ch"
 	triageGroup = "triage.vexplain.bedag.ch"
 
 	argLimit      = "limit"
+	argSearch     = "search"
 	argPlaybook   = "playbook"
 	argSelector   = "selector"
 	argSubject    = "subject"
@@ -85,7 +87,7 @@ const (
 // teamA selects the Assessments that manyAssessments and judged add.
 const teamA = "team=a"
 
-var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, queryEvidence}
+var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
 
 // cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
 // first test needs it, and TestMain stops it.
@@ -226,7 +228,7 @@ var reading = map[string]struct {
 	listAssessments:  {right{verbList, triageGroup, resAssessments}, map[string]any{}},
 	listVerdicts:     {right{verbList, triageGroup, resVerdicts}, map[string]any{}},
 	getLedger:        {right{verbList, fleetGroup, resLedgerEntries}, map[string]any{argAssessment: "any", argAttempt: 1}},
-	queryEvidence: {right{verbList, fleetGroup, resEvidences}, map[string]any{argType: mcpservertest.SBOMType,
+	getEvidence: {right{verbList, fleetGroup, resEvidences}, map[string]any{argType: mcpservertest.SBOMType,
 		argSubject: image("sha256:aa11")}},
 }
 
@@ -276,8 +278,8 @@ func TestAPersonGetsTheViewAndNoCaseTool(t *testing.T) {
 		_, err := person.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: arguments(s.Handle)[tool]})
 		require.Error(t, err, tool)
 	}
-	// query_evidence, whose name the case tools share, takes a person's arguments and never a case.
-	require.Contains(t, refused(t, person, queryEvidence, arguments(s.Handle)[queryEvidence]), "schema")
+	// The runner's query_evidence takes its own arguments; a person's get_evidence refuses a case.
+	require.Contains(t, refused(t, person, getEvidence, arguments(s.Handle)[queryEvidence]), "schema")
 	require.Empty(t, entries(t, s))
 }
 
@@ -464,22 +466,29 @@ func TestAPersonsEvidenceHoldsNoOwnerValues(t *testing.T) {
 	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
 	person := s.Session(t, userOf(t))
 
-	text, isError := call(t, person, queryEvidence, map[string]any{argType: mcpservertest.PresenceType, argSubject: image("sha256:aa11")})
+	text, isError := call(t, person, getEvidence, map[string]any{argType: mcpservertest.PresenceType, argSubject: image("sha256:aa11")})
 	require.False(t, isError, text)
+	// The answer names what it withholds, in withheld, and nothing else of it.
+	var got struct {
+		Records  json.RawMessage `json:"records"`
+		Withheld []string        `json:"withheld"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &got))
+	require.Len(t, got.Withheld, 3)
 	for _, withheld := range []string{"team-a", "a@example.org", "labels", "Labels", "namespaceAnnotations"} {
-		require.NotContains(t, text, withheld)
+		require.NotContains(t, string(got.Records), withheld)
 	}
 	require.Contains(t, text, `"name":"web"`)
 	require.Contains(t, text, `"replicas":2`)
 	require.Contains(t, text, "cluster-a")
 
 	// A type that withholds nothing is returned byte for byte as the hub holds it.
-	text, isError = call(t, person, queryEvidence, map[string]any{argType: mcpservertest.SBOMType, argSubject: image("sha256:aa11")})
+	text, isError = call(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType, argSubject: image("sha256:aa11")})
 	require.False(t, isError, text)
 	require.Contains(t, text, nothingWithheld)
 
 	// A type that nothing serves is an error, and no empty answer.
-	require.Contains(t, refused(t, person, queryEvidence, map[string]any{argType: "ch.example.unknown.v1", argSubject: image("x")}),
+	require.Contains(t, refused(t, person, getEvidence, map[string]any{argType: "ch.example.unknown.v1", argSubject: image("x")}),
 		"nothing serves")
 	// Reading evidence writes no entry.
 	require.Empty(t, entries(t, s))
@@ -501,7 +510,7 @@ func TestAPersonsEvidenceHoldsNoDetails(t *testing.T) {
 	})
 	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
 
-	text, isError := call(t, s.Session(t, userOf(t)), queryEvidence,
+	text, isError := call(t, s.Session(t, userOf(t)), getEvidence,
 		map[string]any{argType: mcpservertest.SBOMType, argSubject: image("sha256:aa11")})
 	require.False(t, isError, text)
 	require.NotContains(t, text, "syft-json")
@@ -846,4 +855,136 @@ func TestAnAssessmentsClaimsFitTheAnswer(t *testing.T) {
 	kept := len(proposal["claims"].(map[string]any)["quoted"].([]any))
 	require.Positive(t, proposal["claimsLeft"])
 	require.Equal(t, 32, kept+int(proposal["claimsLeft"].(float64)))
+}
+
+// sbomOf returns the data of an SBOM with n packages, whose 7th and 2,001st hold libssl.
+func sbomOf(n int) json.RawMessage {
+	var b strings.Builder
+	b.WriteString(`{"distribution":"debian-12","packages":[`)
+	for i := range n {
+		name := fmt.Sprintf("pkg-%04d", i)
+		switch i {
+		case 6:
+			name = "libssl3"
+		case 2000:
+			name = "libssl-dev"
+		}
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"name":%q,"version":"1.0"}`, name)
+	}
+	b.WriteString(`]}`)
+	return json.RawMessage(b.String())
+}
+
+func TestGetEvidenceSearchesARecordsLists(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		for i := range c.Records {
+			if c.Records[i].Type == mcpservertest.SBOMType {
+				c.Records[i].Data = sbomOf(3000)
+			}
+		}
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+	person := s.Session(t, userOf(t))
+
+	got := answer(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: "LIBSSL"})
+	records := got["records"].([]any)
+	require.Len(t, records, 1)
+	record := records[0].(map[string]any)
+	require.NotContains(t, record, "data", "a search gives matches in place of data")
+	require.Equal(t, map[string]any{"packages": float64(3000)}, record["of"])
+	matches := record["matches"].(map[string]any)["packages"].([]any)
+	require.Len(t, matches, 2)
+	require.Equal(t, "libssl3", matches[0].(map[string]any)["quoted"].(map[string]any)["name"])
+	require.Equal(t, "libssl-dev", matches[1].(map[string]any)["quoted"].(map[string]any)["name"])
+	require.Zero(t, got["left"])
+
+	require.Contains(t, refused(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: ""}), "schema")
+	require.Contains(t, refused(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: strings.Repeat("a", 257)}), "schema")
+}
+
+func TestASearchFitsItsMatchesAndCountsWhatItLeavesOut(t *testing.T) {
+	long := strings.Repeat("x", 2000)
+	packages := make([]string, 0, 100)
+	for i := range 100 {
+		packages = append(packages, fmt.Sprintf(`{"name":"libssl%d","note":%q}`, i, long))
+	}
+	s := persons(t, func(c *mcpservertest.Setup) {
+		for i := range c.Records {
+			if c.Records[i].Type == mcpservertest.SBOMType {
+				c.Records[i].Data = json.RawMessage(`{"packages":[` + strings.Join(packages, ",") + `]}`)
+			}
+		}
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+
+	text, isError := call(t, s.Session(t, userOf(t)), getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: "libssl"})
+	require.False(t, isError)
+	require.LessOrEqual(t, len(text), 40000)
+	var got struct {
+		Left    int `json:"left"`
+		Records []struct {
+			Matches map[string][]any `json:"matches"`
+		} `json:"records"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &got))
+	require.Positive(t, got.Left)
+	require.Equal(t, 100, got.Left+len(got.Records[0].Matches["packages"]))
+}
+
+func TestASearchSkipsWithheldFields(t *testing.T) {
+	const data = `{"contacts":[{"name":"on-call","email":"alice@artifacts.example"}]}`
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Types[mcpservertest.SBOMType] = evidence.Type{Subjects: c.Types[mcpservertest.SBOMType].Subjects,
+			Withheld: []string{"/contacts/*/email"}}
+		for i := range c.Records {
+			if c.Records[i].Type == mcpservertest.SBOMType {
+				c.Records[i].Data = json.RawMessage(data)
+			}
+		}
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+	person := s.Session(t, userOf(t))
+
+	text, isError := call(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: "alice"})
+	require.False(t, isError, text)
+	require.NotContains(t, text, "alice", "a match would tell that the withheld value holds the text")
+	got := answer(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: "alice"})
+	require.Empty(t, got["records"].([]any)[0].(map[string]any)["matches"])
+	require.Equal(t, []any{"/contacts/*/email"}, got["withheld"], "the answer names what it withholds, and counts nothing")
+	require.Equal(t, "The fleet view shows them to those who may read them.", got["note"])
+}
+
+func TestAnAnswerOfATypeWithholdingNothingHasNoNote(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+	got := answer(t, s.Session(t, userOf(t)), getEvidence,
+		map[string]any{argType: mcpservertest.FindingsType, argSubject: image("sha256:aa11")})
+	require.NotContains(t, got, "withheld")
+	require.NotContains(t, got, "note")
+}
+
+func TestThePeoplesQueryEvidenceIsGone(t *testing.T) {
+	s := persons(t)
+	require.Contains(t, toolNames(t, s.Session(t, userOf(t))), getEvidence)
+	require.NotContains(t, toolNames(t, s.Session(t, userOf(t))), queryEvidence)
+	require.Contains(t, toolNames(t, s.Session(t, mcpservertest.BuiltinRunner)), queryEvidence)
+	require.NotContains(t, toolNames(t, s.Session(t, mcpservertest.BuiltinRunner)), getEvidence)
+}
+
+func TestTheInstructionsAreShort(t *testing.T) {
+	s := persons(t)
+	for _, who := range []string{userOf(t), mcpservertest.BuiltinRunner} {
+		instructions := s.Session(t, who).InitializeResult().Instructions
+		require.NotEmpty(t, instructions, who)
+		require.LessOrEqual(t, len([]rune(instructions)), 4000, who)
+	}
 }

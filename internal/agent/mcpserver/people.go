@@ -20,7 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -45,13 +47,15 @@ import (
 // is a runner's, and a person's token doesn't make a person a runner. A tool's right is the Kubernetes resource it
 // reads, so that whoever may read the resource with kubectl may read it here, and nobody else.
 //
-// The people's query_evidence has the case tool's name, for another call: a caller is given one list or the other.
+// The people's get_evidence is not the runner's query_evidence: a caller is given one list or the other, and the two
+// differ in what they take and answer.
 const (
 	toolListOpenFindings = "list_open_findings"
 	toolGetAssessment    = "get_assessment"
 	toolListAssessments  = "list_assessments"
 	toolListVerdicts     = "list_verdicts"
 	toolGetLedger        = "get_ledger"
+	toolGetEvidence      = "get_evidence"
 )
 
 // The bounds of what a list answers, and of a ledger entry's output.
@@ -91,14 +95,15 @@ const (
   "assessment": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."},
   "attempt": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The run: the Assessment's attempt."},
   "from": {"type": "string", "pattern": "^ev-[1-9][0-9]*$", "description": "The ID of the first entry to return, such as ev-41: the next of an answer that left entries out."}}}`
-	peopleQueryEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "subject"], "properties": {
+	peopleGetEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "subject"], "properties": {
   "type": {"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence, such as ch.bedag.vexplain.sbom.v1alpha1."},
   "subject": {"type": "object", "additionalProperties": false, "required": ["kind", "name"], "properties": {
     "cluster": {"type": "string", "minLength": 1, "maxLength": 63},
     "group": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The API group; without it, the core group."},
     "kind": {"type": "string", "minLength": 1, "maxLength": 63},
     "namespace": {"type": "string", "minLength": 1, "maxLength": 63},
-    "name": {"type": "string", "minLength": 1, "maxLength": 253}}}}}`
+    "name": {"type": "string", "minLength": 1, "maxLength": 253}}},
+  "search": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Text to look for, upper and lower case alike, in the values of the record's lists. The answer then gives the entries that hold it, and how many each list has, in place of the data."}}}`
 )
 
 // right is what a caller must be allowed to do to the Kubernetes resource that a tool reads.
@@ -174,9 +179,10 @@ func (s *Server) peopleTools() []personTool {
 			"An output is cut at 4000 bytes, which the entry says. An answer holds as many entries as fit, and says where to read "+
 			"on, with from.", getLedgerArg,
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
-		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without their details, such "+
-			"as an SBOM's documents, and without the fields that the type withholds.", peopleQueryEvidenceArg,
-			right{verbList, fleetGroup, "hubevidences"}, nil, s.peopleQueryEvidence),
+		personal(s, toolGetEvidence, "Read the hub's records of a type about a subject, without their details, such "+
+			"as an SBOM's documents, and without the fields that the type withholds. With search, give the entries of the "+
+			"record's lists that hold the text, in place of the data: a record can hold thousands of entries.",
+			peopleGetEvidenceArg, right{verbList, fleetGroup, "hubevidences"}, nil, s.getEvidence),
 	}
 }
 
@@ -428,23 +434,59 @@ func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 	return found, nil
 }
 
-// evidenceArgs are the arguments of the people's query_evidence.
+// evidenceArgs are the arguments of the people's get_evidence.
 type evidenceArgs struct {
 	Type    string                  `json:"type"`
 	Subject fleetv1alpha1.ObjectRef `json:"subject"`
+	Search  string                  `json:"search,omitempty"`
 }
+
+// withheldNote tells a reader of get_evidence where to find what a type keeps from it.
+const withheldNote = "The fleet view shows them to those who may read them."
 
 // peopleRecord is a record of the hub as a person reads it: every resource, and its data without its details and
 // without the fields that its type withholds, since a person's client may be an assistant on a model of its own.
-// kubectl shows the whole record, with the caller's own rights.
+// kubectl shows the whole record, with the caller's own rights. For a search, Matches and Of stand in place of Data.
 type peopleRecord struct {
 	envelope
-	Data json.RawMessage `json:"data"`
+	Data    json.RawMessage     `json:"data,omitempty"`
+	Matches map[string][]quoted `json:"matches,omitempty"`
+	Of      map[string]int      `json:"of,omitempty"`
 }
 
-// peopleQueryEvidence returns the hub's records of the type about the subject, through the reader that the case tools
-// read through.
-func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (any, error) {
+// holdsText says whether a value of entry, not a key, holds the lower-case text.
+func holdsText(entry any, lower string) bool {
+	found := false
+	leaves("", entry, func(_, value string) {
+		found = found || strings.Contains(strings.ToLower(value), lower)
+	})
+	return found
+}
+
+// searched returns the entries of each list at the top of data that hold the text, and how many entries each list has.
+// A match is quoted: a collector wrote it.
+func searched(data json.RawMessage, text string) (map[string][]quoted, map[string]int) {
+	matches, of := map[string][]quoted{}, map[string]int{}
+	top, _ := decoded(data).(map[string]any)
+	lower := strings.ToLower(text)
+	for key, value := range top {
+		list, ok := value.([]any)
+		if !ok {
+			continue
+		}
+		of[key] = len(list)
+		for _, entry := range list {
+			if holdsText(entry, lower) {
+				matches[key] = append(matches[key], quote(entry))
+			}
+		}
+	}
+	return matches, of
+}
+
+// getEvidence returns the hub's records of the type about the subject, through the reader that the case tools read
+// through. With a search it gives, of each record, the matching entries of its lists, in place of its data.
+func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error) {
 	served, ok, err := s.o.Evidence.Type(args.Type)
 	switch {
 	case err != nil:
@@ -457,14 +499,57 @@ func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (an
 		return nil, s.unavailable(ctx, "read the records of the type "+args.Type, err)
 	}
 	found := struct {
-		Records []peopleRecord `json:"records"`
-	}{Records: make([]peopleRecord, 0, len(records))}
+		Records  []peopleRecord `json:"records"`
+		Left     int            `json:"left"`
+		Withheld []string       `json:"withheld,omitempty"`
+		Note     string         `json:"note,omitempty"`
+	}{Records: make([]peopleRecord, 0, len(records)), Withheld: served.Withheld}
+	if len(served.Withheld) > 0 {
+		found.Note = withheldNote
+	}
+	var entries []matched // a search's matches, in the order of the records
 	for _, r := range records {
+		// A search reads what is shown: a match in a withheld value would tell that the value holds the text.
 		data := evidence.Withhold(r.Data, served.Withheld)
 		if len(data) == 0 {
 			return nil, fmt.Errorf("a record of %q can't be shown: its type withholds all of it, or its data is no JSON", args.Type)
 		}
-		found.Records = append(found.Records, peopleRecord{envelope: *envelopeOf(r, len(r.Resources)), Data: data})
+		shown := peopleRecord{envelope: *envelopeOf(r, maxShownResources)}
+		if args.Search == "" {
+			shown.Data = data
+		} else {
+			var matches map[string][]quoted
+			matches, shown.Of = searched(data, args.Search)
+			for _, key := range slices.Sorted(maps.Keys(matches)) {
+				for _, m := range matches[key] {
+					entries = append(entries, matched{len(found.Records), key, m})
+				}
+			}
+		}
+		found.Records = append(found.Records, shown)
 	}
+	if args.Search == "" {
+		found.Records, found.Left = fit(found.Records, answerAround)
+		return found, nil
+	}
+	// The records' envelopes and counts are the answer around the matches.
+	around, _ := json.Marshal(found.Records)
+	kept, left := fit(entries, len(around)+answerAround)
+	for _, m := range kept {
+		r := &found.Records[m.Record]
+		if r.Matches == nil {
+			r.Matches = map[string][]quoted{}
+		}
+		r.Matches[m.List] = append(r.Matches[m.List], m.Entry)
+	}
+	found.Left = left
 	return found, nil
+}
+
+// matched is one match of a search: the entry of a record's list.
+// Its fields are exported for fit, which counts what it marshals.
+type matched struct {
+	Record int    `json:"record"`
+	List   string `json:"list"`
+	Entry  quoted `json:"entry"`
 }

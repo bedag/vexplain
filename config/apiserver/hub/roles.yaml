@@ -32,6 +32,17 @@ rules:
   - evidencerows/withheld
   verbs:
   - get
+# The triage plane's cases, for the SOC's casework: what the agent proposed and what people decided.
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - investigations
+  - assessments
+  - verdicts
+  verbs:
+  - get
+  - list
+  - watch
 ---
 # What a dashboard reads: the rows of the built-in types, by name, but those of config-secrets, and no withheld fields
 # beyond those types. Nothing binds it; an admin binds it to a dashboard's subject. Results follow once the API servers
