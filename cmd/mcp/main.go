@@ -221,7 +221,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		Informers:   mgr.GetCache(),
 		Cached:      cached,
 		Certificate: certificate.GetCertificate,
-		Handler:     server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP)),
+		Handler:     server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP, nil)),
 	}); err != nil {
 		return fmt.Errorf("add the server: %w", err)
 	}

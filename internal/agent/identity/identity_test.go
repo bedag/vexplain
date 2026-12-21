@@ -18,9 +18,15 @@ package identity_test
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -215,7 +221,7 @@ var _ = Describe("Verifier", func() {
 	// answer, with the TokenInfo that reached the handler.
 	serve := func(token string) (*httptest.ResponseRecorder, *auth.TokenInfo) {
 		var info *auth.TokenInfo
-		handler := auth.RequireBearerToken(identity.Verifier(k8sClient, identity.AudienceMCP),
+		handler := auth.RequireBearerToken(identity.Verifier(k8sClient, identity.AudienceMCP, nil),
 			&auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(
 			http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				info = auth.TokenInfoFromContext(r.Context())
@@ -429,7 +435,7 @@ func TestAFailedReviewTellsTheCallerNothingOfIt(t *testing.T) {
 	_, err := identity.Review(ctx, c, randomToken(), identity.AudienceMCP)
 	require.ErrorIs(t, err, failure, "Review's Go caller gets the whole error")
 
-	handler := auth.RequireBearerToken(identity.Verifier(c, identity.AudienceMCP),
+	handler := auth.RequireBearerToken(identity.Verifier(c, identity.AudienceMCP, nil),
 		&auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the handler ran") }))
 	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", nil)
@@ -468,4 +474,130 @@ func TestAFileTokenIsReadOnEveryCall(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	_, err = read()
 	require.Error(t, err, "an empty file holds no token")
+}
+
+// keyID is the key id under which the stand-in provider publishes its key, and under which every token is signed.
+const keyID = "key-a"
+
+// standIn is a stand-in identity provider: a TLS server with the discovery document and a JWKS of one RSA key.
+type standIn struct {
+	server *httptest.Server
+	key    *rsa.PrivateKey
+}
+
+// newStandIn starts a stand-in provider, which the test closes.
+func newStandIn(t *testing.T) *standIn {
+	t.Helper()
+	p := &standIn{key: newKey(t)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{
+			"issuer":                                p.server.URL,
+			"jwks_uri":                              p.server.URL + "/keys",
+			"authorization_endpoint":                p.server.URL + "/authorize",
+			"token_endpoint":                        p.server.URL + "/token",
+			"response_types_supported":              []string{"code"},
+			"subject_types_supported":               []string{"public"},
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+		})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{"keys": []map[string]string{{
+			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": keyID,
+			"n": base64.RawURLEncoding.EncodeToString(p.key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(p.key.E)).Bytes()),
+		}}})
+	})
+	p.server = httptest.NewTLSServer(mux)
+	t.Cleanup(p.server.Close)
+	return p
+}
+
+func newKey(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	return key
+}
+
+func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	assert.NoError(t, json.NewEncoder(w).Encode(v))
+}
+
+// claims returns the claims of a valid token of the stand-in for vexplain-mcp: alice, in the group soc.
+func (p *standIn) claims() map[string]any {
+	now := time.Now()
+	return map[string]any{
+		"iss": p.server.URL, "aud": identity.AudienceMCP, "sub": "1f0c2a",
+		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
+		nameClaim: "alice", groupsClaim: []string{"soc"},
+	}
+}
+
+// sign returns a JWT of claims, signed with key under keyID.
+func sign(t *testing.T, key *rsa.PrivateKey, claims map[string]any) string {
+	t.Helper()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT","kid":"` + keyID + `"}`))
+	body, err := json.Marshal(claims)
+	require.NoError(t, err)
+	signed := header + "." + base64.RawURLEncoding.EncodeToString(body)
+	digest := sha256.Sum256([]byte(signed))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	require.NoError(t, err)
+	return signed + "." + base64.RawURLEncoding.EncodeToString(signature)
+}
+
+// The claims of the stand-in's tokens that name the person and their groups.
+const (
+	nameClaim   = "preferred_username"
+	groupsClaim = "groups"
+)
+
+// mappings are the claim mappings of a file, for the name and for the groups.
+func mappings(username, groups map[string]any) map[string]any {
+	return map[string]any{"username": username, "groups": groups}
+}
+
+// claim maps a claim with the prefix idp:.
+func claim(name string) map[string]any {
+	return map[string]any{"claim": name, "prefix": "idp:"}
+}
+
+// expression maps a CEL expression.
+func expression(e string) map[string]any {
+	return map[string]any{"expression": e}
+}
+
+// prefixed are the claim mappings of a well configured provider: the name and the groups with the prefix idp:.
+var prefixed = mappings(claim(nameClaim), claim(groupsClaim))
+
+// load writes an AuthenticationConfiguration that names the stand-in with mappings, loads it, and waits until the
+// stand-in's keys are known.
+func (p *standIn) load(t *testing.T, mappings map[string]any) *identity.Providers {
+	t.Helper()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.server.Certificate().Raw})
+	file, err := json.Marshal(map[string]any{
+		"apiVersion": "apiserver.config.k8s.io/v1",
+		"kind":       "AuthenticationConfiguration",
+		"jwt": []map[string]any{{
+			"issuer": map[string]any{"url": p.server.URL, "audiences": []string{identity.AudienceMCP},
+				"certificateAuthority": string(ca)},
+			"claimMappings": mappings,
+		}},
+	})
+	require.NoError(t, err)
+	providers, err := identity.LoadProviders(t.Context(), writeFile(t, string(file)))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return identity.HealthCheck(providers) == nil }, 10*time.Second,
+		10*time.Millisecond, "the stand-in's keys are known")
+	return providers
+}
+
+// writeFile writes content into a file of the test's own, and returns its path.
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "authentication.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
 }

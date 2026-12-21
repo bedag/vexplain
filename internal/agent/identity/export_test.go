@@ -22,3 +22,13 @@ import "k8s.io/utils/clock"
 func SetClock(s *TokenSource, c clock.PassiveClock) {
 	s.clock = c
 }
+
+// HealthCheck says whether every provider of p has its keys.
+func HealthCheck(p *Providers) error {
+	for _, a := range p.authenticators {
+		if err := a.HealthCheck(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
