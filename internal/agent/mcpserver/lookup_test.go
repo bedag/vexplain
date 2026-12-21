@@ -17,8 +17,11 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,6 +34,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
 
@@ -45,6 +49,9 @@ const (
 	defaultCVE = "CVE-2026-0001"
 	// quotedKey is the key of a quoted text.
 	quotedKey = "quoted"
+	// The keys of a group of what needs action, and the urgencies that it lists.
+	keyUrgency, keyRules, keyCases, keyResources = "urgency", "rules", "cases", "resources"
+	immediate, outOfCycle                        = "Immediate", "OutOfCycle"
 )
 
 // lookupRights are what find_cases needs of its caller.
@@ -331,7 +338,7 @@ func TestAValueAsPeopleTypeIt(t *testing.T) {
 
 	person := s.Session(t, userOf(t))
 	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: "   "}), "value")
-	require.Contains(t, refused(t, person, findCases, map[string]any{}), "not yet")
+	require.NotContains(t, answer(t, person, findCases, map[string]any{}), "value", "no value lists what needs action")
 	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: strings.Repeat("x", 1025)}), "schema")
 }
 
@@ -376,7 +383,7 @@ func TestNoPropertyReachesTheAnswer(t *testing.T) {
 	got, text := lookUp(t, s, map[string]any{argValue: "CVE-2026-0004"})
 	require.Equal(t, map[string]any{"Immediate": float64(1)}, got.Playbooks[0].Groups[0]["needsAction"],
 		"the urgency is counted")
-	for _, hidden := range []string{ownerProperty, owner, "urgency", ruleThatRated} {
+	for _, hidden := range []string{ownerProperty, owner, keyUrgency, ruleThatRated} {
 		require.NotContains(t, text, hidden)
 	}
 }
@@ -420,4 +427,164 @@ func TestFindCasesFitsItsGroups(t *testing.T) {
 	require.Positive(t, entry.GroupsLeft)
 	require.NotEmpty(t, entry.Groups)
 	require.Equal(t, n, len(entry.Groups)+entry.GroupsLeft)
+}
+
+// needsAction is find_cases' answer without a value.
+type needsAction struct {
+	Value     *string `json:"value"`
+	Playbooks []struct {
+		Playbook   string           `json:"playbook"`
+		Field      string           `json:"field"`
+		Groups     []map[string]any `json:"groups"`
+		GroupsLeft int              `json:"groupsLeft"`
+		Cut        bool             `json:"cut"`
+		CannotTell map[string]any   `json:"cannotTell"`
+	} `json:"playbooks"`
+	Note string `json:"note"`
+}
+
+// listNeedsAction calls find_cases without a value as a person who may, and returns its answer and its text.
+func listNeedsAction(t *testing.T, s *mcpservertest.Served) (needsAction, string) {
+	t.Helper()
+	text, isError := call(t, s.Session(t, userOf(t)), findCases, map[string]any{})
+	require.False(t, isError, text)
+	require.LessOrEqual(t, len(text), maxAnswer)
+	var got needsAction
+	require.NoError(t, json.Unmarshal([]byte(text), &got))
+	return got, text
+}
+
+// urgent returns the properties of a result that needs action, rated by the rule.
+func urgent(urgency configv1alpha1.RuleUrgency, rule string, more map[string]string) map[string]string {
+	p := map[string]string{fleetv1alpha1.PropertyUrgency: string(urgency), fleetv1alpha1.PropertyUrgencyRule: rule}
+	maps.Copy(p, more)
+	return p
+}
+
+func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
+	const rated, owner = "exposed-and-fixable", "team-a"
+	s := persons(t, func(c *mcpservertest.Setup) {
+		out, now := configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyImmediate
+		c.Objects = append(c.Objects,
+			// 0002 is out of cycle on one image and at once on another, which are two groups.
+			found(mcpservertest.Playbook, "sha256:0001", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeWarn, "web",
+				urgent(out, "base-image", nil)),
+			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeFail, "web",
+				urgent(now, rated, map[string]string{"owner": owner})),
+			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeFail, "api",
+				urgent(now, "reachable", nil)),
+			// 0003's urgency is assumed, since evidence that an earlier rule wanted was missing.
+			found(mcpservertest.Playbook, "sha256:0003", keyOf("CVE-2026-0003"), fleetv1alpha1.OutcomeWarn, "web",
+				urgent(out, "base-image", map[string]string{fleetv1alpha1.PropertyUrgencyMissingEvidence: "x.v1"})),
+			// Scheduled needs no action, and 0001 of the default case has no urgency at all.
+			found(mcpservertest.Playbook, "sha256:0004", keyOf("CVE-2026-0005"), fleetv1alpha1.OutcomeWarn, "web",
+				urgent(configv1alpha1.RuleUrgencyScheduled, "base-image", nil)))
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, text := listNeedsAction(t, s)
+	require.Nil(t, got.Value)
+	require.Len(t, got.Playbooks, 1)
+	entry := got.Playbooks[0]
+	require.Equal(t, mcpservertest.Playbook, entry.Playbook)
+	require.Equal(t, vulnerabilityID, entry.Field)
+	require.Equal(t, []map[string]any{
+		{argValue: map[string]any{quotedKey: "CVE-2026-0002"}, keyUrgency: immediate, keyRules: []any{rated, "reachable"},
+			keyResources: float64(2), keyCases: float64(1)},
+		{argValue: map[string]any{quotedKey: "CVE-2026-0002"}, keyUrgency: outOfCycle, keyRules: []any{"base-image"},
+			keyResources: float64(1), keyCases: float64(1)},
+		{argValue: map[string]any{quotedKey: "CVE-2026-0003"}, keyUrgency: outOfCycle, keyRules: []any{"base-image"},
+			"assumed": true, keyResources: float64(1), keyCases: float64(1)},
+	}, entry.Groups, "Immediate first, and each group says its rules and whether the urgency is assumed")
+	require.False(t, entry.Cut)
+	require.Contains(t, entry.CannotTell, "notReady", "cannotTell stands beside the playbook")
+	for _, hidden := range []string{owner, "x.v1", "urgencyMissingEvidence", "CVE-2026-0005"} {
+		require.NotContains(t, text, hidden)
+	}
+}
+
+func TestAnEmptyListBesideAPlaybookThatIsntReady(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Playbook.Status.Conditions = []metav1.Condition{{Type: configv1alpha1.ConditionReady,
+			Status: metav1.ConditionFalse, Reason: configv1alpha1.ReasonRuleNotFound, Message: "the Rule base-image doesn't exist"}}
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, text := listNeedsAction(t, s)
+	require.Len(t, got.Playbooks, 1)
+	require.Empty(t, got.Playbooks[0].Groups)
+	require.Contains(t, text, `"groups":[]`)
+	require.Equal(t, "the Rule base-image doesn't exist", got.Playbooks[0].CannotTell["notReady"])
+}
+
+func TestAListOfOutOfCycleIsCut(t *testing.T) {
+	setup := func(c *mcpservertest.Setup) {
+		for i := range 8 {
+			c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0001", keyOf(fmt.Sprintf("CVE-2026-1%03d", i)),
+				fleetv1alpha1.OutcomeWarn, "web", urgent(configv1alpha1.RuleUrgencyOutOfCycle, "base-image", nil)))
+		}
+		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-2000"),
+			fleetv1alpha1.OutcomeWarn, "web", urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", nil)))
+		c.Options = pagedBy(c.Options)
+	}
+	for name, tc := range map[string]struct {
+		most, groups int
+		cut          bool
+	}{"past the cap": {5, 6, true}, "within it": {8, 9, false}} {
+		t.Run(name, func(t *testing.T) {
+			mcpserver.CutOutOfCycleAt(t, tc.most)
+			s := persons(t, setup)
+			grant(t, user(t), lookupRights...)
+
+			got, _ := listNeedsAction(t, s)
+			require.Equal(t, tc.cut, got.Playbooks[0].Cut)
+			require.Len(t, got.Playbooks[0].Groups, tc.groups, "what Immediate holds is never cut")
+			require.Equal(t, immediate, got.Playbooks[0].Groups[0][keyUrgency])
+		})
+	}
+}
+
+func TestFindCasesWithOnlySpacesStaysRefused(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), lookupRights...)
+	require.Contains(t, refused(t, s.Session(t, userOf(t)), findCases, map[string]any{argValue: "  "}), "spaces")
+}
+
+func TestWhatNeedsActionNeedsTheSameRights(t *testing.T) {
+	s := persons(t)
+	text := refused(t, s.Session(t, userOf(t)), findCases, map[string]any{})
+	require.Contains(t, text, "list results")
+	require.Contains(t, text, "list assessments")
+}
+
+// pagedBy returns options that make the hub's lists of Results honour a limit and a continue token, which the fake
+// client doesn't.
+func pagedBy(previous func(*mcpserver.Options)) func(*mcpserver.Options) {
+	return func(o *mcpserver.Options) {
+		if previous != nil {
+			previous(o)
+		}
+		o.Hub = pages{o.Hub}
+	}
+}
+
+// pages reads results a page at a time, the continue token being the offset of the next.
+type pages struct{ client.Reader }
+
+func (p pages) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := p.Reader.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	results, ok := list.(*fleetv1alpha1.ResultList)
+	if !ok {
+		return nil
+	}
+	o := (&client.ListOptions{}).ApplyOptions(opts)
+	start, _ := strconv.Atoi(o.Continue)
+	end := min(len(results.Items), start+int(o.Limit))
+	if end < len(results.Items) {
+		results.Continue = strconv.Itoa(end)
+	}
+	results.Items = results.Items[start:end]
+	return nil
 }

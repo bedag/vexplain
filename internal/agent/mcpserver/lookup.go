@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -65,22 +66,24 @@ type findArgs struct {
 	Playbook string `json:"playbook"`
 }
 
-// lookupAnswer is find_cases' answer: the value, what each playbook holds of it, and the note.
-type lookupAnswer struct {
-	Value     string          `json:"value"`
-	Playbooks []playbookFound `json:"playbooks"`
-	Note      string          `json:"note"`
+// findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the note.
+type findAnswer[G any] struct {
+	Value     string             `json:"value,omitempty"`
+	Playbooks []playbookFound[G] `json:"playbooks"`
+	Note      string             `json:"note"`
 }
 
-// playbookFound is what one playbook holds of the value: the field of its findings key that holds it, the type of its
-// findings, its cases in groups, the count of the groups that didn't fit an answer, and what it can't tell.
-type playbookFound struct {
-	Playbook   string      `json:"playbook"`
-	Field      string      `json:"field,omitempty"`
-	Evidence   string      `json:"evidence"`
-	Groups     []caseGroup `json:"groups"`
-	GroupsLeft int         `json:"groupsLeft,omitempty"`
-	CannotTell cannotTell  `json:"cannotTell"`
+// playbookFound is what one playbook holds: the field of its findings key that the groups are about, the type of its
+// findings, its groups, the count of the groups that didn't fit an answer, whether the results it read were cut, and
+// what it can't tell.
+type playbookFound[G any] struct {
+	Playbook   string     `json:"playbook"`
+	Field      string     `json:"field,omitempty"`
+	Evidence   string     `json:"evidence"`
+	Groups     []G        `json:"groups"`
+	GroupsLeft int        `json:"groupsLeft,omitempty"`
+	Cut        bool       `json:"cut,omitempty"`
+	CannotTell cannotTell `json:"cannotTell"`
 }
 
 // caseGroup is cases that stand alike: their state and what explains it, the proposal, the Verdict or the rule, their
@@ -131,6 +134,10 @@ func newAside() *aside { return &aside{caution: noCaution, needs: map[string]set
 
 // noCaution ranks below every outcome.
 const noCaution = 5
+
+// maxOutOfCycle is the most results of OutOfCycle that the list of what needs action reads for a playbook. Immediate is
+// read whole.
+var maxOutOfCycle = 10000
 
 // caution ranks an outcome: the lower, the more cautious. An outcome this version doesn't know counts as an error.
 func caution(o fleetv1alpha1.Outcome) int {
@@ -186,13 +193,11 @@ func caseNameOf(playbook string, r fleetv1alpha1.Result) string {
 }
 
 // findCases looks the value up in each playbook with a findings line, or in the one named, and answers with their
-// cases in groups, as many groups as fit an answer. What a playbook can't tell is never cut.
+// cases in groups, as many groups as fit an answer. Without a value it lists what needs action instead. What a
+// playbook can't tell is never cut.
 func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
-	if args.Value == "" {
-		return nil, gateway.Refuse("give a value, such as a CVE's ID: find_cases without one is not yet served")
-	}
 	value := strings.TrimSpace(args.Value)
-	if value == "" {
+	if args.Value != "" && value == "" {
 		return nil, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
 	}
 	var list configv1alpha1.PlaybookList
@@ -206,11 +211,25 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 		return nil, gateway.Refuse("there is no Playbook %q with a findings line", args.Playbook)
 	}
 	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
-	answer := lookupAnswer{Value: value, Playbooks: make([]playbookFound, 0, len(playbooks)), Note: lookupNote}
 	fleet, err := s.readFleet(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if value == "" {
+		answer := findAnswer[actionGroup]{Playbooks: make([]playbookFound[actionGroup], 0, len(playbooks)),
+			Note: fmt.Sprintf(needsActionNote, maxOutOfCycle)}
+		for i := range playbooks {
+			found, err := s.needingAction(ctx, &playbooks[i], fleet)
+			if err != nil {
+				return nil, err
+			}
+			answer.Playbooks = append(answer.Playbooks, found)
+		}
+		fitAnswer(&answer)
+		return answer, nil
+	}
+	answer := findAnswer[caseGroup]{Value: value, Playbooks: make([]playbookFound[caseGroup], 0, len(playbooks)),
+		Note: lookupNote}
 	names := map[string]*quoted{} // by subject, for the call
 	for i := range playbooks {
 		found, err := s.lookUp(ctx, &playbooks[i], value, names, fleet)
@@ -219,12 +238,18 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 		}
 		answer.Playbooks = append(answer.Playbooks, found)
 	}
-	// Each playbook's groups, in order, as many as fit beside everything else, which counts as if no group fit.
-	bare := func() lookupAnswer {
-		b := answer
+	fitAnswer(&answer)
+	return answer, nil
+}
+
+// fitAnswer keeps each playbook's groups, in order, as many as fit beside everything else, which counts as if no group
+// fit.
+func fitAnswer[G any](answer *findAnswer[G]) {
+	bare := func() findAnswer[G] {
+		b := *answer
 		b.Playbooks = slices.Clone(answer.Playbooks)
 		for i := range b.Playbooks {
-			b.Playbooks[i].Groups, b.Playbooks[i].GroupsLeft = []caseGroup{}, len(b.Playbooks[i].Groups)
+			b.Playbooks[i].Groups, b.Playbooks[i].GroupsLeft = []G{}, len(b.Playbooks[i].Groups)
 		}
 		return b
 	}
@@ -244,14 +269,87 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 		raw, _ := json.Marshal(p.Groups)
 		used += len(raw)
 	}
-	return answer, nil
+}
+
+// needsActionNote is what the list of what needs action says of itself, given the cap on OutOfCycle.
+const needsActionNote = "Each group is the findings of one value at one urgency, Immediate before OutOfCycle. " +
+	"assumed means the urgency is a guess, since evidence that an earlier rule wanted was missing. A playbook's cut " +
+	"means only its first %d results of OutOfCycle were read. The state of a group's cases comes with find_cases " +
+	"given the value."
+
+// actionGroup is the workloads that need action at one urgency, for one value of the first field of the findings key:
+// the value, quoted, the rules that rated them, whether any urgency is assumed, and their workloads and cases each
+// counted once.
+type actionGroup struct {
+	Value     quoted   `json:"value"`
+	Urgency   string   `json:"urgency"`
+	Rules     []string `json:"rules"`
+	Assumed   bool     `json:"assumed,omitempty"`
+	Resources int      `json:"resources"`
+	Cases     int      `json:"cases"`
+	raw       string   // the value as it is, to sort by
+}
+
+// needing is what is known of one group while the results are read.
+type needing struct {
+	rules               sets.Set[string]
+	assumed             bool
+	resources, caseKeys sets.Set[string]
+}
+
+// needingAction returns the groups of what needs action in the playbook, Immediate first. It reads every result of
+// Immediate and the first maxOutOfCycle of OutOfCycle.
+func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, fleet fleetOf) (
+	playbookFound[actionGroup], error) {
+	field := p.Spec.Findings.Key[0]
+	found := playbookFound[actionGroup]{Playbook: p.Name, Field: field, Evidence: p.Spec.Findings.Type,
+		Groups: []actionGroup{}}
+	type groupKey struct{ urgency, value string }
+	known := map[groupKey]*needing{}
+	for _, urgency := range []configv1alpha1.RuleUrgency{configv1alpha1.RuleUrgencyImmediate,
+		configv1alpha1.RuleUrgencyOutOfCycle} {
+		most := 0
+		if urgency == configv1alpha1.RuleUrgencyOutOfCycle {
+			most = maxOutOfCycle
+		}
+		cut, err := fleetclient.ListResultsUpTo(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+			for _, r := range page {
+				k := groupKey{string(urgency), r.Finding[field]}
+				if known[k] == nil {
+					known[k] = &needing{rules: sets.New[string](), resources: sets.New[string](), caseKeys: sets.New[string]()}
+				}
+				n := known[k]
+				if rule := r.Properties[fleetv1alpha1.PropertyUrgencyRule]; rule != "" {
+					n.rules.Insert(rule)
+				}
+				n.assumed = n.assumed || r.Properties[fleetv1alpha1.PropertyUrgencyMissingEvidence] != ""
+				n.resources.Insert(r.Resource.LabelValue())
+				n.caseKeys.Insert(caseNameOf(p.Name, r))
+			}
+		}, most, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
+			fleetv1alpha1.LabelNeedsAction: string(urgency)})
+		if err != nil {
+			return playbookFound[actionGroup]{}, s.unavailable(ctx, "read what needs action in the playbook "+p.Name, err)
+		}
+		found.Cut = found.Cut || cut
+	}
+	for k, n := range known {
+		found.Groups = append(found.Groups, actionGroup{Value: quote(k.value), Urgency: k.urgency,
+			Rules: slices.Sorted(maps.Keys(n.rules)), Assumed: n.assumed, Resources: n.resources.Len(),
+			Cases: n.caseKeys.Len(), raw: k.value})
+	}
+	slices.SortFunc(found.Groups, func(a, b actionGroup) int {
+		// Immediate sorts before OutOfCycle by name, and the larger group before the smaller.
+		return cmp.Or(cmp.Compare(a.Urgency, b.Urgency), cmp.Compare(b.Resources, a.Resources), cmp.Compare(a.raw, b.raw))
+	})
+	return found, s.tellOf(ctx, p, fleet, &found.CannotTell)
 }
 
 // lookUp returns what the playbook holds of the value: the results labelled with it in a field of the playbook's
 // findings key, each once, grouped into cases, and the cases in groups by where they stand.
 func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value string,
-	names map[string]*quoted, fleet fleetOf) (playbookFound, error) {
-	found := playbookFound{Playbook: p.Name, Evidence: p.Spec.Findings.Type, Groups: []caseGroup{}}
+	names map[string]*quoted, fleet fleetOf) (playbookFound[caseGroup], error) {
+	found := playbookFound[caseGroup]{Playbook: p.Name, Evidence: p.Spec.Findings.Type, Groups: []caseGroup{}}
 	groups := cases.NewGroups(p.Name)
 	seen := sets.New[string]()
 	sides := map[string]*aside{}
@@ -280,16 +378,16 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 			groups.Add(page)
 		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
 			label: fleetv1alpha1.LabelValue(value)}); err != nil {
-			return playbookFound{}, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
+			return playbookFound[caseGroup]{}, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
 		}
 	}
 	if err := s.tellOf(ctx, p, fleet, &found.CannotTell); err != nil {
-		return playbookFound{}, err
+		return playbookFound[caseGroup]{}, err
 	}
 	all := groups.Cases()
 	assessments, err := s.assessmentsOf(ctx, all)
 	if err != nil {
-		return playbookFound{}, err
+		return playbookFound[caseGroup]{}, err
 	}
 	byExplanation := map[explained][]cases.Case{}
 	for _, c := range all {

@@ -26,3 +26,10 @@ import (
 func (s *Server) Forward(ctx context.Context, caller, name string, arguments json.RawMessage) (any, error) {
 	return s.forward(ctx, caller, name, arguments)
 }
+
+// CutOutOfCycleAt makes a list of what needs action read at most n results of OutOfCycle, until the test ends.
+func CutOutOfCycleAt(t interface{ Cleanup(func()) }, n int) {
+	was := maxOutOfCycle
+	maxOutOfCycle = n
+	t.Cleanup(func() { maxOutOfCycle = was })
+}

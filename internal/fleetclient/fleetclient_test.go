@@ -42,6 +42,9 @@ import (
 	"github.com/bedag/vexplain/internal/apitest"
 )
 
+// playbookName is the playbook of the results that hubWith holds.
+const playbookName = "cves"
+
 // hubWith starts a hub API server that holds n warn results of the playbook cves, and returns a client of it, whose
 // lists of Results must be paged, and the results' names.
 func hubWith(t *testing.T, n int) (client.WithWatch, []string) {
@@ -55,7 +58,7 @@ func hubWith(t *testing.T, n int) (client.WithWatch, []string) {
 	names := make([]string, n)
 	for i := range names {
 		r := fleetv1alpha1.Result{
-			Playbook: "cves", Subject: image, Finding: map[string]string{"vulnerabilityID": fmt.Sprintf("CVE-2026-%05d", i)},
+			Playbook: playbookName, Subject: image, Finding: map[string]string{"vulnerabilityID": fmt.Sprintf("CVE-2026-%05d", i)},
 			Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
 				Namespace: ptr.To("team-a"), Name: "shop"},
 			Outcome: fleetv1alpha1.OutcomeWarn, Time: metav1.NewTime(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)),
@@ -78,9 +81,33 @@ func TestListResultsReadsInPages(t *testing.T) {
 		for _, r := range page {
 			got = append(got, r.Name)
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: "cves"}))
+	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName}))
 	require.Equal(t, []int{PageSize, 1}, pages)
 	require.ElementsMatch(t, want, got)
+}
+
+// ListResultsUpTo stops at the most results it was given, and says so only when more were there.
+func TestListResultsUpToCutsWhereAskedTo(t *testing.T) {
+	hub, _ := hubWith(t, PageSize+1)
+	opts := client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName}
+	for name, tc := range map[string]struct {
+		most, want int
+		cut        bool
+	}{
+		"within a page":    {most: 3, want: 3, cut: true},
+		"on a page's edge": {most: PageSize, want: PageSize, cut: true},
+		"exactly all":      {most: PageSize + 1, want: PageSize + 1},
+		"more than all":    {most: PageSize + 50, want: PageSize + 1},
+		"no cap":           {most: 0, want: PageSize + 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := 0
+			cut, err := ListResultsUpTo(t.Context(), hub, func(page []fleetv1alpha1.Result) { n += len(page) }, tc.most, opts)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, n)
+			require.Equal(t, tc.cut, cut)
+		})
+	}
 }
 
 // recorder lists and watches the hub's results, and records the lists that it sends: their options, and the errors of
