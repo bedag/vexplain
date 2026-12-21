@@ -81,6 +81,15 @@ func TestEveryRowSaysWhatItsSubjectIsCalled(t *testing.T) {
 		Summary: all.Summary, Items: []fleetv1alpha1.EvidenceRow{row}}, nil)
 	require.NoError(t, err)
 	require.Equal(t, shop1+"@sha256:0123456789ab", tbl.Rows[0].Cells[1])
+
+	// A name with a colon that is no digest stays whole.
+	role := fleetv1alpha1.EvidenceRow{
+		Subject:     &fleetv1alpha1.ObjectRef{Kind: "ClusterRole", Name: "system:aggregate-to-admin"},
+		SubjectName: ptr.To("system:aggregate-to-admin")}
+	tbl, err = st.(rest.Lister).ConvertToTable(t.Context(), &fleetv1alpha1.EvidenceRowList{
+		Summary: all.Summary, Items: []fleetv1alpha1.EvidenceRow{role}}, nil)
+	require.NoError(t, err)
+	require.NotContains(t, tbl.Rows[0].Cells[1], "@")
 }
 
 // listWithin lists selector's rows, giving up after d.

@@ -329,7 +329,7 @@ var recordColumns = []registry.Column{
 				return nil
 			}
 			// The name, and the digest cut to its first 12 digits, as docker and git show one.
-			if algorithm, digest, ok := strings.Cut(s.Name, ":"); ok && row.SubjectName != nil {
+			if algorithm, digest, ok := strings.Cut(s.Name, ":"); ok && algorithm == "sha256" && row.SubjectName != nil {
 				return *row.SubjectName + "@" + algorithm + ":" + digest[:min(len(digest), 12)]
 			}
 			return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
