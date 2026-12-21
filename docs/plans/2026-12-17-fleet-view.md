@@ -1332,12 +1332,14 @@ Reading the code for the plan showed seven points that the design left open or g
 
 **Files:**
 - Modify: `docs/fleet-view.md`: the two ways to sign in, with both bindings, what each needs, and why the tokens of an
-  identity provider need a prefix; how an admin adds a later type; the rows' file, its size, and its two numbers, with a
-  link to `docs/metrics.md`
+  identity provider need a prefix; how an admin adds a later type. (The rows' file, its size, its two numbers and the
+  link to `docs/metrics.md` were already in the guide's "How it stays right".)
+- Modify: `docs/collectors.md`: who sees withheld fields
 
 - [ ] **Step 1: Write it,** for an admin who hasn't read the design.
 - [ ] **Step 2: Follow it on a kind cluster of its own,** with invented data about 1,000 images, word for word: both
-  bindings, with an account and with a group; a search from the overview to a package's workloads; a type that an admin
-  adds; and a hub that starts again without the rows' file. What doesn't go as written is corrected, in the guide or in
+  bindings, with an account and with a group (checked by impersonation, with no identity provider); a search from the
+  overview to a package's workloads; the 10-second cache of the rights; a type that an admin adds; and a hub that
+  starts again without the rows' file. What doesn't go as written is corrected, in the guide or in
   the code.
 - [ ] **Step 3: Commit** (`docs: say how dashboards read the fleet's evidence`)**, and open PR 8.**
