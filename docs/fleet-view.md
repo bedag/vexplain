@@ -41,8 +41,8 @@ With `type`, the list is a row for each record, and one for each subject that ha
 `--field-selector`: `type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`,
 `resource.kind` and `resource.name`. `state` also takes `!=`. The table shows a row's subject, as what people call it
 where a type names it (an image's first reference) and the first 12 digits of its digest, such as
-`artifacts.example/shop:1.0@sha256:0123456789ab`; `subject.name` still takes the whole digest. It also shows the row's first resource, with `+N` for all the others. `-o yaml` shows the first 10
-resources and `resourceCount`.
+`artifacts.example/shop:1.0@sha256:0123456789ab`; `subject.name` still takes the whole digest. It also shows the row's
+first resource, with `+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
 
 The `STATE` of a row is that of its record: `Current`, `Partial`, `Stale` or `Missing`, as the overview counts them
 above.
@@ -101,6 +101,15 @@ it can't speak: those with no record of the type, which `state=Missing` lists, t
 there (`Partial`), and those whose records are stale. A record whose data can't be read as the type's table says counts
 as `Partial` too, and no search finds it: that its data is unknown does not mean that it holds no such value. The
 summary under the answer has the same counts.
+
+A row names where its subject runs: `-o yaml` shows the first 10 resources under `resources`, and the image's digest
+under `subject.name`. The workloads, pods and containers that run an image are the entries of its presence, which that
+digest selects:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.presence.v1alpha1,each=workloads,subject.name=sha256:<digest>
+```
 
 A comma, an equals sign and a backslash in a value take a backslash before them, as the selector's syntax asks. A
 package URL has an equals sign of its own:
@@ -167,10 +176,122 @@ fields leave them out, and a list inside one, with its count, unless the caller 
 ```
 
 `get` and `list` without names read every type. The hub asks the cluster about each type for whoever lists, by their
-name and their groups, so the same works for a ServiceAccount and for a group of an identity provider.
+name and their groups, so the same works for a ServiceAccount and for a group of an identity provider. It keeps each
+answer for 10 seconds, so a right that you grant or take away counts for lists within 10 seconds.
 `kubectl auth can-i get evidencerows/<type>` answers who may read a type.
 
 - A type that you may not read is forbidden, whether it exists or not.
 - With `list` and no type to read, the overview is empty, and kubectl warns of the missing right.
 - The ClusterRole `vexplain-hub-soc-reader` gets and lists every type, withheld fields included. vexplain binds it to
   nobody: bind it to your SOC.
+- The ClusterRole `vexplain-hub-dashboard-reader` lists the rows, and gets the built-in types but config-secrets, which
+  says where credentials lie, with their withheld fields, such as the labels that name a workload's owner. It reads no
+  results yet. vexplain binds it to nobody either: bind it to your dashboards, as the next section says.
+
+## Dashboards
+
+A dashboard, such as one of Grafana's, reads the rows as kubectl does, with a token for the hub's cluster: its
+kube-apiserver passes the request on to the hub. The platform team chooses whose token that is. vexplain and the
+dashboards stay the same either way, and moving from one way to the other changes a binding alone.
+
+| | One token for everybody | Each person's own |
+|---|---|---|
+| Grafana sends | the token of a ServiceAccount | the token that the person signed in to Grafana with |
+| The role is bound to | that ServiceAccount | a group of the identity provider, with a prefix |
+| A dashboard shows | the same to everybody who can open it | what that person's groups may see |
+| The audit log names | Grafana's account | the person |
+| The hub's cluster needs | nothing more | a kube-apiserver that trusts the identity provider |
+| With nobody signed in, as in an alert | works | has no token; alerts come from Prometheus |
+
+Both bind `vexplain-hub-dashboard-reader`, and one binding can hold both subjects:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: vexplain-dashboards}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-dashboard-reader}
+subjects:
+- {kind: ServiceAccount, name: grafana, namespace: monitoring}              # one token for everybody
+- {kind: Group, name: "grafana:soc", apiGroup: rbac.authorization.k8s.io}   # or each person's own
+```
+
+### One token for everybody
+
+Make the ServiceAccount in the hub's cluster, such as with `kubectl -n monitoring create serviceaccount grafana`, and
+bind it as above. Grafana needs a token of it, such as one from
+`kubectl -n monitoring create token grafana --duration=24h`, which expires, or one that a Secret of the type
+`kubernetes.io/service-account-token`, with the annotation `kubernetes.io/service-account.name: grafana`, holds until
+the Secret is deleted. Grafana sends it as `Authorization: Bearer <token>` to the hub's cluster, at
+`/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows`.
+
+Check what the account may read before Grafana does:
+
+```console
+$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.sbom.v1alpha1 --as=system:serviceaccount:monitoring:grafana
+yes
+$ kubectl get evidencerows --as=system:serviceaccount:monitoring:grafana
+```
+
+### Each person's own
+
+Grafana passes on the token that the person signed in with, such as with the OAuth passthrough of its Infinity data
+source, and the kube-apiserver of the hub's cluster checks it against the identity provider, by an
+`AuthenticationConfiguration` (stable since Kubernetes 1.34). The role is bound to a group of the identity provider, so a dashboard shows each person
+what their groups may read, and the audit log names them.
+
+**These tokens need a prefix.** Grafana sends the person's token with every request that a dashboard makes, and whoever
+may edit a dashboard chooses those requests. Without a prefix, the token holds every right of the person who opens the
+dashboard in the cluster: an editor's dashboard could create a ClusterRoleBinding as the cluster's admin who looks at
+it. So the kube-apiserver puts a prefix, such as `grafana:`, before every name and group of these tokens, and they
+match only the bindings made for them, such as the group `grafana:soc` above:
+
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+- issuer:
+    url: https://sso.example/realms/platform
+    audiences: [grafana]
+  claimMappings:
+    username: {claim: preferred_username, prefix: "grafana:"}
+    groups: {claim: groups, prefix: "grafana:"}
+```
+
+The settings of the identity provider, of the kube-apiserver and of Grafana depend on the site, and vexplain has yet to
+be run this way beyond kind. The rights themselves can be checked without an identity provider, by impersonation: a
+member of the group gets the same types as Grafana's account, and a member of another group is refused.
+
+```console
+$ kubectl get evidencerows --as=grafana:someone --as-group=grafana:soc
+$ kubectl get evidencerows --as=grafana:someone --as-group=grafana:other
+```
+
+Own tokens tell people apart by evidence type, never by namespace: the rows have no right for a namespace.
+
+### A type that comes later
+
+`vexplain-hub-dashboard-reader` names the built-in types, so the type of a collector that comes later stays off the
+dashboards until you add it. `kubectl get evidencerows` shows its name once the collector has declared it. Give it a
+ClusterRole of its own, bound to the same subjects as the dashboard role. Add `evidencerows/withheld` to its resources
+only if the dashboards may also see the fields that the type's schema withholds:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: dashboards-certificates}
+rules:
+- apiGroups: [fleet.vexplain.bedag.ch]
+  resources: [evidencerows]
+  verbs: [get]
+  resourceNames: [com.example.certificates.v1alpha1]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: dashboards-certificates}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dashboards-certificates}
+subjects:
+- {kind: ServiceAccount, name: grafana, namespace: monitoring}
+- {kind: Group, name: "grafana:soc", apiGroup: rbac.authorization.k8s.io}
+```
+
+Leave `vexplain-hub-dashboard-reader` as it is: an upgrade of vexplain puts it back.
