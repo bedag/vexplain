@@ -1,0 +1,14 @@
+# The hub API server alone, with the hub's settings, beside a kind cluster's kube-apiserver: what measures its lists.
+# No manager runs, so nothing judges or writes the fleet but hack/seed, and the server's certificate and the APIService's
+# caBundle come from the commands in README.md rather than from the manager.
+namespace: vexplain-hub
+namePrefix: vexplain-
+
+resources:
+- namespace.yaml
+- ../../config/apiserver/hub
+
+images:
+- name: apiserver
+  newName: vexplain-apiserver
+  newTag: list-bound
