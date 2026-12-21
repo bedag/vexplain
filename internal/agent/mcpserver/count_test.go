@@ -212,7 +212,7 @@ func TestAPersonsCallCounts(t *testing.T) {
 	})
 }
 
-func TestAPersonsQueryNothingServesIsRefused(t *testing.T) {
+func TestAPersonsGetEvidenceOfATypeNothingServesIsRefused(t *testing.T) {
 	s := persons(t)
 	grant(t, user(t), allRights()...)
 	session := s.Session(t, userOf(t))

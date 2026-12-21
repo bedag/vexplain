@@ -29,6 +29,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -103,7 +104,9 @@ const (
     "kind": {"type": "string", "minLength": 1, "maxLength": 63},
     "namespace": {"type": "string", "minLength": 1, "maxLength": 63},
     "name": {"type": "string", "minLength": 1, "maxLength": 253}}},
-  "search": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Text to look for, upper and lower case alike, in the values of the record's lists. The answer then gives the entries that hold it, and how many each list has, in place of the data."}}}`
+  "search": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Text to look for, upper and lower case alike, ` +
+		`in the values of the record's lists. The answer then gives the entries that hold it, and how many each list has, ` +
+		`in place of the data."}}}`
 )
 
 // right is what a caller must be allowed to do to the Kubernetes resource that a tool reads.
@@ -449,7 +452,7 @@ const withheldNote = "The fleet view shows them to those who may read them."
 // kubectl shows the whole record, with the caller's own rights. For a search, Matches and Of stand in place of Data.
 type peopleRecord struct {
 	envelope
-	Data    json.RawMessage     `json:"data,omitempty"`
+	Data    *quoted             `json:"data,omitempty"`
 	Matches map[string][]quoted `json:"matches,omitempty"`
 	Of      map[string]int      `json:"of,omitempty"`
 }
@@ -485,7 +488,8 @@ func searched(data json.RawMessage, text string) (map[string][]quoted, map[strin
 }
 
 // getEvidence returns the hub's records of the type about the subject, through the reader that the case tools read
-// through. With a search it gives, of each record, the matching entries of its lists, in place of its data.
+// through. With a search it gives, of the records that hold a match, the matching entries of their lists, in place of
+// their data. What doesn't fit an answer is counted, in left.
 func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error) {
 	served, ok, err := s.o.Evidence.Type(args.Type)
 	switch {
@@ -499,55 +503,79 @@ func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error
 		return nil, s.unavailable(ctx, "read the records of the type "+args.Type, err)
 	}
 	found := struct {
-		Records  []peopleRecord `json:"records"`
-		Left     int            `json:"left"`
-		Withheld []string       `json:"withheld,omitempty"`
-		Note     string         `json:"note,omitempty"`
+		Records      []peopleRecord `json:"records"`
+		Left         int            `json:"left"`
+		WithoutMatch int            `json:"withoutMatch,omitempty"`
+		Withheld     []string       `json:"withheld,omitempty"`
+		Note         string         `json:"note,omitempty"`
 	}{Records: make([]peopleRecord, 0, len(records)), Withheld: served.Withheld}
 	if len(served.Withheld) > 0 {
 		found.Note = withheldNote
 	}
-	var entries []matched // a search's matches, in the order of the records
+	around, _ := json.Marshal(found)
+	around = append(around, make([]byte, answerAround)...)
+	var withMatches [][]matched // for a search: the matches of each record that has any, in order
 	for _, r := range records {
 		// A search reads what is shown: a match in a withheld value would tell that the value holds the text.
 		data := evidence.Withhold(r.Data, served.Withheld)
 		if len(data) == 0 {
-			return nil, fmt.Errorf("a record of %q can't be shown: its type withholds all of it, or its data is no JSON", args.Type)
+			return nil, fmt.Errorf("a record of %q can't be shown: its type withholds all of it, or its data is no JSON",
+				args.Type)
 		}
 		shown := peopleRecord{envelope: *envelopeOf(r, maxShownResources)}
 		if args.Search == "" {
-			shown.Data = data
-		} else {
-			var matches map[string][]quoted
-			matches, shown.Of = searched(data, args.Search)
-			for _, key := range slices.Sorted(maps.Keys(matches)) {
-				for _, m := range matches[key] {
-					entries = append(entries, matched{len(found.Records), key, m})
-				}
+			shown.Data = ptr.To(quote(data))
+			found.Records = append(found.Records, shown)
+			continue
+		}
+		var matches map[string][]quoted
+		matches, shown.Of = searched(data, args.Search)
+		if len(matches) == 0 {
+			found.WithoutMatch++ // its envelope would only take room from the matches
+			continue
+		}
+		var entries []matched
+		for _, key := range slices.Sorted(maps.Keys(matches)) {
+			for _, m := range matches[key] {
+				entries = append(entries, matched{len(found.Records), key, m})
 			}
 		}
 		found.Records = append(found.Records, shown)
+		withMatches = append(withMatches, entries)
 	}
 	if args.Search == "" {
-		found.Records, found.Left = fit(found.Records, answerAround)
+		found.Records, found.Left = fit(found.Records, len(around))
 		return found, nil
 	}
-	// The records' envelopes and counts are the answer around the matches.
-	around, _ := json.Marshal(found.Records)
-	kept, left := fit(entries, len(around)+answerAround)
-	for _, m := range kept {
-		r := &found.Records[m.Record]
-		if r.Matches == nil {
-			r.Matches = map[string][]quoted{}
-		}
-		r.Matches[m.List] = append(r.Matches[m.List], m.Entry)
+	// The envelopes and counts of the records that hold a match, and then their matches, in order, until one doesn't
+	// fit; the rest is counted.
+	used := len(around)
+	for i := range found.Records {
+		raw, _ := json.Marshal(found.Records[i])
+		used += len(raw) + 1
 	}
-	found.Left = left
+	full := false
+	for _, entries := range withMatches {
+		for _, m := range entries {
+			raw, _ := json.Marshal(m)
+			if full || used+len(raw)+1 > maxAnswerChars {
+				full = true
+				found.Left++
+				continue
+			}
+			used += len(raw) + 1
+			r := &found.Records[m.Record]
+			if r.Matches == nil {
+				r.Matches = map[string][]quoted{}
+			}
+			r.Matches[m.List] = append(r.Matches[m.List], m.Entry)
+		}
+	}
 	return found, nil
 }
 
-// matched is one match of a search: the entry of a record's list.
-// Its fields are exported for fit, which counts what it marshals.
+// matched is one match of a search: the entry of a record's list. Its fields are exported for the count of what it
+// takes of an answer, which marshals it.
 type matched struct {
 	Record int    `json:"record"`
 	List   string `json:"list"`

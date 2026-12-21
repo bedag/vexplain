@@ -87,6 +87,9 @@ const (
 // teamA selects the Assessments that manyAssessments and judged add.
 const teamA = "team=a"
 
+// maxAnswer is what a client shows of an answer.
+const maxAnswer = 40000
+
 var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
 
 // cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
@@ -443,6 +446,11 @@ func TestAPersonNeverReachesAnMCPServersTool(t *testing.T) {
 // The people's view shows a record as the agent is shown it: a type's withheld fields stay in the hub, where kubectl
 // reads them with the caller's own rights.
 const (
+	ownerContact = "a@example.org"
+	ownerTeam    = "team-a"
+)
+
+const (
 	ownedPresence = `{"workloads":[{"namespace":"shop","name":"web","labels":{"owner":"team-a"},` +
 		`"namespaceLabels":{"team":"team-a"},"namespaceAnnotations":{"contact":"a@example.org"},"replicas":2}]}`
 	nothingWithheld = `{"packages":[{"name":"libc6","version":"2.36-9"}]}`
@@ -475,8 +483,11 @@ func TestAPersonsEvidenceHoldsNoOwnerValues(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(text), &got))
 	require.Len(t, got.Withheld, 3)
-	for _, withheld := range []string{"team-a", "a@example.org", "labels", "Labels", "namespaceAnnotations"} {
+	for _, withheld := range []string{ownerTeam, ownerContact, "labels", "Labels", "namespaceAnnotations"} {
 		require.NotContains(t, string(got.Records), withheld)
+	}
+	for _, owner := range []string{ownerTeam, ownerContact} {
+		require.NotContains(t, text, owner, "the whole answer holds no owner value")
 	}
 	require.Contains(t, text, `"name":"web"`)
 	require.Contains(t, text, `"replicas":2`)
@@ -541,7 +552,7 @@ func TestAPersonsLedgerHoldsNoOwnerValuesAndNoOutputThatCantBeShown(t *testing.T
 	require.Len(t, got, 4)
 	shown := got[0].(map[string]any)["output"].(map[string]any)["quoted"].(string)
 	require.Contains(t, shown, `"name": "web"`)
-	for _, withheld := range []string{"team-a", "a@example.org", "labels", "Labels", "namespaceAnnotations"} {
+	for _, withheld := range []string{ownerTeam, ownerContact, "labels", "Labels", "namespaceAnnotations"} {
 		require.NotContains(t, shown, withheld)
 	}
 	for _, e := range got[1:3] {
@@ -958,7 +969,8 @@ func TestASearchSkipsWithheldFields(t *testing.T) {
 	require.NotContains(t, text, "alice", "a match would tell that the withheld value holds the text")
 	got := answer(t, person, getEvidence, map[string]any{argType: mcpservertest.SBOMType,
 		argSubject: image("sha256:aa11"), argSearch: "alice"})
-	require.Empty(t, got["records"].([]any)[0].(map[string]any)["matches"])
+	require.Empty(t, got["records"], "a record without a match is counted and not shown")
+	require.Equal(t, float64(1), got["withoutMatch"])
 	require.Equal(t, []any{"/contacts/*/email"}, got["withheld"], "the answer names what it withholds, and counts nothing")
 	require.Equal(t, "The fleet view shows them to those who may read them.", got["note"])
 }
@@ -987,4 +999,51 @@ func TestTheInstructionsAreShort(t *testing.T) {
 		require.NotEmpty(t, instructions, who)
 		require.LessOrEqual(t, len([]rune(instructions)), 4000, who)
 	}
+}
+
+func TestASearchOverManyRecordsStaysWithinAnAnswerAndCountsWhatItLeavesOut(t *testing.T) {
+	note := strings.Repeat("y", 300)
+	s := persons(t, func(c *mcpservertest.Setup) {
+		base := c.Records[0]
+		c.Records = nil
+		for i := range 60 {
+			r := base
+			r.Type = mcpservertest.SBOMType
+			r.Cluster = ptr.To(fmt.Sprintf("cluster-%02d", i))
+			r.Resources = nil
+			packages := make([]string, 0, 10)
+			for j := range 10 {
+				packages = append(packages, fmt.Sprintf(`{"name":"libssl%d","note":%q}`, j, note))
+			}
+			r.Data = json.RawMessage(`{"packages":[` + strings.Join(packages, ",") + `]}`)
+			c.Records = append(c.Records, r)
+		}
+		// One more record, which holds no match, is counted.
+		quiet := base
+		quiet.Type = mcpservertest.SBOMType
+		quiet.Cluster = ptr.To("cluster-quiet")
+		quiet.Data = json.RawMessage(`{"packages":[{"name":"zlib1g"}]}`)
+		c.Records = append(c.Records, quiet)
+	})
+	grant(t, user(t), right{verbList, fleetGroup, resEvidences})
+
+	text, isError := call(t, s.Session(t, userOf(t)), getEvidence, map[string]any{argType: mcpservertest.SBOMType,
+		argSubject: image("sha256:aa11"), argSearch: "libssl"})
+	require.False(t, isError, text)
+	require.LessOrEqual(t, len(text), maxAnswer)
+	var got struct {
+		Left         int `json:"left"`
+		WithoutMatch int `json:"withoutMatch"`
+		Records      []struct {
+			Matches map[string][]any `json:"matches"`
+		} `json:"records"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &got))
+	shown := 0
+	for _, r := range got.Records {
+		shown += len(r.Matches["packages"])
+	}
+	require.Positive(t, got.Left)
+	require.Equal(t, 600, shown+got.Left)
+	require.Equal(t, 1, got.WithoutMatch)
 }
