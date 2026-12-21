@@ -15,6 +15,12 @@
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },
+    "references": {
+      "description": "The image as the pods that run the digest write it, with its name and tag and without the digest, such as artifacts.example/shop:1.0.",
+      "type": "array",
+      "x-vexplain-subject-name": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "workloads": {
       "description": "Every workload that runs the digest.",
       "type": "array",

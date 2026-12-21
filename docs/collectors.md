@@ -763,8 +763,8 @@ maximum age.
 ### workloads
 
 - It introduces `vexplain.bedag.ch/Image`, keyed by the digest of the image that runs, with the scope `Fleet`, and
-  delivers one presence record about each digest that runs in the scope: the repositories that it was pulled from, and
-  each workload that runs it, with its pods, their nodes and the platforms that the nodes' labels give, as `os/arch`
+  delivers one presence record about each digest that runs in the scope: the repositories that it was pulled from, its
+  `references` (the image as its pods write it, name and tag without the digest, sorted), and each workload that runs it, with its pods, their nodes and the platforms that the nodes' labels give, as `os/arch`
   without a variant, and the labels that the owner attribution allows.
 - The resources of a record are the workloads, of the kinds that `evidence.WorkloadKinds` lists. A pod whose
   controller is of another kind is named itself.

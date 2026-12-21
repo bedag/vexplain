@@ -56,6 +56,7 @@ func TestTheBuiltInTypesHaveSchemas(t *testing.T) {
 	data := evidence.Presence{
 		DigestKind:   evidence.DigestKindRepoDigest,
 		Repositories: []string{"artifacts.example/team-a/app"},
+		References:   []string{"artifacts.example/team-a/app:1.0"},
 		Workloads: []evidence.PresenceWorkload{{
 			APIGroup: "apps", Kind: "Deployment", Namespace: "team-a", Name: workloadName, UID: "6f9619ff",
 			Pods: []evidence.PresencePod{{
@@ -71,6 +72,12 @@ func TestTheBuiltInTypesHaveSchemas(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, valid(t, schema, raw))
+	require.Contains(t, string(raw), `"references":["artifacts.example/team-a/app:1.0"]`)
+	data.References = nil
+	raw, err = json.Marshal(data)
+	require.NoError(t, err)
+	require.NoError(t, valid(t, schema, raw), "and without references")
+	require.NotContains(t, string(raw), "references")
 	require.NotContains(t, string(raw), "subject", "the record's resources name the workloads")
 
 	_, ok := evidence.Schema("com.example.other.v1alpha1")

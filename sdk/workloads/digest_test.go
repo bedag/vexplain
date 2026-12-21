@@ -177,12 +177,12 @@ func TestPodImagesNamesTheContainers(t *testing.T) {
 
 		require.Empty(t, unparsable)
 		require.Equal(t, []workloads.ImageRef{
-			{Digest: digestA, Repository: repository, Containers: []workloads.ContainerRef{
-				regular(web), regular("worker")}},
-			{Digest: digestB, Repository: "mesh.example/proxy", Containers: []workloads.ContainerRef{
-				sidecar("proxy")}},
-			{Digest: digestC, Repository: "init.example/setup", Containers: []workloads.ContainerRef{
-				initial(setupName)}},
+			{Digest: digestA, Repository: repository, References: []string{repository + ":1"},
+				Containers: []workloads.ContainerRef{regular(web), regular("worker")}},
+			{Digest: digestB, Repository: "mesh.example/proxy", References: []string{"mesh.example/proxy:1"},
+				Containers: []workloads.ContainerRef{sidecar("proxy")}},
+			{Digest: digestC, Repository: "init.example/setup", References: []string{"init.example/setup:1"},
+				Containers: []workloads.ContainerRef{initial(setupName)}},
 		}, images)
 	})
 
@@ -207,7 +207,7 @@ func TestPodImagesNamesTheContainers(t *testing.T) {
 		want := "sha256:" + hex.EncodeToString(sum[:])
 		require.Equal(t, want, workloads.ReferenceDigest(ref))
 		require.Equal(t, []workloads.ImageRef{{Digest: want, Repository: ref, Reference: true,
-			Containers: []workloads.ContainerRef{regular(web)}}}, images)
+			References: []string{ref}, Containers: []workloads.ContainerRef{regular(web)}}}, images)
 		require.False(t, images[0].IsImageID())
 	})
 
@@ -384,6 +384,42 @@ func TestPodImages(t *testing.T) {
 		require.True(t, images[0].IsImageID())
 		require.Empty(t, unparsable)
 	})
+}
+
+const shopTag = "artifacts.example/shop:1.0"
+
+func TestPodImagesKeepsTheReferencesTheContainersWrite(t *testing.T) {
+	pod := &corev1.Pod{
+		Spec: corev1.PodSpec{Containers: []corev1.Container{
+			{Name: "a", Image: shopTag},
+			{Name: "b", Image: shopTag + "@" + digestA},
+			{Name: "c", Image: "artifacts.example/shop@" + digestA},
+			{Name: "d", Image: "artifacts.example/shop:2.0"},
+			{Name: "e", Image: ""},
+		}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+			status("a", "artifacts.example/shop@"+digestA), status("b", "artifacts.example/shop@"+digestA),
+			status("c", "artifacts.example/shop@"+digestA), status("d", "artifacts.example/shop@"+digestA),
+			status("e", "artifacts.example/shop@"+digestA),
+		}},
+	}
+
+	images, _ := workloads.PodImages(pod)
+
+	require.Len(t, images, 1)
+	require.Equal(t, []string{"artifacts.example/shop", shopTag, "artifacts.example/shop:2.0"},
+		images[0].References)
+}
+
+func TestPodImagesGivesAReferenceImageItsReferenceWithoutADigest(t *testing.T) {
+	spec := shopTag + "@" + digestA
+	pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: web, Image: spec}}}}
+
+	images, _ := workloads.PodImages(pod)
+
+	require.Len(t, images, 1)
+	require.Equal(t, workloads.ReferenceDigest(spec), images[0].Digest)
+	require.Equal(t, []string{shopTag}, images[0].References)
 }
 
 // A task pod is one that the operator runs for itself, such as a scan pod, in its own namespace.
