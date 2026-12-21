@@ -21,6 +21,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -372,18 +373,18 @@ func TestAFieldThatDoesntExist(t *testing.T) {
 	list, w, err := listed(t, st, cases+"findingKey.nokey=x", 0, "")
 	require.NoError(t, err)
 	require.Empty(t, list.Items)
-	require.Len(t, w, 1)
+	require.Len(t, w, 2, "the key, and the subjects that the search can't speak for")
 	require.Contains(t, w[0], `"nokey"`)
 	require.Contains(t, w[0], "cases.findingKey")
 	// One that a row has doesn't, though it holds a dot.
 	list, w, err = listed(t, st, cases+"properties.triage.state=AwaitingVerdict", 0, "")
 	require.NoError(t, err)
 	require.Len(t, list.Items, 1)
-	require.Empty(t, w)
+	require.NotContains(t, strings.Join(w, "\n"), "has the key")
 	list, w, err = listed(t, st, cases+"findingKey.cve=CVE-0000-0000", 0, "")
 	require.NoError(t, err)
 	require.Empty(t, list.Items)
-	require.Empty(t, w)
+	require.NotContains(t, strings.Join(w, "\n"), "has the key")
 }
 
 func TestAWithheldFieldCantBeSearched(t *testing.T) {
@@ -402,4 +403,34 @@ func TestAWithheldFieldCantBeSearched(t *testing.T) {
 
 	_, st = served(t, records, beats, allowingRights(presence, presence+"/withheld"))
 	require.Len(t, rowsOf(t, st, selector).Items, 1)
+}
+
+// A search finds what records hold, so it says for how many subjects it can't speak: those without a record, and those
+// whose record is only partly there. It says so once, on the first page.
+func TestASearchSaysWhatItCantSpeakFor(t *testing.T) {
+	now := time.Now()
+	records, beats := fixture(t, now)
+	// A sixth image, whose SBOM covers half of it, besides the fixture's: 2 missing, and 2 partial.
+	_, st := served(t, append(records, sbomOf(t, ff66, 50)), beats, nil)
+	const search = "type=" + sdkevidence.TypeSBOM + ",each=packages,data.packages.name=" + log4jCore
+	list, w, err := listed(t, st, search, 1, "")
+	require.NoError(t, err)
+	require.Equal(t, warnings{"this search can't speak for all 6 Images: 2 have no such record (state=Missing lists " +
+		"them), 2 are covered only in part (state=Partial)"}, w)
+	require.NotEmpty(t, list.Continue)
+
+	_, w, err = listed(t, st, search, 1, list.Continue)
+	require.NoError(t, err)
+	require.Empty(t, w, "a later page says nothing more")
+
+	// Without each or data the list is of records, which say what they are.
+	_, w, err = listed(t, st, "type="+sdkevidence.TypeSBOM, 0, "")
+	require.NoError(t, err)
+	require.Empty(t, w)
+
+	// Nothing is missing or partial where every subject is current.
+	_, st = served(t, []fleetv1alpha1.HubEvidence{sbomOf(t, aa11, 100)}, beats, nil)
+	_, w, err = listed(t, st, search, 0, "")
+	require.NoError(t, err)
+	require.Empty(t, w)
 }

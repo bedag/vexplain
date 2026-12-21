@@ -38,9 +38,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
 
@@ -320,6 +322,43 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 				g.Expect(cells[len(cells)-1]).To(MatchRegexp(`^[0-9]+[smhdy]`), "the age")
 			}).WithTimeout(collectTimeout).Should(Succeed())
 		}
+	})
+
+	It("finds the entry of a collector that the hub knows nothing of by a value, and lists its fields", func() {
+		const (
+			certificates = "com.example.certificates.v1alpha1"
+			source       = "e2e-certificates"
+			schemaText   = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{` +
+				`"certificates":{"type":"array","items":{"type":"object","properties":{"commonName":{"type":"string"},` +
+				`"notAfter":{"type":"string"}}}}}}`
+		)
+		By("playing a collector of certificates, whose type the hub has never heard of, with its schema and one record")
+		standIn(source, hubCluster, configv1alpha1.CollectorCapabilities{Produces: []configv1alpha1.ProducedType{
+			{Type: certificates, Subjects: []configv1alpha1.GroupKind{groupKind("vexplain.bedag.ch", "Image")},
+				Schema: ptr.To(schemaText)}}})
+		DeferCleanup(standInGone, source, hubCluster)
+		raw, err := json.Marshal(map[string]any{"certificates": []any{
+			map[string]any{"commonName": "shop.example", "notAfter": "2027-01-01T00:00:00Z"}}})
+		Expect(err).NotTo(HaveOccurred())
+		e := &fleetv1alpha1.HubEvidence{Type: certificates, Source: source, Time: metav1.Now(), Subject: image,
+			Data: runtime.RawExtension{Raw: raw}}
+		e.Identify()
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences, e.Name)
+		Expect(k8s.Create(context.Background(), e)).To(Succeed())
+
+		By("searching for one of its values")
+		Eventually(func(g Gomega) {
+			out, err := kubectl("", "get", "evidencerows", "--field-selector",
+				"type="+certificates+",each=certificates,data.certificates.commonName=shop.example", "-o", "yaml")
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			g.Expect(out).To(ContainSubstring("commonName: shop.example"))
+		}).WithTimeout(collectTimeout).Should(Succeed())
+
+		By("reading its fields")
+		out, err := kubectl("", "get", "evidencerow", certificates, "-o", "yaml")
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(out).To(ContainSubstring("path: certificates.commonName"))
+		Expect(out).To(ContainSubstring("path: certificates.notAfter"))
 	})
 
 	It("refuses a record whose fields don't give its name", func() {

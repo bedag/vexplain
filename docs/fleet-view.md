@@ -82,6 +82,40 @@ To see what the hub knows about one namespace, select it without a type:
 $ kubectl get evidencerows --field-selector resource.namespace=team-a
 ```
 
+## Searching by value
+
+`data.<path>` finds the entries that hold a value, where `<path>` is a field of the list, as `kubectl get evidencerow
+<type>` names it. It takes `=` and `!=`, and needs `each`:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
+Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
+```
+
+A search can only find what a record holds. The warning above the answer, on its first page, says for how many subjects
+it can't speak: those with no record of the type, which `state=Missing` lists, those whose records are only partly
+there (`Partial`), and those whose records are stale. A record whose data can't be read as the type's table says counts
+as `Partial` too, and no search finds it: that its data is unknown does not mean that it holds no such value. The
+summary under the answer has the same counts.
+
+A comma, an equals sign and a backslash in a value take a backslash before them, as the selector's syntax asks. A
+package URL has an equals sign of its own:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    'type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64'
+```
+
+Without the backslash, the hub answers that the selector doesn't parse, and says so. A key of a map, such as a label's,
+follows the path after a dot; where a key could also be read as a field's name, the field is taken.
+
+## Pages
+
+`kubectl` reads 500 rows at a time, which it prints as one table. A page can be short, or empty, and still go on: only
+the end of the token tells the end of the answer. Without a limit, an answer is whole, up to 10,000 rows; more is an
+error that says how to narrow it. The warnings come on the first page alone.
+
 ## How it stays right
 
 The rows live in a SQLite file of their own on the hub API server's volume, `--rows-sqlite-path`, at most

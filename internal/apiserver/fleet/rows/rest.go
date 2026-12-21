@@ -141,6 +141,9 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		if options.Continue == "" && len(list.Items) == 0 && knowsNothing(*list.Summary) {
 			warnKnowsNothing(ctx, selector)
 		}
+		if options.Continue == "" && (c.each != "" || len(c.data) > 0) {
+			warnCantSpeakFor(ctx, c.typ, *list.Summary)
+		}
 		return list, nil
 	}
 	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
@@ -189,6 +192,30 @@ func knowsNothing(s fleetv1alpha1.EvidenceRowSummary) bool {
 func warnKnowsNothing(ctx context.Context, selector fields.Selector) {
 	warning.AddWarning(ctx, "", fmt.Sprintf("the hub knows nothing of %q: no subject and no record is what it chooses",
 		selector))
+}
+
+// warnCantSpeakFor warns that a search of a type's entries or values leaves out the subjects that have no record, whose
+// record is only partly there or can't be read, or is stale: it can only find what a record holds.
+func warnCantSpeakFor(ctx context.Context, t declared, s fleetv1alpha1.EvidenceRowSummary) {
+	var parts []string
+	for _, p := range []struct {
+		n    int32
+		what string
+	}{{ptr.Deref(s.Missing, 0), "have no such record (state=Missing lists them)"},
+		{*s.Partial, "are covered only in part (state=Partial)"}, {*s.Stale, "are stale (state=Stale)"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	kind := "subjects"
+	if len(t.subjects) == 1 {
+		kind = t.subjects[0].Kind + "s"
+	}
+	warning.AddWarning(ctx, "", fmt.Sprintf("this search can't speak for all %d %s: %s",
+		*s.Current+*s.Partial+*s.Stale+ptr.Deref(s.Missing, 0), kind, strings.Join(parts, ", ")))
 }
 
 // row returns the row of c's type, as tx holds it at now: a summary of the subjects that c reaches.
