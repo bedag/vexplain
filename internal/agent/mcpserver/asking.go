@@ -56,8 +56,17 @@ type spent struct {
 	err    error
 }
 
-// asking asks the person the question, unless the request answers it, and then writes. A client that can't ask gets
-// manifest and its command, and nothing is written.
+// attempt is a write tried as a dry run in the person's name: its manifest, the command that applies it, and refused,
+// the answer that stands in place of a question when the API server refused to let vexplain-mcp act for the person.
+type attempt struct {
+	manifest, command string
+	refused           any
+}
+
+// asking asks the person the question, unless the request answers it, and then writes. Before every question, the
+// first and each one asked again, it tries the write as try says, so that nobody is asked about what can't be written;
+// a refused try is answered in place of the question. A client that can't ask gets the tried manifest and its command,
+// and nothing is written.
 //
 // The question goes back as the call's result, with a state that binds it to the person, the tool and the question.
 // A client of the latest protocol repeats the call with the answer and the state; for a client of an older one, the
@@ -68,25 +77,50 @@ type spent struct {
 // after the write changed the question or a question can't be had any more, gets that answer again. A no is spent
 // whatever the question is now; a yes to a changed question, unspent, asks anew.
 func (s *Server) asking(ctx context.Context, request *mcp.CallToolRequest, who identity.Caller, tool string,
-	question func(context.Context) (ask.Question, error), manifest, command string,
+	question func(context.Context) (ask.Question, error), try func(context.Context) (attempt, error),
 	write func(context.Context) (any, error)) (*mcp.CallToolResult, error) {
 	if !canAsk(request.ClientCapabilities()) {
-		return s.result(ctx, unwritten{Manifest: manifest, Command: command, Note: cantAsk}, nil), nil
+		tried, err := try(ctx)
+		switch {
+		case err != nil:
+			return nil, err
+		case tried.refused != nil:
+			return s.result(ctx, tried.refused, nil), nil
+		}
+		return s.result(ctx, unwritten{Manifest: tried.manifest, Command: tried.command, Note: cantAsk}, nil), nil
 	}
 	if !answers(request) {
-		q, err := question(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return s.asks(who, tool, q), nil
+		return s.asksAfter(ctx, who, tool, nil, try, question)
 	}
 	action := request.Params.InputResponses[confirm].(*mcp.ElicitResult).Action
 	var result *mcp.CallToolResult
 	var err error
 	s.asker.Serially(func() {
-		result, err = s.answered(ctx, request.Params.RequestState, action, who, tool, question, write)
+		result, err = s.answered(ctx, request.Params.RequestState, action, who, tool, question, try, write)
 	})
 	return result, err
+}
+
+// asksAfter tries the write, and asks the person q, or the question that question returns when q is nil, unless the
+// try was refused or failed.
+func (s *Server) asksAfter(ctx context.Context, who identity.Caller, tool string, q *ask.Question,
+	try func(context.Context) (attempt, error), question func(context.Context) (ask.Question, error)) (
+	*mcp.CallToolResult, error) {
+	tried, err := try(ctx)
+	switch {
+	case err != nil:
+		return nil, err
+	case tried.refused != nil:
+		return s.result(ctx, tried.refused, nil), nil
+	}
+	if q == nil {
+		asked, err := question(ctx)
+		if err != nil {
+			return nil, err
+		}
+		q = &asked
+	}
+	return s.asks(who, tool, *q), nil
 }
 
 // answers says whether the call carries the person's answer to a question, which asking then serves.
@@ -97,8 +131,8 @@ func answers(request *mcp.CallToolRequest) bool {
 
 // answered serves the answer to the state, within the Asker's Serially.
 func (s *Server) answered(ctx context.Context, state, action string, who identity.Caller, tool string,
-	question func(context.Context) (ask.Question, error), write func(context.Context) (any, error),
-) (*mcp.CallToolResult, error) {
+	question func(context.Context) (ask.Question, error), try func(context.Context) (attempt, error),
+	write func(context.Context) (any, error)) (*mcp.CallToolResult, error) {
 	// A question that can't be had, such as one about what a spent yes has since changed, still lets the caller's own
 	// state find its first answer: the person and the tool are checked before what the question was about.
 	q, unasked := question(ctx)
@@ -107,7 +141,7 @@ func (s *Server) answered(ctx context.Context, state, action string, who identit
 		if unasked != nil {
 			return nil, unasked
 		}
-		return s.asks(who, tool, q), nil
+		return s.asksAfter(ctx, who, tool, &q, try, question)
 	}
 	if first, wasSpent := s.asker.Spent(state); wasSpent {
 		earlier, ok := first.(spent)
@@ -131,7 +165,7 @@ func (s *Server) answered(ctx context.Context, state, action string, who identit
 		return nil, unasked
 	}
 	if checked != nil {
-		return s.asks(who, tool, q), nil
+		return s.asksAfter(ctx, who, tool, &q, try, question)
 	}
 	written, err := write(ctx)
 	if err != nil {

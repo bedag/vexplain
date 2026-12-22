@@ -88,14 +88,30 @@ const (
 
 // The notes of start_investigation's answers that wrote nothing.
 const (
-	nothingOpen = "Nothing is open where the value is found, so nothing was started and nobody was asked. The " +
-		"lookup says where each case stands, and where vexplain can't tell."
+	nothingOpen = "No playbook where the value is found has a case to hand to the agent, so nothing was started and " +
+		"nobody was asked. notStarted says why for each, and the lookup says where each case stands, and where " +
+		"vexplain can't tell."
 	notActedFor = "The API server refused to let vexplain-mcp write in the person's name, so nothing was written: " +
 		"for example, the component that lets vexplain-mcp act for people is missing; the reason is in " +
 		"vexplain-mcp's log. Show the person the manifest: if they want it, they apply it with the command, as " +
 		"themselves."
-	noLongerOpen = "Nothing is open any more where the value is found, so nothing was started."
+	noLongerOpen = "No playbook where the value is found has a case to hand to the agent any more, so nothing was " +
+		"started."
 )
+
+// notStarted is a playbook in which the value is found, and why no Investigation of it starts.
+type notStarted struct {
+	Playbook string `json:"playbook"`
+	Why      string `json:"why"`
+}
+
+// nothingStarted is start_investigation's answer where it starts nothing: why, and the lookup.
+type nothingStarted struct {
+	Written    bool         `json:"written"`
+	Note       string       `json:"note"`
+	NotStarted []notStarted `json:"notStarted"`
+	Lookup     any          `json:"lookup"`
+}
 
 // writeScheme knows the kinds that vexplain-mcp writes in a person's name.
 var writeScheme = func() *runtime.Scheme {
@@ -246,6 +262,8 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 	}
 	if err := s.mayAll(ctx, who, "starting an Investigation needs",
 		access{right: right{"create", triageGroup, investigationsResource}, namespace: namespace},
+		// The question counts the namespace's Investigations of the same cases.
+		access{right: right{verbList, triageGroup, investigationsResource}, namespace: namespace},
 		access{right: right{verbList, fleetGroup, "results"}}, access{right: right{verbList, triageGroup, assessments}},
 	); err != nil {
 		return nil, err
@@ -255,32 +273,26 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 		return nil, err
 	}
 	// A call that answers is planned, and refused, by the question alone, under the Asker's lock, so that a repeat of
-	// a spent answer gets that answer before anything that has changed since refuses it. Such a call carries no
-	// manifest for a client that can't ask, which never asked.
+	// a spent answer gets that answer before anything that has changed since refuses it.
 	fresh := !answers(call)
 	var planned plannedStart
 	if fresh {
-		var lookedUp any
-		if planned, lookedUp, err = s.planStart(ctx, args, namespace); err != nil {
-			return nil, err
+		var nothing any
+		if planned, nothing, err = s.planStart(ctx, args, namespace); err != nil || nothing != nil {
+			return nothing, err
 		}
-		if lookedUp != nil {
-			return struct {
-				Written bool   `json:"written"`
-				Note    string `json:"note"`
-				Lookup  any    `json:"lookup"`
-			}{Note: nothingOpen, Lookup: lookedUp}, nil
+	}
+	// replan plans anew, as the question and the try of a call that answers do.
+	replan := func(ctx context.Context) error {
+		latest, nothing, err := s.planStart(ctx, args, namespace)
+		switch {
+		case err != nil:
+			return err
+		case nothing != nil:
+			return gateway.Refuse(noLongerOpen)
 		}
-		if refused, err := s.dryRun(ctx, func(opts ...client.CreateOption) error {
-			for _, inv := range planned.investigations {
-				if err := acting.Create(ctx, inv.DeepCopy(), opts...); err != nil {
-					return err
-				}
-			}
-			return nil
-		}, planned.manifest, startCommand); refused != nil || err != nil {
-			return refused, err
-		}
+		planned = latest
+		return nil
 	}
 	// The question is counted anew when the person's answer comes, so that the yes holds for what is written.
 	question := func(ctx context.Context) (ask.Question, error) {
@@ -288,15 +300,27 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 			fresh = false
 			return planned.question(), nil
 		}
-		latest, lookedUp, err := s.planStart(ctx, args, namespace)
-		switch {
-		case err != nil:
+		if err := replan(ctx); err != nil {
 			return ask.Question{}, err
-		case lookedUp != nil:
-			return ask.Question{}, gateway.Refuse(noLongerOpen)
 		}
-		planned = latest
 		return planned.question(), nil
+	}
+	// The try writes what the question was last asked about, and plans first where nothing was planned yet: for a
+	// client that can't ask, whose answer comes without a question.
+	try := func(ctx context.Context) (attempt, error) {
+		if len(planned.investigations) == 0 {
+			if err := replan(ctx); err != nil {
+				return attempt{}, err
+			}
+		}
+		return s.dryRun(ctx, func() error {
+			for _, inv := range planned.investigations {
+				if err := acting.Create(ctx, inv.DeepCopy(), client.DryRunAll); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, planned.manifest, startCommand)
 	}
 	write := func(ctx context.Context) (any, error) {
 		type started struct {
@@ -322,25 +346,28 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 			Note           string    `json:"note"`
 		}{true, written, "get_investigation tells how far each is."}, nil
 	}
-	return s.asking(ctx, call, who, toolStartInvestigation, question, planned.manifest, startCommand, write)
+	return s.asking(ctx, call, who, toolStartInvestigation, question, try, write)
 }
 
-// dryRun runs write as a dry run in the person's name. When the API server refuses it, the rights of the person having
-// been asked before, it is vexplain-mcp that may not act for them: the answer is the manifest and the command, and
-// why nothing was written. Any other failure is an error, which names no text of the API server's.
-func (s *Server) dryRun(ctx context.Context, write func(...client.CreateOption) error, manifest, command string) (
-	any, error) {
-	err := write(client.DryRunAll)
+// dryRun runs write, a dry run in the person's name, and returns the attempt of the manifest and the command. When
+// the API server refuses it, the rights of the person having been asked before, it is vexplain-mcp that may not act
+// for them: the attempt is refused with the manifest, the command, and why nothing was written. Any other failure is
+// an error, which names no text of the API server's.
+func (s *Server) dryRun(ctx context.Context, write func() error, manifest, command string) (attempt, error) {
+	tried := attempt{manifest: manifest, command: command}
+	err := write()
 	switch {
 	case err == nil:
-		return nil, nil
+		return tried, nil
 	case apierrors.IsForbidden(err):
 		logf.FromContext(ctx).Info("The API server refused to let vexplain-mcp act for a person", "error", err.Error())
-		return unwritten{Manifest: manifest, Command: command, Note: notActedFor}, nil
+		tried.refused = unwritten{Manifest: manifest, Command: command, Note: notActedFor}
+		return tried, nil
 	case apierrors.IsNotFound(err):
-		return nil, gateway.Refuse("the API server has no such namespace or Investigation: nothing was written")
+		return attempt{}, gateway.Refuse("the API server has nothing of what the write names, such as its namespace: " +
+			"nothing was written")
 	}
-	return nil, s.unavailable(ctx, "try the write as a dry run", err)
+	return attempt{}, s.unavailable(ctx, "try the write as a dry run", err)
 }
 
 // writeFailed returns the error of a write in the person's name, which names what was written before it, and no text
@@ -367,7 +394,8 @@ type where struct {
 
 // planStart returns the Investigations that the arguments start, one for each playbook in which the lookup found the
 // value and the hub would pick open cases, and what the question counts of each. Where it would start none, it
-// returns the lookup instead, as find_cases answers it.
+// returns the answer that starts nothing instead: why, for each playbook where the value is found, and the lookup as
+// find_cases answers it.
 func (s *Server) planStart(ctx context.Context, args startArgs, namespace string) (plannedStart, any, error) {
 	byValue, needed, err := s.lookup(ctx, findArgs{Value: args.Value, Playbook: args.Playbook})
 	if err != nil {
@@ -412,13 +440,15 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 			return plannedStart{}, nil, s.unavailable(ctx, "list the Investigations of the namespace", err)
 		}
 	}
+	skipped := []notStarted{}
 	for _, w := range found {
 		var pb configv1alpha1.Playbook
 		if err := s.o.Client.Get(ctx, client.ObjectKey{Name: w.playbook}, &pb); err != nil {
 			return plannedStart{}, nil, s.unavailable(ctx, "read the Playbook "+w.playbook, err)
 		}
 		if pb.Spec.Triage == nil {
-			continue // no agent investigates its cases
+			skipped = append(skipped, notStarted{w.playbook, "no agent investigates its cases: it has no triage section"})
+			continue
 		}
 		inv := &triagev1alpha1.Investigation{
 			TypeMeta:   metav1.TypeMeta{APIVersion: triagev1alpha1.GroupVersion.String(), Kind: "Investigation"},
@@ -441,7 +471,13 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 			return plannedStart{}, nil, gateway.Refuse("the playbook %s can't pick its cases: %v", w.playbook, err)
 		case err != nil:
 			return plannedStart{}, nil, s.unavailable(ctx, "pick the cases of the playbook "+w.playbook, err)
+		case len(chosen.Cases) == 0 && len(chosen.Waiting) > 0:
+			skipped = append(skipped, notStarted{w.playbook, fmt.Sprintf("none of its cases is open: %d wait for "+
+				"evidence, and its rules judge them once the evidence is back", len(chosen.Waiting))})
+			continue
 		case len(chosen.Cases) == 0:
+			skipped = append(skipped, notStarted{w.playbook, "none of its cases is open and meets its conditions: " +
+				"rules or decisions have settled them, or its conditions leave them out"})
 			continue
 		}
 		mean, runs, err := s.meanTokens(ctx, w.playbook)
@@ -460,12 +496,15 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 			Settled: w.settled, Decided: w.decided, MeanTokens: mean, Runs: runs, Existing: same})
 	}
 	if len(planned.investigations) == 0 {
+		nothing := nothingStarted{Note: nothingOpen, NotStarted: skipped}
 		if byValue != nil {
 			fitAnswer(byValue)
-			return plannedStart{}, *byValue, nil
+			nothing.Lookup = *byValue
+		} else {
+			fitAnswer(needed)
+			nothing.Lookup = *needed
 		}
-		fitAnswer(needed)
-		return plannedStart{}, *needed, nil
+		return plannedStart{}, nothing, nil
 	}
 	docs := make([]string, 0, len(planned.investigations))
 	for _, inv := range planned.investigations {
@@ -729,22 +768,22 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 	target := func() *triagev1alpha1.Investigation {
 		return &triagev1alpha1.Investigation{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: args.Name}}
 	}
-	// As start_investigation's, a call that answers is refused by the question alone, after a spent answer.
+	// The patch of the Investigation that the question was last asked about. As start_investigation's, a call that
+	// answers is refused by the question alone, after a spent answer.
 	var patch []byte
-	var command string
-	if !answers(call) {
-		inv, err := stoppable(ctx)
-		if err != nil {
-			return nil, err
+	try := func(ctx context.Context) (attempt, error) {
+		if patch == nil { // nothing was asked yet
+			inv, err := stoppable(ctx)
+			if err != nil {
+				return attempt{}, err
+			}
+			patch = stopPatch(inv.UID)
 		}
-		patch = stopPatch(inv.UID)
-		command = fmt.Sprintf("kubectl patch investigations.%s %s -n %s --type merge -p '%s'", triageGroup,
+		command := fmt.Sprintf("kubectl patch investigations.%s %s -n %s --type merge -p '%s'", triageGroup,
 			args.Name, namespace, patch)
-		if refused, err := s.dryRun(ctx, func(...client.CreateOption) error {
+		return s.dryRun(ctx, func() error {
 			return acting.Patch(ctx, target(), client.RawPatch(types.MergePatchType, patch), client.DryRunAll)
-		}, string(patch), command); refused != nil || err != nil {
-			return refused, err
-		}
+		}, string(patch), command)
 	}
 	question := func(ctx context.Context) (ask.Question, error) {
 		inv, err := stoppable(ctx)
@@ -775,7 +814,7 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 			State     triagev1alpha1.InvestigationState `json:"state"`
 		}{true, namespace, args.Name, ptr.Deref(stopped.Spec.State, "")}, nil
 	}
-	return s.asking(ctx, call, who, toolStopInvestigation, question, string(patch), command, write)
+	return s.asking(ctx, call, who, toolStopInvestigation, question, try, write)
 }
 
 // stopPatch is the merge patch that stops the Investigation of the UID, and only that one: the API server refuses it

@@ -341,6 +341,8 @@ func TestTheAuthorIsWhoWrote(t *testing.T) {
 
 	// These two precede the policy only in a fresh API server: under -count=2 the policy is already there.
 	oldInvestigation, oldVerdict := investigation(namespace.Name, "before"), verdict("before")
+	// An annotation of another's, such as kubectl's, makes the policy look the author up in a map without its key.
+	oldInvestigation.Annotations = map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "{}"}
 	require.NoError(t, as(alice).Create(ctx, oldInvestigation))
 	require.NoError(t, as(alice).Create(ctx, oldVerdict))
 

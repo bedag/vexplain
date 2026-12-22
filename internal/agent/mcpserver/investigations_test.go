@@ -55,6 +55,8 @@ const (
 
 	// authorKey is the annotation that the author's policy writes.
 	authorKey = "triage.vexplain.bedag.ch/author"
+	// resInvestigations is the resource of the Investigations.
+	resInvestigations = "investigations"
 	// investigator is the people's role that may start and stop Investigations, as config/mcp names it.
 	investigator = "soc-investigator"
 	// http2 is the note of the tests.
@@ -142,7 +144,7 @@ func investigatorsIn(t *testing.T, namespace string) {
 		Subjects:   []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: soc}}}))
 	require.Eventually(t, func() bool {
 		ok, err := identity.Allowed(t.Context(), api, identity.Caller{Name: alice, Groups: []string{soc}}, "create",
-			triageGroup, "investigations", namespace, "")
+			triageGroup, resInvestigations, namespace, "")
 		return err == nil && ok
 	}, wait, tick)
 }
@@ -257,7 +259,7 @@ func TestStartAnInvestigationAsTheAnalyst(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		for _, e := range audited(t) {
-			if e.Verb == "create" && e.ObjectRef.Resource == "investigations" && e.ObjectRef.Namespace == namespace &&
+			if e.Verb == "create" && e.ObjectRef.Resource == resInvestigations && e.ObjectRef.Namespace == namespace &&
 				e.ResponseStatus.Code == 201 && !strings.Contains(e.RequestURI, "dryRun") &&
 				e.User.Username == mcpUser && e.ImpersonatedUser != nil && e.ImpersonatedUser.Username == alice {
 				return true
@@ -320,17 +322,89 @@ func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 		written[0].Spec.ResultSelector.MatchLabels)
 }
 
-// Where rules have settled every case, nothing is started and nobody is asked: the answer is the lookup.
+// Where no playbook has a case to hand to the agent, nothing is started and nobody is asked: the answer says why for
+// each playbook where the value is found, and gives the lookup.
 func TestNothingOpenStartsNothing(t *testing.T) {
-	s, namespace := investigationsOf(t, asMCP, settledOnly)
+	const untriaged = "untriaged-cves"
+	s, namespace := investigationsOf(t, asMCP, settledOnly, func(c *mcpservertest.Setup) {
+		second := c.Playbook.DeepCopy()
+		second.Name, second.Spec.Triage = untriaged, nil
+		c.Objects = append(c.Objects, second,
+			found(untriaged, "sha256:0001", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "web", nil))
+	})
 	session := asks(t, s, alice, accept, "", nil)
 
 	got := answer(t, session, startInvestigation, map[string]any{argValue: lookedUp})
 	require.Equal(t, false, got["written"])
-	require.Contains(t, got["note"], "Nothing is open")
+	require.Contains(t, got["note"], "nothing was started and nobody was asked")
+	why := map[string]string{}
+	for _, n := range got["notStarted"].([]any) {
+		why[n.(map[string]any)["playbook"].(string)] = n.(map[string]any)["why"].(string)
+	}
+	require.Contains(t, why[mcpservertest.Playbook], "none of its cases is open")
+	require.Contains(t, why[untriaged], "no agent investigates its cases")
 	lookup := got["lookup"].(map[string]any)
 	require.Equal(t, lookedUp, lookup["value"])
 	require.NotEmpty(t, lookup["playbooks"])
+	require.Empty(t, investigationsIn(t, namespace))
+}
+
+// neverAsked connects as the person with a client that can ask, and fails the test when it is asked.
+func neverAsked(t *testing.T, s *mcpservertest.Served, person string) *mcp.ClientSession {
+	t.Helper()
+	token := s.Token(t, person)
+	return s.Connect(t, func() string { return token }, &mcp.ClientOptions{
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			t.Errorf("%s is asked", person)
+			return &mcp.ElicitResult{Action: "cancel"}, nil
+		},
+	}, nil)
+}
+
+// replied calls start_investigation with the arguments and the person's yes to the state, and returns its result.
+func replied(t *testing.T, session *mcp.ClientSession, args map[string]any, state string) *mcp.CallToolResult {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: startInvestigation, Arguments: args, RequestState: state,
+		InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: accept}}})
+	require.NoError(t, err)
+	return result
+}
+
+// unwrittenOf returns what a result that wrote nothing and asked nothing says.
+func unwrittenOf(t *testing.T, result *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	require.False(t, result.NeedsInput(), "nobody is asked")
+	require.Len(t, result.Content, 1)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &got))
+	require.Equal(t, false, got["written"], got)
+	require.Equal(t, command, got["command"])
+	require.Contains(t, got["manifest"], "kind: Investigation")
+	return got
+}
+
+// The dry run comes before every question, also one asked again from a call that answers: once vexplain-mcp may no
+// longer act for the person, a yes to a changed question or a state too old to hold gets the manifest, and nobody is
+// asked. A client that can't ask gets the manifest and its command also when its call carries an answer.
+func TestTheDryRunComesBeforeEveryQuestion(t *testing.T) {
+	writer := rest.CopyConfig(cluster.mcp)
+	s, namespace := investigationsOf(t, func() *rest.Config { return writer }, open)
+	session := asks(t, s, alice, accept, "", nil)
+	args := map[string]any{argValue: lookedUp}
+	_, state := askedFor(t, session, startInvestigation, args)
+
+	plain := s.Session(t, alice, soc)
+	require.Contains(t, unwrittenOf(t, replied(t, plain, args, state))["note"], "can't ask")
+
+	*writer = *rest.CopyConfig(cluster.bare) // the component is gone
+	gone := "the component that lets vexplain-mcp act for people is missing"
+	changed := maps.Clone(args)
+	changed[argMaxCases] = 49
+	require.Contains(t, unwrittenOf(t, replied(t, session, changed, state))["note"], gone)
+	s.Clock.SetTime(s.Clock.Now().Add(11 * time.Minute))
+	require.Contains(t, unwrittenOf(t, replied(t, session, args, state))["note"], gone)
+	require.Contains(t, unwrittenOf(t, replied(t, plain, args, state))["note"], gone)
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
@@ -353,7 +427,7 @@ func TestWithoutTheComponentComesTheManifest(t *testing.T) {
 
 	got := answer(t, session, startInvestigation, map[string]any{argValue: lookedUp, argNote: http2})
 	require.Equal(t, false, got["written"])
-	require.Equal(t, "kubectl create -f -", got["command"])
+	require.Equal(t, command, got["command"])
 	manifest := got["manifest"].(string)
 	for _, part := range []string{"kind: Investigation", "generateName: cve-2026-0009-", "namespace: " + namespace,
 		"context: " + http2, "type: Once"} {
@@ -368,17 +442,37 @@ func TestWithoutTheComponentComesTheManifest(t *testing.T) {
 func TestSomebodyWithoutTheRoleIsNotAsked(t *testing.T) {
 	s, namespace := investigationsOf(t, asMCP, open)
 	grant(t, user(t), lookupRights...)
-	token := s.Token(t, userOf(t))
-	session := s.Connect(t, func() string { return token }, &mcp.ClientOptions{
-		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
-		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-			t.Error("somebody without the role is asked")
-			return &mcp.ElicitResult{Action: "decline"}, nil
-		},
-	}, nil)
+	session := neverAsked(t, s, userOf(t))
 
 	require.Contains(t, refused(t, session, startInvestigation, map[string]any{argValue: lookedUp}),
 		"create investigations.triage.vexplain.bedag.ch in "+namespace)
+	require.Empty(t, investigationsIn(t, namespace))
+}
+
+// The question counts the namespace's Investigations of the same cases, so starting needs the right to list them
+// there: somebody who may only create them is told so, and is never asked.
+func TestStartingNeedsTheRightToListTheNamespacesInvestigations(t *testing.T) {
+	api := apiServer(t)
+	s, namespace := investigationsOf(t, asMCP, open)
+	grant(t, user(t), lookupRights...)
+	name := "create-only-" + namespace[:min(len(namespace), 40)]
+	require.NoError(t, api.Create(t.Context(), &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{triageGroup}, Resources: []string{resInvestigations},
+			Verbs: []string{"create"}}}}))
+	require.NoError(t, api.Create(t.Context(), &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name},
+		Subjects:   []rbacv1.Subject{user(t)}}))
+	require.Eventually(t, func() bool {
+		ok, err := identity.Allowed(t.Context(), api, identity.Caller{Name: userOf(t)}, "create", triageGroup,
+			resInvestigations, namespace, "")
+		return err == nil && ok
+	}, wait, tick)
+	session := neverAsked(t, s, userOf(t))
+
+	text := refused(t, session, startInvestigation, map[string]any{argValue: lookedUp})
+	require.Contains(t, text, "list investigations.triage.vexplain.bedag.ch in "+namespace)
+	require.NotContains(t, text, "create investigations")
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
@@ -495,7 +589,7 @@ func TestGetAnInvestigation(t *testing.T) {
 			Name: c.Investigation.Name, UID: "an-earlier-one"}
 		c.Objects = append(c.Objects, mine, other)
 	})
-	grant(t, user(t), right{verbGet, triageGroup, "investigations"}, right{verbList, triageGroup, resAssessments})
+	grant(t, user(t), right{verbGet, triageGroup, resInvestigations}, right{verbList, triageGroup, resAssessments})
 	person := s.Session(t, userOf(t))
 
 	got := answer(t, person, getInvestigation, map[string]any{argNamespace: "team-a", argName: brotli})

@@ -47,7 +47,9 @@ func (s *Server) AddAsking(name string, question func(context.Context) (ask.Ques
 	s.people = append(s.people, personTool{
 		definition: &mcp.Tool{Name: name, InputSchema: json.RawMessage(schemaObject)},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
-			return s.asking(ctx, call, who, name, question, manifest, command, write)
+			return s.asking(ctx, call, who, name, question, func(context.Context) (attempt, error) {
+				return attempt{manifest: manifest, command: command}, nil
+			}, write)
 		},
 	})
 }
