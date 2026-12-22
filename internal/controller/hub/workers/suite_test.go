@@ -53,6 +53,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
 	"github.com/bedag/vexplain/internal/controller/hub/copier"
@@ -133,7 +134,8 @@ var _ = BeforeSuite(func() {
 	hub, err = fleetclient.New(servertest.Start(suiteT, server.ModeHub,
 		store.NewMemory(store.Options{History: 100, Buffer: 100})), hubMapper())
 	Expect(err).NotTo(HaveOccurred())
-	hubWrites = &recordingHub{WithWatch: hub, clusters: map[string]string{}}
+	// The workers page every list of the hub's kinds; the suite's own reads go to hub.
+	hubWrites = &recordingHub{WithWatch: apitest.Paged(hub), clusters: map[string]string{}}
 
 	// The suite's first manager runs no controller of the hub's: the workers controller runs beside it, with the
 	// suite's hub API server and clusters.

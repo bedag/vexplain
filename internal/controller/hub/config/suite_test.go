@@ -48,6 +48,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/setup"
 	"github.com/bedag/vexplain/internal/testenv"
@@ -111,7 +112,9 @@ var _ = BeforeSuite(func() {
 		store.NewMemory(store.Options{History: 100, Buffer: 100})), mapper)
 	Expect(err).NotTo(HaveOccurred())
 
-	env := testenv.Start(setup.Options{OperatorNamespace: operatorNamespace, HubClient: hub, Mode: setup.ModeHub,
+	// The hub's controllers page every list of the hub's kinds; the suite's own reads go to hub.
+	env := testenv.Start(setup.Options{OperatorNamespace: operatorNamespace, HubClient: apitest.Paged(hub),
+		Mode: setup.ModeHub,
 		LocalConfig: func() (*rest.Config, error) {
 			if cfg := localConfig.Load(); cfg != nil {
 				return cfg, nil

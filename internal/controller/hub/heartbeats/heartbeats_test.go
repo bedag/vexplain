@@ -39,6 +39,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	"github.com/bedag/vexplain/internal/apitest"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/controller/hub/heartbeats"
 )
@@ -72,8 +73,9 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, configv1alpha1.AddToScheme(cfgScheme))
 	require.NoError(t, fleetv1alpha1.AddToScheme(hubScheme))
 	config := servertest.Start(t, server.ModeHub, store.NewMemory(store.Options{History: 100, Buffer: 100}))
-	hub, err := client.New(config, client.Options{Scheme: hubScheme})
+	c, err := client.NewWithWatch(config, client.Options{Scheme: hubScheme})
 	require.NoError(t, err)
+	hub := apitest.Paged(c) // the writer pages every list of the hub's kinds
 	collectors := fake.NewClientBuilder().WithScheme(cfgScheme).Build()
 	return &env{t: t, collectors: collectors, hub: hub, r: writer(collectors, hub, clusterA,
 		configv1alpha1.CollectorRoleSpoke, "heartbeats-"+clusterA)}

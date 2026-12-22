@@ -43,6 +43,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/ctrlutil"
+	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/remote"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
@@ -152,7 +153,8 @@ func (r *SpokeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// The heartbeats are the hub's own, so they are read whether or not the cluster is reached. A failed read leaves
 	// the check's result as it is, since Ready is about reaching the cluster, and is tried again.
 	var heartbeats fleetv1alpha1.CollectorHeartbeatList
-	listErr := r.Heartbeats.List(ctx, &heartbeats, client.MatchingLabels{fleetv1alpha1.LabelCluster: obj.Name})
+	listErr := fleetclient.List(ctx, r.Heartbeats, &heartbeats,
+		client.MatchingLabels{fleetv1alpha1.LabelCluster: obj.Name})
 	// NotFound means the Spoke was deleted since it was read. Any other error, a conflict included, is returned, and
 	// controller-runtime retries with a back-off.
 	if err := r.record(ctx, &obj, found, heartbeats.Items, listErr); err != nil {
