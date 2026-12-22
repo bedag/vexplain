@@ -63,6 +63,8 @@ func Run(t *testing.T, open func(t *testing.T) func() ledger.Ledger) {
 	}{
 		{"BeginWritesTheFirstEntryOnce", beginWritesTheFirstEntryOnce},
 		{"BeginAfterAppendIsTaken", beginAfterAppendIsTaken},
+		{"BeginRefusesWhatAppendRefuses", beginRefusesWhatAppendRefuses},
+		{"BeginTakesOnlyAStart", beginTakesOnlyAStart},
 		{"AppendNumbersEntriesFromOne", appendNumbersEntriesFromOne},
 		{"EntriesFollowTheirNumbersPastNine", entriesFollowTheirNumbersPastNine},
 		{"ParallelAppendsGetDistinctIDs", parallelAppendsGetDistinctIDs},
@@ -421,4 +423,28 @@ func beginAfterAppendIsTaken(t *testing.T, newLedger func() ledger.Ledger) {
 	// Another attempt has a run of its own.
 	_, err = l.Begin(t.Context(), Assessment, 2, start())
 	require.NoError(t, err)
+}
+
+func beginRefusesWhatAppendRefuses(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	untimed := start()
+	untimed.Time = time.Time{}
+	_, err := l.Begin(t.Context(), Assessment, 1, untimed)
+	require.ErrorIs(t, err, ledger.ErrNoTime)
+	large := start()
+	large.Output = []byte(strings.Repeat("a", ledger.MaxOutputBytes+1))
+	_, err = l.Begin(t.Context(), Assessment, 1, large)
+	require.ErrorIs(t, err, ledger.ErrTooLarge)
+	// Neither took the run.
+	_, err = l.Begin(t.Context(), Assessment, 1, start())
+	require.NoError(t, err)
+}
+
+func beginTakesOnlyAStart(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	_, err := l.Begin(t.Context(), Assessment, 1, toolResult("get_case", "1"))
+	require.ErrorIs(t, err, ledger.ErrNotStart)
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }

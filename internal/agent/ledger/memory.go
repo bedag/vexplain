@@ -62,6 +62,8 @@ func (m *memory) Append(_ context.Context, assessment string, attempt int32, e E
 
 func (m *memory) Begin(_ context.Context, assessment string, attempt int32, e Entry) (Entry, error) {
 	switch {
+	case e.Kind != fleetv1alpha1.LedgerEntryStart:
+		return Entry{}, ErrNotStart
 	case e.Time.IsZero():
 		return Entry{}, ErrNoTime
 	case len(e.Output) > MaxOutputBytes:
