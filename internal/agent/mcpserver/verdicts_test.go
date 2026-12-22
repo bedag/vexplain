@@ -96,8 +96,7 @@ func proposedFor(imageName string, outcome triagev1alpha1.Outcome) *triagev1alph
 }
 
 // threeProposed adds three cases of lookedUp on five workloads whose proposal of Pass waits: a rule after the triage
-// rule fails one of the workloads, and another needs action at once. Beside them are a case that a rule settled and one
-// whose proposal is Skip.
+// rule fails one of the workloads, and another needs action at once. Beside them is a case whose proposal is Skip.
 func threeProposed(c *mcpservertest.Setup) {
 	key := keyOf(lookedUp)
 	now := map[string]string{fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate)}
@@ -109,7 +108,6 @@ func threeProposed(c *mcpservertest.Setup) {
 		found(mcpservertest.Playbook, "sha256:0003", key, fleetv1alpha1.OutcomeWarn, "search", nil),
 		proposedFor("sha256:0001", triagev1alpha1.OutcomePass), proposedFor("sha256:0002", triagev1alpha1.OutcomePass),
 		proposedFor("sha256:0003", triagev1alpha1.OutcomePass),
-		ruled(found(mcpservertest.Playbook, "sha256:0004", key, fleetv1alpha1.OutcomePass, "web", nil), fixAvailable),
 		found(mcpservertest.Playbook, "sha256:0005", key, fleetv1alpha1.OutcomeWarn, "web", nil),
 		proposedFor("sha256:0005", triagev1alpha1.OutcomeSkip))
 }
@@ -262,9 +260,33 @@ func TestAMoreCautiousVerdictKeepsSome(t *testing.T) {
 	session := asks(t, s, alice, accept, "", nil)
 
 	message, _ := askedFor(t, session, recordVerdict, confirmPass())
+	require.Equal(t, "1 leaves the list of what needs action. 1 of the cases stays as it is, since a more cautious "+
+		"Verdict decides it.", strings.Split(message, "\n")[1], "the kept case's rule fail isn't taken along")
+}
+
+// Where some cases hold the proposal, the findings of the value that rules settle stay as they are, and the second
+// line says how many.
+func TestRuleSettledFindingsStay(t *testing.T) {
+	s := verdictsOf(t, threeProposed, settledOnly)
+	session := asks(t, s, alice, accept, "", nil)
+
+	message, _ := askedFor(t, session, recordVerdict, confirmPass())
 	require.Equal(t, "A rule fails 1 of these workloads today, and it would pass too. 1 leaves the list of what needs "+
-		"action. 1 of the cases stays as it is, since a more cautious Verdict decides it.",
-		strings.Split(message, "\n")[1])
+		"action. Rules settle 1 more finding of CVE-2026-0009, which stays as it is.", strings.Split(message, "\n")[1])
+}
+
+// The question counts the cases' results, so recording needs the right to list them, also for named Assessments:
+// somebody without it is told so, and is never asked.
+func TestRecordingNeedsTheRightToListResults(t *testing.T) {
+	s := verdictsOf(t, threeProposed)
+	grant(t, user(t), right{verbCreate, triageGroup, resVerdicts}, right{verbList, triageGroup, resAssessments})
+	session := s.Session(t, userOf(t))
+
+	text := refused(t, session, recordVerdict, map[string]any{argOutcome: pass, argReason: moduleOff,
+		argAssessments: []any{proposedFor("sha256:0001", triagev1alpha1.OutcomePass).Name}})
+	require.Contains(t, text, "list results")
+	require.NotContains(t, text, "create verdicts")
+	require.Empty(t, verdictsIn(t))
 }
 
 // A value that only rules settle has no case that a Verdict reaches: it is refused with the rule's name, and nobody is
@@ -299,4 +321,39 @@ func TestAnotherCaseBehindTheSameNumberAsksAgain(t *testing.T) {
 	require.True(t, result.NeedsInput(), "the yes is asked again")
 	require.Equal(t, message, result.InputRequests[confirmKey].(*mcp.ElicitParams).Message, "with the same numbers")
 	require.Empty(t, verdictsIn(t))
+}
+
+// The yes binds the very attempts of the cases: once the same case's Assessment is at a new attempt, or is deleted and
+// created again, with the same proposal and labels, the yes is asked again and nothing is written.
+func TestAnotherAttemptOfTheSameCaseAsksAgain(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, s *mcpservertest.Served){
+		"a new attempt": func(t *testing.T, s *mcpservertest.Served) {
+			a := proposedFor("sha256:0003", triagev1alpha1.OutcomePass)
+			require.NoError(t, s.Client.Get(t.Context(), client.ObjectKeyFromObject(a), a))
+			a.Status.Attempt = ptr.To(int32(2))
+			require.NoError(t, s.Client.Update(t.Context(), a))
+		},
+		"created again": func(t *testing.T, s *mcpservertest.Served) {
+			a := proposedFor("sha256:0003", triagev1alpha1.OutcomePass)
+			require.NoError(t, s.Client.Delete(t.Context(), a))
+			a.UID = "created-again"
+			require.NoError(t, s.Client.Create(t.Context(), a))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := verdictsOf(t, threeProposed)
+			session := asks(t, s, alice, accept, "", nil)
+			args := confirmPass()
+			message, state := askedFor(t, session, recordVerdict, args)
+
+			change(t, s)
+
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: recordVerdict, Arguments: args,
+				RequestState: state, InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: accept}}})
+			require.NoError(t, err)
+			require.True(t, result.NeedsInput(), "the yes is asked again")
+			require.Equal(t, message, result.InputRequests[confirmKey].(*mcp.ElicitParams).Message)
+			require.Empty(t, verdictsIn(t))
+		})
+	}
 }

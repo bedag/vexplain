@@ -102,6 +102,8 @@ type plannedVerdict struct {
 	verdict  *triagev1alpha1.Verdict
 	manifest string
 	question ask.Question
+	// settled counts the value's other cases, which rules settle, and which stay as they are.
+	settled int
 }
 
 // recordVerdict asks the person's rights, picks the cases, and refuses where none is there to decide. Otherwise it
@@ -119,13 +121,11 @@ func (s *Server) recordVerdict(ctx context.Context, call *mcp.CallToolRequest, w
 	case strings.TrimSpace(args.Reason) == "":
 		return nil, gateway.Refuse("the reason is only spaces: give one")
 	}
-	// The question counts the cases' results and Assessments.
-	needs := []access{{right: right{"create", triageGroup, verdictsResource}},
-		{right: right{verbList, triageGroup, assessments}}}
-	if args.Value != "" {
-		needs = append(needs, access{right: right{verbList, fleetGroup, results}})
-	}
-	if err := s.mayAll(ctx, who, "recording a Verdict needs", needs...); err != nil {
+	// The question counts the cases' results and Assessments, also of named Assessments.
+	if err := s.mayAll(ctx, who, "recording a Verdict needs",
+		access{right: right{"create", triageGroup, verdictsResource}},
+		access{right: right{verbList, triageGroup, assessments}}, access{right: right{verbList, fleetGroup, results}},
+	); err != nil {
 		return nil, err
 	}
 	acting, err := s.actingFor(who)
@@ -184,11 +184,12 @@ func (s *Server) planVerdict(ctx context.Context, who identity.Caller, args reco
 	var chosen []decided
 	var proposal triagev1alpha1.Outcome
 	var fields map[string]string
+	var settled int
 	var err error
 	value := strings.TrimSpace(args.Value)
 	if args.Value != "" {
 		proposal = triagev1alpha1.Outcome(args.Proposal)
-		chosen, fields, err = s.casesProposed(ctx, value, args.Playbook, proposal)
+		chosen, fields, settled, err = s.casesProposed(ctx, value, args.Playbook, proposal)
 	} else {
 		chosen, proposal, err = s.assessmentsNamed(ctx, args.Assessments)
 	}
@@ -247,7 +248,7 @@ func (s *Server) planVerdict(ctx context.Context, who identity.Caller, args reco
 	if err != nil {
 		return plannedVerdict{}, s.unavailable(ctx, "write the manifest", err)
 	}
-	planned := plannedVerdict{verdict: v, manifest: string(raw)}
+	planned := plannedVerdict{verdict: v, manifest: string(raw), settled: settled}
 	planned.question, err = s.verdictQuestion(ctx, who, chosen, proposal, v.Spec.Outcome, of, args.Later, planned)
 	return planned, err
 }
@@ -260,56 +261,60 @@ func proposes(a *triagev1alpha1.Assessment, proposal triagev1alpha1.Outcome) boo
 }
 
 // casesProposed returns the value's cases, in each playbook with a findings line or in the one named, whose judged
-// Assessment carries the proposal, and for each playbook the field of the findings key where the value was found.
-// Where there is none, it refuses, and names the rules that settle the value's cases that no Assessment reaches.
+// Assessment carries the proposal, for each playbook the field of the findings key where the value was found, and how
+// many of the value's other cases rules settle. Where there is none, it refuses, and names the rules that settle the
+// value's cases that no Assessment reaches.
 func (s *Server) casesProposed(ctx context.Context, value, named string, proposal triagev1alpha1.Outcome) (
-	[]decided, map[string]string, error) {
+	[]decided, map[string]string, int, error) {
 	if value == "" {
-		return nil, nil, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
+		return nil, nil, 0, gateway.Refuse("the value is only spaces: give one, such as a CVE's ID")
 	}
 	var list configv1alpha1.PlaybookList
 	if err := s.o.Client.List(ctx, &list); err != nil {
-		return nil, nil, s.unavailable(ctx, "list the Playbooks", err)
+		return nil, nil, 0, s.unavailable(ctx, "list the Playbooks", err)
 	}
 	playbooks := slices.DeleteFunc(list.Items, func(p configv1alpha1.Playbook) bool {
 		return p.Spec.Findings == nil || named != "" && p.Name != named
 	})
 	if named != "" && len(playbooks) == 0 {
-		return nil, nil, gateway.Refuse("there is no Playbook %q with a findings line", named)
+		return nil, nil, 0, gateway.Refuse("there is no Playbook %q with a findings line", named)
 	}
 	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
 	var chosen []decided
 	fields := map[string]string{}
-	settledBy := sets.New[string]()
+	settledBy, settled := sets.New[string](), 0
 	for i := range playbooks {
 		groups, sides, field, _, err := s.casesOf(ctx, &playbooks[i], value)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		all := groups.Cases()
 		byName, err := s.assessmentsOf(ctx, all)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		for _, c := range all {
 			a := byName[c.Name()]
 			switch {
 			case proposes(a, proposal):
 				chosen, fields[c.Playbook] = append(chosen, decided{c, a}), field
-			case cases.StateOf(c, a) == cases.Settled && sides[c.Name()].rule != "":
-				settledBy.Insert(sides[c.Name()].rule)
+			case cases.StateOf(c, a) == cases.Settled:
+				settled++
+				if rule := sides[c.Name()].rule; rule != "" {
+					settledBy.Insert(rule)
+				}
 			}
 		}
 	}
 	switch {
 	case len(chosen) > 0:
-		return chosen, fields, nil
+		return chosen, fields, settled, nil
 	case settledBy.Len() > 0:
-		return nil, nil, gateway.Refuse("no case of %s holds the agent's proposal of %s, so nobody was asked: the rules "+
+		return nil, nil, 0, gateway.Refuse("no case of %s holds the agent's proposal of %s, so nobody was asked: the rules "+
 			"%s settle its findings themselves, and a Verdict reaches only what the rules leave open", value, proposal,
 			strings.Join(sets.List(settledBy), ", "))
 	}
-	return nil, nil, gateway.Refuse("no case of %s holds the agent's proposal of %s, so nobody was asked: find_cases "+
+	return nil, nil, 0, gateway.Refuse("no case of %s holds the agent's proposal of %s, so nobody was asked: find_cases "+
 		"says where its cases stand", value, proposal)
 }
 
@@ -401,8 +406,10 @@ type reach struct {
 
 // reachOf counts what the cases reach, for a Verdict of the outcome. A rule ranked after the triage rule gives way to
 // what the triage plane decides: its fail goes along unless the outcome is a fail, and a pass or a skip takes off the
-// list what it, the triage rule, or no rule put there.
-func (s *Server) reachOf(ctx context.Context, chosen []decided, outcome triagev1alpha1.Outcome) (reach, error) {
+// list what it, the triage rule, or no rule put there. A case that kept names stays as it is, so it takes nothing
+// along.
+func (s *Server) reachOf(ctx context.Context, chosen []decided, outcome triagev1alpha1.Outcome,
+	kept sets.Set[string]) (reach, error) {
 	byPlaybook := map[string]ranks{}
 	var untold []string
 	workloads, takenAlong, leaving := sets.New[string](), sets.New[string](), sets.New[string]()
@@ -423,7 +430,7 @@ func (s *Server) reachOf(ctx context.Context, chosen []decided, outcome triagev1
 			for _, result := range page {
 				resource := result.Resource.LabelValue()
 				workloads.Insert(resource)
-				if r.triage < 0 {
+				if r.triage < 0 || kept.Has(d.c.Name()) {
 					continue
 				}
 				rule := ptr.Deref(result.Rule, "")
@@ -444,16 +451,17 @@ func (s *Server) reachOf(ctx context.Context, chosen []decided, outcome triagev1
 	return reach{workloads.Len(), takenAlong.Len(), leaving.Len(), untold}, nil
 }
 
-// selectedOf counts the cases that a Verdict which counts and is more cautious than the outcome keeps, and the others
-// that a Verdict selects already, as the triage controller decides them. It returns, besides, each case's Assessment
-// with its UID, its attempt and the Verdicts that select it, for the question's About.
+// selectedOf returns the cases, by name, that a Verdict which counts and is more cautious than the outcome keeps, as
+// the triage controller decides them, and counts the others that a Verdict selects already. It returns, besides, each
+// case's Assessment with its UID, its attempt and the Verdicts that select it, for the question's About.
 func (s *Server) selectedOf(ctx context.Context, chosen []decided, outcome triagev1alpha1.Outcome) (
-	kept, already int, about string, err error) {
+	kept sets.Set[string], already int, about string, err error) {
 	// Read without a cache: the Verdict that the last yes wrote must count at once.
 	var list triagev1alpha1.VerdictList
 	if err := s.o.Reader.List(ctx, &list); err != nil {
-		return 0, 0, "", s.unavailable(ctx, "list the Verdicts", err)
+		return nil, 0, "", s.unavailable(ctx, "list the Verdicts", err)
 	}
+	kept = sets.New[string]()
 	var b strings.Builder
 	for _, d := range chosen {
 		var selecting []string
@@ -468,7 +476,7 @@ func (s *Server) selectedOf(ctx context.Context, chosen []decided, outcome triag
 		}
 		switch {
 		case keeps:
-			kept++
+			kept.Insert(d.c.Name())
 		case len(selecting) > 0:
 			already++
 		}
@@ -481,7 +489,8 @@ func (s *Server) selectedOf(ctx context.Context, chosen []decided, outcome triag
 // verdictQuestion returns what the person is asked before the Verdict is written: whether it confirms or overrules,
 // for how many cases on how many workloads, and, the gravest first, the workloads that a rule fails today and the
 // decision takes along, those that leave the list of what needs action, and the cases that a more cautious Verdict
-// keeps or that a Verdict selects already; then the reason. Its About binds the manifest, the very cases with their
+// keeps, the value's other findings that rules settle, and the cases that a Verdict selects already; then the
+// reason. Its About binds the manifest, the very cases with their
 // Assessments' UIDs and attempts and the Verdicts that select them, and the lines, so that another case behind the
 // same numbers, or the Verdict that a yes wrote, asks again.
 //
@@ -489,11 +498,11 @@ func (s *Server) selectedOf(ctx context.Context, chosen []decided, outcome triag
 // index of the Verdicts' selectors when the Verdicts number in the thousands.
 func (s *Server) verdictQuestion(ctx context.Context, who identity.Caller, chosen []decided, proposal,
 	outcome triagev1alpha1.Outcome, of string, later bool, planned plannedVerdict) (ask.Question, error) {
-	reached, err := s.reachOf(ctx, chosen, outcome)
+	keeping, already, about, err := s.selectedOf(ctx, chosen, outcome)
 	if err != nil {
 		return ask.Question{}, err
 	}
-	kept, already, about, err := s.selectedOf(ctx, chosen, outcome)
+	reached, err := s.reachOf(ctx, chosen, outcome, keeping)
 	if err != nil {
 		return ask.Question{}, err
 	}
@@ -517,9 +526,13 @@ func (s *Server) verdictQuestion(ctx context.Context, who identity.Caller, chose
 	if n := reached.leaving; n > 0 {
 		out = append(out, fmt.Sprintf("%d %s the list of what needs action.", n, pick(n, "leaves", "leave")))
 	}
-	if kept > 0 {
+	if kept := keeping.Len(); kept > 0 {
 		out = append(out, fmt.Sprintf("%d of the cases %s, since a more cautious Verdict decides %s.", kept,
 			pick(kept, "stays as it is", "stay as they are"), pick(kept, "it", "them")))
+	}
+	if n := planned.settled; n > 0 {
+		out = append(out, fmt.Sprintf("Rules settle %d more %s of %s, which %s.", n, pick(n, "finding", "findings"), of,
+			pick(n, "stays as it is", "stay as they are")))
 	}
 	if already > 0 {
 		out = append(out, fmt.Sprintf("%d of the cases %s a Verdict already.", already, pick(already, "has", "have")))
