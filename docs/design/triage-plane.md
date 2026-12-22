@@ -931,8 +931,9 @@ submits, gives it back or runs out of the profile's time. As built:
 - **The earlier run.** A hand-out clears what the status held of the run before it, as it does for every runner. So a
   case that was taken and given back no longer shows an earlier judged run in its status; the ledger keeps that run.
   While the case is queued, nothing of it counts anyway, which errs towards caution.
-- **The end of waiting.** When the controller looks at an Investigation of such a profile, it withdraws each of its
-  queued cases that the Investigation no longer selects and that doesn't wait for evidence.
+- **The end of waiting.** When the controller looks at an Investigation of such a profile, it withdraws each queued case
+  that the Investigation neither selects nor counts as waiting, once none of the case's results is a warn any more. A
+  case whose finding's record is gone keeps its warn, and stays.
 - **Quoting.** For a person's run, the case tools quote what others wrote, as `{"quoted": …}`: the finding, the records'
   data, search matches, the Investigation's note and what the MCP servers' tools return, since a person's agent may run
   commands. The ledger keeps the outputs as they are, so the hash of a case's input doesn't change.

@@ -303,6 +303,21 @@ func TestTheQuestionCountsWhatTheHubWouldPick(t *testing.T) {
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
+// Where the playbook's profile leaves its cases to people's agents, the question says that they take them, and no
+// model gets them.
+func TestTheQuestionSaysThatPeoplesAgentsTakeTheCases(t *testing.T) {
+	s, namespace := investigationsOf(t, asMCP, open, func(c *mcpservertest.Setup) {
+		c.Profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive}
+	})
+	session := asks(t, s, alice, accept, "", nil)
+
+	message, _ := askedFor(t, session, startInvestigation, map[string]any{argValue: lookedUp, argMaxCases: 2})
+	first := strings.Split(message, "\n")[0]
+	require.Equal(t, "Start an investigation in "+namespace+": up to 2 open cases of container-cves wait for "+
+		"people's agents, which take them.", first)
+	require.NotContains(t, message, "the model")
+}
+
 // What needs action at once is picked by its label, and the question counts its cases read whole.
 func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 	now := map[string]string{fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate)}

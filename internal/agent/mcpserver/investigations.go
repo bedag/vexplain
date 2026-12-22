@@ -225,8 +225,10 @@ func (s *Server) mayAll(ctx context.Context, who identity.Caller, what string, n
 // picked is what one Investigation that start_investigation writes picks, as its question counts it: the open cases
 // that go to the model, the cases settled or decided already, and the mean tokens of the playbook's judged runs.
 type picked struct {
-	Playbook   string
-	ToModel    int
+	Playbook string
+	ToModel  int
+	// ToPeople says that the playbook's profile leaves its cases to people's agents, which take them: no model gets them.
+	ToPeople   bool
 	Settled    int
 	Decided    int
 	MeanTokens int64
@@ -484,16 +486,14 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 		if err != nil {
 			return plannedStart{}, nil, err
 		}
-		same := 0
-		for _, e := range existing.Items {
-			if e.Spec.PlaybookRef == inv.Spec.PlaybookRef &&
-				equality.Semantic.DeepEqual(e.Spec.ResultSelector, inv.Spec.ResultSelector) {
-				same++
-			}
+		toPeople, err := s.toPeople(ctx, &pb)
+		if err != nil {
+			return plannedStart{}, nil, err
 		}
 		planned.investigations = append(planned.investigations, inv)
 		planned.picks = append(planned.picks, picked{Playbook: w.playbook, ToModel: min(int(maxCases), len(chosen.Cases)),
-			Settled: w.settled, Decided: w.decided, MeanTokens: mean, Runs: runs, Existing: same})
+			Settled: w.settled, Decided: w.decided, MeanTokens: mean, Runs: runs, Existing: alike(existing.Items, inv),
+			ToPeople: toPeople})
 	}
 	if len(planned.investigations) == 0 {
 		nothing := nothingStarted{Note: nothingOpen, NotStarted: skipped}
@@ -623,21 +623,25 @@ func timeOf(t *metav1.Time) int64 {
 	return t.UnixNano()
 }
 
-// question returns what the person is asked before the Investigations are written: what is handed to the model, what
-// is settled or decided already with the tokens that a run takes, and the start of the note. A yes holds for the
-// manifest as it is written and for the numbers.
+// question returns what the person is asked before the Investigations are written: what is handed to the model or
+// left to people's agents, what is settled or decided already with the tokens that a run takes, and the start of the
+// note. A yes holds for the manifest as it is written and for the numbers.
 //
 // shortcut: the manifest and the lines grow by each playbook in which the value is found, and aren't fitted to an
 // answer's 40,000 characters, nor to a client's window; cap the playbooks of one call when a value is found in more
 // than a few dozen.
 func (p plannedStart) question() ask.Question {
-	each := make([]string, 0, len(p.picks))
+	var toModel, toPeople []string
 	counts := make([]string, 0, len(p.picks))
-	for i, k := range p.picks {
-		if i == 0 {
-			each = append(each, fmt.Sprintf("up to %d open cases of %s", k.ToModel, k.Playbook))
+	for _, k := range p.picks {
+		each := &toModel
+		if k.ToPeople {
+			each = &toPeople
+		}
+		if len(toModel)+len(toPeople) == 0 {
+			*each = append(*each, fmt.Sprintf("up to %d open cases of %s", k.ToModel, k.Playbook))
 		} else {
-			each = append(each, fmt.Sprintf("up to %d of %s", k.ToModel, k.Playbook))
+			*each = append(*each, fmt.Sprintf("up to %d of %s", k.ToModel, k.Playbook))
 		}
 		tokens := "no earlier run counted its tokens"
 		if k.Runs > 0 {
@@ -656,8 +660,15 @@ func (p plannedStart) question() ask.Question {
 	if len(p.picks) > 1 {
 		what = fmt.Sprintf("Start %d investigations", len(p.picks))
 	}
+	var where []string
+	if len(toModel) > 0 {
+		where = append(where, strings.Join(toModel, ", ")+" go to the model")
+	}
+	if len(toPeople) > 0 {
+		where = append(where, strings.Join(toPeople, ", ")+" wait for people's agents, which take them")
+	}
 	return ask.Question{
-		Lines: [3]string{fmt.Sprintf("%s in %s: %s go to the model.", what, p.namespace, strings.Join(each, ", ")),
+		Lines: [3]string{fmt.Sprintf("%s in %s: %s.", what, p.namespace, strings.Join(where, "; ")),
 			strings.Join(counts, " "), noteLine(p.note)},
 		About: fmt.Appendf([]byte(p.manifest), "\n%+v", p.picks),
 	}
@@ -835,4 +846,32 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 // for another object of the name.
 func stopPatch(uid types.UID) []byte {
 	return fmt.Appendf(nil, `{"metadata":{"uid":%q},"spec":{"state":%q}}`, uid, triagev1alpha1.InvestigationDisabled)
+}
+
+// alike counts the Investigations with the playbook and the selector of inv.
+func alike(existing []triagev1alpha1.Investigation, inv *triagev1alpha1.Investigation) int {
+	n := 0
+	for _, e := range existing {
+		if e.Spec.PlaybookRef == inv.Spec.PlaybookRef &&
+			equality.Semantic.DeepEqual(e.Spec.ResultSelector, inv.Spec.ResultSelector) {
+			n++
+		}
+	}
+	return n
+}
+
+// toPeople says whether the playbook's profile leaves its cases to people's agents. A profile that doesn't exist
+// says nothing of people, and the question words its cases as the model's.
+func (s *Server) toPeople(ctx context.Context, pb *configv1alpha1.Playbook) (bool, error) {
+	if pb.Spec.Triage == nil {
+		return false, nil
+	}
+	var p configv1alpha1.AgentProfile
+	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: pb.Spec.Triage.AgentProfileRef.Name}, &p); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, s.unavailable(ctx, "read the AgentProfile of the playbook "+pb.Name, err)
+	}
+	return p.Spec.Runner.Type == configv1alpha1.RunnerInteractive, nil
 }
