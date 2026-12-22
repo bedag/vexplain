@@ -63,6 +63,7 @@ func Run(t *testing.T, open func(t *testing.T) func() ledger.Ledger) {
 	}{
 		{"BeginWritesTheFirstEntryOnce", beginWritesTheFirstEntryOnce},
 		{"BeginAfterAppendIsTaken", beginAfterAppendIsTaken},
+		{"AppendAfterBeginFollowsTheStart", appendAfterBeginFollowsTheStart},
 		{"BeginRefusesWhatAppendRefuses", beginRefusesWhatAppendRefuses},
 		{"BeginTakesOnlyAStart", beginTakesOnlyAStart},
 		{"AppendNumbersEntriesFromOne", appendNumbersEntriesFromOne},
@@ -423,6 +424,31 @@ func beginAfterAppendIsTaken(t *testing.T, newLedger func() ledger.Ledger) {
 	// Another attempt has a run of its own.
 	_, err = l.Begin(t.Context(), Assessment, 2, start())
 	require.NoError(t, err)
+}
+
+// appendAfterBeginFollowsTheStart: an entry appended after a Begin is ev-2, and Entries and the submission read the
+// Start as the run's first entry.
+func appendAfterBeginFollowsTheStart(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	_, err := l.Begin(t.Context(), Assessment, 1, start())
+	require.NoError(t, err)
+	appended, err := l.Append(t.Context(), Assessment, 1, toolResult("search_evidence", "a"))
+	require.NoError(t, err)
+	require.Equal(t, "ev-2", appended.ID)
+	submitted, err := l.Append(t.Context(), Assessment, 1, ledger.Entry{Kind: fleetv1alpha1.LedgerEntrySubmission,
+		Tool: "return_case", OK: true, Output: []byte(`{"returned":true}`), Time: at(2)})
+	require.NoError(t, err)
+	require.Equal(t, "ev-3", submitted.ID)
+
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+	require.Equal(t, "ev-1", entries[0].ID)
+	require.Equal(t, fleetv1alpha1.LedgerEntryStart, entries[0].Kind)
+	require.Equal(t, "ev-2", entries[1].ID)
+	submission, err := l.Submission(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Equal(t, &ledger.Submission{Returned: true}, submission)
 }
 
 func beginRefusesWhatAppendRefuses(t *testing.T, newLedger func() ledger.Ledger) {

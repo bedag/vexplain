@@ -239,7 +239,7 @@ func (s *Server) takeCase(ctx context.Context, who identity.Caller, clientName s
 		}
 		queued = queued[i : i+1]
 	}
-	return s.takeNext(ctx, who, clientName, t, queued, starts, now)
+	return s.takeNext(ctx, who, clientName, t, queued, starts)
 }
 
 // start is what the runs of a waiting case after its attempt hold: the next attempt, free, and the person of a young
@@ -312,7 +312,7 @@ func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs
 // writes the Start of the case's next attempt, and waits for the hand-out. Of two callers that write it at once, the
 // second goes on to the next case.
 func (s *Server) takeNext(ctx context.Context, who identity.Caller, clientName string, t taking,
-	waitingCases []*triagev1alpha1.Assessment, starts map[string]start, now time.Time) (any, error) {
+	waitingCases []*triagev1alpha1.Assessment, starts map[string]start) (any, error) {
 	inv := t.investigation
 	var why error // why the first case that couldn't be handed over couldn't
 	for _, a := range waitingCases {
@@ -339,8 +339,10 @@ func (s *Server) takeNext(ctx context.Context, who identity.Caller, clientName s
 			continue
 		}
 		start, _ := json.Marshal(map[string]string{"person": who.Name, "client": clientName}) // strings can't fail
+		// The Start's minute runs from when it is written, after the reads of the hub that came before.
+		began := s.o.Clock.Now()
 		switch _, err := s.o.Ledger.Begin(ctx, a.Name, free, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryStart,
-			Tool: toolTakeCase, OK: true, Output: start, Time: now}); {
+			Tool: toolTakeCase, OK: true, Output: start, Time: began}); {
 		case errors.Is(err, ledger.ErrTaken) && t.named != nil:
 			return nil, gateway.Refuse("another person's agent took the case %q a moment ago", a.Name)
 		case errors.Is(err, ledger.ErrTaken):
@@ -348,7 +350,7 @@ func (s *Server) takeNext(ctx context.Context, who identity.Caller, clientName s
 		case err != nil:
 			return nil, s.unavailable(ctx, "write the case's start", err)
 		}
-		return s.handedOut(ctx, who, a, free, now)
+		return s.handedOut(ctx, who, a, free, began)
 	}
 	if why != nil {
 		return nil, fmt.Errorf("no case of the Investigation %s/%s can be taken now: %w", inv.Namespace, inv.Name, why)

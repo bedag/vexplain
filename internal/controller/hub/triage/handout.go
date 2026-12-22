@@ -328,6 +328,11 @@ const waitsForAPerson = "Waits for a person's agent."
 // toPeople hands each queued case of the Interactive profile p, whose Investigation wants it, to the person whose agent
 // took it through a young Start, at the Start's attempt and without sending it anywhere, while that person has fewer
 // than maxConcurrentCases of the profile's running cases. Every other case waits for a person's agent.
+//
+// shortcut: every dispatch of the profile reads the Starts of each queued case, at least one list of the hub's ledger
+// per case, and a dispatch follows each case's reconcile, so an Investigation that queues N people's cases costs O(N²)
+// lists of the hub in a burst. Read the Starts only when a Start woke the reconcile, or list the young Starts once by
+// their label, when such bursts show in the hub API server's load.
 func (r *assessments) toPeople(ctx context.Context, p *configv1alpha1.AgentProfile,
 	queued, running []*triagev1alpha1.Assessment, now time.Time) error {
 	places := agentprofile.LimitsOf(p.Spec.Limits).MaxConcurrentCases

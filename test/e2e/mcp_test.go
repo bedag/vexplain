@@ -209,7 +209,9 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		Expect(status("")).To(Equal(http.StatusUnauthorized))
 		Expect(status(tokenOf(builtinRunner, identity.AudienceAgent))).To(Equal(http.StatusUnauthorized))
 
-		// A caller that is no runner is a person, who gets the people's tools, and no case tool.
+		// A caller that is no runner is a person, who gets the people's tools, and no case tool. The list is exact
+		// because no Interactive profile exists here: the triage specs delete e2e-people when they clean up, and
+		// while one exists a person also gets the case tools, take_case and return_case.
 		By("calling as a ServiceAccount that is no runner")
 		_, tools := toolsOf(tokenOf("default", identity.AudienceMCP))
 		Expect(tools).To(ConsistOf("find_cases", "get_assessment", "list_assessments", "list_verdicts",
