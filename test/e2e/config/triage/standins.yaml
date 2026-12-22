@@ -86,8 +86,8 @@ subjects:
   name: e2e-reviewer
   namespace: vexplain-hub
 ---
-# The SOC of the identity provider's stand-in, as an admin binds it: it reads with soc-reader, and starts
-# Investigations in team-t, the namespace of the triage specs.
+# The SOC of the identity provider's stand-in, as an admin binds it: it reads with soc-reader, starts Investigations
+# in team-t, the namespace of the triage specs, and records and takes back Verdicts for the cluster.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -96,6 +96,19 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: vexplain-hub-soc-reader
+subjects:
+- kind: Group
+  name: "idp:soc"
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-idp-soc-decider
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-soc-decider
 subjects:
 - kind: Group
   name: "idp:soc"

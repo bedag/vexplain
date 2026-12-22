@@ -456,6 +456,40 @@ kubectl delete verdict cve-2026-0001-fixed-in-bookworm
 The Assessments that it decided go back to what counts without it: a proposed fail counts, and any other proposal
 waits. The agent's work stays, and no case is judged again for it.
 
+### From a client
+
+An analyst decides from their own client, through `vexplain-mcp`, once an admin
+[lets it act for people](#let-vexplain-mcp-act-for-people). Each tool asks the person in their client first, and
+writes in their name after a yes; the Verdict's annotation `triage.vexplain.bedag.ch/author` then names them.
+
+- **`record_verdict`** confirms the agent's proposal, or overrules it with another outcome, for the cases of a value
+  that `find_cases` found whose proposal is the one given, such as every case of `CVE-2026-0001` that the agent
+  proposes as `Pass`, or for a list of Assessments that hold one proposal. Assessments of more than one proposal are
+  refused with the proposals named: record one Verdict for each. One call decides at most 100 cases; name Assessments,
+  or narrow by `playbook`, for more. A value that only rules settle is refused with the rules' names, since a Verdict
+  reaches only what the rules leave open.
+- **The Verdict covers the cases that were there at the yes, and no others.** It selects them by their case labels and
+  the proposal's outcome label, so it stops deciding a case once the agent proposes something else. With `later`, it
+  also covers every later case of the value in its playbook that the agent proposes the same for, and the question
+  says so; it then selects by the playbook, the finding and the proposal.
+- **The question has three lines:** whether it confirms or overrules, for how many cases on how many workloads, in
+  whose name; then what stands out, the gravest first: the workloads that a rule after the triage rule fails today and
+  the decision would take along, those that leave the list of what needs action, the cases that a more cautious
+  Verdict keeps, the value's findings that rules settle, and the cases that a Verdict selects already; and the start
+  of the reason. The whole reason is written into the Verdict, in the person's name, as its message: read it before
+  the yes.
+- **The yes holds for the very cases and their attempts.** If a case is assessed again, or another stands behind the
+  same numbers, the person is asked again.
+- **`withdraw_verdict`** takes a Verdict back by its name, also a colleague's: the question names its author, and how
+  many of the cases that it decides then count as the agent's fail, as another Verdict's, or wait for a decision
+  again. The yes holds for that Verdict as it was asked about: if it was edited, or deleted and written again under
+  its name, the person is asked again.
+- **`list_verdicts`** lists each Verdict with its `author`, `unknown` where none is recorded, what it selects, what it
+  decides, and its message, quoted.
+
+The roles: `vexplain-soc-decider` may record and take back Verdicts, and `vexplain-hub-soc-reader` lets a person read
+the cases and results that the question counts.
+
 ### Reading what counts
 
 What comes back into the data plane from a decision is the Assessment's status: `InForce`, the proposal and the
@@ -730,15 +764,17 @@ spec:
 
 `vexplain-mcp` gives a person, or a person's assistant, a view at `/mcp`, with the tools `find_cases` (with a value it
 [looks a vulnerability up](#look-a-vulnerability-up); without one it lists what needs action), `get_assessment`,
-`list_assessments`, `list_verdicts`, `get_ledger`, `get_evidence`, `get_investigation`, `start_investigation` and
-`stop_investigation`. The last two are its only tools that write, and only after the person's yes. A call carries a
+`list_assessments`, `list_verdicts`, `get_ledger`, `get_evidence`, `get_investigation`, `start_investigation`,
+`stop_investigation`, `record_verdict` and `withdraw_verdict`. The last four are its only tools that write, and only
+after the person's yes. A call carries a
 token issued for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`,
 and each tool asks the API server whether the caller may read what the tool reads: a caller gets what its own rights
 allow with kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from
 the model, the same as the agent sees them, since a person's client may be an assistant on a model of its own;
 `kubectl` shows them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output,
 and says why. Every caller is given all of these tools. `get_investigation` reads as the others do.
-`start_investigation` and `stop_investigation` write in a person's name only once an admin
+`start_investigation`, `stop_investigation`, `record_verdict` and `withdraw_verdict` write in a person's name only once
+an admin
 [lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer with the manifest and
 the command that applies it, and write nothing.
 
@@ -825,7 +861,8 @@ signed in there already isn't asked again.
 ## Let `vexplain-mcp` act for people
 
 With `start_investigation`, `get_investigation` and `stop_investigation`, an analyst starts, follows and stops
-Investigations from their client. Before `vexplain-mcp` writes, it asks the person in their client, with what happens
+Investigations from their client, and with `record_verdict` and `withdraw_verdict` [decides cases and takes a decision
+back](#from-a-client). Before `vexplain-mcp` writes, it asks the person in their client, with what happens
 and to how many cases. After a yes it writes in their name: Kubernetes checks the person's own rights, and the audit
 log names both. Where the client can't ask, or `vexplain-mcp` may not act for people, nothing is written, and the
 answer holds the manifest with the command that applies it.

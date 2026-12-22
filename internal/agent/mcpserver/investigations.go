@@ -520,8 +520,13 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 
 // manifestOf returns the Investigation as a manifest shows it: what is written, without an empty status or metadata.
 func manifestOf(inv *triagev1alpha1.Investigation) map[string]any {
-	return map[string]any{"apiVersion": inv.APIVersion, "kind": inv.Kind,
-		"metadata": map[string]any{"generateName": inv.GenerateName, "namespace": inv.Namespace}, "spec": inv.Spec}
+	return manifestFrom(inv.TypeMeta, map[string]any{"generateName": inv.GenerateName, "namespace": inv.Namespace},
+		inv.Spec)
+}
+
+// manifestFrom returns an object as a manifest shows it: its type, the metadata that is written, and its spec.
+func manifestFrom(t metav1.TypeMeta, metadata map[string]any, spec any) map[string]any {
+	return map[string]any{"apiVersion": t.APIVersion, "kind": t.Kind, "metadata": metadata, "spec": spec}
 }
 
 // generatedName returns the start of the names of the Investigations of a call: the value, as far as a name can hold

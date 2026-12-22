@@ -80,7 +80,7 @@ type recordArgs struct {
 	Later       bool     `json:"later"`
 }
 
-// verdictTools returns the tools that decide cases.
+// verdictTools returns the tools that decide cases, and take a decision back.
 func (s *Server) verdictTools() []personTool {
 	return []personTool{
 		inPersonsName(toolRecordVerdict, "Decide cases with a Verdict: confirm the agent's proposal for them, or "+
@@ -88,6 +88,10 @@ func (s *Server) verdictTools() []personTool {
 			"the one given, or the Assessments named, which hold one proposal; with later, also every later case of the "+
 			"value that the agent proposes the same for. It asks the person in their client first, so don't ask in the "+
 			"chat; it writes in their name after a yes.", recordArg, s.recordVerdict),
+		inPersonsName(toolWithdrawVerdict, "Take a Verdict back, also a colleague's: what it decided counts as without "+
+			"it, the agent's fail, another Verdict's decision, or a wait for a person. It asks the person in their "+
+			"client first, with the Verdict's author, so don't ask in the chat; it deletes the Verdict in their name "+
+			"after a yes.", withdrawArg, s.withdrawVerdict),
 	}
 }
 
@@ -243,8 +247,7 @@ func (s *Server) planVerdict(ctx context.Context, who identity.Caller, args reco
 		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: selector, Outcome: triagev1alpha1.Outcome(args.Outcome),
 			Message: args.Reason},
 	}
-	raw, err := yaml.Marshal(map[string]any{"apiVersion": v.APIVersion, "kind": v.Kind,
-		"metadata": map[string]any{"generateName": v.GenerateName}, "spec": v.Spec})
+	raw, err := yaml.Marshal(manifestFrom(v.TypeMeta, map[string]any{"generateName": v.GenerateName}, v.Spec))
 	if err != nil {
 		return plannedVerdict{}, s.unavailable(ctx, "write the manifest", err)
 	}
@@ -554,4 +557,165 @@ func pick(n int, one, more string) string {
 		return one
 	}
 	return more
+}
+
+// The tool with which a person takes a decision back: it deletes a Verdict in the person's name, after their yes.
+const toolWithdrawVerdict = "withdraw_verdict"
+
+// withdrawArg is the schema of withdraw_verdict's arguments.
+const withdrawArg = `{"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
+  "name": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of the Verdict, as list_verdicts gives it."}}}`
+
+// withdrawArgs name one Verdict.
+type withdrawArgs struct {
+	Name string `json:"name"`
+}
+
+// authorOf returns who wrote the Verdict, as the API server recorded it, or unknown.
+func authorOf(v *triagev1alpha1.Verdict) string {
+	return cmp.Or(v.Annotations[triagev1alpha1.AnnotationAuthor], "unknown")
+}
+
+// withdrawn counts what counts without a Verdict for the Assessments that it decides: another Verdict's decision, the
+// agent's fail, or a wait for a person, as the triage controller decides them.
+type withdrawn struct {
+	decided, otherVerdict, agentsFail, waiting int
+}
+
+// withdrawCounts counts what counts without v for the Assessments that it selects and decides, read without a cache.
+// One that another Verdict which counts selects is that one's; otherwise a proposed fail counts, and anything else
+// waits.
+func (s *Server) withdrawCounts(ctx context.Context, v *triagev1alpha1.Verdict) (withdrawn, error) {
+	var w withdrawn
+	selector, err := metav1.LabelSelectorAsSelector(&v.Spec.AssessmentSelector)
+	if err != nil {
+		return w, nil // a selector that doesn't convert selects nothing
+	}
+	var verdicts triagev1alpha1.VerdictList
+	if err := s.o.Reader.List(ctx, &verdicts); err != nil {
+		return w, s.unavailable(ctx, "list the Verdicts", err)
+	}
+	var list triagev1alpha1.AssessmentList
+	if err := s.o.Reader.List(ctx, &list, client.MatchingLabelsSelector{Selector: selector}); err != nil {
+		return w, s.unavailable(ctx, "list the Assessments that the Verdict selects", err)
+	}
+	for _, a := range list.Items {
+		if a.Status.Verdict == nil || a.Status.Verdict.Name != v.Name {
+			continue
+		}
+		w.decided++
+		other := slices.ContainsFunc(verdicts.Items, func(o triagev1alpha1.Verdict) bool {
+			sel, err := metav1.LabelSelectorAsSelector(&o.Spec.AssessmentSelector)
+			return o.Name != v.Name && o.Counts() && err == nil && sel.Matches(labels.Set(a.Labels))
+		})
+		switch {
+		case other:
+			w.otherVerdict++
+		case a.Status.Proposal != nil && a.Status.Proposal.Outcome == triagev1alpha1.OutcomeFail:
+			w.agentsFail++
+		default:
+			w.waiting++
+		}
+	}
+	return w, nil
+}
+
+// The Verdict that a person takes back is read by its name, without a cache.
+// +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=verdicts,verbs=get
+
+// withdrawVerdict asks the person's rights, tries the delete as a dry run in their name, asks them with the Verdict's
+// author and what counts without it, and after a yes deletes it. The yes holds for the Verdict as it was asked about,
+// by its UID and generation: an edit, or another Verdict under its name, asks again.
+func (s *Server) withdrawVerdict(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller,
+	args withdrawArgs) (any, error) {
+	if err := s.mayAll(ctx, who, "taking a Verdict back needs",
+		access{right: right{"delete", triageGroup, verdictsResource}, name: args.Name},
+		// The question counts what counts without it.
+		access{right: right{verbList, triageGroup, verdictsResource}},
+		access{right: right{verbList, triageGroup, assessments}},
+	); err != nil {
+		return nil, err
+	}
+	acting, err := s.actingFor(who)
+	if err != nil {
+		return nil, err
+	}
+	// The Verdict as it is now, read without a cache: there is none to take back when it is gone or going.
+	current := func(ctx context.Context) (*triagev1alpha1.Verdict, error) {
+		var v triagev1alpha1.Verdict
+		switch err := s.o.Reader.Get(ctx, client.ObjectKey{Name: args.Name}, &v); {
+		case apierrors.IsNotFound(err):
+			return nil, gateway.Refuse("there is no Verdict %s: it was taken back already, or never written", args.Name)
+		case err != nil:
+			return nil, s.unavailable(ctx, "read the Verdict", err)
+		case !v.DeletionTimestamp.IsZero():
+			return nil, gateway.Refuse("the Verdict %s is being taken back already", args.Name)
+		}
+		return &v, nil
+	}
+	// The Verdict that the question was last asked about. As stop_investigation's, a call that answers is refused by
+	// the question alone, after a spent answer.
+	var asked *triagev1alpha1.Verdict
+	command := fmt.Sprintf("kubectl delete verdicts.%s %s", triageGroup, args.Name)
+	deleting := func(ctx context.Context, opts ...client.DeleteOption) error {
+		uid := asked.UID
+		return acting.Delete(ctx, &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: args.Name}},
+			append(opts, client.Preconditions{UID: &uid})...)
+	}
+	try := func(ctx context.Context) (attempt, error) {
+		if asked == nil { // nothing was asked yet
+			v, err := current(ctx)
+			if err != nil {
+				return attempt{}, err
+			}
+			asked = v
+		}
+		raw, err := yaml.Marshal(manifestFrom(metav1.TypeMeta{APIVersion: triagev1alpha1.GroupVersion.String(),
+			Kind: "Verdict"}, map[string]any{"name": asked.Name, "uid": asked.UID}, asked.Spec))
+		if err != nil {
+			return attempt{}, s.unavailable(ctx, "write the manifest", err)
+		}
+		return s.dryRun(ctx, func() error { return deleting(ctx, client.DryRunAll) }, string(raw), command)
+	}
+	question := func(ctx context.Context) (ask.Question, error) {
+		v, err := current(ctx)
+		if err != nil {
+			return ask.Question{}, err
+		}
+		w, err := s.withdrawCounts(ctx, v)
+		if err != nil {
+			return ask.Question{}, err
+		}
+		asked = v
+		lines := [3]string{
+			fmt.Sprintf("Take back the Verdict %s of %s, in the name of %s: it decides %s as %s.", v.Name, authorOf(v),
+				who.Name, counted(w.decided, "case"), v.Spec.Outcome),
+			fmt.Sprintf("Then %d %s as the agent's fail, %d as another Verdict's, and %d %s for a decision again.",
+				w.agentsFail, pick(w.agentsFail, "counts", "count"), w.otherVerdict, w.waiting,
+				pick(w.waiting, "waits", "wait")),
+			"Its message: " + startOf(v.Spec.Message),
+		}
+		return ask.Question{Lines: lines, About: fmt.Appendf(nil, "%s %s %d %d %d %d\n%s\n%s", v.Name, v.UID,
+			v.Generation, w.agentsFail, w.otherVerdict, w.waiting, lines[0], lines[2])}, nil
+	}
+	write := func(ctx context.Context) (any, error) {
+		// Read again just before the delete: only the Verdict that the yes was about goes.
+		v, err := current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if v.UID != asked.UID || v.Generation != asked.Generation {
+			return nil, gateway.Refuse("the Verdict %s changed since the person was asked, so nothing was taken back: "+
+				"ask again", args.Name)
+		}
+		if err := deleting(ctx); err != nil {
+			return nil, s.writeFailed(ctx, "take back the Verdict "+args.Name, err, nil)
+		}
+		return struct {
+			Written bool   `json:"written"`
+			Name    string `json:"name"`
+			Note    string `json:"note"`
+		}{true, args.Name, "What counts without it counts once the hub has seen it gone."}, nil
+	}
+	return s.asking(ctx, call, who, toolWithdrawVerdict, question, try, write)
 }

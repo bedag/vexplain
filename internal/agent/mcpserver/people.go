@@ -382,7 +382,8 @@ func (s *Server) listVerdicts(ctx context.Context, _ struct{}) (any, error) {
 	}
 	rows := make([]verdictRow, 0, len(list.Items))
 	for _, v := range list.Items {
-		row := verdictRow{Name: v.Name, Selector: v.Spec.AssessmentSelector, Outcome: v.Spec.Outcome,
+		row := verdictRow{Name: v.Name, Author: authorOf(&v), Selector: v.Spec.AssessmentSelector,
+			Outcome: v.Spec.Outcome,
 			Message: quote(v.Spec.Message), Status: v.Status}
 		if len(v.Spec.Properties) > 0 {
 			p := quote(v.Spec.Properties)

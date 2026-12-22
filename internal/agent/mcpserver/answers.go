@@ -244,9 +244,11 @@ func cut(text []byte, max int) (string, bool) {
 	return string(text[:n]), true
 }
 
-// verdictRow is a Verdict in list_verdicts: what it selects, what it decides and why, quoted, and its status.
+// verdictRow is a Verdict in list_verdicts: its author, what it selects, what it decides and why, quoted, and its
+// status.
 type verdictRow struct {
 	Name       string                       `json:"name"`
+	Author     string                       `json:"author"`
 	Selector   metav1.LabelSelector         `json:"assessmentSelector"`
 	Outcome    triagev1alpha1.Outcome       `json:"outcome"`
 	Message    quoted                       `json:"message"`

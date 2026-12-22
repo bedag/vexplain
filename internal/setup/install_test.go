@@ -846,7 +846,7 @@ var (
 		groupHub + "/results":                {verbList},
 		groupTriage + "/assessments":         {verbGet, verbList},
 		groupTriage + "/investigations":      cacheVerbs,
-		groupTriage + "/verdicts":            {verbList},
+		groupTriage + "/verdicts":            {verbGet, verbList},
 	}
 	mcpNamespacedGrants = map[string][]string{
 		"/" + configMaps: cacheVerbs,

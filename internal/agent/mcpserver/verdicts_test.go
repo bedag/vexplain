@@ -33,12 +33,14 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 )
 
 // The tool that records a Verdict, and what it takes.
 const (
-	recordVerdict = "record_verdict"
+	recordVerdict   = "record_verdict"
+	withdrawVerdict = "withdraw_verdict"
 
 	argProposal    = "proposal"
 	argOutcome     = "outcome"
@@ -49,6 +51,8 @@ const (
 	// verbCreate is the verb that writing a Verdict needs.
 	verbCreate = "create"
 
+	// exposedInShop is the message of a Verdict of Fail.
+	exposedInShop = "Exposed in the shop."
 	// moduleOff is the reason of the tests.
 	moduleOff = "the affected module is not enabled in these images."
 	// The rules of the playbook of these tests, in their order: exposed, the triage rule, known-exploited and
@@ -112,13 +116,14 @@ func threeProposed(c *mcpservertest.Setup) {
 		proposedFor("sha256:0005", triagev1alpha1.OutcomeSkip))
 }
 
-// verdictsOf lets the SOC record Verdicts and look values up, serves vexplain-mcp writing as the component's user, and
+// verdictsOf lets the SOC record, list and take back Verdicts and look values up, serves vexplain-mcp writing as the component's user, and
 // takes the test's Verdicts away when it ends: they are cluster-scoped, and the API server is shared.
 func verdictsOf(t *testing.T, prepare ...func(*mcpservertest.Setup)) *mcpservertest.Served {
 	t.Helper()
 	api := apiServer(t)
 	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: soc},
-		append([]right{{verbCreate, triageGroup, resVerdicts}}, lookupRights...)...)
+		append([]right{{verbCreate, triageGroup, resVerdicts}, {"delete", triageGroup, resVerdicts},
+			{verbList, triageGroup, resVerdicts}}, lookupRights...)...)
 	t.Cleanup(func() { require.NoError(t, api.DeleteAllOf(context.Background(), &triagev1alpha1.Verdict{})) })
 	return persons(t, append([]func(*mcpservertest.Setup){writesAs(cluster.mcp, ""), withRules}, prepare...)...)
 }
@@ -253,7 +258,7 @@ func TestAMoreCautiousVerdictKeepsSome(t *testing.T) {
 	failed := &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: "exposed-in-shop"},
 		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{
 			triagev1alpha1.LabelCase: digestsOf("sha256:0002")[0]}},
-			Outcome: triagev1alpha1.OutcomeFail, Message: "Exposed."}}
+			Outcome: triagev1alpha1.OutcomeFail, Message: exposedInShop}}
 	require.NoError(t, api.Create(t.Context(), failed))
 	failed.Status.ObservedGeneration = ptr.To(failed.Generation)
 	require.NoError(t, api.Status().Update(t.Context(), failed))
@@ -356,4 +361,126 @@ func TestAnotherAttemptOfTheSameCaseAsksAgain(t *testing.T) {
 			require.Empty(t, verdictsIn(t))
 		})
 	}
+}
+
+// bob is a colleague of alice's in the SOC.
+const bob = "idp:bob"
+
+// asPerson returns a client of the API server that writes as the person of the SOC, as kubectl would.
+func asPerson(t *testing.T, person string) client.Client {
+	t.Helper()
+	api := apiServer(t)
+	c, err := client.New(identity.Impersonating(cluster.env.Config, identity.Caller{Name: person, Groups: []string{soc}}),
+		client.Options{Scheme: api.Scheme(), Mapper: cluster.mapper})
+	require.NoError(t, err)
+	return c
+}
+
+// decidedBy returns the judged Assessment of the default playbook's case on the image for lookedUp, with the proposal,
+// which the Verdict of the name decides.
+func decidedBy(imageName string, proposal triagev1alpha1.Outcome, verdict string) *triagev1alpha1.Assessment {
+	a := proposedFor(imageName, proposal)
+	a.Status.Verdict = &triagev1alpha1.DecidingVerdict{Name: verdict, Outcome: triagev1alpha1.OutcomePass,
+		Message: "Checked."}
+	a.Status.Conditions[1].Status, a.Status.Conditions[1].Reason = metav1.ConditionTrue, triagev1alpha1.ReasonVerdict
+	return a
+}
+
+// counting creates the Verdict as the person, and marks it seen, as the triage controller does.
+func counting(t *testing.T, person string, v *triagev1alpha1.Verdict) {
+	t.Helper()
+	require.NoError(t, asPerson(t, person).Create(t.Context(), v))
+	v.Status.ObservedGeneration = ptr.To(v.Generation)
+	require.NoError(t, apiServer(t).Status().Update(t.Context(), v))
+}
+
+// alice takes back bob's Verdict. The question names bob, and counts what counts without it: a proposed fail, another
+// Verdict's decision, and a case that waits again. A yes holds for the Verdict as asked about: once it is edited, or
+// deleted and written again under its name, alice is asked again and nothing goes. After a yes to it as it is, it is
+// gone in alice's name, and the other Verdict stays.
+func TestWithdrawAColleaguesVerdict(t *testing.T) {
+	const bobs, other = "bobs-pass", "exposed-in-search"
+	s := verdictsOf(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, decidedBy("sha256:0001", triagev1alpha1.OutcomePass, bobs),
+			decidedBy("sha256:0002", triagev1alpha1.OutcomeFail, bobs),
+			decidedBy("sha256:0003", triagev1alpha1.OutcomePass, bobs),
+			decidedBy("sha256:0005", triagev1alpha1.OutcomeSkip, other))
+	})
+	grant(t, rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: bob},
+		right{verbGet, triageGroup, resVerdicts}, right{"update", triageGroup, resVerdicts},
+		right{"delete", triageGroup, resVerdicts})
+	bobsVerdict := func() *triagev1alpha1.Verdict {
+		return &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: bobs},
+			Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchExpressions: []metav1.
+				LabelSelectorRequirement{{Key: triagev1alpha1.LabelCase, Operator: metav1.LabelSelectorOpIn,
+				Values: digestsOf("sha256:0001", "sha256:0002", "sha256:0003")}}},
+				Outcome: triagev1alpha1.OutcomePass, Message: "Checked by bob."}}
+	}
+	counting(t, bob, bobsVerdict())
+	counting(t, bob, &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: other},
+		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{
+			triagev1alpha1.LabelCase: digestsOf("sha256:0003")[0]}},
+			Outcome: triagev1alpha1.OutcomeFail, Message: exposedInShop}})
+	session := asks(t, s, alice, accept, "", nil)
+	args := map[string]any{argName: bobs}
+	yes := func(state string) *mcp.CallToolResult {
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: withdrawVerdict, Arguments: args,
+			RequestState: state, InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: accept}}})
+		require.NoError(t, err)
+		return result
+	}
+	exists := func(name string) bool {
+		return apiServer(t).Get(t.Context(), client.ObjectKey{Name: name}, &triagev1alpha1.Verdict{}) == nil
+	}
+
+	message, state := askedFor(t, session, withdrawVerdict, args)
+	require.Equal(t, "Take back the Verdict bobs-pass of idp:bob, in the name of idp:alice: it decides 3 cases as Pass.\n"+
+		"Then 1 counts as the agent's fail, 1 as another Verdict's, and 1 waits for a decision again.\n"+
+		"Its message: Checked by bob.", message)
+
+	// Edits that the question doesn't show: properties, and the same Verdict written again.
+	asBob := asPerson(t, bob)
+	edited := &triagev1alpha1.Verdict{}
+	require.NoError(t, asBob.Get(t.Context(), client.ObjectKey{Name: bobs}, edited))
+	edited.Spec.Properties = map[string]string{"ticket": "sec-1"}
+	require.NoError(t, asBob.Update(t.Context(), edited))
+	require.True(t, yes(state).NeedsInput(), "an edited Verdict is asked about again")
+	require.True(t, exists(bobs))
+
+	again, state := askedFor(t, session, withdrawVerdict, args)
+	require.Equal(t, message, again)
+	require.NoError(t, asBob.Delete(t.Context(), edited))
+	require.Eventually(t, func() bool { return !exists(bobs) }, wait, tick)
+	counting(t, bob, bobsVerdict())
+	require.True(t, yes(state).NeedsInput(), "a Verdict written again under its name is asked about again")
+	require.True(t, exists(bobs))
+
+	_, state = askedFor(t, session, withdrawVerdict, args)
+	result := yes(state)
+	require.False(t, result.NeedsInput())
+	require.Len(t, result.Content, 1)
+	text := result.Content[0].(*mcp.TextContent).Text
+	require.False(t, result.IsError, text)
+	require.Contains(t, text, `"written":true`)
+	require.False(t, exists(bobs))
+	require.True(t, exists(other))
+}
+
+// list_verdicts names each Verdict's author, and unknown where none is recorded.
+func TestListVerdictsNamesTheirAuthors(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects,
+			&triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: "by-bob",
+				Annotations: map[string]string{triagev1alpha1.AnnotationAuthor: bob}},
+				Spec: triagev1alpha1.VerdictSpec{Outcome: triagev1alpha1.OutcomePass, Message: "Checked."}},
+			&triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: "from-before"},
+				Spec: triagev1alpha1.VerdictSpec{Outcome: triagev1alpha1.OutcomeFail, Message: exposedInShop}})
+	})
+	grant(t, user(t), right{verbList, triageGroup, resVerdicts})
+
+	authors := map[string]any{}
+	for _, row := range answer(t, s.Session(t, userOf(t)), listVerdicts, nil)["verdicts"].([]any) {
+		authors[row.(map[string]any)["name"].(string)] = row.(map[string]any)["author"]
+	}
+	require.Equal(t, map[string]any{"by-bob": bob, "from-before": "unknown"}, authors)
 }
