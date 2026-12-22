@@ -39,8 +39,9 @@ flowchart LR
 | `LedgerEntry` | cluster, `fleet` group | `vexplain-mcp` | one thing that a run was given or called |
 
 vexplain binds no role for Investigations, Verdicts or Assessments: grant them as your organisation decides. It ships
-`vexplain-hub-soc-reader`, which reads them, and the roles to write them with, which
-[`vexplain-mcp` acts for people](#let-vexplain-mcp-act-for-people) with. Whoever may create Investigations in a
+`vexplain-hub-soc-reader`, which reads them, and `vexplain-soc-investigator` and `vexplain-soc-decider`, which write
+them, with kubectl or, once [`vexplain-mcp` acts for people](#let-vexplain-mcp-act-for-people), through it in the
+person's name. Whoever may create Investigations in a
 namespace decides who spends tokens there, and whoever may create Verdicts decides what counts. The audit log of the
 API server says who did, and each Investigation and Verdict names its author.
 
@@ -727,16 +728,19 @@ spec:
 
 ## Reach `vexplain-mcp` from outside
 
-`vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `find_cases`
-(with a value it [looks a vulnerability up](#look-a-vulnerability-up); without one it lists what needs action),
-`get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `get_evidence`. A call carries a token issued
-for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`, and each tool
-asks the API server whether the caller may read what the tool reads: a caller gets what its own rights allow with
-kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from the model,
-the same as the agent sees them, since a person's client may be an assistant on a model of its own; `kubectl` shows
-them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output, and says why.
-Once an admin [lets it act for people](#let-vexplain-mcp-act-for-people), it also starts, follows and stops
-Investigations in a person's name.
+`vexplain-mcp` gives a person, or a person's assistant, a view at `/mcp`, with the tools `find_cases` (with a value it
+[looks a vulnerability up](#look-a-vulnerability-up); without one it lists what needs action), `get_assessment`,
+`list_assessments`, `list_verdicts`, `get_ledger`, `get_evidence`, `get_investigation`, `start_investigation` and
+`stop_investigation`. The last two are its only tools that write, and only after the person's yes. A call carries a
+token issued for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`,
+and each tool asks the API server whether the caller may read what the tool reads: a caller gets what its own rights
+allow with kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from
+the model, the same as the agent sees them, since a person's client may be an assistant on a model of its own;
+`kubectl` shows them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output,
+and says why. Every caller is given all of these tools. `get_investigation` reads as the others do.
+`start_investigation` and `stop_investigation` write in a person's name only once an admin
+[lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer with the manifest and
+the command that applies it, and write nothing.
 
 `get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
@@ -868,7 +872,8 @@ answer holds the manifest with the command that applies it.
   is empty by default, and a call without a namespace is then refused.
 - **Each Investigation and each Verdict names its author** in the annotation `triage.vexplain.bedag.ch/author`, which
   the admission policy `vexplain-author` of every install of the hub writes: who started an Investigation, and who last
-  changed what a Verdict says, through `vexplain-mcp` or with kubectl. An object from before the policy says `unknown`.
+  changed what a Verdict says, through `vexplain-mcp` or with kubectl. An object from before the policy has no such
+annotation until it next changes, and from then on says `unknown`.
 - **The hub's cluster needs Kubernetes 1.36,** for the limited right to act for people and for the admission policy.
   The spokes' clusters don't.
 
