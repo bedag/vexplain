@@ -209,11 +209,11 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		Expect(status("")).To(Equal(http.StatusUnauthorized))
 		Expect(status(tokenOf(builtinRunner, identity.AudienceAgent))).To(Equal(http.StatusUnauthorized))
 
-		// A caller that is no runner is a person, who gets the read-only view, and no case tool.
+		// A caller that is no runner is a person, who gets the people's tools, and no case tool.
 		By("calling as a ServiceAccount that is no runner")
 		_, tools := toolsOf(tokenOf("default", identity.AudienceMCP))
 		Expect(tools).To(ConsistOf("find_cases", "get_assessment", "list_assessments", "list_verdicts",
-			"get_ledger", "get_evidence"))
+			"get_ledger", "get_evidence", "start_investigation", "get_investigation", "stop_investigation"))
 
 		By("calling as the runner's ServiceAccount")
 		session, tools := toolsOf(tokenOf(builtinRunner, identity.AudienceMCP))
