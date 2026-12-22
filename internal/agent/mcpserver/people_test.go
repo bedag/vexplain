@@ -102,7 +102,7 @@ const maxAnswer = 40000
 const libssl = "libssl"
 
 var peopleTools = []string{findCases, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence,
-	startInvestigation, getInvestigation, stopInvestigation}
+	startInvestigation, getInvestigation, stopInvestigation, recordVerdict}
 
 // cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it, and that holds the
 // Investigations that they write, with the author's policy, the people's roles and an audit log. vexplain-mcp is a

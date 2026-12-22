@@ -118,6 +118,25 @@ type VerdictList struct {
 	Items           []Verdict `json:"items"`
 }
 
+// Caution ranks an outcome, the most cautious first: Fail, Warn, Skip, Pass. An outcome that this version doesn't know
+// ranks as a Warn, never as a pass.
+func Caution(o Outcome) int {
+	switch o {
+	case OutcomeFail:
+		return 0
+	case OutcomeSkip:
+		return 2
+	case OutcomePass:
+		return 3
+	}
+	return 1
+}
+
+// Counts says whether the Verdict counts: the triage controller has seen its generation, and it isn't being deleted.
+func (v *Verdict) Counts() bool {
+	return v.DeletionTimestamp.IsZero() && v.Status.ObservedGeneration != nil && *v.Status.ObservedGeneration == v.Generation
+}
+
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
 		s.AddKnownTypes(SchemeGroupVersion, &Verdict{}, &VerdictList{})

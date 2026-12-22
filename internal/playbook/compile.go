@@ -118,7 +118,7 @@ func Compile(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule
 	invalid = cmp.Or(invalid, findingsInvalid)
 	var ruleNotFound, ruleInvalid string
 	var unfedRules []string
-	for _, entry := range ordered(pb.Spec.Rules) {
+	for _, entry := range Ordered(pb.Spec.Rules) {
 		rule, ok := byName[entry.Rule]
 		if !ok {
 			ruleNotFound = cmp.Or(ruleNotFound, fmt.Sprintf("the Rule %s doesn't exist", entry.Rule))
@@ -349,8 +349,9 @@ func (p *Plan) bind(in configv1alpha1.RuleInput, t Type) (binding, error) {
 	return b, nil
 }
 
-// ordered returns the entries by priority, the higher first; equal priorities keep their list order.
-func ordered(entries []configv1alpha1.PlaybookRule) []configv1alpha1.PlaybookRule {
+// Ordered returns the entries by priority, the higher first; equal priorities keep their list order: the order in which
+// the playbook's rules judge a finding.
+func Ordered(entries []configv1alpha1.PlaybookRule) []configv1alpha1.PlaybookRule {
 	out := slices.Clone(entries)
 	slices.SortStableFunc(out, func(a, b configv1alpha1.PlaybookRule) int {
 		return cmp.Compare(ptr.Deref(b.Priority, 0), ptr.Deref(a.Priority, 0))

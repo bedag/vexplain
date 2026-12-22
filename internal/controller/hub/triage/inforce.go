@@ -64,7 +64,7 @@ func decide(a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict, cu
 	var standing []*triagev1alpha1.Verdict
 	for i := range selecting {
 		v := &selecting[i]
-		if !counts(v) {
+		if !v.Counts() {
 			continue
 		}
 		standing = append(standing, v)
@@ -97,11 +97,6 @@ func decide(a *triagev1alpha1.Assessment, selecting []triagev1alpha1.Verdict, cu
 	return d
 }
 
-// counts says whether a Verdict counts: the controller has seen its generation, and it isn't being deleted.
-func counts(v *triagev1alpha1.Verdict) bool {
-	return v.DeletionTimestamp.IsZero() && ptr.Deref(v.Status.ObservedGeneration, -1) == v.Generation
-}
-
 // counted returns the outcome that a Verdict's outcome counts as: an outcome that this version doesn't know is a warn,
 // never a pass.
 func counted(o triagev1alpha1.Outcome) triagev1alpha1.Outcome {
@@ -114,13 +109,7 @@ func counted(o triagev1alpha1.Outcome) triagev1alpha1.Outcome {
 // cautious orders outcomes: Fail, Warn, Skip, Pass. It is negative when a is more cautious than b, and an outcome that
 // this version doesn't know is a Warn.
 func cautious(a, b triagev1alpha1.Outcome) int {
-	return cmp.Compare(caution(a), caution(b))
-}
-
-// caution ranks an outcome, the most cautious first.
-func caution(o triagev1alpha1.Outcome) int {
-	return slices.Index([]triagev1alpha1.Outcome{triagev1alpha1.OutcomeFail, triagev1alpha1.OutcomeWarn,
-		triagev1alpha1.OutcomeSkip, triagev1alpha1.OutcomePass}, counted(o))
+	return cmp.Compare(triagev1alpha1.Caution(a), triagev1alpha1.Caution(b))
 }
 
 // inForce writes what counts for the Assessment: for a judged one, the condition InForce and status.verdict, as decide

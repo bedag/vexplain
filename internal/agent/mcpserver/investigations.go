@@ -61,7 +61,7 @@ const (
 const (
 	// defaultMaxCases is how many cases an Investigation hands to the model unless the call says otherwise.
 	defaultMaxCases = 50
-	// shownNote is how many characters of the note the question shows.
+	// shownNote is how many characters of the note, or of a Verdict's reason, the question shows.
 	shownNote = 100
 	// maxRunsCounted is how many of a playbook's latest judged runs the mean of their tokens is taken over.
 	maxRunsCounted = 100
@@ -264,7 +264,7 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 		access{right: right{"create", triageGroup, investigationsResource}, namespace: namespace},
 		// The question counts the namespace's Investigations of the same cases.
 		access{right: right{verbList, triageGroup, investigationsResource}, namespace: namespace},
-		access{right: right{verbList, fleetGroup, "results"}}, access{right: right{verbList, triageGroup, assessments}},
+		access{right: right{verbList, fleetGroup, results}}, access{right: right{verbList, triageGroup, assessments}},
 	); err != nil {
 		return nil, err
 	}
@@ -530,19 +530,22 @@ func generatedName(args startArgs) string {
 	if args.NeedsAction != "" {
 		return "needs-action-" + strings.ToLower(args.NeedsAction)
 	}
+	return cmp.Or(namePart(args.Value), "investigation")
+}
+
+// namePart returns the text as the start of a generated name holds it: in small letters, every run of characters that
+// a name can't hold as one dash, at most 40 characters, and no dash at either end; "" where nothing is left.
+func namePart(text string) string {
 	name := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
 			return r
 		}
 		return '-'
-	}, strings.ToLower(strings.TrimSpace(args.Value)))
+	}, strings.ToLower(strings.TrimSpace(text)))
 	for strings.Contains(name, "--") {
 		name = strings.ReplaceAll(name, "--", "-")
 	}
-	if name = strings.Trim(name[:min(len(name), 40)], "-"); name == "" {
-		return "investigation"
-	}
-	return name
+	return strings.Trim(name[:min(len(name), 40)], "-")
 }
 
 // settledAndDecided counts the cases of the playbook whose results the selector picks, each read whole, that rules
@@ -660,11 +663,16 @@ func noteLine(note string) string {
 	if note == "" {
 		return "Note for the agent: none."
 	}
-	shown := strings.Join(strings.Fields(note), " ")
+	return "Note for the agent: " + startOf(note)
+}
+
+// startOf returns the start of a person's text, on one line, as a question shows it.
+func startOf(text string) string {
+	shown := strings.Join(strings.Fields(text), " ")
 	if utf8.RuneCountInString(shown) > shownNote {
 		shown = string([]rune(shown)[:shownNote]) + "…"
 	}
-	return "Note for the agent: " + shown
+	return shown
 }
 
 // getInvestigation returns the Investigation's status, its author, and the Assessments that it handed out in short

@@ -99,22 +99,27 @@ func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *
 }
 
 // ReadCase adds the results of the case to groups, all of them: a label can be on some of a case's results alone, and
-// a condition or the order must see its counts whole. It reads them by the labels of the case's playbook, subject and
-// finding, so that no other subject's or finding's results are read, and leaves out those of a finding that shares the
-// labels, by a field that makes no label key.
+// a condition or the order must see its counts whole.
 func ReadCase(ctx context.Context, hub client.Reader, groups *cases.Groups, c cases.Case) error {
+	return ReadResults(ctx, hub, c, groups.Add)
+}
+
+// ReadResults passes every result of the case to add, a page at a time. It reads them by the labels of the case's
+// playbook, subject and finding, so that no other subject's or finding's results are read, and leaves out those of a
+// finding that shares the labels, by a field that makes no label key.
+func ReadResults(ctx context.Context, hub client.Reader, c cases.Case, add func([]fleetv1alpha1.Result)) error {
 	byCase := fleetv1alpha1.FindingLabels(c.FindingKey)
 	if len(c.FindingKey) == 0 {
 		byCase[fleetv1alpha1.LabelFinding] = fleetv1alpha1.FindingNone
 	}
 	byCase[fleetv1alpha1.LabelPlaybook] = c.Playbook
 	byCase[fleetv1alpha1.LabelSubject] = cases.Ref(c.Subject).LabelValue()
-	add := func(results []fleetv1alpha1.Result) {
-		groups.Add(slices.DeleteFunc(results, func(r fleetv1alpha1.Result) bool {
+	kept := func(results []fleetv1alpha1.Result) {
+		add(slices.DeleteFunc(results, func(r fleetv1alpha1.Result) bool {
 			return !maps.Equal(r.Finding, c.FindingKey)
 		}))
 	}
-	if err := fleetclient.ListResults(ctx, hub, add, client.MatchingLabels(byCase)); err != nil {
+	if err := fleetclient.ListResults(ctx, hub, kept, client.MatchingLabels(byCase)); err != nil {
 		return fmt.Errorf("list the results of the case %s: %w", c.Name(), err)
 	}
 	return nil

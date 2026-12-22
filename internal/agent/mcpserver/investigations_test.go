@@ -121,12 +121,13 @@ func writesAs(cfg *rest.Config, namespace string) func(*mcpservertest.Setup) {
 	}
 }
 
-// liveInvestigations lists the Investigations in the API server, where the tools write them, and reads everything
-// else as its Reader does.
+// liveInvestigations lists the Investigations and the Verdicts in the API server, where the tools write them, and
+// reads everything else as its Reader does.
 type liveInvestigations struct{ client.Reader }
 
 func (r liveInvestigations) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if _, ok := list.(*triagev1alpha1.InvestigationList); ok {
+	switch list.(type) {
+	case *triagev1alpha1.InvestigationList, *triagev1alpha1.VerdictList:
 		return cluster.api.List(ctx, list, opts...)
 	}
 	return r.Reader.List(ctx, list, opts...)

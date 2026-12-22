@@ -71,11 +71,12 @@ const (
 	verbGet  = "get"
 )
 
-// The groups of the resources that the people's tools read, and the resource that two of them do.
+// The groups of the resources that the people's tools read, and the resources that several of them do.
 const (
 	fleetGroup  = "fleet.vexplain.bedag.ch"
 	triageGroup = "triage.vexplain.bedag.ch"
 	assessments = "assessments"
+	results     = "results"
 )
 
 // The schemas of the people's tools' arguments.
@@ -161,7 +162,7 @@ func (s *Server) mayListResults(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, verbList, fleetGroup, "results", "", "")
+	allowed, err := identity.Allowed(ctx, s.o.Authorizer, who, verbList, fleetGroup, results, "", "")
 	return err == nil && allowed
 }
 
@@ -222,7 +223,7 @@ func (s *Server) peopleTools() []personTool {
 			"examples, each with its subject as get_evidence takes it. Groups that don't fit an answer are counted in "+
 			"groupsLeft. Without a value, it lists what needs action instead: Immediate, then OutOfCycle, in groups by the "+
 			"first field of the findings key, with the rules that rated them.", findCasesArg, nil, s.findCases,
-			right{verbList, fleetGroup, "results"}, right{verbList, triageGroup, assessments}),
+			right{verbList, fleetGroup, results}, right{verbList, triageGroup, assessments}),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			func(a nameArgs) string { return a.Name }, s.getAssessment, right{verbGet, triageGroup, assessments}),
 		personal(s, toolListAssessments, "List Assessments, by a label selector: a short row each, and the count of rows "+
@@ -240,7 +241,7 @@ func (s *Server) peopleTools() []personTool {
 			"What an answer can't hold is counted: whole records in recordsLeft, and with a search entries in left. A "+
 			"record too large to show whole comes as its envelope and the sizes of its lists, with a note.",
 			peopleGetEvidenceArg, nil, s.getEvidence, right{verbList, fleetGroup, "hubevidences"}),
-	}, s.investigationTools()...)
+	}, slices.Concat(s.investigationTools(), s.verdictTools())...)
 }
 
 // addPeople gives the server the people's tools, each for the caller that its call's token names. Without an

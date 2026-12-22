@@ -370,38 +370,11 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 	names map[string]*quoted, fleet fleetOf) (playbookFound[caseGroup], error) {
 	found := playbookFound[caseGroup]{Playbook: p.Name, Field: p.Spec.Findings.Key[0], Evidence: p.Spec.Findings.Type,
 		Groups: []caseGroup{}}
-	hit := false
-	groups := cases.NewGroups(p.Name)
-	seen := sets.New[string]()
-	sides := map[string]*aside{}
-	for _, field := range p.Spec.Findings.Key {
-		label := fleetv1alpha1.FindingLabelPrefix + field
-		if len(validation.IsQualifiedName(label)) > 0 {
-			found.CannotTell.Unsearchable = append(found.CannotTell.Unsearchable, field)
-			continue
-		}
-		if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
-			// A label holds a digest of a value that is no label value, which another value could share.
-			page = slices.DeleteFunc(page, func(r fleetv1alpha1.Result) bool {
-				return r.Finding[field] != value || seen.Has(r.Name)
-			})
-			for _, r := range page {
-				seen.Insert(r.Name)
-				name := caseNameOf(p.Name, r)
-				if sides[name] == nil {
-					sides[name] = newAside()
-				}
-				sides[name].add(r)
-			}
-			if len(page) > 0 && !hit {
-				found.Field, hit = field, true
-			}
-			groups.Add(page)
-		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
-			label: fleetv1alpha1.LabelValue(value)}); err != nil {
-			return playbookFound[caseGroup]{}, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
-		}
+	groups, sides, field, unsearchable, err := s.casesOf(ctx, p, value)
+	if err != nil {
+		return playbookFound[caseGroup]{}, err
 	}
+	found.Field, found.CannotTell.Unsearchable = cmp.Or(field, found.Field), unsearchable
 	if err := s.tellOf(ctx, p, fleet, &found.CannotTell); err != nil {
 		return playbookFound[caseGroup]{}, err
 	}
@@ -444,6 +417,44 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 			cmp.Compare(slices.Index(states, a.State), slices.Index(states, b.State)))
 	})
 	return found, nil
+}
+
+// casesOf groups into cases the playbook's results whose finding holds the value in a field of the findings key, each
+// result once, with the side data of each case by its name. It returns the field where the value was found first, ""
+// where it was found nowhere, and the fields whose labels can't be searched.
+func (s *Server) casesOf(ctx context.Context, p *configv1alpha1.Playbook, value string) (groups *cases.Groups,
+	sides map[string]*aside, field string, unsearchable []string, err error) {
+	groups, sides = cases.NewGroups(p.Name), map[string]*aside{}
+	seen := sets.New[string]()
+	for _, f := range p.Spec.Findings.Key {
+		label := fleetv1alpha1.FindingLabelPrefix + f
+		if len(validation.IsQualifiedName(label)) > 0 {
+			unsearchable = append(unsearchable, f)
+			continue
+		}
+		if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+			// A label holds a digest of a value that is no label value, which another value could share.
+			page = slices.DeleteFunc(page, func(r fleetv1alpha1.Result) bool {
+				return r.Finding[f] != value || seen.Has(r.Name)
+			})
+			for _, r := range page {
+				seen.Insert(r.Name)
+				name := caseNameOf(p.Name, r)
+				if sides[name] == nil {
+					sides[name] = newAside()
+				}
+				sides[name].add(r)
+			}
+			if len(page) > 0 && field == "" {
+				field = f
+			}
+			groups.Add(page)
+		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
+			label: fleetv1alpha1.LabelValue(value)}); err != nil {
+			return nil, nil, "", nil, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
+		}
+	}
+	return groups, sides, field, unsearchable, nil
 }
 
 // assessmentsOf returns the Assessments of the cases by name, read without a cache by the label of their case, a chunk
