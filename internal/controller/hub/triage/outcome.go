@@ -77,8 +77,10 @@ const (
 // failureKinds are the ways a hand-out fails, in the order that a message counts them.
 var failureKinds = []string{failedRunner, failedTask, failedLostTask, failedDeadline, failedSubmission}
 
-// check looks at a running case. A submission of its attempt in the ledger is recorded. A case that the agent's switch
-// stops, or that its Investigation no longer wants, is cancelled and queued again, which costs it no failed hand-out.
+// check looks at a running case. A submission of its attempt in the ledger is recorded, but for one that gives a
+// person's case back. A case that the agent's switch stops, that its Investigation no longer wants, that a person's
+// agent gave back, or whose person's run is past its deadline, is cancelled and queued again, which costs it no failed
+// hand-out.
 // A run past its deadline, whose Send failed, or whose task failed or is unknown to its runner is cancelled: a failed
 // hand-out, after which the case is handed out again, after a pause, until the fifth ends it without a verdict. A run
 // whose runner says it is done and that has no submission after the grace ends without a verdict. Any other waits. The
@@ -124,10 +126,14 @@ func (r *assessments) check(ctx context.Context, a *triagev1alpha1.Assessment, n
 			why = "its Investigation no longer wants the case, so its run is cancelled"
 		}
 		r.stop(ctx, a)
-		requeue(a, fmt.Sprintf("Attempt %d: %s.", attempt, why))
-		// The run is over without having failed: the next hand-out follows without a pause.
-		a.Status.StartTime, a.Status.Task = nil, nil
-		return r.finish(ctx, a, now)
+		return r.giveBack(ctx, a, fmt.Sprintf("Attempt %d: %s.", attempt, why), now)
+	}
+	if a.Status.TakenBy != nil {
+		// A person's run was sent nowhere, so only its time limit ends it here.
+		if !pastDeadline {
+			return nil
+		}
+		return r.giveBack(ctx, a, fmt.Sprintf("Attempt %d's time is up, so the case waits again.", attempt), now)
 	}
 
 	result, returned := r.sentOf(handle)
@@ -167,10 +173,11 @@ func readyReason(a *triagev1alpha1.Assessment) string {
 	return ""
 }
 
-// submitted records the submission of the case's attempt, if the ledger holds one; the case is then judged. A
-// submission that can't be recorded for good, since it doesn't decode or the API refuses the status that it makes,
-// ends the case without a verdict. One that can't be recorded now is returned as unrecorded, and the deadline ends
-// the case if that lasts.
+// submitted records the submission of the case's attempt, if the ledger holds one; the case is then judged. One that
+// gives a person's case back puts it back in its queue instead; under any other run it holds no decision, and the case
+// ends without a verdict. A submission that can't be recorded for good, since it doesn't decode or the API refuses the
+// status that it makes, ends the case without a verdict. One that can't be recorded now is returned as unrecorded, and
+// the deadline ends the case if that lasts.
 func (r *assessments) submitted(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) (unrecorded, err error) {
 	attempt := ptr.Deref(a.Status.Attempt, 0)
 	s, err := r.opts.Ledger.Submission(ctx, a.Name, attempt)
@@ -181,6 +188,9 @@ func (r *assessments) submitted(ctx context.Context, a *triagev1alpha1.Assessmen
 		return fmt.Errorf("read the submission of %s: %w", handleOf(a), err), nil
 	case s == nil:
 		return nil, nil
+	case s.Returned && a.Status.TakenBy != nil:
+		// Nothing is judged: the person's agent gave the case back.
+		return nil, r.giveBack(ctx, a, fmt.Sprintf("Attempt %d was given back, so the case waits again.", attempt), now)
 	}
 	judged := a.DeepCopy()
 	record(judged, *s, now)
@@ -386,6 +396,14 @@ func dueOf(a *triagev1alpha1.Assessment) time.Time {
 		return time.Time{}
 	}
 	return a.Status.StartTime.Add(backoff << min(failed-1, maxAttempts))
+}
+
+// giveBack puts the case back in its queue, as the message says, with no failed hand-out: the next hand-out follows
+// without a pause, and the case is nobody's.
+func (r *assessments) giveBack(ctx context.Context, a *triagev1alpha1.Assessment, message string, now time.Time) error {
+	requeue(a, message)
+	a.Status.StartTime, a.Status.Task, a.Status.TakenBy = nil, nil, nil
+	return r.finish(ctx, a, now)
 }
 
 // endRun cancels the run and ends the case without a verdict, for the runner's error that the message says.
@@ -636,11 +654,15 @@ func setOutcomeLabel(a *triagev1alpha1.Assessment) {
 	a.Labels[triagev1alpha1.LabelOutcome] = outcome
 }
 
-// submissions watches the submissions in the hub API server, and wakes the Assessment of each: a run's last entry is
-// its submission, which is how the controller learns that a run is done.
+// submissions watches the ledger's entries of one label in the hub API server, and wakes the Assessment of each: a
+// run's last entry is its submission, which is how the controller learns that a run is done, and the first entry of a
+// run that a person's agent takes is its Start, which is how the controller learns whom to hand the case to. One label
+// selector can't ask for either of two labels, so each has a watch of its own.
 type submissions struct {
 	hub  client.WithWatch
 	wake func(name string)
+	// label selects the entries: LabelSubmission or LabelStart.
+	label string
 }
 
 // hubPoll is how often the watch of the submissions asks whether the hub API server answers.
@@ -651,9 +673,9 @@ const hubPoll = 10 * time.Second
 func (s *submissions) Start(ctx context.Context) error {
 	logged := false
 	if wait.PollUntilContextCancel(ctx, hubPoll, true, func(ctx context.Context) (bool, error) {
-		err := s.hub.List(ctx, &fleetv1alpha1.LedgerEntryList{}, client.Limit(1), submitted)
+		err := s.hub.List(ctx, &fleetv1alpha1.LedgerEntryList{}, client.Limit(1), s.selected())
 		if err != nil && !logged {
-			logf.FromContext(ctx).Info("Waiting for the hub API server to watch the submissions", "err", err)
+			logf.FromContext(ctx).Info("Waiting for the hub API server to watch the ledger", "label", s.label, "err", err)
 			logged = true
 		}
 		return err == nil, nil
@@ -664,11 +686,11 @@ func (s *submissions) Start(ctx context.Context) error {
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			list := &fleetv1alpha1.LedgerEntryList{}
 			err := s.hub.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit, Continue: options.Continue},
-				submitted)
+				s.selected())
 			return list, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-			return s.hub.Watch(ctx, &fleetv1alpha1.LedgerEntryList{}, &client.ListOptions{Raw: &options}, submitted)
+			return s.hub.Watch(ctx, &fleetv1alpha1.LedgerEntryList{}, &client.ListOptions{Raw: &options}, s.selected())
 		},
 	}), &fleetv1alpha1.LedgerEntry{}, 0, cache.Indexers{})
 	// Of an entry, the watch keeps its name and its Assessment: the output is the ledger's to read.
@@ -695,8 +717,8 @@ func (s *submissions) Start(ctx context.Context) error {
 	return nil
 }
 
-// submitted selects the submissions among the ledger's entries.
-var submitted = client.MatchingLabels{fleetv1alpha1.LabelSubmission: "true"}
+// selected selects the entries of the watch's label.
+func (s *submissions) selected() client.MatchingLabels { return client.MatchingLabels{s.label: "true"} }
 
 // nonEmpty returns a pointer to s, or nil for "", which names nothing.
 func nonEmpty(s string) *string {

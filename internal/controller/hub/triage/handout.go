@@ -18,11 +18,13 @@ package triage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +38,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/a2a"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	agentprofile "github.com/bedag/vexplain/internal/agent/profile"
 	"github.com/bedag/vexplain/internal/agent/selection"
 	"github.com/bedag/vexplain/internal/conditions"
@@ -103,7 +106,8 @@ type sendResult struct {
 
 // dispatch hands out queued cases of the profile while fewer than its maxConcurrentCases run, in the order of
 // cases.Order: the agent and the profile must be enabled and ready, the runner reachable as configured, each case's
-// Investigation must want it, and a case whose last hand-out failed must be due. Every queued case of the profile that
+// Investigation must want it, and a case whose last hand-out failed must be due. An Interactive profile's cases go to
+// people instead, as toPeople says. Every queued case of the profile that
 // isn't handed out says why in its Ready condition. It returns when the first case that waits for its pause is due, or
 // the zero time. The Assessments are listed from the API server, not the cache, since a cached list that lags behind
 // the last hand-out would count one running case too few, and the controller reconciles one Assessment at a time, so
@@ -120,14 +124,13 @@ func (r *assessments) dispatch(ctx context.Context, profileName string, now time
 	if err := r.reader.List(ctx, &list); err != nil {
 		return time.Time{}, fmt.Errorf("list the Assessments: %w", err)
 	}
-	running := 0
-	var queued []*triagev1alpha1.Assessment
+	var running, queued []*triagev1alpha1.Assessment
 	for i := range list.Items {
 		a := &list.Items[i]
 		switch {
 		case readyReason(a) == triagev1alpha1.ReasonRunning && ptr.Deref(a.Status.AgentProfile, "") == profileName &&
 			controllerutil.ContainsFinalizer(a, ledgerFinalizer):
-			running++
+			running = append(running, a)
 		case phaseOf(a) == queuedPhase && a.Status.InvestigationRef != nil:
 			name, err := r.profileNameOf(ctx, a)
 			if err != nil {
@@ -159,7 +162,10 @@ func (r *assessments) dispatch(ctx context.Context, profileName string, now time
 		}
 		return time.Time{}, nil
 	}
-	free := agentprofile.LimitsOf(p.Spec.Limits).MaxConcurrentCases - running
+	if p.Spec.Runner.Type == configv1alpha1.RunnerInteractive {
+		return time.Time{}, r.toPeople(ctx, p, queued, running, now)
+	}
+	free := agentprofile.LimitsOf(p.Spec.Limits).MaxConcurrentCases - len(running)
 	if len(queued) > free {
 		if queued, err = r.ordered(ctx, queued); err != nil {
 			return time.Time{}, err
@@ -258,16 +264,10 @@ func (r *assessments) ordered(ctx context.Context, queued []*triagev1alpha1.Asse
 	return out, nil
 }
 
-// handOut hands the queued Assessment a to the profile's runner at target: it writes the run's status first, the next
-// attempt, its start, the profile and Ready False with the reason Running, which vexplain-mcp's gate binds the run to,
-// and sends the case only once that write succeeded. The earlier run's result and its outcome label go, since the
-// status holds the latest run, and a run handed out again must not show what an attempt with another ledger found.
+// handOut hands the queued Assessment a to the profile's runner at target: it starts the next attempt's run, and sends
+// the case only once the run's status is written.
 func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment, p *configv1alpha1.AgentProfile,
 	target a2a.Target, now time.Time) error {
-	if ptr.Deref(a.Status.FailedAttempts, 0) == 0 {
-		// A new run: what this manager saw of an earlier run's failed hand-outs is no longer the case's.
-		r.failures.Delete(a.Name)
-	}
 	// The attempt is above every attempt of the case's ledger too: an entry that a deleted Assessment of the same name
 	// appended after its finalizer's last list is never read as this run's.
 	entries, err := r.ledgerOf(ctx, a)
@@ -281,17 +281,9 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 		}
 	}
 	attempt := last + 1
-	st := &a.Status
-	st.Attempt, st.StartTime, st.AgentProfile = &attempt, &metav1.Time{Time: now}, &p.Name
-	st.Task, st.CompletionTime, st.InputHash, st.Proposal, st.NoVerdict = nil, nil, nil, nil, nil
-	st.Repairs, st.Model, st.Usage, st.Verdict = nil, nil, nil, nil
-	meta.RemoveStatusCondition(&st.Conditions, triagev1alpha1.ConditionInForce)
-	conditions.SetReady(&st.Conditions, metav1.Condition{Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonRunning,
-		Message:            fmt.Sprintf("Attempt %d is handed to the runner of the AgentProfile %s.", attempt, p.Name),
-		ObservedGeneration: a.Generation}, conditions.Reconciling)
-	conditions.Observe(&st.ObservedGeneration, a.Generation)
-	if err := r.Status().Update(ctx, a); err != nil {
-		return fmt.Errorf("hand out the Assessment %s: %w", a.Name, err)
+	if err := r.startRun(ctx, a, p, attempt, nil,
+		fmt.Sprintf("Attempt %d is handed to the runner of the AgentProfile %s.", attempt, p.Name), now); err != nil {
+		return err
 	}
 	name, handle, mcpURL, send := a.Name, cases.Handle(a.Name, a.UID, attempt), r.opts.MCPURL, r.opts.A2A.Send
 	r.handouts.Start(handle,
@@ -300,11 +292,120 @@ func (r *assessments) handOut(ctx context.Context, a *triagev1alpha1.Assessment,
 			r.sent.Store(handle, sendResult{taskID: taskID, contextID: contextID, err: err, at: r.opts.Clock.Now()})
 			r.wake(name)
 		})
-	// The case is sent: a label that fails to follow is set again by the next look.
+	return nil
+}
+
+// startRun writes the status of the attempt's run of the queued Assessment a: the attempt, its start, the profile, the
+// person whose agent took it or none, and Ready False with the reason Running and the message, which vexplain-mcp's
+// gate binds the run to. The earlier run's result and its outcome label go, since the status holds the latest run, and
+// a run handed out again must not show what an attempt with another ledger found.
+func (r *assessments) startRun(ctx context.Context, a *triagev1alpha1.Assessment, p *configv1alpha1.AgentProfile,
+	attempt int32, takenBy *string, message string, now time.Time) error {
+	if ptr.Deref(a.Status.FailedAttempts, 0) == 0 {
+		// A new run: what this manager saw of an earlier run's failed hand-outs is no longer the case's.
+		r.failures.Delete(a.Name)
+	}
+	st := &a.Status
+	st.Attempt, st.StartTime, st.AgentProfile, st.TakenBy = &attempt, &metav1.Time{Time: now}, &p.Name, takenBy
+	st.Task, st.CompletionTime, st.InputHash, st.Proposal, st.NoVerdict = nil, nil, nil, nil, nil
+	st.Repairs, st.Model, st.Usage, st.Verdict = nil, nil, nil, nil
+	meta.RemoveStatusCondition(&st.Conditions, triagev1alpha1.ConditionInForce)
+	conditions.SetReady(&st.Conditions, metav1.Condition{Status: metav1.ConditionFalse, Reason: triagev1alpha1.ReasonRunning,
+		Message: message, ObservedGeneration: a.Generation}, conditions.Reconciling)
+	conditions.Observe(&st.ObservedGeneration, a.Generation)
+	if err := r.Status().Update(ctx, a); err != nil {
+		return fmt.Errorf("hand out the Assessment %s: %w", a.Name, err)
+	}
+	// The run has started: a label that fails to follow is set again by the next look.
 	if err := r.syncLabel(ctx, a); err != nil {
-		logf.FromContext(ctx).Error(err, "Could not take the outcome label off a case handed out again", "handle", handle)
+		logf.FromContext(ctx).Error(err, "Could not take the outcome label off a case handed out again",
+			"handle", handleOf(a))
 	}
 	return nil
+}
+
+// waitsForAPerson is the Ready message of a queued case of an Interactive profile that no person's agent has taken.
+const waitsForAPerson = "Waits for a person's agent."
+
+// startsFor is how long a Start stands: one that the controller couldn't hand out within it counts for nothing, as it
+// does to vexplain-mcp.
+const startsFor = time.Minute
+
+// maxPersonChars is the longest name of a person that status.takenBy takes.
+const maxPersonChars = 253
+
+// toPeople hands each queued case of the Interactive profile p, whose Investigation wants it, to the person whose agent
+// took it through a young Start, at the Start's attempt and without sending it anywhere, while that person has fewer
+// than maxConcurrentCases of the profile's running cases. Every other case waits for a person's agent.
+func (r *assessments) toPeople(ctx context.Context, p *configv1alpha1.AgentProfile,
+	queued, running []*triagev1alpha1.Assessment, now time.Time) error {
+	places := agentprofile.LimitsOf(p.Spec.Limits).MaxConcurrentCases
+	taken := map[string]int{}
+	for _, a := range running {
+		if a.Status.TakenBy != nil {
+			taken[*a.Status.TakenBy]++
+		}
+	}
+	for _, a := range queued {
+		inv, err := r.investigationOf(ctx, a)
+		if err != nil {
+			return err
+		}
+		if inv == nil || !enabled(inv) {
+			// Its withdrawal is its own reconcile's.
+			continue
+		}
+		attempt, person, err := r.startOf(ctx, a, now)
+		switch {
+		case err != nil:
+		case person == "" || taken[person] >= places:
+			err = r.wait(ctx, a, waitsForAPerson)
+		default:
+			err = r.startRun(ctx, a, p, attempt, &person, fmt.Sprintf("Attempt %d is taken by a person's agent.", attempt),
+				now)
+			taken[person]++
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// startOf returns the attempt and the person of the queued case's young Start: the first entry of a run after the
+// case's attempt, a Start that names a person and is younger than startsFor. It reads the runs from the case's attempt
+// on, up to the first that holds nothing, and the latest young Start among them counts.
+//
+// shortcut: every hand-out of a person's profile reads the ledger of each of its queued cases, one list per run up to
+// the first empty one, stale Starts included; keep the young Starts that the watch sees in memory when the queues of
+// people's profiles show in the hub API server's load.
+func (r *assessments) startOf(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) (int32, string, error) {
+	var attempt int32
+	person := ""
+	for n := ptr.Deref(a.Status.Attempt, 0) + 1; ; n++ {
+		entries, err := r.opts.Ledger.Entries(ctx, a.Name, n)
+		if err != nil {
+			return 0, "", fmt.Errorf("read the ledger of %s: %w", cases.Handle(a.Name, a.UID, n), err)
+		}
+		if len(entries) == 0 {
+			return attempt, person, nil
+		}
+		if who := personOf(entries[0]); who != "" && entries[0].Time.After(now.Add(-startsFor)) {
+			attempt, person = n, who
+		}
+	}
+}
+
+// personOf returns the person that the Start e names, "" for any other entry, or one whose name the status can't take.
+func personOf(e ledger.Entry) string {
+	var start struct {
+		Person string `json:"person"`
+	}
+	if e.Kind != fleetv1alpha1.LedgerEntryStart || !e.OK || json.Unmarshal(e.Output, &start) != nil ||
+		utf8.RuneCountInString(start.Person) > maxPersonChars {
+		return ""
+	}
+	return start.Person
 }
 
 // wait says in the queued Assessment's Ready condition why its case waits, unless it says so already.
@@ -325,14 +426,17 @@ func (r *assessments) wait(ctx context.Context, a *triagev1alpha1.Assessment, wh
 
 // target is the one place that decides where the profile's cases go: vexplain-agent, with vexplain's own authority's
 // current bundle, for a Builtin runner, and the profile's agent, with its caBundle or else the client's roots, for an
-// External one. When they can't go anywhere as configured, it says why instead, as the Ready message of a case that
-// waits for it: so does an External audience whose token would reach vexplain's own servers or the Kubernetes API as
-// the manager.
+// External one. An Interactive profile's cases go nowhere, and the target is empty. When they can't go anywhere as
+// configured, it says why instead, as the Ready message of a case that waits for it: so does an External audience whose
+// token would reach vexplain's own servers or the Kubernetes API as the manager.
 func (r *assessments) target(ctx context.Context, p *configv1alpha1.AgentProfile) (a2a.Target, string, error) {
 	cannot := func(format string, args ...any) (a2a.Target, string, error) {
 		return a2a.Target{}, "Waiting for the agent: " + fmt.Sprintf(format, args...), nil
 	}
 	switch runner := p.Spec.Runner; {
+	case runner.Type == configv1alpha1.RunnerInteractive:
+		// People's agents take its cases themselves: nothing is sent.
+		return a2a.Target{}, "", nil
 	case r.opts.MCPURL == "":
 		return cannot("the manager runs without --mcp-url, so no case of the AgentProfile %s can be handed out.", p.Name)
 	case runner.Type == configv1alpha1.RunnerBuiltin && r.opts.AgentURL == "":

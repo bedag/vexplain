@@ -58,6 +58,21 @@ func TestAQueuedOrRunningCaseIsInvestigating(t *testing.T) {
 	}
 }
 
+// A case that waits for a person's agent says so, by the triage controller's Ready message, which names nobody; one
+// that a person's agent took is under investigation as any other.
+func TestACaseThatWaitsForAPersonSaysSo(t *testing.T) {
+	a := assessment(a1, "Queued", "")
+	a.ReadyMessage = "Waits for a person's agent."
+	c := only(t, a)
+	require.Equal(t, "Investigating", c.State)
+	require.Equal(t, "the case waits for a person's agent", c.Message)
+	require.Equal(t, map[string]string{keyState: "Investigating", keyAssessment: a1}, c.Properties)
+
+	a = assessment(a1, "Running", "")
+	a.ReadyMessage = "Attempt 1 is taken by a person's agent."
+	require.Equal(t, "the agent is investigating the case", only(t, a).Message)
+}
+
 func TestAProposedFailIsDecidedByTheAgent(t *testing.T) {
 	a := assessment(a1, "Judged", "ProposedFail")
 	a.Proposal = &Decision{Outcome: outcomeFail, Message: "reachable", Properties: map[string]string{"cvss": "9.8"}}
@@ -231,7 +246,7 @@ func TestDecodeReadsAnAssessmentsJSON(t *testing.T) {
 	a, err := Decode([]byte(`{"metadata":{"name":"a-1","deletionTimestamp":"2026-12-13T10:00:00Z"},
 	"spec":{"playbookRef":{"name":"container-cves"},"subject":{"group":"g","kind":"Role","cluster":"cluster-a",
 	"namespace":"team-a","name":"n"},"findingKey":{"k":"v"}},
-	"status":{"conditions":[{"type":"Ready","status":"True","reason":"Judged"},
+	"status":{"conditions":[{"type":"Ready","status":"True","reason":"Judged","message":"Attempt 1 proposed Fail."},
 	{"type":"InForce","status":"True","reason":"Verdict"}],
 	"proposal":{"outcome":"Fail","message":"p"},"noVerdict":{"reason":"MaxSteps","message":"n"},
 	"verdict":{"name":"v","outcome":"Pass","message":"m","properties":{"a":"b"}}}}`))
@@ -239,7 +254,8 @@ func TestDecodeReadsAnAssessmentsJSON(t *testing.T) {
 	require.Equal(t, Assessment{
 		Name: "a-1", Deleting: true, Playbook: "container-cves",
 		Subject:    collector.Ref{Group: "g", Kind: "Role", Cluster: "cluster-a", Namespace: "team-a", Name: "n"},
-		FindingKey: map[string]string{"k": "v"}, Ready: "Judged", InForce: Condition{"True", "Verdict"},
+		FindingKey: map[string]string{"k": "v"}, Ready: "Judged", ReadyMessage: "Attempt 1 proposed Fail.",
+		InForce:   Condition{"True", "Verdict"},
 		Proposal:  &Decision{Outcome: outcomeFail, Message: "p"},
 		NoVerdict: &NoVerdict{Reason: "MaxSteps", Message: "n"},
 		Verdict:   &Verdict{Name: "v", Outcome: outcomePass, Message: "m", Properties: map[string]string{"a": "b"}},

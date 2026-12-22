@@ -423,11 +423,12 @@ func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigat
 }
 
 // step is one write that a pass makes for a matched case: the creation of its Assessment, when a is nil, or the queueing
-// of the Assessment a. A step that charges counts against maxCases.
+// of the Assessment a, or its withdrawal. A step that charges counts against maxCases.
 type step struct {
-	c      cases.Case
-	a      *triagev1alpha1.Assessment
-	charge bool
+	c        cases.Case
+	a        *triagev1alpha1.Assessment
+	charge   bool
+	withdraw bool
 }
 
 // paid counts the steps that charge.
@@ -444,7 +445,9 @@ func paid(steps []step) int32 {
 // plan goes through the matched cases in order and says what to do for each, without writing anything: where allowed, it
 // plans an Assessment for each that has none on its current evidence, until charged reaches maxCases. A queued case, or
 // one that the agent works on, is left as it is, and charges nothing again; a judged one on the current evidence is
-// reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done.
+// reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done. A
+// queued case of the Investigation that people's agents take, and that is no longer open, is withdrawn, as settled
+// says.
 func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
 	selected selection.Selection, charged int32, allowed bool) (tally, []step, error) {
 	t := tally{charged: charged, skipped: map[string]int32{}}
@@ -529,7 +532,60 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 			t.inProgress = true
 		}
 	}
+	settled, err := r.settled(ctx, inv, pb, selected, list.Items)
+	if err != nil {
+		return t, nil, err
+	}
+	for _, a := range settled {
+		steps = append(steps, step{a: a, withdraw: true})
+	}
 	return t, steps, nil
+}
+
+// settled returns the queued Assessments of the Investigation whose cases none of the playbook's results hold open any
+// more, when people's agents take the playbook's cases: such a case may wait for weeks, and would be taken for nothing.
+// A model's runner takes a case soon, and finds it settled itself. A case that the selection holds stays, and so does
+// one that still has a warn: its evidence may only be missing, or a condition can't tell for now, as while the record
+// of its finding is gone.
+//
+// shortcut: one list of results for each queued case that the selection doesn't hold; cases that wait for weeks in
+// large numbers would make it many lists each pass, and then the selection could say which of them it read as settled.
+func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+	selected selection.Selection, held []triagev1alpha1.Assessment) ([]*triagev1alpha1.Assessment, error) {
+	var p configv1alpha1.AgentProfile
+	switch err := r.Get(ctx, client.ObjectKey{Name: pb.Spec.Triage.AgentProfileRef.Name}, &p); {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if p.Spec.Runner.Type != configv1alpha1.RunnerInteractive {
+		return nil, nil
+	}
+	kept := make(map[string]bool, len(selected.Cases)+len(selected.Waiting))
+	for _, c := range selected.Cases {
+		kept[c.Name()] = true
+	}
+	for _, name := range selected.Waiting {
+		kept[name] = true
+	}
+	var out []*triagev1alpha1.Assessment
+	for i := range held {
+		a := &held[i]
+		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) || phaseOf(a) != queuedPhase ||
+			kept[a.Name] {
+			continue
+		}
+		groups := cases.NewGroups(pb.Name)
+		c := cases.Case{Playbook: pb.Name, Subject: a.Spec.Subject, FindingKey: a.Spec.FindingKey}
+		if err := selection.ReadCase(ctx, r.opts.Hub, groups, c); err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(groups.Cases(), func(c cases.Case) bool { return c.Results.Warn > 0 }) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // reserve writes into the Investigation's status the charge of n hand-outs, and, for the start of a Schedule's run, the
@@ -565,8 +621,11 @@ func (r *reconciler) reserve(ctx context.Context, inv *triagev1alpha1.Investigat
 // maxReservationTries is how many times reserve reads the Investigation again after a conflict.
 const maxReservationTries = 5
 
-// spend makes the step's write: the Assessment is created, or queued.
+// spend makes the step's write: the Assessment is created, queued, or withdrawn.
 func (r *reconciler) spend(ctx context.Context, inv *triagev1alpha1.Investigation, st step) error {
+	if st.withdraw {
+		return withdrawOne(ctx, r.Client, st.a)
+	}
 	if st.a != nil {
 		return r.queue(ctx, inv, st.a)
 	}

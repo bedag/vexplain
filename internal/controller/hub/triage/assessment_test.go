@@ -800,8 +800,11 @@ type runs struct {
 	inv        *triagev1alpha1.Investigation
 }
 
-// runUID is the UID of the Assessment of newRuns.
-const runUID = "c0ffee00-0000-4000-8000-000000000003"
+// runUID is the UID of the Assessment of newRuns, and runInvestigationUID that of its Investigation.
+const (
+	runUID              = "c0ffee00-0000-4000-8000-000000000003"
+	runInvestigationUID = "5b0c1f8e-0000-4000-8000-000000000002"
+)
 
 // handle returns the handle of the attempt of the Assessment of newRuns.
 func (r *runs) handle(attempt int32) string { return cases.Handle(r.name, runUID, attempt) }
@@ -832,7 +835,7 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 	r := &runs{ledger: ledger.NewMemory(), runner: &fakeRunner{}, clock: testingclock.NewFakeClock(time.Now()),
 		inv: investigationOf()}
 	r.runner.reset()
-	r.inv.UID = "5b0c1f8e-0000-4000-8000-000000000002"
+	r.inv.UID = runInvestigationUID
 	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
 	r.name = triagev1alpha1.CaseName(playbookName, subject, nil)
 	a := &triagev1alpha1.Assessment{
@@ -1072,7 +1075,7 @@ func TestTheQueuesOrderReadsTheWaitingSubjectsAlone(t *testing.T) {
 	r := newRuns(t, queuedBy, func(s *runsSetup) {
 		s.profile = agentProfile("default", 1, 60)
 		inv := &triagev1alpha1.Investigation{ObjectMeta: metav1.ObjectMeta{Namespace: "soc", Name: "look",
-			UID: "5b0c1f8e-0000-4000-8000-000000000002"}}
+			UID: runInvestigationUID}}
 		for _, name := range []string{"b", "c"} {
 			subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: name}
 			s.objects = append(s.objects, &triagev1alpha1.Assessment{

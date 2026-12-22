@@ -35,7 +35,10 @@ const (
 	StateSuperseded      = "Superseded"
 
 	readyJudged = "Judged"
-	statusTrue  = "True"
+	readyQueued = "Queued"
+	// readyWaitsForAPerson is the triage controller's Ready message of a queued case that waits for a person's agent.
+	readyWaitsForAPerson = "Waits for a person's agent."
+	statusTrue           = "True"
 
 	inForceProposedFail    = "ProposedFail"
 	inForceVerdict         = "Verdict"
@@ -54,8 +57,9 @@ const (
 	byVerdict     = "Verdict"
 	outcomeFail   = "Fail"
 
-	messageInvestigating = "the agent is investigating the case"
-	messageSuperseded    = "the evidence changed since the agent judged the case"
+	messageInvestigating   = "the agent is investigating the case"
+	messageWaitsForAPerson = "the case waits for a person's agent"
+	messageSuperseded      = "the evidence changed since the agent judged the case"
 )
 
 // Case is one entry of data.cases.
@@ -122,6 +126,9 @@ func caseOf(a Assessment) (Case, bool) {
 		return map[string]string{keyProposal: a.Proposal.Outcome}
 	}
 
+	if a.Ready == readyQueued && a.ReadyMessage == readyWaitsForAPerson {
+		return set(StateInvestigating, "", messageWaitsForAPerson, nil, nil), true
+	}
 	if a.Ready != readyJudged {
 		return set(StateInvestigating, "", messageInvestigating, nil, nil), true
 	}
