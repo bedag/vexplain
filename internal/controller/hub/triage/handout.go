@@ -107,12 +107,12 @@ type sendResult struct {
 // dispatch hands out queued cases of the profile while fewer than its maxConcurrentCases run, in the order of
 // cases.Order: the agent and the profile must be enabled and ready, the runner reachable as configured, each case's
 // Investigation must want it, and a case whose last hand-out failed must be due. An Interactive profile's cases go to
-// people instead, as toPeople says. Every queued case of the profile that
-// isn't handed out says why in its Ready condition. It returns when the first case that waits for its pause is due, or
-// the zero time. The Assessments are listed from the API server, not the cache, since a cached list that lags behind
-// the last hand-out would count one running case too few, and the controller reconciles one Assessment at a time, so
-// that no two dispatches count at once. A running case that is being deleted counts until it is gone, so that its place
-// isn't given away before its run is cancelled.
+// people instead, as toPeople says. Every queued case of the profile that isn't handed out says why in its Ready
+// condition. It returns when the first case that waits for its pause is due, or the zero time. The Assessments are
+// listed from the API server, not the cache, since a cached list that lags behind the last hand-out would count one
+// running case too few, and the controller reconciles one Assessment at a time, so that no two dispatches count at
+// once. A running case that is being deleted counts until it is gone, so that its place isn't given away before its
+// run is cancelled.
 //
 // shortcut: each dispatch lists every Assessment from the API server, and the results of each queued playbook when the
 // queue is longer than the room; keep the counts in memory when the number of Assessments shows in the API server's load.

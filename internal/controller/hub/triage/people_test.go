@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,6 +35,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/agent/proposal"
 	"github.com/bedag/vexplain/internal/settings"
 )
 
@@ -44,13 +47,16 @@ func interactive(s *runsSetup) {
 	s.profile.Spec.Runner = configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive}
 }
 
+// startBy is a Start by the person, at the time, as take_case writes it.
+func startBy(person string, at time.Time) ledger.Entry {
+	out, _ := json.Marshal(map[string]string{"person": person, "client": "agent-a"}) // strings can't fail to marshal
+	return ledger.Entry{Kind: fleetv1alpha1.LedgerEntryStart, Tool: "take_case", OK: true, Output: out, Time: at}
+}
+
 // take writes a Start of the attempt of the case of the name into the ledger, by the person, at the time.
 func take(t *testing.T, l ledger.Ledger, name string, attempt int32, person string, at time.Time) {
 	t.Helper()
-	out, err := json.Marshal(map[string]string{"person": person, "client": "agent-a"})
-	require.NoError(t, err)
-	_, err = l.Begin(t.Context(), name, attempt, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryStart, Tool: "take_case",
-		OK: true, Output: out, Time: at})
+	_, err := l.Begin(t.Context(), name, attempt, startBy(person, at))
 	require.NoError(t, err)
 }
 
@@ -110,8 +116,9 @@ func TestAnOldStartCountsForNothing(t *testing.T) {
 	r.reconcile(t)
 	waitsForAPersonsAgent(t, r.get(t), 0)
 
-	_, err := r.ledger.Begin(t.Context(), r.name, 2, ledger.Entry{Kind: fleetv1alpha1.LedgerEntryStart,
-		Tool: "take_case", OK: true, Output: []byte(`{"client":"agent-a"}`), Time: r.clock.Now()})
+	nobody := startBy("", r.clock.Now())
+	nobody.Output = []byte(`{"client":"agent-a"}`)
+	_, err := r.ledger.Begin(t.Context(), r.name, 2, nobody)
 	require.NoError(t, err)
 	r.reconcile(t)
 	waitsForAPersonsAgent(t, r.get(t), 0)
@@ -146,10 +153,10 @@ func peoplesCase(image string, status triagev1alpha1.AssessmentStatus) *triagev1
 	}
 }
 
-// runningFor is the status of a case of the profile default that the person's agent took a moment ago.
-func runningFor(person string, inv *triagev1alpha1.Investigation) triagev1alpha1.AssessmentStatus {
+// alicesRun is the status of a case of the profile default that alice's agent took a moment ago.
+func alicesRun(inv *triagev1alpha1.Investigation) triagev1alpha1.AssessmentStatus {
 	st := runStatus("default", inv, time.Now())
-	st.TakenBy = &person
+	st.TakenBy = ptr.To("alice")
 	return st
 }
 
@@ -161,7 +168,7 @@ func TestEachPersonHasPlacesOfTheirOwn(t *testing.T) {
 	inv.UID = runInvestigationUID
 	bobs := peoplesCase("d", queuedBy(inv, time.Time{}))
 	r := newRuns(t, queuedBy, interactive, func(s *runsSetup) {
-		s.objects = append(s.objects, peoplesCase("b", runningFor("alice", inv)), peoplesCase("c", runningFor("alice", inv)),
+		s.objects = append(s.objects, peoplesCase("b", alicesRun(inv)), peoplesCase("c", alicesRun(inv)),
 			bobs)
 	})
 	take(t, r.ledger, r.name, 1, "alice", r.clock.Now())
@@ -219,7 +226,7 @@ func TestTheAgentsSwitchStopsPeoplesRuns(t *testing.T) {
 		Spec: configv1alpha1.OperatorConfigSpec{Agent: &configv1alpha1.AgentSettings{
 			State: ptr.To(configv1alpha1.AgentStateDisabled)}}}
 	r := newRuns(t, func(inv *triagev1alpha1.Investigation, _ time.Time) triagev1alpha1.AssessmentStatus {
-		return runningFor("alice", inv)
+		return alicesRun(inv)
 	}, interactive, func(s *runsSetup) { s.objects = append(s.objects, disabled) })
 
 	r.reconcile(t)
@@ -270,8 +277,8 @@ func queueIn(t *testing.T, w *world, inv *triagev1alpha1.Investigation, image st
 
 // A queued case of an Interactive profile that is no longer open leaves the queue when its Investigation is next
 // looked at: an Assessment without an earlier run goes, and one with an earlier run is as it was. A case that is still
-// open stays, and so does one that the pass can't tell, since the finding's record that a condition reads is gone.
-// Under a model's profile, the case would be handed out soon, and stays as well.
+// open stays, and so does one that the pass can't tell, since the finding's record that a condition reads is gone, while
+// a case without a warn leaves all the same. Under a model's profile, the case would be handed out soon, and stays.
 func TestASettledCaseLeavesTheQueue(t *testing.T) {
 	earlier := triagev1alpha1.AssessmentStatus{Attempt: ptr.To[int32](1), InputHash: ptr.To(hash),
 		Proposal: &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeFail, Message: "Reachable.", Summary: "Reachable."}}
@@ -286,7 +293,7 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 	}{
 		{name: "without an earlier Assessment", profile: interactiveProfile("default"), leaves: true},
 		{name: "with an earlier Assessment", profile: interactiveProfile("default"), before: earlier, leaves: true},
-		{name: "while the findings can't be read", profile: interactiveProfile("default"), unread: true},
+		{name: "while the findings can't be read", profile: interactiveProfile("default"), unread: true, leaves: true},
 		{name: "under a model's profile", profile: agentProfile("default", 2, 60)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -311,15 +318,24 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 			open := queueIn(t, w, inv, "a", triagev1alpha1.AssessmentStatus{})
 
 			require.NoError(t, w.reconcile(t))
+			if tc.unread {
+				// The open case is neither selected nor waiting: nothing tells whether its condition holds.
+				counts := w.investigation(t).Status.Cases
+				require.Equal(t, ptr.To[int32](0), counts.Matched)
+			}
+
+			var kept triagev1alpha1.Assessment
+			require.NoError(t, w.c.Get(t.Context(), client.ObjectKeyFromObject(open), &kept))
+			require.Nil(t, kept.DeletionTimestamp, "an open case stays in its queue")
+			require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&kept).Reason, "an open case stays in its queue")
+			require.NotNil(t, kept.Status.InvestigationRef)
 
 			var got triagev1alpha1.Assessment
-			require.NoError(t, w.c.Get(t.Context(), client.ObjectKeyFromObject(open), &got))
-			require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&got).Reason, "an open case stays in its queue")
-
 			err := w.c.Get(t.Context(), client.ObjectKeyFromObject(settled), &got)
 			switch {
 			case !tc.leaves:
 				require.NoError(t, err)
+				require.Nil(t, got.DeletionTimestamp)
 				require.Equal(t, triagev1alpha1.ReasonQueued, readyOf(&got).Reason)
 				require.NotNil(t, got.Status.InvestigationRef)
 			case tc.before.Attempt == nil:
@@ -337,3 +353,73 @@ func TestASettledCaseLeavesTheQueue(t *testing.T) {
 		})
 	}
 }
+
+// Only a person's agent gives a case back: a runner's submission that says so is no decision, whatever it proposes,
+// and ends the case without a verdict.
+func TestARunnerCantGiveACaseBack(t *testing.T) {
+	r := newRuns(t, runningDefault)
+	require.NoError(t, submit(r.ledger, r.name, 1, ledger.Submission{Returned: true, InputHash: hash,
+		Proposal: &proposal.Proposal{Outcome: "Pass", Message: "Patched.", Summary: "The fix is in."}}))
+	r.reconcile(t)
+	got := r.get(t)
+	require.Equal(t, triagev1alpha1.ReasonJudged, readyOf(got).Reason)
+	require.Nil(t, got.Status.Proposal)
+	require.NotNil(t, got.Status.NoVerdict)
+	require.Equal(t, triagev1alpha1.NoVerdictRunnerError, got.Status.NoVerdict.Reason)
+	require.Contains(t, got.Status.NoVerdict.Message, "only a person's agent can")
+}
+
+// A person with one free place whose agent took two cases at once gets one of them: the hand-outs of one look count
+// the places that they fill.
+func TestOneFreePlaceTakesOneCase(t *testing.T) {
+	inv := investigationWith(10, nil)
+	inv.UID = runInvestigationUID
+	other := peoplesCase("d", queuedBy(inv, time.Time{}))
+	r := newRuns(t, queuedBy, interactive, func(s *runsSetup) {
+		s.objects = append(s.objects, peoplesCase("b", alicesRun(inv)), other)
+	})
+	take(t, r.ledger, r.name, 1, "alice", r.clock.Now())
+	take(t, r.ledger, other.Name, 1, "alice", r.clock.Now())
+
+	r.reconcile(t)
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, r.c.List(t.Context(), &list))
+	running := 0
+	for i := range list.Items {
+		if readyOf(&list.Items[i]).Reason == triagev1alpha1.ReasonRunning {
+			require.Equal(t, ptr.To("alice"), list.Items[i].Status.TakenBy)
+			running++
+		}
+	}
+	require.Equal(t, 2, running, "alice's earlier case and one of the two")
+}
+
+var _ = Describe("The Assessment controller's watch of the Starts", func() {
+	It("hands a case to its person as soon as the Start is in the ledger", func() {
+		p := interactiveProfile(apiName("people"))
+		ready := p.Status
+		createObject(p)
+		p.Status = ready
+		Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+		s := newScene(handedTo(p.Name), sbomType)
+		s.open("a", 1)
+		s.investigate(5)
+		name := s.caseName("a", nil)
+		Eventually(func(g Gomega) {
+			g.Expect(readyOf(assessment(g, name))).To(HaveField("Message", waitsForAPerson))
+		}, waiting, polling).Should(Succeed())
+
+		// Nothing else looks at the case: the clock stands, so the ticker doesn't tick.
+		_, err := hubLedger.Begin(ctx, name, 1, startBy("alice", fakeClock.Now()))
+		Expect(err).NotTo(HaveOccurred())
+
+		Eventually(func(g Gomega) {
+			got := assessment(g, name)
+			g.Expect(readyOf(got).Reason).To(Equal(triagev1alpha1.ReasonRunning))
+			g.Expect(got.Status.TakenBy).To(HaveValue(Equal("alice")))
+			g.Expect(got.Status.Attempt).To(HaveValue(BeEquivalentTo(1)))
+		}, waiting, polling).Should(Succeed())
+		// Other specs' cases may still reach the shared runner; this one never does.
+		Expect(runner.handles()).NotTo(ContainElement(handleOf(name, 1)))
+	})
+})

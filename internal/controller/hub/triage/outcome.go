@@ -551,6 +551,11 @@ func record(a *triagev1alpha1.Assessment, s ledger.Submission, now time.Time) {
 	st := &a.Status
 	st.Proposal, st.NoVerdict = nil, nil
 	switch {
+	case s.Returned:
+		// Only a person's run is given back, before it gets here: a runner's run that says so decides nothing.
+		st.NoVerdict = &triagev1alpha1.NoVerdict{Reason: triagev1alpha1.NoVerdictRunnerError,
+			Message: fmt.Sprintf("Attempt %d's submission gives the case back, which only a person's agent can.",
+				ptr.Deref(st.Attempt, 0))}
 	case s.Proposal != nil && slices.Contains(outcomes, triagev1alpha1.Outcome(s.Proposal.Outcome)):
 		st.Proposal = proposalOf(*s.Proposal)
 	case s.Proposal != nil:
