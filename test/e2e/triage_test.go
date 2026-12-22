@@ -533,10 +533,10 @@ spec:
 					open[v.Finding["vulnerabilityID"]] = true
 				}
 			}
-			// The specs before and after this one name vulns[0] to vulns[6] in their scripts.
-			picked := slices.DeleteFunc(slices.Clone(vulns[7:]), func(id string) bool { return !open[id] })
+			// The specs before and after this one name vulns[0] to vulns[7] in their scripts.
+			picked := slices.DeleteFunc(slices.Clone(vulns[8:]), func(id string) bool { return !open[id] })
 			g.Expect(len(picked)).To(BeNumerically(">=", 2), "too few of %v are open in %s, which holds open %v",
-				vulns[7:], sampleCVEs, slices.Sorted(maps.Keys(open)))
+				vulns[8:], sampleCVEs, slices.Sorted(maps.Keys(open)))
 			pass, fail = picked[0], picked[1]
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
