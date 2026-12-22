@@ -671,9 +671,10 @@ func noteLine(note string) string {
 	return "Note for the agent: " + startOf(note)
 }
 
-// startOf returns the start of a person's text, on one line, as a question shows it.
+// startOf returns the start of a person's text, on one line, as a question shows it, without the characters that
+// quote takes out, so that text from others can't hide what a question says.
 func startOf(text string) string {
-	shown := strings.Join(strings.Fields(text), " ")
+	shown := strings.Join(strings.Fields(stripped(text).(string)), " ")
 	if utf8.RuneCountInString(shown) > shownNote {
 		shown = string([]rune(shown)[:shownNote]) + "…"
 	}

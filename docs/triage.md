@@ -467,7 +467,8 @@ writes in their name after a yes; the Verdict's annotation `triage.vexplain.beda
   proposes as `Pass`, or for a list of Assessments that hold one proposal. Assessments of more than one proposal are
   refused with the proposals named: record one Verdict for each. One call decides at most 100 cases; name Assessments,
   or narrow by `playbook`, for more. A value that only rules settle is refused with the rules' names, since a Verdict
-  reaches only what the rules leave open.
+  reaches only what the rules leave open. It sets no `properties`: a Verdict that states VEX's facts, such as
+  `vex.status`, is written with kubectl, and one that confirms keeps the proposal's.
 - **The Verdict covers the cases that were there at the yes, and no others.** It selects them by their case labels and
   the proposal's outcome label, so it stops deciding a case once the agent proposes something else. With `later`, it
   also covers every later case of the value in its playbook that the agent proposes the same for, and the question
@@ -481,8 +482,8 @@ writes in their name after a yes; the Verdict's annotation `triage.vexplain.beda
 - **The yes holds for the very cases and their attempts.** If a case is assessed again, or another stands behind the
   same numbers, the person is asked again.
 - **`withdraw_verdict`** takes a Verdict back by its name, also a colleague's: the question names its author, and how
-  many of the cases that it decides then count as the agent's fail, as another Verdict's, or wait for a decision
-  again. The yes holds for that Verdict as it was asked about: if it was edited, or deleted and written again under
+  many of the cases that it decides then count as the agent's fail, as another Verdict's with that Verdict's outcome,
+  so that a pass taking over shows, or wait for a decision again. The yes holds for that Verdict as it was asked about: if it was edited, or deleted and written again under
   its name, the person is asked again.
 - **`list_verdicts`** lists each Verdict with its `author`, `unknown` where none is recorded, what it selects, what it
   decides, and its message, quoted.

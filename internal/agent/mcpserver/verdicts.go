@@ -125,10 +125,11 @@ func (s *Server) recordVerdict(ctx context.Context, call *mcp.CallToolRequest, w
 	case strings.TrimSpace(args.Reason) == "":
 		return nil, gateway.Refuse("the reason is only spaces: give one")
 	}
-	// The question counts the cases' results and Assessments, also of named Assessments.
+	// The question counts the cases' results, Assessments and Verdicts, also of named Assessments.
 	if err := s.mayAll(ctx, who, "recording a Verdict needs",
 		access{right: right{"create", triageGroup, verdictsResource}},
 		access{right: right{verbList, triageGroup, assessments}}, access{right: right{verbList, fleetGroup, results}},
+		access{right: right{verbList, triageGroup, verdictsResource}},
 	); err != nil {
 		return nil, err
 	}
@@ -285,7 +286,7 @@ func (s *Server) casesProposed(ctx context.Context, value, named string, proposa
 	slices.SortFunc(playbooks, func(a, b configv1alpha1.Playbook) int { return cmp.Compare(a.Name, b.Name) })
 	var chosen []decided
 	fields := map[string]string{}
-	settledBy, settled := sets.New[string](), 0
+	settledBy, settled, otherProposals := sets.New[string](), 0, false
 	for i := range playbooks {
 		groups, sides, field, _, err := s.casesOf(ctx, &playbooks[i], value)
 		if err != nil {
@@ -301,6 +302,8 @@ func (s *Server) casesProposed(ctx context.Context, value, named string, proposa
 			switch {
 			case proposes(a, proposal):
 				chosen, fields[c.Playbook] = append(chosen, decided{c, a}), field
+			case a != nil && proposes(a, triagev1alpha1.Outcome(a.Labels[triagev1alpha1.LabelOutcome])):
+				otherProposals = true
 			case cases.StateOf(c, a) == cases.Settled:
 				settled++
 				if rule := sides[c.Name()].rule; rule != "" {
@@ -312,7 +315,7 @@ func (s *Server) casesProposed(ctx context.Context, value, named string, proposa
 	switch {
 	case len(chosen) > 0:
 		return chosen, fields, settled, nil
-	case settledBy.Len() > 0:
+	case settledBy.Len() > 0 && !otherProposals:
 		return nil, nil, 0, gateway.Refuse("no case of %s holds the agent's proposal of %s, so nobody was asked: the rules "+
 			"%s settle its findings themselves, and a Verdict reaches only what the rules leave open", value, proposal,
 			strings.Join(sets.List(settledBy), ", "))
@@ -579,14 +582,32 @@ func authorOf(v *triagev1alpha1.Verdict) string {
 // withdrawn counts what counts without a Verdict for the Assessments that it decides: another Verdict's decision, the
 // agent's fail, or a wait for a person, as the triage controller decides them.
 type withdrawn struct {
-	decided, otherVerdict, agentsFail, waiting int
+	decided, agentsFail, waiting int
+	// byOther counts the cases that another Verdict decides, by the outcome that it states.
+	byOther map[triagev1alpha1.Outcome]int
+}
+
+// others says how many cases another Verdict decides, by its outcome, the most cautious first, so that a withdrawal
+// that hands cases to a pass shows it.
+func (w withdrawn) others() string {
+	if len(w.byOther) == 0 {
+		return "0 as another Verdict's"
+	}
+	outcomes := slices.SortedFunc(maps.Keys(w.byOther), func(a, b triagev1alpha1.Outcome) int {
+		return cmp.Or(cmp.Compare(triagev1alpha1.Caution(a), triagev1alpha1.Caution(b)), cmp.Compare(a, b))
+	})
+	each := make([]string, 0, len(outcomes))
+	for _, o := range outcomes {
+		each = append(each, fmt.Sprintf("%d as another Verdict's %s", w.byOther[o], o))
+	}
+	return strings.Join(each, ", ")
 }
 
 // withdrawCounts counts what counts without v for the Assessments that it selects and decides, read without a cache.
 // One that another Verdict which counts selects is that one's; otherwise a proposed fail counts, and anything else
 // waits.
 func (s *Server) withdrawCounts(ctx context.Context, v *triagev1alpha1.Verdict) (withdrawn, error) {
-	var w withdrawn
+	w := withdrawn{byOther: map[triagev1alpha1.Outcome]int{}}
 	selector, err := metav1.LabelSelectorAsSelector(&v.Spec.AssessmentSelector)
 	if err != nil {
 		return w, nil // a selector that doesn't convert selects nothing
@@ -604,13 +625,22 @@ func (s *Server) withdrawCounts(ctx context.Context, v *triagev1alpha1.Verdict) 
 			continue
 		}
 		w.decided++
-		other := slices.ContainsFunc(verdicts.Items, func(o triagev1alpha1.Verdict) bool {
+		// The other Verdict that decides, as the triage controller picks it: the most cautious, then the first by name.
+		var deciding *triagev1alpha1.Verdict
+		for i := range verdicts.Items {
+			o := &verdicts.Items[i]
 			sel, err := metav1.LabelSelectorAsSelector(&o.Spec.AssessmentSelector)
-			return o.Name != v.Name && o.Counts() && err == nil && sel.Matches(labels.Set(a.Labels))
-		})
+			if o.Name == v.Name || !o.Counts() || err != nil || !sel.Matches(labels.Set(a.Labels)) {
+				continue
+			}
+			if deciding == nil || cmp.Or(cmp.Compare(triagev1alpha1.Caution(o.Spec.Outcome),
+				triagev1alpha1.Caution(deciding.Spec.Outcome)), cmp.Compare(o.Name, deciding.Name)) < 0 {
+				deciding = o
+			}
+		}
 		switch {
-		case other:
-			w.otherVerdict++
+		case deciding != nil:
+			w.byOther[deciding.Spec.Outcome]++
 		case a.Status.Proposal != nil && a.Status.Proposal.Outcome == triagev1alpha1.OutcomeFail:
 			w.agentsFail++
 		default:
@@ -690,13 +720,12 @@ func (s *Server) withdrawVerdict(ctx context.Context, call *mcp.CallToolRequest,
 		lines := [3]string{
 			fmt.Sprintf("Take back the Verdict %s of %s, in the name of %s: it decides %s as %s.", v.Name, authorOf(v),
 				who.Name, counted(w.decided, "case"), v.Spec.Outcome),
-			fmt.Sprintf("Then %d %s as the agent's fail, %d as another Verdict's, and %d %s for a decision again.",
-				w.agentsFail, pick(w.agentsFail, "counts", "count"), w.otherVerdict, w.waiting,
-				pick(w.waiting, "waits", "wait")),
+			fmt.Sprintf("Then %d %s as the agent's fail, %s, and %d %s for a decision again.", w.agentsFail,
+				pick(w.agentsFail, "counts", "count"), w.others(), w.waiting, pick(w.waiting, "waits", "wait")),
 			"Its message: " + startOf(v.Spec.Message),
 		}
-		return ask.Question{Lines: lines, About: fmt.Appendf(nil, "%s %s %d %d %d %d\n%s\n%s", v.Name, v.UID,
-			v.Generation, w.agentsFail, w.otherVerdict, w.waiting, lines[0], lines[2])}, nil
+		return ask.Question{Lines: lines, About: fmt.Appendf(nil, "%s %s %d\n%s", v.Name, v.UID, v.Generation,
+			strings.Join(lines[:], "\n"))}, nil
 	}
 	write := func(ctx context.Context) (any, error) {
 		// Read again just before the delete: only the Verdict that the yes was about goes.

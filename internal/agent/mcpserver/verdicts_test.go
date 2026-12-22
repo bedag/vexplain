@@ -64,8 +64,9 @@ const (
 
 // withRules gives the default playbook its rules, the triage rule ranked after exposed and before the others.
 func withRules(c *mcpservertest.Setup) {
-	c.Playbook.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: fixAvailable}, {Rule: exploited, Priority: ptr.To(int32(20))},
-		{Rule: triageRule, Priority: ptr.To(int32(30))}, {Rule: exposed, Priority: ptr.To(int32(40))}}
+	c.Playbook.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: fixAvailable},
+		{Rule: exploited, Priority: ptr.To(int32(20))}, {Rule: triageRule, Priority: ptr.To(int32(30))},
+		{Rule: exposed, Priority: ptr.To(int32(40))}}
 	rule := func(name, evidenceType string) *configv1alpha1.Rule {
 		return &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: configv1alpha1.RuleSpec{
 			Inputs: []configv1alpha1.RuleInput{{Name: "input", Type: evidenceType}}}}
@@ -116,8 +117,9 @@ func threeProposed(c *mcpservertest.Setup) {
 		proposedFor("sha256:0005", triagev1alpha1.OutcomeSkip))
 }
 
-// verdictsOf lets the SOC record, list and take back Verdicts and look values up, serves vexplain-mcp writing as the component's user, and
-// takes the test's Verdicts away when it ends: they are cluster-scoped, and the API server is shared.
+// verdictsOf lets the SOC record, list and take back Verdicts and look values up, serves vexplain-mcp writing as the
+// component's user, and takes the test's Verdicts away when it ends: they are cluster-scoped, and the API server is
+// shared.
 func verdictsOf(t *testing.T, prepare ...func(*mcpservertest.Setup)) *mcpservertest.Served {
 	t.Helper()
 	api := apiServer(t)
@@ -290,6 +292,7 @@ func TestRecordingNeedsTheRightToListResults(t *testing.T) {
 	text := refused(t, session, recordVerdict, map[string]any{argOutcome: pass, argReason: moduleOff,
 		argAssessments: []any{proposedFor("sha256:0001", triagev1alpha1.OutcomePass).Name}})
 	require.Contains(t, text, "list results")
+	require.Contains(t, text, "list verdicts")
 	require.NotContains(t, text, "create verdicts")
 	require.Empty(t, verdictsIn(t))
 }
@@ -302,6 +305,20 @@ func TestARulesFindingIsRefused(t *testing.T) {
 
 	require.Contains(t, refused(t, session, recordVerdict, confirmPass()), fixAvailable)
 	require.Empty(t, verdictsIn(t))
+}
+
+// Where a case of the value holds another proposal, the refusal points to find_cases rather than to the rules, which
+// don't explain why nothing holds the proposal asked for.
+func TestAnotherProposalPointsToTheLookup(t *testing.T) {
+	s := verdictsOf(t, settledOnly, func(c *mcpservertest.Setup) {
+		c.Objects = append(c.Objects, warns("sha256:0005", lookedUp, "web")...)
+		c.Objects = append(c.Objects, proposedFor("sha256:0005", triagev1alpha1.OutcomeSkip))
+	})
+	session := asks(t, s, alice, accept, "", nil)
+
+	text := refused(t, session, recordVerdict, confirmPass())
+	require.Contains(t, text, "find_cases")
+	require.NotContains(t, text, fixAvailable)
 }
 
 // A case that replaces another between the question and the yes, with the same numbers, asks again: the yes binds the
@@ -386,10 +403,10 @@ func decidedBy(imageName string, proposal triagev1alpha1.Outcome, verdict string
 	return a
 }
 
-// counting creates the Verdict as the person, and marks it seen, as the triage controller does.
-func counting(t *testing.T, person string, v *triagev1alpha1.Verdict) {
+// counting creates the Verdict as bob, and marks it seen, as the triage controller does.
+func counting(t *testing.T, v *triagev1alpha1.Verdict) {
 	t.Helper()
-	require.NoError(t, asPerson(t, person).Create(t.Context(), v))
+	require.NoError(t, asPerson(t, bob).Create(t.Context(), v))
 	v.Status.ObservedGeneration = ptr.To(v.Generation)
 	require.NoError(t, apiServer(t).Status().Update(t.Context(), v))
 }
@@ -399,11 +416,12 @@ func counting(t *testing.T, person string, v *triagev1alpha1.Verdict) {
 // deleted and written again under its name, alice is asked again and nothing goes. After a yes to it as it is, it is
 // gone in alice's name, and the other Verdict stays.
 func TestWithdrawAColleaguesVerdict(t *testing.T) {
-	const bobs, other = "bobs-pass", "exposed-in-search"
+	const bobs, other, passing = "bobs-pass", "exposed-in-search", "fine-in-api"
 	s := verdictsOf(t, func(c *mcpservertest.Setup) {
 		c.Objects = append(c.Objects, decidedBy("sha256:0001", triagev1alpha1.OutcomePass, bobs),
 			decidedBy("sha256:0002", triagev1alpha1.OutcomeFail, bobs),
 			decidedBy("sha256:0003", triagev1alpha1.OutcomePass, bobs),
+			decidedBy("sha256:0004", triagev1alpha1.OutcomePass, bobs),
 			decidedBy("sha256:0005", triagev1alpha1.OutcomeSkip, other))
 	})
 	grant(t, rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: bob},
@@ -413,14 +431,21 @@ func TestWithdrawAColleaguesVerdict(t *testing.T) {
 		return &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: bobs},
 			Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchExpressions: []metav1.
 				LabelSelectorRequirement{{Key: triagev1alpha1.LabelCase, Operator: metav1.LabelSelectorOpIn,
-				Values: digestsOf("sha256:0001", "sha256:0002", "sha256:0003")}}},
-				Outcome: triagev1alpha1.OutcomePass, Message: "Checked by bob."}}
+				Values: digestsOf("sha256:0001", "sha256:0002", "sha256:0003", "sha256:0004")}}},
+				// Text that a question must not pass on: a right-to-left override and a zero-width space.
+				Outcome: triagev1alpha1.OutcomePass, Message: "Checked\u202e by\u200b bob."}}
 	}
-	counting(t, bob, bobsVerdict())
-	counting(t, bob, &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: other},
+	counting(t, bobsVerdict())
+	counting(t, &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: other},
 		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchLabels: map[string]string{
 			triagev1alpha1.LabelCase: digestsOf("sha256:0003")[0]}},
 			Outcome: triagev1alpha1.OutcomeFail, Message: exposedInShop}})
+	// A less cautious Verdict that keeps a case is named with its outcome, and loses where the Fail selects too.
+	counting(t, &triagev1alpha1.Verdict{ObjectMeta: metav1.ObjectMeta{Name: passing},
+		Spec: triagev1alpha1.VerdictSpec{AssessmentSelector: metav1.LabelSelector{MatchExpressions: []metav1.
+			LabelSelectorRequirement{{Key: triagev1alpha1.LabelCase, Operator: metav1.LabelSelectorOpIn,
+			Values: digestsOf("sha256:0003", "sha256:0004")}}},
+			Outcome: triagev1alpha1.OutcomePass, Message: "Not reached."}})
 	session := asks(t, s, alice, accept, "", nil)
 	args := map[string]any{argName: bobs}
 	yes := func(state string) *mcp.CallToolResult {
@@ -434,8 +459,9 @@ func TestWithdrawAColleaguesVerdict(t *testing.T) {
 	}
 
 	message, state := askedFor(t, session, withdrawVerdict, args)
-	require.Equal(t, "Take back the Verdict bobs-pass of idp:bob, in the name of idp:alice: it decides 3 cases as Pass.\n"+
-		"Then 1 counts as the agent's fail, 1 as another Verdict's, and 1 waits for a decision again.\n"+
+	require.Equal(t, "Take back the Verdict bobs-pass of idp:bob, in the name of idp:alice: it decides 4 cases as Pass.\n"+
+		"Then 1 counts as the agent's fail, 1 as another Verdict's Fail, 1 as another Verdict's Pass, and 1 waits for "+
+		"a decision again.\n"+
 		"Its message: Checked by bob.", message)
 
 	// Edits that the question doesn't show: properties, and the same Verdict written again.
@@ -451,7 +477,7 @@ func TestWithdrawAColleaguesVerdict(t *testing.T) {
 	require.Equal(t, message, again)
 	require.NoError(t, asBob.Delete(t.Context(), edited))
 	require.Eventually(t, func() bool { return !exists(bobs) }, wait, tick)
-	counting(t, bob, bobsVerdict())
+	counting(t, bobsVerdict())
 	require.True(t, yes(state).NeedsInput(), "a Verdict written again under its name is asked about again")
 	require.True(t, exists(bobs))
 
