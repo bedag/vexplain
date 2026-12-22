@@ -17,9 +17,10 @@ limitations under the License.
 // Package mcpserver is vexplain-mcp: the MCP server through which an agent does everything for a case. It serves the
 // case, reads the hub's evidence for it, records every step in the run's ledger and takes the agent's submission after
 // checking it. It also gives a person, or a person's assistant, a view of what the caller's own Kubernetes rights
-// allow, and starts and stops Investigations in the person's name once they said yes in their client. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
-// tool checks its own call. What the server knows is in the Kubernetes API, the hub and the ledger, but for the
-// sessions of clients of an older protocol, which live in the process's memory.
+// allow, and starts and stops Investigations in the person's name once they said yes in their client. An agent, which
+// may be a foreign one, reaches evidence and ends a run through these tools alone, so every tool checks its own call.
+// What the server knows is in the Kubernetes API, the hub and the ledger, but for the sessions of clients of an older
+// protocol, which live in the process's memory.
 //
 // No error that a tool answers holds a secret, or the text of an error of the Kubernetes API or the hub: such an error
 // goes to the log, and the caller learns which step failed.

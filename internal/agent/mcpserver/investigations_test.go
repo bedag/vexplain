@@ -20,9 +20,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
@@ -112,18 +114,27 @@ func writesAs(cfg *rest.Config, namespace string) func(*mcpservertest.Setup) {
 				previous(o)
 			}
 			o.Config, o.Mapper, o.InvestigationNamespace = cfg, cluster.mapper, namespace
+			o.Reader = liveInvestigations{o.Reader}
 		}
 	}
 }
 
-// investigationsOf makes a namespace of the test's own in the API server, where the SOC holds the role that may start
-// and stop Investigations, lets the SOC look values up, and serves vexplain-mcp writing as cfg's user into it.
-func investigationsOf(t *testing.T, cfg func() *rest.Config, prepare ...func(*mcpservertest.Setup)) (
-	*mcpservertest.Served, string) {
+// liveInvestigations lists the Investigations in the API server, where the tools write them, and reads everything
+// else as its Reader does.
+type liveInvestigations struct{ client.Reader }
+
+func (r liveInvestigations) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*triagev1alpha1.InvestigationList); ok {
+		return cluster.api.List(ctx, list, opts...)
+	}
+	return r.Reader.List(ctx, list, opts...)
+}
+
+// investigatorsIn makes the namespace in the API server, where the SOC holds the role that may start and stop
+// Investigations.
+func investigatorsIn(t *testing.T, namespace string) {
 	t.Helper()
 	api := apiServer(t)
-	namespace := flat(t)
-	namespace = namespace[:min(len(namespace), 63)]
 	require.NoError(t, api.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))
 	require.NoError(t, api.Create(t.Context(), &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: investigator},
@@ -134,6 +145,16 @@ func investigationsOf(t *testing.T, cfg func() *rest.Config, prepare ...func(*mc
 			triageGroup, "investigations", namespace, "")
 		return err == nil && ok
 	}, wait, tick)
+}
+
+// investigationsOf makes a namespace of the test's own in the API server, where the SOC holds the role that may start
+// and stop Investigations, lets the SOC look values up, and serves vexplain-mcp writing as cfg's user into it.
+func investigationsOf(t *testing.T, cfg func() *rest.Config, prepare ...func(*mcpservertest.Setup)) (
+	*mcpservertest.Served, string) {
+	t.Helper()
+	namespace := flat(t)
+	namespace = namespace[:min(len(namespace), 57)]
+	investigatorsIn(t, namespace)
 	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: soc}, lookupRights...)
 	return persons(t, append([]func(*mcpservertest.Setup){writesAs(cfg(), namespace)}, prepare...)...), namespace
 }
@@ -162,12 +183,12 @@ func askedFor(t *testing.T, session *mcp.ClientSession, tool string, args map[st
 	return result.InputRequests[confirmKey].(*mcp.ElicitParams).Message, result.RequestState
 }
 
-// answeredFor calls the tool with the arguments and the person's answer to the state, and returns the text of what it
+// answeredFor calls the tool with the arguments and the person's yes to the state, and returns the text of what it
 // answered, which must be no error.
-func answeredFor(t *testing.T, session *mcp.ClientSession, tool string, args map[string]any, action, state string) string {
+func answeredFor(t *testing.T, session *mcp.ClientSession, tool string, args map[string]any, state string) string {
 	t.Helper()
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args, RequestState: state,
-		InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: action}}})
+		InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: accept}}})
 	require.NoError(t, err)
 	require.False(t, result.NeedsInput())
 	require.Len(t, result.Content, 1)
@@ -211,12 +232,12 @@ func audited(t *testing.T) []auditEvent {
 // that found it, runs once, and carries the note.
 func TestStartAnInvestigationAsTheAnalyst(t *testing.T) {
 	s, namespace := investigationsOf(t, asMCP, open)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 	args := map[string]any{argValue: lookedUp, argNote: http2}
 
 	_, state := askedFor(t, session, startInvestigation, args)
 	require.Empty(t, investigationsIn(t, namespace), "the dry run and the question write nothing")
-	text := answeredFor(t, session, startInvestigation, args, "accept", state)
+	text := answeredFor(t, session, startInvestigation, args, state)
 
 	written := investigationsIn(t, namespace)
 	require.Len(t, written, 1)
@@ -254,7 +275,7 @@ func TestTheQuestionCountsWhatTheHubWouldPick(t *testing.T) {
 		c.Objects = append(c.Objects, ran("judged-1", true, 1000, 200), ran("judged-2", true, 3000, 400),
 			ran("judged-without-usage", true), ran("running", false, 5000, 5000))
 	})
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 
 	message, _ := askedFor(t, session, startInvestigation, map[string]any{argValue: lookedUp, argMaxCases: 2})
 	require.Equal(t, "Start an investigation in "+namespace+": up to 2 open cases of container-cves go to the model.\n"+
@@ -284,14 +305,14 @@ func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 			found(mcpservertest.Playbook, "sha256:0005", key, fleetv1alpha1.OutcomeFail, "web", now),
 			assessed("sha256:0005", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict), nil))
 	})
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 	args := map[string]any{"needsAction": immediate}
 
 	message, state := askedFor(t, session, startInvestigation, args)
 	require.Equal(t, "Start an investigation in "+namespace+": up to 1 open cases of container-cves go to the model.\n"+
 		"container-cves: 0 settled and 1 decided already; no earlier run counted its tokens.\n"+
 		"Note for the agent: none.", message)
-	answeredFor(t, session, startInvestigation, args, "accept", state)
+	answeredFor(t, session, startInvestigation, args, state)
 	written := investigationsIn(t, namespace)
 	require.Len(t, written, 1)
 	require.True(t, strings.HasPrefix(written[0].Name, "needs-action-immediate-"), written[0].Name)
@@ -302,7 +323,7 @@ func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 // Where rules have settled every case, nothing is started and nobody is asked: the answer is the lookup.
 func TestNothingOpenStartsNothing(t *testing.T) {
 	s, namespace := investigationsOf(t, asMCP, settledOnly)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 
 	got := answer(t, session, startInvestigation, map[string]any{argValue: lookedUp})
 	require.Equal(t, false, got["written"])
@@ -316,7 +337,7 @@ func TestNothingOpenStartsNothing(t *testing.T) {
 // A note is at most 500 characters, not bytes: a longer one is refused before anybody is asked.
 func TestANoteOfMoreThan500CharactersIsRefused(t *testing.T) {
 	s, namespace := investigationsOf(t, asMCP, open)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 
 	require.Contains(t, refused(t, session, startInvestigation,
 		map[string]any{argValue: lookedUp, argNote: strings.Repeat("é", 501)}), "schema")
@@ -328,7 +349,7 @@ func TestANoteOfMoreThan500CharactersIsRefused(t *testing.T) {
 // command, says why, and writes nothing.
 func TestWithoutTheComponentComesTheManifest(t *testing.T) {
 	s, namespace := investigationsOf(t, asBare, open)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 
 	got := answer(t, session, startInvestigation, map[string]any{argValue: lookedUp, argNote: http2})
 	require.Equal(t, false, got["written"])
@@ -338,7 +359,7 @@ func TestWithoutTheComponentComesTheManifest(t *testing.T) {
 		"context: " + http2, "type: Once"} {
 		require.Contains(t, manifest, part)
 	}
-	require.Contains(t, got["note"], "mcp-acts-for-people")
+	require.Contains(t, got["note"], "the component that lets vexplain-mcp act for people is missing")
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
@@ -375,19 +396,92 @@ func TestStopAnInvestigation(t *testing.T) {
 	require.NoError(t, s.Client.Create(t.Context(), cached))
 	require.NoError(t, s.Client.Get(t.Context(), client.ObjectKeyFromObject(cached), cached))
 	require.Equal(t, running.UID, cached.UID)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 	args := map[string]any{argNamespace: namespace, argName: running.Name}
 
 	message, state := askedFor(t, session, stopInvestigation, args)
 	require.True(t, strings.HasPrefix(message, "Stop the investigation "+namespace+"/brotli of container-cves"),
 		message)
 	require.Equal(t, triagev1alpha1.InvestigationEnabled, *investigationsIn(t, namespace)[0].Spec.State)
-	answeredFor(t, session, stopInvestigation, args, "accept", state)
+	first := answeredFor(t, session, stopInvestigation, args, state)
 
 	stopped := investigationsIn(t, namespace)[0]
 	require.Equal(t, triagev1alpha1.InvestigationDisabled, *stopped.Spec.State)
 	require.Equal(t, running.Spec.Context, stopped.Spec.Context)
 	require.Equal(t, running.Spec.MaxCases, stopped.Spec.MaxCases)
+
+	// Once the cache holds the stop, a repeat of the yes gets the first answer, not "stopped already".
+	cached.Spec.State = ptr.To(triagev1alpha1.InvestigationDisabled)
+	require.NoError(t, s.Client.Update(t.Context(), cached))
+	require.Equal(t, first, answeredFor(t, session, stopInvestigation, args, state))
+	require.Contains(t, refused(t, session, stopInvestigation, args), "stopped already")
+}
+
+// Two yeses to the same numbers, asked twice, start one Investigation: the one that the first wrote counts in the
+// question, so the second is asked again.
+func TestTwoYesesToTheSameNumbersStartOne(t *testing.T) {
+	s, namespace := investigationsOf(t, asMCP, open)
+	session := asks(t, s, alice, accept, "", nil)
+	args := map[string]any{argValue: lookedUp}
+	_, first := askedFor(t, session, startInvestigation, args)
+	s.Clock.SetTime(s.Clock.Now().Add(time.Second))
+	_, second := askedFor(t, session, startInvestigation, args)
+	require.NotEqual(t, first, second)
+
+	answeredFor(t, session, startInvestigation, args, first)
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: startInvestigation, Arguments: args,
+		RequestState: second, InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: accept}}})
+	require.NoError(t, err)
+	require.True(t, result.NeedsInput(), "the second yes is asked again")
+	require.Contains(t, result.InputRequests[confirmKey].(*mcp.ElicitParams).Message,
+		"1 such investigation exists already.")
+	require.Len(t, investigationsIn(t, namespace), 1)
+}
+
+// A yes holds for the whole start: an edit after it of any argument, also of the note's tail that the question
+// doesn't show or of maxCases where the count stays, asks again and writes nothing. A repeat of the yes as it was
+// writes once and gets the first answer.
+func TestAYesHoldsForTheWholeStart(t *testing.T) {
+	const other, otherValue = "other-cves", "CVE-2026-0010"
+	s, namespace := investigationsOf(t, asMCP, open, func(c *mcpservertest.Setup) {
+		second := c.Playbook.DeepCopy()
+		second.Name = other
+		c.Objects = append(c.Objects, second,
+			found(other, "sha256:0001", keyOf(lookedUp), fleetv1alpha1.OutcomeWarn, "web", nil))
+		c.Objects = append(c.Objects, warns("sha256:0006", otherValue, "web")...)
+	})
+	elsewhere := namespace + "-other"
+	investigatorsIn(t, elsewhere)
+	session := asks(t, s, alice, accept, "", nil)
+	note := strings.Repeat("a", 120)
+	asked := map[string]any{argValue: lookedUp, argPlaybook: mcpservertest.Playbook, argNote: note + "x",
+		argMaxCases: 50, argNamespace: namespace}
+	edit := func(key string, value any) map[string]any {
+		edited := maps.Clone(asked)
+		edited[key] = value
+		return edited
+	}
+
+	for name, edited := range map[string]map[string]any{
+		"the note's tail": edit(argNote, note+"y"),
+		"maxCases":        edit(argMaxCases, 49),
+		"the namespace":   edit(argNamespace, elsewhere),
+		"the playbook":    edit(argPlaybook, other),
+		"the value":       edit(argValue, otherValue),
+	} {
+		_, state := askedFor(t, session, startInvestigation, asked)
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: startInvestigation, Arguments: edited,
+			RequestState: state, InputResponses: mcp.InputResponseMap{confirmKey: &mcp.ElicitResult{Action: accept}}})
+		require.NoError(t, err, name)
+		require.True(t, result.NeedsInput(), "%s: asked again", name)
+		require.Empty(t, investigationsIn(t, namespace), name)
+		require.Empty(t, investigationsIn(t, elsewhere), name)
+	}
+
+	_, state := askedFor(t, session, startInvestigation, asked)
+	first := answeredFor(t, session, startInvestigation, asked, state)
+	require.Equal(t, first, answeredFor(t, session, startInvestigation, asked, state))
+	require.Len(t, investigationsIn(t, namespace), 1)
 }
 
 // get_investigation tells how far an Investigation is, with the Assessments that it handed out in short rows, and its

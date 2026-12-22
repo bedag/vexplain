@@ -42,6 +42,8 @@ const (
 	slowWrite = 200 * time.Millisecond
 	// confirmKey is the key of the question, and of the person's answer.
 	confirmKey = "confirm"
+	// accept is the person's yes.
+	accept = "accept"
 )
 
 // writes counts what the tool of writing wrote, and makes its writes fail after they wrote while failing is set.
@@ -144,7 +146,7 @@ func answered(t *testing.T, session *mcp.ClientSession, action, state string) (*
 // numbers, or twice at once; and it is the person's alone.
 func TestAYesWritesOnce(t *testing.T) {
 	s, writes := writing(t)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 
 	message, state := question(t, session)
 	require.Equal(t, "Start an investigation of 12 cases.\nWritten 0 times before.\n"+
@@ -153,26 +155,26 @@ func TestAYesWritesOnce(t *testing.T) {
 	s.Clock.SetTime(s.Clock.Now().Add(time.Second)) // the same question at the same time has the same state
 	_, before := question(t, session)
 
-	bob := asks(t, s, "idp:bob", "accept", "", nil)
-	result, _ := answered(t, bob, "accept", state)
+	bob := asks(t, s, "idp:bob", accept, "", nil)
+	result, _ := answered(t, bob, accept, state)
 	require.True(t, result.NeedsInput(), "bob's call with alice's yes asks bob")
 	require.Zero(t, writes.Load())
 
-	_, first := answered(t, session, "accept", state)
+	_, first := answered(t, session, accept, state)
 	require.JSONEq(t, `{"written": 1}`, first)
-	_, again := answered(t, session, "accept", state)
+	_, again := answered(t, session, accept, state)
 	require.Equal(t, first, again, "the repeat gets the first answer, though the write changed the question")
 	require.Equal(t, int32(1), writes.Load())
-	result, _ = answered(t, session, "accept", before)
+	result, _ = answered(t, session, accept, before)
 	require.True(t, result.NeedsInput(), "a yes to what has changed since is asked anew")
 	require.Equal(t, int32(1), writes.Load())
 
-	result, _ = answered(t, session, "accept", state[:10]+"\n"+state[10:])
+	result, _ = answered(t, session, accept, state[:10]+"\n"+state[10:])
 	require.True(t, result.NeedsInput(), "the yes with a line break in its state is no answer")
 	require.Equal(t, int32(1), writes.Load())
 
 	_, state = question(t, session)
-	results := answeredAtOnce(t, session, "accept", state, state)
+	results := answeredAtOnce(t, session, accept, state, state)
 	require.Equal(t, int32(2), writes.Load(), "two repeats at once write once")
 	require.Equal(t, results[0].Content, results[1].Content)
 	require.JSONEq(t, `{"written": 2}`, results[0].Content[0].(*mcp.TextContent).Text)
@@ -182,13 +184,13 @@ func TestAYesWritesOnce(t *testing.T) {
 // asked again, about what the first changed.
 func TestTwoYesesToOneQuestionWriteOnce(t *testing.T) {
 	s, writes := writing(t)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 	_, first := question(t, session)
 	s.Clock.SetTime(s.Clock.Now().Add(time.Second))
 	_, second := question(t, session)
 	require.NotEqual(t, first, second)
 
-	results := answeredAtOnce(t, session, "accept", first, second)
+	results := answeredAtOnce(t, session, accept, first, second)
 	require.Equal(t, int32(1), writes.Load())
 	asked := 0
 	for _, r := range results {
@@ -203,13 +205,13 @@ func TestTwoYesesToOneQuestionWriteOnce(t *testing.T) {
 func TestAFailedWriteIsAnsweredTheSameToARepeat(t *testing.T) {
 	s, writes := writing(t)
 	writes.failing.Store(true)
-	session := asks(t, s, alice, "accept", "", nil)
+	session := asks(t, s, alice, accept, "", nil)
 	_, state := question(t, session)
 
-	first, text := answered(t, session, "accept", state)
+	first, text := answered(t, session, accept, state)
 	require.True(t, first.IsError)
 	require.Contains(t, text, "the write 1 failed")
-	again, repeated := answered(t, session, "accept", state)
+	again, repeated := answered(t, session, accept, state)
 	require.True(t, again.IsError)
 	require.Equal(t, text, repeated)
 	require.Equal(t, int32(1), writes.Load(), "a failed write may have written: it isn't made twice")
@@ -224,7 +226,7 @@ func TestDeclinedAndClosedWriteNothing(t *testing.T) {
 		require.False(t, result.IsError, text)
 		require.Contains(t, text, "nothing was written")
 		require.Contains(t, text, "Don't ask again")
-		_, yes := answered(t, session, "accept", state)
+		_, yes := answered(t, session, accept, state)
 		require.Equal(t, text, yes, "a yes after a no with the same state")
 	}
 	require.Zero(t, writes.Load())
@@ -241,7 +243,7 @@ func TestANoToAChangedQuestionIsSpentToo(t *testing.T) {
 	require.Contains(t, text, "nothing was written")
 
 	writes.changed.Store(false)
-	_, yes := answered(t, session, "accept", state)
+	_, yes := answered(t, session, accept, state)
 	require.Equal(t, text, yes, "the same state with a yes, once the question is as asked again")
 	require.Zero(t, writes.Load())
 }
@@ -258,7 +260,7 @@ func TestAClientThatCantAskGetsTheManifest(t *testing.T) {
 	byURL := s.Connect(t, func() string { return token }, &mcp.ClientOptions{
 		Capabilities: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}},
 		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-			return &mcp.ElicitResult{Action: "accept"}, nil
+			return &mcp.ElicitResult{Action: accept}, nil
 		},
 	}, nil)
 	require.Equal(t, manifest, answer(t, byURL, writeTool, nil)["manifest"], "a client that asks by a URL alone")
@@ -268,7 +270,7 @@ func TestAClientThatCantAskGetsTheManifest(t *testing.T) {
 func TestAnOlderClientIsAskedToo(t *testing.T) {
 	s, writes := writing(t)
 	var asked []string
-	session := asks(t, s, alice, "accept", olderProtocol, func(request *mcp.ElicitRequest) {
+	session := asks(t, s, alice, accept, olderProtocol, func(request *mcp.ElicitRequest) {
 		asked = append(asked, request.Params.Message)
 	})
 	require.NotEmpty(t, session.ID(), "a client of an older protocol keeps a session")

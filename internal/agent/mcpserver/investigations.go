@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -89,9 +90,10 @@ const (
 const (
 	nothingOpen = "Nothing is open where the value is found, so nothing was started and nobody was asked. The " +
 		"lookup says where each case stands, and where vexplain can't tell."
-	notActedFor = "vexplain-mcp may not write in the person's name here, so nothing was written: an admin adds the " +
-		"component mcp-acts-for-people to the install of the hub, and Kubernetes never lets it act for the group " +
-		"system:masters. Show the person the manifest: if they want it, they apply it with the command, as themselves."
+	notActedFor = "The API server refused to let vexplain-mcp write in the person's name, so nothing was written: " +
+		"for example, the component that lets vexplain-mcp act for people is missing; the reason is in " +
+		"vexplain-mcp's log. Show the person the manifest: if they want it, they apply it with the command, as " +
+		"themselves."
 	noLongerOpen = "Nothing is open any more where the value is found, so nothing was started."
 )
 
@@ -213,6 +215,9 @@ type picked struct {
 	Decided    int
 	MeanTokens int64
 	Runs       int
+	// Existing counts the Investigations in the namespace with the same playbook and selector, so that a second yes to
+	// the same numbers, once the first has written, is asked again.
+	Existing int
 }
 
 // plannedStart is what start_investigation writes, and what it asks about.
@@ -249,29 +254,35 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 	if err != nil {
 		return nil, err
 	}
-	planned, lookedUp, err := s.planStart(ctx, args, namespace)
-	if err != nil {
-		return nil, err
-	}
-	if lookedUp != nil {
-		return struct {
-			Written bool   `json:"written"`
-			Note    string `json:"note"`
-			Lookup  any    `json:"lookup"`
-		}{Note: nothingOpen, Lookup: lookedUp}, nil
-	}
-	if refused, err := s.dryRun(ctx, func(opts ...client.CreateOption) error {
-		for _, inv := range planned.investigations {
-			if err := acting.Create(ctx, inv.DeepCopy(), opts...); err != nil {
-				return err
-			}
+	// A call that answers is planned, and refused, by the question alone, under the Asker's lock, so that a repeat of
+	// a spent answer gets that answer before anything that has changed since refuses it. Such a call carries no
+	// manifest for a client that can't ask, which never asked.
+	fresh := !answers(call)
+	var planned plannedStart
+	if fresh {
+		var lookedUp any
+		if planned, lookedUp, err = s.planStart(ctx, args, namespace); err != nil {
+			return nil, err
 		}
-		return nil
-	}, planned.manifest, startCommand); refused != nil || err != nil {
-		return refused, err
+		if lookedUp != nil {
+			return struct {
+				Written bool   `json:"written"`
+				Note    string `json:"note"`
+				Lookup  any    `json:"lookup"`
+			}{Note: nothingOpen, Lookup: lookedUp}, nil
+		}
+		if refused, err := s.dryRun(ctx, func(opts ...client.CreateOption) error {
+			for _, inv := range planned.investigations {
+				if err := acting.Create(ctx, inv.DeepCopy(), opts...); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, planned.manifest, startCommand); refused != nil || err != nil {
+			return refused, err
+		}
 	}
 	// The question is counted anew when the person's answer comes, so that the yes holds for what is written.
-	fresh := !answers(call)
 	question := func(ctx context.Context) (ask.Question, error) {
 		if fresh {
 			fresh = false
@@ -394,6 +405,13 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 	}
 	planned := plannedStart{namespace: namespace, note: args.Note}
 	maxCases := ptr.Deref(args.MaxCases, defaultMaxCases)
+	// Read without a cache: the Investigation that the last yes wrote must count at once.
+	var existing triagev1alpha1.InvestigationList
+	if len(found) > 0 {
+		if err := s.o.Reader.List(ctx, &existing, client.InNamespace(namespace)); err != nil {
+			return plannedStart{}, nil, s.unavailable(ctx, "list the Investigations of the namespace", err)
+		}
+	}
 	for _, w := range found {
 		var pb configv1alpha1.Playbook
 		if err := s.o.Client.Get(ctx, client.ObjectKey{Name: w.playbook}, &pb); err != nil {
@@ -430,9 +448,16 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 		if err != nil {
 			return plannedStart{}, nil, err
 		}
+		same := 0
+		for _, e := range existing.Items {
+			if e.Spec.PlaybookRef == inv.Spec.PlaybookRef &&
+				equality.Semantic.DeepEqual(e.Spec.ResultSelector, inv.Spec.ResultSelector) {
+				same++
+			}
+		}
 		planned.investigations = append(planned.investigations, inv)
 		planned.picks = append(planned.picks, picked{Playbook: w.playbook, ToModel: min(int(maxCases), len(chosen.Cases)),
-			Settled: w.settled, Decided: w.decided, MeanTokens: mean, Runs: runs})
+			Settled: w.settled, Decided: w.decided, MeanTokens: mean, Runs: runs, Existing: same})
 	}
 	if len(planned.investigations) == 0 {
 		if byValue != nil {
@@ -554,6 +579,10 @@ func timeOf(t *metav1.Time) int64 {
 // question returns what the person is asked before the Investigations are written: what is handed to the model, what
 // is settled or decided already with the tokens that a run takes, and the start of the note. A yes holds for the
 // manifest as it is written and for the numbers.
+//
+// shortcut: the manifest and the lines grow by each playbook in which the value is found, and aren't fitted to an
+// answer's 40,000 characters, nor to a client's window; cap the playbooks of one call when a value is found in more
+// than a few dozen.
 func (p plannedStart) question() ask.Question {
 	each := make([]string, 0, len(p.picks))
 	counts := make([]string, 0, len(p.picks))
@@ -567,8 +596,14 @@ func (p plannedStart) question() ask.Question {
 		if k.Runs > 0 {
 			tokens = fmt.Sprintf("a run took %d tokens on average, and one that fails is repeated", k.MeanTokens)
 		}
-		counts = append(counts, fmt.Sprintf("%s: %d settled and %d decided already; %s.", k.Playbook, k.Settled,
-			k.Decided, tokens))
+		count := fmt.Sprintf("%s: %d settled and %d decided already; %s.", k.Playbook, k.Settled, k.Decided, tokens)
+		switch {
+		case k.Existing == 1:
+			count += " 1 such investigation exists already."
+		case k.Existing > 1:
+			count += fmt.Sprintf(" %d such investigations exist already.", k.Existing)
+		}
+		counts = append(counts, count)
 	}
 	what := "Start an investigation"
 	if len(p.picks) > 1 {
@@ -680,30 +715,43 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 	if err != nil {
 		return nil, err
 	}
-	inv, err := s.investigation(ctx, namespace, args.Name)
-	if err != nil {
-		return nil, err
+	// The Investigation as it is now, which a stop is about: there is none to stop when it is gone or stopped.
+	stoppable := func(ctx context.Context) (*triagev1alpha1.Investigation, error) {
+		inv, err := s.investigation(ctx, namespace, args.Name)
+		if err != nil {
+			return nil, err
+		}
+		if ptr.Deref(inv.Spec.State, triagev1alpha1.InvestigationEnabled) == triagev1alpha1.InvestigationDisabled {
+			return nil, gateway.Refuse("the Investigation %s/%s is stopped already", namespace, args.Name)
+		}
+		return inv, nil
 	}
-	if ptr.Deref(inv.Spec.State, triagev1alpha1.InvestigationEnabled) == triagev1alpha1.InvestigationDisabled {
-		return nil, gateway.Refuse("the Investigation %s/%s is stopped already", namespace, args.Name)
-	}
-	patch := stopPatch(inv.UID)
-	command := fmt.Sprintf("kubectl patch investigations.%s %s -n %s --type merge -p '%s'", triageGroup, args.Name,
-		namespace, patch)
 	target := func() *triagev1alpha1.Investigation {
 		return &triagev1alpha1.Investigation{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: args.Name}}
 	}
-	if refused, err := s.dryRun(ctx, func(...client.CreateOption) error {
-		return acting.Patch(ctx, target(), client.RawPatch(types.MergePatchType, patch), client.DryRunAll)
-	}, string(patch), command); refused != nil || err != nil {
-		return refused, err
+	// As start_investigation's, a call that answers is refused by the question alone, after a spent answer.
+	var patch []byte
+	var command string
+	if !answers(call) {
+		inv, err := stoppable(ctx)
+		if err != nil {
+			return nil, err
+		}
+		patch = stopPatch(inv.UID)
+		command = fmt.Sprintf("kubectl patch investigations.%s %s -n %s --type merge -p '%s'", triageGroup,
+			args.Name, namespace, patch)
+		if refused, err := s.dryRun(ctx, func(...client.CreateOption) error {
+			return acting.Patch(ctx, target(), client.RawPatch(types.MergePatchType, patch), client.DryRunAll)
+		}, string(patch), command); refused != nil || err != nil {
+			return refused, err
+		}
 	}
 	question := func(ctx context.Context) (ask.Question, error) {
-		latest, err := s.investigation(ctx, namespace, args.Name)
+		inv, err := stoppable(ctx)
 		if err != nil {
 			return ask.Question{}, err
 		}
-		inv, patch = latest, stopPatch(latest.UID)
+		patch = stopPatch(inv.UID)
 		counts := ptr.Deref(inv.Status.Cases, triagev1alpha1.InvestigationCases{})
 		lines := [3]string{
 			fmt.Sprintf("Stop the investigation %s/%s of %s: its waiting cases leave the queue, and its running ones "+
@@ -712,8 +760,8 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 				ptr.Deref(counts.Running, 0), ptr.Deref(counts.Judged, 0)),
 			noteLine(ptr.Deref(inv.Spec.Context, "")),
 		}
-		return ask.Question{Lines: lines, About: fmt.Appendf(patch, "\n%s/%s\n%s\n%s", namespace, args.Name,
-			lines[0], lines[1])}, nil
+		return ask.Question{Lines: lines, About: fmt.Appendf(patch, "\n%s/%s\nstate %s\n%s\n%s", namespace,
+			args.Name, ptr.Deref(inv.Spec.State, ""), lines[0], lines[1])}, nil
 	}
 	write := func(ctx context.Context) (any, error) {
 		stopped := target()

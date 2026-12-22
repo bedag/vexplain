@@ -65,8 +65,8 @@ type spent struct {
 // The question is read again, the state checked and the write made one call at a time, so that what a write changes
 // is seen by the next. A state that isn't the caller's own for the tool, or is too old, is asked anew, so nobody's
 // answer is taken for another's. An answer counts once: what it led to is remembered, and a repeat of it, also one
-// after the write changed the question, gets that answer again. A no is spent whatever the question is now; a yes to a
-// changed question, unspent, asks anew.
+// after the write changed the question or a question can't be had any more, gets that answer again. A no is spent
+// whatever the question is now; a yes to a changed question, unspent, asks anew.
 func (s *Server) asking(ctx context.Context, request *mcp.CallToolRequest, who identity.Caller, tool string,
 	question func(context.Context) (ask.Question, error), manifest, command string,
 	write func(context.Context) (any, error)) (*mcp.CallToolResult, error) {
@@ -99,12 +99,14 @@ func answers(request *mcp.CallToolRequest) bool {
 func (s *Server) answered(ctx context.Context, state, action string, who identity.Caller, tool string,
 	question func(context.Context) (ask.Question, error), write func(context.Context) (any, error),
 ) (*mcp.CallToolResult, error) {
-	q, err := question(ctx)
-	if err != nil {
-		return nil, err
-	}
+	// A question that can't be had, such as one about what a spent yes has since changed, still lets the caller's own
+	// state find its first answer: the person and the tool are checked before what the question was about.
+	q, unasked := question(ctx)
 	checked := s.asker.Check(state, who, tool, q)
 	if errors.Is(checked, ask.ErrRefused) {
+		if unasked != nil {
+			return nil, unasked
+		}
 		return s.asks(who, tool, q), nil
 	}
 	if first, wasSpent := s.asker.Spent(state); wasSpent {
@@ -124,6 +126,9 @@ func (s *Server) answered(ctx context.Context, state, action string, who identit
 		result := s.result(ctx, unwritten{Note: declined}, nil)
 		s.asker.Spend(state, spent{result: *result})
 		return result, nil
+	}
+	if unasked != nil {
+		return nil, unasked
 	}
 	if checked != nil {
 		return s.asks(who, tool, q), nil
