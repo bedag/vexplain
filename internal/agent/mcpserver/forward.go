@@ -90,9 +90,10 @@ func (s *Server) forwarding(served []string, person bool) mcp.Middleware {
 }
 
 // forwardedTools returns the tools of the MCP servers of every AgentProfile whose runner the caller is, or for a
-// person of every Interactive one, each once, with the case added to its arguments. Which of them a case may use is its own profile's to say, and get_case says
-// it. A tool whose schema can't take the case, as one with an argument named case of its own, is left out and
-// logged, since it couldn't be called. The case tools are served whatever the MCP servers do.
+// person of every Interactive one, each once, with the case added to its arguments. Which of them a case may use is
+// its own profile's to say, and get_case says it. A tool whose schema can't take the case, as one with an argument
+// named case of its own, is left out and logged, since it couldn't be called. The case tools are served whatever the
+// MCP servers do.
 func (s *Server) forwardedTools(ctx context.Context, caller string, person bool) []*mcp.Tool {
 	log := logf.FromContext(ctx)
 	var list configv1alpha1.AgentProfileList
@@ -218,7 +219,13 @@ func (s *Server) forward(ctx context.Context, who identity.Caller, name string, 
 		if entry.ID, err = s.write(ctx, r, entry); err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("the call of %s failed, as %s records, and supports nothing: %s", name, entry.ID, entry.Error)
+		why := entry.Error
+		if r.interactive {
+			// A server words its error as it likes, and a person's agent reads it quoted.
+			quoted, _ := json.Marshal(quote(why)) // a text can't fail to marshal
+			why = string(quoted)
+		}
+		return nil, fmt.Errorf("the call of %s failed, as %s records, and supports nothing: %s", name, entry.ID, why)
 	}
 	budget := r.limits.ToolResultMaxTokens * 4
 	return s.show(r, entry, &budget), nil

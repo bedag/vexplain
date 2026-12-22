@@ -64,3 +64,19 @@ func ShortenTheWait(t interface{ Cleanup(func()) }, interval time.Duration) {
 	takePoll = interval
 	t.Cleanup(func() { takePoll = was })
 }
+
+// Take calls take_case for who with the Investigation, as the server does, for a test that ends the call's context
+// itself: the SDK's handler detaches a call from its HTTP request.
+func (s *Server) Take(ctx context.Context, who identity.Caller, namespace, name string) (any, error) {
+	var args takeArgs
+	raw, _ := json.Marshal(map[string]any{"investigation": map[string]string{"namespace": namespace, "name": name}})
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, err
+	}
+	return s.takeCase(ctx, who, "test", args)
+}
+
+// Return calls return_case for who, whoever the caller is.
+func (s *Server) Return(ctx context.Context, who identity.Caller, handle string) (any, error) {
+	return s.returnCase(ctx, who, handle)
+}

@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -131,10 +132,10 @@ func (s *Server) takingTools() []personTool {
 
 // mayWork returns nil when the caller may do both that working a case of an Investigation in the namespace takes:
 // create Investigations there, as the one that handed the case out was, and list the hub's evidence, since the agent
-// reads whatever the case holds. A refusal names each right that the caller lacks.
-func (s *Server) mayWork(ctx context.Context, who identity.Caller, namespace string) error {
+// reads whatever the case holds. A refusal names each right that the caller lacks, and the namespace when told is.
+func (s *Server) mayWork(ctx context.Context, who identity.Caller, namespace string, told bool) error {
 	missing, err := s.missing(ctx, who,
-		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace},
+		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace, untold: !told},
 		access{right: right{verbList, fleetGroup, evidences}})
 	if err != nil {
 		return err
@@ -178,8 +179,9 @@ func (s *Server) takeCase(ctx context.Context, who identity.Caller, clientName s
 			queued = append(queued, a)
 		}
 	}
-	// A case that the caller holds is answered again when it is named, or when nothing was read of it yet: a client
-	// that gave up waiting for the hand-out asks again, and gets the case it holds without knowing.
+	// A case that the caller holds is answered again when it is named, or while its run holds only what take_case
+	// wrote, its Start and the case: a client that gave up waiting asks again, and gets the case that its person holds
+	// without knowing, which the detached call may have handed over meanwhile.
 	for _, a := range held {
 		mine := t.named != nil && a.Name == t.named.Name
 		if ref := a.Status.InvestigationRef; t.named == nil && ref != nil && ref.UID == string(t.investigation.UID) {
@@ -187,7 +189,9 @@ func (s *Server) takeCase(ctx context.Context, who identity.Caller, clientName s
 			if err != nil {
 				return nil, s.unavailable(ctx, "read the ledger", err)
 			}
-			mine = len(entries) == 1
+			mine = !slices.ContainsFunc(entries, func(e ledger.Entry) bool {
+				return e.Tool != toolTakeCase && e.Tool != toolGetCase
+			})
 		}
 		if mine {
 			return s.serve(ctx, who, handleOf(a))
@@ -202,6 +206,28 @@ func (s *Server) takeCase(ctx context.Context, who identity.Caller, clientName s
 			"at a time. Go on with %s, or give one back with %s", places, t.profile.Name, strings.Join(handles, ", "),
 			toolReturnCase)
 	}
+	// A person holds one young Start at a time: one of an earlier call, whose client gave up, is waited on again.
+	now := s.o.Clock.Now()
+	starts := make(map[string]start, len(queued))
+	for _, a := range queued {
+		free, attempt, person, err := ledger.Starts(ctx, s.o.Ledger, a.Name, ptr.Deref(a.Status.Attempt, 0), now)
+		if err != nil {
+			return nil, s.unavailable(ctx, "read the ledger", err)
+		}
+		if person != who.Name {
+			starts[a.Name] = start{free: free, person: person}
+			continue
+		}
+		if t.named != nil && a.Name != t.named.Name {
+			return nil, gateway.Refuse("the caller's agent is taking the case %q already: call %s for it", a.Name,
+				toolTakeCase)
+		}
+		entries, err := s.o.Ledger.Entries(ctx, a.Name, attempt)
+		if err != nil {
+			return nil, s.unavailable(ctx, "read the ledger", err)
+		}
+		return s.handedOut(ctx, who, a, attempt, entries[0].Time)
+	}
 	if t.named == nil {
 		if queued, err = s.ordered(ctx, queued); err != nil {
 			return nil, err
@@ -213,7 +239,14 @@ func (s *Server) takeCase(ctx context.Context, who identity.Caller, clientName s
 		}
 		queued = queued[i : i+1]
 	}
-	return s.takeNext(ctx, who, clientName, t, queued)
+	return s.takeNext(ctx, who, clientName, t, queued, starts, now)
+}
+
+// start is what the runs of a waiting case after its attempt hold: the next attempt, free, and the person of a young
+// Start, "" for none.
+type start struct {
+	free   int32
+	person string
 }
 
 // taking is what a call of take_case takes from: the case named, nil for the next one, the Investigation, and its
@@ -238,6 +271,10 @@ func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs
 		if err := s.mayRead(ctx, who, []right{{verbList, fleetGroup, evidences}}, ""); err != nil {
 			return t, err
 		}
+		// A name that no object can have is never sent to the API server.
+		if len(validation.IsDNS1123Subdomain(args.Assessment)) > 0 {
+			return t, gateway.Refuse("there is no case %q", args.Assessment)
+		}
 		t.named = &triagev1alpha1.Assessment{}
 		switch err := s.o.Reader.Get(ctx, client.ObjectKey{Name: args.Assessment}, t.named); {
 		case apierrors.IsNotFound(err):
@@ -249,7 +286,8 @@ func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs
 		}
 		namespace, name = t.named.Status.InvestigationRef.Namespace, t.named.Status.InvestigationRef.Name
 	}
-	if err := s.mayWork(ctx, who, namespace); err != nil {
+	// Of a case named, a caller without the rights isn't told where its Investigation is.
+	if err := s.mayWork(ctx, who, namespace, t.named == nil); err != nil {
 		return t, err
 	}
 	t.investigation = &triagev1alpha1.Investigation{}
@@ -274,23 +312,12 @@ func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs
 // writes the Start of the case's next attempt, and waits for the hand-out. Of two callers that write it at once, the
 // second goes on to the next case.
 func (s *Server) takeNext(ctx context.Context, who identity.Caller, clientName string, t taking,
-	waitingCases []*triagev1alpha1.Assessment) (any, error) {
+	waitingCases []*triagev1alpha1.Assessment, starts map[string]start, now time.Time) (any, error) {
 	inv := t.investigation
-	now := s.o.Clock.Now()
 	var why error // why the first case that couldn't be handed over couldn't
 	for _, a := range waitingCases {
-		free, attempt, person, err := ledger.Starts(ctx, s.o.Ledger, a.Name, ptr.Deref(a.Status.Attempt, 0), now)
-		if err != nil {
-			return nil, s.unavailable(ctx, "read the ledger", err)
-		}
+		free, person := starts[a.Name].free, starts[a.Name].person
 		switch {
-		case person == who.Name:
-			// An earlier call of the caller's took it, and its client gave up waiting: this call waits on.
-			entries, err := s.o.Ledger.Entries(ctx, a.Name, attempt)
-			if err != nil {
-				return nil, s.unavailable(ctx, "read the ledger", err)
-			}
-			return s.handedOut(ctx, who, a, attempt, entries[0].Time)
 		case person != "" && t.named != nil:
 			return nil, gateway.Refuse("another person's agent is taking the case %q", a.Name)
 		case person != "":

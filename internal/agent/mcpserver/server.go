@@ -141,8 +141,8 @@ type runLocks struct {
 // another runner's case would wait behind that runner's calls, and learn from the wait that the case exists and is
 // being worked on, and its own calls would keep the runner waiting, up to the run's deadline. Every call that passes
 // the gate for a run has the same caller, the runner of the run's profile or the person whose agent took the case, so
-// the calls that must not cross still share a lock. What is left: two callers are both a run's runner only if the profile's runner is edited in the
-// middle of the run, and their calls then aren't serialised.
+// the calls that must not cross still share a lock. What is left: two callers are both a run's runner only if the
+// profile's runner is edited in the middle of the run, and their calls then aren't serialised.
 type runKey struct{ caller, handle string }
 
 // runLock is the lock of one run: a token that a call takes, and the calls that hold or wait for it, so that the lock

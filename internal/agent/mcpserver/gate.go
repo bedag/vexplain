@@ -164,7 +164,7 @@ func (s *Server) gate(ctx context.Context, who identity.Caller, handle string) (
 	// From here on the caller is the case's runner, and is told why its call is refused.
 	if r.interactive {
 		// A person's rights can go during a run, as their groups do: each call asks them anew, with the call's groups.
-		if err := s.mayWork(ctx, who, r.assessment.Status.InvestigationRef.Namespace); err != nil {
+		if err := s.mayWork(ctx, who, r.assessment.Status.InvestigationRef.Namespace, true); err != nil {
 			return nil, err
 		}
 	}

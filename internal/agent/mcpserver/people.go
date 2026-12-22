@@ -192,10 +192,11 @@ func (s *Server) mayRead(ctx context.Context, who identity.Caller, needs []right
 }
 
 // access is a right in a namespace, "" for a cluster-scoped resource or every namespace, to an object by name, "" for
-// every object.
+// every object. untold keeps the namespace out of a refusal.
 type access struct {
 	right
 	namespace, name string
+	untold          bool
 }
 
 // missing returns what of needs the API server says that the caller may not do, each as verb resource.group, and in
@@ -209,7 +210,7 @@ func (s *Server) missing(ctx context.Context, who identity.Caller, needs ...acce
 		}
 		if !allowed {
 			text := n.verb + " " + n.resource + "." + n.group
-			if n.namespace != "" {
+			if n.namespace != "" && !n.untold {
 				text += " in " + n.namespace
 			}
 			missing = append(missing, text)
