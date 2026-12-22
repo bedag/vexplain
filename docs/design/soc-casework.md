@@ -227,12 +227,13 @@ first that holds counts:
   What rules fail never hides among what they pass, nor behind a decision that a rule outranks for some of the
   workloads.
 - **`cannotTell` is in every answer,** also when the value is found nowhere **[call]**:
-  - `subjects`: those of the playbook that it couldn't judge, or only in part. They have a label of their own
+  - `subjects`: those of the playbook that it couldn't judge, or only in part, at most 20 groups. They have a label of
+    their own
     ([fleet view](fleet-view.md), section 7).
   - `collectorsAway`: each collector that is away and that the playbook depends on, with its cluster and since when. Its
     records feed a rule or the findings line, or say what runs. What is new there since then isn't in the answer. One
     that runs on the hub is away for every cluster. A cluster that the hub knows, and has heard no collector from yet,
-    stands there by itself.
+    stands there by itself. At most 50 are listed, with the number of the rest.
   - `looksOnlyAt`: the labels of the clusters and the namespaces that the playbook's `match` picks. This playbook judges
     nothing in the others.
   - `notReady`: why the playbook isn't Ready. It has no findings until it is ([data plane](data-plane.md), section 6.3),
@@ -286,7 +287,7 @@ and refuses any other. So the kube-apiserver checks the person's rights, and the
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: mcp-acts-for-people
+  name: vexplain-mcp-acts-for-people
 rules:
 - apiGroups: [authentication.k8s.io]            # for whoever is signed in
   resources: [users, groups]
@@ -308,10 +309,13 @@ rules:
   it constrained impersonation, and has it on by default since 1.36. Reading as a person, an admin's rights and the
   group `system:masters` are refused.
 - **No install binds it.** The component `config/components/mcp-acts-for-people` **[call]** does, which an admin adds to
-  their own install. Without it, the tools prepare the manifest and write nothing.
+  their own install. It copies the namespace of `vexplain-mcp`'s ServiceAccount into its binding, so an admin adds it in
+  an overlay above any that moves that namespace. Without it, the tools prepare the manifest and write nothing.
 - **`vexplain-mcp` never gets a right of its own to write these kinds.** A request without a person in it would run
   under that right. So it would fail open, and a test keeps it from ever being granted. A caller without a name is
   refused before that.
+- **What it writes, it writes in the person's name,** and that holds for Investigations and Verdicts. The ledger's
+  entries, such as the `Start` and those of the case tools, are `vexplain-mcp`'s own.
 - **It reads with its own account, as today,** after it has asked whether the person may. Reading in their name would
   hand it what the person may see and a model may not.
 - **What a stolen pod could do:** start Investigations and write Verdicts as anybody who may, and nothing else. The
@@ -340,15 +344,18 @@ sequenceDiagram
 - **Every write asks first,** with three lines that `vexplain-mcp` writes itself: what happens and to how many, what
   stands out, and the note or the reason. A client may show no more than three, cut at the window's width.
 - **The numbers are vexplain's,** counted when it asks, so they are right also where the model misunderstood.
-- **A dry run comes before the question,** so nobody is asked about what they may not do, or what the API refuses.
+- **A dry run comes before every question,** the first and each one that is asked again, so nobody is asked about what
+  they may not do, or what the API refuses.
 - **The yes holds for ten minutes,** for this person, this call and what the question was about: the numbers that it
   showed, the very cases and attempts of a Verdict, or the one object that goes. Equal numbers aren't enough for a
   Verdict, since other cases can hide behind them. All of it travels with the question as a state that `vexplain-mcp`
-  signs with a key of its process **[call]**. If something has changed meanwhile, it asks again, and so it does after a
+  signs with a key of its process **[call]**, over the three lines, the manifest and the numbers, together with the
+  person and the tool. If something has changed meanwhile, it asks again, and so it does after a
   restart.
 - **A yes is spent with the write** **[call]**. `vexplain-mcp` remembers for those ten minutes what each led to, and
   gives a client that repeats the call the same answer. So one yes never writes twice, also where its own write has
-  changed the numbers.
+  changed the numbers. A no is remembered as well, and so is a write that failed: a transient failure needs a new
+  question. Writes are made one at a time, and each question is read again under that order.
 - **Declined or closed, nothing is written,** and the answer tells the agent not to ask again by itself. The tools'
   descriptions say that the tool asks, so that the agent doesn't ask in the chat first.
 - **It isn't proof that a person read it.** "Accept" can be the button that Enter presses, and a client can be set up to
@@ -573,7 +580,8 @@ sequenceDiagram
   an entry of the ledger, the same check of the proposal, the same one repair, and an Assessment at its end.
   `vexplain-mcp` takes calls for the case from that person alone, until the time is up.
 - **`return_case` gives a case back before it is done,** such as at the end of the day **[call]**. It ends the run in
-  the ledger, as a submission does, and the case goes back into its queue at once. The same person's next `take_case`
+  the ledger, as a submission does, and the case goes back into its queue at once. Only a person's run can do that:
+  under any other runner a submission that says so holds no decision. The same person's next `take_case`
   passes over it, unless it names the case. An agent that can't judge a case says so with `submit_no_verdict` instead,
   which ends it.
 - **After the time limit the case goes back by itself.** Neither counts as a failure, so a case can't run out of
@@ -715,9 +723,10 @@ Six steps, each useful alone:
 3. **Signing in** (section 4): the provider's tokens in `internal/agent/identity`, the metadata, the settings, and the
    sessions for older clients, for which each tool takes the caller from its request. It needs nothing.
 4. **Writing in a person's name** (sections 6 and 7.2): the component, the two roles, the author policy with its
-   binding, the question, and the three tools for Investigations. **From this release on the hub's cluster needs
+   binding, the question, and the three tools for Investigations, which also ask for `list` on Investigations in the
+   namespace. **From this release on the hub's cluster needs
    Kubernetes 1.36.**
-5. **Deciding** (section 8).
+5. **Deciding** (section 8), for which `vexplain-mcp` may also `get` Verdicts.
 6. **A person's own agent** (section 9): the runner type; in the triage controller the hand-out to whoever took a case,
    the places of each person, a time limit and a return that count as no failure, and the end of waiting; the ledger's
    `Start`, with an operation that writes a run's first entry or fails; `take_case` and `return_case`, and the gate. The

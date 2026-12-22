@@ -33,10 +33,10 @@ envtest, Ginkgo for e2e on kind. No new dependency.
 | 1 | `feat/casework-answers` | An analyst's agent gets answers that fit its window, with text from others marked, and finds a package in an image's SBOM | The people's `query_evidence` is called `get_evidence`, and `list_assessments` returns short rows. `soc-reader` may read Investigations, Assessments and Verdicts |
 | 2 | `feat/casework-lookup` | "Where do we run CVE-2026-0001?", with what was decided and what vexplain can't tell, and the list of what needs action | `list_open_findings` is gone. `vexplain-mcp` may list and watch Rules and Spokes |
 | 3 | `feat/investigations-select-by-labels` | An Investigation of one vulnerability looks at its results alone, in less than a second where it took minutes | The Investigation's CRD gains `resultSelector`. Nothing else |
-| 4 | `feat/mcp-sign-in` | Analysts sign in at the company's identity provider, in the browser, and clients of an older protocol can be asked | Nothing until an admin sets `--authentication-config`. Then the Ingress has to pass `/.well-known/oauth-protected-resource/mcp` on |
-| 5 | `feat/mcp-acts-for-people` | An analyst starts, follows and stops Investigations from their client, after a yes, in their own name | **The hub's cluster needs Kubernetes 1.36:** the install brings a MutatingAdmissionPolicy and its binding, which an older API server refuses. The component `mcp-acts-for-people` stays off until an admin adds it. Two new roles |
-| 6 | `feat/mcp-verdicts` | An analyst decides from their client, and takes a decision back, after a yes, in their own name | Nothing more |
-| 7 | `feat/interactive-runner` | A site without a model has its cases assessed by its analysts' own agents | The AgentProfile's CRD gains the runner type `Interactive`, and the Assessment's status `takenBy`. The ledger gains the entry kind `Start` |
+| 4 | `feat/mcp-sign-in` | Analysts sign in at the company's identity provider, in the browser, and clients of an older protocol can be asked | Nothing until an admin sets `--authentication-config`. Then the Ingress has to pass `/.well-known/oauth-protected-resource/mcp` on. Clients of an older protocol get a session, with the file or without it |
+| 5 | `feat/mcp-acts-for-people` | An analyst starts, follows and stops Investigations from their client, after a yes, in their own name | **The hub's cluster needs Kubernetes 1.36:** the install brings a MutatingAdmissionPolicy and its binding, which an older API server refuses. The component `mcp-acts-for-people` stays off until an admin adds it. Two new roles. A person who starts an Investigation needs `list` on Investigations in its namespace as well |
+| 6 | `feat/mcp-verdicts` | An analyst decides from their client, and takes a decision back, after a yes, in their own name | `vexplain-mcp` may `get` Verdicts |
+| 7 | `feat/interactive-runner` | A site without a model has its cases assessed by its analysts' own agents | The AgentProfile's CRD gains the runner type `Interactive`, and the Assessment's status `takenBy`. The ledger gains the entry kind `Start`. Only a person's run can give a case back |
 
 - **The plan is written against the code once these are merged:** the fleet view's eight pull requests, of which #26 is
   open, what needs action, #27 to #29, and the metrics' five. This plan uses of them: the result labels
@@ -56,7 +56,9 @@ envtest, Ginkgo for e2e on kind. No new dependency.
 - **Section 14's first step is two pull requests,** since the answers' rules hold for every tool of PR 2 and are worth
   having alone.
 - **A case that is given back ends its run with a submission that says so,** `returned: true`. So the ledger takes no
-  entry after it, and the controller learns of it through the watch that it has for submissions.
+  entry after it, and the controller learns of it through the watch that it has for submissions. It counts only under a
+  person's run, whose Assessment has `takenBy`: under any other runner a submission holds no decision, and the case ends
+  without a verdict.
 - **The search of `get_evidence` reads a record after the type's withheld fields are taken out,** so that it can't tell
   whether a withheld value holds a text.
 - **A client is sent to a session by its request's header `Mcp-Protocol-Version`:** one of 2026-07-28 or later goes to
@@ -245,7 +247,8 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   the pairs where two hold: an agent's fail on a case that a rule fails as well is `Decided`; a proposal on a case whose
   results are now only waiting for evidence is `WaitingForEvidence`; an Assessment that is being deleted doesn't count.
 - [ ] **Step 2: Run it and see it fail:** `go test ./internal/agent/cases/ -run State`
-- [ ] **Step 3: Implement,** and `list_assessments` fills its rows' `state` with it.
+- [ ] **Step 3: Implement,** and `list_assessments` fills its rows' `state` with it. A row has a `state` only for a
+  caller who may also list results, which each row's state needs: one whose results can't be read has none.
 - [ ] **Step 4: Run it and see it pass,** `./internal/agent/...`
 - [ ] **Step 5: Commit**: `feat: say which state of a case holds`
 
@@ -310,22 +313,29 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   type Absence struct{ Collector, Cluster string; Since time.Time }
   // Absences returns the collectors that declare one of types and are away at now, as Away judges them.
   func (c *Catalog) Absences(types []string, now time.Time) []Absence
+  // Clusters returns the clusters that some collector's heartbeat comes from, sorted.
+  func (c *Catalog) Clusters() []string
   // TypesAbout returns the types that some collector declares about gk.
   func (c *Catalog) TypesAbout(gk schema.GroupKind) []string
   ```
 - Produces, in `playbook`: `func TypesOf(pb *configv1alpha1.Playbook, byName map[string]*configv1alpha1.Rule) []string`,
   the findings type and the types of every rule's inputs, sorted and once.
 - Produces, in `mcpserver`:
-  `Options.Collectors interface{ Absences(types []string) []catalog.Absence; TypesAbout(gk schema.GroupKind) []string }`,
-  which `evidence.Hub` implements with its catalog and clock.
+  `Options.Collectors interface{ Absences(types []string) ([]catalog.Absence, error); Clusters() ([]string, error);
+  TypesAbout(gk schema.GroupKind) []string }`,
+  which `evidence.Hub` implements with its catalog and clock. `Clusters` and `Absences` fail until the catalog has
+  synced, so that an answer never comes from part of it.
 - **`cannotTell`:**
   - `subjects`: the playbook's results labelled `fleet.vexplain.bedag.ch/finding: none` that aren't a pass, grouped by
     message, counting subjects;
   - `collectorsAway`: the absences of `TypesOf` and `TypesAbout(subject)`, and `{cluster}` alone for each Spoke of which
-    the catalog holds no heartbeat;
+    the catalog holds no heartbeat. It holds at most 50 entries, with the number of the rest in `collectorsAwayLeft`;
+    `subjects` holds at most 20.
+    Where `Absences` fails, the answer says so in a note and never gives an empty list, which would read as none away;
   - `looksOnlyAt`: `{clusters, namespaces}` from `spec.match`, each as `metav1.FormatLabelSelector` gives it, absent
     when unset;
-  - `notReady`: the playbook's `Ready` message, when it isn't `True`.
+  - `notReady`: the playbook's `Ready` message, when it isn't `True`. It and `looksOnlyAt`'s selectors are cut at 200
+    characters.
 - **It asks for no right of its own.** The markers of `vexplain-mcp` gain list and watch on `rules` and `spokes` of
   `config.vexplain.bedag.ch`.
 
@@ -351,10 +361,11 @@ envtest, Ginkgo for e2e on kind. No new dependency.
 
 **Interfaces:**
 - `find_cases` without a value lists the results labelled `fleet.vexplain.bedag.ch/needs-action` `Immediate`, then
-  `OutOfCycle`, of each playbook with a findings line, grouped by the value of the first field of its `findings.key`,
-  and within that by state. A group says its `urgencyRule`, and `assumed: true` when a result has
-  `urgencyMissingEvidence`. `cannotTell` stands beside each playbook.
-- It reads at most 10,000 results of `OutOfCycle`, and says `cut: true` past them.
+  `OutOfCycle`, of each playbook with a findings line, in groups of the urgency and the value of the first field of its
+  `findings.key`. It gives no state, which would take a read of each case. A group says its `rules`, the rules that
+  rated it, and `assumed: true` when a result has `urgencyMissingEvidence`. `cannotTell` stands beside each playbook.
+- It reads at most 10,000 results of `OutOfCycle`, and says `cut: true` past them. A playbook says `cut` as well when
+  its groups don't fit the answer.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestWithoutAValueComesWhatNeedsAction`: `Immediate` before `OutOfCycle`, grouped by CVE; an assumed urgency is
@@ -417,12 +428,17 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   // Selection is what an Investigation picks: its cases in the hub's order, and the reach of what it matched.
   type Selection struct{ Cases []cases.Case; Clusters, Namespaces, Resources int }
   // Select picks the open cases of pb that inv selects: with a resultSelector, the cases of the subjects of the results
-  // that it picks, each read whole by its subject; without one, every result of pb. Then pb's and inv's conditions.
+  // that it picks, each read whole by its playbook, subject and finding labels; without one, every result of pb. Then
+  // pb's and inv's conditions.
   func Select(ctx context.Context, hub client.Reader, reader evidence.Reader, pb *configv1alpha1.Playbook,
   	inv *triagev1alpha1.Investigation) (Selection, error)
   ```
-- A case is picked when one of its results matches the selector. Its other results are read by the label of its subject
-  and its playbook, so that a case keeps all its counts.
+- A case is picked when one of its results matches the selector. Its other results are read by the labels of its
+  playbook, subject and finding, never by the subject alone, so that a case keeps all its counts and no other finding's
+  results are read.
+- It exports `ReadCase`, which adds a case's results to its groups, `ConditionError`, for conditions that don't compile
+  or fail, which an edit of the Investigation or its playbook mends, and `SelectorError`, for a selector that doesn't
+  parse.
 
 - [ ] **Step 1: Move `select_test.go`'s tests** to the new package and see them pass unchanged.
 - [ ] **Step 2: Write the failing tests**
@@ -478,11 +494,10 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   `oidc.New(ctx, oidc.Options{JWTAuthenticator: jwt, CAContentProvider: …})` for each `jwt` entry.
 - A name or a group that starts with `system:` is refused. A token without a name is refused. A token whose issuer the
   file names goes to that entry alone; every other one to the TokenReview, as today.
-- The stand-in provider is an `httptest` TLS server with discovery and a JWKS, which signs with
-  `github.com/go-jose/go-jose/v4`, which `k8s.io/apiserver` brings already.
+- The stand-in provider is an `httptest` TLS server with discovery and a JWKS, which signs with `crypto/rsa`.
 
 - [ ] **Step 1: Write the failing tests**
-  - `TestAProvidersTokenSignsIn`: `keycloak:alice` with the group `keycloak:soc`.
+  - `TestAProvidersTokenSignsIn`: `idp:alice` with the group `idp:soc`, from the issuer `https://idp.example`.
   - `TestTokensThatAreRefused`: another issuer's key, another audience, an expired token, one without a name, a name
     `system:admin` from an expression.
   - `TestAFileWithoutAPrefixIsRefused`: username and groups each without a prefix.
@@ -528,14 +543,15 @@ envtest, Ginkgo for e2e on kind. No new dependency.
 **Interfaces:**
 - `Handler` serves a request whose `Mcp-Protocol-Version` is `2026-07-28` or later with
   `mcp.NewStreamableHTTPHandler(…, &mcp.StreamableHTTPOptions{Stateless: true})`, and any other with a second handler
-  that keeps sessions, idle for an hour at most.
+  that keeps sessions, idle for an hour at most. Which one serves doesn't depend on `--authentication-config`: every
+  client of an older protocol gets a session.
 - **Every tool takes the caller from its request,** with `auth.TokenInfoFromContext`, never from when its server was
   made. A session belongs to the caller who opened it.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestAnOlderClientGetsASession`: a client of `2025-06-18` gets `Mcp-Session-Id`, and its calls work.
   - `TestASessionChangesNoHands` (review focus 4): bob's token on alice's session is refused. Alice's renewed token
-    without the group `keycloak:soc` is refused on her next call.
+    without the group `idp:soc` is refused on her next call.
   - `TestASessionEndsAfterAnHourIdle`, with the fake clock where the library takes one, and else by its option.
 - [ ] **Step 2: Run them and see them fail**
 - [ ] **Step 3: Implement**
@@ -565,7 +581,7 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   - `TestNoRoleOfVexplainMCPWritesTriageKinds`: no rule of the roles of `vexplain-mcp`, with the component's in, grants
     create, update, patch or delete on `investigations` or `verdicts`.
   - `TestTheComponentActsForPeopleAlone` (`testenv.StartAPIServer`, RBAC on): with the component and the roles, alice in
-    `keycloak:soc` creates and patches an Investigation in `soc` and creates and deletes a Verdict, each as a dry run
+    `idp:soc` creates and patches an Investigation in `soc` and creates and deletes a Verdict, each as a dry run
     and for real, through `vexplain-mcp`'s account. Refused: another namespace, deleting an Investigation, patching a
     Verdict, reading anything as alice, the group `system:masters`, a ServiceAccount named with groups, and a request
     that names nobody. A ServiceAccount with the role may.
@@ -588,10 +604,12 @@ envtest, Ginkgo for e2e on kind. No new dependency.
 **Interfaces:**
 - Produces, in `ask`:
   ```go
-  // Question is what a person is asked: three lines, and what a yes is bound to, such as the cases, their attempts and
-  // the numbers that the lines show.
+  // Question is what a person is asked: three lines, and what a yes is bound to besides them, such as the cases, their
+  // attempts and the numbers that the lines show.
   type Question struct{ Lines [3]string; About []byte }
   // Asker signs a question's state with a key of its process, and remembers for ten minutes what each yes led to.
+  // Serially runs f while no other f of the Asker runs, so that a caller reads the question, checks the answer and
+  // writes without another write between.
   func NewAsker(clk clock.PassiveClock) *Asker
   func (a *Asker) State(who identity.Caller, tool string, q Question) string
   // Check returns ErrChanged when q isn't what was asked, and ErrRefused for a state that is forged, older than ten
@@ -600,17 +618,23 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   // Spent returns what the yes of state led to, and whether it was spent.
   func (a *Asker) Spent(state string) (answer any, spent bool)
   func (a *Asker) Spend(state string, answer any)
+  func (a *Asker) Serially(f func())
   ```
+  The state is signed over the three lines and `About`, the person with their groups, and the tool.
 - Produces, in `mcpserver`:
   ```go
-  // asking asks the person q, unless the request answers it, and then writes. A client that can't ask gets manifest and
-  // its command, and nothing is written.
+  // asking asks the person the question, unless the request answers it, and then writes. Before every question, the
+  // first and each one asked again, it tries the write with try, so that nobody is asked about what can't be written.
+  // A client that can't ask gets the tried manifest and its command, and nothing is written.
   func (s *Server) asking(ctx context.Context, request *mcp.CallToolRequest, who identity.Caller, tool string,
-  	q ask.Question, manifest string, write func(context.Context) (any, error)) (*mcp.CallToolResult, error)
+  	question func(context.Context) (ask.Question, error), try func(context.Context) (attempt, error),
+  	write func(context.Context) (any, error)) (*mcp.CallToolResult, error)
   ```
 - It returns `CallToolResult{RequestState, InputRequests: {"confirm": ElicitParams{Message: three lines}}}`; the answer
   is in `request.Params.InputResponses["confirm"]`. A client can't ask when its capabilities lack elicitation.
-- Declined or closed: nothing is written, and the answer says not to ask again by itself.
+- The question is read again under `Serially`, with `Check`, so that what one write changes is seen by the next.
+- Declined or closed: nothing is written, and the answer says not to ask again by itself. A no is spent for ten minutes
+  as a yes is, and so is a write that failed: a transient failure needs a new question.
 
 - [ ] **Step 1: Write the failing tests**
   - `ask_test.go`: a state checks for its person, tool and question; another `About`, another person, another tool, a
@@ -644,6 +668,12 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   settled or decided, and the mean tokens of the playbook's judged Assessments with usage; its third line is the start
   of the note, or `Note for the agent: none.` Where the profile's runner is `Interactive`, it says that people's agents
   take them (PR 7). A dry run comes first.
+- A call without a namespace, where `--investigation-namespace` is empty (its default), is refused, with the reason.
+  The question's counts are read live, and include the Investigations in the namespace that are alike, so that every
+  write changes what it shows.
+- **The rights it asks,** besides the person's: `start_investigation` also needs the reads of `find_cases` and `list` on
+  `investigations` in the namespace; `stop_investigation` needs `get`. An API server's refusal is worded in
+  `vexplain-mcp`'s own words, and its text goes to the log.
 - Nothing open: no write, and the answer is the lookup.
 - `get_investigation{namespace, name}`: its status and its Assessments in short rows.
 - `stop_investigation{namespace, name}`: asks, then patches `state: Disabled`.
@@ -651,7 +681,7 @@ envtest, Ginkgo for e2e on kind. No new dependency.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestStartAnInvestigationAsTheAnalyst`: after the yes, the Investigation is in `soc` with
-    `triage.vexplain.bedag.ch/author: keycloak:alice`, and the API server's audit names `vexplain-mcp` beside her.
+    `triage.vexplain.bedag.ch/author: idp:alice`, and the API server's audit names `vexplain-mcp` beside her.
   - `TestTheQuestionCountsWhatTheHubWouldPick`: the numbers of the fixture, and the mean tokens.
   - `TestNothingOpenStartsNothing`, `TestANoteOfMoreThan500CharactersIsRefused`.
   - `TestWithoutTheComponentComesTheManifest`, `TestSomebodyWithoutTheRoleIsNotAsked`.
@@ -786,10 +816,14 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   `Waits for a person's agent.`
 - **A `Start` entry** of an attempt after the case's `status.attempt`, younger than a minute, hands the case to the
   person that it names, while that person has fewer than `maxConcurrentCases` running: `attempt`, `startTime`, the
-  reason `Running`, `takenBy`. Otherwise it counts for nothing.
+  reason `Running`, `takenBy`. A person's place is a case of that profile that is `Running`, holds the ledger's
+  finalizer, and whose `takenBy` is the person. Otherwise it counts for nothing. The controller and
+  `take_case` read the Starts through one function, `ledger.Starts`, which gives the next free run and the person of a
+  young Start.
 - **Back into the queue, without a failure:** a submission with `returned`, and the time limit; `takenBy` is cleared.
-- **The end of waiting:** a queued case of such a profile that is no longer open, and not only waiting for evidence, is
-  withdrawn when its Investigation is next looked at.
+- **The end of waiting:** a queued case of such a profile that is no longer open, with none of its results a warn any
+  more, is withdrawn when its Investigation is next looked at. So an outage of the findings collector withdraws nothing.
+  A submission already in the ledger at the deadline is recorded.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestAStartHandsTheCaseToItsPerson`, `TestAnOldStartCountsForNothing`.
@@ -819,9 +853,13 @@ envtest, Ginkgo for e2e on kind. No new dependency.
   only a `Start` younger than a minute is taken. It writes the `Start` with `ledger.Begin`, with the person and the
   client's name from its handshake, and waits up to a minute for the hand-out. It answers with the handle and what
   `get_case` gives.
+- A person who asks again gets the case that they hold, while its run holds only `take_case` and `get_case` entries.
+  A case that another person's agent is taking, or whose evidence can't be handed over now, is passed over.
 - It passes over a case whose last run that person gave back, unless they name it. A person without a free place is told
   which cases they have.
-- `return_case{handle}`: ends the run with `Submission{Returned: true}`.
+- `return_case{handle}`: ends the run with `Submission{Returned: true}`. A case given back loses its earlier run from
+  the Assessment's status; the ledger keeps it.
+- Errors that the tools forward are quoted for a person. The refusal of the named form leaves out the namespace.
 - `find_cases` without a value says how many cases wait for a person's agent.
 - `take_case` and `return_case` are offered only while an AgentProfile of type `Interactive` exists, as the case tools
   for a person are.
