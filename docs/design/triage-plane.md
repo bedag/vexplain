@@ -350,6 +350,7 @@ status:
     message: "Checked against Debian's advisory: 1.0.9-2+deb12u2 holds the fix."
     properties: {vex.status: not_affected, vex.justification: vulnerable_code_not_present}
   agentProfile: default
+  # takenBy: idp:alice                          # the person whose agent took the case, under an Interactive profile
   model: "…"
   usage: {steps: 5, inputTokens: 14200, outputTokens: 1850, durationSeconds: 42}
 ```
@@ -547,7 +548,7 @@ data:
 
   | The Assessment | `state` | `outcome` | `message` | More properties |
   |---|---|---|---|---|
-  | queued or running | `Investigating` | `""` | that the agent investigates the case | |
+  | queued or running | `Investigating` | `""` | that the agent investigates the case, or, while its `Ready` message is "Waits for a person's agent.", that it waits for one | |
   | `InForce`, reason `ProposedFail` | `Decided` | `Fail` | the proposal's | `triage.decided-by: Agent`, and the proposal's properties |
   | `InForce`, reason `Verdict` | `Decided` | the Verdict's | the Verdict's | `triage.decided-by: Verdict`, `triage.verdict`, `triage.proposal` when there is a proposal, and the properties that count (section 9) |
   | `AwaitingVerdict` | `AwaitingVerdict` | `""` | the proposal's | `triage.proposal` |
@@ -685,8 +686,9 @@ spec:
 
 ## 11. `vexplain-mcp`
 
-`vexplain-mcp` speaks MCP over HTTPS, in the protocol's stateless form, and keeps no state of its own: everything it
-knows is in the Kubernetes API and the hub API server. V1 runs one replica, as the owner accepted on 2026-12-07: it
+`vexplain-mcp` speaks MCP over HTTPS, in the protocol's stateless form, and keeps no state of its own but the sessions
+of people's clients that speak an older protocol, and for ten minutes what a person's yes led to: everything else that
+it knows is in the Kubernetes API and the hub API server. V1 runs one replica, as the owner accepted on 2026-12-07: it
 lets one call of a run through at a time with a lock in its process. More replicas, for availability, come once the
 calls of a run are serialised across replicas, by a lease per run or by sending each run's calls to one replica.
 
@@ -696,13 +698,13 @@ It has one endpoint, `/mcp`, as MCP servers usually do. Every call carries a tok
 | Caller | Gets |
 |---|---|
 | A runner | The case tools below, and the tools of its profile's MCP servers, for the cases that were handed to it |
-| A person, or a person's assistant | A read-only view: a lookup of a vulnerability by its value (`find_cases`: the states of its cases, and what the answer can't tell), the list of what needs action, evidence, Assessments, Verdicts and a case's ledger, with records and ledger entries shown without the fields that a type withholds, as the agent sees them; kubectl shows them whole. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. Never the MCP servers' tools, whose credentials aren't the caller's |
+| A person, or a person's assistant | What [the SOC's casework](soc-casework.md) describes: looking up cases, evidence, Assessments, Verdicts and a case's ledger; starting and stopping Investigations, and deciding, once the person said yes in their client; and the case tools, with the MCP servers' tools, for a case that they took. Records and ledger entries come without the fields that a type withholds, as the agent sees them; kubectl shows them whole. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. What it writes, it writes in the person's name |
 
 **Every case tool names its case,** by the handle that the A2A message gave: the Assessment's name, the first eight hex
 digits of its UID and the attempt, in one string, `<name>.<uid>.<attempt>`, so that an Assessment that is deleted and
 created again never shares a handle with the old one. A hand-out takes an attempt above every attempt that the case's
 ledger holds. vexplain's runner sets that argument itself, so its model never chooses a case. `vexplain-mcp` takes a call only when the case is running, the call belongs to its current
-hand-out, the deadline hasn't passed and the caller is that case's runner **[call]**.
+hand-out, the deadline hasn't passed and the caller is that case's runner **[call]**, or the person who took it.
 
 | Tool | Does |
 |---|---|
@@ -803,6 +805,16 @@ the check of a proposal reads it, and a reviewer reads it to see what a proposal
   record that is larger without its details can't be given to a case, and a tool's answer that is larger is an error.
 - **Entries are written once.** `vexplain-mcp` alone may create them, and nobody may change them. RBAC decides who
   reads them.
+- **The run of a person's agent starts with an entry that says who took the case:** the kind `Start`, written by
+  `take_case` as the entry `ev-1` of its attempt, with the output `{"person": …, "client": …}`. The hub API server
+  takes a `Start` only as `ev-1`, and only a `Start` carries the label `fleet.vexplain.bedag.ch/start`. An entry's name
+  is its lock, so of two agents that write the first entry of one attempt, the second is refused.
+- **A `Start` stands for a minute.** The triage controller and `vexplain-mcp` read it alike: the runs after the
+  Assessment's attempt, one after the other up to the first empty one, and the latest `Start` among them that is
+  younger than a minute takes the case. Each stale `Start` costs one more read. The minute compares the time that
+  `vexplain-mcp` wrote with the controller's clock, so the two clocks must be kept in step: a controller whose clock is
+  behind can hand the case out after `take_case` gave up, and the case then holds a place of that person's until the
+  profile's time is up, unless their next `take_case` picks it up.
 - **A run's last entry is its submission,** and that is how vexplain knows that a runner is done. The triage
   controller watches the hub API server for submissions, as it watches results, and reads the outcome from there. So
   the ledger is the one source for how a run ended, whatever the runner reports.
@@ -824,7 +836,7 @@ metadata:
   name: default
 spec:
   runner:
-    type: Builtin                               # Builtin | External
+    type: Builtin                               # Builtin | External | Interactive
     builtin:
       modelRef: {name: default}
     # external:
@@ -873,8 +885,9 @@ spec:
 - **A case handed out again is a new attempt.** `vexplain-mcp` takes calls for the current attempt alone, so a runner
   that was given up on can no longer submit.
 - **The deadline and the concurrency are the hub's,** and hold for every runner. The triage controller hands out at
-  most `maxConcurrentCases` of a profile at a time; the rest wait as `Queued`, and a case's deadline starts when it
-  is handed out. Steps, tokens and compaction are the runner's own.
+  most `maxConcurrentCases` of a profile at a time, or of each person where the cases go to people's own agents; the
+  rest wait as `Queued`, and a case's deadline starts when it is handed out. Steps, tokens and compaction are the
+  runner's own.
 - **The agent can be disabled:** `OperatorConfig.spec.agent.state: Disabled` stops every hand-out, cancels the running
   cases and makes `vexplain-mcp` refuse case calls. Investigations report the reason `AgentDisabled`, and still count
   what they match.
@@ -900,6 +913,29 @@ V1 is built as the standards say, and tested against a stand-in agent. Two thing
 which waits for the owner's word after the build: which identity such an agent presents to `vexplain-mcp`, and whether
 its model names its case reliably, since there the model fills in the case's name. `vexplain-mcp` holds either way: a
 proposal can cite only its own case's ledger.
+
+**A person's own agent** works the cases of a profile whose runner is `Interactive`. The triage controller sends such a
+case to nobody: it stays in its queue, and the first agent that takes it through `vexplain-mcp` has it until it
+submits, gives it back or runs out of the profile's time. As built:
+
+- **The hand-out.** For a queued case with a young `Start` (section 13), whose person holds fewer running cases of the
+  profile than `maxConcurrentCases`, the controller writes the run as for any runner, at the `Start`'s attempt and
+  not at the next one after the last: the attempt, its start, the reason `Running` with the message "Attempt N is
+  taken by a person's agent.", and the person in `status.takenBy`. It sends nothing. A case without such a `Start`, or
+  whose person has no place left, is `Queued` with the message "Waits for a person's agent.", which the triage
+  collector turns into a report's message that the case waits for a person's agent. Every other hand-out leaves
+  `takenBy` empty.
+- **The way back.** A submission of `return_case`, which says that it gives the case back, and the deadline put a
+  person's case into its queue again. Both clear its start, its task and `takenBy`, and keep its attempt and its failed
+  hand-outs, so neither counts as a failure. Under any other runner such a submission is the runner's error.
+- **The earlier run.** A hand-out clears what the status held of the run before it, as it does for every runner. So a
+  case that was taken and given back no longer shows an earlier judged run in its status; the ledger keeps that run.
+  While the case is queued, nothing of it counts anyway, which errs towards caution.
+- **The end of waiting.** When the controller looks at an Investigation of such a profile, it withdraws each of its
+  queued cases that the Investigation no longer selects and that doesn't wait for evidence.
+- **Quoting.** For a person's run, the case tools quote what others wrote, as `{"quoted": …}`: the finding, the records'
+  data, search matches, the Investigation's note and what the MCP servers' tools return, since a person's agent may run
+  commands. The ledger keeps the outputs as they are, so the hash of a case's input doesn't change.
 
 ## 15. MCP servers
 

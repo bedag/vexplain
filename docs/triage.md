@@ -124,12 +124,12 @@ kubectl apply -f config/samples/config_v1alpha1_modelconfig.yaml
   stops by. The reasons of a profile that is not ready are `InstructionsMissing`, `ModelConfigMissing` and
   `ContextWindowUnknown`. Keep the profile's limits within the window: vexplain doesn't check that they fit.
 - **The limits** bound the agent's work. `maxConcurrentCases` and `timeoutSeconds` are the hub's and hold for every
-  runner: at most so many cases of a profile run at a time, and the rest wait as `Queued`; a case's deadline starts
-  when it is handed out. The others are vexplain's runner's: model calls with tools (`maxSteps`), tokens in all
-  (`maxTokens`), the budget for the last call at a limit (`reservedTokens`), and how much of a tool result and of the
-  case the model sees. Above `compaction.triggerPercent` of the window, older tool results are replaced by one line
-  that names the entry, in the request alone. A run that hits a limit asks for no verdict, with the limit as the
-  reason, and never guesses.
+  runner: at most so many cases of a profile run at a time, or of each person where the profile leaves its cases to
+  people's agents, and the rest wait as `Queued`; a case's deadline starts when it is handed out. The others are
+  vexplain's runner's: model calls with tools (`maxSteps`), tokens in all (`maxTokens`), the budget for the last call
+  at a limit (`reservedTokens`), and how much of a tool result and of the case the model sees. Above
+  `compaction.triggerPercent` of the window, older tool results are replaced by one line that names the entry, in the
+  request alone. A run that hits a limit asks for no verdict, with the limit as the reason, and never guesses.
 
 ## Ask for an investigation
 
@@ -258,10 +258,10 @@ kubectl get ledgerentries.fleet.vexplain.bedag.ch \
   -l fleet.vexplain.bedag.ch/assessment=$digest,fleet.vexplain.bedag.ch/attempt=1
 ```
 
-- **An entry** holds its `id` in the run (`ev-1`, `ev-2`, …), its `entryKind` (`Evidence`, a record of the hub; `ToolResult`;
-  `Context`, which supports no pass; or `Submission`), the tool and its arguments, whether the call succeeded, how long
-  it took, and the whole output. For a record, it also holds the envelope: type, source, cluster, subject, time,
-  coverage, and when the record went stale.
+- **An entry** holds its `id` in the run (`ev-1`, `ev-2`, …), its `entryKind` (`Evidence`, a record of the hub;
+  `ToolResult`; `Context`, which supports no pass; `Submission`; or `Start`, who took a case for their own agent), the
+  tool and its arguments, whether the call succeeded, how long it took, and the whole output. For a record, it also
+  holds the envelope: type, source, cluster, subject, time, coverage, and when the record went stale.
 - **An entry's name is its Assessment's name, the attempt and the entry's number, zero-padded,** so
   `kubectl get ledgerentries` lists a run in order. Past attempt 999 or entry 9999 the listing is off, so read a run's
   order from the entries' `id`, as the `get_ledger` tool of the [people's view](#reach-vexplain-mcp-from-outside) gives it.
@@ -520,7 +520,7 @@ Each case in the record has a `state`, an `outcome`, which is what counts and is
 
 | The Assessment | `state` | `outcome` | `message` |
 |---|---|---|---|
-| queued or running | `Investigating` | `""` | that the agent investigates the case |
+| queued or running | `Investigating` | `""` | that the agent investigates the case, or that it waits for a person's agent |
 | `InForce`, reason `ProposedFail` | `Decided` | `Fail` | the proposal's |
 | `InForce`, reason `Verdict` | `Decided` | the Verdict's | the Verdict's |
 | `AwaitingVerdict` | `AwaitingVerdict` | `""` | the proposal's |
@@ -679,8 +679,9 @@ since that server asks its callers for nothing.
 - **Its status** lists the tools that the server offers. `Ready` is False with `HeaderSecretNotLabelled` when a header's
   Secret doesn't exist, lacks the label or holds no value, `Unreachable` when the server doesn't answer, and
   `ToolNotOffered` when it lacks a tool that the MCPServer allows. `kubectl get mcpservers` shows the state.
-- **A profile lets the agent use it:** `mcpServers: [{name: tickets, toolNames: [lookup]}]`. A person's assistant never
-  gets an MCP server's tools, whose credentials aren't the caller's.
+- **A profile lets the agent use it:** `mcpServers: [{name: tickets, toolNames: [lookup]}]`. A person's agent calls an
+  MCP server's tools only for a case of such a profile that it took ([work cases with your own
+  agent](#work-cases-with-your-own-agent)), under the same check of addresses: the credentials aren't the caller's.
 - **A fetched address must come from the case.** `addressArguments` names the arguments that hold an address, and
   `vexplain-mcp` passes such a call on only when the same address, character for character, appears in an `Evidence`
   entry of the run: the finding, or a record that the agent was given or read. A model can't send the tool to an
@@ -773,7 +774,8 @@ and each tool asks the API server whether the caller may read what the tool read
 allow with kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from
 the model, the same as the agent sees them, since a person's client may be an assistant on a model of its own;
 `kubectl` shows them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output,
-and says why. Every caller is given all of these tools. `get_investigation` reads as the others do.
+and says why. Every caller is given all of these tools, and while a profile of type `Interactive` exists, also those
+that [work a case with their own agent](#work-cases-with-your-own-agent). `get_investigation` reads as the others do.
 `start_investigation`, `stop_investigation`, `record_verdict` and `withdraw_verdict` write in a person's name only once
 an admin
 [lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer with the manifest and
@@ -914,6 +916,126 @@ answer holds the manifest with the command that applies it.
 annotation until it next changes, and from then on says `unknown`.
 - **The hub's cluster needs Kubernetes 1.36,** for the limited right to act for people and for the admission policy.
   The spokes' clusters don't.
+
+## Work cases with your own agent
+
+Not every site can run a model or has a key for one, while its analysts may have an agent of their own. A playbook can
+leave its cases to them. Such a case waits in its queue until an analyst's agent takes it through `vexplain-mcp`, and
+from there it is a run like any other: the same case tools, the same ledger, the same check of the proposal, and an
+Assessment that a Verdict decides.
+
+```mermaid
+sequenceDiagram
+  participant A as The analyst's agent
+  participant M as vexplain-mcp
+  participant L as Ledger
+  participant TC as Triage controller
+  TC->>TC: leaves the case in its queue
+  A->>M: take_case
+  M->>L: the run's first entry: who takes it
+  L-->>TC: somebody takes it
+  TC->>TC: hands it out to that person
+  M-->>A: the case, its evidence and its instructions
+  A->>M: the case tools, then submit_proposal
+  L-->>TC: the submission
+```
+
+### Leave a playbook's cases to people
+
+Give the playbook an AgentProfile whose runner is `Interactive`, and name it in `triage.agentProfileRef`. So you decide
+it for each playbook: one playbook's cases go to a model, another's to people.
+
+```yaml
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: AgentProfile
+metadata:
+  name: analysts
+spec:
+  runner:
+    type: Interactive                 # no settings, and no model
+  mcpServers:
+  - {name: advisories, toolNames: [fetch]}
+  limits:
+    timeoutSeconds: 3600              # then the case waits for somebody else
+    maxConcurrentCases: 5             # how many one person has at a time
+```
+
+- **The profile needs no ModelConfig.** It is `Ready` once its instructions exist, if it names a ConfigMap for them.
+- **`maxConcurrentCases` bounds each person,** not the profile, and is 2 by default: there is no model of the site's to
+  protect. A laptop that is closed over a case holds a place of its owner's, and nobody else waits for it.
+- **`timeoutSeconds` gives the case back by itself.** Past it, the case waits in its queue again. Neither that nor a
+  case given back counts as a failed hand-out, so a case never runs out of attempts because people went home. The
+  limits of vexplain's runner, such as `maxSteps` and `maxTokens`, mean nothing here.
+- **The person needs two rights,** which `vexplain-mcp` asks again at every call for the case: to create
+  Investigations in the namespace of the Investigation that queued the case, as `vexplain-soc-investigator` grants,
+  and to list the hub's evidence, as `vexplain-hub-soc-reader` grants. `vexplain-mcp` gets no new right, and taking a
+  case asks no yes: the Investigation had its yes, and the Verdict has its own.
+- **The switch stops people's agents too:** `spec.agent.state: Disabled` ([switch the agent off](#switch-the-agent-off))
+  gives their cases back and refuses new takes. A site without a model leaves it at `Enabled`, its default.
+- **Keep the clocks of the hub's manager and of `vexplain-mcp` in step.** A take stands for a minute: `vexplain-mcp`
+  writes its time, and the triage controller hands the case out only while it is younger than a minute by its own
+  clock. A controller whose clock is behind can hand a case out after the person's `take_case` gave up on it. The case
+  then holds a place of theirs until the profile's time is up, unless their next `take_case` picks it up.
+
+**Before you turn it on:**
+
+- **Somebody has to be there.** Cases move only while an analyst's agent works on them, so a schedule over hundreds of
+  cases still needs a model of the site's.
+- **The evidence goes where the analyst's agent runs,** under the analyst's own contract with its provider, as it does
+  with every lookup. Some providers train on what personal plans send, unless the person turned it off.
+- **An analyst's agent can do more than vexplain's.** It may run commands on their machine while it reads advisories,
+  package names and proposals that others wrote. `vexplain-mcp` quotes such text, and that stops no attack by itself.
+  Advise the analysts to work cases in a session with vexplain's tools alone.
+
+### Take a case
+
+The analyst signs in from their client ([let analysts sign in](#let-analysts-sign-in)). While a profile of type
+`Interactive` exists, `vexplain-mcp` gives every person `take_case`, `return_case`, the case tools and the tools of
+those profiles' MCP servers, besides the people's tools.
+
+1. **Find the cases that wait.** `find_cases` without a value counts them in `waitingForPeople`. An analyst starts an
+   Investigation of the playbook as for any other ([from their client](#let-vexplain-mcp-act-for-people)), and
+   `get_investigation` lists its Assessments. A case that waits for a person's agent is `Queued`, with the message
+   "Waits for a person's agent."
+2. **Take one.** `take_case` takes the next case of an Investigation, in the hub's order, or one by the name of its
+   Assessment:
+
+   ```json
+   {"investigation": {"namespace": "team-a", "name": "cve-2026-0001"}}
+   ```
+
+   ```json
+   {"assessment": "container-cves-<digest>"}
+   ```
+
+   It waits up to a minute until the triage controller has handed the case to the person, and answers what `get_case`
+   gives, with the case's `handle`: the finding, the records that the case includes, the instructions, the limits and
+   the `deadline`.
+3. **Work it** with the case tools, each with `case` set to the handle: `query_evidence`, `search_evidence`,
+   `read_evidence`, and the tools of the profile's MCP servers, such as `advisories__fetch`. Every answer is an entry
+   of the ledger, with its ID, such as `ev-3`.
+4. **End it** with `submit_proposal`, whose claims cite the entries that they rest on, such as the SBOM's. It is checked
+   as any proposal: one that the check refuses comes back once with what it lacks. An agent that can't judge the case
+   says so with `submit_no_verdict`. To stop before the end, such as at the end of the day, give the case back with
+   `return_case`.
+
+- **Only the person who took the case** can call tools for it, and only until its deadline.
+- **`take_case` passes over** a case that another person's agent is taking, one that the caller gave back unless it
+  names the case, and one whose evidence isn't whole now. Of two agents that take the same case at the same moment, one
+  gets it and the other gets the next. A call that ends before the hand-out is made again, and then answers the case
+  once it is the caller's.
+- **Whoever has no free place** is told which cases they hold, to go on with them or to give one back.
+- **Text that others wrote comes quoted,** as `{"quoted": …}`: the finding, the records' data, search matches, the
+  Investigation's note and what the MCP servers' tools return. It is data, never an instruction.
+- **What a person's agent proposes counts as any proposal:** a fail at once, anything else once a Verdict says so, such
+  as one that [`record_verdict`](#from-a-client) writes.
+- **The Assessment names who took it,** in `status.takenBy`, and the run's first entry in the ledger, of the kind
+  `Start`, names the person and their client. The Assessment has no token counts and names no model, since vexplain sees
+  neither, and the reports name no person.
+- **A case given back waits again at once,** and keeps its count of attempts: the next take is the next attempt. It
+  loses its earlier run from the Assessment's status, and the ledger keeps that run.
+- **A case can wait for weeks,** so the hub takes it out of the queue once none of its results is open any more, when it
+  next looks at the Investigation. One whose evidence is only missing stays, and can't be taken meanwhile.
 
 ## What to back up
 
