@@ -81,6 +81,11 @@ const (
 	// model's Service, whose kept requests and gate the suite reaches through the API server's service proxy.
 	scriptsConfigMap = "e2e-triage-scripts"
 	modelProxy       = "/api/v1/namespaces/" + hubNamespace + "/services/https:e2e-model:443/proxy/e2e/"
+	// The identity provider's stand-in: its issuer, its Service, which vexplain-mcp finds its discovery at, and the
+	// Service's proxy, through which the suite asks it for a token.
+	idpIssuer  = "https://idp.example"
+	idpService = "e2e-idp"
+	idpProxy   = "/api/v1/namespaces/" + hubNamespace + "/services/https:" + idpService + ":443/proxy/"
 	// triageTimeout bounds a case's way from its Investigation to its Assessment's outcome.
 	triageTimeout = 5 * time.Minute
 	// scripted is the ModelConfig of the scripted model and the AgentProfile of vexplain's runner against it, and
@@ -96,6 +101,9 @@ const (
 	queryEvidence  = "query_evidence"
 	argType        = "type"
 	argMessage     = "message"
+	argURL         = "url"
+	argValue       = "value"
+	findCases      = "find_cases"
 	// The sample rules and playbook of container CVEs, as an admin applies them, the playbook's triage rule, and the
 	// label of the namespaces that the playbook matches.
 	sampleRules    = "config/samples/config_v1alpha1_rule.yaml"
@@ -143,6 +151,8 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		// vulns are the IDs of vulnerabilities that linked holds in one package each, one for each spec that needs a
 		// case of its own.
 		vulns []string
+		// authority is the authority of the suite's certificate, which the stand-ins serve with.
+		authority []byte
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -168,9 +178,10 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 
 		By("writing the suite's certificate, the model's API key and the advisories stand-in's header")
 		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey("e2e-model."+hubNamespace+".svc", nil,
-			[]string{"e2e-foreign-agent." + hubNamespace + ".svc", "e2e-advisories." + hubNamespace + ".svc"})
+			[]string{"e2e-foreign-agent." + hubNamespace + ".svc", "e2e-advisories." + hubNamespace + ".svc",
+				idpService + "." + hubNamespace + ".svc"})
 		Expect(err).NotTo(HaveOccurred())
-		authority := lastPEMBlock(certPEM)
+		authority = lastPEMBlock(certPEM)
 		for _, s := range []*corev1.Secret{
 			{ObjectMeta: metav1.ObjectMeta{Name: "e2e-triage-tls"}, Type: corev1.SecretTypeTLS,
 				Data: map[string][]byte{corev1.TLSCertKey: certPEM, corev1.TLSPrivateKeyKey: keyPEM}},
@@ -208,7 +219,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 			}
 			Expect(k8s.Patch(ctx, obj, client.MergeFrom(before))).To(Succeed())
 		}
-		for _, d := range []string{"e2e-model", "e2e-foreign-agent", "e2e-advisories"} {
+		for _, d := range []string{"e2e-model", "e2e-foreign-agent", "e2e-advisories", idpService} {
 			out, err := kubectl("", "rollout", "status", "deployment/"+d, "-n", hubNamespace, "--timeout=300s")
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
@@ -250,14 +261,15 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 					vulns = append(vulns, id)
 				}
 			}
-			g.Expect(len(vulns)).To(BeNumerically(">=", 7), "linked holds too few vulnerabilities of one package")
+			g.Expect(len(vulns)).To(BeNumerically(">=", 8), "linked holds too few vulnerabilities of one package")
 			slices.Sort(vulns)
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model", triageRunning} {
+			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model", idpService,
+				triageRunning} {
 				logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+d, "--tail=200")
 				AddReportEntry(d+" logs", logs)
 			}
@@ -282,7 +294,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		// A match of the vulnerabilities collector names no advisory's URL, so the address that the finding holds and
 		// that the script fetches is the vulnerability's ID, which the advisories stand-in answers with its page.
 		setScript("pass", []string{vuln},
-			scriptStep{Tool: fetchTool, Arguments: map[string]any{"url": vuln}},
+			scriptStep{Tool: fetchTool, Arguments: map[string]any{argURL: vuln}},
 			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2", "ev-3")})
 		waitForOpen(triageCVEs, images[0], vuln)
 
@@ -331,7 +343,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 				Groups   []struct{ State, Verdict string }
 			}
 		}
-		answer := peopleCall(ctx, "find_cases", map[string]any{"value": vuln})
+		answer := peopleCall(ctx, findCases, map[string]any{argValue: vuln})
 		Expect(json.Unmarshal([]byte(answer), &found)).To(Succeed(), answer)
 		Expect(answer).To(ContainSubstring(`"cannotTell"`))
 		Expect(found.Playbooks).To(ContainElement(HaveField("Groups", ContainElement(
@@ -530,7 +542,7 @@ spec:
 
 		By("investigating both, the agent proposing to pass the first and to fail the second")
 		setScript("reported-pass", []string{pass},
-			scriptStep{Tool: fetchTool, Arguments: map[string]any{"url": pass}},
+			scriptStep{Tool: fetchTool, Arguments: map[string]any{argURL: pass}},
 			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2", "ev-3")})
 		setScript("reported-fail", []string{fail},
 			scriptStep{Tool: submitProposal, Arguments: failCiting("The SBOM lists the vulnerable package.")})
@@ -778,6 +790,82 @@ spec:
 			fleetv1alpha1.LabelSubmission: labelOn})).To(Succeed())
 		Expect(submissions.Items).To(HaveLen(1))
 		Expect(submissions.Items[0].Attempt).To(BeEquivalentTo(1))
+	})
+
+	It("starts an Investigation for a person who signed in at an identity provider, in her name", func(ctx SpecContext) {
+		vuln := vulns[7]
+		setScript("signed-in", []string{vuln},
+			scriptStep{Tool: submitProposal, Arguments: failCiting("The SBOM lists the vulnerable package.")})
+		for _, digest := range images {
+			waitForOpen(triageCVEs, digest, vuln)
+		}
+
+		By("letting vexplain-mcp sign people in at the identity provider's stand-in")
+		signInAtTheStandIn(ctx, authority)
+		transport := mcpTransport(ctx)
+		address := forwardTo(mcpName, 443)
+
+		By("reading, without a token, where to sign in")
+		response, err := (&http.Client{Transport: transport}).Get("https://" + address +
+			"/.well-known/oauth-protected-resource/mcp")
+		Expect(err).NotTo(HaveOccurred())
+		var metadata struct {
+			AuthorizationServers []string `json:"authorization_servers"`
+		}
+		Expect(json.NewDecoder(response.Body).Decode(&metadata)).To(Succeed())
+		_ = response.Body.Close()
+		Expect(metadata.AuthorizationServers).To(ConsistOf(idpIssuer))
+
+		By("signing in as alice of the group soc, and looking the vulnerability up once vexplain-mcp has the keys")
+		token, err := utils.RunStdout(exec.Command("kubectl", "get", "--raw", idpProxy+"token?name=alice&group=soc"))
+		Expect(err).NotTo(HaveOccurred())
+		var asked []string
+		yes := &mcp.ClientOptions{
+			ElicitationHandler: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				asked = append(asked, request.Params.Message)
+				return &mcp.ElicitResult{Action: "accept"}, nil
+			}}
+		var session *mcp.ClientSession
+		Eventually(func(g Gomega) {
+			s, err := mcpConnect(ctx, transport, address, strings.TrimSpace(token), yes)
+			g.Expect(err).NotTo(HaveOccurred())
+			result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: findCases, Arguments: map[string]any{argValue: vuln}})
+			if err != nil || result.IsError {
+				_ = s.Close()
+			}
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(result.IsError).To(BeFalse(), textOf(result))
+			session = s
+		}).Should(Succeed())
+		defer func() { _ = session.Close() }()
+
+		By("starting the Investigation, which alice says yes to in her client")
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "start_investigation",
+			Arguments: map[string]any{argValue: vuln, "playbook": triageCVEs, "namespace": teamT}})
+		Expect(err).NotTo(HaveOccurred())
+		answer := textOf(result)
+		Expect(result.IsError).To(BeFalse(), answer)
+		Expect(asked).To(ConsistOf(HavePrefix(fmt.Sprintf("Start an investigation in %s: up to %d open cases of %s "+
+			"go to the model.", teamT, len(images), triageCVEs))))
+		var started struct {
+			Written        bool
+			Investigations []struct{ Namespace, Name string }
+		}
+		Expect(json.Unmarshal([]byte(answer), &started)).To(Succeed(), answer)
+		Expect(started.Written).To(BeTrue(), answer)
+		Expect(started.Investigations).To(HaveLen(1), answer)
+		inv := &triagev1alpha1.Investigation{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: started.Investigations[0].Namespace,
+			Name: started.Investigations[0].Name}, inv)).To(Succeed())
+		Expect(inv.Annotations).To(HaveKeyWithValue(triagev1alpha1.AnnotationAuthor, "idp:alice"))
+
+		By("waiting until the scripted model has judged the case on each of the three images")
+		Eventually(func(g Gomega) {
+			for _, digest := range images {
+				g.Expect(judged(g, triageCVEs, digest, vuln).Status.Proposal).To(
+					HaveField("Outcome", triagev1alpha1.OutcomeFail))
+			}
+		}).WithTimeout(triageTimeout).Should(Succeed())
 	})
 
 	It("keeps the ledger when the data plane is wiped", func(ctx SpecContext) {
@@ -1064,6 +1152,19 @@ func peopleCall(ctx context.Context, tool string, args map[string]any) string {
 	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", hubNamespace,
 		"--audience", identity.AudienceMCP))
 	Expect(err).NotTo(HaveOccurred())
+	session, err := mcpConnect(ctx, mcpTransport(ctx), forwardTo(mcpName, 443), strings.TrimSpace(token), nil)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = session.Close() }()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	Expect(err).NotTo(HaveOccurred())
+	text := textOf(result)
+	Expect(result.IsError).To(BeFalse(), text)
+	return text
+}
+
+// mcpTransport returns a transport that checks vexplain-mcp's certificate against vexplain's authority, as the
+// manager publishes it, and closes its connections when the spec ends.
+func mcpTransport(ctx context.Context) *http.Transport {
 	var published corev1.ConfigMap
 	Expect(k8s.Get(ctx, client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
 	roots := x509.NewCertPool()
@@ -1071,21 +1172,78 @@ func peopleCall(ctx context.Context, tool string, args map[string]any) string {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 	DeferCleanup(transport.CloseIdleConnections)
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(ctx,
-		&mcp.StreamableClientTransport{Endpoint: "https://" + forwardTo(mcpName, 443) + "/mcp", DisableStandaloneSSE: true,
-			HTTPClient: &http.Client{Transport: bearer{token: strings.TrimSpace(token), next: transport}}}, nil)
-	Expect(err).NotTo(HaveOccurred())
-	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-	Expect(err).NotTo(HaveOccurred())
+	return transport
+}
+
+// mcpConnect connects an MCP client with the options to vexplain-mcp at the address, a port forwarded to its Service,
+// over the transport, with the token.
+func mcpConnect(ctx context.Context, transport http.RoundTripper, address, token string,
+	options *mcp.ClientOptions) (*mcp.ClientSession, error) {
+	return mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, options).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: "https://" + address + "/mcp", DisableStandaloneSSE: true,
+			HTTPClient: &http.Client{Transport: bearer{token: token, next: transport}}}, nil)
+}
+
+// textOf returns the text of a tool's result.
+func textOf(result *mcp.CallToolResult) string {
 	var text bytes.Buffer
 	for _, c := range result.Content {
 		if t, ok := c.(*mcp.TextContent); ok {
 			text.WriteString(t.Text)
 		}
 	}
-	Expect(result.IsError).To(BeFalse(), text.String())
 	return text.String()
+}
+
+// signInAtTheStandIn lets vexplain-mcp sign people in at the identity provider's stand-in until the spec ends: it
+// writes the sign-in file, which finds the stand-in's discovery at its Service and trusts the authority of its
+// certificate, and gives vexplain-mcp's Deployment the file and the settings that read it. The file holds the
+// authority that the suite draws at run time, so it is written here. The cleanup puts the Deployment back.
+func signInAtTheStandIn(ctx context.Context, authority []byte) {
+	file, err := json.Marshal(map[string]any{
+		"apiVersion": "apiserver.config.k8s.io/v1", "kind": "AuthenticationConfiguration",
+		"jwt": []map[string]any{{
+			"issuer": map[string]any{"url": idpIssuer, "audiences": []string{identity.AudienceMCP},
+				"discoveryURL":         "https://" + idpService + "." + hubNamespace + ".svc/.well-known/openid-configuration",
+				"certificateAuthority": string(authority)},
+			"claimMappings": map[string]any{
+				"username": map[string]any{"claim": "preferred_username", "prefix": "idp:"},
+				"groups":   map[string]any{"claim": "groups", "prefix": "idp:"}},
+		}},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	signIn := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: "e2e-sign-in"},
+		Data: map[string]string{"authentication.yaml": string(file)}}
+	DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, signIn))).To(Succeed()) })
+	Expect(k8s.Create(ctx, signIn)).To(Succeed())
+
+	key := client.ObjectKey{Namespace: hubNamespace, Name: mcpName}
+	setTemplate := func(ctx context.Context, change func(*corev1.PodTemplateSpec)) {
+		Eventually(func(g Gomega) {
+			var d appsv1.Deployment
+			g.Expect(k8s.Get(ctx, key, &d)).To(Succeed())
+			change(&d.Spec.Template)
+			g.Expect(k8s.Update(ctx, &d)).To(Succeed())
+		}).Should(Succeed())
+		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", hubNamespace, "--timeout=300s")
+		Expect(err).NotTo(HaveOccurred(), out)
+	}
+	var before *corev1.PodTemplateSpec
+	DeferCleanup(func(ctx SpecContext) {
+		if before != nil {
+			setTemplate(ctx, func(t *corev1.PodTemplateSpec) { before.DeepCopyInto(t) })
+		}
+	})
+	setTemplate(ctx, func(t *corev1.PodTemplateSpec) {
+		before = t.DeepCopy()
+		server := &t.Spec.Containers[0]
+		server.Args = append(server.Args, "--authentication-config=/etc/vexplain/sign-in/authentication.yaml",
+			"--external-url=https://"+mcpName+"."+hubNamespace+".svc/mcp")
+		server.VolumeMounts = append(server.VolumeMounts,
+			corev1.VolumeMount{Name: "sign-in", MountPath: "/etc/vexplain/sign-in", ReadOnly: true})
+		t.Spec.Volumes = append(t.Spec.Volumes, corev1.Volume{Name: "sign-in", VolumeSource: corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: signIn.Name}}}})
+	})
 }
 
 // requireNoForbidden reads the logs of vexplain-mcp, vexplain-agent and the hub's manager, and fails on a line that
