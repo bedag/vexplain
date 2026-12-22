@@ -373,6 +373,12 @@ spec:
                 description: startTime is when the run started.
                 format: date-time
                 type: string
+              takenBy:
+                description: takenBy names the person whose agent has taken the case,
+                  under an Interactive profile; it is absent otherwise.
+                maxLength: 253
+                minLength: 1
+                type: string
               task:
                 description: task is the A2A task of the run, once the runner named
                   it.

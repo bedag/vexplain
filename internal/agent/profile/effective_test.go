@@ -204,6 +204,30 @@ func TestAnExternalRunnerNeedsNoModelConfig(t *testing.T) {
 }
 
 // Load is what the controller sets the Ready condition from. Each problem carries the reason of the condition.
+// A person's own agent brings its own model, so an Interactive profile is Ready without a ModelConfig.
+func TestAnInteractiveProfileIsReadyWithoutAModel(t *testing.T) {
+	const name = "people"
+	runner := configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive}
+	p := &configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
+		Spec: configv1alpha1.AgentProfileSpec{Runner: runner}}
+	c := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(p).
+		WithStatusSubresource(&configv1alpha1.AgentProfile{}).Build()
+	r := &profile.AgentProfileReconciler{Client: c, Scheme: c.Scheme(), OperatorNamespace: namespace,
+		Recorder: events.NewFakeRecorder(1)}
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+
+	require.NoError(t, err)
+	var got configv1alpha1.AgentProfile
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: name}, &got))
+	require.True(t, meta.IsStatusConditionTrue(got.Status.Conditions, configv1alpha1.ConditionReady), "%v",
+		got.Status.Conditions)
+	effective, err := profile.Resolve(context.Background(), c, namespace, name)
+	require.NoError(t, err)
+	require.Equal(t, runner, effective.Runner)
+	require.Empty(t, effective.Model.Name)
+}
+
 func TestLoadNamesWhyAProfileCantBeUsed(t *testing.T) {
 	inConfigMap := &configv1alpha1.Instructions{
 		ConfigMapKeyRef: &configv1alpha1.ConfigMapKeyRef{Name: configMapName, Key: configMapKey}}

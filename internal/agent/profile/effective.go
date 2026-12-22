@@ -137,6 +137,8 @@ func Load(ctx context.Context, c client.Reader, namespace string, p *configv1alp
 		if runner.External == nil {
 			return Effective{}, &Problem{Reason: configv1alpha1.ReasonInvalid, Message: "spec.runner.external is not set"}
 		}
+	case configv1alpha1.RunnerInteractive:
+		// People's own agents bring their models.
 	default:
 		// The CRD's enum stops it at admission: one gets here when a newer CRD admitted a type that this older
 		// operator doesn't know.

@@ -314,6 +314,11 @@ type AssessmentStatus struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	AgentProfile *string `json:"agentProfile,omitempty"`
+	// takenBy names the person whose agent has taken the case, under an Interactive profile; it is absent otherwise.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	TakenBy *string `json:"takenBy,omitempty"`
 	// model names the model of the run.
 	// +optional
 	// +kubebuilder:validation:MinLength=1

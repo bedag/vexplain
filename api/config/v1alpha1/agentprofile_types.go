@@ -65,7 +65,7 @@ type ServiceAccountReference struct {
 }
 
 // RunnerType says who runs the agent. Open enum; more values may follow.
-// +kubebuilder:validation:Enum=Builtin;External
+// +kubebuilder:validation:Enum=Builtin;External;Interactive
 type RunnerType string
 
 const (
@@ -73,13 +73,15 @@ const (
 	RunnerBuiltin RunnerType = "Builtin"
 	// RunnerExternal is an agent that another system hosts, and that vexplain reaches over A2A.
 	RunnerExternal RunnerType = "External"
+	// RunnerInteractive is a site without a model: its analysts' own agents take the cases and assess them.
+	RunnerInteractive RunnerType = "Interactive"
 )
 
 // AgentRunner says who investigates a case. It sets the member that its type names, and no other.
-// +kubebuilder:validation:XValidation:rule="has(self.builtin) == (self.type == 'Builtin') && has(self.external) == (self.type == 'External')",message="the runner sets the member that its type names, and no other"
+// +kubebuilder:validation:XValidation:rule="has(self.builtin) == (self.type == 'Builtin') && has(self.external) == (self.type == 'External')",message="the runner sets the member that its type names, and no other: Interactive sets none"
 type AgentRunner struct {
-	// type is who runs the agent: Builtin, vexplain's runner, or External, an agent that vexplain reaches over A2A.
-	// More values may follow.
+	// type is who runs the agent: Builtin, vexplain's runner, External, an agent that vexplain reaches over A2A, or
+	// Interactive, the analysts' own agents, which take cases through vexplain-mcp. More values may follow.
 	// +required
 	Type RunnerType `json:"type,omitempty"`
 	// builtin configures vexplain's runner. It is set exactly when type is Builtin.
@@ -164,7 +166,8 @@ type AgentCompaction struct {
 // AgentLimits bound the agent's work. maxConcurrentCases and timeoutSeconds are the hub's, and hold for every runner;
 // the others are vexplain's runner's. Tokens are estimated as bytes / 4.
 type AgentLimits struct {
-	// maxConcurrentCases is the most cases of the profile that run at a time; the others wait. It defaults to 2.
+	// maxConcurrentCases is the most cases of the profile that run at a time; the others wait. For Interactive it is
+	// each person's, not the profile's. It defaults to 2.
 	// +optional
 	// +kubebuilder:default=2
 	// +kubebuilder:validation:Minimum=1

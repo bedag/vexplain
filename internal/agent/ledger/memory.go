@@ -60,6 +60,24 @@ func (m *memory) Append(_ context.Context, assessment string, attempt int32, e E
 	return e, nil
 }
 
+func (m *memory) Begin(_ context.Context, assessment string, attempt int32, e Entry) (Entry, error) {
+	switch {
+	case e.Time.IsZero():
+		return Entry{}, ErrNoTime
+	case len(e.Output) > MaxOutputBytes:
+		return Entry{}, ErrTooLarge
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := run{assessment, attempt}
+	if len(m.runs[r]) > 0 {
+		return Entry{}, ErrTaken
+	}
+	e.ID = "ev-1"
+	m.runs[r] = []Entry{normal(e)}
+	return e, nil
+}
+
 func (m *memory) Entries(_ context.Context, assessment string, attempt int32) ([]Entry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

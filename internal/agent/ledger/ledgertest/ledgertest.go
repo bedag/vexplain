@@ -20,6 +20,7 @@ package ledgertest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -60,6 +61,8 @@ func Run(t *testing.T, open func(t *testing.T) func() ledger.Ledger) {
 		name string
 		test func(t *testing.T, newLedger func() ledger.Ledger)
 	}{
+		{"BeginWritesTheFirstEntryOnce", beginWritesTheFirstEntryOnce},
+		{"BeginAfterAppendIsTaken", beginAfterAppendIsTaken},
 		{"AppendNumbersEntriesFromOne", appendNumbersEntriesFromOne},
 		{"EntriesFollowTheirNumbersPastNine", entriesFollowTheirNumbersPastNine},
 		{"ParallelAppendsGetDistinctIDs", parallelAppendsGetDistinctIDs},
@@ -366,4 +369,56 @@ func entriesShareNothingWithTheLedger(t *testing.T, newLedger func() ledger.Ledg
 	after, err := l.Entries(t.Context(), Assessment, 1)
 	require.NoError(t, err)
 	require.Equal(t, []ledger.Entry{want}, after)
+}
+
+// start returns the entry that begins a person's run.
+func start() ledger.Entry {
+	return ledger.Entry{
+		Kind: fleetv1alpha1.LedgerEntryStart, Tool: "take_case", OK: true,
+		Output: []byte(`{"person":"jane","client":"agent-a"}`), Time: at(1),
+	}
+}
+
+func beginWritesTheFirstEntryOnce(t *testing.T, newLedger func() ledger.Ledger) {
+	replicas := []ledger.Ledger{newLedger(), newLedger()}
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		begun []ledger.Entry
+		taken int
+	)
+	for i := range 2 {
+		wg.Go(func() {
+			e, err := replicas[i].Begin(t.Context(), Assessment, 1, start())
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				begun = append(begun, e)
+			case errors.Is(err, ledger.ErrTaken):
+				taken++
+			default:
+				t.Errorf("Begin: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	require.Len(t, begun, 1)
+	require.Equal(t, 1, taken)
+	require.Equal(t, first, begun[0].ID)
+	entries, err := replicas[0].Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, fleetv1alpha1.LedgerEntryStart, entries[0].Kind)
+}
+
+func beginAfterAppendIsTaken(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	_, err := l.Append(t.Context(), Assessment, 1, toolResult("search_evidence", "a"))
+	require.NoError(t, err)
+	_, err = l.Begin(t.Context(), Assessment, 1, start())
+	require.ErrorIs(t, err, ledger.ErrTaken)
+	// Another attempt has a run of its own.
+	_, err = l.Begin(t.Context(), Assessment, 2, start())
+	require.NoError(t, err)
 }

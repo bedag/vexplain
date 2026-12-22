@@ -252,6 +252,18 @@ var _ = Describe("The triage plane's records", func() {
 		Expect(gotV.Status.Assessments.Overruled).To(Equal(ptr.To[int32](0)))
 	})
 
+	It("keeps who has taken a case, and refuses an empty name", func() {
+		obj := assessment()
+		createObject(obj)
+		obj.Status.TakenBy = ptr.To("jane@example.ch")
+		Expect(k8sClient.Status().Update(ctx, obj)).To(Succeed())
+		var got v1alpha1.Assessment
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
+		Expect(got.Status.TakenBy).To(Equal(ptr.To("jane@example.ch")))
+		got.Status.TakenBy = ptr.To("")
+		Expect(k8sClient.Status().Update(ctx, &got)).To(refusedWith("status.takenBy"))
+	})
+
 	DescribeTable("refuses a Verdict whose selector is empty",
 		func(selector map[string]any) {
 			Expect(k8sClient.Create(ctx, verdictWithSelector(selector))).To(

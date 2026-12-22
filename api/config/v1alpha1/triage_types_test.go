@@ -192,7 +192,19 @@ var _ = Describe("What an admin sets for the triage plane", func() {
 			return r
 		}()),
 		Entry("External with neither", configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal}),
+		Entry("Interactive with builtin", func() configv1alpha1.AgentRunner {
+			r := builtin()
+			r.Type = configv1alpha1.RunnerInteractive
+			return r
+		}()),
+		Entry("Interactive with external", configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive,
+			External: external("https://agent.example/a2a")}),
 	)
+
+	It("takes an interactive runner without settings", func() {
+		runner := configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerInteractive}
+		createObject(agentProfile(runner, configv1alpha1.AgentProfileSpec{}))
+	})
 
 	It("refuses an external runner over plain HTTP", func() {
 		runner := configv1alpha1.AgentRunner{Type: configv1alpha1.RunnerExternal,

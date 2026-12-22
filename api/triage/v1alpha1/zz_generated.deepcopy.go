@@ -182,6 +182,11 @@ func (in *AssessmentStatus) DeepCopyInto(out *AssessmentStatus) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.TakenBy != nil {
+		in, out := &in.TakenBy, &out.TakenBy
+		*out = new(string)
+		**out = **in
+	}
 	if in.Model != nil {
 		in, out := &in.Model, &out.Model
 		*out = new(string)
