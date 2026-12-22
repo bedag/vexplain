@@ -127,7 +127,7 @@ func (s *Server) recordVerdict(ctx context.Context, call *mcp.CallToolRequest, w
 	}
 	// The question counts the cases' results, Assessments and Verdicts, also of named Assessments.
 	if err := s.mayAll(ctx, who, "recording a Verdict needs",
-		access{right: right{"create", triageGroup, verdictsResource}},
+		access{right: right{verbCreate, triageGroup, verdictsResource}},
 		access{right: right{verbList, triageGroup, assessments}}, access{right: right{verbList, fleetGroup, results}},
 		access{right: right{verbList, triageGroup, verdictsResource}},
 	); err != nil {

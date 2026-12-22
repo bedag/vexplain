@@ -49,8 +49,9 @@ type run struct {
 	// deadline, the limits and the tools of MCP servers are this profile's, whatever the playbook names by now.
 	profile *configv1alpha1.AgentProfile
 	limits  profile.Limits
-	// builtin says that the case's runner, which the caller is, is vexplain's own.
-	builtin bool
+	// builtin says that the case's runner, which the caller is, is vexplain's own, and interactive that it is a
+	// person's agent, which the profile leaves its cases to.
+	builtin, interactive bool
 	// entries are the run's, in the order of their IDs, as the ledger held them when the call passed the gate.
 	entries []ledger.Entry
 }
@@ -113,8 +114,9 @@ func RunOver(text string) (ended, over bool) {
 // gate takes a call only from the runner of the case, for a case that is running, in its current hand-out and before
 // its deadline. Any other call gets an error, and nothing has been written. The caller is checked first, against the
 // AgentProfile that the case was handed out to, which the Assessment's status names: only the case's runner learns
-// how the case stands, and a playbook that is edited during a run hands the run to nobody else.
-func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) {
+// how the case stands, and a playbook that is edited during a run hands the run to nobody else. The runner of an
+// Interactive profile's case is the person whose agent took it, who must still hold both rights that taking it took.
+func (s *Server) gate(ctx context.Context, who identity.Caller, handle string) (*run, error) {
 	name, _, attempt, err := cases.ParseHandle(handle)
 	if err != nil {
 		// A text that is no handle names no case that the caller runs.
@@ -146,11 +148,26 @@ func (s *Server) gate(ctx context.Context, caller, handle string) (*run, error) 
 	case err != nil:
 		return nil, s.unavailable(ctx, readTheCase, err)
 	}
-	if caller == "" || runnerOf(r.profile, s.o.BuiltinRunner) != caller {
+	r.interactive = r.profile.Spec.Runner.Type == configv1alpha1.RunnerInteractive
+	switch {
+	case who.Name == "":
+		return nil, notHandedOut(handle)
+	case r.interactive:
+		if ptr.Deref(r.assessment.Status.TakenBy, "") != who.Name || r.assessment.Status.InvestigationRef == nil ||
+			s.o.Authorizer == nil {
+			return nil, notHandedOut(handle)
+		}
+	case runnerOf(r.profile, s.o.BuiltinRunner) != who.Name:
 		return nil, notHandedOut(handle)
 	}
 
 	// From here on the caller is the case's runner, and is told why its call is refused.
+	if r.interactive {
+		// A person's rights can go during a run, as their groups do: each call asks them anew, with the call's groups.
+		if err := s.mayWork(ctx, who, r.assessment.Status.InvestigationRef.Namespace); err != nil {
+			return nil, err
+		}
+	}
 	r.builtin = r.profile.Spec.Runner.Type == configv1alpha1.RunnerBuiltin
 	r.limits = profile.LimitsOf(r.profile.Spec.Limits)
 	switch disabled, err := s.o.Disabled(ctx); {

@@ -82,16 +82,18 @@ var (
 	errNoResult = gateway.Refuse("the hub holds no result of the case now, so nobody knows its counts")
 )
 
-// instructions are the four texts that an agent follows, in their order.
+// instructions are the four texts that an agent follows, in their order. The Investigation's note is a person's text,
+// which a person's agent is shown quoted.
 type instructions struct {
 	Contract      string `json:"contract"`
 	Playbook      string `json:"playbook"`
 	Profile       string `json:"profile"`
-	Investigation string `json:"investigation"`
+	Investigation any    `json:"investigation"`
 }
 
-// caseFile is get_case's result.
+// caseFile is get_case's result, and with the handle of the case take_case's.
 type caseFile struct {
+	Handle       string                     `json:"handle,omitempty"`
 	Case         map[string]any             `json:"case"`
 	Finding      *shown                     `json:"finding"`
 	Records      []shown                    `json:"records"`
@@ -130,8 +132,10 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 		file.ModelRef = builtin.ModelRef.Name
 	}
 
+	note, _ := file.Instructions.Investigation.(string)
+	file.Instructions.Investigation = r.others(note)
 	if !slices.ContainsFunc(r.entries, func(e ledger.Entry) bool { return e.Tool == toolGetCase }) {
-		if err := s.handOver(ctx, r, c, file.Instructions.Investigation); err != nil {
+		if err := s.handOver(ctx, r, c, note); err != nil {
 			return nil, err
 		}
 	}
@@ -161,6 +165,22 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 // included record, then the Investigation's note. It writes nothing when the finding or an included record is missing
 // or stale, since the agent would judge on less than the playbook promises, nor when the ledger can't take an entry.
 func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string) error {
+	wanted, err := s.caseEntries(ctx, r.playbook, c, note)
+	if err != nil {
+		return err
+	}
+	for _, e := range wanted {
+		if _, err := s.write(ctx, r, e); err != nil {
+			return err
+		}
+	}
+	return s.reread(ctx, r)
+}
+
+// caseEntries returns the entries that hand the case of the playbook over, as handOver writes them, or why the case
+// can't be handed over now.
+func (s *Server) caseEntries(ctx context.Context, playbook *configv1alpha1.Playbook, c cases.Case, note string) (
+	[]ledger.Entry, error) {
 	var wanted []ledger.Entry
 	var parts []part
 	want := func(p part, record *evidence.Record, output []byte) {
@@ -172,58 +192,53 @@ func (s *Server) handOver(ctx context.Context, r *run, c cases.Case, note string
 		wanted = append(wanted, ledger.Entry{Kind: kind, Tool: toolGetCase, OK: true, Record: record, Output: output,
 			Time: s.o.Clock.Now()})
 	}
-	if findings := r.playbook.Spec.Findings; findings != nil {
+	if findings := playbook.Spec.Findings; findings != nil {
 		switch _, served, err := s.o.Evidence.Type(findings.Type); {
 		case err != nil:
-			return s.unavailable(ctx, "read the catalog's word on the type of the case's finding", err)
+			return nil, s.unavailable(ctx, "read the catalog's word on the type of the case's finding", err)
 		case !served:
-			return fmt.Errorf("nothing serves the type %s of the case's finding", findings.Type)
+			return nil, fmt.Errorf("nothing serves the type %s of the case's finding", findings.Type)
 		}
 		records, err := s.o.Evidence.Records(ctx, findings.Type, cases.Ref(c.Subject))
 		if err != nil {
-			return s.unavailable(ctx, "read the record of the case's finding", err)
+			return nil, s.unavailable(ctx, "read the record of the case's finding", err)
 		}
 		finding, record := evidence.Finding(*findings, records, c.FindingKey)
 		if record == nil {
-			return gateway.Refuse("no fresh record of %s holds the case's finding", findings.Type)
+			return nil, gateway.Refuse("no fresh record of %s holds the case's finding", findings.Type)
 		}
 		output, err := json.Marshal(finding)
 		if err != nil {
-			return s.unavailable(ctx, "write the case's finding", err)
+			return nil, s.unavailable(ctx, "write the case's finding", err)
 		}
 		c.Finding = finding
 		want(part{Part: partFinding, Type: findings.Type, Each: findings.Each}, record, output)
 	}
 	// Every included type is hashed, also one without a record, which makes the case incomplete.
-	include, err := cases.Included(ctx, s.o.Evidence, included(r.playbook), c)
+	include, err := cases.Included(ctx, s.o.Evidence, included(playbook), c)
 	if err != nil {
-		return s.explained(ctx, err)
+		return nil, s.explained(ctx, err)
 	}
-	for _, t := range included(r.playbook) {
+	for _, t := range included(playbook) {
 		for i := range include[t.Type] {
 			want(part{Part: partInclude, Type: t.Type}, &include[t.Type][i], include[t.Type][i].Data)
 		}
 	}
 	if _, err := cases.InputHash(c.FindingKey, include); err != nil {
-		return err
+		return nil, err
 	}
 	if note != "" {
 		want(part{Part: partContext}, nil, []byte(note))
 	}
 	for i := range wanted {
 		if len(wanted[i].Output) > ledger.MaxOutputBytes {
-			return fmt.Errorf("a record of the type %s is larger than the ledger takes, so the case can't be handed over",
-				parts[i].Type)
+			return nil, fmt.Errorf("a record of the type %s is larger than the ledger takes, so the case can't be "+
+				"handed over", parts[i].Type)
 		}
 		parts[i].Of = len(wanted)
 		wanted[i].Arguments, _ = json.Marshal(parts[i]) // strings and a number cannot fail to marshal
 	}
-	for _, e := range wanted {
-		if _, err := s.write(ctx, r, e); err != nil {
-			return err
-		}
-	}
-	return s.reread(ctx, r)
+	return wanted, nil
 }
 
 // write appends e to the run's ledger, and returns the ID that the entry got.

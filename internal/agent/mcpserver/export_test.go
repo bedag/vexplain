@@ -19,6 +19,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,7 +31,7 @@ import (
 // Forward answers a call of a tool of an MCP server as the server does, for a test that ends the call's context
 // itself: the SDK's handler detaches a call from its HTTP request, so no request through it can.
 func (s *Server) Forward(ctx context.Context, caller, name string, arguments json.RawMessage) (any, error) {
-	return s.forward(ctx, caller, name, arguments)
+	return s.forward(ctx, identity.Caller{Name: caller}, name, arguments)
 }
 
 // CutOutOfCycleAt makes a list of what needs action read at most n results of OutOfCycle, until the test ends.
@@ -56,3 +57,10 @@ func (s *Server) AddAsking(name string, question func(context.Context) (ask.Ques
 
 // ActingFor returns the client that writes in who's name.
 func (s *Server) ActingFor(who identity.Caller) (client.Client, error) { return s.actingFor(who) }
+
+// ShortenTheWait makes take_case look for its hand-out every interval, until the test ends.
+func ShortenTheWait(t interface{ Cleanup(func()) }, interval time.Duration) {
+	was := takePoll
+	takePoll = interval
+	t.Cleanup(func() { takePoll = was })
+}

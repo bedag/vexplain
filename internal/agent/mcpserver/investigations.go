@@ -261,7 +261,7 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 		return nil, err
 	}
 	if err := s.mayAll(ctx, who, "starting an Investigation needs",
-		access{right: right{"create", triageGroup, investigationsResource}, namespace: namespace},
+		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace},
 		// The question counts the namespace's Investigations of the same cases.
 		access{right: right{verbList, triageGroup, investigationsResource}, namespace: namespace},
 		access{right: right{verbList, fleetGroup, results}}, access{right: right{verbList, triageGroup, assessments}},

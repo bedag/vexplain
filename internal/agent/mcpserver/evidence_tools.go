@@ -232,7 +232,10 @@ func (s *Server) searchEvidence(_ context.Context, r *run, arguments json.RawMes
 		// An empty answer would read as "nothing matches", which nobody knows of a record that wasn't read.
 		return nil, gateway.Refuse("the run holds no record of the type %s: read it with %s first", args.Type, toolQueryEvidence)
 	}
-	return result, nil
+	return struct {
+		Matches any `json:"matches"`
+		Total   int `json:"total"`
+	}{r.others(result.Matches), result.Total}, nil
 }
 
 // escape turns a key into a JSON pointer's segment.
@@ -286,6 +289,6 @@ func (s *Server) readEvidence(_ context.Context, r *run, arguments json.RawMessa
 		Offset int    `json:"offset"`
 		Bytes  int    `json:"bytes"`
 		Total  int    `json:"total"`
-		Text   string `json:"text"`
-	}{args.ID, args.Offset, len(page), len(text), string(page)}, nil
+		Text   any    `json:"text"`
+	}{args.ID, args.Offset, len(page), len(text), r.others(string(page))}, nil
 }

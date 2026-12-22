@@ -18,13 +18,11 @@ package triage
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -327,13 +325,6 @@ func (r *assessments) startRun(ctx context.Context, a *triagev1alpha1.Assessment
 // waitsForAPerson is the Ready message of a queued case of an Interactive profile that no person's agent has taken.
 const waitsForAPerson = "Waits for a person's agent."
 
-// startsFor is how long a Start stands: one that the controller couldn't hand out within it counts for nothing, as it
-// does to vexplain-mcp.
-const startsFor = time.Minute
-
-// maxPersonChars is the longest name of a person that status.takenBy takes.
-const maxPersonChars = 253
-
 // toPeople hands each queued case of the Interactive profile p, whose Investigation wants it, to the person whose agent
 // took it through a young Start, at the Start's attempt and without sending it anywhere, while that person has fewer
 // than maxConcurrentCases of the profile's running cases. Every other case waits for a person's agent.
@@ -372,40 +363,10 @@ func (r *assessments) toPeople(ctx context.Context, p *configv1alpha1.AgentProfi
 	return nil
 }
 
-// startOf returns the attempt and the person of the queued case's young Start: the first entry of a run after the
-// case's attempt, a Start that names a person and is younger than startsFor. It reads the runs from the case's attempt
-// on, up to the first that holds nothing, and the latest young Start among them counts.
-//
-// shortcut: every hand-out of a person's profile reads the ledger of each of its queued cases, one list per run up to
-// the first empty one, stale Starts included; keep the young Starts that the watch sees in memory when the queues of
-// people's profiles show in the hub API server's load.
+// startOf returns the attempt and the person of the queued case's young Start, as ledger.Starts finds it.
 func (r *assessments) startOf(ctx context.Context, a *triagev1alpha1.Assessment, now time.Time) (int32, string, error) {
-	var attempt int32
-	person := ""
-	for n := ptr.Deref(a.Status.Attempt, 0) + 1; ; n++ {
-		entries, err := r.opts.Ledger.Entries(ctx, a.Name, n)
-		if err != nil {
-			return 0, "", fmt.Errorf("read the ledger of %s: %w", cases.Handle(a.Name, a.UID, n), err)
-		}
-		if len(entries) == 0 {
-			return attempt, person, nil
-		}
-		if who := personOf(entries[0]); who != "" && entries[0].Time.After(now.Add(-startsFor)) {
-			attempt, person = n, who
-		}
-	}
-}
-
-// personOf returns the person that the Start e names, "" for any other entry, or one whose name the status can't take.
-func personOf(e ledger.Entry) string {
-	var start struct {
-		Person string `json:"person"`
-	}
-	if e.Kind != fleetv1alpha1.LedgerEntryStart || !e.OK || json.Unmarshal(e.Output, &start) != nil ||
-		utf8.RuneCountInString(start.Person) > maxPersonChars {
-		return ""
-	}
-	return start.Person
+	_, attempt, person, err := ledger.Starts(ctx, r.opts.Ledger, a.Name, ptr.Deref(a.Status.Attempt, 0), now)
+	return attempt, person, err
 }
 
 // wait says in the queued Assessment's Ready condition why its case waits, unless it says so already.

@@ -67,11 +67,12 @@ type findArgs struct {
 }
 
 // findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the
-// note.
+// note. Without a value it also counts the cases that wait for a person's agent.
 type findAnswer[G any] struct {
-	Value     string             `json:"value,omitempty"`
-	Playbooks []playbookFound[G] `json:"playbooks"`
-	Note      string             `json:"note"`
+	Value            string             `json:"value,omitempty"`
+	Playbooks        []playbookFound[G] `json:"playbooks"`
+	WaitingForPeople int                `json:"waitingForPeople,omitempty"`
+	Note             string             `json:"note"`
 }
 
 // playbookFound is what one playbook holds: the field of its findings key that the groups are about, the type of its
@@ -241,6 +242,9 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 				return nil, nil, err
 			}
 			answer.Playbooks = append(answer.Playbooks, found)
+		}
+		if answer.WaitingForPeople, err = s.waitingForPeople(ctx); err != nil {
+			return nil, nil, err
 		}
 		return nil, answer, nil
 	}
@@ -615,4 +619,41 @@ func valuesAt(data json.RawMessage, path []string) []string {
 		return out
 	}
 	return nil
+}
+
+// waitingForPeople counts the waiting cases whose playbook leaves them to people's agents.
+//
+// shortcut: it lists every Assessment at each call; keep the count in memory when their number shows in the time of
+// a call.
+func (s *Server) waitingForPeople(ctx context.Context) (int, error) {
+	var profiles configv1alpha1.AgentProfileList
+	if err := s.o.Client.List(ctx, &profiles); err != nil {
+		return 0, s.unavailable(ctx, "list the AgentProfiles", err)
+	}
+	people := map[string]bool{}
+	for _, p := range profiles.Items {
+		people[p.Name] = p.Spec.Runner.Type == configv1alpha1.RunnerInteractive
+	}
+	var playbooks configv1alpha1.PlaybookList
+	if err := s.o.Client.List(ctx, &playbooks); err != nil {
+		return 0, s.unavailable(ctx, "list the Playbooks", err)
+	}
+	toPeople := map[string]bool{}
+	for _, pb := range playbooks.Items {
+		toPeople[pb.Name] = pb.Spec.Triage != nil && people[pb.Spec.Triage.AgentProfileRef.Name]
+	}
+	if !slices.Contains(slices.Collect(maps.Values(toPeople)), true) {
+		return 0, nil
+	}
+	var list triagev1alpha1.AssessmentList
+	if err := s.o.Reader.List(ctx, &list); err != nil {
+		return 0, s.unavailable(ctx, "list the Assessments", err)
+	}
+	n := 0
+	for i := range list.Items {
+		if waiting(&list.Items[i]) && toPeople[list.Items[i].Spec.PlaybookRef.Name] {
+			n++
+		}
+	}
+	return n, nil
 }

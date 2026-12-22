@@ -43,9 +43,10 @@ import (
 
 // The people's view: a caller that is no runner, a person or a person's assistant, gets these tools. Each asks the
 // API server whether the caller may read what the tool reads, and only then reads it with vexplain-mcp's own account.
-// None writes, none calls an MCP server's tool, and none takes a case: what a case's tools or an MCP server's tools do
-// is a runner's, and a person's token doesn't make a person a runner. A tool's right is the Kubernetes resource it
-// reads, so that whoever may read the resource with kubectl may read it here, and nobody else.
+// None of these writes, calls an MCP server's tool or works a case: a person's agent works a case only once it took
+// one with take_case, which the server offers while an AgentProfile leaves its cases to people's agents. A tool's
+// right is the Kubernetes resource it reads, so that whoever may read the resource with kubectl may read it here, and
+// nobody else.
 //
 // The people's get_evidence is not the runner's query_evidence: a caller is given one list or the other, and the two
 // differ in what they take and answer.
@@ -69,6 +70,8 @@ const (
 const (
 	verbList = "list"
 	verbGet  = "get"
+	// verbCreate is what the tools that write, and working a case, ask for.
+	verbCreate = "create"
 )
 
 // The groups of the resources that the people's tools read, and the resources that several of them do.
@@ -76,6 +79,7 @@ const (
 	fleetGroup  = "fleet.vexplain.bedag.ch"
 	triageGroup = "triage.vexplain.bedag.ch"
 	assessments = "assessments"
+	evidences   = "hubevidences"
 	results     = "results"
 )
 
@@ -222,7 +226,8 @@ func (s *Server) peopleTools() []personTool {
 			"workloads and cases each once, the results by outcome, the workloads that need action, and up to five "+
 			"examples, each with its subject as get_evidence takes it. Groups that don't fit an answer are counted in "+
 			"groupsLeft. Without a value, it lists what needs action instead: Immediate, then OutOfCycle, in groups by the "+
-			"first field of the findings key, with the rules that rated them.", findCasesArg, nil, s.findCases,
+			"first field of the findings key, with the rules that rated them, and how many cases wait for a person's "+
+			"agent.", findCasesArg, nil, s.findCases,
 			right{verbList, fleetGroup, results}, right{verbList, triageGroup, assessments}),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			func(a nameArgs) string { return a.Name }, s.getAssessment, right{verbGet, triageGroup, assessments}),
@@ -240,17 +245,17 @@ func (s *Server) peopleTools() []personTool {
 			"record's lists that hold the text, in place of the data: a record can hold thousands of entries. "+
 			"What an answer can't hold is counted: whole records in recordsLeft, and with a search entries in left. A "+
 			"record too large to show whole comes as its envelope and the sizes of its lists, with a note.",
-			peopleGetEvidenceArg, nil, s.getEvidence, right{verbList, fleetGroup, "hubevidences"}),
+			peopleGetEvidenceArg, nil, s.getEvidence, right{verbList, fleetGroup, evidences}),
 	}, slices.Concat(s.investigationTools(), s.verdictTools())...)
 }
 
 // addPeople gives the server the people's tools, each for the caller that its call's token names. Without an
 // Authorizer it gives none: a tool that can't ask whether the caller may read would have to take its word for it.
-func (s *Server) addPeople(server *mcp.Server) {
+func (s *Server) addPeople(server *mcp.Server, tools []personTool) {
 	if s.o.Authorizer == nil {
 		return
 	}
-	for _, t := range s.people {
+	for _, t := range tools {
 		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			who, ok := callerOf(call.Extra)
 			if !ok {
