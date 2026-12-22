@@ -38,9 +38,11 @@ flowchart LR
 | `Verdict` | cluster | a person | a decision for the Assessments that its selector matches |
 | `LedgerEntry` | cluster, `fleet` group | `vexplain-mcp` | one thing that a run was given or called |
 
-vexplain ships no Role for Investigations, Verdicts or Assessments: grant them as your organisation decides. Whoever
-may create Investigations in a namespace decides who spends tokens there, and whoever may create Verdicts decides what
-counts. The audit log of the API server says who did.
+vexplain binds no role for Investigations, Verdicts or Assessments: grant them as your organisation decides. It ships
+`vexplain-hub-soc-reader`, which reads them, and the roles to write them with, which
+[`vexplain-mcp` acts for people](#let-vexplain-mcp-act-for-people) with. Whoever may create Investigations in a
+namespace decides who spends tokens there, and whoever may create Verdicts decides what counts. The audit log of the
+API server says who did, and each Investigation and Verdict names its author.
 
 ## Enable a playbook
 
@@ -733,6 +735,8 @@ asks the API server whether the caller may read what the tool reads: a caller ge
 kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from the model,
 the same as the agent sees them, since a person's client may be an assistant on a model of its own; `kubectl` shows
 them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output, and says why.
+Once an admin [lets it act for people](#let-vexplain-mcp-act-for-people), it also starts, follows and stops
+Investigations in a person's name.
 
 `get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
@@ -754,13 +758,119 @@ one:
   example's annotation is ingress-nginx's. The serving certificate is issued by vexplain's own authority, whose
   certificate is in the ConfigMap `vexplain-ca`.
 - **Use your own host name, TLS Secret and ingress class,** and the path `/mcp`, exactly.
+- **Give `/mcp` a read timeout of at least ten minutes,** such as the example's annotation for ingress-nginx. A client
+  of an older protocol holds its request open while the person reads a question that `vexplain-mcp` asks before it
+  writes, and the default of many controllers, often 60 seconds, cuts it: their yes never arrives.
 - **With `--authentication-config`, route `/.well-known/oauth-protected-resource/mcp` too,** where a client asks, without a
-  token, where to sign in, and give `--external-url` the URL of `/mcp` on your host. The file is an
-  `AuthenticationConfiguration`, as the fleet view's [guide](fleet-view.md#each-persons-own) shows, with
-  `vexplain-mcp`'s own audience and a prefix for each issuer.
+  token, where to sign in, and give `--external-url` the URL of `/mcp` on your host
+  ([let analysts sign in](#let-analysts-sign-in)).
 - **The NetworkPolicy [`allow-callers-to-mcp`](../config/mcp/network_policy.yaml)** opens port 8443 of the pods to every
   source, since a token decides who a caller is and what it gets on every call; it is the one port of these pods that
   anything reaches. Narrow it if your network can say who may reach it.
+
+## Let analysts sign in
+
+Without more, `vexplain-mcp` takes ServiceAccount tokens alone. To let analysts sign in from their client at your
+identity provider, give it a file of the providers, in the format in which a kube-apiserver reads its own:
+
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+- issuer:
+    url: https://idp.example/realms/platform
+    audiences: [vexplain-mcp]
+  claimMappings:
+    username: {claim: preferred_username, prefix: "idp:"}
+    groups: {claim: groups, prefix: "idp:"}
+```
+
+| Setting of `vexplain-mcp` | Holds |
+|---|---|
+| `--authentication-config` | the file, such as from a ConfigMap that its Deployment mounts |
+| `--external-url` | the URL of `/mcp` as people reach it, such as `https://vexplain-mcp.example/mcp`; required with the file |
+| `--oauth-scopes` | what a client is told to ask the provider for, comma-separated; `openid,profile` by default |
+
+- **Kubernetes' own code reads the file and checks the tokens,** so it works as the fleet view's
+  [guide](fleet-view.md#each-persons-own) describes it for the kube-apiserver: several issuers, claims by expression,
+  and a private authority in `issuer.certificateAuthority`. `vexplain-mcp` checks a token itself, so the kube-apiserver
+  doesn't need to know the provider, and a token for `vexplain-mcp` signs in to nothing else.
+- **Each name and each group needs a prefix,** or `vexplain-mcp` refuses the file; an expression adds its own. A token
+  whose name or group starts with `system:` is refused. Give each way in a prefix of its own, such as one for Grafana's
+  tokens and another one here, so that a binding made for one matches nobody from the other.
+- **Don't name the cluster's own ServiceAccount issuer in the file.** A token whose issuer the file names is checked by
+  that entry alone, so ServiceAccounts, vexplain's own runner and foreign agents among them, could no longer sign in.
+- **A client finds where to sign in** at `/.well-known/oauth-protected-resource/mcp`, which it reads without a token:
+  route it beside `/mcp`.
+- **Every request is checked anew.** A person who leaves a group loses its rights with their next token, so within the
+  lifetime that the provider gives one.
+
+**Make a client at the provider for `vexplain-mcp` alone:** whoever holds the tokens of a client that other systems
+trust can sign in to those too. It needs:
+
+- to be a public client with PKCE, since an analyst's client keeps no secret;
+- the redirect that the MCP client listens on, such as `http://localhost:8765/callback`;
+- the audience `vexplain-mcp` and the groups in the access token;
+- `offline_access` allowed: some clients ask for it, for a refresh token, and fail when the provider offers it and
+  then refuses it.
+
+**Share an entry for the analysts' client,** such as a plugin, with the URL of `/mcp`, the client ID and the port of
+the redirect. Then they type nothing: at the first call the client opens the provider's sign-in page, and whoever is
+signed in there already isn't asked again.
+
+## Let `vexplain-mcp` act for people
+
+With `start_investigation`, `get_investigation` and `stop_investigation`, an analyst starts, follows and stops
+Investigations from their client. Before `vexplain-mcp` writes, it asks the person in their client, with what happens
+and to how many cases. After a yes it writes in their name: Kubernetes checks the person's own rights, and the audit
+log names both. Where the client can't ask, or `vexplain-mcp` may not act for people, nothing is written, and the
+answer holds the manifest with the command that applies it.
+
+- **Add the component `config/components/mcp-acts-for-people`** to your install of the hub; no install has it. It
+  binds the ClusterRole `vexplain-mcp-acts-for-people` to `vexplain-mcp`: for whoever signed in, it may start and stop
+  Investigations, and record and take back Verdicts, and nothing else. It never reads in a person's name, and an
+  admin's rights and the group `system:masters` are refused to it. A stolen pod could do as much for anybody who may,
+  and the audit log would name `vexplain-mcp` beside each.
+- **Add it above any overlay that moves `vexplain-mcp`'s namespace,** such as one that sets `namespace:` for the hub's
+  part: the component takes the namespace of `vexplain-mcp`'s account as the install has set it when the component
+  runs. Otherwise its binding names an account in a namespace that the install doesn't own, and whoever creates that
+  account there may act for anybody. In the layout of [two namespaces of your own](remote-spokes.md):
+
+  ```yaml
+  # my-vexplain/kustomization.yaml, beside a checkout in vexplain/
+  resources:
+  - hub     # hub/kustomization.yaml: namespace security-hub, resources [../../vexplain/config/hub/part]
+  components:
+  - ../vexplain/config/components/mcp-acts-for-people
+  ```
+
+- **Bind the people's roles,** which no install binds: `vexplain-soc-investigator` to the SOC in the namespace of its
+  Investigations, and `vexplain-soc-decider` to the SOC for the cluster. With `vexplain-hub-soc-reader`, a person
+  looks cases up, investigates and decides. Two roles keep who may spend tokens apart from who may decide:
+
+  ```yaml
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata: {name: soc-investigators, namespace: soc}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-soc-investigator}
+  subjects:
+  - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata: {name: soc-readers}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-soc-reader}
+  subjects:
+  - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
+  ```
+
+- **Name a namespace for the Investigations** with `--investigation-namespace`, or let each call name one: the setting
+  is empty by default, and a call without a namespace is then refused.
+- **Each Investigation and each Verdict names its author** in the annotation `triage.vexplain.bedag.ch/author`, which
+  the admission policy `vexplain-author` of every install of the hub writes: who started an Investigation, and who last
+  changed what a Verdict says, through `vexplain-mcp` or with kubectl. An object from before the policy says `unknown`.
+- **The hub's cluster needs Kubernetes 1.36,** for the limited right to act for people and for the admission policy.
+  The spokes' clusters don't.
 
 ## What to back up
 

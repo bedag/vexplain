@@ -133,6 +133,12 @@ CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `m
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
 ```
 
+**Kubernetes 1.36 for the hub.** From this release on, the hub's cluster needs Kubernetes 1.36 or later. Every install
+of the hub holds an admission policy that records who wrote an Investigation or a Verdict, and `vexplain-mcp` writes in
+a person's name with a limited right to act for them; both come with 1.36
+([let `vexplain-mcp` act for people](docs/triage.md#let-vexplain-mcp-act-for-people)). The spokes' clusters need 1.34
+or later, as before.
+
 **Monitoring.** A release also carries `monitoring.yaml`: the ServiceMonitors, the scraper's account and token, and the
 alerts, for both parts. Apply it after `install.yaml`, once the Prometheus Operator's CRDs are in the cluster, since
 `install.yaml` has to work without them. The namespace of your Prometheus needs the label `metrics=enabled`, or the pods
