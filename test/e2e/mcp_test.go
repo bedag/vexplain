@@ -230,7 +230,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		// to try again.
 		By("asking for a case that nobody was handed")
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: getCaseTool,
-			Arguments: map[string]any{"case": "e2e-no-such-case.1"}})
+			Arguments: map[string]any{argCase: "e2e-no-such-case.1"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.IsError).To(BeTrue())
 		Expect(result.Content).To(HaveLen(1))

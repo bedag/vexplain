@@ -2,7 +2,8 @@
 # the foreign agent the runner of an External AgentProfile; the suite sets their caBundle to its certificate's
 # authority at run time. The playbooks of container CVEs hold each vulnerable package of an image open with a guard,
 # so that each is an open case, and differ in their profile alone: e2e-triage-cves is worked by vexplain's runner
-# against the scripted model, e2e-triage-steps by the same within 3 steps, and e2e-triage-foreign by the foreign agent.
+# against the scripted model, e2e-triage-steps by the same within 3 steps, e2e-triage-foreign by the foreign agent, and
+# e2e-triage-people by people's own agents, whose decisions its triage rule reads back.
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: ModelConfig
 metadata:
@@ -79,6 +80,16 @@ spec:
   mcpServers:
   - name: e2e-advisories
     toolNames: [fetch]
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: AgentProfile
+metadata:
+  name: e2e-people
+spec:
+  runner:
+    type: Interactive
+  limits:
+    timeoutSeconds: 300
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -173,3 +184,53 @@ spec:
     evidence:
       include:
       - {type: ch.bedag.vexplain.sbom.v1alpha1}
+---
+# The sample's triage rule, copied for e2e-triage-people with its name and key.
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Rule
+metadata:
+  name: e2e-triage-people-decided
+spec:
+  description: What the triage plane says about this finding of e2e-triage-people.
+  inputs:
+  - {name: triage, type: ch.bedag.vexplain.triage.v1alpha1}
+  variables:
+  - name: mine
+    expression: >-
+      triage.cases.filter(c, c.playbook == 'e2e-triage-people' &&
+        c.findingKey == {'vulnerabilityID': finding.vulnerabilityID, 'packageID': finding.packageID})
+  condition: size(variables.mine) == 1
+  outcomeExpression: variables.mine[0].outcome
+  messageExpression: variables.mine[0].message
+  propertiesExpression: variables.mine[0].properties
+---
+apiVersion: config.vexplain.bedag.ch/v1alpha1
+kind: Playbook
+metadata:
+  name: e2e-triage-people
+spec:
+  subject: {group: vexplain.bedag.ch, kind: Image}
+  report:
+  - {group: apps, kind: Deployment}
+  findings:
+    type: ch.bedag.vexplain.vulnerable-packages.v1alpha1
+    each: vulnerabilities
+    key: [vulnerabilityID, packageID]
+  rules:
+  - rule: e2e-triage-people-decided
+    priority: 30
+  - rule: e2e-triage-guard
+  triage:
+    agentProfileRef: {name: e2e-people}
+    instructions:
+      inline: Judge whether the image is affected by the finding's vulnerability. Read the SBOM.
+    evidence:
+      include:
+      - {type: ch.bedag.vexplain.sbom.v1alpha1}
+      onDemand:
+      - {type: ch.bedag.vexplain.presence.v1alpha1}
+    validations:
+    - name: pass-cites-a-fresh-sbom
+      expression: >-
+        proposal.cited.exists(e, e.kind == "Evidence" && !e.stale && e.type == "ch.bedag.vexplain.sbom.v1alpha1")
+      message: A pass must cite a fresh SBOM.
