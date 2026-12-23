@@ -33,7 +33,8 @@ kind, rights on the hub, and one owner for each namespace name on every cluster.
 - Nothing new to grant, and nothing on the hub for teams; what a team reads stays readable while the hub is down.
 - A team asks each of its clusters, and gets no lookups of the fleet's evidence, such as the packages of its images.
 - A report carries `Immediate` or `OutOfCycle` exactly when one of its results needs action by the rule that sets the
-  hub's `fleet.vexplain.bedag.ch/needs-action`, so a team's list and the SOC's agree, resource by resource.
+  hub's `fleet.vexplain.bedag.ch/needs-action`, so a team's list and the SOC's agree for every resource that has a
+  report. One that can't be placed and had no report before, or whose namespace is gone, has none.
 - A report whose step changes is written again, as when its rows change.
 - A report that holds an error row in place of its rows, since the spoke refused it or its resource can't be placed,
   carries the step of the results that it stands for, so that a team that lists by urgency doesn't miss the resource.

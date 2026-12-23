@@ -22,6 +22,8 @@ selector filters what it has read.
 
 - A namespace narrows a list of results on the hub before its bound counts, and its results come from the store's index.
 - A label row for each result, about 470 bytes with its index: about 47 MB per 100,000 results.
+- The label makes each stored result a little larger, so slightly fewer fit into one answer of the bound on a list
+  ([0043](0043-an-answer-holds-one-page.md)).
 - Before v1 an install starts fresh, so the label costs no rewrite of its own.
 - Results about cluster-scoped resources show only where a page isn't narrowed to a namespace.
 - Investigations, which pick results by labels, can pick a namespace's.

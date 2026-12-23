@@ -21,8 +21,9 @@ to 32 MiB on the spoke's server and 50 MiB on the hub's, as their memory allows 
 stored object. The groups offer no protobuf, so clients that ask for it get JSON. Phase 4 added rules, playbooks and the
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`, and, to find
-everything decided about one vulnerability, with `-l finding.vexplain.bedag.ch/vulnerabilityID=<CVE>`. Those of one namespace are those with
-`-l fleet.vexplain.bedag.ch/namespace=<namespace>`; a result about a cluster-scoped resource has no such label.
+everything decided about one vulnerability, with `-l finding.vexplain.bedag.ch/vulnerabilityID=<CVE>`. The results about
+one namespace's resources are found with `-l fleet.vexplain.bedag.ch/namespace=<namespace>`; a result about a
+cluster-scoped resource has no such label.
 
 What can't wait carries the label `fleet.vexplain.bedag.ch/needs-action`, as `Immediate` or `OutOfCycle`:
 `kubectl get results -l fleet.vexplain.bedag.ch/needs-action=Immediate`. The findings of a playbook that isn't Ready
@@ -46,6 +47,9 @@ passed or was skipped doesn't count, and a report without a step has no label.
 ```sh
 kubectl get resourcereports -n team-a -l 'cluster.vexplain.bedag.ch/urgency in (Immediate,OutOfCycle)'
 ```
+
+A report whose checks couldn't run may have no step, as while a playbook isn't Ready or when an image couldn't be
+scanned, so an empty list alone isn't an all-clear: look at NOT CHECKED and OPEN in the whole list too.
 
 Each kind's name says whose server holds it, so `kubectl get evidence` or `kubectl get report` finds nothing of vexplain's. A report that would be too large
 for the spoke keeps the most cautious results, failures first, and its summary still counts every result. The hub
