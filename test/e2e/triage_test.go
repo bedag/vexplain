@@ -161,6 +161,10 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		// vulns are the IDs of vulnerabilities that linked holds in one package each, one for each spec that needs a
 		// case of its own.
 		vulns []string
+		// shared is the ID of a vulnerability that linked holds in several packages, and sharedIn their names. No spec
+		// decides it.
+		shared   string
+		sharedIn []string
 		// authority is the authority of the suite's certificate, which the stand-ins serve with.
 		authority []byte
 	)
@@ -251,28 +255,32 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 
 		By("waiting for the vulnerable packages of the three images, and picking vulnerabilities of one package each")
 		Eventually(func(g Gomega) {
-			held := make([]map[string]int, len(images))
+			held := make([]map[string][]string, len(images))
 			for i, digest := range images {
 				var packages evidence.VulnerablePackages
 				g.Expect(json.Unmarshal(hubRecordOf(g, evidence.TypeVulnerablePackages, imageOf(digest), vulnerabilities,
 					nil), &packages)).To(Succeed())
-				held[i] = map[string]int{}
+				held[i] = map[string][]string{}
 				for _, m := range packages.Vulnerabilities {
-					held[i][m.VulnerabilityID]++
+					held[i][m.VulnerabilityID] = append(held[i][m.VulnerabilityID], m.PackageName)
 				}
 			}
-			vulns = nil
-			for id, n := range held[0] {
+			vulns, shared = nil, ""
+			for id, in := range held[0] {
+				if len(in) > 1 && (shared == "" || id < shared) {
+					shared, sharedIn = id, in
+				}
 				// A script picks its case by the vulnerability's ID, which no other ID may hold.
 				clash := false
 				for other := range held[0] {
 					clash = clash || other != id && strings.Contains(other, id)
 				}
-				if n == 1 && held[1][id] == 1 && held[2][id] == 1 && !clash {
+				if len(in) == 1 && len(held[1][id]) == 1 && len(held[2][id]) == 1 && !clash {
 					vulns = append(vulns, id)
 				}
 			}
 			g.Expect(len(vulns)).To(BeNumerically(">=", 8), "linked holds too few vulnerabilities of one package")
+			g.Expect(shared).NotTo(BeEmpty(), "linked holds no vulnerability in several packages")
 			slices.Sort(vulns)
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
@@ -423,6 +431,46 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 			g.Expect(v.Status.Assessments.InForce).To(HaveValue(BeEquivalentTo(3)))
 			g.Expect(v.Status.Assessments.Overruled).To(HaveValue(BeZero()))
 		}).WithTimeout(triageTimeout).Should(Succeed())
+	})
+
+	It("lists a group's cases page by page, each with what its finding's row holds", func(ctx SpecContext) {
+		for _, digest := range images {
+			waitForOpen(triageCVEs, digest, shared)
+		}
+		var found struct {
+			Playbooks []struct {
+				Groups []struct{ State, Cursor string }
+			}
+		}
+		answer := peopleCall(ctx, findCases, map[string]any{argValue: shared, argPlaybook: triageCVEs})
+		Expect(json.Unmarshal([]byte(answer), &found)).To(Succeed(), answer)
+		Expect(found.Playbooks).To(HaveLen(1), answer)
+		Expect(found.Playbooks[0].Groups).To(HaveLen(1), answer)
+		Expect(found.Playbooks[0].Groups[0].State).To(Equal("Open"), answer)
+
+		packages := map[string][]string{}
+		for cursor := found.Playbooks[0].Groups[0].Cursor; cursor != ""; {
+			var page struct {
+				Subjects []struct {
+					Subject struct{ Name string }
+					Cases   []struct {
+						Finding struct{ Quoted struct{ PackageName string } }
+					}
+				}
+				NextCursor string
+			}
+			answer = peopleCall(ctx, findCases, map[string]any{"cursor": cursor})
+			Expect(json.Unmarshal([]byte(answer), &page)).To(Succeed(), answer)
+			for _, s := range page.Subjects {
+				for _, c := range s.Cases {
+					packages[s.Subject.Name] = append(packages[s.Subject.Name], c.Finding.Quoted.PackageName)
+				}
+			}
+			cursor = page.NextCursor
+		}
+		for _, digest := range images {
+			Expect(packages[digest]).To(ConsistOf(sharedIn), "a package's name is in its row alone: %v", packages)
+		}
 	})
 
 	It("rejects a pass that cites no advisory, once repaired and once for good", func() {

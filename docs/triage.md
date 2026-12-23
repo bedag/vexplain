@@ -327,7 +327,8 @@ holds groups of cases that stand alike, one group for each state:
         "resource": "cluster-a/team-a/Deployment/web",
         "subject": {"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:..."},
         "name": {"quoted": "artifacts.example/web:1.0"}
-      }]
+      }],
+      "cursor": "eyJ2IjoxLCJ2YWx1ZSI6..."
     }],
     "cannotTell": {"collectorsAway": [{"collector": "workloads", "cluster": "cluster-a", "since": "2026-12-20T08:00:00Z"}]}
   }],
@@ -362,6 +363,46 @@ holds groups of cases that stand alike, one group for each state:
   nowhere.
 - **`groupsLeft`** counts the groups that didn't fit the answer. A non-zero `groupsLeft` means that the answer is not
   the whole. `cut` appears only in the list without a value, below.
+
+### List a group whole
+
+A group of a value names five workloads at most, and its `cursor` lists the rest. `find_cases` with the cursor, and
+nothing beside it, answers with the group's cases, each under its subject:
+
+```json
+{"cursor": "eyJ2IjoxLCJ2YWx1ZSI6..."}
+```
+
+```json
+{
+  "value": "CVE-2026-0001",
+  "playbook": "container-cves",
+  "group": {"state": "AwaitingVerdict", "proposal": "Pass"},
+  "subjects": [{
+    "subject": {"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:..."},
+    "name": {"quoted": "artifacts.example/web:1.0"},
+    "coveragePercent": 100,
+    "resources": ["cluster-a/team-a/Deployment/web"],
+    "cases": [{
+      "assessment": "container-cves-<digest>",
+      "finding": {"quoted": {"vulnerabilityID": "CVE-2026-0001", "packageID": "9f8e7d6c5b4a3921",
+                             "packageName": "openssl", "packageVersion": "3.0.11-1", "fixState": "not-fixed"}}
+    }]
+  }],
+  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6..."
+}
+```
+
+- **`nextCursor`** is there while more cases are left: hand it back as it is. A page holds as many cases as fit an
+  answer, and a subject whose cases don't fit goes on on the next page.
+- **A `finding`** is the entry as the [fleet view](fleet-view.md) shows it, or the fields of its key alone where the
+  fleet view has no row of it. A subject names up to 20 workloads, and `resourcesLeft` counts the others.
+- **No case comes twice,** since the order is that of the subjects' names and follows no count. Each page is read anew:
+  a case that has changed its state since is no longer in the group, and one that joined it behind the cursor shows
+  only in a new lookup.
+- **A cursor gives no right.** Each page asks for the caller's rights, those of a lookup and, as every reader of rows
+  needs them, `list` on `evidencerows` and `get` on the findings type's name. `vexplain-hub-soc-reader` grants all.
+- **A cursor from another version of `vexplain-mcp` is refused:** start the lookup again.
 
 ### List what needs action
 

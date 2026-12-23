@@ -826,9 +826,9 @@ var cacheVerbs = []string{verbList, verbWatch}
 // person may read, gets the Assessment of a call, and lists Assessments and Verdicts for a person, from the API server
 // itself, reads the Playbooks, Rules, Spokes, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, reads
-// the hub's evidence and the collectors' heartbeats there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
-// instructions and the Secrets of the MCP servers' headers, from its cache. It runs one replica without leader
-// election, so it holds no lease.
+// the hub's evidence, its rows without the fields that a type withholds, and the collectors' heartbeats there, and
+// writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the instructions and the Secrets of
+// the MCP servers' headers, from its cache. It runs one replica without leader election, so it holds no lease.
 var (
 	mcpGrants = map[string][]string{
 		"authentication.k8s.io/tokenreviews": {verbCreate},
@@ -841,6 +841,7 @@ var (
 		groupConfig + "/rules":               cacheVerbs,
 		groupConfig + "/spokes":              cacheVerbs,
 		groupHub + "/" + heartbeats:          {verbGet, verbList, verbWatch},
+		groupHub + "/" + evidenceRows:        {verbGet, verbList},
 		groupHub + "/" + hubEvidences:        cacheVerbs,
 		groupHub + "/" + ledgerEntries:       {verbCreate, verbList},
 		groupHub + "/results":                {verbList},
@@ -1820,8 +1821,9 @@ const dashboardRole = "ClusterRole/vexplain-hub-dashboard-reader"
 // admin binds to a soc-reader role, and the manager, whose engine reads the hub's evidence and keeps its results, whose
 // copiers write the copies, whose triage controller reads the ledger's submissions and deletes a deleted Assessment's
 // entries, and whose collectors' streams keep their records: manager-hub holds managerGrants in the installs that run
-// the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results of a case and
-// writes and lists the ledger, and holds no more of the two groups. The rows reach the SOC too, and dashboards, which an
+// the hub, manager-role streamGrants in every install. Beside the hub, vexplain-mcp lists the results of a case, reads
+// the evidence and its rows, and writes and lists the ledger, and holds no more of the two groups: no withheld field of
+// a row. The rows reach the SOC too, and dashboards, which an
 // admin binds to the dashboard-reader role that TestDashboardsReadTheBuiltInTypesButConfigSecrets pins. No other
 // role of an install grants a verb on them, but the hub's reader on a spoke, which
 // TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so
@@ -1842,7 +1844,8 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/vexplain-hub-manager-hub"]).Rules), dir)
 			require.Contains(t, objects, "ClusterRole/"+mcpName, dir)
 			require.Equal(t, map[string][]string{groupHub + "/results": {verbList}, groupHub + "/" + ledgerEntries: {verbCreate, verbList},
-				groupHub + "/" + hubEvidences: cacheVerbs, groupHub + "/" + heartbeats: {verbGet, verbList, verbWatch}},
+				groupHub + "/" + hubEvidences: cacheVerbs, groupHub + "/" + evidenceRows: {verbGet, verbList},
+				groupHub + "/" + heartbeats: {verbGet, verbList, verbWatch}},
 				grantsOnTheGroups(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules), dir)
 		}
 		for key, object := range objects {

@@ -67,6 +67,7 @@ const (
 type findArgs struct {
 	Value    string `json:"value"`
 	Playbook string `json:"playbook"`
+	Cursor   string `json:"cursor"`
 }
 
 // findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the
@@ -108,16 +109,22 @@ func foundIn[G any](p *configv1alpha1.Playbook, fleet fleetOf) playbookFound[G] 
 	return found
 }
 
-// caseGroup is cases that stand alike: their state and what explains it, the proposal, the Verdict or the rule, their
-// images, workloads and cases each counted once, their results by outcome, the workloads that need action by urgency,
-// a few workloads by name, and how many images and workloads no example names.
+// standing is what tells a group of a value's cases apart: their state, and what explains it, a proposal, the outcome
+// and the name of a Verdict, or the rule that settled them.
+type standing struct {
+	State    cases.State `json:"state"`
+	Proposal string      `json:"proposal,omitempty"`
+	Outcome  string      `json:"outcome,omitempty"`
+	Verdict  string      `json:"verdict,omitempty"`
+	Rule     string      `json:"rule,omitempty"`
+}
+
+// caseGroup is cases that stand alike: their state and what explains it, with a Verdict's message, their images,
+// workloads and cases each counted once, their results by outcome, the workloads that need action by urgency, a few
+// workloads by name, how many images and workloads no example names, and the cursor of the group's cases.
 type caseGroup struct {
-	State       cases.State    `json:"state"`
-	Proposal    string         `json:"proposal,omitempty"`
-	Outcome     string         `json:"outcome,omitempty"`
-	Verdict     string         `json:"verdict,omitempty"`
+	standing
 	Message     *quoted        `json:"message,omitempty"`
-	Rule        string         `json:"rule,omitempty"`
 	Subjects    int            `json:"subjects"`
 	Resources   int            `json:"resources"`
 	Cases       int            `json:"cases"`
@@ -127,6 +134,7 @@ type caseGroup struct {
 	Examples      []example `json:"examples"`
 	SubjectsLeft  int       `json:"subjectsLeft,omitempty"`
 	ResourcesLeft int       `json:"resourcesLeft,omitempty"`
+	Cursor        string    `json:"cursor"`
 }
 
 // example is a workload of a group, and its subject as get_evidence takes it, with what people call the subject when a
@@ -137,12 +145,10 @@ type example struct {
 	Name     *quoted                 `json:"name,omitempty"`
 }
 
-// explained is what a group shares besides its cases: the state and what explains it. Message is the Verdict's, raw.
+// explained is what the cases of a group share: how they stand, and the Verdict's message, raw, "" for none.
 type explained struct {
-	state                            cases.State
-	proposal, outcome, verdict, rule string
-	message                          string
-	hasMessage                       bool
+	standing
+	message string
 }
 
 // aside is what find_cases keeps of a case besides its counts: the rule of its most cautious result, a few of its
@@ -196,8 +202,8 @@ func (a *aside) add(r fleetv1alpha1.Result) {
 	}
 	a.texts.add(r)
 	i, seen := slices.BinarySearchFunc(a.resources, r.Resource, compareResources)
-	if !seen && i < maxExamples {
-		a.resources = slices.Insert(a.resources, i, r.Resource)[:min(len(a.resources)+1, maxExamples)]
+	if !seen && i < maxWorkloads {
+		a.resources = slices.Insert(a.resources, i, r.Resource)[:min(len(a.resources)+1, maxWorkloads)]
 	}
 }
 
@@ -222,9 +228,16 @@ func caseNameOf(name string, r fleetv1alpha1.Result) string {
 }
 
 // findCases looks the value up in each playbook with a findings line, or in the one named, and answers with their
-// cases in groups, as many groups as fit an answer. Without a value it lists what needs action instead. What a
-// playbook can't tell never gives way to the groups, and its lists are bounded, with ...Left counts.
+// cases in groups, as many groups as fit an answer. Without a value it lists what needs action instead, and with a
+// group's cursor it answers with a page of the group's cases. What a playbook can't tell never gives way to the groups,
+// and its lists are bounded, with ...Left counts.
 func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
+	if args.Cursor != "" {
+		if args.Value != "" || args.Playbook != "" {
+			return nil, gateway.Refuse("a cursor stands alone: it holds the value and the playbook already")
+		}
+		return s.page(ctx, args.Cursor)
+	}
 	byValue, needed, err := s.lookup(ctx, args)
 	switch {
 	case err != nil:
@@ -514,11 +527,13 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value string,
 	names map[string]*quoted, fleet fleetOf) (playbookFound[caseGroup], error) {
 	found := foundIn[caseGroup](p, fleet)
-	groups, sides, field, unsearchable, err := s.casesOf(ctx, p, value)
+	groups, sides, in, unsearchable, err := s.casesOf(ctx, p, value)
 	if err != nil {
 		return playbookFound[caseGroup]{}, err
 	}
-	found.Field, found.CannotTell.Unsearchable = cmp.Or(field, found.Field), unsearchable
+	if found.CannotTell.Unsearchable = unsearchable; len(in) > 0 {
+		found.Field = in[0]
+	}
 	if err := s.tellOf(ctx, p, fleet, &found.CannotTell); err != nil {
 		return playbookFound[caseGroup]{}, err
 	}
@@ -534,11 +549,13 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 	}
 	// In an order of their own first, so that groups that rank alike keep it.
 	for _, e := range slices.SortedFunc(maps.Keys(byExplanation), func(a, b explained) int {
-		return cmp.Or(cmp.Compare(a.state, b.state), cmp.Compare(a.proposal, b.proposal),
-			cmp.Compare(a.outcome, b.outcome), cmp.Compare(a.verdict, b.verdict), cmp.Compare(a.rule, b.rule),
+		return cmp.Or(cmp.Compare(a.State, b.State), cmp.Compare(a.Proposal, b.Proposal),
+			cmp.Compare(a.Outcome, b.Outcome), cmp.Compare(a.Verdict, b.Verdict), cmp.Compare(a.Rule, b.Rule),
 			cmp.Compare(a.message, b.message))
 	}) {
-		found.Groups = append(found.Groups, s.groupOf(ctx, groups, e, byExplanation[e], sides, names))
+		group := s.groupOf(ctx, groups, e, byExplanation[e], sides, names)
+		group.Cursor = cursor{Version: cursorVersion, Value: value, Playbook: p.Name, Group: e.standing}.String()
+		found.Groups = append(found.Groups, group)
 	}
 	urgent := func(g caseGroup) int {
 		switch {
@@ -564,10 +581,10 @@ func (s *Server) lookUp(ctx context.Context, p *configv1alpha1.Playbook, value s
 }
 
 // casesOf groups into cases the playbook's results whose finding holds the value in a field of the findings key, each
-// result once, with the side data of each case by its name. It returns the field where the value was found first, ""
-// where it was found nowhere, and the fields whose labels can't be searched.
+// result once, with the side data of each case by its name. It returns the fields that the value was found in, in the
+// key's order, and those whose labels can't be searched.
 func (s *Server) casesOf(ctx context.Context, p *configv1alpha1.Playbook, value string) (groups *cases.Groups,
-	sides map[string]*aside, field string, unsearchable []string, err error) {
+	sides map[string]*aside, in, unsearchable []string, err error) {
 	groups, sides = cases.NewGroups(p.Name), map[string]*aside{}
 	seen := sets.New[string]()
 	for _, f := range p.Spec.Findings.Key {
@@ -589,16 +606,16 @@ func (s *Server) casesOf(ctx context.Context, p *configv1alpha1.Playbook, value 
 				}
 				sides[name].add(r)
 			}
-			if len(page) > 0 && field == "" {
-				field = f
+			if len(page) > 0 && !slices.Contains(in, f) {
+				in = append(in, f)
 			}
 			groups.Add(page)
 		}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
 			label: fleetv1alpha1.LabelValue(value)}); err != nil {
-			return nil, nil, "", nil, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
+			return nil, nil, nil, nil, s.unavailable(ctx, "read the results of the playbook "+p.Name, err)
 		}
 	}
-	return groups, sides, field, unsearchable, nil
+	return groups, sides, in, unsearchable, nil
 }
 
 // assessmentsOf returns the Assessments of the cases by name, read without a cache by the label of their case, a chunk
@@ -629,21 +646,21 @@ func (s *Server) assessmentsOf(ctx context.Context, all []cases.Case) (map[strin
 // explain returns the state of the case, whose Assessment is a, and what explains it: the proposal that waits, the
 // fail or the Verdict that decides, or the rule of the most cautious result that settles it.
 func explain(c cases.Case, a *triagev1alpha1.Assessment, side *aside) explained {
-	e := explained{state: cases.StateOf(c, a)}
-	switch e.state {
+	e := explained{standing: standing{State: cases.StateOf(c, a)}}
+	switch e.State {
 	case cases.Decided:
 		if reasonOf(a.Status.Conditions, triagev1alpha1.ConditionInForce) == triagev1alpha1.ReasonProposedFail {
-			e.proposal = string(triagev1alpha1.OutcomeFail)
+			e.Proposal = string(triagev1alpha1.OutcomeFail)
 		} else if v := a.Status.Verdict; v != nil {
-			e.outcome, e.verdict, e.message, e.hasMessage = string(v.Outcome), v.Name, v.Message, v.Message != ""
+			e.Outcome, e.Verdict, e.message = string(v.Outcome), v.Name, v.Message
 		}
 	case cases.AwaitingVerdict:
 		if a.Status.Proposal != nil {
-			e.proposal = string(a.Status.Proposal.Outcome)
+			e.Proposal = string(a.Status.Proposal.Outcome)
 		}
 	case cases.Settled:
 		if side != nil {
-			e.rule = side.rule
+			e.Rule = side.rule
 		}
 	}
 	return e
@@ -652,11 +669,9 @@ func explain(c cases.Case, a *triagev1alpha1.Assessment, side *aside) explained 
 // groupOf returns the group of the cases, which share e.
 func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs []cases.Case, sides map[string]*aside,
 	names map[string]*quoted) caseGroup {
-	group := caseGroup{State: e.state, Proposal: e.proposal, Outcome: e.outcome, Verdict: e.verdict, Rule: e.rule,
-		Cases: len(cs), Results: map[string]int{}, Examples: []example{}}
-	if e.hasMessage {
-		m := quote(e.message)
-		group.Message = &m
+	group := caseGroup{standing: e.standing, Cases: len(cs), Results: map[string]int{}, Examples: []example{}}
+	if e.message != "" {
+		group.Message = ptr.To(quote(e.message))
 	}
 	_, _, group.Resources = g.Reach(cs)
 	needs, all := map[string]sets.Set[string]{}, texts{}
@@ -705,7 +720,7 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 				Name: s.subjectName(ctx, ref, names)})
 		}
 	}
-	group.Subjects, group.details = len(subjects), all.groupDetails(e.rule)
+	group.Subjects, group.details = len(subjects), all.groupDetails(e.Rule)
 	group.SubjectsLeft = group.Subjects - shownSubjects.Len()
 	group.ResourcesLeft = group.Resources - shownResources.Len()
 	if len(needs) > 0 {
