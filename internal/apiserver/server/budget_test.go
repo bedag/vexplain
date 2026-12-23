@@ -228,6 +228,8 @@ func TestAReadWhoseClientLeavesWhileItWaitsTakesNoRoom(t *testing.T) {
 		defer close(left)
 		serve(budget, second.WithContext(ctx))
 	}()
+	// The semaphore tells no one who waits, so give the read time to reach its queue before its client leaves.
+	time.Sleep(50 * time.Millisecond)
 	leave()
 	select {
 	case <-left:

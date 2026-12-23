@@ -107,7 +107,8 @@ func acquire(w http.ResponseWriter, req *http.Request, room *semaphore.Weighted,
 	if room.TryAcquire(n) {
 		return release
 	}
-	// The generic server lets the cluster's admins pass its bound, so that they can always reach a busy server.
+	// The generic server lets the cluster's admins pass its bound, so that they can always reach a busy server. One
+	// that finds room while others wait passes uncounted too, as only they may, since they pass a full budget anyway.
 	if u, ok := genericapirequest.UserFrom(req.Context()); ok &&
 		slices.Contains(u.GetGroups(), user.SystemPrivilegedGroup) {
 		return func() {}
