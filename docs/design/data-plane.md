@@ -687,8 +687,11 @@ reports stay as built: type, subject, source, coverage and age, and on the hub t
   lists again at a version it knows, unless its first list took more than one page, and falls back to none when a
   continue token expires, as one does when the server restarts. So vexplain's informers, its manager's cache among
   them, read every list in pages of 500 whatever limit client-go asks for, and answer it whole, with no continue token;
-  a token that expires fails the list, and the informer lists again from the newest version. vexplain's manager and
-  vexplain-mcp turn client-go's watch-list off, since one that fails falls back to such a list as well.
+  a token that expires fails the list, and the informer lists again from the newest version. At a version, they ask for
+  a list at least as new, with `resourceVersionMatch=NotOlderThan`: beside a limit, the Kubernetes API reads a version
+  without a match as exactly that one, and an informer whose watch is too old would get the same old list again until
+  etcd compacts it, 5 to 10 minutes later. vexplain's manager and vexplain-mcp turn client-go's watch-list off, since
+  one that fails falls back to such a list as well.
 - **Objects may be larger than etcd allows.** The servers set their own request limit, large enough for an SBOM.
   client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each
   body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:

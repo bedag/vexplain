@@ -123,10 +123,10 @@ func (n *namespaces) delete(obj any) {
 	}
 }
 
-// listWatch lists and watches the cluster's Namespaces by their metadata. A list carries the reflector's limit and
+// listWatch lists and watches the cluster's Namespaces by their metadata, in pages. A page carries its limit and
 // continue token as its own, since a client's list options would otherwise replace them with none.
-func (n *namespaces) listWatch() *toolscache.ListWatch {
-	return &toolscache.ListWatch{
+func (n *namespaces) listWatch() toolscache.ListerWatcher {
+	return fleetclient.InPages(&toolscache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			list := namespaceList()
 			err := n.kube.List(ctx, list, &client.ListOptions{Raw: &options, Limit: options.Limit,
@@ -136,7 +136,7 @@ func (n *namespaces) listWatch() *toolscache.ListWatch {
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			return n.kube.Watch(ctx, namespaceList(), &client.ListOptions{Raw: &options})
 		},
-	}
+	})
 }
 
 func namespaceMetadata() *metav1.PartialObjectMetadata {

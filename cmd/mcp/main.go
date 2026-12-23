@@ -125,10 +125,11 @@ func main() {
 // cacheOptions returns the options of the manager's cache. Of the ConfigMaps and the Secrets it holds those of the
 // operator's namespace alone, where instructions and headers are, and of the Secrets there only those that carry the
 // label of the MCP servers' headers: the model's key and the authority's key are in that namespace too, and stay out
-// of this process. operatorNamespace must not be empty: to the cache, an empty namespace means every namespace.
+// of this process. operatorNamespace must not be empty: to the cache, an empty namespace means every namespace. The
+// cache's informers read their lists in pages.
 func cacheOptions(operatorNamespace string) cache.Options {
 	inOperatorNamespace := map[string]cache.Config{operatorNamespace: {}}
-	return cache.Options{ByObject: map[client.Object]cache.ByObject{
+	return cache.Options{NewInformer: fleetclient.NewInformer, ByObject: map[client.Object]cache.ByObject{
 		&corev1.ConfigMap{}: {Namespaces: inOperatorNamespace},
 		&corev1.Secret{}: {Namespaces: inOperatorNamespace,
 			Label: labels.SelectorFromSet(labels.Set{configv1alpha1.LabelMCPHeaders: "true"})},
