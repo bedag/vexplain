@@ -240,9 +240,10 @@ func versions(ctx context.Context, c client.Client) (map[client.ObjectKey]string
 // plan is what a comparison wants of a cluster's reports, by key: a report's namespace, empty for a
 // ClusterReport, and its name.
 type plan struct {
-	want     map[client.ObjectKey]Content                      // the report of each resource that discovery places
-	unplaced map[client.ObjectKey]clusterv1alpha1.ReportResult // the error row of each one that it can't place
-	first    string                                            // the first resource that it can't place, in key order
+	want map[client.ObjectKey]Content // the report of each resource that discovery places
+	// unplaced holds the error report of each one that it can't place, without the scope, which discovery can't give.
+	unplaced map[client.ObjectKey]Content
+	first    string // the first resource that it can't place, in key order
 }
 
 // resourceRef names a result's resource comparably, so that a comparison groups the results by it; an empty string is
@@ -292,7 +293,7 @@ func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]row) (plan, err
 		key := keyOf(ref)
 		byKey[key] = append(byKey[key], ref)
 	}
-	p := plan{want: map[client.ObjectKey]Content{}, unplaced: map[client.ObjectKey]clusterv1alpha1.ReportResult{}}
+	p := plan{want: map[client.ObjectKey]Content{}, unplaced: map[client.ObjectKey]Content{}}
 	d := discovery{mapper: mapper, known: map[schema.GroupKind]*meta.RESTMapping{}}
 	for _, key := range slices.SortedFunc(maps.Keys(byKey), compareKeys) {
 		refs := byKey[key]
@@ -314,7 +315,8 @@ func newPlan(mapper meta.RESTMapper, resources map[resourceRef][]row) (plan, err
 			p.want[key] = build(refs[0].ObjectRef(), apiVersion, rows)
 			continue
 		}
-		p.unplaced[key] = errorRow(firstPlaybook(rows), reason)
+		row := errorRow(firstPlaybook(rows), reason)
+		p.unplaced[key] = errorReport(clusterv1alpha1.ReportScope{}, row, mostUrgent(rows))
 		p.first = cmp.Or(p.first, Subject(refs[0].ObjectRef()))
 	}
 	return p, nil
@@ -381,7 +383,8 @@ func errorRow(policy, message string) clusterv1alpha1.ReportResult {
 }
 
 // refusalReport returns what a report that the spoke refused for reason holds in place of want: one error row, with
-// the first playbook of want's rows, that names the refusal and never the server's message, which can quote a value.
+// the first playbook of want's rows, that names the refusal and never the server's message, which can quote a value,
+// and want's urgency.
 // Its scope is the one that the spoke holds, or for a report that it doesn't hold, the one that want has.
 func refusalReport(scope clusterv1alpha1.ReportScope, want Content, reason metav1.StatusReason) Content {
 	var policy string
@@ -390,18 +393,20 @@ func refusalReport(scope clusterv1alpha1.ReportScope, want Content, reason metav
 			policy = r.Policy
 		}
 	}
-	return errorReport(scope, errorRow(policy, fmt.Sprintf("the cluster's API refused the report (%s)", reason)))
+	row := errorRow(policy, fmt.Sprintf("the cluster's API refused the report (%s)", reason))
+	return errorReport(scope, row, want.Urgency)
 }
 
-// errorReport returns what a report holds that can't hold its rows: row alone, under scope, and a summary of one error.
-// It has no urgency, as its summary counts none of the rows that it stands for.
-func errorReport(scope clusterv1alpha1.ReportScope, row clusterv1alpha1.ReportResult) Content {
+// errorReport returns what a report holds that can't hold its rows: row alone, under scope, a summary of one error,
+// and urgency, the step of the results that it stands for.
+func errorReport(scope clusterv1alpha1.ReportScope, row clusterv1alpha1.ReportResult, urgency string) Content {
 	return Content{
 		Scope: scope,
 		Summary: clusterv1alpha1.ReportSummary{
 			Pass: ptr.To[int32](0), Fail: ptr.To[int32](0), Warn: ptr.To[int32](0), Error: ptr.To[int32](1), Skip: ptr.To[int32](0),
 		},
 		Results: []clusterv1alpha1.ReportResult{row},
+		Urgency: urgency,
 	}
 }
 
@@ -467,8 +472,9 @@ func (w *writer) found(metadata metav1.ObjectMeta, have Content) {
 	key := client.ObjectKey{Namespace: metadata.Namespace, Name: metadata.Name}
 	w.listed[key] = true
 	want, wanted := w.plan.want[key]
-	if row, unplaced := w.plan.unplaced[key]; unplaced {
-		want, wanted = errorReport(have.Scope, row), true
+	if unplaced, ok := w.plan.unplaced[key]; ok {
+		unplaced.Scope = have.Scope
+		want, wanted = unplaced, true
 	}
 	switch {
 	case wanted && current(metadata, have, want):

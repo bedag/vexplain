@@ -359,7 +359,8 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "no report of any of them")
 
-	// Labelled reports of each, from before, with a fail and its urgency, which the error row holds no more.
+	// Labelled reports of each, from before, with a fail and its urgency. Their results are passes,
+	// which give no step, so the error row carries none.
 	scopes := map[client.ObjectKey]clusterv1alpha1.ReportScope{
 		w1Key:           {APIVersion: exampleV1.String(), Kind: w1.Kind, Namespace: w1.Namespace, Name: w1.Name},
 		shopXKey:        {APIVersion: appsV1.String(), Kind: shopX.Kind, Name: shopX.Name},
@@ -396,6 +397,37 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	require.NoError(t, b.compare(t.Context()))
 	_, c := reportAt(t, spoke, w1Key)
 	require.Equal(t, Build(w1, exampleV1.String(), []fleetv1alpha1.Result{on(w1, shopPassed)}), c)
+}
+
+// The error row of a resource that discovery can't place carries the most urgent step of its results that neither pass
+// nor skip, and not that of a pass.
+func TestAnUnplacedResourcesErrorRowCarriesTheStepOfItsResults(t *testing.T) {
+	w1 := widget("w1")
+	w1Key := keyOf(refOf(w1))
+	scope := clusterv1alpha1.ReportScope{
+		APIVersion: exampleV1.String(), Kind: w1.Kind, Namespace: w1.Namespace, Name: w1.Name,
+	}
+	hub, spoke := servers(t)
+	put(t, hub, on(w1, urgent(shopPassed, immediate)), on(w1, urgent(shopFailed, outOfCycle)))
+	require.NoError(t, spoke.Create(t.Context(), newReport(
+		metav1.ObjectMeta{Namespace: w1Key.Namespace, Name: w1Key.Name}, Content{
+			Scope: scope, Summary: summary(0, 1, 0, 0, 0),
+			Results: []clusterv1alpha1.ReportResult{{Source: Source, Policy: cves, Result: clusterv1alpha1.ResultFail}},
+			Urgency: immediate,
+		})))
+	var writes int
+	b := newBuilder(t, hub, counting(spoke, &writes))
+	require.NoError(t, b.compare(t.Context()))
+	_, c := reportAt(t, spoke, w1Key)
+	require.Equal(t, Content{Scope: scope, Summary: summary(0, 0, 0, 1, 0),
+		Results: []clusterv1alpha1.ReportResult{{Source: Source, Policy: cves, Result: clusterv1alpha1.ResultError,
+			Message: ptr.To("the kind Widget.example.com isn't served by the cluster's API")}},
+		Urgency: outOfCycle, // the fail's step, not the pass's
+	}, c)
+
+	writes = 0
+	require.NoError(t, b.compare(t.Context()))
+	require.Zero(t, writes)
 }
 
 func TestTwoResourcesOfOneKindAndNameInTwoGroupsGetTwoReports(t *testing.T) {
@@ -664,10 +696,11 @@ func TestTheReportsThatNeedActionAreThoseOfTheResultsThatNeedAction(t *testing.T
 	require.ElementsMatch(t, []client.ObjectKey{shopKey, adminKey}, got)
 }
 
-// A report that the spoke refuses holds one error row in place of its rows, and no label of their urgency, whether it
-// was to be updated, as shop's, labelled before, or created, as the report of shop in team-b. A second comparison
-// finds it holding what the refusal leaves, and writes nothing.
-func TestARefusedReportsErrorRowCarriesNoUrgency(t *testing.T) {
+// A report that the spoke refuses holds one error row in place of its rows, and the label of their most urgent step,
+// whether it was to be updated, as shop's, labelled before, or created, as the report of shop in team-b. A second
+// comparison finds it holding what the refusal leaves, and writes nothing; once the step of the results changes, the
+// label follows it.
+func TestARefusedReportsErrorRowCarriesTheStepOfItsResults(t *testing.T) {
 	inTeamB := *shop.DeepCopy()
 	inTeamB.Namespace = shopTeamB.Namespace
 	hub, spoke := servers(t)
@@ -677,7 +710,8 @@ func TestARefusedReportsErrorRowCarriesNoUrgency(t *testing.T) {
 
 	change(t, hub, urgent(shopFailed, immediate))
 	put(t, hub, on(inTeamB, shopPassed), on(inTeamB, urgent(shopFailed, immediate)))
-	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), shopKey.Name,
+	kind := clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind()
+	invalid := apierrors.NewInvalid(kind, shopKey.Name,
 		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
 	// The spoke refuses a report of more than one row, and takes the error row.
 	refuses := func(obj client.Object) bool {
@@ -701,16 +735,30 @@ func TestARefusedReportsErrorRowCarriesNoUrgency(t *testing.T) {
 	})
 	err := b.compare(t.Context())
 	require.True(t, apierrors.IsInvalid(err), "%v", err)
-	for _, key := range []client.ObjectKey{shopKey, keyOf(refOf(inTeamB))} {
-		metadata, c := reportAt(t, spoke, key)
-		require.Equal(t, map[string]string{ManagedByLabel: ManagedBy}, metadata.Labels, key)
-		require.Equal(t, summary(0, 0, 0, 1, 0), c.Summary, key)
+	requireErrorRows := func(step string) {
+		t.Helper()
+		for _, key := range []client.ObjectKey{shopKey, keyOf(refOf(inTeamB))} {
+			metadata, c := reportAt(t, spoke, key)
+			require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, clusterv1alpha1.LabelUrgency: step},
+				metadata.Labels, key)
+			require.Equal(t, summary(0, 0, 0, 1, 0), c.Summary, key)
+			require.Len(t, c.Results, 1, key)
+			require.Equal(t, clusterv1alpha1.ResultError, c.Results[0].Result, key)
+		}
 	}
+	requireErrorRows(immediate)
 
 	writes = 0
 	err = b.compare(t.Context())
 	require.True(t, apierrors.IsInvalid(err), "%v", err)
 	require.Zero(t, writes)
+
+	change(t, hub, urgent(shopFailed, scheduled))
+	change(t, hub, on(inTeamB, urgent(shopFailed, scheduled)))
+	err = b.compare(t.Context())
+	require.True(t, apierrors.IsInvalid(err), "%v", err)
+	require.Equal(t, 2, writes, "each report once")
+	requireErrorRows(scheduled)
 }
 
 // The namespace lifecycle refuses a create in a namespace that is gone or ending: that report waits for its namespace,

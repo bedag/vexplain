@@ -23,7 +23,8 @@ import (
 // LabelUrgency holds how soon somebody has to act on a report's resource: the most urgent step that a rule gave one of
 // the resource's results that neither passed nor were skipped. The steps are, from the most urgent, Immediate,
 // OutOfCycle, Scheduled and Defer. It counts every result, as the summary does, those that the report has no room to
-// list too. A report without such a step carries no label.
+// list too. A report that holds one error row in place of its rows carries the step of the results that it stands for.
+// A report without such a step carries no label.
 const LabelUrgency = "cluster.vexplain.bedag.ch/urgency"
 
 // Result is what a check found, in OpenReports' words.

@@ -103,7 +103,7 @@ type Content struct {
 	Summary clusterv1alpha1.ReportSummary
 	Results []clusterv1alpha1.ReportResult
 	// Urgency is the most urgent step of the results that neither pass nor skip, which the report's label
-	// clusterv1alpha1.LabelUrgency holds; empty without one.
+	// clusterv1alpha1.LabelUrgency holds, on a report that holds its error row in their place too; empty without one.
 	Urgency string
 }
 
@@ -138,12 +138,8 @@ func Build(resource fleetv1alpha1.ObjectRef, apiVersion string, results []fleetv
 // here, so that rows waiting for their report don't hold their JSON as well.
 func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Content {
 	counts := map[clusterv1alpha1.Result]int32{}
-	urgency := urgencyRank("")
 	for i := range rows {
 		counts[rows[i].Result]++
-		if rows[i].Result != clusterv1alpha1.ResultPass && rows[i].Result != clusterv1alpha1.ResultSkip {
-			urgency = min(urgency, urgencyRank(rows[i].urgency))
-		}
 		// A row can't fail to marshal.
 		encoded, _ := json.Marshal(rows[i].ReportResult)
 		rows[i].encoded = string(encoded)
@@ -169,8 +165,20 @@ func build(resource fleetv1alpha1.ObjectRef, apiVersion string, rows []row) Cont
 			Skip:  ptr.To(counts[clusterv1alpha1.ResultSkip]),
 		},
 		Results: mostCautious(rows),
-		Urgency: string(urgencies[urgency]),
+		Urgency: mostUrgent(rows),
 	}
+}
+
+// mostUrgent returns the most urgent step that a row which neither passes nor skips holds as its result's own
+// urgency; empty without one.
+func mostUrgent(rows []row) string {
+	urgency := urgencyRank("")
+	for _, r := range rows {
+		if r.Result != clusterv1alpha1.ResultPass && r.Result != clusterv1alpha1.ResultSkip {
+			urgency = min(urgency, urgencyRank(r.urgency))
+		}
+	}
+	return string(urgencies[urgency])
 }
 
 // reportResult names a result's outcome in a report row's words. A word it doesn't know is an error rather than a
