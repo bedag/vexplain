@@ -325,9 +325,9 @@ gave: with no username prefix set, the flags put the issuer's URL and `#` before
 working. It drops groups that start with `grafana:`, so a kubectl token can't claim Grafana's group, and the rules
 refuse any `system:` name or group from the identity provider.
 
-Either way, check it with `kubectl auth whoami`, using a token of Grafana's client, such as with `--token`: the name and
-the groups must start with `grafana:`. Check the other way too: a token of kubectl's client must carry no `grafana:`
-name or group.
+Either way, [check a token of Grafana's client](dashboards.md#checking-the-token-at-the-kube-apiserver) with
+`kubectl auth whoami`: the name and the groups must start with `grafana:`. Check the other way too: a token of kubectl's
+client must carry no `grafana:` name or group.
 
 A prefix keeps a token's names apart; it doesn't make the group a secret. Prefixed users still belong to
 `system:authenticated`, so keep that group bare of bindings that matter. Choose a prefix that no other authenticator of
@@ -375,8 +375,9 @@ kind: ClusterRoleBinding
 metadata: {name: dashboards-certificates}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dashboards-certificates}
 subjects:
-- {kind: ServiceAccount, name: grafana, namespace: monitoring}
 - {kind: Group, name: "grafana:soc", apiGroup: rbac.authorization.k8s.io}
+- {kind: ServiceAccount, name: fleet-reader, namespace: monitoring}           # a script's account
+- {kind: ServiceAccount, name: vexplain-dashboards, namespace: vexplain-hub}  # the dashboards' fallback
 ```
 
 `list` still comes from `vexplain-hub-dashboard-reader`, whose binding must stay: a subject bound only to the role

@@ -504,8 +504,9 @@ that it can check. That fails:
   site's to change;
 - **on a managed cluster** whose kube-apiserver takes no `AuthenticationConfiguration` of the site's;
 - **behind an access proxy** that people reach the cluster through and that takes its own credentials alone, as some
-  of section 5.7 do: Grafana's tokens reach the kube-apiserver only past it, with Grafana's entry alone (section 5.3),
-  and not at all where that entry or that way in is refused;
+  of section 5.7 do: Grafana's tokens reach the kube-apiserver only past it, with Grafana's entry alone (section 5.3).
+  Where that entry is refused, the fallback serves; where the direct way in is refused, neither works, since the proxy
+  refuses a ServiceAccount's token too;
 - **with a provider whose access token is opaque,** as Google's (section 5.2).
 
 There the admins keep the dashboards with the fallback of section 5.9, until each person's way is possible.
@@ -564,9 +565,10 @@ on kind beside the samples (section 11).
   with `Query` for the admins' team alone, and the dashboards' copies in a folder that only that team views.
 - **What a member can still do with it:** send any request that the role allows, from a dashboard of their own, from
   Explore as an Editor, or by Grafana's API as a Viewer: every row of the built-in types but config-secrets, withheld
-  fields included, such as the owners' contact data, and every result, under the bound. Never more: on kind, the rows of
-  config-secrets and a path out of the API group got 403. Infinity sends the token only to its allowed hosts, which it
-  requires with a token: the hub's kube-apiserver alone.
+  fields included, such as the owners' contact data, and every result, under the bound. Never more than the account
+  holds, the role and what the cluster binds to its groups, such as `system:authenticated`: on kind, the rows of
+  config-secrets and a path out of the API group got 403. Infinity sends the token only to its address and its allowed
+  hosts, for which it doesn't ask while it has an address: both name the hub's kube-apiserver alone.
 - **What it costs:** everybody in the admins' organization sees the same, the audit log names the account, Grafana
   keeps a token, and somebody renews it.
 
@@ -787,7 +789,7 @@ against a hub without the bound's wait:
   the route of `/api/ds/query`, which asks for `datasources:query` alone, in `pkg/api/api.go` and
   `pkg/api/accesscontrol.go` at v13.4.1; organizations, which keep their data sources apart:
   https://grafana.com/docs/grafana/latest/administration/organization-management/
-- Infinity's authentication, its bearer token and the allowed hosts that it requires with one:
+- Infinity's authentication, its bearer token and its allowed hosts:
   https://grafana.com/docs/plugins/yesoreyeram-infinity-datasource/latest/configure/, and `pkg/models/settings.go` at
   4.1.9
 - ServiceAccount tokens: the TokenRequest API, bound tokens and their revocation by a new account, and the advice

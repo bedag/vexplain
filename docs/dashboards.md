@@ -64,6 +64,7 @@ Save this as `grafana-client.json`, with your Grafana's address, and import it i
 ```json
 {
   "clientId": "grafana",
+  "protocol": "openid-connect",
   "name": "Grafana",
   "enabled": true,
   "publicClient": false,
@@ -139,14 +140,19 @@ without signing in. For alice, **Generated access token** holds at least:
 ```
 
 `aud` may be a list, as long as `grafana` is in it. The next step checks a real token, which you get now. Switch on
-**Direct access grants** of the client for the check alone, and use a test person in the group `soc`. The commands read
-the secret and the password without showing them, and keep them off the command line:
+**Direct access grants** of the client for the check alone, and use a test person in the group `soc`, whose profile has
+an email address, a first and a last name. This reads the secret and the password without showing them, and keeps them
+off the command line:
 
 ```sh
-umask 077 && mkdir token-check && cd token-check
-printf 'client secret: ';    read -rs value; printf %s "$value" > client-secret; echo
-printf "alice's password: "; read -rs value; printf %s "$value" > password; echo; unset value
+mkdir -p -m 700 token-check && cd token-check
+{ printf 'client secret: ';    read -rs value; printf %s "$value" > client-secret; echo
+  printf "alice's password: "; read -rs value; printf %s "$value" > password; echo; unset value; }
+```
 
+Once you have typed both, get the token:
+
+```sh
 curl -sS https://idp.example/realms/grafana/protocol/openid-connect/token \
   -d grant_type=password -d client_id=grafana -d scope=openid -d username=alice \
   --data-urlencode client_secret@client-secret --data-urlencode password@password |
@@ -155,7 +161,7 @@ curl -sS https://idp.example/realms/grafana/protocol/openid-connect/token \
 
 With an authority of your own behind the provider, add `--cacert idp-ca.crt` to curl. For another provider, get a token
 of Grafana's client with its own tooling, and save it as `token`. If `token` holds only `null`, the provider refused:
-run the curl without its last line to see why.
+run the curl without the pipe and jq to see why.
 
 A token ends after a few minutes: run the curl again when the kube-apiserver has its file.
 
@@ -215,10 +221,16 @@ jwt:
 ```
 
 The kube-apiserver doesn't start with both `--authentication-config` and an `--oidc-*` flag, so move the flags into
-kubectl's entry and remove them. Keep the prefixes that they gave, or existing bindings stop matching: without
-`--oidc-username-prefix`, a name from a claim other than `email` gets the issuer's URL and `#`, as above, and without
-`--oidc-groups-prefix`, a group gets none. The rule keeps a group named `grafana:soc` at the provider from becoming the
+kubectl's entry and remove them. The rule above keeps a group named `grafana:soc` at the provider from becoming the
 SOC's through kubectl.
+
+- **Keep the prefixes that the flags gave,** or existing bindings stop matching. Without `--oidc-username-prefix`, a
+  name gets the issuer's URL and `#`, as above. With the claim `email`, or `--oidc-username-prefix=-`, it gets none:
+  write `prefix: ""`. Without `--oidc-groups-prefix`, a group gets none.
+- **Take over each `--oidc-required-claim`,** or more people get in than before: `claimValidationRules` beside `issuer`,
+  with `- {claim: <name>, requiredValue: <value>}` for each.
+- The content of `--oidc-ca-file` goes into `issuer.certificateAuthority`, as
+  [below](#if-the-kube-apiserver-needs-help-to-reach-the-provider).
 
 ### Where kubectl signs in through the same issuer
 
@@ -311,7 +323,7 @@ If a load balancer in front of the kube-apiserver has a certificate of its own, 
 Afterwards, switch **Direct access grants** off again. Keep `kubeconfig` and `hub-ca.crt`, and remove the rest:
 
 ```sh
-rm client-secret password token
+rm client-secret password token && cd ..
 ```
 
 ## The binding
@@ -401,8 +413,9 @@ providers:
   options: {path: /var/lib/grafana/dashboards/vexplain}
 ```
 
-In Kubernetes, `kubectl -n <grafana's namespace> create configmap vexplain-dashboards --from-file=vexplain/` makes a
-ConfigMap of the directory, to mount there. Grafana's sidecar, the Grafana operator or an import take the files too.
+In Kubernetes, `kubectl -n <grafana's namespace> create configmap vexplain-dashboards --from-file=.`, run beside the
+files, makes a ConfigMap of them, to mount there. Grafana's sidecar, the Grafana operator or an import take the files
+too.
 
 **Keep `allowUiUpdates: false`, and `editable: false` in the files.** Whoever changes a dashboard chooses what is sent
 with the token of each person who opens it.
@@ -517,8 +530,9 @@ datasources:
 ```
 
 - **`allowedHosts` holds the hub's kube-apiserver and nothing else.** It keeps a dashboard's requests, and with them the
-  person's token, on that host. An empty list allows every host, and Infinity doesn't ask for one while `url` is set, so
-  check that it is there. A path in the list is no boundary: the prefix and the binding are.
+  person's token, on that host. It is the second lock: from 4.1.8 on, Infinity also refuses an address off the origin of
+  `url`. Infinity doesn't ask for the list while `url` is set, so check that it is there. A path in it is no boundary:
+  the prefix and the binding are.
 - **If Grafana runs in the hub's cluster,** use `https://kubernetes.default.svc` as `url` and in `allowedHosts`, and
   `kubernetes.default.svc` as `serverName`.
 - **Never put a token of its own into this data source.** Every member of the organization could send it, whatever their
@@ -550,8 +564,10 @@ Use it where the kube-apiserver can't take Grafana's tokens:
 
 - your platform doesn't add the entry, or the control plane is shared and its file isn't yours to change;
 - a managed cluster's kube-apiserver takes no `AuthenticationConfiguration` of yours;
-- Grafana reaches the cluster only through an access proxy that takes its own credentials alone;
 - the provider's access token is opaque, as Google's is.
+
+It too needs a direct path from Grafana to the kube-apiserver: an access proxy that takes its own credentials alone
+refuses this token as it does a person's.
 
 The same dashboards then read with the token of one ServiceAccount. Everybody who can use it sees the same, and the
 audit log names the account and not the person, so it is for admins alone, until each person's own token is possible.
@@ -584,13 +600,14 @@ Request a token for 30 days, and see when it ends. The kube-apiserver may give l
 (`--service-account-max-token-expiration`):
 
 ```sh
-umask 077
+mkdir -p -m 700 token-check && cd token-check
 kubectl -n vexplain-hub create token vexplain-dashboards --duration=720h -o yaml > token.yaml
 grep expirationTimestamp token.yaml
 awk '$1 == "token:" {printf "%s", $2}' token.yaml > token
 ```
 
-Check it with the [kubeconfig of before](#checking-the-token-at-the-kube-apiserver), and `token` beside it:
+Save `kubeconfig` and `hub-ca.crt` beside it, if they aren't there yet, as
+[the check of a person's token](#checking-the-token-at-the-kube-apiserver) says. Then check the token:
 
 ```console
 $ kubectl --kubeconfig kubeconfig auth whoami
@@ -599,13 +616,23 @@ Username    system:serviceaccount:vexplain-hub:vexplain-dashboards
 Groups      [system:serviceaccounts system:serviceaccounts:vexplain-hub system:authenticated]
 ```
 
+The account holds the role, and whatever your cluster binds to these three groups. See all of it:
+
+```sh
+kubectl auth can-i --list --as=system:serviceaccount:vexplain-hub:vexplain-dashboards
+```
+
+Besides the role's `evidencerows` and `results`, Kubernetes itself gives these groups the `selfsubject…` reviews,
+`clustertrustbundles`, and addresses such as `/api`, `/version` and `/openid/v1/jwks`. Anything more would be open to
+everybody who can use the token: take that binding from the group before Grafana gets the token.
+
 Give the token to Grafana as a file, here `/etc/grafana/vexplain-token/token`. In Kubernetes, a Secret does it, which
 the same command renews:
 
 ```sh
 kubectl -n <grafana's namespace> create secret generic vexplain-dashboards-token --from-file=token \
   --dry-run=client -o yaml | kubectl apply -f -
-rm token token.yaml
+rm token token.yaml && cd ..
 ```
 
 Mount the Secret as a directory, not with `subPath`, or a renewed token never reaches the pod.
@@ -704,7 +731,8 @@ Mount the Secret as a directory, not with `subPath`, or a renewed token never re
 What to watch for in the mapping:
 
 - **`orgId: 2` in both files and in the mapping.** Without `orgId`, Grafana puts the data source into organization 1,
-  the SOC's.
+  the SOC's. It stays there after you correct the file, until you add
+  `deleteDatasources: [{name: "vexplain hub, one token", orgId: 1}]` to it and restart Grafana.
 - **Never use `*` in `org_mapping`,** which stands for everybody or for every organization, and leave
   `auto_assign_org_id` at the SOC's organization: people whom no mapping names go there.
 - **A person whom a mapping names is a member of the mapped organizations alone.** To keep the admins in the SOC's
@@ -712,8 +740,14 @@ What to watch for in the mapping:
 - **The higher role wins.** With the `role_attribute_path` of above, `platform-admins` are Admins in the mapped
   organizations, whatever the mapping says.
 - **Grafana syncs the members at each sign-in.** A member added by hand is dropped at their next one. Somebody who
-  leaves the admins' group stays a member until they sign in again: force their logout, under **Users** in the server's
-  administration.
+  leaves the admins' group stays a member until they sign in again, so end their sessions. The first answer holds the
+  `id` for the second call:
+
+  ```sh
+  curl -u admin 'https://grafana.example/api/users/lookup?loginOrEmail=<name>'
+  curl -u admin -X POST https://grafana.example/api/admin/users/<id>/logout
+  ```
+
 - **Keep anonymous access off** (`[auth.anonymous]`, off by default), above all for this organization.
 
 Check it: an admin opens the dashboards in the organization `vexplain admins` and gets answers. Somebody in `soc` alone
@@ -726,10 +760,10 @@ Check as somebody outside the team that the data source refuses them.
 
 ### What a member can do with it
 
-Every member of the admins' organization can send any request that the role allows, not only those of the dashboards:
+Every member of the admins' organization can send any request that the account may, not only those of the dashboards:
 from Explore or a dashboard of their own as an Editor, or by Grafana's API even as a Viewer. That is every row of the
 built-in evidence types but config-secrets, with the withheld fields, such as the owners' contact data, and every
-result. It is never more than the role, and it goes nowhere but to the allowed host.
+result, and what the cluster gives the account's [groups](#the-token). It goes nowhere but to the allowed host.
 
 ## What runs without a person
 

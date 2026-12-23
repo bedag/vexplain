@@ -17,11 +17,11 @@ limitations under the License.
 package hack
 
 import (
-	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +33,7 @@ import (
 	"k8s.io/apiserver/pkg/apis/apiserver/install"
 	"k8s.io/apiserver/pkg/apis/apiserver/validation"
 	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 )
 
@@ -121,6 +122,9 @@ func TestTheGuideHasASectionForEachAlert(t *testing.T) {
 // yamlBlock finds a fenced YAML block of a guide.
 var yamlBlock = regexp.MustCompile("(?s)```yaml\n(.*?)```")
 
+// yamlDocument finds the line between two documents of a block, which a list indents.
+var yamlDocument = regexp.MustCompile("(?m)^ *---\n")
+
 // TestTheGuidesAuthenticationFilesLoad checks that every AuthenticationConfiguration that a guide shows is one that the
 // kube-apiserver loads: one that it refuses, such as for a CEL expression that doesn't compile, it only logs, and it
 // keeps the file that it had.
@@ -128,25 +132,35 @@ func TestTheGuidesAuthenticationFilesLoad(t *testing.T) {
 	scheme := runtime.NewScheme()
 	install.Install(scheme)
 	decoder := serializer.NewCodecFactory(scheme, serializer.EnableStrict).UniversalDecoder()
-	files := 0
 	for _, guide := range []string{"../docs/fleet-view.md", "../docs/dashboards.md"} {
 		text, err := os.ReadFile(guide)
 		require.NoError(t, err)
-		for _, block := range yamlBlock.FindAllSubmatch(text, -1) {
-			for doc := range bytes.SplitSeq(block[1], []byte("\n---\n")) {
-				if !bytes.Contains(doc, []byte("kind: AuthenticationConfiguration")) {
+		files := 0
+		for _, block := range yamlBlock.FindAllStringSubmatch(string(text), -1) {
+			for _, doc := range yamlDocument.Split(block[1], -1) {
+				if !strings.Contains(doc, "kind: AuthenticationConfiguration") {
 					continue
 				}
 				files++
 				var c apiserverapi.AuthenticationConfiguration
-				_, _, err := decoder.Decode(doc, nil, &c)
+				_, _, err := decoder.Decode([]byte(doc), nil, &c)
 				require.NoError(t, err, "%s:\n%s", guide, doc)
 				require.Empty(t, validation.ValidateAuthenticationConfiguration(authenticationcel.NewDefaultCompiler(), &c,
 					nil), "%s:\n%s", guide, doc)
+				if guide != "../docs/dashboards.md" {
+					continue
+				}
+				// Without the prefix, a dashboard's request holds all that the person may do in the cluster.
+				for _, entry := range c.JWT {
+					if slices.Contains(entry.Issuer.Audiences, "grafana") {
+						require.Equal(t, "grafana:", ptr.Deref(entry.ClaimMappings.Username.Prefix, ""), "%s:\n%s", guide, doc)
+						require.Equal(t, "grafana:", ptr.Deref(entry.ClaimMappings.Groups.Prefix, ""), "%s:\n%s", guide, doc)
+					}
+				}
 			}
 		}
+		require.NotZero(t, files, "%s shows no AuthenticationConfiguration, and would pass for nothing", guide)
 	}
-	require.NotZero(t, files, "no AuthenticationConfiguration was found, and the test would pass for nothing")
 }
 
 // TestTheDashboardsGuideBindsTheDashboardRoleAlone checks the bindings that the admins' guide of the dashboards
@@ -156,29 +170,30 @@ func TestTheDashboardsGuideBindsTheDashboardRoleAlone(t *testing.T) {
 	guide, err := os.ReadFile("../docs/dashboards.md")
 	require.NoError(t, err)
 	bindings := 0
-	for _, block := range yamlBlock.FindAllSubmatch(guide, -1) {
-		for doc := range bytes.SplitSeq(block[1], []byte("\n---\n")) {
+	for _, block := range yamlBlock.FindAllStringSubmatch(string(guide), -1) {
+		for _, doc := range yamlDocument.Split(block[1], -1) {
 			// The guide's other files, such as Grafana's, write fields of the same names in other types, so the kind
 			// is read first.
 			var file struct {
 				Kind string `json:"kind"`
 			}
-			require.NoError(t, yaml.Unmarshal(doc, &file), "%s", doc)
+			require.NoError(t, yaml.Unmarshal([]byte(doc), &file), "%s", doc)
 			if file.Kind != "ClusterRoleBinding" && file.Kind != "RoleBinding" {
 				continue
 			}
 			// A RoleBinding has the same roleRef and subjects, so it is read as one too.
 			var binding rbacv1.ClusterRoleBinding
-			require.NoError(t, yaml.UnmarshalStrict(doc, &binding), "%s", doc)
+			require.NoError(t, yaml.UnmarshalStrict([]byte(doc), &binding), "%s", doc)
 			bindings++
 			require.Equal(t, "vexplain-hub-dashboard-reader", binding.RoleRef.Name, "%s", doc)
+			require.NotEmpty(t, binding.Subjects, "%s", doc)
 			for _, subject := range binding.Subjects {
 				switch subject.Kind {
 				case rbacv1.GroupKind:
 					require.True(t, strings.HasPrefix(subject.Name, "grafana:"), "%s is bound without the prefix:\n%s",
 						subject.Name, doc)
 				case rbacv1.ServiceAccountKind:
-					require.Equal(t, "vexplain-dashboards", subject.Name, "%s", doc)
+					require.Equal(t, "vexplain-hub/vexplain-dashboards", subject.Namespace+"/"+subject.Name, "%s", doc)
 				default:
 					require.Fail(t, "a subject that is neither a group nor an account", "%s %s:\n%s", subject.Kind,
 						subject.Name, doc)
