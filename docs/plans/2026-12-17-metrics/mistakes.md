@@ -1,10 +1,10 @@
 # Deliberate mistakes in the alert rules
 
-Each row breaks `alerts.yaml` in one place and leaves the rest as it is. promtool takes the broken rules as valid each
+Each row breaks the rules of `alerts.yaml` in one place and leaves the rest as it is. promtool takes the broken rules as valid each
 time, and at least one of the 56 situations then fails. All 54 were tried on 2026-12-17 with promtool v0.316.0.
 
-To try one, replace the text in the alert's rule, or in the series that its rule reads, and run the two files of
-situations. Text that has several lines in the file is on one line here.
+To try one, replace the text in the alert's rule in `config/prometheus-hub/alerts.yaml`, or in the series that its rule reads, and run `go test ./hack/ -run
+Alerts`, which runs the two files of situations in `hack/testdata/`. Text that has several lines in the file is on one line here.
 
 ## VexplainOutOfDate
 

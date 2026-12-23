@@ -20,7 +20,8 @@ Below, `kubectl --context cluster-b` runs on a remote cluster, and plain `kubect
 `config/default` installs both parts on the hub's cluster: the hub in the namespace `vexplain-hub`, the spoke in
 `vexplain-system`, the six built-in Collectors, and the cluster's own `Spoke`, `local`. The hub reaches its own
 cluster as it reaches any other, with a token of `vexplain-hub` that it requests there itself, so you add nothing by
-hand. A release's `install.yaml` is this install ([installing](../README.md#installing)).
+hand. A release's `install.yaml` is this install ([installing](../README.md#installing)); its `monitoring.yaml` adds
+what a Prometheus Operator needs to scrape both parts, which you apply after it ([metrics](metrics.md)).
 
 The install names the cluster `local`, in the `OperatorConfig default` and in the `Spoke`. To name it otherwise, patch
 both alike in an overlay; the hub's own `Spoke` named otherwise than the hub's `OperatorConfig` stays

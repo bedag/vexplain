@@ -1,0 +1,6 @@
+# What a release carries as monitoring.yaml, beside install.yaml: for both parts, what their [PROMETHEUS] lines add to the
+# install (config/hub/part/manager, config/spoke/part/manager), which stay commented out there. All of it needs the
+# Prometheus Operator's kinds, without which install.yaml couldn't be applied.
+resources:
+- hub
+- spoke

@@ -1,0 +1,22 @@
+# The spoke's part of monitoring.yaml: config/prometheus in the namespace and under the prefix and the label that the
+# spoke's manager gives it (config/spoke/part/manager). The ClusterRole that the binding names is install.yaml's, under
+# its prefix there.
+namespace: vexplain-system
+namePrefix: vexplain-
+
+labels:
+- pairs:
+    app.kubernetes.io/component: spoke
+  includeSelectors: true
+
+resources:
+- ../../prometheus
+
+patches:
+- patch: |-
+    - op: replace
+      path: /roleRef/name
+      value: vexplain-metrics-reader
+  target:
+    kind: ClusterRoleBinding
+    name: metrics-scraper

@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
 
 // seriesName finds the name of a series in a string literal of the Go code.
@@ -71,4 +72,40 @@ func TestTheGuideNamesEverySeries(t *testing.T) {
 	for _, name := range series {
 		require.Contains(t, string(guide), "`"+name+"`", "docs/metrics.md doesn't name %s", name)
 	}
+}
+
+// TestTheGuideHasASectionForEachAlert checks that each alert of the hub's rules has a heading of its name in
+// docs/metrics.md, where its runbook_url leads, and that each recorded series is named in it.
+func TestTheGuideHasASectionForEachAlert(t *testing.T) {
+	guide, err := os.ReadFile("../docs/metrics.md")
+	require.NoError(t, err)
+	file, err := os.ReadFile("../config/prometheus-hub/alerts.yaml")
+	require.NoError(t, err)
+	var rule struct {
+		Spec struct {
+			Groups []struct {
+				Rules []struct {
+					Alert       string            `json:"alert"`
+					Record      string            `json:"record"`
+					Annotations map[string]string `json:"annotations"`
+				} `json:"rules"`
+			} `json:"groups"`
+		} `json:"spec"`
+	}
+	require.NoError(t, yaml.Unmarshal(file, &rule))
+
+	alerts := 0
+	for _, group := range rule.Spec.Groups {
+		for _, r := range group.Rules {
+			if r.Record != "" {
+				require.Contains(t, string(guide), "`"+r.Record+"`", "docs/metrics.md doesn't name %s", r.Record)
+				continue
+			}
+			alerts++
+			require.Contains(t, string(guide), "\n### "+r.Alert+"\n", "docs/metrics.md has no section for %s", r.Alert)
+			require.Equal(t, "https://github.com/bedag/vexplain/blob/main/docs/metrics.md#"+strings.ToLower(r.Alert),
+				r.Annotations["runbook_url"], "%s's runbook_url doesn't lead to its section", r.Alert)
+		}
+	}
+	require.NotZero(t, alerts, "no alert was found, and the guide would pass for nothing")
 }

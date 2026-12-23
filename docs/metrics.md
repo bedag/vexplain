@@ -15,6 +15,16 @@ the kustomization of each part's manager:
 
 Then apply the install as before.
 
+A release does without the checkout: it carries `monitoring.yaml` beside `install.yaml`, with the same objects for both
+parts, and the alerts. Apply it after `install.yaml`, where the Prometheus Operator's CRDs are installed:
+
+```sh
+kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
+```
+
+The ClusterRoleBindings in it name the ClusterRole `vexplain-metrics-reader` of `install.yaml`. To change a limit of an
+alert, see [Changing a limit](#changing-a-limit).
+
 The pods of vexplain take scrapes from namespaces that carry the label `metrics: enabled`, and from no other. Label the
 namespace of your Prometheus:
 
@@ -27,6 +37,7 @@ What the Prometheus then reaches:
 | Pod | Port | How |
 |---|---|---|
 | the manager | `https` (8443) | HTTPS, with the token of the scraper's ServiceAccount |
+| the hub API server | `https` (443) | HTTPS, with the same token; only series that begin with `vexplain_` are kept |
 | `vexplain-agent` and `vexplain-mcp` | `metrics` (8444) | HTTPS, with the same token |
 | a collector | 8081 | plain HTTP, without a token |
 
@@ -106,3 +117,232 @@ that is longer ago than the table says. A part that has nothing to do is up to d
   update. Five days is the age at which Grype itself refuses its database; vexplain's collector goes on with an older
   one, so that it also works without internet access. Look at the feed in the status of the Collector
   `vulnerabilities`, then at the log of the hub's manager for answers that fail.
+
+## When an alert fires
+
+The alerts are in the PrometheusRule `vexplain-hub-alerts`, which the hub's part ships. All have the severity
+`warning`, and each links to its section here. The text of an alert names the cluster, the playbook or the object
+that it is about. Where one cause explains another, only the cause is told: a Spoke or a Collector that isn't Ready
+silences what gets old because of it, and a ModelConfig or an MCPServer that isn't Ready silences its failing calls.
+The commands run against the hub, except where one says `--context <cluster>`: a Collector lives on its own cluster,
+and its status, the refusals among it, is there. The log is that of the hub's manager:
+
+```sh
+kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager
+```
+
+### VexplainOutOfDate
+
+Something of a cluster, or of the fleet view's rows, has been out of date for 15 minutes: its collector, its evidence,
+its reports or its rows. The text of the alert names the parts.
+
+Look at the Spokes and the Collectors, then at the log of the hub's manager for what fails:
+
+```sh
+kubectl get spokes -o wide
+kubectl --context <cluster> get collectors
+```
+
+A Spoke or a Collector that isn't Ready is told by [VexplainNotReady](#vexplainnotready) and not here, so a cluster
+that is shut down alerts once. If the cluster is fine, the part that the text names is the one that hangs. The table
+above says what each part waits for.
+
+### VexplainHubBehind
+
+The hub has left something to judge (`results`) or to take up from triage (`decisions`) for an hour. Findings may be
+older than they should be.
+
+Read the log of the hub's manager, which names the run, the record or the reconcile that fails. A fix of the cause
+catches the hub up by itself.
+
+### VexplainVulnerabilitiesOld
+
+The vulnerabilities that vexplain knows are five days old. Either the Collector `vulnerabilities` doesn't update its
+database, or its answers fail to be renewed after an update.
+
+```sh
+kubectl get collector vulnerabilities -o yaml
+```
+
+Look at `status.feeds` for the time that its database was built. If it is old, look at how the collector reaches its
+source. If the database is new, the log of the hub's manager says which answers fail to be renewed.
+
+### VexplainNotReady
+
+An object hasn't been Ready for 15 minutes: a Spoke, a Rule, a Playbook, a ModelConfig, an MCPServer or a Collector. It
+isn't in effect, or its last change wasn't picked up. The alert names its kind, its name and its cluster.
+
+```sh
+kubectl describe <kind> <name>
+```
+
+For a Collector, run it on its cluster: `kubectl --context <cluster> describe collector <name>`.
+
+The message of its `Ready` condition says why. A Playbook that isn't Ready judges nothing, and its findings are not on
+the list of what needs action. A broken Rule makes the Playbooks that use it not Ready, so several alerts may come
+from one Rule; fix the Rule first.
+
+### VexplainNotJudged
+
+A playbook has had results that are errors for a day on one cluster, so something there can't be judged. The count in
+the text is the fewest of the last half hour, so a short outage doesn't raise it.
+
+On the cluster, the reports that count an error say why:
+
+```sh
+kubectl get resourcereports -A
+kubectl get clusterresourcereports
+```
+
+On the hub, this lists the playbook's results on the cluster that are errors:
+
+```sh
+kubectl get results.fleet.vexplain.bedag.ch \
+  -l fleet.vexplain.bedag.ch/playbook=<playbook>,fleet.vexplain.bedag.ch/cluster=<cluster> \
+  -o jsonpath='{range .items[?(@.outcome=="error")]}{.metadata.name}{"\t"}{.message}{"\n"}{end}'
+```
+
+If the Playbook or a Rule it uses isn't Ready, that is the cause and [VexplainNotReady](#vexplainnotready) says so.
+
+### VexplainRecordRefused
+
+A record of a collector was refused by its cluster's manager, or the hub didn't copy it, and that happened within the
+last day. Nothing about the record's subject is known until it is taken. The hub offers a refused record again every
+10 minutes, so the alert goes on until the record is taken or stops being offered.
+
+```sh
+kubectl --context <cluster> get collector <name> -o jsonpath='{.status.refusals}'
+```
+
+`status.refusals` names the type and the reason. If it is empty, the log of the hub's manager does. A record that is
+refused for good, as too large or invalid, is a fault of the collector that sends it.
+
+### VexplainVerdictOverdue
+
+A proposal of the agent has waited three days for a Verdict. It counts only once a person decides.
+
+```sh
+kubectl get assessments
+kubectl get verdicts
+```
+
+The first shows which proposals wait, and the second how many Assessments each Verdict covers. Whoever triages for the
+playbook gives the Verdict, or lets the alert wait. To change how long a proposal may wait, see
+[Changing a limit](#changing-a-limit).
+
+### VexplainActionNeeded
+
+More results of a playbook on a cluster are `Immediate` than a day ago, and they have been so for half an hour. These
+are the findings that can't wait for the next regular update.
+
+```sh
+kubectl get results.fleet.vexplain.bedag.ch \
+  -l fleet.vexplain.bedag.ch/needs-action=Immediate,fleet.vexplain.bedag.ch/cluster=<cluster>
+```
+
+Whom to contact is in the workload's row of the fleet view. The alert fires again only when there are more than the
+day before, so one that stays open does not repeat it.
+
+### VexplainActionOverdue
+
+More results have been `Immediate` for three days than the day before: findings that needed action and that nobody
+dealt with. Look at the same list as for [VexplainActionNeeded](#vexplainactionneeded). The alert tells a backlog
+once, and again when it grows.
+
+### VexplainModelFailing
+
+Within an hour or a day, a model failed ten times and never answered. The runner asks up to three times for each
+request, so ten failures are several cases.
+
+```sh
+kubectl describe modelconfig <name>
+kubectl logs -n vexplain-hub deployment/vexplain-agent
+```
+
+The metric `vexplain_llm_requests_total` says how they failed: `unauthorized` is a key that the endpoint refuses,
+`timeout` an endpoint that is slow or out of reach, `error` anything else. The log of `vexplain-agent` has the detail.
+While the ModelConfig isn't Ready, [VexplainNotReady](#vexplainnotready) speaks instead.
+
+### VexplainToolFailing
+
+Within an hour or a day, a tool failed three times and never worked. The agent goes on without it.
+
+```sh
+kubectl describe mcpserver <name>
+```
+
+Each error is in the ledger of the run that called the tool, as `kubectl get ledgerentries.fleet.vexplain.bedag.ch`
+shows; [triage](triage.md) says how to find a run's entries. The alert names the MCPServer and the tool. For
+`vexplain-mcp`'s own tools it has no `name`, and the errors are in the log of `vexplain-mcp`.
+
+## Recorded series
+
+The rules record three series for their alerts, and the alerts read them rather than the raw series. They are
+there for you to chart too, and they carry the labels `playbook` and `cluster`:
+
+- `playbook_cluster:vexplain_results:errors`: the fewest results that were errors in the last half hour, left out
+  while the count of what needs action is left out, since an outage turns every image into an error.
+- `playbook_cluster:vexplain_results_needing_action:immediate`: the `Immediate` results, as the fewest of half an hour
+  and then the most of an hour, so that a rollout is no peak.
+- `playbook_cluster:vexplain_results_needing_action:overdue`: the `Immediate` results that have been there for three
+  days.
+
+## Changing a limit
+
+An alert's limit is in its `expr`. The rules are a list, and an overlay of Kustomize names a rule by its place in it,
+so the patch first tests that the place holds the alert that you mean: after a release that moves the rule, the
+overlay then fails, where it would otherwise change another rule. The example makes a verdict overdue after a week,
+where the rule is at index 7:
+
+```yaml
+# my-vexplain/kustomization.yaml
+resources:
+- https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
+- https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
+patches:
+- target: {kind: PrometheusRule, name: vexplain-hub-alerts}
+  patch: |-
+    - op: test
+      path: /spec/groups/0/rules/7/alert
+      value: VexplainVerdictOverdue
+    - op: replace
+      path: /spec/groups/0/rules/7/expr
+      value: >-
+        time() - max by (playbook) (max_over_time(vexplain_verdict_awaited_since_timestamp_seconds[5m]))
+        > 7 * 24 * 60 * 60
+```
+
+The index counts the recording rules too. To find it for the version that you use, build the file and count from 0:
+
+```sh
+kubectl kustomize my-vexplain | grep -E '^ +(- )?(alert|record):'
+```
+
+## Silencing a known problem
+
+Silence the alert in Alertmanager for a limited time, matching `alertname` and the label that names what is known: the
+`cluster`, the `playbook` or the `name`. The alert comes back when the silence ends, so end it when the problem is
+fixed, or set it as long as the fix will take.
+
+## A cluster that is shut down every night
+
+Its Spoke isn't Ready while it is off, and [VexplainNotReady](#vexplainnotready) fires after 15 minutes. Mute the
+alerts of that `cluster` in Alertmanager for those hours, with a recurring mute timing for the route that sends them.
+Only VexplainOutOfDate is held back by the Spoke that isn't Ready. VexplainNotJudged and the two Action alerts go
+quiet because the hub leaves out the count of what needs action while the Spoke isn't Ready. A night refuses no
+records, and the Collectors' series go with their stopped workers. So the mute only needs to cover `VexplainNotReady`.
+
+## What the counts can't say
+
+- **A missing series is not 0.** It means that the hub can't tell, and an alert that reads it stays quiet rather than
+  guess.
+- **A cluster's total can be larger than its reports' summaries,** since results without a report are counted too: a
+  namespace that is gone or ending, a kind that the cluster can't place, a report that the cluster refused.
+- **One run of the hub that keeps failing removes `vexplain_results_needing_action` for every cluster** until it
+  succeeds, and the alerts that read it go quiet. So a quiet `VexplainActionNeeded` is not proof that nothing needs
+  action: check [VexplainHubBehind](#vexplainhubbehind) too.
+- **A cluster that can't be reached,** or one whose Spoke isn't Ready, has no count of what needs action. Findings
+  that somebody passed count as open again after it, and the count comes back once all are judged again.
+- **The alerts judge the hub's picture, not the cluster.** A cluster that is down tells nothing about its findings.
+- **A restart of the hub** doesn't start the days of an alert anew, but the series of the metrics have a new pod name;
+  chart them by `cluster`, `playbook` and `name`.
