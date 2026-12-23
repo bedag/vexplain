@@ -1,0 +1,863 @@
+{
+ "description": "What the hub knows of each type of evidence, each image with its SBOM or the lack of one, and where an image runs.",
+ "editable": false,
+ "graphTooltip": 1,
+ "links": [
+  {
+   "asDropdown": false,
+   "includeVars": false,
+   "keepTime": false,
+   "tags": [
+    "vexplain"
+   ],
+   "title": "vexplain",
+   "type": "dashboards"
+  }
+ ],
+ "panels": [
+  {
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "description": "One row for each type of evidence that you may read, with its subjects: Current ones the engine relies on; Partial ones cover their subject in part; Stale ones settle nothing; Missing ones have no record although a stream names them. kubectl get evidencerows prints the same. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "None listed: without a red mark, you may read no type, so ask for the dashboard role. A red mark in the corner means that the hub didn't answer."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Partial"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "mode": "basic",
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "transparent",
+           "value": null
+          },
+          {
+           "color": "#fbb315",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Stale"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "mode": "basic",
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "transparent",
+           "value": null
+          },
+          {
+           "color": "#f18a59",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Missing"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "mode": "basic",
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "transparent",
+           "value": null
+          },
+          {
+           "color": "#dc3c3d",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Type"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 380
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 6,
+    "w": 24,
+    "x": 0,
+    "y": 0
+   },
+   "id": 1,
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "metadata.name",
+       "text": "Type",
+       "type": "string"
+      },
+      {
+       "selector": "title",
+       "text": "Title",
+       "type": "string"
+      },
+      {
+       "selector": "summary.current",
+       "text": "Current",
+       "type": "number"
+      },
+      {
+       "selector": "summary.partial",
+       "text": "Partial",
+       "type": "number"
+      },
+      {
+       "selector": "summary.stale",
+       "text": "Stale",
+       "type": "number"
+      },
+      {
+       "selector": "summary.missing",
+       "text": "Missing",
+       "type": "number"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "items",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "title": "What the hub knows",
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Current": 1,
+       "Missing": 4,
+       "Partial": 2,
+       "Stale": 3,
+       "Title": 0,
+       "Type": 5
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "description": "Each image's SBOM, and each image that has none (Missing). Click an image to see where it runs. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "No image listed. A red mark in the corner means that the hub didn't answer."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "SBOM"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "mode": "basic",
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "options": {
+           "Current": {
+            "color": "#0aac23",
+            "index": 0,
+            "text": "Current"
+           },
+           "Missing": {
+            "color": "#dc3c3d",
+            "index": 3,
+            "text": "Missing"
+           },
+           "Partial": {
+            "color": "#fbb315",
+            "index": 1,
+            "text": "Partial"
+           },
+           "Stale": {
+            "color": "#f18a59",
+            "index": 2,
+            "text": "Stale"
+           }
+          },
+          "type": "value"
+         }
+        ]
+       },
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Where does it run?",
+          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image digest"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 180
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Covered %"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 95
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Packages"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Workloads"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 95
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Made"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "dateTimeFromNow"
+       },
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 6
+   },
+   "id": 2,
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "SBOM"
+     }
+    ]
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "subject.name",
+       "text": "Image digest",
+       "type": "string"
+      },
+      {
+       "selector": "subjectName",
+       "text": "Image",
+       "type": "string"
+      },
+      {
+       "selector": "state",
+       "text": "SBOM",
+       "type": "string"
+      },
+      {
+       "selector": "coveragePercent",
+       "text": "Covered %",
+       "type": "number"
+      },
+      {
+       "selector": "counts.packages",
+       "text": "Packages",
+       "type": "number"
+      },
+      {
+       "selector": "resourceCount",
+       "text": "Workloads",
+       "type": "number"
+      },
+      {
+       "selector": "time",
+       "text": "Made",
+       "type": "timestamp"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "items",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.sbom.v1alpha1${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "title": "Images",
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Covered %": 2,
+       "Image": 0,
+       "Image digest": 6,
+       "Made": 5,
+       "Packages": 3,
+       "SBOM": 1,
+       "Workloads": 4
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "yesoreyeram-infinity-datasource",
+    "uid": "${hub}"
+   },
+   "description": "The workloads that run the image that you clicked, from each cluster's presence records. Owner is whom to inform: the workload's label ${owner}, else its namespace's label or annotation ${owner}, as vexplain's owner attribution copies them; – where it has none. If it shows 429 Too Many Requests, the hub was busy: Grafana doesn't ask again by itself, so refresh in a moment. 403 Forbidden: your groups may not read this. 410 Gone: the answer would be more than the hub gives at once, so narrow the page, such as to one namespace.",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "filterable": true
+     },
+     "noValue": "Click an image above. A red mark in the corner means that the hub didn't answer."
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "noValue",
+        "value": "–"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Record"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "mode": "basic",
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "options": {
+           "Current": {
+            "color": "#0aac23",
+            "index": 0,
+            "text": "Current"
+           },
+           "Missing": {
+            "color": "#dc3c3d",
+            "index": 3,
+            "text": "Missing"
+           },
+           "Partial": {
+            "color": "#fbb315",
+            "index": 1,
+            "text": "Partial"
+           },
+           "Stale": {
+            "color": "#f18a59",
+            "index": 2,
+            "text": "Stale"
+           }
+          },
+          "type": "value"
+         }
+        ]
+       },
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Seen"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "dateTimeFromNow"
+       },
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 24,
+    "x": 0,
+    "y": 18
+   },
+   "id": 3,
+   "options": {
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    },
+    "showHeader": true
+   },
+   "targets": [
+    {
+     "columns": [
+      {
+       "selector": "cluster",
+       "text": "Cluster",
+       "type": "string"
+      },
+      {
+       "selector": "data.workloads.namespace",
+       "text": "Namespace",
+       "type": "string"
+      },
+      {
+       "selector": "data.workloads.kind",
+       "text": "Kind",
+       "type": "string"
+      },
+      {
+       "selector": "data.workloads.name",
+       "text": "Workload",
+       "type": "string"
+      },
+      {
+       "selector": "Owner",
+       "text": "Owner",
+       "type": "string"
+      },
+      {
+       "selector": "state",
+       "text": "Record",
+       "type": "string"
+      },
+      {
+       "selector": "time",
+       "text": "Seen",
+       "type": "timestamp"
+      }
+     ],
+     "datasource": {
+      "type": "yesoreyeram-infinity-datasource",
+      "uid": "${hub}"
+     },
+     "format": "table",
+     "parser": "backend",
+     "refId": "A",
+     "root_selector": "$.items.$merge([$, {\"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}])",
+     "source": "url",
+     "type": "json",
+     "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+     "url_options": {
+      "method": "GET",
+      "params": [
+       {
+        "key": "fieldSelector",
+        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads,subject.name=${image}${namespaceField}"
+       }
+      ]
+     }
+    }
+   ],
+   "title": "Where it runs",
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {},
+      "indexByName": {
+       "Cluster": 0,
+       "Kind": 2,
+       "Namespace": 1,
+       "Owner": 4,
+       "Record": 5,
+       "Seen": 6,
+       "Workload": 3
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "table"
+  }
+ ],
+ "refresh": "",
+ "schemaVersion": 41,
+ "tags": [
+  "vexplain"
+ ],
+ "templating": {
+  "list": [
+   {
+    "description": "The Infinity data source that reaches the hub's API with each person's own token.",
+    "label": "Hub",
+    "name": "hub",
+    "query": "yesoreyeram-infinity-datasource",
+    "type": "datasource"
+   },
+   {
+    "description": "The Prometheus that scrapes vexplain.",
+    "label": "Prometheus",
+    "name": "prometheus",
+    "query": "prometheus",
+    "type": "datasource"
+   },
+   {
+    "current": {
+     "text": "",
+     "value": ""
+    },
+    "description": "An image's digest, sha256:…; a click on an image sets it.",
+    "label": "Image digest",
+    "name": "image",
+    "query": "",
+    "type": "textbox"
+   },
+   {
+    "allValue": "*",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "description": "Narrows the results and the rows to one namespace, on the hub. The namespaces are those of the workloads in the presence records; All narrows nothing, so it keeps the results of resources without a namespace too.",
+    "includeAll": true,
+    "label": "Namespace",
+    "multi": false,
+    "name": "namespace",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "data.workloads.namespace",
+        "text": "Namespace",
+        "type": "string"
+       }
+      ],
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "items",
+      "source": "url",
+      "type": "json",
+      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
+      "url_options": {
+       "method": "GET",
+       "params": [
+        {
+         "key": "fieldSelector",
+         "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads"
+        }
+       ]
+      }
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "sort": 1,
+    "type": "query"
+   },
+   {
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false,
+    "name": "namespaceField",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "value",
+        "text": "value",
+        "type": "string"
+       }
+      ],
+      "data": "{\"chosen\": \"${namespace}\"}",
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "$.chosen = \"*\" ? [{\"value\": \"\"}] : ($.chosen = \"\" ? [{\"value\": \",resource.namespace=?\"}] : [{\"value\": \",resource.namespace=\" & $.chosen}])",
+      "source": "inline",
+      "type": "json"
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "skipUrlSync": true,
+    "sort": 0,
+    "type": "query"
+   },
+   {
+    "current": {
+     "text": "team",
+     "value": "team"
+    },
+    "description": "The key of the label or annotation that names a workload's owner: one that the OperatorConfig's ownerAttribution copies.",
+    "hide": 2,
+    "label": "Owner's key",
+    "name": "owner",
+    "options": [
+     {
+      "selected": true,
+      "text": "team",
+      "value": "team"
+     }
+    ],
+    "query": "team",
+    "skipUrlSync": true,
+    "type": "constant"
+   }
+  ]
+ },
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "title": "vexplain: which images run where",
+ "uid": "vexplain-images"
+}
