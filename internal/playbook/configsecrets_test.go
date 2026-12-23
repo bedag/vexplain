@@ -31,6 +31,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -77,7 +78,8 @@ func configSecretsPlan(t *testing.T) (*playbook.Plan, *playbooktest.Catalog) {
 	require.NotNil(t, typed, "the schema reads as the type of the rules' input")
 	configMaps := schema.GroupKind{Kind: "ConfigMap"}
 	c := playbooktest.NewCatalog()
-	c.SetType(configSecretsType, playbook.Type{Subjects: []schema.GroupKind{configMaps}, Schema: typed})
+	c.SetType(configSecretsType, playbook.Type{Subjects: []schema.GroupKind{configMaps}, Schema: typed,
+		Withheld: evidenceschema.MarksIn(raw).Withheld})
 	// The playbook reports on the ConfigMap, and on every kind of workload that the built-in collectors name but pods.
 	kinds := playbooktest.Kinds{configMaps: true}
 	report := []configv1alpha1.GroupKind{playbooktest.APIKind(configMaps)}

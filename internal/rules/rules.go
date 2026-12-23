@@ -26,6 +26,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/cel-go/cel"
@@ -42,6 +43,7 @@ import (
 	"k8s.io/apiserver/pkg/cel/lazy"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
 // CostLimit is the most that one evaluation of an expression may cost: the Kubernetes environment's per-call limit.
@@ -61,6 +63,9 @@ type Declarations struct {
 	Schemas       map[string]common.Schema // the schema of each input's data, by input name; without one, untyped
 	Finding       bool                     // declares finding, for a playbook with a findings line
 	FindingSchema common.Schema            // types finding; nil: untyped
+	// Withheld are the JSON pointers of the fields that the types withhold from models, * for every element or member
+	// and "" for all: of an input's data by the input's name, and of the finding under finding.
+	Withheld map[string][]string
 }
 
 // Value is what an input binds in one evaluation: one record, or the records of a keys input.
@@ -106,6 +111,9 @@ type input struct {
 type expression struct {
 	field   string
 	program cel.Program
+	// reads is a withheld field that it reads, "" for none, and through the variable that reads it, "" for none: errors
+	// then quote neither what it gives nor why it fails, since CEL's own can quote what was read.
+	reads, through string
 }
 
 // named is a variable's expression with its name.
@@ -147,6 +155,7 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 		r.inputs[in.Name] = input{schema: schema, list: in.Keys != nil}
 		r.order = append(r.order, in.Name)
 	}
+	hidden := withheldFrom(spec, decls)
 	set, err := base.Extend(environment.VersionedOptions{
 		IntroducedVersion: version.MajorMinor(1, 0), EnvOptions: opts, DeclTypes: declTypes,
 	})
@@ -159,9 +168,10 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 		metaType := envelopeType
 		switch {
 		case in.Key != nil:
-			r.keys[in.Name], _, err = compile(env, "spec.inputs["+in.Name+"].key", *in.Key, cel.StringType)
+			r.keys[in.Name], err = compileShown(env, hidden, "spec.inputs["+in.Name+"].key", *in.Key, cel.StringType)
 		case in.Keys != nil:
-			r.keys[in.Name], _, err = compile(env, "spec.inputs["+in.Name+"].keys", *in.Keys, cel.ListType(cel.StringType))
+			r.keys[in.Name], err = compileShown(env, hidden, "spec.inputs["+in.Name+"].keys", *in.Keys,
+				cel.ListType(cel.StringType))
 			metaType = apiservercel.NewListType(envelopeType, -1)
 		}
 		if err != nil {
@@ -177,39 +187,42 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 	}
 
 	for _, v := range spec.Variables {
-		e, t, err := compile(env, "spec.variables["+v.Name+"].expression", v.Expression, cel.DynType)
+		e, t, err := compile(env, hidden, "spec.variables["+v.Name+"].expression", v.Expression, cel.DynType)
 		if err != nil {
 			return nil, err
+		}
+		if e.reads != "" {
+			hidden.variables[v.Name] = e.reads
 		}
 		// The variable keeps the type that its expression was checked to.
 		r.variablesType.Fields[v.Name] = apiservercel.NewDeclField(v.Name,
 			apiservercel.NewSimpleTypeWithMinSize(t.String(), t, nil, 1), true, nil, nil)
 		r.variables = append(r.variables, named{v.Name, e})
 	}
-	if r.condition, _, err = compile(env, "spec.condition", spec.Condition, cel.BoolType); err != nil {
+	if r.condition, _, err = compile(env, hidden, "spec.condition", spec.Condition, cel.BoolType); err != nil {
 		return nil, err
 	}
 	if spec.OutcomeExpression != nil {
-		outcome, _, err := compile(env, "spec.outcomeExpression", *spec.OutcomeExpression, cel.StringType)
+		outcome, _, err := compile(env, hidden, "spec.outcomeExpression", *spec.OutcomeExpression, cel.StringType)
 		if err != nil {
 			return nil, err
 		}
 		if c, ok := ConstantOutcome(spec); ok {
-			if err := checkOutcome(outcome.field, string(c)); err != nil {
+			if err := checkOutcome(outcome, string(c)); err != nil {
 				return nil, err
 			}
 		}
 		r.outcome = &outcome
 	}
 	if spec.MessageExpression != nil {
-		message, _, err := compile(env, "spec.messageExpression", *spec.MessageExpression, cel.StringType)
+		message, err := compileShown(env, hidden, "spec.messageExpression", *spec.MessageExpression, cel.StringType)
 		if err != nil {
 			return nil, err
 		}
 		r.message = &message
 	}
 	if spec.PropertiesExpression != nil {
-		properties, _, err := compile(env, "spec.propertiesExpression", *spec.PropertiesExpression,
+		properties, err := compileShown(env, hidden, "spec.propertiesExpression", *spec.PropertiesExpression,
 			cel.MapType(cel.StringType, cel.StringType))
 		if err != nil {
 			return nil, err
@@ -217,12 +230,12 @@ func Compile(spec configv1alpha1.RuleSpec, decls Declarations) (*Rule, error) {
 		r.properties = &properties
 	}
 	if spec.UrgencyExpression != nil {
-		urgency, _, err := compile(env, "spec.urgencyExpression", *spec.UrgencyExpression, cel.StringType)
+		urgency, _, err := compile(env, hidden, "spec.urgencyExpression", *spec.UrgencyExpression, cel.StringType)
 		if err != nil {
 			return nil, err
 		}
 		if u, ok := literal(*spec.UrgencyExpression); ok {
-			if err := checkUrgency(urgency.field, u); err != nil {
+			if err := checkUrgency(urgency, u); err != nil {
 				return nil, err
 			}
 		}
@@ -261,27 +274,35 @@ func literal(expression string) (string, bool) {
 }
 
 // checkOutcome refuses what isn't an outcome. The empty one is a note.
-func checkOutcome(field, got string) error {
+func checkOutcome(e expression, got string) error {
 	switch configv1alpha1.RuleOutcome(got) {
 	case "", configv1alpha1.RuleOutcomePass, configv1alpha1.RuleOutcomeFail, configv1alpha1.RuleOutcomeSkip,
 		configv1alpha1.RuleOutcomeWarn:
 		return nil
 	}
-	return fmt.Errorf("%s: gives %q, not one of Pass, Fail, Skip, Warn or ''", field, got)
+	return fmt.Errorf("%s: gives %s, not one of Pass, Fail, Skip, Warn or ''", e.field, e.quoted(got))
 }
 
 // checkUrgency refuses what isn't a step. The empty one says nothing.
-func checkUrgency(field, got string) error {
+func checkUrgency(e expression, got string) error {
 	switch configv1alpha1.RuleUrgency(got) {
 	case "", configv1alpha1.RuleUrgencyImmediate, configv1alpha1.RuleUrgencyOutOfCycle,
 		configv1alpha1.RuleUrgencyScheduled, configv1alpha1.RuleUrgencyDefer:
 		return nil
 	}
-	return fmt.Errorf("%s: gives %q, not one of Immediate, OutOfCycle, Scheduled, Defer or ''", field, got)
+	return fmt.Errorf("%s: gives %s, not one of Immediate, OutOfCycle, Scheduled, Defer or ''", e.field, e.quoted(got))
 }
 
-// compile compiles one expression in env, and checks that it gives want.
-func compile(env *cel.Env, field, expr string, want *cel.Type) (expression, *cel.Type, error) {
+// quoted returns a value that e gave as an error names it.
+func (e expression) quoted(got string) string {
+	if e.reads != "" {
+		return "a withheld value"
+	}
+	return strconv.Quote(got)
+}
+
+// compile compiles one expression in env, checks that it gives want, and notes what it reads of hidden.
+func compile(env *cel.Env, hidden withheld, field, expr string, want *cel.Type) (expression, *cel.Type, error) {
 	ast, issues := env.Compile(expr)
 	if err := issues.Err(); err != nil {
 		return expression{}, nil, fmt.Errorf("%s: %s", field, oneLine(err.Error()))
@@ -293,7 +314,24 @@ func compile(env *cel.Env, field, expr string, want *cel.Type) (expression, *cel
 	if err != nil {
 		return expression{}, nil, fmt.Errorf("%s: %w", field, err)
 	}
-	return expression{field: field, program: program}, ast.OutputType(), nil
+	e := expression{field: field, program: program}
+	e.reads, e.through = hidden.readBy(ast.NativeRep().Expr())
+	return e, ast.OutputType(), nil
+}
+
+// compileShown is compile for an expression whose value models read: a message, properties, and a key, which is a name.
+// It refuses one that reads a withheld field.
+func compileShown(env *cel.Env, hidden withheld, field, expr string, want *cel.Type) (expression, error) {
+	e, _, err := compile(env, hidden, field, expr, want)
+	if err != nil || e.reads == "" {
+		return e, err
+	}
+	var through string
+	if e.through != "" {
+		through = ", through variables." + e.through
+	}
+	return expression{}, fmt.Errorf("%s: reads %s, which its type withholds from models (%s)%s", field, e.reads,
+		evidenceschema.WithheldKeyword, through)
 }
 
 // oneLine returns the lines of s joined by "; ", each without the spaces around it. CEL shows a compile error with the
@@ -362,7 +400,7 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 		if err != nil {
 			return Evaluation{}, err
 		}
-		if err := checkOutcome(r.outcome.field, o); err != nil {
+		if err := checkOutcome(*r.outcome, o); err != nil {
 			return Evaluation{}, err
 		}
 		out.Outcome = configv1alpha1.RuleOutcome(o)
@@ -382,7 +420,7 @@ func (r *Rule) Evaluate(ctx context.Context, finding any, bound map[string]Value
 		if err != nil {
 			return Evaluation{}, err
 		}
-		if err := checkUrgency(r.urgency.field, u); err != nil {
+		if err := checkUrgency(*r.urgency, u); err != nil {
 			return Evaluation{}, err
 		}
 		out.Urgency = configv1alpha1.RuleUrgency(u)
@@ -489,6 +527,8 @@ func (ev *evaluation) eval(e expression, act map[string]any) (ref.Val, error) {
 		err = ErrCostLimit
 	case err == nil:
 		return value, nil
+	case e.reads != "":
+		err = fmt.Errorf("failed, and why isn't shown, as it reads %s, which its type withholds from models", e.reads)
 	}
 	return nil, fmt.Errorf("%s: %w", e.field, err)
 }

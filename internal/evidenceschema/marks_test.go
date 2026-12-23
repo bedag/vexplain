@@ -49,6 +49,27 @@ func TestMarksOfAForeignType(t *testing.T) {
 		evidenceschema.MarksOf("example.v1alpha1", []byte(marking)))
 }
 
+// The pointers of an entry are those into its list, and a pointer that covers the entry withholds all of it.
+func TestInEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pointers []string
+		want     []string
+	}{
+		{"a field of each entry, of an entry by its index, and of every list", []string{"/list/*/a", "/list/0/b/c", "/*/*/d"},
+			[]string{"/a", "/b/c", "/d"}},
+		{"a field elsewhere", []string{"/other/*/a", "/a"}, nil},
+		{"the data", []string{"/list/*/a", ""}, []string{""}},
+		{"the list", []string{"/list"}, []string{""}},
+		{"a whole entry", []string{"/list/*"}, []string{""}},
+		{"no pointer", []string{"list"}, []string{""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, evidenceschema.InEntries(tc.pointers, "list"))
+		})
+	}
+}
+
 // A reference that comes round, or one that names no definition, can't be followed.
 func TestFollowGuardsACycle(t *testing.T) {
 	root := map[string]any{"$defs": map[string]any{"a": map[string]any{}}}

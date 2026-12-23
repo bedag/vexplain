@@ -30,6 +30,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/rules"
 )
 
@@ -256,7 +257,18 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 	case !slices.Contains(t.Subjects, p.subject):
 		return nil, fmt.Sprintf("spec.findings.type: %s is about %s, not the subject kind %s",
 			f.Type, kindNames(t.Subjects), kindName(p.subject)), ""
-	case common.SchemaDeclType(t.Schema, false) == nil:
+	}
+	withheld := evidenceschema.InEntries(t.Withheld, f.Each)
+	for _, key := range f.Key {
+		if slices.ContainsFunc(withheld, func(p string) bool {
+			first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+			return p == "" || first == "*" || first == key // a key holds nothing that a pointer escapes
+		}) {
+			return nil, fmt.Sprintf("spec.findings.key: %s is a field that %s withholds from models (%s), and a key shows in "+
+				"names", key, f.Type, evidenceschema.WithheldKeyword), ""
+		}
+	}
+	if common.SchemaDeclType(t.Schema, false) == nil {
 		return nil, "", "" // a schema that gives CEL no type, such as {}, is read untyped, as the rules read it
 	}
 	list := field(t.Schema, f.Each)
@@ -289,7 +301,12 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 	outcome, constant := rules.ConstantOutcome(spec)
 	s := step{name: name, outcome: outcome, dynamic: !constant, once: true,
 		rates: spec.UrgencyExpression != nil && (outcome == "" || caution(outcome) > 0)}
-	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil, FindingSchema: findingSchema}
+	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil,
+		FindingSchema: findingSchema, Withheld: map[string][]string{}}
+	if p.findings != nil {
+		t, _ := catalog.Type(p.findings.Type)
+		decls.Withheld["finding"] = evidenceschema.InEntries(t.Withheld, p.findings.Each)
+	}
 	var unbound error
 	for _, in := range spec.Inputs {
 		b := binding{name: in.Name, evidenceType: in.Type}
@@ -298,7 +315,7 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 			if b, err = p.bind(in, t); err != nil && unbound == nil {
 				unbound = err
 			}
-			decls.Schemas[in.Name] = t.Schema
+			decls.Schemas[in.Name], decls.Withheld[in.Name] = t.Schema, t.Withheld
 		}
 		s.inputs = append(s.inputs, b)
 		s.once = s.once && b.from == ofSubject

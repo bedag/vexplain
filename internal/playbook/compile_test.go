@@ -369,6 +369,62 @@ func TestSchemasTypeTheInputsAndTheFinding(t *testing.T) {
 	}
 }
 
+// TestARuleWritesNothingThatItsTypesWithhold compiles rules over types that withhold fields, typed or not: they may
+// decide on such a field, and not write it where a model reads.
+func TestARuleWritesNothingThatItsTypesWithhold(t *testing.T) {
+	const kept = ", which its type withholds from models (x-vexplain-withheld)"
+	images := []schema.GroupKind{playbooktest.Image}
+	withheld := func(f fixtures, evidenceType string, pointers ...string) {
+		of, _ := f.catalog.Type(evidenceType)
+		of.Withheld = pointers
+		f.catalog.SetType(evidenceType, of)
+	}
+	message := func(f fixtures, rule, expression string) {
+		f.rules[rule].Spec.MessageExpression = ptr.To(expression)
+	}
+	for _, tc := range []struct {
+		name            string
+		change          func(fixtures)
+		reason, message string
+	}{
+		{"a finding's field in a message", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match", "/other/*/packageID")
+			message(f, playbooktest.Affected, "'the image holds ' + finding.match")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule affected doesn't compile: spec.messageExpression: reads finding.match" + kept},
+		{"a field beside it", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match", "/other/*/packageID")
+		}, configv1alpha1.ReasonValid, readyMessage},
+		{"a condition on it", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match")
+			f.rules[playbooktest.Affected].Spec.Condition = "finding.match.startsWith('AKIA')"
+		}, configv1alpha1.ReasonValid, readyMessage},
+		{"an input's field in a message", func(f fixtures) {
+			withheld(f, playbooktest.WorkloadConfig, "/owner")
+			message(f, playbooktest.MitigatedByConfig, "'ask ' + config.owner")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule mitigated-by-config doesn't compile: spec.messageExpression: reads config.owner" + kept},
+		{"a list that is withheld whole", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities")
+			f.pb.Spec.Findings.Key = f.pb.Spec.Findings.Key[:1]
+		}, configv1alpha1.ReasonInvalid, "spec.findings.key: vulnerabilityID is a field that " +
+			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
+		{"a field of the key, of a type that reads untyped", func(f fixtures) {
+			f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subjects: images})
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/packageID")
+		}, configv1alpha1.ReasonInvalid, "spec.findings.key: packageID is a field that " +
+			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cves()
+			tc.change(f)
+			got := f.compile(t).Readiness()
+			require.Equal(t, tc.reason, got.Reason, got.Message)
+			require.Equal(t, tc.message, got.Message)
+		})
+	}
+}
+
 func TestReadsNamesTheTypesItReads(t *testing.T) {
 	unproduced := cves()
 	unproduced.catalog.RemoveType(playbooktest.VulnerablePackages)

@@ -35,8 +35,10 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/sdk/collector"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // Collector names the Collectors of one name in one cluster: the source of their records, and the cluster that the
@@ -149,6 +151,7 @@ type view struct {
 	conflicts  map[string][]string         // by source, what of its declaration conflicts, sorted
 	operations []Operation                 // one per collector and name, sorted by them
 	feeds      map[string][]collector.Feed // by source, one per name, sorted by it
+	withheld   map[string][]string         // by a declared schema's JSON, the pointers of the fields that it withholds
 }
 
 // entry is what the catalog answers for a type.
@@ -161,7 +164,7 @@ type entry struct {
 // same says whether e and other answer alike.
 func (e entry) same(other entry) bool {
 	return slices.Equal(e.Subjects, other.Subjects) && e.schema == other.schema && e.Conflict == other.Conflict &&
-		maps.Equal(e.maxAges, other.maxAges)
+		slices.Equal(e.Withheld, other.Withheld) && maps.Equal(e.maxAges, other.maxAges)
 }
 
 // declared is a declaration of a type or a kind, and its collector's source.
@@ -451,7 +454,7 @@ func (c *Catalog) rebuild(now time.Time) Changes {
 func (c *Catalog) viewOf(fresh, stale []Heartbeat) view {
 	v := view{
 		types: map[string]entry{}, introduced: map[schema.GroupKind]bool{}, conflicts: map[string][]string{},
-		feeds: map[string][]collector.Feed{},
+		feeds: map[string][]collector.Feed{}, withheld: map[string][]string{},
 	}
 	types, kinds := declarationsOf(fresh)
 	staleTypes, staleKinds := declarationsOf(stale)
@@ -488,6 +491,7 @@ func (c *Catalog) viewOf(fresh, stale []Heartbeat) view {
 	}
 	for evidenceType, decls := range types {
 		e := c.entryOf(decls)
+		e.Withheld = c.withheldOf(evidenceType, slices.Concat(decls, staleTypes[evidenceType]), v.withheld)
 		v.types[evidenceType] = e
 		if e.Conflict != "" {
 			for _, source := range sourcesOf(decls) {
@@ -555,6 +559,34 @@ func (c *Catalog) entryOf(decls []declared[records.DeclaredType]) entry {
 		e.Schema = c.schemaOf(e.schema)
 	}
 	return e
+}
+
+// withheldOf returns the pointers of the fields that any of the declarations of evidenceType withholds from models, or
+// the SDK's own schema of it, sorted, each once: the fields that vexplain-mcp and the rows withhold too. decls are the
+// fresh declarations and the stale ones, so that a plan doesn't turn with the heartbeat of the one cluster that marks a
+// field. What a schema marks is the view's, while a type there has the same JSON, as in schemaOf, and read holds it for
+// the next. c.mu is held.
+func (c *Catalog) withheldOf(evidenceType string, decls []declared[records.DeclaredType], read map[string][]string) []string {
+	var schemas [][]byte
+	if own, ok := evidence.Schema(evidenceType); ok {
+		schemas = append(schemas, own)
+	}
+	for _, d := range decls {
+		if len(d.of.Schema) > 0 {
+			schemas = append(schemas, d.of.Schema)
+		}
+	}
+	var out []string
+	for _, raw := range schemas {
+		pointers, ok := c.view.withheld[string(raw)]
+		if !ok {
+			pointers = evidenceschema.MarksIn(raw).Withheld
+		}
+		read[string(raw)] = pointers
+		out = append(out, pointers...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // schemaOf returns the schema raw as a CEL type: the view's, while a type there has the same JSON, since a conversion
