@@ -20,14 +20,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -36,6 +38,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
+	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
@@ -45,13 +48,15 @@ import (
 // is a runner's, and a person's token doesn't make a person a runner. A tool's right is the Kubernetes resource it
 // reads, so that whoever may read the resource with kubectl may read it here, and nobody else.
 //
-// The people's query_evidence has the case tool's name, for another call: a caller is given one list or the other.
+// The people's get_evidence is not the runner's query_evidence: a caller is given one list or the other, and the two
+// differ in what they take and answer.
 const (
 	toolListOpenFindings = "list_open_findings"
 	toolGetAssessment    = "get_assessment"
 	toolListAssessments  = "list_assessments"
 	toolListVerdicts     = "list_verdicts"
 	toolGetLedger        = "get_ledger"
+	toolGetEvidence      = "get_evidence"
 )
 
 // The bounds of what a list answers, and of a ledger entry's output.
@@ -85,18 +90,23 @@ const (
   "name": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."}}}`
 	listAssessmentsArg = `{"type": "object", "additionalProperties": false, "properties": {
   "selector": {"type": "string", "maxLength": 1024, "description": "A label selector, such as team=a. Without it, every Assessment."},
+  "awaitingVerdict": {"type": "boolean", "description": "Only the Assessments whose proposal waits for a person's Verdict."},
   "limit": ` + limitArg + `}}`
 	getLedgerArg = `{"type": "object", "additionalProperties": false, "required": ["assessment", "attempt"], "properties": {
   "assessment": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."},
-  "attempt": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The run: the Assessment's attempt."}}}`
-	peopleQueryEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "subject"], "properties": {
+  "attempt": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "The run: the Assessment's attempt."},
+  "from": {"type": "string", "pattern": "^ev-[1-9][0-9]*$", "description": "The ID of the first entry to return, such as ev-41: the next of an answer that left entries out."}}}`
+	peopleGetEvidenceArg = `{"type": "object", "additionalProperties": false, "required": ["type", "subject"], "properties": {
   "type": {"type": "string", "minLength": 1, "maxLength": 253, "description": "A type of evidence, such as ch.bedag.vexplain.sbom.v1alpha1."},
   "subject": {"type": "object", "additionalProperties": false, "required": ["kind", "name"], "properties": {
     "cluster": {"type": "string", "minLength": 1, "maxLength": 63},
     "group": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The API group; without it, the core group."},
     "kind": {"type": "string", "minLength": 1, "maxLength": 63},
     "namespace": {"type": "string", "minLength": 1, "maxLength": 63},
-    "name": {"type": "string", "minLength": 1, "maxLength": 253}}}}}`
+    "name": {"type": "string", "minLength": 1, "maxLength": 253}}},
+  "search": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Text to look for, upper and lower case alike, ` +
+		`in the values of the record's lists. The answer then gives the entries that hold it, and how many each list has, ` +
+		`in place of the data."}}}`
 )
 
 // right is what a caller must be allowed to do to the Kubernetes resource that a tool reads.
@@ -163,16 +173,21 @@ func (s *Server) peopleTools() []personTool {
 			right{verbList, fleetGroup, "results"}, nil, s.listOpenFindings),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			right{verbGet, triageGroup, "assessments"}, func(a nameArgs) string { return a.Name }, s.getAssessment),
-		personal(s, toolListAssessments, "List Assessments, by a label selector.", listAssessmentsArg,
+		personal(s, toolListAssessments, "List Assessments, by a label selector: a short row each, and the count of rows "+
+			"left out to fit an answer.", listAssessmentsArg,
 			right{verbList, triageGroup, "assessments"}, nil, s.listAssessments),
 		personal(s, toolListVerdicts, "List the Verdicts with their status: what each selects, and what it decides.",
 			listVerdictsArg, right{verbList, triageGroup, "verdicts"}, nil, s.listVerdicts),
 		personal(s, toolGetLedger, "Read a run's ledger: everything the agent was given, called and submitted, in order. "+
-			"An output is cut at 4000 bytes, which the entry says.", getLedgerArg,
+			"An output is cut at 4000 bytes, which the entry says. An answer holds as many entries as fit, and says where to read "+
+			"on, with from.", getLedgerArg,
 			right{verbList, fleetGroup, "ledgerentries"}, nil, s.getLedger),
-		personal(s, toolQueryEvidence, "Read the hub's records of a type about a subject, without their details, such "+
-			"as an SBOM's documents, and without the fields that the type withholds.", peopleQueryEvidenceArg,
-			right{verbList, fleetGroup, "hubevidences"}, nil, s.peopleQueryEvidence),
+		personal(s, toolGetEvidence, "Read the hub's records of a type about a subject, without their details, such "+
+			"as an SBOM's documents, and without the fields that the type withholds. With search, give the entries of the "+
+			"record's lists that hold the text, in place of the data: a record can hold thousands of entries. "+
+			"What an answer can't hold is counted: whole records in recordsLeft, and with a search entries in left. A "+
+			"record too large to show whole comes as its envelope and the sizes of its lists, with a note.",
+			peopleGetEvidenceArg, right{verbList, fleetGroup, "hubevidences"}, nil, s.getEvidence),
 	}
 }
 
@@ -212,13 +227,15 @@ type listArgs struct {
 	Playbook string `json:"playbook"`
 	Selector string `json:"selector"`
 	Limit    *int   `json:"limit"`
+	// AwaitingVerdict keeps the Assessments whose proposal waits for a person, as list_assessments reads it.
+	AwaitingVerdict bool `json:"awaitingVerdict"`
 }
 
 // openFinding is an open case, as list_open_findings shows it. The counts are of the warn results.
 type openFinding struct {
 	Name       string                 `json:"name"`
 	Subject    triagev1alpha1.Subject `json:"subject"`
-	FindingKey map[string]string      `json:"findingKey,omitempty"`
+	FindingKey *quoted                `json:"findingKey,omitempty"`
 	Warn       int                    `json:"warn"`
 	Clusters   int                    `json:"clusters"`
 	Namespaces int                    `json:"namespaces"`
@@ -243,12 +260,18 @@ func (s *Server) listOpenFindings(ctx context.Context, args listArgs) (any, erro
 	found := struct {
 		Findings []openFinding `json:"findings"`
 		Total    int           `json:"total"`
+		Left     int           `json:"left"`
 	}{Findings: []openFinding{}, Total: len(open)}
 	for _, c := range open[:min(len(open), limitOf(args.Limit))] {
-		found.Findings = append(found.Findings, openFinding{Name: c.Name(), Subject: c.Subject, FindingKey: c.FindingKey,
-			Warn: c.Results.Warn, Clusters: c.Results.Clusters, Namespaces: c.Results.Namespaces,
-			Resources: c.Results.Resources, Since: c.Since})
+		f := openFinding{Name: c.Name(), Subject: c.Subject, Warn: c.Results.Warn, Clusters: c.Results.Clusters,
+			Namespaces: c.Results.Namespaces, Resources: c.Results.Resources, Since: c.Since}
+		if len(c.FindingKey) > 0 { // a collector's data
+			k := quote(c.FindingKey)
+			f.FindingKey = &k
+		}
+		found.Findings = append(found.Findings, f)
 	}
+	found.Findings, found.Left = fit(found.Findings, answerAround)
 	return found, nil
 }
 
@@ -261,52 +284,84 @@ func (s *Server) getAssessment(ctx context.Context, args nameArgs) (any, error) 
 	case err != nil:
 		return nil, s.unavailable(ctx, "read the Assessment", err)
 	}
-	assessment.ManagedFields = nil
-	return assessment, nil
+	view, err := assessmentView(assessment)
+	if err != nil {
+		return nil, s.unavailable(ctx, "write the Assessment", err)
+	}
+	return view, nil
 }
 
 // Assessments and Verdicts are listed through the API reader, without a cache: a person reads them as they are now.
 // +kubebuilder:rbac:groups=triage.vexplain.bedag.ch,resources=assessments;verdicts,verbs=list
 
-// listAssessments returns the Assessments that the selector selects, up to the limit, and whether there are more.
+// listAssessments returns the Assessments that the selector selects, up to the limit, as short rows that fit an
+// answer, and whether there are more, and how many rows it read and left out to fit.
+//
+// shortcut: with awaitingVerdict it pages through every Assessment until the limit is met, since a label can't select
+// by a condition; give an Assessment a label of its reason when their number shows in the time of a call.
 func (s *Server) listAssessments(ctx context.Context, args listArgs) (any, error) {
 	selector, err := labels.Parse(args.Selector)
 	if err != nil {
 		return nil, gateway.Refuse("the selector is no label selector: %v", err)
 	}
 	limit := limitOf(args.Limit)
-	var list triagev1alpha1.AssessmentList
-	if err := s.o.Reader.List(ctx, &list, client.MatchingLabelsSelector{Selector: selector}, client.Limit(limit)); err != nil {
-		return nil, s.unavailable(ctx, "list the Assessments", err)
+	var read []triagev1alpha1.Assessment
+	var more string
+	for {
+		var list triagev1alpha1.AssessmentList
+		if err := s.o.Reader.List(ctx, &list, client.MatchingLabelsSelector{Selector: selector}, client.Limit(limit),
+			client.Continue(more)); err != nil {
+			return nil, s.unavailable(ctx, "list the Assessments", err)
+		}
+		for _, a := range list.Items {
+			if !args.AwaitingVerdict || awaitsVerdict(&a) {
+				read = append(read, a)
+			}
+		}
+		if more = list.Continue; more == "" || len(read) >= limit {
+			break
+		}
 	}
-	found := struct {
-		Assessments []triagev1alpha1.Assessment `json:"assessments"`
-		Truncated   bool                        `json:"truncated"`
-	}{Assessments: list.Items[:min(len(list.Items), limit)], Truncated: len(list.Items) > limit || list.Continue != ""}
-	for i := range found.Assessments {
-		found.Assessments[i].ManagedFields = nil
+	rows := make([]assessmentRow, 0, min(len(read), limit))
+	for i := range read[:min(len(read), limit)] {
+		rows = append(rows, rowOf(&read[i]))
 	}
-	return found, nil
+	rows, left := fit(rows, answerAround)
+	return struct {
+		Assessments []assessmentRow `json:"assessments"`
+		Truncated   bool            `json:"truncated"`
+		Left        int             `json:"left"`
+	}{Assessments: rows, Truncated: len(read) > limit || more != "", Left: left}, nil
 }
 
-// listVerdicts returns every Verdict, with its status.
+// listVerdicts returns the Verdicts with their status, as many as fit an answer, and how many it left out.
 func (s *Server) listVerdicts(ctx context.Context, _ struct{}) (any, error) {
 	var list triagev1alpha1.VerdictList
 	if err := s.o.Reader.List(ctx, &list); err != nil {
 		return nil, s.unavailable(ctx, "list the Verdicts", err)
 	}
-	for i := range list.Items {
-		list.Items[i].ManagedFields = nil
+	rows := make([]verdictRow, 0, len(list.Items))
+	for _, v := range list.Items {
+		row := verdictRow{Name: v.Name, Selector: v.Spec.AssessmentSelector, Outcome: v.Spec.Outcome,
+			Message: quote(v.Spec.Message), Status: v.Status}
+		if len(v.Spec.Properties) > 0 {
+			p := quote(v.Spec.Properties)
+			row.Properties = &p
+		}
+		rows = append(rows, row)
 	}
+	rows, left := fit(rows, answerAround)
 	return struct {
-		Verdicts []triagev1alpha1.Verdict `json:"verdicts"`
-	}{Verdicts: list.Items}, nil
+		Verdicts []verdictRow `json:"verdicts"`
+		Left     int          `json:"left"`
+	}{Verdicts: rows, Left: left}, nil
 }
 
 // ledgerArgs are the arguments of get_ledger.
 type ledgerArgs struct {
 	Assessment string `json:"assessment"`
 	Attempt    int32  `json:"attempt"`
+	From       string `json:"from"`
 }
 
 // ledgerEntry is an entry of a run's ledger as get_ledger shows it: an output of more than maxLedgerOutput bytes is
@@ -314,73 +369,143 @@ type ledgerArgs struct {
 // output is shown as the case tools show it, without the fields that its type withholds, and Note says why an entry
 // shows none.
 type ledgerEntry struct {
-	ID             string          `json:"id"`
-	Kind           string          `json:"kind"`
-	Tool           string          `json:"tool,omitempty"`
-	Arguments      json.RawMessage `json:"arguments,omitempty"`
-	OK             bool            `json:"ok"`
-	Error          string          `json:"error,omitempty"`
-	DurationMillis int64           `json:"durationMillis"`
-	Record         *envelope       `json:"record,omitempty"`
-	Output         string          `json:"output"`
-	Note           string          `json:"note,omitempty"`
-	OutputBytes    int             `json:"outputBytes"`
-	Cut            bool            `json:"cut"`
-	Time           time.Time       `json:"time"`
+	ID             string    `json:"id"`
+	Kind           string    `json:"kind"`
+	Tool           string    `json:"tool,omitempty"`
+	Arguments      *quoted   `json:"arguments,omitempty"`
+	ArgumentsCut   bool      `json:"argumentsCut,omitempty"`
+	OK             bool      `json:"ok"`
+	Error          *quoted   `json:"error,omitempty"`
+	ErrorCut       bool      `json:"errorCut,omitempty"`
+	DurationMillis int64     `json:"durationMillis"`
+	Record         *envelope `json:"record,omitempty"`
+	Output         quoted    `json:"output"`
+	Note           string    `json:"note,omitempty"`
+	OutputBytes    int       `json:"outputBytes"`
+	Cut            bool      `json:"cut"`
+	Time           time.Time `json:"time"`
 }
 
-// getLedger returns the entries of the run, in the order of their IDs, which the ledger keeps them in.
+// getLedger returns the entries of the run, in the order of their IDs, which the ledger keeps them in, from the entry
+// that from names, and as many as fit an answer. What an answer leaves out is counted in left, and next names the
+// first of it.
 func (s *Server) getLedger(ctx context.Context, args ledgerArgs) (any, error) {
 	stored, err := s.o.Ledger.Entries(ctx, args.Assessment, args.Attempt)
 	if err != nil {
 		return nil, s.unavailable(ctx, "read the run's ledger", err)
 	}
-	found := struct {
-		Entries []ledgerEntry `json:"entries"`
-	}{Entries: make([]ledgerEntry, 0, len(stored))}
+	if args.From != "" {
+		i := slices.IndexFunc(stored, func(e ledger.Entry) bool { return e.ID == args.From })
+		if i < 0 {
+			return nil, gateway.Refuse("the run's ledger has no entry %s", args.From)
+		}
+		stored = stored[i:]
+	}
+	shownEntries := make([]ledgerEntry, 0, len(stored))
 	for _, e := range stored {
 		out, err := s.text(e)
-		shown := ledgerEntry{ID: e.ID, Kind: string(e.Kind), Tool: e.Tool, Arguments: e.Arguments, OK: e.OK, Error: e.Error,
+		shown := ledgerEntry{ID: e.ID, Kind: string(e.Kind), Tool: e.Tool, OK: e.OK,
 			DurationMillis: e.Duration.Milliseconds(), OutputBytes: len(out), Time: e.Time}
+		if len(e.Arguments) > 0 { // up to 64 KiB of JSON: shown as text, cut like an output
+			text, isCut := cut(e.Arguments, maxLedgerOutput)
+			a := quote(text)
+			shown.Arguments, shown.ArgumentsCut = &a, isCut
+		}
+		if e.Error != "" {
+			text, isCut := cut([]byte(e.Error), maxLedgerOutput)
+			x := quote(text)
+			shown.Error, shown.ErrorCut = &x, isCut
+		}
 		if err != nil {
 			shown.Note = err.Error()
 		}
 		if e.Record != nil {
-			shown.Record = envelopeOf(*e.Record, len(e.Record.Resources))
+			shown.Record = envelopeOf(*e.Record, maxShownResources)
 		}
-		n := len(out)
-		if n > maxLedgerOutput {
-			n, shown.Cut = maxLedgerOutput, true
-			for n > 0 && !utf8.RuneStart(out[n]) {
-				n--
-			}
-			if n == 0 { // no character starts within the cap: the output is no text
-				n = maxLedgerOutput
-			}
-		}
-		shown.Output = string(out[:n])
-		found.Entries = append(found.Entries, shown)
+		text, isCut := cut(out, maxLedgerOutput)
+		shown.Output, shown.Cut = quote(text), isCut
+		shownEntries = append(shownEntries, shown)
+	}
+	kept, left := fit(shownEntries, answerAround)
+	if len(kept) == 0 && len(shownEntries) > 0 {
+		// An entry whose escaped text is more than an answer holds is shown without it, so that a caller reads past it.
+		e := shownEntries[0]
+		e.Arguments, e.Error, e.Record, e.Output, e.Cut = nil, nil, nil, quoted{Quoted: ""}, true
+		e.Note = "the entry is too large to show here"
+		kept, left = []ledgerEntry{e}, len(shownEntries)-1
+	}
+	found := struct {
+		Entries []ledgerEntry `json:"entries"`
+		Left    int           `json:"left"`
+		Next    string        `json:"next,omitempty"`
+	}{Entries: kept, Left: left}
+	if left > 0 {
+		found.Next = shownEntries[len(kept)].ID
 	}
 	return found, nil
 }
 
-// evidenceArgs are the arguments of the people's query_evidence.
+// evidenceArgs are the arguments of the people's get_evidence.
 type evidenceArgs struct {
 	Type    string                  `json:"type"`
 	Subject fleetv1alpha1.ObjectRef `json:"subject"`
+	Search  string                  `json:"search,omitempty"`
 }
+
+// withheldNote tells a reader of get_evidence where to find what a type keeps from it.
+const withheldNote = "The fleet view shows them to those who may read them."
 
 // peopleRecord is a record of the hub as a person reads it: every resource, and its data without its details and
 // without the fields that its type withholds, since a person's client may be an assistant on a model of its own.
-// kubectl shows the whole record, with the caller's own rights.
+// kubectl shows the whole record, with the caller's own rights. For a search, Matches and Of stand in place of Data.
 type peopleRecord struct {
 	envelope
-	Data json.RawMessage `json:"data"`
+	Data    *quoted             `json:"data,omitempty"`
+	Matches map[string][]quoted `json:"matches,omitempty"`
+	Of      map[string]int      `json:"of,omitempty"`
+	Note    string              `json:"note,omitempty"`
 }
 
-// peopleQueryEvidence returns the hub's records of the type about the subject, through the reader that the case tools
-// read through.
-func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (any, error) {
+// tooLarge is the note of a record that doesn't fit an answer whole: its envelope and the sizes of its lists stand in
+// for its data.
+const tooLarge = "too large to show whole: search it"
+
+// holdsText says whether a value of entry, not a key, holds the lower-case text.
+func holdsText(entry any, lower string) bool {
+	found := false
+	leaves("", entry, func(_, value string) {
+		found = found || strings.Contains(strings.ToLower(value), lower)
+	})
+	return found
+}
+
+// searched returns the entries of each list at the top of data that hold the text, and how many entries each list has.
+// A match is quoted: a collector wrote it.
+func searched(data json.RawMessage, text string) (map[string][]quoted, map[string]int) {
+	matches, of := map[string][]quoted{}, map[string]int{}
+	top, _ := decoded(data).(map[string]any)
+	lower := strings.ToLower(text)
+	for key, value := range top {
+		list, ok := value.([]any)
+		if !ok {
+			continue
+		}
+		of[key] = len(list)
+		for _, entry := range list {
+			if holdsText(entry, lower) {
+				matches[key] = append(matches[key], quote(entry))
+			}
+		}
+	}
+	return matches, of
+}
+
+// getEvidence returns the hub's records of the type about the subject, through the reader that the case tools read
+// through. With a search it gives, of the records that hold a match, the matching entries of their lists, in place of
+// their data. What doesn't fit an answer is counted: recordsLeft holds the records, whole, that it leaves out, and
+// left, with a search, the entries. A record whose data alone doesn't fit is shown without it: its envelope, the
+// sizes of its lists and a note say so.
+func (s *Server) getEvidence(ctx context.Context, args evidenceArgs) (any, error) {
 	served, ok, err := s.o.Evidence.Type(args.Type)
 	switch {
 	case err != nil:
@@ -393,14 +518,111 @@ func (s *Server) peopleQueryEvidence(ctx context.Context, args evidenceArgs) (an
 		return nil, s.unavailable(ctx, "read the records of the type "+args.Type, err)
 	}
 	found := struct {
-		Records []peopleRecord `json:"records"`
-	}{Records: make([]peopleRecord, 0, len(records))}
+		Records      []peopleRecord `json:"records"`
+		Left         int            `json:"left"`
+		RecordsLeft  int            `json:"recordsLeft,omitempty"`
+		WithoutMatch int            `json:"withoutMatch,omitempty"`
+		Withheld     []string       `json:"withheld,omitempty"`
+		Note         string         `json:"note,omitempty"`
+	}{Records: make([]peopleRecord, 0, len(records)), Withheld: served.Withheld}
+	if len(served.Withheld) > 0 {
+		found.Note = withheldNote
+	}
+	around, _ := json.Marshal(found)
+	around = append(around, make([]byte, answerAround)...)
+	var whole []wholeRecord     // without a search: the records, in order
+	var withMatches [][]matched // for a search: the matches of each record that has any, in order
 	for _, r := range records {
+		// A search reads what is shown: a match in a withheld value would tell that the value holds the text.
 		data := evidence.Withhold(r.Data, served.Withheld)
 		if len(data) == 0 {
-			return nil, fmt.Errorf("a record of %q can't be shown: its type withholds all of it, or its data is no JSON", args.Type)
+			return nil, fmt.Errorf("a record of %q can't be shown: its type withholds all of it, or its data is no JSON",
+				args.Type)
 		}
-		found.Records = append(found.Records, peopleRecord{envelope: *envelopeOf(r, len(r.Resources)), Data: data})
+		shown := peopleRecord{envelope: *envelopeOf(r, maxShownResources)}
+		if args.Search == "" {
+			shown.Data = ptr.To(quote(data))
+			whole = append(whole, wholeRecord{shown, data})
+			continue
+		}
+		var matches map[string][]quoted
+		matches, shown.Of = searched(data, args.Search)
+		if len(matches) == 0 {
+			found.WithoutMatch++ // its envelope would only take room from the matches
+			continue
+		}
+		var entries []matched
+		for _, key := range slices.Sorted(maps.Keys(matches)) {
+			for _, m := range matches[key] {
+				entries = append(entries, matched{len(found.Records), key, m})
+			}
+		}
+		found.Records = append(found.Records, shown)
+		withMatches = append(withMatches, entries)
 	}
+	if args.Search == "" {
+		used := len(around)
+		for _, w := range whole {
+			raw, _ := json.Marshal(w.record)
+			if used+len(raw)+1 > maxAnswerChars {
+				// Not shown whole, a record still shows that it exists and how long its lists are: an empty answer would
+				// read as "nothing there".
+				w.record.Data, w.record.Note = nil, tooLarge
+				_, w.record.Of = searched(w.data, "")
+				raw, _ = json.Marshal(w.record)
+			}
+			if used+len(raw)+1 > maxAnswerChars {
+				found.RecordsLeft++
+				continue
+			}
+			used += len(raw) + 1
+			found.Records = append(found.Records, w.record)
+		}
+		return found, nil
+	}
+	// Whole records, an envelope with its matches, in order, until an envelope or a match doesn't fit: what is after
+	// it is counted, the records in recordsLeft and the entries in left.
+	used, full := len(around), false
+	shown := make([]peopleRecord, 0, len(withMatches))
+	for i, entries := range withMatches {
+		r := found.Records[i]
+		raw, _ := json.Marshal(r)
+		if full || used+len(raw)+1 > maxAnswerChars {
+			full = true
+			found.RecordsLeft++
+			found.Left += len(entries)
+			continue
+		}
+		used += len(raw) + 1
+		for _, m := range entries {
+			raw, _ := json.Marshal(m)
+			if full || used+len(raw)+1 > maxAnswerChars {
+				full = true
+				found.Left++
+				continue
+			}
+			used += len(raw) + 1
+			if r.Matches == nil {
+				r.Matches = map[string][]quoted{}
+			}
+			r.Matches[m.List] = append(r.Matches[m.List], m.Entry)
+		}
+		shown = append(shown, r)
+	}
+	found.Records = shown
 	return found, nil
+}
+
+// wholeRecord is a record of an answer without a search, and its data as it is shown.
+type wholeRecord struct {
+	record peopleRecord
+	data   json.RawMessage
+}
+
+// matched is one match of a search: the entry of a record's list. Its fields are exported for the count of what it
+// takes of an answer, which marshals it.
+type matched struct {
+	Record int    `json:"record"`
+	List   string `json:"list"`
+	Entry  quoted `json:"entry"`
 }

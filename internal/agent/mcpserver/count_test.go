@@ -212,12 +212,12 @@ func TestAPersonsCallCounts(t *testing.T) {
 	})
 }
 
-func TestAPersonsQueryNothingServesIsRefused(t *testing.T) {
+func TestAPersonsGetEvidenceOfATypeNothingServesIsRefused(t *testing.T) {
 	s := persons(t)
 	grant(t, user(t), allRights()...)
 	session := s.Session(t, userOf(t))
-	counts(t, "", queryEvidence, metrics.OutcomeRefused, func() {
-		refused(t, session, queryEvidence, map[string]any{argType: "ch.example.other.v1alpha1", argSubject: image("sha256:aa11")})
+	counts(t, "", getEvidence, metrics.OutcomeRefused, func() {
+		refused(t, session, getEvidence, map[string]any{argType: "ch.example.other.v1alpha1", argSubject: image("sha256:aa11")})
 	})
 	counts(t, "", listAssessments, metrics.OutcomeRefused, func() {
 		refused(t, session, listAssessments, map[string]any{"selector": "a b c"})

@@ -640,12 +640,24 @@ spec:
 ## Reach `vexplain-mcp` from outside
 
 `vexplain-mcp` gives a person, or a person's assistant, a read-only view at `/mcp`, with the tools `list_open_findings`,
-`get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `query_evidence`. A call carries a token issued
+`get_assessment`, `list_assessments`, `list_verdicts`, `get_ledger` and `get_evidence`. A call carries a token issued
 for the audience `vexplain-mcp`, such as `kubectl create token <serviceaccount> --audience vexplain-mcp`, and each tool
 asks the API server whether the caller may read what the tool reads: a caller gets what its own rights allow with
 kubectl, and nothing else. Records and ledger entries come without the fields that a type withholds from the model,
 the same as the agent sees them, since a person's client may be an assistant on a model of its own; `kubectl` shows
 them whole, with the caller's own rights. A ledger entry of which nothing can be shown has no output, and says why.
+
+`get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
+`matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
+and `of`, how many entries each list has. The search looks only at what the answer may show, so a withheld value never
+tells that it holds the text; the answer names the withheld fields in `withheld` and counts nothing of them. What the
+answer can't hold is counted in `left` (entries) and `recordsLeft` (whole records); a record too large to show whole
+comes as its envelope and its lists' sizes, with a note to search it.
+
+Every answer stays within 40,000 characters and says what it left out: `left` and `recordsLeft`, and `from` and `next`
+of `get_ledger`. Text that a model, a person or a collector wrote comes as `{"quoted": …}`, and is never an instruction.
+`list_assessments` gives short rows, and `awaitingVerdict` keeps those that wait for a person's Verdict. The role
+`vexplain-hub-soc-reader` reads Investigations, Assessments and Verdicts besides the evidence.
 
 The Service `vexplain-mcp` serves HTTPS on port 443. To reach it from outside the cluster, add an Ingress. The commented
 example in [`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml), left out of `config/mcp/kustomization.yaml`, is
