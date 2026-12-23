@@ -20,12 +20,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"golang.org/x/sync/semaphore"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/endpoints/handlers/responsewriters"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 )
@@ -38,15 +40,18 @@ const (
 	budgetRetryAfter = 1
 )
 
-// budgetWait is how long a large write waits for room in the budget before the server answers 429. A test shortens it.
-var budgetWait = 5 * time.Second
+// The verbs of the reads that the read budget counts.
+const (
+	verbGet  = "get"
+	verbList = "list"
+)
 
 // writeBudget lets the large writes in flight carry at most budget bytes of body together. A server holds a few
 // copies of a write's object while it decodes, converts, compresses and stores it, so the count of writes in flight
 // bounds its memory only for writes of one size: four near the request limit pass what one server can hold. A write
 // counts its Content-Length, or the whole budget when its length isn't known; one of 1 MiB or less doesn't count. A
-// large write that finds no room within budgetWait gets 429 with Retry-After. A budget of 0 sets no bound.
-func writeBudget(next http.Handler, budget int64) http.Handler {
+// large write that finds no room within wait gets 429 with Retry-After. A budget of 0 sets no bound.
+func writeBudget(next http.Handler, budget int64, wait time.Duration) http.Handler {
 	if budget <= 0 {
 		return next
 	}
@@ -60,23 +65,69 @@ func writeBudget(next http.Handler, budget int64) http.Handler {
 		if size < 0 || size > budget {
 			size = budget
 		}
-		ctx, cancel := context.WithTimeout(req.Context(), budgetWait)
-		err := room.Acquire(ctx, size)
-		cancel()
-		if err != nil {
-			w.Header().Set("Retry-After", strconv.Itoa(budgetRetryAfter))
-			tooMany := apierrors.NewTooManyRequests(fmt.Sprintf(
-				"the server is writing other large objects; retry in %d s", budgetRetryAfter), budgetRetryAfter)
-			gv := schema.GroupVersion{}
-			if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok {
-				gv = schema.GroupVersion{Group: info.APIGroup, Version: info.APIVersion}
-			}
-			responsewriters.ErrorNegotiated(tooMany, Codecs, gv, w, req)
+		release := acquire(w, req, room, size, wait, "the server is writing other large objects")
+		if release == nil {
 			return
 		}
-		defer room.Release(size)
+		defer release()
 		next.ServeHTTP(w, req)
 	})
+}
+
+// readBudget lets budget reads of objects run at once. One more waits up to wait for room, since some clients, such
+// as Grafana's Infinity, send each request once and show a 429 as an error, and then gets 429 with Retry-After.
+// Watches, writes and the server's own paths, such as its health checks, don't count. A budget of 0 sets no bound.
+func readBudget(next http.Handler, budget int64, wait time.Duration) http.Handler {
+	if budget <= 0 {
+		return next
+	}
+	room := semaphore.NewWeighted(budget)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		info, ok := genericapirequest.RequestInfoFrom(req.Context())
+		if !ok || !info.IsResourceRequest || (info.Verb != verbGet && info.Verb != verbList) {
+			next.ServeHTTP(w, req)
+			return
+		}
+		release := acquire(w, req, room, 1, wait, "the server is serving as many reads as it may")
+		if release == nil {
+			return
+		}
+		defer release()
+		next.ServeHTTP(w, req)
+	})
+}
+
+// acquire takes n of room for req, waiting up to wait, and returns what gives it back, or nil once it has answered
+// 429 with Retry-After and why. A member of system:masters takes room if there is some, and passes at once without
+// if there is none.
+func acquire(w http.ResponseWriter, req *http.Request, room *semaphore.Weighted, n int64, wait time.Duration,
+	why string) (release func()) {
+	release = func() { room.Release(n) }
+	// A wait of 0 would end the wait before the room is tried at all.
+	if room.TryAcquire(n) {
+		return release
+	}
+	// The generic server lets the cluster's admins pass its bound, so that they can always reach a busy server.
+	if u, ok := genericapirequest.UserFrom(req.Context()); ok &&
+		slices.Contains(u.GetGroups(), user.SystemPrivilegedGroup) {
+		return func() {}
+	}
+	if wait > 0 {
+		ctx, cancel := context.WithTimeout(req.Context(), wait)
+		err := room.Acquire(ctx, n)
+		cancel()
+		if err == nil {
+			return release
+		}
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(budgetRetryAfter))
+	tooMany := apierrors.NewTooManyRequests(fmt.Sprintf("%s; retry in %d s", why, budgetRetryAfter), budgetRetryAfter)
+	gv := schema.GroupVersion{}
+	if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok {
+		gv = schema.GroupVersion{Group: info.APIGroup, Version: info.APIVersion}
+	}
+	responsewriters.ErrorNegotiated(tooMany, Codecs, gv, w, req)
+	return nil
 }
 
 // writes reports whether a request of the method carries an object to store.

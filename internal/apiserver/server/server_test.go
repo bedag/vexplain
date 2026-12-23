@@ -760,6 +760,7 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
 		{[]string{argSpoke, argStore, "--max-mutating-requests-inflight=-1"}, "--max-mutating-requests-inflight"},
 		{[]string{argSpoke, argStore, "--max-mutating-bytes-inflight=-1"}, "--max-mutating-bytes-inflight"},
+		{[]string{argSpoke, argStore, "--inflight-wait=-1s"}, "--inflight-wait"},
 	} {
 		require.ErrorContains(t, errors.Join(validate(t, tc.args...)...), tc.flag, tc.args)
 	}
@@ -777,16 +778,18 @@ func TestAdmissionRunsNamespaceLifecycleAlone(t *testing.T) {
 }
 
 // The request limit defaults to 64 MiB, and the requests in flight to the generic server's 400 and 200 mutating; an
-// install sets the values of its mode.
+// install sets the values of its mode. The generic server bounds the writes alone, and the read budget the reads. Both
+// budgets wait 5 seconds for room unless --inflight-wait says otherwise.
 func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args                       []string
 		bytes, listBytes           int64
 		inFlight, mutatingInFlight int
+		wait                       time.Duration
 	}{
-		{nil, 67108864, 4194304, 400, 200},
+		{nil, 67108864, 4194304, 400, 200, 5 * time.Second},
 		{[]string{"--max-request-bytes=1024", "--max-requests-inflight=8", "--max-mutating-requests-inflight=2",
-			"--max-list-bytes=1048576"}, 1024, 1048576, 8, 2},
+			"--max-list-bytes=1048576", "--inflight-wait=2s"}, 1024, 1048576, 8, 2, 2 * time.Second},
 	} {
 		o := servertest.Options(t)
 		fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
@@ -797,8 +800,10 @@ func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 		require.Equal(t, tc.bytes, config.MaxRequestBodyBytes, tc.args)
 		require.Equal(t, tc.bytes, config.JSONPatchMaxCopyBytes, tc.args)
 		require.Equal(t, tc.listBytes, o.MaxListBytes, tc.args)
-		require.Equal(t, tc.inFlight, config.MaxRequestsInFlight, tc.args)
+		require.Equal(t, tc.inFlight, o.MaxRequestsInFlight, tc.args)
+		require.Zero(t, config.MaxRequestsInFlight, tc.args)
 		require.Equal(t, tc.mutatingInFlight, config.MaxMutatingRequestsInFlight, tc.args)
+		require.Equal(t, tc.wait, o.InflightWait, tc.args)
 	}
 }
 
