@@ -431,6 +431,8 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
 - **A `$ref` beside another keyword that its definition sets too,** such as `properties`, keeps the object's own
   keyword for the rules and drops the definition's: a rule that reads a field that only the definition names doesn't
   compile, while records are still checked against both. Put an object's properties in one place.
+- **A field whose `enum` lists texts alone needs no `type`:** the rules read it as text. An `enum` that mixes texts with
+  other values is not read, so give it a `type` or keep it texts.
 
 ### Fields that an agent must not see
 
