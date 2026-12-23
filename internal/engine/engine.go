@@ -160,6 +160,14 @@ func (e *Engine) SetPlan(p *playbook.Plan) []Key {
 	return e.subjects(map[schema.GroupKind][]string{p.Subject(): {p.Name()}})
 }
 
+// Plan returns the plan of the playbook name; false: none is held. Runs share it, so a caller only reads it.
+func (e *Engine) Plan(name string) (*playbook.Plan, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p, ok := e.plans[name]
+	return p, ok
+}
+
 // DeletePlan drops the plan of the playbook name, and what its runs read, since none of them runs again.
 func (e *Engine) DeletePlan(name string) {
 	e.mu.Lock()

@@ -264,7 +264,6 @@ func TestAResultLeftFromBeforeARestartGoes(t *testing.T) {
 func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 	config, _ := serveHub(t)
 	h := idleHub(t, config, Options{})
-	stored := engine.Key{Playbook: roleReview} // no subject: the playbook's results in the hub
 	first, again := playbooktest.RoleReview().UID, types.UID("role-review-uid-2")
 	for _, step := range []struct {
 		name            string
@@ -284,13 +283,13 @@ func TestAPlaybookCreatedAgainHasItsStoredResultsQueuedAgain(t *testing.T) {
 		pb.UID = step.uid
 		h.SetPlan(compile(t, pb, playbooktest.NewCatalog()))
 		if !step.queued {
-			require.Zero(t, h.runs.Len(), step.name)
+			require.Zero(t, h.stored.Len(), step.name)
 			continue
 		}
-		require.Equal(t, 1, h.runs.Len(), step.name)
-		k, _ := h.runs.Get()
-		h.runs.Done(k)
-		require.Equal(t, stored, k, step.name)
+		require.Equal(t, 1, h.stored.Len(), step.name)
+		s, _ := h.stored.Get()
+		h.stored.Done(s)
+		require.Equal(t, stored{playbook: roleReview, uid: step.uid}, s, step.name)
 	}
 }
 
@@ -501,6 +500,287 @@ func TestACollectorGoingStaleQueuesItsSubjects(t *testing.T) {
 	require.Eventually(t, func() bool { return h.RunsStarted() >= runs+3 }, 10*time.Second, 10*time.Millisecond)
 	require.Equal(t, runs+3, settledRuns(t, h), "the runs of the three Roles, and no other")
 	requireVerdicts(t, c, map[string]verdict{viewer: unsettled, platformView: unsettled, broad: unsettled})
+}
+
+// In an outage, a heartbeat comes that is fresh for some seconds, as when a connection comes back with the last renewal
+// of a collector that died meanwhile, and a run in those seconds passes the finding. Once the collector is stale again,
+// the pass has to go, also when no tick fell into those seconds. The test ticks by itself, so that none does.
+func TestAPassFromAMomentOfFreshnessDoesntStand(t *testing.T) {
+	config, c := serveBeating(t)
+	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	h, _ := startHub(t, config, Options{Tick: time.Hour})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+
+	grace := time.Duration(rbacHeartbeat().GraceSeconds) * time.Second
+	renewed := func(at time.Time) {
+		var beat fleetv1alpha1.CollectorHeartbeat
+		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat().Name}, &beat))
+		beat.Streams[0].RenewTime = metav1.NewTime(at)
+		require.NoError(t, c.Update(t.Context(), &beat))
+		require.Eventually(t, func() bool {
+			expiry, _ := h.Catalog().Expiry(rbac, clusterA)
+			return expiry.Equal(at.Truncate(time.Second).Add(grace))
+		}, 10*time.Second, time.Millisecond, "the catalog holds the renewal")
+	}
+	renewed(time.Now().Add(-2 * time.Hour))
+	h.tick(t.Context())
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+
+	renewed(time.Now().Add(-grace + 3*time.Second))
+	h.Queue(h.engine.SourceChanged(rbac, clusterA)) // any run in these seconds
+	requireVerdicts(t, c, map[string]verdict{viewer: readOnly})
+	require.Eventually(t, func() bool { return !h.Catalog().Fresh(rbac, clusterA, time.Now()) }, 5*time.Second,
+		time.Millisecond)
+	t.Log("the collector is away again; two ticks pass")
+	h.tick(t.Context())
+	h.tick(t.Context())
+	requireVerdicts(t, c, map[string]verdict{viewer: unsettled})
+}
+
+// A collector that goes away holds open what its records passed, so that more needs action, with no news. No scrape
+// sees that count as judged: not while the collector is away, not once it is back while its subjects aren't queued
+// yet, and not while they wait or run.
+func TestNoScrapeSeesTheCountOfAnOutage(t *testing.T) {
+	config, c := serveBeating(t)
+	for _, name := range []string{viewer, platformView, broad, retired} {
+		require.NoError(t, c.Create(t.Context(), grantsOf(name, readOnlyGrants)))
+	}
+	h, _ := startHub(t, config, Options{Tick: 10 * time.Millisecond}, func(h *Hub) {
+		h.engine = engine.New(engine.Options{Bodies: h.opts.Bodies, Results: outageCounts{h.counts},
+			Places: h.opts.Places, Catalog: h.catalog})
+	})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	urgent := Counted{Cluster: clusterA, Outcome: warn, Urgency: immediate}
+	reaches := func(n int) func() bool { return func() bool { return sums(h.counts)[roleReview][urgent] == n } }
+	require.Eventually(t, reaches(4), 10*time.Second, time.Millisecond)
+
+	var seenJudged, unjudged atomic.Int32
+	done, scraped := make(chan struct{}), make(chan struct{})
+	defer func() { close(done); <-scraped }() // also when the test fails, so that nothing reports after it ended
+	go func() {
+		defer close(scraped)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			for _, p := range h.Counts([]string{clusterA}) {
+				if !p.Judged[clusterA] {
+					unjudged.Add(1)
+					continue
+				}
+				seenJudged.Add(1)
+				if n := p.Results[urgent]; n != 4 {
+					t.Errorf("a scrape sees %d that need action at once, of an outage, as judged", n)
+					return
+				}
+			}
+		}
+	}()
+	renewed := func(at time.Time) {
+		var beat fleetv1alpha1.CollectorHeartbeat
+		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat().Name}, &beat))
+		beat.Streams[0].RenewTime = metav1.NewTime(at)
+		require.NoError(t, c.Update(t.Context(), &beat))
+	}
+	for range 50 {
+		renewed(time.Now().Add(-2 * time.Hour))
+		require.Eventually(t, reaches(40), 10*time.Second, time.Millisecond, "the outage holds every pass open")
+		renewed(time.Now())
+		require.Eventually(t, reaches(4), 10*time.Second, time.Millisecond, "the collector is back")
+	}
+	require.Positive(t, seenJudged.Load())
+	require.Positive(t, unjudged.Load())
+}
+
+// outageCounts stands for the hub's results: it counts one result that needs action at once for a subject whose run
+// passes it, and ten for one whose run doesn't, as when an outage holds open what a collector's records passed.
+type outageCounts struct{ counts *counts }
+
+func (o outageCounts) Replace(_ context.Context, name string, subject playbook.Ref, results []fleetv1alpha1.Result,
+	_ []engine.Kept, _ time.Time) error {
+	n := 10
+	if len(results) == 1 && results[0].Outcome == pass {
+		n = 1
+	}
+	o.counts.hold(name, subject, needingAction(n))
+	return nil
+}
+
+// needingAction returns n results on cluster-a that need action at once.
+func needingAction(n int) []fleetv1alpha1.Result {
+	urgent := fleetv1alpha1.Result{Outcome: warn, Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA)},
+		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{fleetv1alpha1.LabelNeedsAction: immediate}}}
+	return slices.Repeat([]fleetv1alpha1.Result{urgent}, n)
+}
+
+// A scrape asks about freshness after it copies the counts. A heartbeat can expire while it goes on, and a run, which
+// a record queued, then find the collector stale and hold its findings open: the copy must not hold that run unless
+// the scrape finds the collector away.
+func TestAScrapeAsksAboutFreshnessAfterItCopies(t *testing.T) {
+	config, _ := serveBeating(t)
+	h := idleHub(t, config, Options{Places: playbooktest.Places{}})
+	renewed := time.Now().Truncate(time.Second)
+	beat := rbacHeartbeat()
+	beat.Streams[0].RenewTime = metav1.NewTime(renewed)
+	h.beat(t.Context(), beat)
+	h.catalog.Tick(time.Now())
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	_, err := h.readStored(t.Context(), take(t, h))
+	require.NoError(t, err)
+	h.over.clusters[""] = time.Now().Add(-time.Minute) // as the start notes it
+	h.counts.hold(roleReview, role(viewer), needingAction(1))
+
+	expiry := renewed.Add(time.Duration(beat.GraceSeconds) * time.Second)
+	h.now = func() time.Time {
+		// The clock is read just before the expiry, and right after it a run finds the collector stale.
+		h.counts.hold(roleReview, role(viewer), needingAction(10))
+		return expiry.Add(-time.Millisecond)
+	}
+	got := h.Counts([]string{clusterA})
+	require.Len(t, got, 1)
+	require.True(t, got[0].Judged[clusterA], "fresh at the time asked about")
+	require.Equal(t, 1, got[0].Results[Counted{Cluster: clusterA, Outcome: warn, Urgency: immediate}],
+		"the counts from before the run, which the time asked about can't see")
+}
+
+// What needs action is told for a cluster once everything there has been judged with what its collectors say now.
+func TestWhatIsJudged(t *testing.T) {
+	const clusterB = "cluster-b"
+	both := []string{clusterA, clusterB}
+	stale := func(source, cluster string, produces ...configv1alpha1.ProducedType) *fleetv1alpha1.CollectorHeartbeat {
+		b := heartbeatOf(source, 3600, configv1alpha1.CollectorCapabilities{Produces: produces})
+		b.Name, b.Cluster = fleetv1alpha1.HeartbeatName(cluster, source), cluster
+		b.Streams[0].RenewTime = metav1.NewTime(time.Now().Add(-2 * time.Hour))
+		return b
+	}
+	held := func(t *testing.T, h *Hub, source, cluster string) {
+		require.Eventually(t, func() bool { _, ok := h.Catalog().Expiry(source, cluster); return ok }, 10*time.Second,
+			time.Millisecond, "the catalog holds the heartbeat")
+	}
+	renewed := func(t *testing.T, c client.Client, at time.Time) {
+		var beat fleetv1alpha1.CollectorHeartbeat
+		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: rbacHeartbeat().Name}, &beat))
+		beat.Streams[0].RenewTime = metav1.NewTime(at)
+		require.NoError(t, c.Update(t.Context(), &beat))
+	}
+	for _, tc := range []struct {
+		name string
+		// do changes the hub, and returns what lets the runs go on, if it holds them.
+		do   func(t *testing.T, h *Hub, c client.Client, bodies *stalling) (release func())
+		want map[string]bool // by cluster, until released
+	}{{
+		name: "a playbook that isn't Ready",
+		do: func(t *testing.T, h *Hub, _ client.Client, _ *stalling) func() {
+			plan, err := playbook.Compile(playbooktest.RoleReview(), nil, playbooktest.NewCatalog(), 0,
+				playbooktest.NewKinds())
+			require.NoError(t, err)
+			require.False(t, plan.Readiness().Ready)
+			h.SetPlan(plan)
+			return nil
+		},
+		want: map[string]bool{clusterA: false, clusterB: false},
+	}, {
+		name: "a plan that just changed",
+		do: func(t *testing.T, h *Hub, _ client.Client, bodies *stalling) func() {
+			release := bodies.records.hold()
+			h.SetPlan(compile(t, guarded(), playbooktest.NewCatalog()))
+			return release
+		},
+		want: map[string]bool{clusterA: false, clusterB: false},
+	}, {
+		name: "a collector that it doesn't read",
+		do: func(t *testing.T, h *Hub, c client.Client, _ *stalling) func() {
+			require.NoError(t, c.Create(t.Context(), stale("other", clusterA,
+				declared("example.other.v1alpha1", playbooktest.Role))))
+			held(t, h, "other", clusterA)
+			return nil
+		},
+		want: map[string]bool{clusterA: true, clusterB: true},
+	}, {
+		name: "its own on another cluster",
+		do: func(t *testing.T, h *Hub, c client.Client, _ *stalling) func() {
+			require.NoError(t, c.Create(t.Context(), stale(rbac, clusterB, rbacTypes...)))
+			held(t, h, rbac, clusterB)
+			return nil
+		},
+		want: map[string]bool{clusterA: true, clusterB: false},
+	}, {
+		// cluster-b never had rbac: this row asks that it stays judged over several ticks.
+		name: "one that the cluster never had",
+		do:   func(*testing.T, *Hub, client.Client, *stalling) func() { return nil },
+		want: map[string]bool{clusterA: true, clusterB: true},
+	}, {
+		name: "a run that hangs after a return",
+		do: func(t *testing.T, h *Hub, c client.Client, bodies *stalling) func() {
+			renewed(t, c, time.Now().Add(-2*time.Hour))
+			require.Eventually(t, func() bool { return !h.Catalog().Fresh(rbac, clusterA, time.Now()) },
+				10*time.Second, time.Millisecond)
+			release := bodies.records.hold()
+			renewed(t, c, time.Now())
+			require.Eventually(t, func() bool { return h.Catalog().Fresh(rbac, clusterA, time.Now()) },
+				10*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return bodies.records.waiting.Load() > 0 }, 10*time.Second,
+				time.Millisecond, "the run of the return waits")
+			return release
+		},
+		want: map[string]bool{clusterA: false, clusterB: true},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, c := serveBeating(t)
+			require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+			bodies := &stalling{Bodies: NewBodies(c)}
+			h, _ := startHub(t, config, Options{Bodies: bodies, Tick: 50 * time.Millisecond})
+			h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+			judgedNow := func() map[string]bool {
+				for _, p := range h.Counts(both) {
+					if p.Playbook == roleReview {
+						return p.Judged
+					}
+				}
+				return nil
+			}
+			everywhere := map[string]bool{clusterA: true, clusterB: true}
+			require.Eventually(t, func() bool { return maps.Equal(everywhere, judgedNow()) }, 10*time.Second,
+				time.Millisecond, "judged at first")
+
+			release := tc.do(t, h, c, bodies)
+			require.Eventually(t, func() bool { return maps.Equal(tc.want, judgedNow()) }, 10*time.Second,
+				time.Millisecond)
+			require.Never(t, func() bool { return !maps.Equal(tc.want, judgedNow()) }, 500*time.Millisecond,
+				10*time.Millisecond, "over several ticks")
+			if release != nil {
+				release()
+				require.Eventually(t, func() bool { return maps.Equal(everywhere, judgedNow()) }, 10*time.Second,
+					time.Millisecond, "judged once the runs are made")
+			}
+		})
+	}
+	t.Run("before the start", func(t *testing.T) {
+		config, _ := serveBeating(t)
+		h := idleHub(t, config, Options{Places: playbooktest.Places{}})
+		h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+		_, err := h.readStored(t.Context(), take(t, h))
+		require.NoError(t, err)
+		require.Equal(t, []PlaybookCounts{{Playbook: roleReview, Results: map[Counted]int{},
+			Judged: map[string]bool{clusterA: false}}}, h.Counts([]string{clusterA}),
+			"told, but nothing is judged before the hub has loaded its records")
+	})
+}
+
+// A playbook whose rules give no urgency is judged as any other, so that its count of what needs action is 0.
+func TestAPlaybookWithoutAnUrgencyIsJudgedToo(t *testing.T) {
+	config, c := serveBeating(t)
+	require.NoError(t, c.Create(t.Context(), grantsOf(viewer, viewerGrants)))
+	h, _ := startHub(t, config, Options{})
+	h.SetPlan(compile(t, playbooktest.RoleReview(), playbooktest.NewCatalog()))
+	want := []PlaybookCounts{{Playbook: roleReview, Results: map[Counted]int{
+		{Cluster: clusterA, Outcome: pass, Rule: playbooktest.ReadOnly}: 1,
+	}, Judged: map[string]bool{clusterA: true}}}
+	require.Eventually(t, func() bool { return assert.ObjectsAreEqual(want, h.Counts([]string{clusterA})) },
+		10*time.Second, 10*time.Millisecond)
 }
 
 // A record whose collector has no fresh heartbeat from its cluster settles nothing: the collector, or its cluster's
@@ -1397,6 +1677,7 @@ func idleHub(t *testing.T, config *rest.Config, opts Options) *Hub {
 	t.Cleanup(func() {
 		h.records.ShutDown()
 		h.runs.ShutDown()
+		h.stored.ShutDown()
 	})
 	return h
 }
