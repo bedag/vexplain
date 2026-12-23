@@ -41,6 +41,7 @@ import (
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
 	"github.com/bedag/vexplain/internal/agent/prompt"
+	"github.com/bedag/vexplain/internal/llm"
 )
 
 // caseTools are the case tools that vexplain's runner offers its model: all but get_case, since the runner has read
@@ -306,6 +307,30 @@ func TestAModelThatCallsNoToolIsRemindedOnce(t *testing.T) {
 	require.Contains(t, second.last(), submitProposal)
 	require.Contains(t, second.last(), submitNoVerdict)
 	require.Equal(t, int32(2), f.submission(t).Usage.Steps, "the message without a tool call counts as a step")
+}
+
+func TestEveryRequestCountsUnderTheCasesModel(t *testing.T) {
+	var mu sync.Mutex
+	var heard []string
+	f := newFixture(t, options{}, func(n int, _ request) answer {
+		// The model calls no tool, so the runner ends the run itself after its reminder.
+		return answer{text: "The fix looks installed."}
+	})
+	f.deps.Observe = func(modelConfig string, _ llm.Observation) {
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, modelConfig)
+	}
+
+	f.start(t)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, heard)
+	require.Len(t, heard, len(f.model.requests()), "one observation for each request the model got")
+	for _, modelConfig := range heard {
+		require.Equal(t, mcpservertest.Profile, modelConfig)
+	}
 }
 
 // forwarding serves the tools of fwd through vexplain-mcp.

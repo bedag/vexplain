@@ -177,6 +177,7 @@ with `-b`. Run `make help` for every target.
 - [How to write a collector](docs/collectors.md), on the [collector API](docs/design/collector-api.md)
 - [Running the triage plane](docs/triage.md), on its [design](docs/design/triage-plane.md)
 - [Remote spokes](docs/remote-spokes.md), for admins who add clusters, on its [design](docs/design/remote-spokes.md)
+- [Metrics](docs/metrics.md), for admins who scrape vexplain, on its [design](docs/design/metrics.md)
 - [Decision records](docs/decisions/README.md)
 - [Implementation plans](docs/plans/), one per phase
 - [AGENTS.md](AGENTS.md), the conventions for contributors and coding agents

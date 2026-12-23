@@ -30,14 +30,14 @@ import (
 )
 
 const (
-	clusterA = "cluster-a"
-	clusterB = "cluster-b"
+	configA = "config-a"
+	configB = "config-b"
 
 	kindPrompt     = "prompt"
 	kindCompletion = "completion"
 
-	labelCluster = "cluster"
-	labelModel   = "model"
+	labelName  = "name"
+	labelModel = "model"
 )
 
 // The metric vectors are global, so each test uses a model name of its own and compares a series
@@ -72,17 +72,16 @@ func growth(read func() float64, do func()) float64 {
 	return read() - before
 }
 
-func TestPrometheusObserver(t *testing.T) {
+func TestRecord(t *testing.T) {
 	const model = "observer-model"
-	observe := llm.PrometheusObserver(func() string { return clusterA })
-	requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, clusterA, model, outcomeOK) }
-	prompt := func() float64 { return counterValue(t, metrics.LLMTokensTotal, clusterA, model, kindPrompt) }
-	generated := func() float64 { return counterValue(t, metrics.LLMTokensTotal, clusterA, model, kindCompletion) }
-	durations := func() *dto.Histogram { return histogramValue(t, metrics.LLMRequestDurationSeconds, clusterA, model) }
+	requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, configA, model, outcomeOK) }
+	prompt := func() float64 { return counterValue(t, metrics.LLMTokensTotal, configA, model, kindPrompt) }
+	generated := func() float64 { return counterValue(t, metrics.LLMTokensTotal, configA, model, kindCompletion) }
+	durations := func() *dto.Histogram { return histogramValue(t, metrics.LLMRequestDurationSeconds, configA, model) }
 	requestsBefore, promptBefore, generatedBefore := requests(), prompt(), generated()
 	durationsBefore := durations()
 
-	observe(llm.Observation{
+	llm.Record(configA, llm.Observation{
 		Model:    model,
 		Outcome:  outcomeOK,
 		Duration: 1500 * time.Millisecond,
@@ -96,33 +95,31 @@ func TestPrometheusObserver(t *testing.T) {
 	require.InDelta(t, durationsBefore.GetSampleSum()+1.5, durations().GetSampleSum(), 1e-9)
 }
 
-func TestPrometheusObserverReadsTheClusterAtEachObservation(t *testing.T) {
-	const model = "observer-rename"
-	name := clusterA
-	observe := llm.PrometheusObserver(func() string { return name })
-	requestsOf := func(cluster string) func() float64 {
-		return func() float64 { return counterValue(t, metrics.LLMRequestsTotal, cluster, model, outcomeOK) }
+func TestTwoModelConfigsOfOneModelCountApart(t *testing.T) {
+	const model = "observer-shared"
+	requestsOf := func(modelConfig string) func() float64 {
+		return func() float64 { return counterValue(t, metrics.LLMRequestsTotal, modelConfig, model, outcomeOK) }
 	}
+	obs := llm.Observation{Model: model, Outcome: outcomeOK}
 
-	require.Equal(t, 1.0, growth(requestsOf(clusterA), func() { observe(llm.Observation{Model: model, Outcome: outcomeOK}) }))
-	// The cluster is renamed: the next observation carries the new name.
-	name = clusterB
-	require.Equal(t, 1.0, growth(requestsOf(clusterB), func() { observe(llm.Observation{Model: model, Outcome: outcomeOK}) }))
+	require.Equal(t, 1.0, growth(requestsOf(configA), func() { llm.Record(configA, obs) }))
+	require.Zero(t, requestsOf(configB)())
+	require.Equal(t, 1.0, growth(requestsOf(configB), func() { llm.Record(configB, obs) }))
 }
 
-func TestPrometheusObserverCountsEveryOutcomeAndSkipsEmptyUsage(t *testing.T) {
+func TestRecordCountsEveryOutcomeAndSkipsEmptyUsage(t *testing.T) {
 	const model = "observer-failures"
-	observe := llm.PrometheusObserver(func() string { return clusterA })
 	tokens := func() float64 {
-		return counterValue(t, metrics.LLMTokensTotal, clusterA, model, kindPrompt) +
-			counterValue(t, metrics.LLMTokensTotal, clusterA, model, kindCompletion)
+		return counterValue(t, metrics.LLMTokensTotal, configA, model, kindPrompt) +
+			counterValue(t, metrics.LLMTokensTotal, configA, model, kindCompletion)
 	}
 
 	for _, outcome := range []string{outcomeError, outcomeTimeout, outcomeUnauthorized} {
-		requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, clusterA, model, outcome) }
+		requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, configA, model, outcome) }
 		before := tokens()
 
-		require.Equal(t, 1.0, growth(requests, func() { observe(llm.Observation{Model: model, Outcome: outcome}) }), outcome)
+		record := func() { llm.Record(configA, llm.Observation{Model: model, Outcome: outcome}) }
+		require.Equal(t, 1.0, growth(requests, record), outcome)
 
 		require.Equal(t, before, tokens(), outcome)
 	}
@@ -130,20 +127,22 @@ func TestPrometheusObserverCountsEveryOutcomeAndSkipsEmptyUsage(t *testing.T) {
 	// A counter panics when it is given a negative value, so a bad usage must not reach it.
 	before := tokens()
 	require.NotPanics(t, func() {
-		observe(llm.Observation{Model: model, Outcome: outcomeOK, Usage: llm.Usage{PromptTokens: -5, CompletionTokens: -1}})
+		llm.Record(configA, llm.Observation{
+			Model: model, Outcome: outcomeOK, Usage: llm.Usage{PromptTokens: -5, CompletionTokens: -1},
+		})
 	})
 	require.Equal(t, before, tokens())
 }
 
-func TestPrometheusObserverRecordsTheCallsOfAClient(t *testing.T) {
+func TestRecordRecordsTheCallsOfAClient(t *testing.T) {
 	const model = "observer-client"
 	server := serve(t, answer(completion))
 	cfg := configFor(server)
 	cfg.Model = model
-	client := newClient(server, cfg, llm.WithObserver(llm.PrometheusObserver(func() string { return clusterA })))
-	requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, clusterA, model, outcomeOK) }
-	prompt := func() float64 { return counterValue(t, metrics.LLMTokensTotal, clusterA, model, kindPrompt) }
-	generated := func() float64 { return counterValue(t, metrics.LLMTokensTotal, clusterA, model, kindCompletion) }
+	client := newClient(server, cfg, llm.WithObserver(func(o llm.Observation) { llm.Record(configA, o) }))
+	requests := func() float64 { return counterValue(t, metrics.LLMRequestsTotal, configA, model, outcomeOK) }
+	prompt := func() float64 { return counterValue(t, metrics.LLMTokensTotal, configA, model, kindPrompt) }
+	generated := func() float64 { return counterValue(t, metrics.LLMTokensTotal, configA, model, kindCompletion) }
 	requestsBefore, promptBefore, generatedBefore := requests(), prompt(), generated()
 
 	_, err := client.Complete(t.Context(), ping())
@@ -157,7 +156,7 @@ func TestPrometheusObserverRecordsTheCallsOfAClient(t *testing.T) {
 
 func TestLLMMetricsAreRegisteredWithTheirNamesLabelsAndBuckets(t *testing.T) {
 	// A vector shows up in the registry once it has a series.
-	llm.PrometheusObserver(func() string { return clusterA })(llm.Observation{
+	llm.Record(configA, llm.Observation{
 		Model:    "observer-registry",
 		Outcome:  outcomeOK,
 		Duration: time.Second,
@@ -182,11 +181,11 @@ func TestLLMMetricsAreRegisteredWithTheirNamesLabelsAndBuckets(t *testing.T) {
 		return labels
 	}
 
-	require.ElementsMatch(t, []string{labelCluster, labelModel, "outcome"},
+	require.ElementsMatch(t, []string{labelName, labelModel, "outcome"},
 		labelsOf("vexplain_llm_requests_total", dto.MetricType_COUNTER))
-	require.ElementsMatch(t, []string{labelCluster, labelModel, "kind"},
+	require.ElementsMatch(t, []string{labelName, labelModel, "kind"},
 		labelsOf("vexplain_llm_tokens_total", dto.MetricType_COUNTER))
-	require.ElementsMatch(t, []string{labelCluster, labelModel},
+	require.ElementsMatch(t, []string{labelName, labelModel},
 		labelsOf("vexplain_llm_request_duration_seconds", dto.MetricType_HISTOGRAM))
 
 	// LLM calls run from well under a second to minutes, where the default buckets stop at 10 s.

@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,10 +45,12 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/prompt"
 	"github.com/bedag/vexplain/internal/agent/proposal"
+	"github.com/bedag/vexplain/internal/metrics"
 )
 
 // Forwarder serves the tools of the MCP servers that a profile allows.
@@ -225,6 +228,17 @@ func New(o Options) *Server {
 			string(proposal.NoVerdictSchema()), s.submitNoVerdict, runnerArgs, reasonArg),
 	}
 	s.people = s.peopleTools()
+	// The people's query_evidence has the name of the case tool, so its series is the same.
+	started := []string{}
+	for _, t := range s.tools {
+		started = append(started, t.definition.Name)
+	}
+	for _, t := range s.people {
+		if !slices.Contains(started, t.definition.Name) {
+			started = append(started, t.definition.Name)
+		}
+	}
+	metrics.StartTools("", started)
 	return s
 }
 
@@ -350,7 +364,7 @@ func (s *Server) runner(ctx context.Context, caller string) (bool, error) {
 
 // errArguments refuses arguments that match their schema and that a tool still can't read: JSON Schema takes a number
 // as an integer that Go doesn't, such as 1.0 or one past 64 bits.
-var errArguments = errors.New("the arguments hold a number that is too large, or an integer written with a fraction")
+var errArguments = gateway.Refuse("the arguments hold a number that is too large, or an integer written with a fraction")
 
 // maxErrorLength is the most of an error's text that a tool answers, in characters.
 const maxErrorLength = 4096
@@ -358,6 +372,7 @@ const maxErrorLength = 4096
 // call answers one call of a case tool.
 func (s *Server) call(ctx context.Context, caller string, t tool, arguments json.RawMessage) *mcp.CallToolResult {
 	answer, err := s.answer(ctx, caller, t, arguments)
+	count("", t.definition.Name, err)
 	return s.result(ctx, answer, err)
 }
 
@@ -376,6 +391,21 @@ func (s *Server) result(ctx context.Context, answer any, err error) *mcp.CallToo
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}
 }
 
+// count counts a call of the tool of the server, "" for vexplain-mcp's own, by what became of it: ok without an
+// error, refused for a call that was itself wrong, and error for any other.
+func count(server, tool string, err error) {
+	var refusedCall *gateway.RefusedError
+	outcome := metrics.OutcomeOK
+	switch {
+	case err == nil:
+	case errors.As(err, &refusedCall):
+		outcome = metrics.OutcomeRefused
+	default:
+		outcome = metrics.OutcomeError
+	}
+	metrics.ToolCallsTotal.WithLabelValues(server, tool, outcome).Inc()
+}
+
 // checked returns the arguments of a call of the tool, which must match its schema; none are the empty object.
 func checked(schema *jsonschema.Schema, tool string, arguments json.RawMessage) (json.RawMessage, error) {
 	// A client may leave the arguments out, or send null, of a tool that takes none.
@@ -384,11 +414,11 @@ func checked(schema *jsonschema.Schema, tool string, arguments json.RawMessage) 
 	}
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(arguments))
 	if err != nil {
-		return nil, errors.New("the arguments are not JSON")
+		return nil, gateway.Refuse("the arguments are not JSON")
 	}
 	if err := schema.Validate(doc); err != nil {
 		// The error quotes the caller's own arguments, and nothing else.
-		return nil, fmt.Errorf("the arguments of %s don't match its schema: %w", tool, err)
+		return nil, gateway.Refuse("the arguments of %s don't match its schema: %v", tool, err)
 	}
 	return arguments, nil
 }

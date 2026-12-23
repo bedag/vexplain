@@ -45,7 +45,8 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 	o.addFlags(flags)
 
 	require.NoError(t, flags.Parse(nil))
-	require.Equal(t, options{bindAddress: ":8443", operatorNamespace: operatorNamespace, builtinRunner: builtinRunner}, o)
+	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
+		builtinRunner: builtinRunner}, o)
 }
 
 // Tokens and cases never travel in the clear: without a certificate vexplain-mcp stops before it asks the cluster for

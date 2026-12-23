@@ -49,8 +49,8 @@ type Deps struct {
 	Token func() (string, error)
 	// HTTPClient reaches vexplain-mcp, and trusts vexplain's authority.
 	HTTPClient *http.Client
-	// Observe is told of every request to the model; nil for nobody.
-	Observe func(llm.Observation)
+	// Observe is told of every request to a model, with the name of the ModelConfig; nil for nobody.
+	Observe func(modelConfig string, o llm.Observation)
 	// Clock times the run; nil for the real clock.
 	Clock clock.Clock
 }
@@ -124,7 +124,7 @@ func Run(ctx context.Context, d Deps, handle, mcpURL string) error {
 	margin := min(maxMargin, time.Duration(limits.TimeoutSeconds)*time.Second/4)
 	var options []llm.Option
 	if d.Observe != nil {
-		options = append(options, llm.WithObserver(d.Observe))
+		options = append(options, llm.WithObserver(func(o llm.Observation) { d.Observe(c.ModelRef, o) }))
 	}
 	r := &run{
 		clock: d.Clock, mcp: conn, model: llm.New(config, options...), modelName: config.Model,

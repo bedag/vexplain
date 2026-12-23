@@ -67,7 +67,7 @@ var _ = Describe("Phase 7: vexplain-agent", func() {
 			RootCAs: roots, ServerName: agentName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 		DeferCleanup(transport.CloseIdleConnections)
 		// The port-forward reaches the pod from the node, which the NetworkPolicy doesn't hold back.
-		address := "https://" + forwardTo(agentName)
+		address := "https://" + forwardTo(agentName, 443)
 
 		By("reading the card without a token")
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/.well-known/agent-card.json", nil)

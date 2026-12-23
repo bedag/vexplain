@@ -18,7 +18,6 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +33,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 	"github.com/bedag/vexplain/internal/agent/profile"
@@ -79,7 +79,7 @@ const (
 )
 
 // refusal returns the gate's answer of the format.
-func refusal(format string, args ...any) error { return fmt.Errorf(format, args...) }
+func refusal(format string, args ...any) error { return gateway.Refuse(format, args...) }
 
 // overAnswers recognise the answers by which the gate refuses a call because the run can't go on, each a whole text.
 var overAnswers = func() map[string]*regexp.Regexp {

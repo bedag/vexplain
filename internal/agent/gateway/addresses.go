@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 
@@ -55,7 +54,7 @@ func collect(node any, held map[string]bool) {
 }
 
 // errNoObject refuses arguments that are not one JSON object.
-var errNoObject = errors.New("the arguments are not one JSON object")
+var errNoObject = Refuse("the arguments are not one JSON object")
 
 // Object returns the members of raw, the arguments of a call, which must be one JSON object that names each member
 // once: of a name that is there twice a decoder may take either, so what was checked of such arguments need not be
@@ -76,7 +75,7 @@ func Object(raw json.RawMessage) (map[string]json.RawMessage, error) {
 			return nil, errNoObject
 		}
 		if _, twice := members[name]; twice {
-			return nil, fmt.Errorf("the arguments name %q more than once, and nobody knows which of the two a tool reads", name)
+			return nil, Refuse("the arguments name %q more than once, and nobody knows which of the two a tool reads", name)
 		}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
@@ -108,7 +107,7 @@ func checkAddresses(server *configv1alpha1.MCPServer, tool string, arguments map
 		}
 		for name := range arguments {
 			if name != named.Argument && strings.EqualFold(name, named.Argument) {
-				return fmt.Errorf("the argument %q of %s could be read as %s, which holds an address: write the name as %s",
+				return Refuse("the argument %q of %s could be read as %s, which holds an address: write the name as %s",
 					name, tool, named.Argument, named.Argument)
 			}
 		}
@@ -119,10 +118,10 @@ func checkAddresses(server *configv1alpha1.MCPServer, tool string, arguments map
 		// null decodes into a string without an error, as "", and is no address.
 		var address string
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &address) != nil {
-			return fmt.Errorf("the argument %s of %s holds an address, and is no string", named.Argument, tool)
+			return Refuse("the argument %s of %s holds an address, and is no string", named.Argument, tool)
 		}
 		if !fromCase(address) {
-			return fmt.Errorf("the argument %s of %s holds an address that no evidence of the case holds: "+
+			return Refuse("the argument %s of %s holds an address that no evidence of the case holds: "+
 				"a tool is sent only to an address that the case's finding or one of its records names", named.Argument, tool)
 		}
 		// The server gets the value that was checked, written anew, so that the two can't differ.

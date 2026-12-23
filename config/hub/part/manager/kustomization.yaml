@@ -21,7 +21,8 @@ resources:
 - ../../../network-policy
 - metrics_service.yaml
 # [PROMETHEUS] To enable prometheus monitor, uncomment all sections with 'PROMETHEUS'.
-#- ../../../prometheus
+# The hub's line names prometheus-hub, which adds vexplain-mcp and vexplain-agent.
+#- ../../../prometheus-hub
 
 patches:
 # [METRICS] The metrics endpoint, over HTTPS on :8443.

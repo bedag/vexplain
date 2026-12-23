@@ -26,6 +26,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -36,6 +37,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/conditions"
+	"github.com/bedag/vexplain/internal/metrics"
 	"github.com/bedag/vexplain/internal/text"
 )
 
@@ -75,8 +77,19 @@ type MCPServerReconciler struct {
 func (r *MCPServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var obj configv1alpha1.MCPServer
 	if err := r.Client.Get(ctx, req.NamespacedName, &obj); err != nil {
+		if apierrors.IsNotFound(err) {
+			metrics.StartTools(req.Name, nil)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	// The series of the allowed tools are there whether or not the server answers: a call of one that is down is an error.
+	allowed := make([]string, 0, len(obj.Spec.ToolNames))
+	for _, tool := range obj.Spec.ToolNames {
+		if name, fits := named(obj.Name, tool); fits {
+			allowed = append(allowed, name)
+		}
+	}
+	metrics.StartTools(obj.Name, allowed)
 
 	offered, err := r.Gateway.offered(ctx, &obj)
 	if ctx.Err() != nil {

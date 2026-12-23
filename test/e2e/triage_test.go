@@ -38,6 +38,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	dto "github.com/prometheus/client_model/go"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -322,6 +323,47 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 				HaveField("Outcome", triagev1alpha1.OutcomePass),
 				HaveField("Message", HavePrefix("Checked against the distribution's advisory")))))
 		}).WithTimeout(triageTimeout).Should(Succeed())
+	})
+
+	It("counts what a run used of its model, and the calls of its tools", func() {
+		// byOutcome sums the series of a family, by their outcome, over those that pass keep.
+		byOutcome := func(family *dto.MetricFamily, keep func(labels map[string]string) bool) map[string]float64 {
+			sums := map[string]float64{}
+			for _, metric := range family.GetMetric() {
+				labels := map[string]string{}
+				for _, pair := range metric.GetLabel() {
+					labels[pair.GetName()] = pair.GetValue()
+				}
+				if keep(labels) {
+					sums[labels["outcome"]] += metric.GetCounter().GetValue()
+				}
+			}
+			return sums
+		}
+		anyOf := func(map[string]string) bool { return true }
+		getCase := func(labels map[string]string) bool { return labels["tool"] == getCaseTool }
+
+		By("reading what the earlier run used of its model, from vexplain-agent")
+		Eventually(func(g Gomega) {
+			requests := byOutcome(scrape(g, agentName, metricsPort)["vexplain_llm_requests_total"], anyOf)
+			g.Expect(requests).To(HaveKey("ok"))
+			g.Expect(requests["ok"]).To(BeNumerically(">=", 1))
+			g.Expect(requests).To(And(HaveKey("error"), HaveKey("unauthorized"), HaveKey("timeout")))
+		}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("reading the calls of its tools, from vexplain-mcp")
+		Eventually(func(g Gomega) {
+			calls := byOutcome(scrape(g, mcpName, metricsPort)["vexplain_tool_calls_total"], getCase)
+			g.Expect(calls).To(HaveKey("ok"))
+			g.Expect(calls["ok"]).To(BeNumerically(">=", 1))
+			g.Expect(calls).To(And(HaveKey("error"), HaveKey("refused")))
+		}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		By("asking for either without a token")
+		for _, service := range []string{agentName, mcpName} {
+			status, _ := scrapeStatus(service, metricsPort, "")
+			Expect(status).To(Equal(http.StatusUnauthorized), service)
+		}
 	})
 
 	It("decides several images with one Verdict", func() {
@@ -1012,7 +1054,7 @@ func peopleRead(ctx context.Context, name string) string {
 		RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 	DeferCleanup(transport.CloseIdleConnections)
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(ctx,
-		&mcp.StreamableClientTransport{Endpoint: "https://" + forwardTo(mcpName) + "/mcp", DisableStandaloneSSE: true,
+		&mcp.StreamableClientTransport{Endpoint: "https://" + forwardTo(mcpName, 443) + "/mcp", DisableStandaloneSSE: true,
 			HTTPClient: &http.Client{Transport: bearer{token: strings.TrimSpace(token), next: transport}}}, nil)
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { _ = session.Close() }()

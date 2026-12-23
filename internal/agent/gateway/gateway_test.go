@@ -63,6 +63,47 @@ func TestAToolOffTheServersListIsNeverOffered(t *testing.T) {
 	require.Empty(t, tools)
 }
 
+// requireRefused requires that err says that the call was itself wrong, so that nothing was asked.
+func requireRefused(t *testing.T, err error, msg ...any) {
+	t.Helper()
+	var refused *gateway.RefusedError
+	require.ErrorAs(t, err, &refused, msg...)
+}
+
+// A call is refused when it was itself wrong. Whatever came of asking a server is none: the server is down, it
+// redirects, it runs out of time, or the tool reports an error.
+func TestOnlyACallThatWasWrongIsRefused(t *testing.T) {
+	up := serveUpstream(t)
+	slow := up.registered(advisories, toolFetch, toolSlow, toolFail)
+	slow.Spec.TimeoutSeconds = ptr.To(int32(1))
+	g := over(t, slow)
+
+	for _, name := range []string{"advisories__slow", "advisories__fail"} {
+		_, err := g.Call(t.Context(), name, json.RawMessage(`{}`), nowhere)
+		require.Error(t, err, name)
+		var refused *gateway.RefusedError
+		require.NotErrorAs(t, err, &refused, name)
+	}
+
+	up.down.Store(true)
+	_, err := g.Call(t.Context(), advisoriesFetch, json.RawMessage(`{}`), nowhere)
+	require.Error(t, err)
+	var refused *gateway.RefusedError
+	require.NotErrorAs(t, err, &refused, "a server that is down")
+
+	up.down.Store(false)
+	up.redirect.Store(true)
+	_, err = g.Call(t.Context(), advisoriesFetch, json.RawMessage(`{}`), nowhere)
+	require.ErrorContains(t, err, "redirect")
+	require.NotErrorAs(t, err, &refused, "a redirect")
+}
+
+func TestTheServerOfAToolIsThePartBeforeItsSeparator(t *testing.T) {
+	require.Equal(t, "advisories", gateway.ServerOf("advisories__fetch"))
+	require.Equal(t, "advisories", gateway.ServerOf("advisories__a__b"))
+	require.Empty(t, gateway.ServerOf("get_case"))
+}
+
 func TestAProfileNarrowsAndNeverWidens(t *testing.T) {
 	up := serveUpstream(t)
 	g := over(t, up.registered(wiki, toolFetch, toolSearch))
@@ -74,6 +115,7 @@ func TestAProfileNarrowsAndNeverWidens(t *testing.T) {
 	before := up.requests.Load()
 	_, err = g.Call(t.Context(), "wiki__delete_page", json.RawMessage(`{}`), nowhere)
 	require.ErrorContains(t, err, toolDeletePage)
+	requireRefused(t, err)
 	require.Equal(t, before, up.requests.Load(), "the server was asked nothing")
 }
 
@@ -88,6 +130,7 @@ func TestAnAddressTheModelWroteIsRefused(t *testing.T) {
 	} {
 		_, err := g.Call(t.Context(), advisoriesFetch, arguments(t, map[string]any{argURL: address}), nowhere)
 		require.ErrorContains(t, err, argURL, name)
+		requireRefused(t, err, name)
 	}
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
 }
@@ -99,6 +142,7 @@ func TestANullAddressIsRefused(t *testing.T) {
 	anything := func(string) bool { return true }
 	_, err := g.Call(t.Context(), advisoriesFetch, json.RawMessage(`{"url":null}`), anything)
 	require.ErrorContains(t, err, argURL)
+	requireRefused(t, err)
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
 }
 
@@ -153,6 +197,7 @@ func TestAnAddressUnderAnotherSpellingIsRefused(t *testing.T) {
 	} {
 		_, err := g.Call(t.Context(), advisoriesFetch, json.RawMessage(raw), fromCase)
 		require.Error(t, err, name)
+		requireRefused(t, err, name)
 	}
 	require.Zero(t, up.requests.Load(), "the server was asked nothing")
 	require.Empty(t, up.sawFetched())
