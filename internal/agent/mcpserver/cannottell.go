@@ -19,9 +19,9 @@ package mcpserver
 import (
 	"cmp"
 	"context"
-	"regexp"
+	"maps"
 	"slices"
-	"strings"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -40,11 +40,11 @@ import (
 )
 
 const (
-	// maxUnjudged is the most kinds of message that cannotTell shows of the subjects that a playbook couldn't judge.
+	// maxUnjudged is the most reasons that cannotTell shows of the subjects that a playbook couldn't judge.
 	maxUnjudged = 20
 	// maxAway is the most collectors and clusters that cannotTell names as away.
 	maxAway = 50
-	// maxMessageRunes is the longest message of a result that cannotTell shows.
+	// maxMessageRunes is the longest text that cannotTell shows of a playbook's match and of its readiness.
 	maxMessageRunes = 200
 	// collectorsUnknown is what cannotTell says when the catalog can't say which collectors are away.
 	collectorsUnknown = "can't tell which collectors are away"
@@ -52,8 +52,28 @@ const (
 	notChecked = "not yet checked"
 )
 
-// digits are the runs of digits that a message holds, which differ between results of one cause.
-var digits = regexp.MustCompile(`[0-9]+`)
+// means says what each reason of a subject's own result leaves open, for a reader who doesn't know the engine.
+var means = map[string]string{
+	fleetv1alpha1.ReasonCoverageBelowMinimum: "The findings of these subjects are judged; what can't be said is that a " +
+		"subject holds no others.",
+	fleetv1alpha1.ReasonCoverageUnknown: "The findings of these subjects are judged; their source doesn't say how much of " +
+		"a subject it covers, so what can't be said is that a subject holds no others.",
+	fleetv1alpha1.ReasonSourceStale: "The findings of these subjects are judged; one of their sources has stopped " +
+		"reporting, so what it alone would find is as old as its last record.",
+	fleetv1alpha1.ReasonLabelsUnknown: "These subjects passed, and the pass doesn't count for now: only stale records say " +
+		"where they run. The next fresh record settles it.",
+	fleetv1alpha1.ReasonFindingsStale: "Every record of these subjects' findings is stale: the findings are the last known, " +
+		"and newer ones are missing.",
+	fleetv1alpha1.ReasonFindingsMissing: "No findings source has reported on these subjects: nothing is known of them, " +
+		"good or bad.",
+	fleetv1alpha1.ReasonFindingsMalformed: "A record of these subjects' findings doesn't have the form that the playbook " +
+		"reads, so findings can be missing.",
+	fleetv1alpha1.ReasonPlaybookNotReady: "The playbook can't run, so none of these subjects is judged; notReady says why.",
+}
+
+// propertyCoverage is the property by which a subject's own result says how much of the subject its findings source
+// covers.
+const propertyCoverage = "coveragePercent"
 
 // Collectors says which collectors are away, as the hub's catalog does.
 type Collectors interface {
@@ -72,9 +92,9 @@ type Collectors interface {
 type cannotTell struct {
 	// Unsearchable are the fields of the findings key whose name makes no label, so that no value of theirs is found.
 	Unsearchable []string `json:"unsearchable,omitempty"`
-	// Subjects are the subjects that the playbook couldn't judge, or only in part, by what the results say.
+	// Subjects are the subjects that the playbook couldn't judge, or only in part, by the reason that their results give.
 	Subjects []unjudged `json:"subjects,omitempty"`
-	// SubjectsLeft counts the kinds of message that Subjects leaves out.
+	// SubjectsLeft counts the reasons that Subjects leaves out.
 	SubjectsLeft int `json:"subjectsLeft,omitempty"`
 	// CollectorsAway are the collectors that the playbook depends on and that are away, and the clusters that no
 	// collector has reported from. It is absent when none is, and CollectorsAwayError says why when it can't be told.
@@ -89,8 +109,27 @@ type cannotTell struct {
 	NotReady string `json:"notReady,omitempty"`
 }
 
-// unjudged is the subjects that a message of a result says could not be judged.
+// unjudged is the subjects that could not be judged, or only in part, for one reason: how many, what the reason leaves
+// open, for a coverage below the minimum the range of theirs and the playbook's minimum, and the most common messages,
+// whole. A result from before the engine gave reasons stands under its message alone.
 type unjudged struct {
+	Reason             string        `json:"reason,omitempty"`
+	Means              string        `json:"means,omitempty"`
+	Subjects           int           `json:"subjects"`
+	CoveragePercent    *span         `json:"coveragePercent,omitempty"`
+	MinCoveragePercent *int32        `json:"minCoveragePercent,omitempty"`
+	Messages           []messageSaid `json:"messages"`
+	MessagesLeft       int           `json:"messagesLeft,omitempty"`
+}
+
+// span is the lowest and the highest of some numbers.
+type span struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+// messageSaid is a message, and how many subjects' results say it.
+type messageSaid struct {
 	Message  quoted `json:"message"`
 	Subjects int    `json:"subjects"`
 }
@@ -150,7 +189,7 @@ func (s *Server) tellOf(ctx context.Context, p *configv1alpha1.Playbook, fleet f
 	tell.CollectorsAway, tell.CollectorsAwayError = s.awayFor(p, fleet)
 	// Without a findings line, every result is without a finding, and is what the playbook judges.
 	if p.Spec.Findings != nil {
-		if err := s.unjudgedBy(ctx, p.Name, tell); err != nil {
+		if err := s.unjudgedBy(ctx, p, tell); err != nil {
 			return err
 		}
 	}
@@ -221,40 +260,69 @@ func (s *Server) awayFor(p *configv1alpha1.Playbook, fleet fleetOf) ([]away, str
 	return out, ""
 }
 
-// unjudgedBy adds to tell the subjects of the playbook's results without a finding that no rule passed, counted by
-// their message with its digits masked, so that "3 of 12 images" and "4 of 12 images" are one cause.
-func (s *Server) unjudgedBy(ctx context.Context, playbookName string, tell *cannotTell) error {
+// unjudgedBy adds to tell the subjects of the playbook's results without a finding that don't pass, by the reason that
+// the engine gave, the reason of the most subjects first.
+func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tell *cannotTell) error {
+	type cause struct{ reason, message string } // the message where there is no reason
 	type group struct {
-		first    string
 		subjects sets.Set[string]
+		messages map[string]sets.Set[string] // the subjects that each is said of
+		coverage *span
 	}
-	groups := map[string]*group{}
+	groups := map[cause]*group{}
 	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
 		for _, r := range page {
 			if r.Outcome == fleetv1alpha1.OutcomePass {
 				continue
 			}
-			message := ptr.Deref(r.Message, "")
-			key := digits.ReplaceAllString(message, "#")
-			g := groups[key]
-			if g == nil {
-				g = &group{first: message, subjects: sets.New[string]()}
-				groups[key] = g
+			message, subject := ptr.Deref(r.Message, ""), r.Subject.LabelValue()
+			c := cause{reason: r.Properties[fleetv1alpha1.PropertyReason]}
+			if c.reason == "" {
+				c.message = message
 			}
-			g.first = min(g.first, message)
-			g.subjects.Insert(r.Subject.LabelValue())
+			g := groups[c]
+			if g == nil {
+				g = &group{subjects: sets.New[string](), messages: map[string]sets.Set[string]{}}
+				groups[c] = g
+			}
+			g.subjects.Insert(subject)
+			if g.messages[message] == nil {
+				g.messages[message] = sets.New[string]()
+			}
+			g.messages[message].Insert(subject)
+			covers, err := strconv.Atoi(r.Properties[propertyCoverage])
+			if c.reason != fleetv1alpha1.ReasonCoverageBelowMinimum || err != nil {
+				continue
+			}
+			if g.coverage == nil {
+				g.coverage = &span{covers, covers}
+			}
+			g.coverage.Min, g.coverage.Max = min(g.coverage.Min, covers), max(g.coverage.Max, covers)
 		}
-	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: playbookName,
+	}, client.MatchingLabels{fleetv1alpha1.LabelPlaybook: p.Name,
 		fleetv1alpha1.LabelFinding: fleetv1alpha1.FindingNone}); err != nil {
-		return s.unavailable(ctx, "read the results of the playbook "+playbookName+" without a finding", err)
+		return s.unavailable(ctx, "read the results of the playbook "+p.Name+" without a finding", err)
 	}
-	for _, g := range groups {
-		tell.Subjects = append(tell.Subjects, unjudged{Message: quote(shortened(g.first)), Subjects: g.subjects.Len()})
+	for _, c := range slices.SortedFunc(maps.Keys(groups), func(a, b cause) int {
+		return cmp.Or(cmp.Compare(groups[b].subjects.Len(), groups[a].subjects.Len()), cmp.Compare(a.reason, b.reason),
+			cmp.Compare(a.message, b.message))
+	}) {
+		g := groups[c]
+		u := unjudged{Reason: c.reason, Means: means[c.reason], Subjects: g.subjects.Len(), CoveragePercent: g.coverage}
+		if c.reason == fleetv1alpha1.ReasonCoverageBelowMinimum {
+			u.MinCoveragePercent = ptr.To(ptr.Deref(p.Spec.Findings.MinCoveragePercent, 100))
+		}
+		for _, message := range slices.SortedFunc(maps.Keys(g.messages), func(a, b string) int {
+			return cmp.Or(cmp.Compare(g.messages[b].Len(), g.messages[a].Len()), cmp.Compare(a, b))
+		}) {
+			if len(u.Messages) == maxMessages {
+				u.MessagesLeft = len(g.messages) - maxMessages
+				break
+			}
+			u.Messages = append(u.Messages, messageSaid{quote(message), g.messages[message].Len()})
+		}
+		tell.Subjects = append(tell.Subjects, u)
 	}
-	slices.SortFunc(tell.Subjects, func(a, b unjudged) int {
-		return cmp.Or(cmp.Compare(b.Subjects, a.Subjects),
-			strings.Compare(a.Message.Quoted.(string), b.Message.Quoted.(string)))
-	})
 	return nil
 }
 

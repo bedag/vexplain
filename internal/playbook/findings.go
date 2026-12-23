@@ -116,8 +116,8 @@ func (j *judgement) list(ctx context.Context) (Verdict, []*listed, error) {
 	}
 	missing := lack{evidenceType: f.Type, about: j.in.Subject}
 	if len(records) == 0 {
-		return ownError(j.why(fmt.Sprintf("no record of %s is about the subject: the findings source is missing", f.Type),
-			missing)), nil, nil
+		return ownError(fleetv1alpha1.ReasonFindingsMissing, j.why(fmt.Sprintf(
+			"no record of %s is about the subject: the findings source is missing", f.Type), missing)), nil, nil
 	}
 	records = inOrder(records)
 	// A source is fresh while one of its records is, so that copies of it from several clusters count as one.
@@ -177,18 +177,19 @@ func (j *judgement) list(ctx context.Context) (Verdict, []*listed, error) {
 
 	switch {
 	case !anyFresh:
-		return ownError(j.why(j.staleness(f.Type, stale), missing)), findings, nil
+		return ownError(fleetv1alpha1.ReasonFindingsStale, j.why(j.staleness(f.Type, stale), missing)), findings, nil
 	case listless:
-		return ownError(fmt.Sprintf("the data of %s holds no list %s", f.Type, f.Each)), findings, nil
+		return ownError(fleetv1alpha1.ReasonFindingsMalformed,
+			fmt.Sprintf("the data of %s holds no list %s", f.Type, f.Each)), findings, nil
 	case unkeyed != "":
-		return ownError(unkeyed), findings, nil
+		return ownError(fleetv1alpha1.ReasonFindingsMalformed, unkeyed), findings, nil
 	}
 	return j.listedInFull(len(findings), coverage, known, stale), findings, nil
 }
 
 // listedInFull returns the subject's own result for findings records that list every entry by its key: warn for a
 // source of which every record is stale beside fresh ones, or for a coverage below the minimum; else pass. Its
-// properties are the number of findings, and the coverage when a fresh record states it.
+// properties are the number of findings, the coverage when a fresh record states it, and a warn's reason.
 func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale *Record) Verdict {
 	own := Verdict{Properties: map[string]string{"findings": strconv.Itoa(findings)}}
 	if known {
@@ -198,11 +199,14 @@ func (j *judgement) listedInFull(findings int, coverage int32, known bool, stale
 	case stale != nil:
 		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, j.staleness(stale.Source, stale)
 		markMissing(own.Properties, j.plan.findings.Type)
+		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonSourceStale
 	case coverage < minimum && !known:
 		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, "the findings source doesn't say how much of the subject it covers"
+		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageUnknown
 	case coverage < minimum:
 		own.Outcome, own.Message = fleetv1alpha1.OutcomeWarn, fmt.Sprintf(
 			"the findings source covers %d%% of the subject, below the playbook's minimum of %d%%", coverage, minimum)
+		own.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageBelowMinimum
 	default:
 		counted := "findings"
 		if findings == 1 {
@@ -243,10 +247,11 @@ func origin(r *Record) string {
 	return r.Source + " in " + r.Cluster
 }
 
-// ownError is the subject's own result for a findings source that can't be listed in full. It carries no properties,
-// which would describe a listing that the error contradicts.
-func ownError(message string) Verdict {
-	return Verdict{Outcome: fleetv1alpha1.OutcomeError, Message: message}
+// ownError is the subject's own result for a findings source that can't be listed in full. It carries no property but
+// its reason: the others would describe a listing that the error contradicts.
+func ownError(reason, message string) Verdict {
+	return Verdict{Outcome: fleetv1alpha1.OutcomeError, Message: message,
+		Properties: map[string]string{fleetv1alpha1.PropertyReason: reason}}
 }
 
 // KeyOf returns the key of an entry of a findings record, each field of key with its value's text; or, when a field has

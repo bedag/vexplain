@@ -57,10 +57,9 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 		// Each resource says why, in place of its findings' results, so that its report neither keeps stale passes nor
 		// falls silent.
 		for _, resource := range in.Resources {
-			verdicts = append(verdicts, Verdict{
-				Resource: resource, Outcome: fleetv1alpha1.OutcomeError,
-				Message: "the playbook isn't Ready: " + p.readiness.Message,
-			})
+			v := ownError(fleetv1alpha1.ReasonPlaybookNotReady, "the playbook isn't Ready: "+p.readiness.Message)
+			v.Resource = resource
+			verdicts = append(verdicts, v)
 		}
 		return Judgement{Verdicts: verdicts}, nil
 	}
