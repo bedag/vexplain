@@ -22,6 +22,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -216,15 +217,22 @@ func AddInternalKinds(scheme *runtime.Scheme, gv schema.GroupVersion, kinds []Ki
 	}
 }
 
-// APIGroupInfo returns gv's group with each kind's registry at gv.Version. The group offers the media types of codecs
-// but protobuf, which the kinds don't implement: a client that asks for protobuf first, as the cluster's controllers
-// do, gets JSON, where the server would fail to encode a response that holds the objects.
-func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, scheme *runtime.Scheme, codecs serializer.CodecFactory,
-	options generic.RESTOptionsGetter) (*genericapiserver.APIGroupInfo, error) {
+// APIGroupInfo returns gv's group with each kind's registry at gv.Version, and the storages of others, by their
+// resources, which keep nothing in options; others may be nil. The group offers the media types of codecs but protobuf,
+// which the kinds don't implement: a client that asks for protobuf first, as the cluster's controllers do, gets JSON,
+// where the server would fail to encode a response that holds the objects.
+func APIGroupInfo(gv schema.GroupVersion, kinds []Kind, others map[string]rest.Storage, scheme *runtime.Scheme,
+	codecs serializer.CodecFactory, options generic.RESTOptionsGetter) (*genericapiserver.APIGroupInfo, error) {
 	info := genericapiserver.NewDefaultAPIGroupInfo(gv.Group, scheme, metav1.ParameterCodec, codecs)
 	info.NegotiatedSerializer = withoutProtobuf{codecs}
-	resources := make(map[string]rest.Storage, len(kinds))
+	resources := maps.Clone(others)
+	if resources == nil {
+		resources = make(map[string]rest.Storage, len(kinds))
+	}
 	for _, k := range kinds {
+		if _, ok := resources[k.Resource.Resource]; ok {
+			return nil, fmt.Errorf("%s is served twice", k.Resource)
+		}
 		s, err := NewStore(k, scheme, options)
 		if err != nil {
 			return nil, err

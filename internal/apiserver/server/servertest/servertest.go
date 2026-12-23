@@ -21,6 +21,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -52,7 +53,8 @@ func Options(t *testing.T) *server.Options {
 
 // Start runs an API server of mode over s in the process until the test ends, with Options once configure has changed
 // them, and returns its loopback client's config once /readyz answers. The hub keeps its kept kinds in a memory store of
-// its own, which ends with the test. The test's cleanup waits for the server to stop before it closes s, which was
+// its own, which ends with the test, and its rows in a file of the test's temporary folder, unless configure sets
+// another path. The test's cleanup waits for the server to stop, then closes the rows, before it closes s, which was
 // opened first.
 func Start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*server.Options)) *rest.Config {
 	t.Helper()
@@ -67,12 +69,19 @@ func Start(t *testing.T, mode server.Mode, s store.Store, configure ...func(*ser
 func StartWithKept(t *testing.T, mode server.Mode, s, kept store.Store, configure ...func(*server.Options)) *rest.Config {
 	t.Helper()
 	o := Options(t)
+	if mode == server.ModeHub {
+		o.RowsSQLitePath = filepath.Join(t.TempDir(), "rows.db")
+	}
 	for _, f := range configure {
 		f(o)
 	}
 	config, err := o.Config()
 	require.NoError(t, err)
-	srv, err := server.New(mode, config, s, kept)
+	r := o.Rows(s)
+	if r != nil {
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+	}
+	srv, err := server.New(mode, config, s, kept, r)
 	require.NoError(t, err)
 	stopped := make(chan error, 1)
 	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()

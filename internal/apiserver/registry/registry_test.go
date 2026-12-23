@@ -261,13 +261,18 @@ func TestAPIGroupInfoServesEachKindAtItsVersion(t *testing.T) {
 		codecs := serializer.NewCodecFactory(scheme)
 		options := storage.RESTOptionsGetter{Store: store.NewMemory(store.Options{History: 100, Buffer: 100}),
 			Codec: codecs.LegacyCodec(g.gv)}
-		info, err := registry.APIGroupInfo(g.gv, g.kinds, scheme, codecs, options)
+		info, err := registry.APIGroupInfo(g.gv, g.kinds, nil, scheme, codecs, options)
 		require.NoError(t, err)
 		scopes := map[string]bool{}
 		for resource, s := range info.VersionedResourcesStorageMap[g.gv.Version] {
 			scopes[resource] = s.(rest.Scoper).NamespaceScoped()
 		}
 		require.Equal(t, g.scopes, scopes, g.gv.String())
+
+		// Another storage under a kind's resource would hide one of the two.
+		_, err = registry.APIGroupInfo(g.gv, g.kinds, map[string]rest.Storage{g.kinds[0].Resource.Resource: nil}, scheme,
+			codecs, options)
+		require.ErrorContains(t, err, "served twice")
 	}
 }
 

@@ -31,6 +31,21 @@ func (in CollectorHeartbeatList) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in EvidenceRow) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRow"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in EvidenceRowList) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowList"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in EvidenceRowSummary) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowSummary"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in HubEvidence) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.fleet.v1alpha1.HubEvidence"
 }

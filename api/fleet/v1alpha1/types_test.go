@@ -116,6 +116,8 @@ func TestAddToSchemeRegistersEveryKind(t *testing.T) {
 		"ResultList":      &v1alpha1.ResultList{},
 		"LedgerEntry":     &v1alpha1.LedgerEntry{},
 		"LedgerEntryList": &v1alpha1.LedgerEntryList{},
+		"EvidenceRow":     &v1alpha1.EvidenceRow{},
+		"EvidenceRowList": &v1alpha1.EvidenceRowList{},
 	})
 }
 

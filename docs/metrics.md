@@ -69,7 +69,7 @@ Add a row to this table for every series that vexplain gains: the name in backti
 | `vexplain_verdict_awaited_since_timestamp_seconds` | when the oldest proposal of a playbook that waits for a person's verdict was made; a playbook with none has no series | `playbook` |
 | `vexplain_results` | the results that the hub holds, one for each finding and resource that a playbook judges; some have no report (a namespace that is gone or ending, a kind the cluster can't place, a report the cluster refused), so a cluster's total can exceed its reports' summaries. A playbook is told once the hub has read its stored results, so after a restart it is missing for a while rather than partly counted | `playbook`; `cluster`; `outcome`: `pass`, `fail`, `warn`, `error`, `skip`; `rule`, the rule that the result names, empty where none settled it |
 | `vexplain_results_needing_action` | the results that carry the label `fleet.vexplain.bedag.ch/needs-action`, as `kubectl get results -l` finds them. A playbook whose rules give no urgency reads 0. A cluster has no series while its Spoke is not Ready, or while something there has yet to be judged again, as after an outage or while a collector is away | `playbook`; `cluster`; `urgency`: `Immediate`, `OutOfCycle` |
-| `vexplain_rows_missing_records` | with the fleet view: records that the hub's rows lack | set with the fleet view |
+| `vexplain_rows_missing_records` | records of the hub's evidence whose rows the hub API server has yet to make. While its rows' file is not open, or not yet compared with the evidence, it is at least 1 | none |
 
 The model's series come from `vexplain-agent`, and the tool calls from `vexplain-mcp`. A ModelConfig that has not asked
 yet shows its requests at 0, and a tool that is allowed shows its calls at 0.
@@ -104,7 +104,7 @@ that is longer ago than the table says. A part that has nothing to do is up to d
 | `collector` | the collector last gave a sign of life, as its heartbeat says. A time from before the hub's leader began is told as the start of the leader, so that a replica that waited as the standby does not tell days of age | 15 minutes | `cluster`; `name` |
 | `evidence` | the hub had last heard from the cluster, of its evidence and of its Namespaces, by a list, a change or the bookmark that an API server sends every minute, and nothing of its evidence was left to copy. A cluster whose list of its Namespaces is refused falls behind, though its records are copied | 15 minutes | `cluster` |
 | `reports` | the hub had last written into a cluster's reports all that its results say, as of the start of that comparison, or had looked at them and found nothing to write while no change of the results waited. A report that the cluster refuses for good, as too large or invalid, or that waits for a namespace that is gone or ending, holds nothing up, while a write that fails otherwise, a list of the reports that fails and a list of the results that hangs hold the time | 15 minutes | `cluster` |
-| `rows` | with the fleet view: the rows held every record | 15 minutes | set with the fleet view |
+| `rows` | the hub API server's rows held every record of the hub's evidence: the time of the scrape while none waits, else when the record that has waited longest began to wait. It starts with the API server, and stands while the rows' file is not open | 15 minutes | none |
 | `results` | no record was last left to index and no subject to judge. The part has no series until the hub has loaded its records | 1 hour | none |
 | `decisions` | no Investigation, Assessment or Verdict was last left to take up. The part has no series until the triage controllers run | 1 hour | none |
 | `answers` | the oldest database was built that an answer of the collector in use rests on, as the collector's feeds say, such as the vulnerability database. An answer about an image that runs nowhere any more is not in use. An answer from before vexplain kept this time counts from when it was given, until it is renewed. A collector without answers in use tells its current database, and one whose feeds don't say when they were built, as the triage collector's, has no series. The part has no series until the hub has loaded its records | 5 days | `cluster`, the hub's; `name`, the collector |
@@ -134,7 +134,8 @@ kubectl logs -n vexplain-hub deployment/vexplain-hub-controller-manager
 ### VexplainOutOfDate
 
 Something of a cluster, or of the fleet view's rows, has been out of date for 15 minutes: its collector, its evidence,
-its reports or its rows. The text of the alert names the parts.
+its reports or its rows. The text of the alert names the parts. The rows belong to no cluster: for them, look at
+`vexplain_rows_missing_records` and at the log of the hub API server.
 
 Look at the Spokes and the Collectors, then at the log of the hub's manager for what fails:
 

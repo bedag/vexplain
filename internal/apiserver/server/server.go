@@ -38,6 +38,7 @@ import (
 	"k8s.io/apiserver/pkg/endpoints/handlers/responsewriters"
 	openapinamer "k8s.io/apiserver/pkg/endpoints/openapi"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
+	"k8s.io/apiserver/pkg/registry/rest"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	"k8s.io/apiserver/pkg/server/healthz"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
@@ -47,6 +48,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/cluster"
 	"github.com/bedag/vexplain/internal/apiserver/fleet"
+	"github.com/bedag/vexplain/internal/apiserver/fleet/rows"
 	"github.com/bedag/vexplain/internal/apiserver/openapi"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
@@ -103,6 +105,11 @@ type Options struct {
 	// KeptSQLitePath is the SQLite database that holds the hub's objects of the kinds that are kept, which can't be
 	// rebuilt; the hub needs it once a kind is kept, and the spoke takes none.
 	KeptSQLitePath string
+	// RowsSQLitePath is the SQLite file that holds the hub's evidence as rows, which the hub makes again whenever it is
+	// missing or broken; the hub needs it, and the spoke takes none.
+	RowsSQLitePath string
+	// RowsMaxBytes is the most that the rows' file may grow to.
+	RowsMaxBytes int64
 	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
 	MaxRequestBytes int64
 	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
@@ -131,12 +138,13 @@ func NewOptions() *Options {
 	// size passes the 16 MiB that client-go decodes, so clients of bulky evidence watch its metadata alone and get each
 	// body. The installs set lower limits, as each server's memory allows.
 	defaults := genericapiserver.NewConfig(serializer.CodecFactory{})
-	return &Options{MaxRequestBytes: 64 << 20, MaxRequestsInFlight: defaults.MaxRequestsInFlight,
+	return &Options{RowsMaxBytes: 2 << 30, MaxRequestBytes: 64 << 20, MaxRequestsInFlight: defaults.MaxRequestsInFlight,
 		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, Recommended: r}
 }
 
-// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --max-request-bytes,
-// --max-requests-inflight, --max-mutating-requests-inflight, --max-mutating-bytes-inflight, and the generic server's.
+// AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --rows-sqlite-path,
+// --rows-max-bytes, --max-request-bytes, --max-requests-inflight, --max-mutating-requests-inflight,
+// --max-mutating-bytes-inflight, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
 		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
@@ -145,6 +153,12 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.KeptSQLitePath, "kept-sqlite-path", o.KeptSQLitePath,
 		"The hub's SQLite database that holds the objects that can't be rebuilt, which the server creates when it is "+
 			"missing. A wipe of --sqlite-path leaves it alone.")
+	fs.StringVar(&o.RowsSQLitePath, "rows-sqlite-path", o.RowsSQLitePath,
+		"The hub's SQLite file that holds its evidence as rows, which the server makes again whenever it is missing or "+
+			"broken. It needs no backup.")
+	fs.Int64Var(&o.RowsMaxBytes, "rows-max-bytes", o.RowsMaxBytes,
+		"The most bytes that the rows' file may grow to; past it, lists of rows that are behind fail, and evidence and "+
+			"results go on.")
 	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
 		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
 	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
@@ -169,9 +183,22 @@ func (o *Options) Validate() []error {
 	if o.Mode == ModeSpoke && o.KeptSQLitePath != "" {
 		errs = append(errs, errSpokeKeeps)
 	}
+	switch {
+	case o.Mode == ModeSpoke && o.RowsSQLitePath != "":
+		errs = append(errs, errSpokeRows)
+	case o.Mode == ModeHub && o.RowsSQLitePath == "":
+		errs = append(errs, errHubRows)
+	}
 	// A wipe of the one database would take the kept objects with it.
 	if o.KeptSQLitePath != "" && o.KeptSQLitePath == o.SQLitePath {
 		errs = append(errs, errors.New("--kept-sqlite-path must be another database than --sqlite-path"))
+	}
+	// The rows' file is deleted whenever it is broken or another build made it.
+	if o.RowsSQLitePath != "" && (o.RowsSQLitePath == o.SQLitePath || o.RowsSQLitePath == o.KeptSQLitePath) {
+		errs = append(errs, errors.New("--rows-sqlite-path must be another file than --sqlite-path and --kept-sqlite-path"))
+	}
+	if o.RowsMaxBytes <= 0 {
+		errs = append(errs, fmt.Errorf("--rows-max-bytes must be above 0, not %d", o.RowsMaxBytes))
 	}
 	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
 	if o.MaxRequestBytes <= 0 {
@@ -221,12 +248,38 @@ var _ interface{ Err() error } = (*sqlstore.Store)(nil)
 // errSpokeKeeps refuses a kept store to the spoke.
 var errSpokeKeeps = errors.New("--kept-sqlite-path is the hub's: the spoke keeps nothing that can't be rebuilt")
 
+// errSpokeRows refuses rows to the spoke, and errHubRows asks the hub for them.
+var (
+	errSpokeRows = errors.New("--rows-sqlite-path is the hub's: the spoke serves no rows")
+	errHubRows   = errors.New("--rows-sqlite-path is required: the hub serves its evidence as rows")
+)
+
+// Rows returns the rows of the hub's store s, in the file at RowsSQLitePath; nil without it. Half of the reads that
+// the server lets in may wait for them, so that the engine's reads always find room while lists wait, as
+// kube-apiserver refuses lists at once while its watch cache fills. Close them after the server has stopped, and
+// before s.
+func (o *Options) Rows(s store.Store) *rows.Rows {
+	if o.RowsSQLitePath == "" {
+		return nil
+	}
+	// shortcut: a server that takes a single read at once lets it wait, since 0 means no bound; refuse to wait there
+	// if anyone runs the hub so.
+	waiting := o.MaxRequestsInFlight / 2
+	if o.MaxRequestsInFlight > 0 {
+		waiting = max(waiting, 1)
+	}
+	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting})
+}
+
 // New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
-// The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. It stores no
-// object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err method, as the SQL
-// store has, fails the server's readiness and liveness while Err reports an error: a store that refuses writes after a
-// commit that it couldn't settle does so until it is opened again, so its pod is restarted, and its clients list again.
-func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.Store) (*genericapiserver.GenericAPIServer, error) {
+// The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. The hub serves
+// r, the rows of s, which it runs from a post-start hook, so that readiness never waits for them; the spoke takes none.
+// It stores no object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err
+// method, as the SQL store has, fails the server's readiness and liveness while Err reports an error: a store that
+// refuses writes after a commit that it couldn't settle does so until it is opened again, so its pod is restarted, and
+// its clients list again.
+func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.Store, r *rows.Rows) (
+	*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion
 	var kinds []registry.Kind
 	var evidence schema.GroupResource
@@ -251,6 +304,10 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 		return nil, errSpokeKeeps
 	case len(keptResources) > 0 && kept == nil:
 		return nil, errors.New("--kept-sqlite-path is required: the hub keeps objects that can't be rebuilt")
+	case mode == ModeSpoke && r != nil:
+		return nil, errSpokeRows
+	case mode == ModeHub && r == nil:
+		return nil, errHubRows
 	}
 	for name, st := range map[string]store.Store{"store": s, "kept-store": kept} {
 		if e, ok := st.(interface{ Err() error }); ok {
@@ -266,7 +323,16 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 	if err != nil {
 		return nil, err
 	}
-	info, err := registry.APIGroupInfo(gv, kinds, Scheme, Codecs,
+	var others map[string]rest.Storage
+	if r != nil {
+		others = map[string]rest.Storage{"evidencerows": r.REST(config.Authorization.Authorizer)}
+		// The rows stop at their Close, once the server has stopped and every list has rolled its snapshot back.
+		srv.AddPostStartHookOrDie("evidence-rows", func(hook genericapiserver.PostStartHookContext) error {
+			go r.Run(context.WithoutCancel(hook))
+			return nil
+		})
+	}
+	info, err := registry.APIGroupInfo(gv, kinds, others, Scheme, Codecs,
 		storage.RESTOptionsGetter{Store: s, Kept: kept, KeptResources: keptResources, Codec: Codecs.LegacyCodec(gv),
 			MaxObjectBytes: config.MaxRequestBodyBytes})
 	if err != nil {
@@ -301,7 +367,7 @@ func refuseEvidenceApply(next http.Handler, evidence schema.GroupResource) http.
 }
 
 // Run opens the store at SQLitePath, and the kept store at KeptSQLitePath when it is set, with StoreOptions, serves
-// from them until ctx ends, and closes them.
+// from them and from the rows until ctx ends, and closes them.
 func (o *Options) Run(ctx context.Context) (err error) {
 	config, err := o.Config()
 	if err != nil {
@@ -321,7 +387,11 @@ func (o *Options) Run(ctx context.Context) (err error) {
 		defer func() { err = errors.Join(err, k.Close()) }()
 		kept = k
 	}
-	srv, err := New(o.Mode, config, s, kept)
+	r := o.Rows(s)
+	if r != nil {
+		defer func() { err = errors.Join(err, r.Close()) }()
+	}
+	srv, err := New(o.Mode, config, s, kept, r)
 	if err != nil {
 		return err
 	}

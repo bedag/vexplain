@@ -13,6 +13,8 @@ labels:
 
 patches:
 # The kept store holds what can't be rebuilt, beside store.db on the same volume, so a wipe of store.db leaves it alone.
+# The rows' file lies there too, and needs no backup: the hub makes it again from store.db. --rows-max-bytes keeps its
+# default of 2 GiB, which leaves the volume room for the evidence and the results.
 # The hub's limits follow its memory (see the base): requests of up to 68 MiB, so that the largest record that the hub
 # takes, 50 MiB after compression, fits once its gzipped data is base64 in JSON, a third larger. Four writes and sixteen
 # reads in flight, where the generic server takes 200 and 400, bound how many requests hold memory at once. The bytes of
@@ -25,6 +27,9 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --kept-sqlite-path=/var/lib/vexplain/kept.db
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --rows-sqlite-path=/var/lib/vexplain/rows.db
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --max-request-bytes=71303168
@@ -55,9 +60,14 @@ patches:
 # 887 MiB of it anonymous: the Go heap under the runtime's soft limit of 800MiB, and SQLite's allocations beside it.
 # The rest is file cache, which the kernel reclaims. A create of plain data of about 48 MiB took it to 941 MiB, 731 MiB
 # of it anonymous, as an earlier measurement, with the engine running, found 969 MiB, 701 to 847 MiB of it anonymous.
+# The rows read each record once more after its create. Measured again on kind with the server alone, half-second
+# samples and a restart before each create: the gzipped record took memory.peak to 859 and 875 MiB, against 730 MiB
+# without the rows, and the plain one to 1077 to 1147 MiB, 988 to 1043 MiB anonymous, as without them (1115 and 1140
+# MiB). The plain create holds the heap at the runtime's soft limit, and a soft limit raised by 128 MiB took it 150 MiB
+# higher, so the limits stay.
 # shortcut: requests of 68 MiB admit plain data of about 66 MiB, which no measurement covered; only an admin writes
-# plain data above 64 KiB, so measure such a write before anyone does. The limit leaves 256 MiB above that peak, and the
-# runtime's soft limit rises with it.
+# plain data above 64 KiB, so measure such a write before anyone does. The limit leaves about 237 MiB above the highest
+# anonymous peak, which the kernel can't reclaim, and 280 MiB above the runtime's soft limit, which rises with it.
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment
@@ -71,6 +81,9 @@ patches:
             env:
             - name: GOMEMLIMIT
               value: 1000MiB
+            # SQLite's temporary files go beside the rows' file: the root of the container is read-only.
+            - name: SQLITE_TMPDIR
+              value: /var/lib/vexplain
             resources:
               limits:
                 memory: 1280Mi

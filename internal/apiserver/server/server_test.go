@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,6 +56,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
@@ -71,13 +73,17 @@ const (
 	clusterResourceReports   = "clusterresourcereports"
 	results                  = "results"
 	hubEvidences             = "hubevidences"
+	evidenceRows             = "evidencerows"
+	heartbeats               = "collectorheartbeats"
+	verbGet, verbList        = "get", "list"
+	argHub, rowsFlag         = "--mode=hub", "--rows-sqlite-path"
 	deployment               = "Deployment"
 	appLabel                 = "app"
 	big                      = "big" // the name of the large Evidence
 	module                   = "github.com/bedag/vexplain"
 	fieldOwner               = client.FieldOwner("test")
-	// argSpoke and argStore are the flags of a valid mode and store.
-	argSpoke, argStore = "--mode=spoke", "--sqlite-path=store.db"
+	// argSpoke, argStore and argRows are the flags of a valid mode, store and file of rows.
+	argSpoke, argStore, argRows = "--mode=spoke", "--sqlite-path=store.db", rowsFlag + "=rows.db"
 )
 
 var (
@@ -112,15 +118,29 @@ func init() {
 func TestTheSpokeServesTheClusterGroup(t *testing.T) {
 	_, config := start(t, server.ModeSpoke, newSQLite(t))
 	requireServes(t, config, clusterv1alpha1.SchemeGroupVersion,
-		map[string]bool{spokeEvidences: false, resourceReports: true, clusterResourceReports: false},
+		map[string]bool{spokeEvidences: false, resourceReports: true, clusterResourceReports: false}, nil,
 		fleetv1alpha1.SchemeGroupVersion.Group)
 }
 
 func TestTheHubServesTheFleetGroup(t *testing.T) {
 	_, config := start(t, server.ModeHub, newSQLite(t))
 	requireServes(t, config, fleetv1alpha1.SchemeGroupVersion,
-		map[string]bool{hubEvidences: false, results: false, "ledgerentries": false, "collectorheartbeats": false},
-		clusterv1alpha1.SchemeGroupVersion.Group)
+		map[string]bool{hubEvidences: false, results: false, "ledgerentries": false, heartbeats: false,
+			evidenceRows: false},
+		map[string][]string{evidenceRows: {verbGet, verbList}}, clusterv1alpha1.SchemeGroupVersion.Group)
+
+	// Nobody writes a row.
+	c, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		config.Host+"/apis/"+fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows,
+		strings.NewReader(`{"apiVersion":"fleet.vexplain.bedag.ch/v1alpha1","kind":"EvidenceRow","metadata":{"name":"x"},"type":"x"}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
 }
 
 func TestA5MiBEvidenceRoundTrips(t *testing.T) {
@@ -387,17 +407,17 @@ func TestAWipeOfTheStoreLeavesTheLedger(t *testing.T) {
 func TestTheHubNeedsAKeptStore(t *testing.T) {
 	config, err := servertest.Options(t).Config()
 	require.NoError(t, err)
-	_, err = server.New(server.ModeHub, config, newSQLite(t), nil)
+	_, err = server.New(server.ModeHub, config, newSQLite(t), nil, nil)
 	require.ErrorContains(t, err, "--kept-sqlite-path")
 }
 
 // The spoke keeps nothing that can't be rebuilt, so it takes no kept store.
 func TestASpokeTakesNoKeptStore(t *testing.T) {
 	require.ErrorContains(t, errors.Join(validate(t, argSpoke, argStore, "--kept-sqlite-path=x")...), "--kept-sqlite-path")
-	require.Empty(t, validate(t, "--mode=hub", argStore, "--kept-sqlite-path=kept.db"))
+	require.Empty(t, validate(t, argHub, argStore, "--kept-sqlite-path=kept.db", argRows))
 	config, err := servertest.Options(t).Config()
 	require.NoError(t, err)
-	_, err = server.New(server.ModeSpoke, config, newSQLite(t), store.NewMemory(opts))
+	_, err = server.New(server.ModeSpoke, config, newSQLite(t), store.NewMemory(opts), nil)
 	require.ErrorContains(t, err, "--kept-sqlite-path")
 }
 
@@ -629,6 +649,9 @@ func TestEachBinaryLinksOnlyItsOwnCode(t *testing.T) {
 		packages := deps(t, binary)
 		require.Contains(t, packages, binary)
 		for _, p := range packages {
+			if p == module+"/internal/collector/records" {
+				continue // the records as vexplain stores them, which the rows read the collectors' declarations by
+			}
 			for _, other := range others {
 				require.False(t, p == other || strings.HasPrefix(p, other+"/"), "%s links %s", binary, p)
 			}
@@ -643,7 +666,12 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 	}{
 		{[]string{"--mode=both", argStore}, "--mode"},
 		{[]string{argSpoke}, "--sqlite-path"},
-		{[]string{"--mode=hub", argStore, "--kept-sqlite-path=store.db"}, "--kept-sqlite-path"},
+		{[]string{argHub, argStore, "--kept-sqlite-path=store.db", argRows}, "--kept-sqlite-path"},
+		{[]string{argHub, argStore}, rowsFlag},
+		{[]string{argSpoke, argStore, argRows}, rowsFlag},
+		{[]string{argHub, argStore, rowsFlag + "=store.db"}, rowsFlag},
+		{[]string{argHub, argStore, "--kept-sqlite-path=kept.db", rowsFlag + "=kept.db"}, rowsFlag},
+		{[]string{argHub, argStore, argRows, "--rows-max-bytes=0"}, "--rows-max-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
@@ -759,9 +787,10 @@ func (s *refusingStore) Err() error {
 	return nil
 }
 
-// requireServes checks that the server of config serves gv with resources, each namespaced or not, with every verb of
-// the generic registry, and that it doesn't serve the group other.
-func requireServes(t *testing.T, config *rest.Config, gv schema.GroupVersion, resources map[string]bool, other string) {
+// requireServes checks that the server of config serves gv with resources, each namespaced or not, with the verbs that
+// verbs gives, and every verb of the generic registry where it gives none, and that it doesn't serve the group other.
+func requireServes(t *testing.T, config *rest.Config, gv schema.GroupVersion, resources map[string]bool,
+	verbs map[string][]string, other string) {
 	t.Helper()
 	d, err := discovery.NewDiscoveryClientForConfig(config)
 	require.NoError(t, err)
@@ -770,8 +799,11 @@ func requireServes(t *testing.T, config *rest.Config, gv schema.GroupVersion, re
 	served := map[string]bool{}
 	for _, r := range list.APIResources {
 		served[r.Name] = r.Namespaced
-		require.ElementsMatch(t, []string{"create", "get", "list", "watch", "update", "patch", "delete", "deletecollection"},
-			[]string(r.Verbs), r.Name)
+		want, ok := verbs[r.Name]
+		if !ok {
+			want = []string{"create", "get", "list", "watch", "update", "patch", "delete", "deletecollection"}
+		}
+		require.ElementsMatch(t, want, []string(r.Verbs), r.Name)
 	}
 	require.Equal(t, resources, served)
 	groups, err := d.ServerGroups()
@@ -959,7 +991,7 @@ func keys(reports []clusterv1alpha1.ResourceReport) []string {
 func TestAnEmptyListHasItsItems(t *testing.T) {
 	for mode, paths := range map[server.Mode][]string{
 		server.ModeSpoke: {spokeEvidences, resourceReports, clusterResourceReports},
-		server.ModeHub:   {hubEvidences, results},
+		server.ModeHub:   {hubEvidences, results, evidenceRows},
 	} {
 		_, config := start(t, mode, newSQLite(t))
 		group := clusterv1alpha1.SchemeGroupVersion
@@ -972,4 +1004,134 @@ func TestAnEmptyListHasItsItems(t *testing.T) {
 			require.JSONEq(t, `[]`, string(list["items"]), "%s of %s", resource, mode)
 		}
 	}
+}
+
+// exampleType is the type of fleetEvidence's records.
+const exampleType = "example.sbom.v1alpha1"
+
+// heartbeat returns the heartbeat of cluster-a's workloads collector, renewed now, which streams exampleType about
+// Deployments.
+func heartbeat() *fleetv1alpha1.CollectorHeartbeat {
+	now := metav1.Now()
+	return &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(clusterA, "workloads")},
+		Cluster:    clusterA, Collector: "workloads", GraceSeconds: 300,
+		Declaration: &configv1alpha1.CollectorCapabilities{Watch: configv1alpha1.CollectorWatchSupported,
+			Produces: []configv1alpha1.ProducedType{{Type: exampleType,
+				Subjects: []configv1alpha1.GroupKind{{Group: ptr.To("apps"), Kind: deployment}}}}},
+		Streams: []configv1alpha1.CollectorStream{{Role: configv1alpha1.CollectorRoleSpoke,
+			State: configv1alpha1.CollectorStreamLive, Since: now, RenewTime: now}},
+	}
+}
+
+// A list holds every write that came before it: after each create, update and delete of a record, the next list
+// counts it.
+func TestRowsHoldWhatWasWrittenBefore(t *testing.T) {
+	for _, db := range databases {
+		t.Run(db.name, func(t *testing.T) {
+			c, _ := start(t, server.ModeHub, db.open(t))
+			ctx := t.Context()
+			require.NoError(t, c.Create(ctx, heartbeat()))
+			counts := func() []int32 {
+				var rows fleetv1alpha1.EvidenceRowList
+				require.NoError(t, c.List(ctx, &rows))
+				require.Len(t, rows.Items, 1)
+				s := rows.Items[0].Summary
+				return []int32{*s.Current, *s.Partial, *s.Stale, *s.Missing}
+			}
+			require.Equal(t, []int32{0, 0, 0, 0}, counts())
+			shopRecord, cartRecord := fleetEvidence(shop, []byte("{}")), fleetEvidence(cart, []byte("{}"))
+			require.NoError(t, c.Create(ctx, shopRecord))
+			require.Equal(t, []int32{1, 0, 0, 0}, counts())
+			require.NoError(t, c.Create(ctx, cartRecord))
+			require.Equal(t, []int32{2, 0, 0, 0}, counts())
+			shopRecord.CoveragePercent = ptr.To[int32](50)
+			require.NoError(t, c.Update(ctx, shopRecord))
+			require.Equal(t, []int32{1, 1, 0, 0}, counts())
+			require.NoError(t, c.Delete(ctx, cartRecord))
+			require.Equal(t, []int32{0, 1, 0, 0}, counts())
+		})
+	}
+}
+
+// hangingStore is a store whose Get of a record hangs until the caller gives up.
+type hangingStore struct{ store.Store }
+
+func (s hangingStore) Get(ctx context.Context, key store.Key) (store.Object, error) {
+	if key.Resource.Resource == hubEvidences {
+		<-ctx.Done()
+		return store.Object{}, ctx.Err()
+	}
+	return s.Store.Get(ctx, key)
+}
+
+// Half of the reads that the server lets in may wait for the rows, and the others find room meanwhile.
+func TestWaitingListsLeaveRoom(t *testing.T) {
+	s := hangingStore{store.NewMemory(opts)}
+	record := fleetEvidence(shop, []byte("{}"))
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	_, err = s.Create(t.Context(), store.Object{Key: store.Key{
+		Resource: schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: hubEvidences},
+		Name:     record.Name}, Data: data})
+	require.NoError(t, err)
+	_, config := start(t, server.ModeHub, s, func(o *server.Options) { o.MaxRequestsInFlight = 4 })
+
+	type answer struct {
+		code       int
+		retryAfter string
+		took       time.Duration
+	}
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	answers := make(chan answer, 8)
+	began := time.Now()
+	for range 8 {
+		go func() {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+				config.Host+"/apis/"+fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows, nil)
+			if !assert.NoError(t, err) {
+				return
+			}
+			resp, err := httpClient.Do(req)
+			if !assert.NoError(t, err) {
+				return
+			}
+			_ = resp.Body.Close()
+			answers <- answer{resp.StatusCode, resp.Header.Get("Retry-After"), time.Since(began)}
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	reading := time.Now()
+	read(t, config, "/apis/"+fleetv1alpha1.SchemeGroupVersion.String()+"/"+results)
+	require.Less(t, time.Since(reading), time.Second, "a result waited for the rows")
+
+	var waited int
+	for range 8 {
+		a := <-answers
+		if a.code == http.StatusGatewayTimeout {
+			waited++
+			continue
+		}
+		require.Equal(t, http.StatusTooManyRequests, a.code)
+		require.Equal(t, "1", a.retryAfter)
+		require.Less(t, a.took, time.Second)
+	}
+	require.Equal(t, 2, waited)
+}
+
+// A file of rows that can't be opened stops nothing: the hub gets ready and takes records and results, and a list of
+// rows says why it fails.
+func TestAFileThatCantBeOpenedStopsNothing(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "rows.db")
+	require.NoError(t, os.Mkdir(folder, 0o755))
+	c, _ := start(t, server.ModeHub, newSQLite(t), func(o *server.Options) { o.RowsSQLitePath = folder })
+	ctx := t.Context()
+	require.NoError(t, c.Create(ctx, fleetEvidence(shop, []byte("{}"))))
+	require.NoError(t, c.Create(ctx, result()))
+	require.EventuallyWithT(t, func(c2 *assert.CollectT) {
+		err := c.List(ctx, &fleetv1alpha1.EvidenceRowList{})
+		assert.True(c2, apierrors.IsServiceUnavailable(err), "%v", err)
+		assert.ErrorContains(c2, err, folder)
+	}, 30*time.Second, 100*time.Millisecond)
 }

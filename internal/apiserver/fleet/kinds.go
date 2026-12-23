@@ -304,5 +304,13 @@ func Install(scheme *runtime.Scheme) error {
 		return err
 	}
 	registry.AddInternalKinds(scheme, v1alpha1.SchemeGroupVersion, Kinds())
+	// The rows are no stored kind, so Kinds leaves them out; their storage is read-only and comes with their server.
+	scheme.AddKnownTypes(schema.GroupVersion{Group: v1alpha1.SchemeGroupVersion.Group, Version: runtime.APIVersionInternal},
+		&v1alpha1.EvidenceRow{}, &v1alpha1.EvidenceRowList{})
+	// Every field selector reaches the rows' storage, which says itself what it can't choose by, metadata.name included.
+	if err := scheme.AddFieldLabelConversionFunc(v1alpha1.SchemeGroupVersion.WithKind("EvidenceRow"),
+		func(label, value string) (string, string, error) { return label, value, nil }); err != nil {
+		return err
+	}
 	return scheme.SetVersionPriority(v1alpha1.SchemeGroupVersion)
 }

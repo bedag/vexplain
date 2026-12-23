@@ -205,10 +205,18 @@ linters:
       # TestValidateRefusesWhatTheOpenAPIRefuses and TestALedgerEntryRefusesEachZeroRequiredValue show
       # it. A required field joins the list only if the servers refuse its zero value; every other
       # field stays under requiredfields.
+      # A list always carries items, even none, as every list of the API does; the summary of EvidenceRowList takes it out
+      # of the plain list types that the linter knows.
+      - linters:
+          - kubeapilinter
+        path: ^api/fleet/
+        text: "(optionalfields: field|ssatags:) EvidenceRowList\\.Items "
+      # EvidenceRow.Type is required with a reason of its own: nobody writes the kind, and the server never leaves
+      # the field out of a row, which omitempty would drop for an empty type.
       - linters:
           - kubeapilinter
         path: ^api/(cluster|fleet)/
-        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|(Spoke|Hub)Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)|CollectorHeartbeat\.(Cluster|Collector|GraceSeconds)) '
+        text: 'requiredfields: field (ObjectRef\.(Kind|Name)|(Spoke|Hub)Evidence\.(Type|Source|Time)|ReportScope\.(APIVersion|Kind|Name)|ReportResult\.(Source|Policy|Result)|Result\.(Playbook|Outcome|Time)|LedgerEntry\.(Assessment|Attempt|ID|EntryKind|CallResult|Time)|LedgerRecord\.(Type|Source|Time)|CollectorHeartbeat\.(Cluster|Collector|GraceSeconds)|EvidenceRow\.Type) '
       # In the config group's status the empty value is the same as the absent one: the empty group of an introduced
       # kind is the core group, and a refused type has a count of one or more and a time, and a stream a time of its state and
       # of its renewal, which omitempty and omitzero drop when they are empty, and the required list then refuses.

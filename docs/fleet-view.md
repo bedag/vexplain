@@ -1,0 +1,69 @@
+# The fleet view
+
+This guide is for the SOC and for the admin who gives people the right to read the fleet's evidence. The design, with
+the reasons, is in [the fleet view](design/fleet-view.md).
+
+The hub serves its evidence as rows, the kind `EvidenceRow` of `fleet.vexplain.bedag.ch`, with the short name `er`.
+Nobody writes a row: the hub makes them from the records that it holds, and serves them with get and list alone.
+
+## What the overview says
+
+Without a type, the list is an overview: a row for each evidence type that you may read.
+
+```console
+$ kubectl get evidencerows
+NAME                                  SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
+ch.bedag.vexplain.presence.v1alpha1   1000       1000      0         0       0
+ch.bedag.vexplain.sbom.v1alpha1       1000       969       11        0       20
+```
+
+Each subject, such as an image, counts once, by its worst record:
+
+| Column | Counts the subjects |
+|---|---|
+| `CURRENT` | whose records the engine relies on: the collector's heartbeat is fresh, and each record is within its maximum age |
+| `PARTIAL` | whose worst record is current but covers less than all of its subject |
+| `STALE` | with a record that settles nothing: its collector or its cluster is out of reach, or it is past its maximum age |
+| `MISSING` | without a record of the type, though a streamed record, such as an image's presence, names them |
+
+One cluster's record is enough for a subject. A type that is only asked for on request shows `-` under `MISSING`: its
+records exist where a rule wanted one. What no record names can't be missing; whether every cluster's collectors
+deliver shows in `kubectl get spokes`.
+
+`kubectl get evidencerow <type> -o yaml` gives one type's row, with its counts under `summary`.
+
+## How it stays right
+
+The rows live in a SQLite file of their own on the hub API server's volume, `--rows-sqlite-path`, at most
+`--rows-max-bytes` (2 GiB) large. The file needs no backup: the hub makes it again from its evidence whenever it is
+missing, broken, or made by another version of vexplain.
+
+A list holds everything that was written before it. While the rows are behind, it waits up to 3 seconds, and then fails
+with a request to try again in a second, which kubectl follows by itself. At most half of the reads that the hub API
+server lets in at once may wait; another list that would have to fails at once. When the file can't be opened, or is
+full, every list says so, and evidence and results go on as before. Prometheus learns how far the rows are behind from
+`vexplain_rows_missing_records` and `vexplain_up_to_date_timestamp_seconds{part="rows"}` ([metrics](metrics.md)).
+
+## Who may read which type
+
+The right to a type is `get` on its row, with the type's name as the resource name. `list` lets one ask, and shows the
+types that one may get:
+
+```yaml
+rules:
+- apiGroups: [fleet.vexplain.bedag.ch]
+  resources: [evidencerows]
+  verbs: [list]
+- apiGroups: [fleet.vexplain.bedag.ch]
+  resources: [evidencerows]
+  verbs: [get]
+  resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
+```
+
+`get` and `list` without names read every type. The hub asks the cluster about each type for whoever lists, by their
+name and their groups, so the same works for a ServiceAccount and for a group of an identity provider.
+`kubectl auth can-i get evidencerows/<type>` answers who may read a type.
+
+- A type that you may not read is forbidden, whether it exists or not.
+- With `list` and no type to read, the overview is empty, and kubectl warns of the missing right.
+- The ClusterRole `vexplain-hub-soc-reader` gets and lists every type. vexplain binds it to nobody: bind it to your SOC.
