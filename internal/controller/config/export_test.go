@@ -132,3 +132,8 @@ func (s *Scheduler) Fired(c *configv1alpha1.Collector) (map[string]Fire, string)
 
 // OfRoleRun is the predicate that keeps the deployer to the Collectors of the roles that r runs.
 func OfRoleRun(r *CollectorReconciler) predicate.Predicate { return r.ofRoleRun() }
+
+// NoTableNote and EventReasonNoSchema expose the event that tells an author which types have no table.
+var NoTableNote = noTableNote
+
+const EventReasonNoSchema = eventReasonNoSchema

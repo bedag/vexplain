@@ -34,8 +34,8 @@ has already, controller-runtime and envtest, Ginkgo for e2e on kind. No new depe
 
 - **PR 1 comes before the urgency of what needs action and before the metrics' counts,** which build on its labels. It
   goes out in one release with the urgency, which also has the hub write every result once more.
-- **PR 2 waits for nothing.** PRs 3 to 8 come in their order, each branched from `main` once the one before is merged.
-  PR 5 also needs PR 2.
+- **PR 2 waits for no other plan.** PRs 2 to 4 are stacked: each is branched from the one before, not from `main`. PRs
+  5 to 8 come in their order, each branched from `main` once the one before is merged. PR 5 also needs PR 2.
 - **PRs 5 and 6 go out in one release.** PR 5 lets in 16 whole answers of 10,000 rows at once, and PR 6 measures what
   they take of the hub's memory.
 - **PR 3 is the largest,** about 1,100 lines besides its tests by an estimate, since a cache is of no use without a kind
@@ -312,9 +312,16 @@ Reading the code for the plan showed seven points that the design left open or g
   // MarksOf returns what the given schemas of a type mark together, and the SDK's own schema of it, if it has one.
   func MarksOf(evidenceType string, schemas ...[]byte) Marks
   func KeyTwice(raw []byte) bool
+  // Union merges marks into one sorted list each, without doubles. It is the one merge: MarksOf and Hub.marksOf use it.
+  func (m Marks) Union(o Marks) Marks
+  // Refs holds a schema's local $defs. Follow is the one resolver of a $ref: it refuses a form that it doesn't read and
+  // one that comes round, and hands each definition to a function.
+  func NewRefs(root map[string]any) *Refs
+  func Follow[T any](r *Refs, ref any, use func(name string, def any, pointer string) (T, error)) (T, error)
   ```
 
-- [ ] **Step 1: Move the code** without a change of behaviour. `Hub` keeps its maps and their lock, and calls `MarksIn`.
+- [ ] **Step 1: Move the code** without a change of behaviour. `Hub` keeps its maps and their lock, and calls `MarksIn`;
+  `Hub.marksOf` keeps its cache through `Union`.
 - [ ] **Step 2: Run the tests of `internal/agent/evidence` unchanged**
 
   Run: `go test ./internal/agent/... ./internal/evidenceschema/`
@@ -357,6 +364,7 @@ Reading the code for the plan showed seven points that the design left open or g
   	JSON  Form = "JSON"  // what the reading can't follow
   )
   const MaxFields = 1000 // of a type, over all its lists
+  const WideKeyword = "x-vexplain-wide"
   // TableOf reads the schemas that a type's collectors declare, together. Its error says to the type's author why the
   // type has no table.
   func TableOf(schemas [][]byte, marks Marks) (Table, error)
@@ -378,22 +386,30 @@ Reading the code for the plan showed seven points that the design left open or g
   - `TestTheFormsOfFields`, a table of one-field schemas: a string, a number, a boolean and an `enum` without a type are
     One; an array of strings is Many; `{"type":"object","additionalProperties":{"type":"string"}}` is Map; a list of
     objects with exactly `key` and `value` is Pairs; a `oneOf`, an `{}` and an array of arrays are JSON; a definition
-    that refers to itself is JSON where it comes round. `["array", "null"]` reads as `array`.
+    that refers to itself is JSON where it comes round, and so is a `$ref` that `Follow` refuses and an object with
+    `patternProperties`, since a pattern can cover a declared property and a column can't tell which. an object with
+    `"properties":{}` and a plain `additionalProperties` is still a Map. `["array", "null"]` reads as `array`.
   - `TestATitleAndWideComeFromTheFieldOrItsDefinition`: of a `$ref` beside a `title`, the field's own title counts.
   - `TestTwoSchemasReadAsOne`: a field that only one schema has is there once. One that is a string in one and a list of
     objects in the other is one JSON field, and its list is gone.
   - `TestAFieldTakesTheMarksInsideIt`: a `oneOf` with a withheld field in one branch is withheld whole. One with a
     detail inside is left out.
   - `TestATypeWithoutATable`: no schema gives `it declares no schema`; `{` gives `its schema isn't valid JSON`; a
-    withheld mark that can't be placed gives `a mark in its schema can't be placed`; 1,001 fields give
-    `it has 1001 fields, and a table takes 1000`.
+    withheld mark that can't be placed gives `a mark in its schema can't be placed`; a root that is no object, such as
+    `true`, gives `its schema doesn't describe an object`; an object without properties gives `its schema names no
+    properties`; 1,001 fields give `it has 1001 fields, and a table takes 1000`; a schema whose `$ref`s double at each
+    level stops at the node budget with `it has more than 1000 fields, and a table takes 1000`.
+  - `TestAnObjectWithPatternPropertiesReadsAsJSON`: a withheld mark under `patternProperties` reaches the column of a
+    declared property that it covers.
 - [ ] **Step 2: Run them and see them fail**
 
   Run: `go test ./internal/evidenceschema/`
   Expected: FAIL. `TableOf` isn't defined.
 
 - [ ] **Step 3: Implement** `TableOf`. It reads `properties` with a token decoder, since a map loses the author's order,
-  and follows `#/$defs/<name>` as the walk for the marks does. A pointer of a mark, such as `/workloads/*/labels`, is
+  and follows `#/$defs/<name>` through `Follow`, as the walk for the marks does. It reads at most `4 * MaxFields`
+  nodes of one schema (a field costs up to two, its `$ref` and its definition), so a `$ref` that fans out gives the
+  too-many-fields error early. A pointer of a mark, such as `/workloads/*/labels`, is
   the path `workloads.labels`.
 - [ ] **Step 4: Run them and see them pass**
 
@@ -414,10 +430,11 @@ Reading the code for the plan showed seven points that the design left open or g
 - Produces: `const eventReasonNoSchema = "NoSchema"`.
 
 - [ ] **Step 1: Write the failing spec** `It("tells the author which types have no table")`, with a fixture that
-  declares `com.example.backups.v1alpha1` without a schema and `com.example.tapes.v1alpha1` with the schema `{`:
+  declares `com.example.backups.v1alpha1` without a schema and `com.example.tapes.v1alpha1` with the schema
+  `{"type":"string"}` (the API server refuses `{` before it reaches the status):
   - one `Warning` event `NoSchema` about the Collector, whose note is `The hub can't show the data of these types as
-    tables. com.example.backups.v1alpha1: it declares no schema. com.example.tapes.v1alpha1: its schema isn't valid
-    JSON.`;
+    tables. com.example.backups.v1alpha1: it declares no schema. com.example.tapes.v1alpha1: its schema doesn't
+    describe an object.`;
   - none more within 3 seconds of resyncs;
   - once the fixture declares a third such type, another event that names all three;
   - with 20 such types of 60 characters each, a note of at most 1,024 bytes, what Kubernetes takes, that ends with how
@@ -428,7 +445,8 @@ Reading the code for the plan showed seven points that the design left open or g
   Run: `go test ./internal/controller/config/ -ginkgo.focus 'have no table'`
   Expected: FAIL. No such event.
 
-- [ ] **Step 3: Implement:** after a status update that changed `status.capabilities`, one event for all produced types
+- [ ] **Step 3: Implement:** the event is sent when `status.capabilities` changes: after a status update that changed it,
+  one event for all produced types
   that `TableOf` refuses, with its error for each. client-go merges events that differ by their note alone, so of one
   for each type all but the first would be lost.
 - [ ] **Step 4: Run the package's tests, commit** (`feat: tell a collector's author which types have no table`)**, and

@@ -227,7 +227,7 @@ well.
 - **Every other field is a column,** named by its path, in the schema's order. Single values print by default, lists of
   plain values and maps with `-o wide`.
 - **A list of `key` and `value` pairs is one map,** as OpenTelemetry writes attributes: `team=payments,tier=web`.
-- **What the reading can't follow is one column that holds its JSON,** such as a `oneOf`. What a record holds beyond
+- **What the reading can't follow is one column that holds its JSON,** such as a `oneOf`, an object with `patternProperties` and a `$ref` that can't be followed. What a record holds beyond
   its schema isn't shown **[call]**.
 - **A type has the same columns in every answer,** so that pages print as one table.
 - **A type with more than 1,000 columns is read as one without a schema** (section 4.4). SQLite takes 2,000.
@@ -286,8 +286,8 @@ Nothing is needed. An author who wants a better table writes it into the schema:
   a record, and who has none, needs no schema. Without one, nobody can tell which fields are to be kept from a model, so
   the rows hold no data, and `each` and `data.<path>` answer that the type declares no schema.
 - **The Collector says so too,** with an event, `Warning NoSchema`, which names every type that has no schema, or one
-  that can't be read as a table, with the reason **[call]**. vexplain writes it when it first reads the declaration and
-  at each change of it. Once Kubernetes has dropped the event, a `-` under EACH in the table of contents still says it.
+  that can't be read as a table, with the reason **[call]**. vexplain writes it when `status.capabilities`
+  changes. Once Kubernetes has dropped the event, a `-` under EACH in the table of contents still says it.
 - **While a new version of a collector rolls out, two versions of a schema are declared.** The table then has the fields
   of both, and what a record lacks is empty. When the fields change, the type's rows are made again, and lists of that
   type fail until they are. Keeping the old rows until the new ones are ready can follow, should that time ever hurt.

@@ -52,6 +52,7 @@ import (
 	"github.com/bedag/vexplain/internal/collectorclient"
 	"github.com/bedag/vexplain/internal/conditions"
 	"github.com/bedag/vexplain/internal/ctrlutil"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/text"
 	collectorv1alpha2 "github.com/bedag/vexplain/sdk/api/collector/v1alpha2"
 	sdkcollector "github.com/bedag/vexplain/sdk/collector"
@@ -74,6 +75,11 @@ const (
 	// eventReasonCollectorUnhealthy is the reason of the Warning event that a Collector gets when it turns to
 	// Ready=False.
 	eventReasonCollectorUnhealthy = "CollectorUnhealthy"
+	// eventReasonNoSchema is the reason of the Warning event that a Collector gets when types that it produces have
+	// no schema, or one that can't be read as a table.
+	eventReasonNoSchema = "NoSchema"
+	// maxEventNote is the size in bytes that Kubernetes takes of an event's note.
+	maxEventNote = 1024
 	// evidenceFinalizer keeps a deleted Collector until the deployer has deleted the collector's TLS Secret, closed
 	// the pool's connection to it, and the runtimes forgot it.
 	evidenceFinalizer = "vexplain.bedag.ch/evidence"
@@ -634,7 +640,45 @@ func (r *CollectorReconciler) record(ctx context.Context, obj *configv1alpha1.Co
 		r.Recorder.Eventf(obj, nil, corev1.EventTypeWarning, eventReasonCollectorUnhealthy, eventActionReconcile,
 			"%s", ready.Message)
 	}
+	if !equality.Semantic.DeepEqual(before.Capabilities, obj.Status.Capabilities) {
+		if note := noTableNote(obj.Status.Capabilities); note != "" {
+			r.Recorder.Eventf(obj, nil, corev1.EventTypeWarning, eventReasonNoSchema, eventActionReconcile, "%s", note)
+		}
+	}
 	return nil
+}
+
+// noTableNote says which of the produced types of caps the hub can't show as a table, and why, in one note: client-go
+// merges events that differ by their note alone, so one event for each type would keep the first and lose the rest.
+// It is empty when every type has a table, and ends with how many types it leaves out when it would pass
+// maxEventNote.
+func noTableNote(caps *configv1alpha1.CollectorCapabilities) string {
+	if caps == nil {
+		return ""
+	}
+	var refused []string
+	for _, p := range caps.Produces {
+		var schemas [][]byte
+		if p.Schema != nil {
+			schemas = [][]byte{[]byte(*p.Schema)}
+		}
+		if _, err := evidenceschema.TableOf(schemas, evidenceschema.MarksOf(p.Type, schemas...)); err != nil {
+			refused = append(refused, fmt.Sprintf(" %s: %v.", p.Type, err))
+		}
+	}
+	if len(refused) == 0 {
+		return ""
+	}
+	const head = "The hub can't show the data of these types as tables."
+	const tail = " And 99 more." // room for the largest count that Produces allows
+	note := head
+	for i, r := range refused {
+		if len(note)+len(r) > maxEventNote-len(tail) {
+			return fmt.Sprintf("%s And %d more.", note, len(refused)-i)
+		}
+		note += r
+	}
+	return note
 }
 
 // refusals returns what the runtimes refused from the collector, merged by type: the counts add up, and the latest

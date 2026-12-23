@@ -17,19 +17,11 @@ limitations under the License.
 package evidence
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"maps"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,19 +38,10 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/playbook"
-	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
-
-// WithheldKeyword is the keyword of a type's schema that marks a field, with true, whose values are never shown to a
-// model, such as the labels and annotations that name a workload's owner.
-const WithheldKeyword = "x-vexplain-withheld"
-
-// DetailKeyword is the keyword of a type's schema that marks a field, with true, as a detail: a bulky field that rules
-// and matchers read and a model doesn't need, such as the documents of an SBOM. The hub keeps it, and the triage plane
-// reads records without it.
-const DetailKeyword = "x-vexplain-detail"
 
 // Hub reads the hub API server's Evidence, and keeps a catalog of its own from the CollectorHeartbeats there, as the hub
 // controller does. It is a Reader once it has synced.
@@ -70,24 +53,21 @@ type Hub struct {
 
 	mu sync.Mutex
 	// marks holds, by catalog entry and type, what the declaration's schema of the type marks.
-	marks map[string]map[string]marked
+	marks map[string]map[string]evidenceschema.Marks
 	// held holds, by heartbeat, the names of the catalog entries that it gave last.
 	held map[string][]string
 	// builtIn holds, by type, what the SDK's schema of the type marks, once read.
-	builtIn map[string]marked
+	builtIn map[string]evidenceschema.Marks
 	// changes is Changed's channel; nil while nobody asked for it, and the records aren't watched.
 	changes chan string
 }
-
-// marked holds the pointers of the fields that a schema marks withheld, and of those that it marks as details.
-type marked struct{ withheld, details []string }
 
 var _ Reader = (*Hub)(nil)
 
 // NewHub returns a Hub that reads the hub API server through hub, and tells a record's freshness by clk.
 func NewHub(hub client.WithWatch, clk clock.PassiveClock) *Hub {
-	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), marks: map[string]map[string]marked{},
-		held: map[string][]string{}, builtIn: map[string]marked{}}
+	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), marks: map[string]map[string]evidenceschema.Marks{},
+		held: map[string][]string{}, builtIn: map[string]evidenceschema.Marks{}}
 }
 
 // NeedLeaderElection says that a Hub runs on every replica, since every replica of vexplain-mcp serves, unless it tells
@@ -181,13 +161,13 @@ func (h *Hub) beat(obj any) {
 	}
 	entries := catalog.HeartbeatsOf(b)
 	names := make([]string, len(entries))
-	byEntry := make(map[string]map[string]marked, len(entries))
+	byEntry := make(map[string]map[string]evidenceschema.Marks, len(entries))
 	for i, e := range entries {
 		names[i] = e.Name
-		byType := make(map[string]marked, len(e.Declaration.Types))
+		byType := make(map[string]evidenceschema.Marks, len(e.Declaration.Types))
 		for _, t := range e.Declaration.Types {
 			if len(t.Schema) > 0 {
-				byType[t.Type] = marksIn(t.Schema)
+				byType[t.Type] = evidenceschema.MarksIn(t.Schema)
 			}
 		}
 		byEntry[e.Name] = byType
@@ -310,7 +290,7 @@ func (h *Hub) Records(ctx context.Context, evidenceType string, subject fleetv1a
 	now := h.clock.Now()
 	h.catalog.Tick(now)
 	h.mu.Lock()
-	details := h.marksOf(evidenceType).details
+	details := h.marksOf(evidenceType).Details
 	h.mu.Unlock()
 	out := make([]Record, 0, len(items))
 	for _, e := range items {
@@ -371,325 +351,28 @@ func (h *Hub) Type(evidenceType string) (Type, bool, error) {
 		return Type{}, false, nil
 	}
 	m := h.marksOf(evidenceType)
-	return Type{Subjects: t.Subjects, Withheld: m.withheld, Details: m.details}, true, nil
+	return Type{Subjects: t.Subjects, Withheld: m.Withheld, Details: m.Details}, true, nil
 }
 
 // marksOf returns what the SDK's schema of evidenceType marks and what the schema of each declaration of it that the
 // Hub holds marks, each pointer once, sorted. h.mu is held.
-func (h *Hub) marksOf(evidenceType string) marked {
-	m := h.builtInMarks(evidenceType)
-	withheld, details := slices.Clone(m.withheld), slices.Clone(m.details)
-	for _, byType := range h.marks {
-		withheld = append(withheld, byType[evidenceType].withheld...)
-		details = append(details, byType[evidenceType].details...)
-	}
-	slices.Sort(withheld)
-	slices.Sort(details)
-	return marked{withheld: slices.Compact(withheld), details: slices.Compact(details)}
+func (h *Hub) marksOf(evidenceType string) evidenceschema.Marks {
+	return h.builtInMarks(evidenceType).Union(slices.Collect(func(yield func(evidenceschema.Marks) bool) {
+		for _, byType := range h.marks {
+			if !yield(byType[evidenceType]) {
+				return
+			}
+		}
+	})...)
 }
 
-// builtInMarks returns what the SDK's schema of evidenceType marks; nothing for a type it doesn't define. h.mu is held.
-func (h *Hub) builtInMarks(evidenceType string) marked {
-	if m, ok := h.builtIn[evidenceType]; ok {
-		return m
+// builtInMarks returns what the SDK's schema of evidenceType marks, read once; nothing for a type it doesn't define.
+// h.mu is held.
+func (h *Hub) builtInMarks(evidenceType string) evidenceschema.Marks {
+	m, ok := h.builtIn[evidenceType]
+	if !ok {
+		m = evidenceschema.MarksOf(evidenceType)
+		h.builtIn[evidenceType] = m
 	}
-	var m marked
-	if raw, ok := sdkevidence.Schema(evidenceType); ok {
-		m = marksIn(raw)
-	}
-	h.builtIn[evidenceType] = m
 	return m
 }
-
-// marksIn returns what the JSON Schema raw marks.
-func marksIn(raw []byte) marked {
-	return marked{withheld: markedIn(raw, WithheldKeyword), details: detailsIn(raw)}
-}
-
-// detailsIn returns the pointers of the fields that the JSON Schema raw marks with DetailKeyword, found as the withheld
-// ones are. A detail mark that can't be placed marks nothing, where a withheld one withholds all: a detail is left out
-// for its size alone, and a record that keeps it is only larger.
-func detailsIn(raw []byte) []string {
-	details := markedIn(raw, DetailKeyword)
-	if slices.Contains(details, "") {
-		return nil
-	}
-	return details
-}
-
-// maxPointers bounds the pointers that one schema marks: marks that references fan out beyond it can't be placed.
-const maxPointers = 1024
-
-// errUnfollowed is the walk's error for a part of a schema that it can't follow for sure.
-var errUnfollowed = errors.New("the walk can't follow this part of the schema")
-
-// markedIn returns the pointers of the fields that the JSON Schema raw, as its producer declared it, marks with the
-// keyword, with * for every element of an array and every member of an object. It returns "", the whole data, when raw
-// doesn't read or holds a key twice in an object, when the walk meets what it can't follow for sure, and when a mark is
-// one the walk didn't reach: a withheld mark that can't be placed withholds all. A schema without any mark gives none.
-// The walk resolves references as 2020-12 does, so a schema that marks a field and that its root doesn't declare in
-// exactly that dialect, or that holds $schema or an id below its root, gives "" too.
-func markedIn(raw []byte, keyword string) []string {
-	var doc any
-	if keyTwice(raw) || json.Unmarshal(raw, &doc) != nil {
-		return []string{""}
-	}
-	marks := countMarks(doc, keyword)
-	if marks == 0 {
-		return nil
-	}
-	root, _ := doc.(map[string]any)
-	if root["$schema"] != dialect || slices.ContainsFunc(slices.Collect(maps.Values(root)), rebases) {
-		return []string{""}
-	}
-	defs, _ := root["$defs"].(map[string]any)
-	w := &walker{keyword: keyword, defs: defs, done: map[string][]string{}, open: map[string]bool{},
-		reached: map[string]bool{}}
-	out, err := w.schema(doc, "")
-	if err != nil || len(w.reached) < marks || slices.Contains(out, "") {
-		return []string{""}
-	}
-	return out
-}
-
-// walker walks a declared schema from its root for the marks of its keyword, and follows its references into the
-// root's $defs alone.
-type walker struct {
-	keyword string
-	defs    map[string]any
-	// done holds a definition's pointers, relative to where it is referenced, once walked: a definition is walked once.
-	done map[string][]string
-	// open holds the definitions being walked, which a reference that comes round names again.
-	open map[string]bool
-	// reached holds where in the declared schema each mark that the walk reached is.
-	reached map[string]bool
-}
-
-// beside gives, by keyword, where the schemas of a keyword apply, relative to where the schema that holds it does; *
-// for every element or member.
-var beside = map[string]string{
-	"additionalProperties": "/*", "unevaluatedProperties": "/*", "items": "/*", "additionalItems": "/*",
-	"unevaluatedItems": "/*", "contains": "/*", "not": "", "if": "", "then": "", "else": "",
-}
-
-// lists gives, by keyword whose value is an array of schemas, where they apply.
-var lists = map[string]string{"items": "/*", "prefixItems": "/*", "allOf": "", "anyOf": "", "oneOf": ""}
-
-// byName gives, by keyword whose value is an object of schemas, where they apply; a property's under its name.
-var byName = map[string]string{"patternProperties": "/*", "dependentSchemas": ""}
-
-// sub is a schema that a keyword holds: where it applies, relative to its holder, and where it is in the schema.
-type sub struct {
-	prefix, at string
-	schema     any
-}
-
-// schema returns the pointers, relative to the data that v describes, of the fields that v marks. at is where v is in
-// the declared schema.
-func (w *walker) schema(v any, at string) ([]string, error) {
-	node, ok := v.(map[string]any)
-	if !ok {
-		if holds(v, w.keyword) {
-			return nil, errUnfollowed // neither a schema object nor a boolean, yet it holds a mark or a reference
-		}
-		return nil, nil
-	}
-	var out, refs []string
-	var subs []sub
-	for key, value := range node {
-		applied, isApplicator := subsOf(key, value, at)
-		switch {
-		case key == w.keyword:
-			if value != true {
-				return nil, errUnfollowed
-			}
-			w.reached[at] = true
-			out = append(out, "")
-		case key == "$ref":
-			var err error
-			if refs, err = w.ref(value); err != nil {
-				return nil, err
-			}
-		case isApplicator:
-			subs = append(subs, applied...)
-		case key == "$defs" || key == "definitions":
-			// Definitions apply only where a reference names them; a mark that none reaches can't be placed.
-		case key == "$id" && at != "", key == "$dynamicRef", key == "$recursiveRef", holds(value, w.keyword):
-			// An $id below the root changes what a local reference names, a dynamic reference is told at run time, and
-			// another keyword's schemas are ones the walk doesn't apply.
-			return nil, errUnfollowed
-		}
-	}
-	out = append(out, refs...)
-	for _, s := range subs {
-		if len(out) > maxPointers {
-			return nil, errUnfollowed
-		}
-		pointers, err := w.schema(s.schema, s.at)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range pointers {
-			out = append(out, s.prefix+p)
-		}
-	}
-	if len(out) > maxPointers {
-		return nil, errUnfollowed
-	}
-	return out, nil
-}
-
-// subsOf returns the schemas that the keyword key, of value, holds as an applicator that the walk follows, or false.
-func subsOf(key string, value any, at string) ([]sub, bool) {
-	at += "/" + escape.Replace(key)
-	members, isObject := value.(map[string]any)
-	list, isList := value.([]any)
-	named, isNamed := byName[key]
-	listed, isListed := lists[key]
-	var subs []sub
-	switch prefix, isBeside := beside[key]; {
-	case isObject && (key == "properties" || isNamed):
-		for name, s := range members {
-			prefix := named
-			if !isNamed {
-				prefix = "/" + escape.Replace(name) // a property's name is a name, whatever it is spelled
-			}
-			subs = append(subs, sub{prefix: prefix, at: at + "/" + escape.Replace(name), schema: s})
-		}
-	case isList && isListed:
-		for i, s := range list {
-			subs = append(subs, sub{prefix: listed, at: at + "/" + strconv.Itoa(i), schema: s})
-		}
-	case isBeside && !isList:
-		subs = []sub{{prefix: prefix, at: at, schema: value}}
-	default:
-		return nil, false
-	}
-	return subs, true
-}
-
-// ref returns the pointers that the definition that the reference value names marks, relative to where it applies.
-// The reference must name an entry of the root's $defs by one reference token: any other form fails the walk.
-func (w *walker) ref(value any) ([]string, error) {
-	ref, _ := value.(string)
-	token, ok := strings.CutPrefix(ref, "#/$defs/")
-	if !ok || !referenceToken.MatchString(token) {
-		return nil, errUnfollowed
-	}
-	name := unescape.Replace(token)
-	def, ok := w.defs[name]
-	if !ok || w.open[name] {
-		return nil, errUnfollowed
-	}
-	if pointers, ok := w.done[name]; ok {
-		return pointers, nil
-	}
-	w.open[name] = true
-	pointers, err := w.schema(def, "/$defs/"+token)
-	delete(w.open, name)
-	w.done[name] = pointers
-	return pointers, err
-}
-
-// referenceToken matches one reference token as a URI's fragment holds it unchanged, with ~0 and ~1 its only escapes:
-// no /, no percent-escape, and nothing that a reader of the URI could take for something else, such as # or a space.
-var referenceToken = regexp.MustCompile(`^(?:[A-Za-z0-9\-._!$&'()*+,;=:@?]|~[01])*$`)
-
-// holds says whether v holds, at any depth, a mark of the keyword or a reference, as a key of an object.
-func holds(v any, keyword string) bool {
-	switch v := v.(type) {
-	case map[string]any:
-		for key, value := range v {
-			switch key {
-			case keyword, "$ref", "$dynamicRef", "$recursiveRef":
-				return true
-			}
-			if holds(value, keyword) {
-				return true
-			}
-		}
-	case []any:
-		return slices.ContainsFunc(v, func(element any) bool { return holds(element, keyword) })
-	}
-	return false
-}
-
-// keyTwice says whether an object in the JSON raw holds a key twice, or whether raw doesn't read: a decoder keeps one
-// of the two values, and a mark in the other would be lost without a trace. It reads tokens, since a map holds a key
-// once.
-func keyTwice(raw []byte) bool {
-	type object struct {
-		keys    map[string]bool // nil for an array
-		wantKey bool
-	}
-	var open []*object
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	for {
-		token, err := dec.Token()
-		if err != nil {
-			return len(open) > 0 || !errors.Is(err, io.EOF)
-		}
-		if n := len(open); n > 0 && open[n-1].keys != nil {
-			if top := open[n-1]; top.wantKey {
-				if key, isKey := token.(string); isKey {
-					if top.keys[key] {
-						return true
-					}
-					top.keys[key], top.wantKey = true, false
-					continue
-				}
-			} else {
-				top.wantKey = true // this token starts the key's value
-			}
-		}
-		switch token {
-		case json.Delim('{'):
-			open = append(open, &object{keys: map[string]bool{}, wantKey: true})
-		case json.Delim('['):
-			open = append(open, &object{})
-		case json.Delim('}'), json.Delim(']'):
-			open = open[:len(open)-1]
-		}
-	}
-}
-
-// dialect is the one dialect whose resolution of references the walk follows.
-const dialect = "https://json-schema.org/draft/2020-12/schema"
-
-// rebases says whether v holds, as a key of an object at any depth, $schema, or an id of text, which an older dialect
-// takes for a new base of the references below it.
-func rebases(v any) bool {
-	switch v := v.(type) {
-	case map[string]any:
-		for key, value := range v {
-			if _, isText := value.(string); key == "$schema" || key == "id" && isText || rebases(value) {
-				return true
-			}
-		}
-	case []any:
-		return slices.ContainsFunc(v, rebases)
-	}
-	return false
-}
-
-// countMarks returns how many keys of objects in v are the keyword.
-func countMarks(v any, keyword string) int {
-	marks := 0
-	switch v := v.(type) {
-	case map[string]any:
-		for key, value := range v {
-			if key == keyword {
-				marks++
-			}
-			marks += countMarks(value, keyword)
-		}
-	case []any:
-		for _, value := range v {
-			marks += countMarks(value, keyword)
-		}
-	}
-	return marks
-}
-
-// escape turns a key into a JSON pointer's segment.
-var escape = strings.NewReplacer("~", "~0", "/", "~1")

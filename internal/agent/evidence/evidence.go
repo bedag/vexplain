@@ -37,6 +37,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
@@ -105,7 +106,7 @@ func Finding(findings configv1alpha1.PlaybookFindings, records []Record, key map
 // that ends in an element of an array, whose removal would shift those after it.
 func Withhold(data json.RawMessage, pointers []string) json.RawMessage {
 	var doc any
-	if keyTwice(data) || k8sjson.Unmarshal(data, &doc) != nil {
+	if evidenceschema.KeyTwice(data) || k8sjson.Unmarshal(data, &doc) != nil {
 		return nil
 	}
 	changed := false
