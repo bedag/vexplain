@@ -1,7 +1,8 @@
 # 0016 Cases are handed to runners over A2A
 
 - **Status:** Accepted on 2026-12-04, with the triage plane's design. It replaces the pull model that
-  the owner chose before V1.
+  the owner chose before V1. [0042](0042-a-persons-agent-works-a-case.md), accepted on 2026-12-17, adds a second way:
+  a person's own agent takes its cases through `vexplain-mcp`.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3 and 14.
 
 ## Context

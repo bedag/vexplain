@@ -117,6 +117,15 @@ _Avoid_: Bot, worker
 The program that takes a **Case** over A2A and drives a model through it: vexplain's own, or a foreign one.
 _Avoid_: Worker, agent (the runner drives it)
 
+**Person's agent**:
+An agent that a person runs in a client of their own and that reaches vexplain through `vexplain-mcp`. It looks up,
+investigates and decides in that person's name, and works a **Case** where no **Runner** does.
+_Avoid_: Assistant, runner (nobody sends it a case)
+
+**Author**:
+The person whose decision a **Verdict** is as it stands now, or who started an **Investigation**.
+_Avoid_: Decided-by (whether a person or the agent decided), creator
+
 **Assessment**:
 The record of the **Agent**'s work on one **Case**: its **Proposal** with its claims, or why there is none. One per
 case, holding the latest run.
@@ -132,6 +141,11 @@ A person's decision: it selects **Assessments**, one or many, and states the out
 **Agent** proposed or overruling it. It replaces the VexStatement, and what it decides comes back into the data plane
 only as **Evidence**.
 _Avoid_: VexStatement, exception, suppression, review
+
+**Standing Verdict**:
+A **Verdict** that also decides **Assessments** that come later, since it selects them by what they share and not by
+their names.
+_Avoid_: Policy, rule, global verdict
 
 **In force**:
 Said of an **Assessment** that counts: made on the case's current evidence, and decided by a **Verdict**, or
