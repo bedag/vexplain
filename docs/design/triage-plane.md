@@ -2,7 +2,9 @@
 
 - **Status:** approved by the owner on 2026-12-04. Phase 7 builds it, by the plan in [docs/plans](../plans/2026-12-04-v1-phase7-triage-plane.md).
   Its revision of 2026-12-13, from the owner's design session on the triage collector, was approved by the owner that
-  day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22.
+  day: section 10, the way back into reports, with what it changes in sections 1, 2, 7, 8, 9, 19, 20, 21 and 22. Its
+  revision of 2026-12-17, from the owner's design session on [the SOC's casework](soc-casework.md), was approved by
+  the owner that day: what people do through `vexplain-mcp`, in sections 3, 4, 7, 9, 10.5, 11, 13, 14, 16, 17 and 21.
 - **Part of:** the [architecture](architecture.md); it builds on the [data plane](data-plane.md) and the
   [collector API](collector-api.md). Statements marked **[call]** are the designer's proposals. The rest follows the
   owner's decisions of 2026-12-04 or the approved designs.
@@ -84,6 +86,9 @@ any other. The triage plane never writes a result or a report. It runs on the hu
 | Runners claim cases through the Kubernetes API, with a lease on the Assessment | Survives restarts by itself. Only vexplain's own runner could take cases, and each lease is a write to etcd every few seconds | dropped: the owner's earlier ruling, replaced by the owner |
 | One blocking call per case | The simplest. A case runs for minutes, and a restart of the hub's manager would lose it | dropped |
 
+A profile can also leave its cases to people's own agents, which nobody can send a message. Such an agent takes a case
+through `vexplain-mcp` ([the SOC's casework](soc-casework.md), section 9).
+
 **Where the ledger lives.**
 
 | Approach | Trade-off | |
@@ -118,10 +123,11 @@ flowchart LR
   TC -->|A2A: the case's name| RUN[Runner<br/>vexplain-agent, or a foreign agent]
   RUN --> LLM[(Model)]
   RUN -->|MCP| MCP[vexplain-mcp]
-  P[People] -->|MCP, read-only| MCP
+  P[People] -->|MCP| MCP
   MCP -->|reads evidence,<br/>writes the ledger| HUB[(Hub API server)]
   MCP -->|tools| EXT[MCP servers<br/>such as advisories]
   TC -->|Assessments| K8S[(Kubernetes API)]
+  MCP -->|in a person's name| K8S
   P -->|write Verdicts| K8S
   HUB -->|results, submissions| TC
 ```
@@ -129,9 +135,10 @@ flowchart LR
 | Part | Runs as | Does |
 |---|---|---|
 | Triage controller | In the hub's manager, with its leader | Selects cases for Investigations, hands them to runners over A2A, records each run's outcome in the Assessment, and says for each Assessment what counts, from the Verdicts |
-| `vexplain-mcp` | A Deployment of its own, without state | The agent's only way to evidence and tools. Writes the ledger, checks every proposal, and serves people a read-only view |
+| `vexplain-mcp` | A Deployment of its own, without state | The agent's only way to evidence and tools. Writes the ledger and checks every proposal. People look cases up through it, start Investigations and decide, each in their own name |
 | `vexplain-agent` | A Deployment of its own | vexplain's runner: an A2A server that drives a model through one case at a time |
 | A foreign agent | Whoever runs it | Takes the same A2A message and uses the same `vexplain-mcp` |
+| A person's own agent | The person | Takes a case through `vexplain-mcp`, where the profile leaves the cases to people |
 | Advisories server | A Deployment of its own, registered as an MCPServer | Fetches advisory pages from an allowlist of domains |
 | Hub API server | As today | Serves evidence and results, and now the ledger |
 
@@ -239,9 +246,12 @@ metadata:
   namespace: soc
 spec:
   playbookRef: {name: container-cves}
-  matchConditions:
-  - name: this-cve
-    expression: case.finding.vulnerabilityID == "CVE-2026-0001"
+  resultSelector:                               # the results that it reads; without it, all of the playbook's
+    matchLabels:
+      finding.vexplain.bedag.ch/vulnerabilityID: CVE-2026-0001
+  matchConditions:                              # narrow the cases that these results make
+  - name: in-many-places
+    expression: case.results.resources > 10
   trigger:
     type: Once                                  # Once | Schedule | Continuous
   state: Enabled                                # Enabled | Disabled
@@ -254,8 +264,9 @@ spec:
   however many workloads run the subject. A playbook without a findings line has one case per subject.
 - **A case is open** while at least one of its results is warn, other than a warn that the engine holds open for
   missing or stale evidence, which says so in its property `missingEvidence` ([data plane](data-plane.md), section 6.4).
-- **An Investigation selects** the open cases of its playbook that match the playbook's `matchConditions` and its own.
-  RBAC on Investigations decides who may spend tokens.
+- **An Investigation selects** the open cases of its playbook that have a result which its `resultSelector` picks, where
+  it has one, and that match the playbook's `matchConditions` and its own. The selector is what keeps a look fast in a
+  big fleet ([the SOC's casework](soc-casework.md), section 7.1). RBAC on Investigations decides who may spend tokens.
 - **A selected case is handed to the agent** when it has no Assessment for its current evidence. So a case is judged
   again only after its evidence changed or its Assessment was deleted.
 - **A case waits while its evidence isn't there** **[call]**: while one of its `include` records is missing or stale,
@@ -272,8 +283,8 @@ spec:
   `Continuous` keeps selecting as cases open.
 - **`context`** is a person's note for the agent, at most 4096 characters and immutable. It directs the investigation and
   is never proof.
-- **Stopping:** setting `state: Disabled`, or deleting the Investigation, stops its hand-outs and cancels the running
-  cases that no other enabled Investigation selects.
+- **Stopping:** setting `state: Disabled`, or deleting the Investigation, stops its hand-outs and cancels its running
+  cases. Another enabled Investigation that selects such a case hands it out anew.
 - **Status:** kstatus conditions and `observedGeneration`; `startTime`, `completionTime`, `lastScheduleTime`;
   `cases` with `matched`, `queued`, `running`, `judged`, `reused` and `charged`; `impact`, the resources, namespaces
   and clusters behind the matched cases, which costs no tokens; and `usage`, the `inputTokens` and `outputTokens` of
@@ -399,7 +410,8 @@ status:
   assessments: {selected: 212, inForce: 209, overruled: 0}
 ```
 
-- **A person writes a Verdict; the hub never does.** Who may is RBAC's, and who did is in the API server's audit log.
+- **A person writes a Verdict; the hub never does.** Who may is RBAC's. Who did is in the API server's audit log, and
+  the Verdict itself names its author ([the SOC's casework](soc-casework.md), section 6.4).
   A policy that decides for a person would write the same object; V1 has none.
 - **One Verdict covers every Assessment that its selector matches,** one or thousands, and also those that match
   later. That is how one decision about a vulnerability covers the fleet, and why a selector should be as narrow as
@@ -645,8 +657,8 @@ spec:
 ```
 
 - **A finding on hold** reads warn, with `triage.state: AwaitingVerdict` and what the agent proposes.
-- **Who decided** is `triage.decided-by` and, for a person, `triage.verdict`. A Verdict names no person; the API
-  server's audit log keeps who wrote it **[call]**. A team that wants a name in its reports writes it among the
+- **Who decided** is `triage.decided-by` and, for a person, `triage.verdict`. A report names no person **[call]**: the
+  Verdict does, where the SOC reads it (section 9). A team that wants a name in its reports writes it among the
   Verdict's properties, such as `author: SOC team`, as OpenVEX's `author` names who made a statement.
 
 ### 10.6 No loop
@@ -685,8 +697,9 @@ spec:
 
 ## 11. `vexplain-mcp`
 
-`vexplain-mcp` speaks MCP over HTTPS, in the protocol's stateless form, and keeps no state of its own: everything it
-knows is in the Kubernetes API and the hub API server. V1 runs one replica, as the owner accepted on 2026-12-07: it
+`vexplain-mcp` speaks MCP over HTTPS, in the protocol's stateless form, and keeps no state of its own but the sessions
+of people's clients that speak an older protocol, and for ten minutes what a person's yes led to: everything else that
+it knows is in the Kubernetes API and the hub API server. V1 runs one replica, as the owner accepted on 2026-12-07: it
 lets one call of a run through at a time with a lock in its process. More replicas, for availability, come once the
 calls of a run are serialised across replicas, by a lease per run or by sending each run's calls to one replica.
 
@@ -696,13 +709,13 @@ It has one endpoint, `/mcp`, as MCP servers usually do. Every call carries a tok
 | Caller | Gets |
 |---|---|
 | A runner | The case tools below, and the tools of its profile's MCP servers, for the cases that were handed to it |
-| A person, or a person's assistant | A read-only view: open findings, evidence, Assessments, Verdicts and a case's ledger, with records and ledger entries shown without the fields that a type withholds, as the agent sees them; kubectl shows them whole. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. Never the MCP servers' tools, whose credentials aren't the caller's |
+| A person, or a person's assistant | What [the SOC's casework](soc-casework.md) describes: looking up cases, evidence, Assessments, Verdicts and a case's ledger; starting and stopping Investigations, and deciding, once the person said yes in their client; and the case tools, with the MCP servers' tools, for a case that they took. Records and ledger entries come without the fields that a type withholds, as the agent sees them; kubectl shows them whole. Each tool checks the caller's rights with a SubjectAccessReview, then reads with `vexplain-mcp`'s own account **[call]**. What it writes, it writes in the person's name |
 
 **Every case tool names its case,** by the handle that the A2A message gave: the Assessment's name, the first eight hex
 digits of its UID and the attempt, in one string, `<name>.<uid>.<attempt>`, so that an Assessment that is deleted and
 created again never shares a handle with the old one. A hand-out takes an attempt above every attempt that the case's
 ledger holds. vexplain's runner sets that argument itself, so its model never chooses a case. `vexplain-mcp` takes a call only when the case is running, the call belongs to its current
-hand-out, the deadline hasn't passed and the caller is that case's runner **[call]**.
+hand-out, the deadline hasn't passed and the caller is that case's runner **[call]**, or the person who took it.
 
 | Tool | Does |
 |---|---|
@@ -803,6 +816,8 @@ the check of a proposal reads it, and a reviewer reads it to see what a proposal
   record that is larger without its details can't be given to a case, and a tool's answer that is larger is an error.
 - **Entries are written once.** `vexplain-mcp` alone may create them, and nobody may change them. RBAC decides who
   reads them.
+- **The run of a person's agent starts with an entry that says who took the case** ([the SOC's
+  casework](soc-casework.md), section 9).
 - **A run's last entry is its submission,** and that is how vexplain knows that a runner is done. The triage
   controller watches the hub API server for submissions, as it watches results, and reads the outcome from there. So
   the ledger is the one source for how a run ended, whatever the runner reports.
@@ -824,7 +839,7 @@ metadata:
   name: default
 spec:
   runner:
-    type: Builtin                               # Builtin | External
+    type: Builtin                               # Builtin | External | Interactive
     builtin:
       modelRef: {name: default}
     # external:
@@ -873,8 +888,9 @@ spec:
 - **A case handed out again is a new attempt.** `vexplain-mcp` takes calls for the current attempt alone, so a runner
   that was given up on can no longer submit.
 - **The deadline and the concurrency are the hub's,** and hold for every runner. The triage controller hands out at
-  most `maxConcurrentCases` of a profile at a time; the rest wait as `Queued`, and a case's deadline starts when it
-  is handed out. Steps, tokens and compaction are the runner's own.
+  most `maxConcurrentCases` of a profile at a time, or of each person where the cases go to people's own agents; the
+  rest wait as `Queued`, and a case's deadline starts when it is handed out. Steps, tokens and compaction are the
+  runner's own.
 - **The agent can be disabled:** `OperatorConfig.spec.agent.state: Disabled` stops every hand-out, cancels the running
   cases and makes `vexplain-mcp` refuse case calls. Investigations report the reason `AgentDisabled`, and still count
   what they match.
@@ -900,6 +916,10 @@ V1 is built as the standards say, and tested against a stand-in agent. Two thing
 which waits for the owner's word after the build: which identity such an agent presents to `vexplain-mcp`, and whether
 its model names its case reliably, since there the model fills in the case's name. `vexplain-mcp` holds either way: a
 proposal can cite only its own case's ledger.
+
+**A person's own agent** works the cases of a profile whose runner is `Interactive`. The triage controller sends such a
+case to nobody: it stays in its queue, and the first agent that takes it through `vexplain-mcp` has it until it
+submits, gives it back or runs out of the profile's time ([the SOC's casework](soc-casework.md), section 9).
 
 ## 15. MCP servers
 
@@ -944,7 +964,9 @@ server asks its callers for nothing, and with `addressArguments: [{tool: fetch, 
 - **The model's API key** is in a Secret labelled `vexplain.bedag.ch/llm-api-key: "true"`, which the runner alone
   reads.
 - **Tokens are ServiceAccount tokens** bound to an audience, checked with a TokenReview: for the runner's A2A endpoint
-  and for `vexplain-mcp`. No part stores a token. The manager sends its own token to an External runner's audience
+  and for `vexplain-mcp`. People can also sign in to `vexplain-mcp` at an identity provider that the admin names
+  ([the SOC's casework](soc-casework.md), section 4). No part stores a token. The manager sends its own token to an
+  External runner's audience
   only when that token can't act as the manager elsewhere: the audiences `vexplain-mcp` and `vexplain-agent` are
   refused, and so is one that the API server itself takes, which a TokenReview without audiences tells before the
   token is first sent. A refused audience keeps the profile's cases waiting, with the reason in their `Ready` message.
@@ -966,7 +988,7 @@ A field takes a name that its readers already know, wherever one exists.
 | Fields | From |
 |---|---|
 | `matchConditions` with `name` and `expression`; `validations` with `expression` and `message` | Kubernetes' ValidatingAdmissionPolicy |
-| `assessmentSelector` with `matchLabels` and `matchExpressions` | Kubernetes' label selector |
+| `assessmentSelector` and `resultSelector`, with `matchLabels` and `matchExpressions` | Kubernetes' label selector |
 | `configMapKeyRef`, `secretKeyRef`, and `headersFrom` with `valueFrom` | A container's `env` in Kubernetes |
 | `caBundle` | Kubernetes' webhook and APIService configuration |
 | `schedule`, `startTime`, `completionTime`, `lastScheduleTime` | Kubernetes' Job and CronJob |
@@ -1088,6 +1110,10 @@ Its revision of 2026-12-13, the way back into reports (section 10), changes thes
 - **`AGENTS.md`, [`docs/triage.md`](../triage.md) and the samples:** the triage collector, its Collector in the hub's
   install, and the triage rule in the sample playbook, with the guide's warning against listing the triage type under
   `triage.evidence.include`.
+
+Its revision of 2026-12-17, what people do through `vexplain-mcp` ([the SOC's casework](soc-casework.md)), changes
+decisions [0015](../decisions/0015-mcp-deployment-and-collector-boundary.md) and
+[0016](../decisions/0016-a2a-dispatch-for-triage.md), which gain a note in their status line.
 
 The owner ruled on the agent before V1. Those rulings bind nothing by themselves in V1, and they are still the
 owner's last word on their questions. This design departs from them here:

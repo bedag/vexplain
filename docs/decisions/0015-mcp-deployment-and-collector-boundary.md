@@ -1,6 +1,8 @@
 # 0015 One MCP server, `vexplain-mcp`, is the agent's only way to evidence and tools
 
-- **Status:** Accepted on 2026-12-04, with the triage plane's design.
+- **Status:** Accepted on 2026-12-04, with the triage plane's design. [0032](0032-people-write-as-themselves.md) and
+  [0042](0042-a-persons-agent-works-a-case.md), accepted on 2026-12-17, change its last point: a person also writes, in
+  their own name, and gets the case tools and the MCP servers' tools for a case that they took.
 - **Design:** [triage plane](../design/triage-plane.md), sections 3, 11 and 15.
 
 ## Context
