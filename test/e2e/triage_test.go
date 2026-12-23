@@ -108,11 +108,13 @@ const (
 	argURL         = "url"
 	argValue       = "value"
 	argOutcome     = "outcome"
+	argReason      = "reason"
 	argName        = "name"
 	argCase        = "case"
 	argPlaybook    = "playbook"
 	argNamespace   = "namespace"
 	findCases      = "find_cases"
+	recordVerdict  = "record_verdict"
 	// The sample rules and playbook of container CVEs, as an admin applies them, the playbook's triage rule, and the
 	// label of the namespaces that the playbook matches.
 	sampleRules    = "config/samples/config_v1alpha1_rule.yaml"
@@ -367,6 +369,14 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		Expect(answer).To(ContainSubstring(`"cannotTell"`))
 		Expect(found.Playbooks).To(ContainElement(HaveField("Groups", ContainElement(
 			And(HaveField("State", stateDecided), HaveField("Verdict", "e2e-triage-pass"))))), answer)
+
+		By("refusing that reviewer a Verdict of their own, with the name of the role that they lack")
+		refusal, err := reviewer(ctx).CallTool(ctx, &mcp.CallToolParams{Name: recordVerdict, Arguments: map[string]any{
+			"assessments": []string{a.Name}, argOutcome: proposedPass, argReason: "Checked."}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(refusal.IsError).To(BeTrue(), textOf(refusal))
+		Expect(textOf(refusal)).To(And(HavePrefix("You may not create verdicts.triage.vexplain.bedag.ch"),
+			ContainSubstring("soc-decider (vexplain-soc-decider as vexplain installs it)")))
 	})
 
 	It("counts what a run used of its model, and the calls of its tools", func() {
@@ -657,8 +667,8 @@ spec:
 			Written bool
 			Name    string
 		}
-		answer := calledIn(ctx, session, "record_verdict", map[string]any{argValue: pass, argPlaybook: sampleCVEs,
-			"proposal": proposedPass, argOutcome: proposedPass, "reason": fixed})
+		answer := calledIn(ctx, session, recordVerdict, map[string]any{argValue: pass, argPlaybook: sampleCVEs,
+			"proposal": proposedPass, argOutcome: proposedPass, argReason: fixed})
 		Expect(json.Unmarshal([]byte(answer), &recorded)).To(Succeed(), answer)
 		Expect(recorded.Written).To(BeTrue(), answer)
 		Expect(*asked).To(ConsistOf(HavePrefix("Confirm the agent's Pass for 1 case of " + pass + " on ")))
@@ -1028,8 +1038,8 @@ spec:
 
 			By("confirming the pass with record_verdict, which the report of the image's Deployment then shows")
 			fixed := "Checked against the distribution's advisory, which names the installed version as fixed."
-			answer = calledIn(ctx, session, "record_verdict", map[string]any{argValue: vuln, argPlaybook: triagePeople,
-				"proposal": proposedPass, argOutcome: proposedPass, "reason": fixed})
+			answer = calledIn(ctx, session, recordVerdict, map[string]any{argValue: vuln, argPlaybook: triagePeople,
+				"proposal": proposedPass, argOutcome: proposedPass, argReason: fixed})
 			var recorded struct {
 				Written bool
 				Name    string
@@ -1333,17 +1343,19 @@ func peopleRead(ctx context.Context, name string) string {
 
 // peopleCall calls a people's tool of vexplain-mcp as the ServiceAccount e2e-reviewer and returns the answer's text.
 func peopleCall(ctx context.Context, tool string, args map[string]any) string {
+	return calledIn(ctx, reviewer(ctx), tool, args)
+}
+
+// reviewer connects to vexplain-mcp as the ServiceAccount e2e-reviewer, whom the suite gives soc-reader alone, until
+// the spec ends.
+func reviewer(ctx context.Context) *mcp.ClientSession {
 	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", hubNamespace,
 		"--audience", identity.AudienceMCP))
 	Expect(err).NotTo(HaveOccurred())
 	session, err := mcpConnect(ctx, mcpTransport(ctx), forwardTo(mcpName, 443), strings.TrimSpace(token), nil)
 	Expect(err).NotTo(HaveOccurred())
-	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-	Expect(err).NotTo(HaveOccurred())
-	text := textOf(result)
-	Expect(result.IsError).To(BeFalse(), text)
-	return text
+	DeferCleanup(func() { _ = session.Close() })
+	return session
 }
 
 // mcpTransport returns a transport that checks vexplain-mcp's certificate against vexplain's authority, as the

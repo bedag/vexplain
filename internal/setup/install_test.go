@@ -1036,6 +1036,23 @@ func TestTheHubInstallsShipThePeoplesRoles(t *testing.T) {
 	}
 }
 
+// The sample of the SOC's bindings binds the three roles that a hub's install ships for people, under the install's
+// names: the investigator's in the namespace of the Investigations, the others for the cluster.
+func TestTheSampleOfTheSOCsBindingsBindsTheInstallsRoles(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "samples", "rbac_v1_soc_bindings.yaml"))
+	require.NoError(t, err)
+	hub, bound := render(t, installHub), map[string]string{}
+	for doc := range strings.SplitSeq(string(raw), "\n---\n") {
+		var binding rbacv1.RoleBinding
+		require.NoError(t, yaml.UnmarshalStrict([]byte(doc), &binding))
+		require.Equal(t, binding.Kind == kindRoleBinding, binding.Namespace != "", binding.Name)
+		require.Contains(t, hub, binding.RoleRef.Kind+"/"+binding.RoleRef.Name)
+		bound[binding.RoleRef.Name] = binding.Kind
+	}
+	require.Equal(t, map[string]string{"vexplain-hub-soc-reader": kindClusterRoleBinding,
+		"vexplain-soc-investigator": kindRoleBinding, "vexplain-soc-decider": kindClusterRoleBinding}, bound)
+}
+
 // actsForPeopleFile is the component's ClusterRole, relative to config/rbac as rolesIn reads it.
 const actsForPeopleFile = "../components/mcp-acts-for-people/clusterrole.yaml"
 

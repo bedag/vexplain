@@ -225,7 +225,8 @@ func startAPIServer() error {
 		*config = user.Config()
 	}
 	for _, file := range []string{"components/mcp-acts-for-people/clusterrole.yaml",
-		"components/mcp-acts-for-people/clusterrolebinding.yaml", "mcp/people-roles.yaml", "mcp/author.yaml"} {
+		"components/mcp-acts-for-people/clusterrolebinding.yaml", "apiserver/hub/roles.yaml", "mcp/people-roles.yaml",
+		"mcp/author.yaml"} {
 		if err := applyFile(cluster.api, file); err != nil {
 			return err
 		}

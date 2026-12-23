@@ -41,9 +41,9 @@ flowchart LR
 vexplain binds no role for Investigations, Verdicts or Assessments: grant them as your organisation decides. It ships
 `vexplain-hub-soc-reader`, which reads them, and `vexplain-soc-investigator` and `vexplain-soc-decider`, which write
 them, with kubectl or, once [`vexplain-mcp` acts for people](#let-vexplain-mcp-act-for-people), through it in the
-person's name. Whoever may create Investigations in a
-namespace decides who spends tokens there, and whoever may create Verdicts decides what counts. The audit log of the
-API server says who did, and each Investigation and Verdict names its author.
+person's name. A [sample](../config/samples/rbac_v1_soc_bindings.yaml) binds all three to one group. Whoever may create
+Investigations in a namespace decides who spends tokens there, and whoever may create Verdicts decides what counts. The
+audit log of the API server says who did, and each Investigation and Verdict names its author.
 
 - **What an analyst's agent reads, its provider gets.** Through `vexplain-mcp`, that is whatever the analyst may read,
   in every playbook, with a `triage` section or without, so binding `vexplain-hub-soc-reader` decides both. What the
@@ -885,8 +885,11 @@ and says why. Every caller is given all of these tools, and while a profile of t
 that [work a case with their own agent](#work-cases-with-your-own-agent). `get_investigation` reads as the others do.
 `start_investigation`, `stop_investigation`, `record_verdict` and `withdraw_verdict` write in a person's name only once
 an admin
-[lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer with the manifest and
-the command that applies it, and write nothing.
+[lets `vexplain-mcp` act for people](#let-vexplain-mcp-act-for-people); until then they answer a caller who has the
+right with the manifest and the command that applies it, and write nothing.
+
+A caller who lacks a right that a tool needs learns which one, and vexplain's role for it, by the name that the default
+install gives the role: `vexplain-mcp` can't know the roles that a site made of its own.
 
 `get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
@@ -997,7 +1000,7 @@ answer holds the manifest with the command that applies it.
 
 - **Bind the people's roles,** which no install binds: `vexplain-soc-investigator` to the SOC in the namespace of its
   Investigations, and `vexplain-soc-decider` to the SOC for the cluster. With `vexplain-hub-soc-reader`, a person
-  looks cases up, investigates and decides. Two roles keep who may spend tokens apart from who may decide:
+  looks cases up, investigates and decides. The [sample](../config/samples/rbac_v1_soc_bindings.yaml) binds the three:
 
   ```yaml
   apiVersion: rbac.authorization.k8s.io/v1
@@ -1013,7 +1016,18 @@ answer holds the manifest with the command that applies it.
   roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-soc-reader}
   subjects:
   - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata: {name: soc-deciders}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-soc-decider}
+  subjects:
+  - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
   ```
+
+- **For a second person on every decision,** bind `vexplain-soc-decider` to your leads alone. The others' proposals then
+  wait for them in `list_assessments` with `awaitingVerdict`, and the ledger says who worked each case. Without that,
+  whoever works a case may decide it, and the Verdict names them.
 
 - **Name a namespace for the Investigations** with `--investigation-namespace`, or let each call name one: the setting
   is empty by default, and a call without a namespace is then refused.

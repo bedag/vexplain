@@ -132,19 +132,11 @@ func (s *Server) takingTools() []personTool {
 
 // mayWork returns nil when the caller may do all that working a case of an Investigation in the namespace takes: create
 // Investigations there, as the one that handed the case out was, and list the hub's evidence and its results, since the
-// agent reads whatever the case holds and what its results say. A refusal names each right that the caller lacks, and
-// the namespace when told is.
+// agent reads whatever the case holds and what its results say. A refusal names the namespace when told is.
 func (s *Server) mayWork(ctx context.Context, who identity.Caller, namespace string, told bool) error {
-	missing, err := s.missing(ctx, who,
+	return s.mayAll(ctx, who, "working a case takes",
 		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace, untold: !told},
 		access{right: right{verbList, fleetGroup, evidences}}, access{right: right{verbList, fleetGroup, results}})
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return gateway.Refuse("the caller may not %s, which working a case takes", strings.Join(missing, " nor "))
-	}
-	return nil
 }
 
 // takeCase takes a case for the caller's agent and answers it once the triage controller handed it out. In order:

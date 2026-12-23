@@ -208,20 +208,6 @@ func (s *Server) namespaceOf(named string) (string, error) {
 	return "", gateway.Refuse("name the namespace of the Investigation: vexplain-mcp is set up with none")
 }
 
-// mayAll refuses, with every right that the caller lacks, unless the API server says that the caller may do all of
-// needs; what says why the tool needs them.
-func (s *Server) mayAll(ctx context.Context, who identity.Caller, what string, needs ...access) error {
-	missing, err := s.missing(ctx, who, needs...)
-	if err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return gateway.Refuse("the caller may not %s, which %s: nobody was asked, and nothing was written",
-			strings.Join(missing, " nor "), what)
-	}
-	return nil
-}
-
 // picked is what one Investigation that start_investigation writes picks, as its question counts it: the open cases
 // that go to the model, the cases settled or decided already, and the mean tokens of the playbook's judged runs.
 type picked struct {
@@ -262,7 +248,7 @@ func (s *Server) startInvestigation(ctx context.Context, call *mcp.CallToolReque
 	if err != nil {
 		return nil, err
 	}
-	if err := s.mayAll(ctx, who, "starting an Investigation needs",
+	if err := s.mayAll(ctx, who, "starting an Investigation needs"+nothingWritten,
 		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace},
 		// The question counts the namespace's Investigations of the same cases.
 		access{right: right{verbList, triageGroup, investigationsResource}, namespace: namespace},
@@ -771,7 +757,7 @@ func (s *Server) stopInvestigation(ctx context.Context, call *mcp.CallToolReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.mayAll(ctx, who, "stopping an Investigation needs",
+	if err := s.mayAll(ctx, who, "stopping an Investigation needs"+nothingWritten,
 		access{right: right{"patch", triageGroup, investigationsResource}, namespace: namespace, name: args.Name},
 		access{right: right{verbGet, triageGroup, investigationsResource}, namespace: namespace, name: args.Name},
 	); err != nil {

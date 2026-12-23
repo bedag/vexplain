@@ -293,7 +293,7 @@ func TestAPersonWithoutARightTakesNothing(t *testing.T) {
 				slices.Delete(slices.Clone(workRights), i, i+1)...)
 
 			text := refused(t, s.Session(t, aliceName, group), takeCase, theInvestigation())
-			require.Contains(t, text, "the caller may not "+named)
+			require.Contains(t, text, "You may not "+named)
 			require.NotContains(t, text, " nor ", "a right that the person holds isn't named")
 			for _, name := range []string{s.Assessment.Name, secondCase()} {
 				require.Empty(t, runOf(t, s, name), "no Start is written")

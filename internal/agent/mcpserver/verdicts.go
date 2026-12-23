@@ -126,8 +126,8 @@ func (s *Server) recordVerdict(ctx context.Context, call *mcp.CallToolRequest, w
 		return nil, gateway.Refuse("the reason is only spaces: give one")
 	}
 	// The question counts the cases' results, Assessments and Verdicts, also of named Assessments.
-	if err := s.mayAll(ctx, who, "recording a Verdict needs",
-		access{right: right{verbCreate, triageGroup, verdictsResource}},
+	if err := s.mayAll(ctx, who, "recording a Verdict needs"+nothingWritten,
+		access{right: decides},
 		access{right: right{verbList, triageGroup, assessments}}, access{right: right{verbList, fleetGroup, results}},
 		access{right: right{verbList, triageGroup, verdictsResource}},
 	); err != nil {
@@ -668,7 +668,7 @@ func (s *Server) withdrawCounts(ctx context.Context, v *triagev1alpha1.Verdict) 
 // by its UID and generation: an edit, or another Verdict under its name, asks again.
 func (s *Server) withdrawVerdict(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller,
 	args withdrawArgs) (any, error) {
-	if err := s.mayAll(ctx, who, "taking a Verdict back needs",
+	if err := s.mayAll(ctx, who, "taking a Verdict back needs"+nothingWritten,
 		access{right: right{"delete", triageGroup, verdictsResource}, name: args.Name},
 		// The question counts what counts without it.
 		access{right: right{verbList, triageGroup, verdictsResource}},

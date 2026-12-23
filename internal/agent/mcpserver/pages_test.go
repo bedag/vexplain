@@ -436,7 +436,7 @@ func TestAPageNeedsTheRightsOnTheRows(t *testing.T) {
 			}
 			session, args := s.Session(t, userOf(t)), map[string]any{argCursor: cursorOf(t, s)}
 			if tc.want != "" {
-				require.Contains(t, refused(t, session, findCases, args), "the caller may not "+tc.want)
+				require.Contains(t, refused(t, session, findCases, args), "You may not "+tc.want)
 				return
 			}
 			require.Eventually(t, func() bool { _, isError := call(t, session, findCases, args); return !isError }, wait, tick)
