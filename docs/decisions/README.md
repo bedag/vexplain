@@ -44,6 +44,8 @@ One short file per decision, numbered in order.
 | [0034](0034-investigations-pick-by-labels.md) | An Investigation picks its results by labels, and narrows them with CEL |
 | [0035](0035-counts-and-times-from-each-part.md) | vexplain tells Prometheus counts and times, each from the part that knows them |
 | [0036](0036-alerts-on-the-hub.md) | vexplain ships its alerts for the hub, and their main job is to say when the picture can't be trusted |
+| [0037](0037-dashboards-read-with-each-persons-token.md) | Dashboards read the hub with each person's own token, which the hub's cluster prefixes |
+| [0038](0038-dashboards-say-what-they-cant-speak-for.md) | vexplain ships five dashboards that ask the hub little, and say what they can't speak for |
 | [0039](0039-a-rule-says-how-soon-to-act.md) | A rule says how soon to act on a finding, in SSVC's four steps |
 | [0040](0040-a-vulnerability-follows-ssvc.md) | A vulnerability's urgency follows SSVC's table, and an unknown exposure counts as reached |
 | [0041](0041-one-label-for-what-needs-action.md) | The hub labels what needs action, by step, and only a changed fact or a decision takes it off |
