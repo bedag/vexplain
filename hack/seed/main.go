@@ -19,7 +19,7 @@ limitations under the License.
 // writes them, so that measurements and dashboards can run on data of a realistic size and spread. The vulnerability
 // IDs are public and stay; nothing else of the dump reaches the cluster.
 //
-//	go run ./hack/seed -results results.tsv [-messages messages.tsv] [-limit N] [-dry-run]
+//	go run ./hack/seed -results results.tsv [-messages messages.tsv] -salt <secret> [-limit N] [-dry-run]
 package main
 
 import (
@@ -29,6 +29,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -52,10 +53,13 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 )
 
+// salt, from -salt, is mixed into every invented digest and package ID. It must stay secret and out of the repository:
+// image digests are public, so anybody who knew the salt could hash them and learn which real images a dump's platform
+// runs. The same salt gives the same names, so a rerun meets AlreadyExists.
+var salt string
+
 const (
 	playbookName = "container-cves"
-	// salt keeps an invented digest or package ID from being a plain hash of the real one, which anybody could check.
-	salt = "vexplain-seed-sample"
 
 	propKnownExploited = "known-exploited"
 )
@@ -78,18 +82,24 @@ func main() {
 	workers := flag.Int("workers", 4, "how many Results are created at once; the hub lets 4 writes in at once")
 	limit := flag.Int("limit", 0, "seed the first N results only; 0 seeds all")
 	dryRun := flag.Bool("dry-run", false, "print the first three Results as JSON and write nothing")
+	saltFlag := flag.String("salt", "",
+		"secret that invents digests and IDs, kept with the dump; not needed with -dry-run")
 	flag.Parse()
 	if *results == "" {
 		fmt.Fprintln(os.Stderr, "seed: -results is required")
 		os.Exit(2)
 	}
-	if err := run(*results, *messages, *kubeconfig, *workers, *limit, *dryRun); err != nil {
+	if err := run(*results, *messages, *kubeconfig, *workers, *limit, *dryRun, *saltFlag); err != nil {
 		fmt.Fprintln(os.Stderr, "seed:", err)
 		os.Exit(1)
 	}
 }
 
-func run(resultsPath, messagesPath, kubeconfig string, workers, limit int, dryRun bool) error {
+func run(resultsPath, messagesPath, kubeconfig string, workers, limit int, dryRun bool, saltValue string) error {
+	if saltValue == "" && !dryRun {
+		return errors.New("-salt is required: a secret of your own, kept with the dump and out of the repository")
+	}
+	salt = saltValue
 	rows, skipped, err := load(resultsPath, messagesPath)
 	if err != nil {
 		return err

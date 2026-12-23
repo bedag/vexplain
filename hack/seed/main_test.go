@@ -56,6 +56,7 @@ func TestSeed(t *testing.T) {
 		t.Errorf("join: %+v, %+v", rows[0], rows[1])
 	}
 
+	salt = "test-salt"
 	n := newNames(rows)
 	got := n.result(rows[0], metav1.OwnerReference{Name: playbookName})
 	b, _ := json.Marshal(got)
@@ -81,5 +82,12 @@ func TestSeed(t *testing.T) {
 		if got.Labels[k] != v {
 			t.Errorf("label %s = %q; want %q", k, got.Labels[k], v)
 		}
+	}
+}
+
+func TestSaltRequired(t *testing.T) {
+	err := run("unused.tsv", "", "", 1, 0, false, "")
+	if err == nil || !strings.Contains(err.Error(), "-salt is required") {
+		t.Errorf("run without a salt = %v; want the salt refused", err)
 	}
 }
