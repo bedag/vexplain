@@ -282,7 +282,7 @@ Grafana's tokens would then get kubectl's prefix, or none, and the prefix is wha
   the expression, and the claim must not be one that the person or an editor of a dashboard can choose, so check it
   with care.
 
-A sketch of the second way (it has not been tried on kind):
+The second way, as it was tried on kind:
 
 ```yaml
 apiVersion: apiserver.config.k8s.io/v1
@@ -299,9 +299,10 @@ jwt:
         + claims.preferred_username
     groups:
       expression: >-
+        !has(claims.groups) ? [] :
         (has(claims.azp) && claims.azp == 'kubectl')
-        ? claims.groups.filter(g, !g.startsWith('grafana:'))
-        : claims.groups.map(g, 'grafana:' + g)
+        ? dyn(claims.groups).filter(g, !g.startsWith('grafana:'))
+        : dyn(claims.groups).map(g, 'grafana:' + g)
   userValidationRules:
   - expression: "!user.username.startsWith('system:')"
     message: "names that start with system: are not for tokens of the identity provider"
@@ -309,10 +310,12 @@ jwt:
     message: "groups that start with system: are not for tokens of the identity provider"
 ```
 
-In this sketch kubectl's branch keeps what its `--oidc-*` flags gave: with no username prefix set, the flags put the
-issuer's URL and `#` before a name taken from a claim other than `email`, and no prefix before groups. Use the prefixes
-of your flags, so that the existing bindings to users go on working. It drops groups that start with `grafana:`, so a
-kubectl token can't claim Grafana's group, and the rules refuse any `system:` name or group from the identity provider.
+The kube-apiserver types each claim as `any`, which a list's `filter` and `map` refuse, so `dyn()` comes first, and a
+token without groups gets none rather than failing the expression. Kubectl's branch keeps what its `--oidc-*` flags
+gave: with no username prefix set, the flags put the issuer's URL and `#` before a name taken from a claim other than
+`email`, and no prefix before groups. Use the prefixes of your flags, so that the existing bindings to users go on
+working. It drops groups that start with `grafana:`, so a kubectl token can't claim Grafana's group, and the rules
+refuse any `system:` name or group from the identity provider.
 
 Either way, check it with `kubectl auth whoami`, using a token of Grafana's client, such as with `--token`: the name and
 the groups must start with `grafana:`. Check the other way too: a token of kubectl's client must carry no `grafana:`

@@ -17,6 +17,7 @@ limitations under the License.
 package hack
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +26,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	apiserverapi "k8s.io/apiserver/pkg/apis/apiserver"
+	"k8s.io/apiserver/pkg/apis/apiserver/install"
+	"k8s.io/apiserver/pkg/apis/apiserver/validation"
+	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
 	"sigs.k8s.io/yaml"
 )
 
@@ -108,4 +115,35 @@ func TestTheGuideHasASectionForEachAlert(t *testing.T) {
 		}
 	}
 	require.NotZero(t, alerts, "no alert was found, and the guide would pass for nothing")
+}
+
+// yamlBlock finds a fenced YAML block of a guide.
+var yamlBlock = regexp.MustCompile("(?s)```yaml\n(.*?)```")
+
+// TestTheGuidesAuthenticationFilesLoad checks that every AuthenticationConfiguration that a guide shows is one that the
+// kube-apiserver loads: one that it refuses, such as for a CEL expression that doesn't compile, it only logs, and it
+// keeps the file that it had.
+func TestTheGuidesAuthenticationFilesLoad(t *testing.T) {
+	scheme := runtime.NewScheme()
+	install.Install(scheme)
+	decoder := serializer.NewCodecFactory(scheme, serializer.EnableStrict).UniversalDecoder()
+	files := 0
+	for _, guide := range []string{"../docs/fleet-view.md"} {
+		text, err := os.ReadFile(guide)
+		require.NoError(t, err)
+		for _, block := range yamlBlock.FindAllSubmatch(text, -1) {
+			for doc := range bytes.SplitSeq(block[1], []byte("\n---\n")) {
+				if !bytes.Contains(doc, []byte("kind: AuthenticationConfiguration")) {
+					continue
+				}
+				files++
+				var c apiserverapi.AuthenticationConfiguration
+				_, _, err := decoder.Decode(doc, nil, &c)
+				require.NoError(t, err, "%s:\n%s", guide, doc)
+				require.Empty(t, validation.ValidateAuthenticationConfiguration(authenticationcel.NewDefaultCompiler(), &c,
+					nil), "%s:\n%s", guide, doc)
+			}
+		}
+	}
+	require.NotZero(t, files, "no AuthenticationConfiguration was found, and the test would pass for nothing")
 }
