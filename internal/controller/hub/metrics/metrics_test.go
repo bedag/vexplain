@@ -1,0 +1,272 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package metrics_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/controller/hub"
+	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+	hubmetrics "github.com/bedag/vexplain/internal/controller/hub/metrics"
+)
+
+func scheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	s := runtime.NewScheme()
+	require.NoError(t, configv1alpha1.AddToScheme(s))
+	require.NoError(t, triagev1alpha1.AddToScheme(s))
+	return s
+}
+
+// gather returns the series of name that m tells, by their labels, through a pedantic registry.
+func gather(t *testing.T, c prometheus.Collector, name string) map[string]float64 {
+	t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	require.NoError(t, reg.Register(c))
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	return series(families, name)
+}
+
+func series(families []*dto.MetricFamily, name string) map[string]float64 {
+	out := map[string]float64{}
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.Metric {
+			var key strings.Builder
+			for _, l := range m.Label {
+				key.WriteString(l.GetName() + "=" + l.GetValue() + ",")
+			}
+			out[key.String()] = m.Gauge.GetValue()
+		}
+	}
+	return out
+}
+
+func ready(status metav1.ConditionStatus, observed int64) (*int64, []metav1.Condition) {
+	return ptr.To(observed), []metav1.Condition{{Type: "Ready", Status: status}}
+}
+
+func meta(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Generation: 2} }
+
+// states are the objects of each kind: Ready at its generation, not Ready, without a condition, Ready at the one
+// before.
+var states = map[string]float64{"ok": 1, "bad": 0, "none": 0, "old": 0}
+
+func TestReadyIsOneForWhatIsInEffect(t *testing.T) {
+	// Each kind has an object that is Ready at its generation, one that is not Ready, one without a condition and one
+	// that is Ready for the generation before.
+	objs := make([]client.Object, 0, 21)
+	for n := range states {
+		var gen *int64
+		var conds []metav1.Condition
+		switch n {
+		case "ok":
+			gen, conds = ready(metav1.ConditionTrue, 2)
+		case "old":
+			gen, conds = ready(metav1.ConditionTrue, 1)
+		case "bad":
+			gen, conds = ready(metav1.ConditionFalse, 2)
+		}
+		objs = append(objs,
+			&configv1alpha1.Spoke{ObjectMeta: meta(n),
+				Status: configv1alpha1.SpokeStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1alpha1.Rule{ObjectMeta: meta(n),
+				Status: configv1alpha1.RuleStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1alpha1.Playbook{ObjectMeta: meta(n),
+				Status: configv1alpha1.PlaybookStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1alpha1.ModelConfig{ObjectMeta: meta(n),
+				Status: configv1alpha1.ModelConfigStatus{ObservedGeneration: gen, Conditions: conds}},
+			&configv1alpha1.MCPServer{ObjectMeta: meta(n),
+				Status: configv1alpha1.MCPServerStatus{ObservedGeneration: gen, Conditions: conds}},
+		)
+	}
+	objs = append(objs, &configv1alpha1.AgentProfile{ObjectMeta: meta("default")})
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(objs...).Build()
+
+	got := gather(t, hubmetrics.New(hubmetrics.Options{Reader: r}), "vexplain_ready")
+	want := map[string]float64{}
+	for _, k := range []string{"Rule", "Playbook", "ModelConfig", "MCPServer"} {
+		for n, v := range states {
+			want["cluster=,kind="+k+",name="+n+","] = v
+		}
+	}
+	for n, v := range states {
+		want["cluster="+n+",kind=Spoke,name="+n+","] = v
+	}
+	require.Equal(t, want, got)
+}
+
+func assessment(name, playbook, reason string, completed *time.Time) *triagev1alpha1.Assessment {
+	a := &triagev1alpha1.Assessment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "team-a"}}
+	a.Spec.PlaybookRef.Name = playbook
+	a.Status.Conditions = []metav1.Condition{{Type: triagev1alpha1.ConditionInForce, Reason: reason}}
+	if completed != nil {
+		a.Status.CompletionTime = &metav1.Time{Time: *completed}
+	}
+	return a
+}
+
+func TestAVerdictIsAwaitedSinceTheOldestProposal(t *testing.T) {
+	early, late := time.Unix(1000, 0), time.Unix(2000, 0)
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(
+		assessment("late", "container-cves", triagev1alpha1.ReasonAwaitingVerdict, &late),
+		assessment("early", "container-cves", triagev1alpha1.ReasonAwaitingVerdict, &early),
+		assessment("fail", "other", triagev1alpha1.ReasonProposedFail, &early),
+		assessment("decided", "other", triagev1alpha1.ReasonVerdict, &early),
+		assessment("running", "other", triagev1alpha1.ReasonAwaitingVerdict, nil),
+	).Build()
+
+	got := gather(t, hubmetrics.New(hubmetrics.Options{Reader: r}), "vexplain_verdict_awaited_since_timestamp_seconds")
+	require.Equal(t, map[string]float64{"playbook=container-cves,": 1000}, got)
+}
+
+type failingList struct {
+	client.Reader
+}
+
+func (f failingList) List(ctx context.Context, l client.ObjectList, o ...client.ListOption) error {
+	if _, ok := l.(*configv1alpha1.MCPServerList); ok {
+		return errors.New("not synced")
+	}
+	return f.Reader.List(ctx, l, o...)
+}
+
+func TestAScrapeTellsWhatItCan(t *testing.T) {
+	gen, conds := ready(metav1.ConditionTrue, 2)
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(
+		&configv1alpha1.Rule{ObjectMeta: meta("r"),
+			Status: configv1alpha1.RuleStatus{ObservedGeneration: gen, Conditions: conds}},
+		&configv1alpha1.MCPServer{ObjectMeta: meta("m"),
+			Status: configv1alpha1.MCPServerStatus{ObservedGeneration: gen, Conditions: conds}},
+	).Build()
+
+	got := gather(t, hubmetrics.New(hubmetrics.Options{Reader: failingList{Reader: r}}), "vexplain_ready")
+	require.Equal(t, map[string]float64{"cluster=,kind=Rule,name=r,": 1}, got)
+}
+
+func TestTheMetricsAreTheLeadersAlone(t *testing.T) {
+	has := func() bool {
+		families, err := ctrlmetrics.Registry.Gather()
+		require.NoError(t, err)
+		for _, f := range families {
+			if f.GetName() == "vexplain_ready" {
+				return true
+			}
+		}
+		return false
+	}
+	// One object makes the series exist.
+	r := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(&configv1alpha1.Rule{ObjectMeta: meta("r")}).Build()
+	m := hubmetrics.New(hubmetrics.Options{Reader: r})
+	require.True(t, m.NeedLeaderElection())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- m.Start(ctx) }()
+	require.Eventually(t, has, 5*time.Second, 10*time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+	require.False(t, has())
+}
+
+func TestACollectorIsToldOnceForEachCluster(t *testing.T) {
+	reg := clusters.NewRegistry()
+	spoke := configv1alpha1.CollectorRoleSpoke
+	c := func(refused int64) *configv1alpha1.Collector {
+		gen, conds := ready(metav1.ConditionTrue, 2)
+		return &configv1alpha1.Collector{ObjectMeta: meta("workloads"), Status: configv1alpha1.CollectorStatus{
+			ObservedGeneration: gen, Conditions: conds,
+			Refusals: []configv1alpha1.RefusedType{{Type: "t", Count: refused, LastReason: "TooLarge"}}}}
+	}
+	reg.SetCollector("cluster-a", spoke, "workloads", c(3))
+	reg.SetCollector("cluster-b", spoke, "workloads", c(0))
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(), Registry: reg})
+
+	require.Equal(t, map[string]float64{"cluster=cluster-a,kind=Collector,name=workloads,": 1,
+		"cluster=cluster-b,kind=Collector,name=workloads,": 1}, gather(t, m, "vexplain_ready"))
+	require.Equal(t, map[string]float64{"cluster=cluster-a,name=workloads,": 3, "cluster=cluster-b,name=workloads,": 0},
+		counters(t, m, "vexplain_records_refused_total"))
+}
+
+// counters is gather for counters.
+func counters(t *testing.T, c prometheus.Collector, name string) map[string]float64 {
+	t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	require.NoError(t, reg.Register(c))
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	out := map[string]float64{}
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.Metric {
+			var key strings.Builder
+			for _, l := range m.Label {
+				key.WriteString(l.GetName() + "=" + l.GetValue() + ",")
+			}
+			out[key.String()] = m.Counter.GetValue()
+		}
+	}
+	return out
+}
+
+// A replica that waited for days as the standby knows each collector's last renewal from days ago, and tells its own
+// start instead: no alert says that everything has been old for days.
+func TestTheTimesBeginWithTheLeader(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	renewed := start.Add(-72 * time.Hour)
+	beats := []hub.Beat{{Cluster: "cluster-a", Collector: "workloads", Time: renewed},
+		{Cluster: "cluster-a", Collector: "unsaid"}}
+	m := hubmetrics.New(hubmetrics.Options{Reader: fake.NewClientBuilder().WithScheme(scheme(t)).Build(),
+		Beats: func() []hub.Beat { return beats }, Now: func() time.Time { return start }})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- m.Start(ctx) }()
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	const name = "vexplain_up_to_date_timestamp_seconds"
+	const key = "cluster=cluster-a,name=%s,part=collector,"
+	told := func() map[string]float64 { return gather(t, m, name) }
+	// Both series exist before Start stores the start, with the raw times: wait for the told value itself.
+	require.Eventually(t, func() bool { return told()[fmt.Sprintf(key, "workloads")] == float64(start.Unix()) },
+		5*time.Second, 10*time.Millisecond)
+	require.Equal(t, map[string]float64{fmt.Sprintf(key, "workloads"): float64(start.Unix()),
+		fmt.Sprintf(key, "unsaid"): float64(start.Unix())}, told())
+
+	next := start.Add(time.Minute)
+	beats[0].Time = next
+	require.Equal(t, float64(next.Unix()), told()[fmt.Sprintf(key, "workloads")])
+}

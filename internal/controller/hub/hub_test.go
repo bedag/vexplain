@@ -587,6 +587,42 @@ func TestTheCatalogFollowsAHeartbeatsRoles(t *testing.T) {
 	require.False(t, typed)
 }
 
+// A beat tells the collector's last sign of life from its heartbeat alone: the cluster is the heartbeat's own, also for
+// the hub's own collectors, which Options.Beat tells as "".
+func TestABeatIsTheLastSignOfLife(t *testing.T) {
+	config, _ := serveHub(t)
+	h := idleHub(t, config, Options{})
+	events := h.heartbeatEvents(t.Context())
+	made := time.Now().Add(-time.Hour).Truncate(time.Second)
+	newBeat := func(name string, streams ...configv1alpha1.CollectorStream) *fleetv1alpha1.CollectorHeartbeat {
+		b := rbacHeartbeat()
+		b.Name, b.Collector, b.Streams = fleetv1alpha1.HeartbeatName(clusterA, name), name, streams
+		b.Labels = map[string]string{fleetv1alpha1.LabelRole: string(configv1alpha1.CollectorRoleHub)}
+		b.CreationTimestamp = metav1.NewTime(made)
+		return b
+	}
+	stream := func(role configv1alpha1.CollectorRole, renewed time.Time) configv1alpha1.CollectorStream {
+		return configv1alpha1.CollectorStream{Role: role, State: configv1alpha1.CollectorStreamLive,
+			Since: metav1.NewTime(renewed), RenewTime: metav1.NewTime(renewed)}
+	}
+	early, late := made.Add(10*time.Minute), made.Add(20*time.Minute)
+	spoke, hubRole := configv1alpha1.CollectorRoleSpoke, configv1alpha1.CollectorRoleHub
+	two := newBeat("two", stream(spoke, late), stream(hubRole, early))
+	none := newBeat("none")
+	never := newBeat("never", configv1alpha1.CollectorStream{Role: spoke, State: configv1alpha1.CollectorStreamNone})
+	for _, b := range []*fleetv1alpha1.CollectorHeartbeat{two, none, never} {
+		events.OnAdd(b, false)
+	}
+
+	want := func(name string, at time.Time) Beat {
+		return Beat{Cluster: clusterA, Collector: name, Role: hubRole, Time: at}
+	}
+	require.ElementsMatch(t, []Beat{want("two", early), want("none", made), want("never", made)}, h.Beats())
+
+	events.OnDelete(toolscache.DeletedFinalStateUnknown{Key: two.Name, Obj: two})
+	require.ElementsMatch(t, []Beat{want("none", made), want("never", made)}, h.Beats(), "a deleted heartbeat gives none")
+}
+
 // The load waits for each heartbeat that the hub lists, at its listed version, also while the informer hasn't handed it
 // over: on a watch-list, a heartbeat renewed while the state was sent arrives after the bookmark.
 func TestTheLoadWaitsForEveryListedHeartbeat(t *testing.T) {
