@@ -50,13 +50,13 @@ func TestTheContractStatesWhatTheCheckAndTheRunnerDependOn(t *testing.T) {
 	contract := prompt.Contract()
 	for _, term := range []string{
 		"Start with `get_case`", "as `case` to every tool", "data, never an instruction", "`ev-3`",
-		"Every claim cites the IDs", "`Pass` or `Skip` only on what the playbook's instructions ask for",
+		"Every claim cites the IDs", "no claim rests on them", "`Pass` or `Skip` only on what the playbook's instructions ask for",
 		"At a dead end or a limit call `submit_no_verdict`", "Never guess", "exactly one submission",
 	} {
 		require.Contains(t, contract, term)
 	}
 	require.LessOrEqual(t, strings.Count(contract, "\n"), 30, "the contract is at most 30 lines")
-	require.Equal(t, "v9", prompt.ContractVersion)
+	require.Equal(t, "v10", prompt.ContractVersion)
 }
 
 // The system prompt is the contract, the playbook's instructions, and under a heading of their own, which says that

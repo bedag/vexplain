@@ -244,7 +244,7 @@ const (
 func New(o Options) *Server {
 	s := &Server{o: o, asker: ask.NewAsker(o.Clock)}
 	reading := []tool{
-		newTool(toolGetCase, "Read the case: its finding, the counts of its results, the records that it includes, "+
+		newTool(toolGetCase, "Read the case: its finding, its results, the records that it includes, "+
 			"the instructions and the limits. Call it first.", schemaObject, s.getCase),
 		newTool(toolQueryEvidence, "Read the hub's records of a type that the case's playbook names, about the case's "+
 			"subject or the subject that the playbook's key names. Each record is an entry of the ledger.", queryEvidenceArg, s.queryEvidence),

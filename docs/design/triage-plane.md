@@ -313,8 +313,9 @@ case:
 - **`finding`** is the finding's entry in the playbook's findings record, read from that record, since a Result holds
   the key's fields alone **[call]**. It is empty for a playbook without a findings line.
 - **`results`** counts the case's results over all its resources, and lists the distinct values of each property
-  **[call]**. The model sees the counts alone: `get_case` leaves out `propertyValues`, since a rule's property may
-  copy an owner's value, such as a presence label. The conditions, keys and validations still read them.
+  **[call]**. The model sees the most common of them, and of the results' messages, quoted ([casework after the
+  trial](casework-after-trial.md), section 5.1): no rule can write there what its type withholds. The conditions, keys
+  and validations read every value.
 
 ## 8. Assessments
 
@@ -720,7 +721,7 @@ hand-out, the deadline hasn't passed and the caller is that case's runner **[cal
 
 | Tool | Does |
 |---|---|
-| `get_case` | Returns the case: the finding, the counts of its results, the `include` records, the instructions and the limits. The finding and each record is a ledger entry from here on |
+| `get_case` | Returns the case: the finding, its results, the `include` records, the instructions and the limits. The finding and each record is a ledger entry from here on |
 | `query_evidence(type)` | Reads the hub's records of a type under `include` or `onDemand`, about the case's subject or the entry's key. Each record is one ledger entry |
 | `search_evidence(type, query)` | Searches a record's fields and returns the matching paths and values, with the record's entry |
 | `read_evidence(id, offset, limit)` | Pages through an entry's whole output |

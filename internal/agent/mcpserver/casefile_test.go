@@ -18,7 +18,6 @@ package mcpserver_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -245,30 +244,67 @@ func TestOwnerValuesNeverReachWhatIsShown(t *testing.T) {
 	require.Contains(t, string(got[2].Output), owner, "the ledger keeps the record whole, for people")
 }
 
-// A rule's property may copy an owner's value, so the case that get_case shows holds the counts of its results and not
-// their property values, while the playbook's validations still read them.
-func TestTheModelSeesNoPropertyValueOfTheResults(t *testing.T) {
-	owner := rand.Text()
+// The case shows what its results say, as its results do in find_cases: the most common messages and property values, and
+// how many more there are, while the playbook's validations read every value and no message.
+func TestTheModelSeesWhatTheResultsSay(t *testing.T) {
 	s := mcpservertest.Serve(t, func(c *mcpservertest.Setup) {
+		n := 0
 		for _, obj := range c.Objects {
 			if result, isResult := obj.(*fleetv1alpha1.Result); isResult {
-				result.Properties = map[string]string{"owner": owner}
+				result.Message, result.Properties = ptr.To("no fix exists"), map[string]string{epss: fmt.Sprintf("0.%d", n)}
+				n++
 			}
 		}
-		c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{{Name: "owner-seen",
-			Expression: `case.results.propertyValues.owner == ["` + owner + `"]`, Message: "The owner isn't the one."}}
+		for i := range 5 {
+			c.Objects = append(c.Objects, said(found(mcpservertest.Playbook, c.Assessment.Spec.Subject.Name,
+				c.Assessment.Spec.FindingKey, fleetv1alpha1.OutcomeWarn, fmt.Sprintf("more-%d", i),
+				map[string]string{epss: fmt.Sprintf("0.%d", i+2)}), fmt.Sprintf("message %d", i)))
+		}
+		c.Objects = append(c.Objects, said(found(mcpservertest.Playbook, c.Assessment.Spec.Subject.Name, keyOf(lookedUp),
+			fleetv1alpha1.OutcomeWarn, "web", map[string]string{"other": "case"}), "another case of the image"))
+		c.Playbook.Spec.Triage.Validations = []configv1alpha1.TriageValidation{{Name: "whole",
+			Expression: `case.results.propertyValues.epss.size() == 7 && !has(case.results.messages)`, Message: "Not whole."}}
 	})
 	session := s.Session(t, mcpservertest.BuiltinRunner)
 
-	text, isError := call(t, session, getCase, map[string]any{argCase: s.Handle})
-	require.False(t, isError, text)
-	require.NotContains(t, text, owner)
-	require.NotContains(t, text, "propertyValues")
 	file := readCase(t, s, session)
-	require.InDelta(t, 2, file.Case["results"].(map[string]any)["warn"], 0, "the counts stay")
+	results := file.Case["results"].(map[string]any)
+	require.InDelta(t, 7, results["warn"], 0)
+	require.Equal(t, []any{"no fix exists", "message 0", "message 1"}, results["messages"])
+	require.InDelta(t, 3, results["messagesLeft"], 0)
+	require.Equal(t, map[string]any{epss: []any{"0.0", "0.1", "0.2", "0.3", "0.4"}}, results["propertyValues"])
+	require.Equal(t, map[string]any{epss: float64(2)}, results["propertyValuesLeft"])
+	for _, e := range entries(t, s) {
+		require.NotContains(t, string(e.Output), "no fix exists", "what the results say is no entry, so no claim cites it")
+	}
 
 	require.Equal(t, ended, answer(t, session, submitProposal, proposal(s.Handle, pass, ev2)),
-		"the validation reads the property values")
+		"the validation reads every value")
+}
+
+// The texts of a case's results count within its budget, and leave room for its finding.
+func TestTheResultsTextsCountWithinTheCasesBudget(t *testing.T) {
+	const tokens = 1500
+	size := func(texts bool) int {
+		s := mcpservertest.Serve(t, withLimits(configv1alpha1.AgentLimits{CaseFileMaxTokens: ptr.To[int32](tokens)}),
+			withData(mcpservertest.SBOMType, sbom(500, func(i int) string { return fmt.Sprintf("package-%d", i) })),
+			func(c *mcpservertest.Setup) {
+				for _, obj := range c.Objects {
+					if result, isResult := obj.(*fleetv1alpha1.Result); isResult && texts {
+						result.Properties = map[string]string{}
+						for p := range 32 {
+							result.Properties[fmt.Sprintf("p%02d", p)] = strings.Repeat("x", 1000)
+						}
+					}
+				}
+			})
+		file := readCase(t, s, s.Session(t, mcpservertest.BuiltinRunner))
+		require.Positive(t, file.Finding.Bytes)
+		return file.Finding.Bytes + file.Records[0].Bytes
+	}
+	without, with := size(false), size(true)
+	require.LessOrEqual(t, without, tokens*4)
+	require.InDelta(t, without-4000, with, 700, "the texts take at most 4000 bytes of it")
 }
 
 func TestAFindingLosesWhatItsTypeWithholds(t *testing.T) {

@@ -302,6 +302,25 @@ func TestEachResourceIsRatedByItsOwnEvidence(t *testing.T) {
 	}, got)
 }
 
+// Every rule of the sample says what it is for, since find_cases hands that to whoever reads which rule spoke.
+func TestEverySampleRuleSaysWhatItIsFor(t *testing.T) {
+	for name, rule := range containerCVEs(t).rules {
+		require.NotEmpty(t, ptr.Deref(rule.Spec.Description, ""), name)
+	}
+}
+
+// The note on a vulnerability's facts names the package as people do, where the finding's key has its ID in the SBOM.
+func TestTheSampleFactsNameThePackage(t *testing.T) {
+	f := containerCVEs(t)
+	for version, want := range map[string]string{"": "openssl", `, "packageVersion": "3.0.11-1"`: "openssl 3.0.11-1"} {
+		ev := imageWith(t, facts{}, "")
+		ev.Set(evidence.TypeVulnerablePackages, stored(t, findingsOf(t, "vulnerabilities", ptr.To[int32](100), "{}"),
+			`{"vulnerabilities": [{"vulnerabilityID": "CVE-1", "packageID": "pkg-a", "packageName": "openssl",
+				"packageType": "deb", "severity": "High", "fixState": "fixed", "knownExploited": false`+version+`}]}`))
+		require.Equal(t, want, f.judge(t, ev, image, deploymentRef(clusterA, shopName)).Verdicts[1].Properties["package"])
+	}
+}
+
 // The note on a vulnerability's facts says since when it is known to be exploited, and nothing where nobody says so.
 func TestTheSampleFactsSaySinceWhenAVulnerabilityIsExploited(t *testing.T) {
 	const key = "known-exploited-since"

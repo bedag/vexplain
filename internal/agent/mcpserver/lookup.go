@@ -67,25 +67,30 @@ type findArgs struct {
 }
 
 // findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the
-// note. Without a value it also counts the cases that wait for a person's agent.
+// note. Without a value it also counts the cases that wait for a person's agent. Rules are the Rules by name, whose
+// descriptions the answer gives.
 type findAnswer[G any] struct {
 	Value            string             `json:"value,omitempty"`
 	Playbooks        []playbookFound[G] `json:"playbooks"`
 	WaitingForPeople int                `json:"waitingForPeople,omitempty"`
 	Note             string             `json:"note"`
+	rules            map[string]*configv1alpha1.Rule
 }
 
 // playbookFound is what one playbook holds: the field of its findings key that the groups are about, the type of its
-// findings, its groups, the count of the groups that didn't fit an answer, whether the results it read were cut, and
-// what it can't tell. Field is always given: where the value was found nowhere, it is the key's first field.
+// findings, the descriptions of the rules that its groups name with their texts, its groups, the count of the groups
+// that didn't fit an answer and of those whose texts didn't, whether the results it read were cut, and what it can't
+// tell. Field is always given: where the value was found nowhere, it is the key's first field.
 type playbookFound[G any] struct {
-	Playbook   string     `json:"playbook"`
-	Field      string     `json:"field"`
-	Evidence   string     `json:"evidence"`
-	Groups     []G        `json:"groups"`
-	GroupsLeft int        `json:"groupsLeft,omitempty"`
-	Cut        bool       `json:"cut,omitempty"`
-	CannotTell cannotTell `json:"cannotTell"`
+	Playbook         string     `json:"playbook"`
+	Field            string     `json:"field"`
+	Evidence         string     `json:"evidence"`
+	RuleDescriptions *quoted    `json:"ruleDescriptions,omitempty"`
+	Groups           []G        `json:"groups"`
+	GroupsLeft       int        `json:"groupsLeft,omitempty"`
+	DetailsLeft      int        `json:"detailsLeft,omitempty"`
+	Cut              bool       `json:"cut,omitempty"`
+	CannotTell       cannotTell `json:"cannotTell"`
 }
 
 // caseGroup is cases that stand alike: their state and what explains it, the proposal, the Verdict or the rule, their
@@ -103,7 +108,8 @@ type caseGroup struct {
 	Cases       int            `json:"cases"`
 	Results     map[string]int `json:"results"`
 	NeedsAction map[string]int `json:"needsAction,omitempty"`
-	Examples    []example      `json:"examples"`
+	*details
+	Examples []example `json:"examples"`
 }
 
 // example is a workload of a group, and its subject as get_evidence takes it, with what people call the subject when a
@@ -123,16 +129,19 @@ type explained struct {
 }
 
 // aside is what find_cases keeps of a case besides its counts: the rule of its most cautious result, a few of its
-// workloads, and the workloads that need action, by urgency.
+// workloads, the workloads that need action, by urgency, and the texts of its results.
 type aside struct {
 	caution   int
 	rule      string
 	resources []fleetv1alpha1.ObjectRef
 	needs     map[string]sets.Set[string]
+	texts     texts
 }
 
 // newAside returns the side data of a case without any result yet.
-func newAside() *aside { return &aside{caution: noCaution, needs: map[string]sets.Set[string]{}} }
+func newAside() *aside {
+	return &aside{caution: noCaution, needs: map[string]sets.Set[string]{}, texts: texts{}}
+}
 
 // noCaution ranks below every outcome.
 const noCaution = 5
@@ -168,6 +177,7 @@ func (a *aside) add(r fleetv1alpha1.Result) {
 		}
 		a.needs[urgency].Insert(r.Resource.LabelValue())
 	}
+	a.texts.add(r)
 	i, seen := slices.BinarySearchFunc(a.resources, r.Resource, compareResources)
 	if !seen && i < maxExamples {
 		a.resources = slices.Insert(a.resources, i, r.Resource)[:min(len(a.resources)+1, maxExamples)]
@@ -235,7 +245,7 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 	}
 	if value == "" {
 		answer := &findAnswer[actionGroup]{Playbooks: make([]playbookFound[actionGroup], 0, len(playbooks)),
-			Note: fmt.Sprintf(needsActionNote, maxOutOfCycle)}
+			Note: fmt.Sprintf(needsActionNote, maxOutOfCycle), rules: fleet.rules}
 		for i := range playbooks {
 			found, err := s.needingAction(ctx, &playbooks[i], fleet)
 			if err != nil {
@@ -249,7 +259,7 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 		return nil, answer, nil
 	}
 	answer := &findAnswer[caseGroup]{Value: value, Playbooks: make([]playbookFound[caseGroup], 0, len(playbooks)),
-		Note: lookupNote}
+		Note: lookupNote, rules: fleet.rules}
 	names := map[string]*quoted{} // by subject, for the call
 	for i := range playbooks {
 		found, err := s.lookUp(ctx, &playbooks[i], value, names, fleet)
@@ -262,13 +272,17 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 }
 
 // fitAnswer keeps each playbook's groups, in order, as many as fit beside everything else, which counts as if no group
-// fit.
-func fitAnswer[G any](answer *findAnswer[G]) {
+// fit. The playbooks take turns, so that one with a long list doesn't push the others out. The groups go in without
+// their texts first, since the list matters more, and then the texts of the first ones, as many as fit, each with the
+// descriptions of the rules that it names. Those left without are counted.
+func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
 	bare := func() findAnswer[G] {
 		b := *answer
 		b.Playbooks = slices.Clone(answer.Playbooks)
 		for i := range b.Playbooks {
-			b.Playbooks[i].Groups, b.Playbooks[i].GroupsLeft = []G{}, len(b.Playbooks[i].Groups)
+			p := &b.Playbooks[i]
+			p.Groups, p.GroupsLeft, p.DetailsLeft = []G{}, len(p.Groups), len(p.Groups)
+			p.RuleDescriptions = &quoted{Quoted: map[string]string{}}
 		}
 		return b
 	}
@@ -284,12 +298,73 @@ func fitAnswer[G any](answer *findAnswer[G]) {
 		raw, _ = json.Marshal(bare())
 	}
 	used := len(raw) + answerAround
+	// fits takes the room of the JSON of more, with a comma each, if the answer has it.
+	fits := func(more ...any) bool {
+		size := 0
+		for _, v := range more {
+			raw, _ := json.Marshal(v)
+			size += len(raw) + 1
+		}
+		if used+size > maxAnswerChars {
+			return false
+		}
+		used += size
+		return true
+	}
+	full, lengths := make([][]details, len(answer.Playbooks)), make([]int, len(answer.Playbooks))
+	for i, p := range answer.Playbooks {
+		lengths[i] = len(p.Groups)
+		for _, g := range p.Groups {
+			full[i] = append(full[i], *g.detail())
+			*g.detail() = details{}
+		}
+	}
+	kept := turns(lengths, func(p, g int) bool { return fits(answer.Playbooks[p].Groups[g]) })
+	described := make([]map[string]string, len(answer.Playbooks))
+	detailed := turns(slices.Clone(kept), func(p, g int) bool {
+		more := map[string]string{}
+		for _, name := range full[p][g].rules {
+			if rule := answer.rules[name]; rule != nil && rule.Spec.Description != nil && described[p][name] == "" {
+				more[name] = *rule.Spec.Description
+			}
+		}
+		if !fits(full[p][g], more) {
+			return false
+		}
+		*answer.Playbooks[p].Groups[g].detail() = full[p][g]
+		if described[p] == nil {
+			described[p] = map[string]string{}
+		}
+		maps.Copy(described[p], more)
+		return true
+	})
 	for i := range answer.Playbooks {
 		p := &answer.Playbooks[i]
-		p.Groups, p.GroupsLeft = fit(p.Groups, used)
-		raw, _ := json.Marshal(p.Groups)
-		used += len(raw)
+		p.GroupsLeft, p.DetailsLeft = len(p.Groups)-kept[i], kept[i]-detailed[i]
+		p.Groups = p.Groups[:kept[i]]
+		if len(described[i]) > 0 {
+			p.RuleDescriptions = ptr.To(quote(described[i]))
+		}
 	}
+}
+
+// turns lets the playbooks take turns, a group each, while take says that the group of the playbook fits, and says how
+// many each got: a playbook's turns end with its groups, or with the first that doesn't fit, so that what it got is a
+// run from its start. It uses up lengths, how many groups each has.
+func turns(lengths []int, take func(p, group int) bool) []int {
+	got := make([]int, len(lengths))
+	for more := true; more; {
+		more = false
+		for p := range lengths {
+			if got[p] < lengths[p] && take(p, got[p]) {
+				got[p]++
+				more = true
+			} else {
+				lengths[p] = got[p]
+			}
+		}
+	}
+	return got
 }
 
 // needsActionNote is what the list of what needs action says of itself, given the cap on OutOfCycle.
@@ -309,14 +384,15 @@ type actionGroup struct {
 	Assumed   bool     `json:"assumed,omitempty"`
 	Resources int      `json:"resources"`
 	Cases     int      `json:"cases"`
-	raw       string   // the value as it is, to sort by
+	*details
+	raw string // the value as it is, to sort by
 }
 
 // needing is what is known of one group while the results are read.
 type needing struct {
-	rules               sets.Set[string]
 	assumed             bool
 	resources, caseKeys sets.Set[string]
+	texts               texts
 }
 
 // needingAction returns the groups of what needs action in the playbook, Immediate first. It reads every result of
@@ -339,12 +415,10 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 			for _, r := range page {
 				k := groupKey{string(urgency), r.Finding[field]}
 				if known[k] == nil {
-					known[k] = &needing{rules: sets.New[string](), resources: sets.New[string](), caseKeys: sets.New[string]()}
+					known[k] = &needing{resources: sets.New[string](), caseKeys: sets.New[string](), texts: texts{}}
 				}
 				n := known[k]
-				if rule := r.Properties[fleetv1alpha1.PropertyUrgencyRule]; rule != "" {
-					n.rules.Insert(rule)
-				}
+				n.texts.add(r)
 				n.assumed = n.assumed || r.Properties[fleetv1alpha1.PropertyUrgencyMissingEvidence] != ""
 				n.resources.Insert(r.Resource.LabelValue())
 				n.caseKeys.Insert(caseNameOf(p.Name, r))
@@ -357,9 +431,9 @@ func (s *Server) needingAction(ctx context.Context, p *configv1alpha1.Playbook, 
 		found.Cut = found.Cut || cut
 	}
 	for k, n := range known {
-		found.Groups = append(found.Groups, actionGroup{Value: quote(k.value), Urgency: k.urgency,
-			Rules: slices.Sorted(maps.Keys(n.rules)), Assumed: n.assumed, Resources: n.resources.Len(),
-			Cases: n.caseKeys.Len(), raw: k.value})
+		d := n.texts.groupDetails("")
+		found.Groups = append(found.Groups, actionGroup{Value: quote(k.value), Urgency: k.urgency, Rules: d.rules,
+			Assumed: n.assumed, Resources: n.resources.Len(), Cases: n.caseKeys.Len(), details: d, raw: k.value})
 	}
 	slices.SortFunc(found.Groups, func(a, b actionGroup) int {
 		// Immediate sorts before OutOfCycle by name, and the larger group before the smaller.
@@ -520,7 +594,7 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 	}
 	_, _, group.Resources = g.Reach(cs)
 	subjects, shown := sets.New[string](), sets.New[string]()
-	needs := map[string]sets.Set[string]{}
+	needs, all := map[string]sets.Set[string]{}, texts{}
 	for _, c := range cs {
 		subjects.Insert(cases.Ref(c.Subject).LabelValue())
 		for outcome, n := range map[fleetv1alpha1.Outcome]int{fleetv1alpha1.OutcomePass: c.Results.Pass,
@@ -531,6 +605,7 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 			}
 		}
 		side := sides[c.Name()]
+		all.join(side.texts)
 		for urgency, resources := range side.needs {
 			if needs[urgency] == nil {
 				needs[urgency] = sets.New[string]()
@@ -548,7 +623,7 @@ func (s *Server) groupOf(ctx context.Context, g *cases.Groups, e explained, cs [
 			}
 		}
 	}
-	group.Subjects = subjects.Len()
+	group.Subjects, group.details = subjects.Len(), all.groupDetails(e.rule)
 	if len(needs) > 0 {
 		group.NeedsAction = make(map[string]int, len(needs))
 		for urgency, resources := range needs {

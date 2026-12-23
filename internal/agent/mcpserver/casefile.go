@@ -111,7 +111,7 @@ type caseFile struct {
 // Everything is read, and every entry's size checked, before the first entry is written, so that a call that fails
 // until then leaves nothing behind. Only a write that fails leaves a part of the case, which every later call names.
 func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, error) {
-	c, err := s.counted(ctx, r)
+	c, wrote, err := s.counted(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -145,11 +145,10 @@ func (s *Server) getCase(ctx context.Context, r *run, _ json.RawMessage) (any, e
 	// The finding is shown once, as its entry: within the case's budget, and without what its type withholds.
 	file.Case = c.Object()
 	delete(file.Case, "finding")
-	// A rule's property may copy an owner's value, so the model sees the results' counts alone.
-	if results, isObject := file.Case["results"].(map[string]any); isObject {
-		delete(results, "propertyValues")
-	}
 	budget := r.limits.CaseFileMaxTokens * 4
+	if results, isObject := file.Case["results"].(map[string]any); isObject {
+		budget -= wrote.details(maxDetails, r.others).into(results)
+	}
 	for _, e := range r.entries {
 		switch partOf(e).Part {
 		case partFinding:
@@ -306,34 +305,41 @@ func inputHash(r *run) (string, error) {
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=results,verbs=list
 
 // counted returns the case of the run with the counts of its results, which the hub's Results give, and without its
-// finding. It is errNoResult for a case without a result, such as one whose finding is gone: its counts would be zeros
-// that nobody counted, over which a validation such as "no result fails" would hold.
+// finding, and the texts of those results. It is errNoResult for a case without a result, such as one whose finding is
+// gone: its counts would be zeros that nobody counted, over which a validation such as "no result fails" would hold.
 //
 // shortcut: it reads every result of the playbook about the subject, of every finding, in pages, since a Result has no
 // label of its finding; give it one when a subject's results show in the time of a call.
-func (s *Server) counted(ctx context.Context, r *run) (cases.Case, error) {
+func (s *Server) counted(ctx context.Context, r *run) (cases.Case, texts, error) {
 	spec := r.assessment.Spec
 	c := cases.Case{Playbook: r.playbook.Name, Subject: spec.Subject, FindingKey: spec.FindingKey}
-	groups := cases.NewGroups(c.Playbook)
-	if err := fleetclient.ListResults(ctx, s.o.Hub, groups.Add, client.MatchingLabels{
+	groups, wrote := cases.NewGroups(c.Playbook), texts{}
+	if err := fleetclient.ListResults(ctx, s.o.Hub, func(page []fleetv1alpha1.Result) {
+		groups.Add(page)
+		for _, result := range page {
+			if caseNameOf(c.Playbook, result) == r.assessment.Name {
+				wrote.add(result)
+			}
+		}
+	}, client.MatchingLabels{
 		fleetv1alpha1.LabelPlaybook: c.Playbook, fleetv1alpha1.LabelSubject: cases.Ref(c.Subject).LabelValue(),
 	}); err != nil {
-		return cases.Case{}, s.unavailable(ctx, "read the results of the case", err)
+		return cases.Case{}, nil, s.unavailable(ctx, "read the results of the case", err)
 	}
 	for _, grouped := range groups.Cases() {
 		if grouped.Name() == r.assessment.Name {
 			c.Results, c.Since = grouped.Results, grouped.Since
-			return c, nil
+			return c, wrote, nil
 		}
 	}
-	return cases.Case{}, errNoResult
+	return cases.Case{}, nil, errNoResult
 }
 
 // caseOf returns the case as the expressions of its playbook read it: with its counts, and with the finding that the
 // run was given, which is the ledger's and not the hub's of now. It is errNoCase when the playbook has a findings line
 // and get_case wrote no finding.
 func (s *Server) caseOf(ctx context.Context, r *run) (cases.Case, error) {
-	c, err := s.counted(ctx, r)
+	c, _, err := s.counted(ctx, r)
 	if err != nil {
 		return c, err
 	}

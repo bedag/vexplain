@@ -1,6 +1,6 @@
 # Where to look first
 
-1. The case: its finding, the counts of its results and the records that it includes, which you hold from the start.
+1. The case: its finding, its results with their messages and property values, and the records that it includes, which you hold from the start.
 2. The playbook's instructions: what a pass or a skip needs, and what to look for.
 3. The fields that you need in the records that you hold, through `search_evidence`, with several terms in one search.
 4. The records of the other types that the case lets you ask for, through `query_evidence`.

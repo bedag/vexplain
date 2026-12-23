@@ -596,6 +596,10 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
 - **Upgrade:** a Rule that still sets `outcome` or `properties` stops compiling, and its playbooks turn not Ready until
   it moves. `outcome: Fail` becomes `outcomeExpression: "'Fail'"`, and a property `key` with its `valueExpression`
   becomes an entry of the map that `propertiesExpression` gives.
+- **What a rule says has readers, an analyst and a model:** its message, its properties, and its `description`, which
+  `find_cases` hands on for each rule that settled or rated a finding. Say there what the rule is for and what its
+  steps mean. None of it is proof to an agent, and a field that its type
+  [withholds](#fields-that-an-agent-must-not-see) can't be in it.
 - **A map literal's values must share one type** in Kubernetes' CEL. Over an input whose type has no schema, a value
   read from evidence is dynamic, so it needs `string(...)` beside the literal strings. Inputs with a schema are typed.
 - **A property key is 1 to 63 letters, digits, `-`, `_` or `.`,** starting and ending with a letter or digit. A key

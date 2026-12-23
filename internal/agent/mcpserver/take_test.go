@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,12 +110,15 @@ func interactive(c *mcpservertest.Setup) {
 	}
 }
 
-// workers grants a group of the test's own the two rights that working a case takes, and returns the group.
+// workRights are what working a case takes of a person.
+var workRights = []right{{verbCreate, triageGroup, "investigations"}, {verbList, fleetGroup, resEvidences},
+	{verbList, fleetGroup, resResults}}
+
+// workers grants a group of the test's own the rights that working a case takes, and returns the group.
 func workers(t *testing.T) string {
 	t.Helper()
 	group := "soc-" + flat(t)
-	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: group},
-		right{verbCreate, triageGroup, "investigations"}, right{verbList, fleetGroup, resEvidences})
+	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: group}, workRights...)
 	return group
 }
 
@@ -275,21 +279,28 @@ func TestTwoAgentsTakeOneCase(t *testing.T) {
 	})
 }
 
-func TestAPersonWithoutTheEvidenceRightTakesNothing(t *testing.T) {
-	s := persons(t, interactive)
-	handOut(t, s)
-	group := "soc-" + flat(t)
-	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: group},
-		right{verbCreate, triageGroup, "investigations"})
+func TestAPersonWithoutARightTakesNothing(t *testing.T) {
+	for i, lacking := range workRights {
+		named := lacking.verb + " " + lacking.resource + "." + lacking.group
+		t.Run(lacking.resource, func(t *testing.T) {
+			s := persons(t, interactive)
+			handOut(t, s)
+			group := "soc-" + flat(t)
+			grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: group},
+				slices.Delete(slices.Clone(workRights), i, i+1)...)
 
-	text := refused(t, s.Session(t, aliceName, group), takeCase, theInvestigation())
-	require.Contains(t, text, "list hubevidences.fleet.vexplain.bedag.ch")
-	require.NotContains(t, text, "create investigations", "the right that the person holds isn't named")
-	for _, name := range []string{s.Assessment.Name, secondCase()} {
-		require.Empty(t, runOf(t, s, name), "no Start is written")
+			text := refused(t, s.Session(t, aliceName, group), takeCase, theInvestigation())
+			require.Contains(t, text, "the caller may not "+named)
+			require.NotContains(t, text, " nor ", "a right that the person holds isn't named")
+			for _, name := range []string{s.Assessment.Name, secondCase()} {
+				require.Empty(t, runOf(t, s, name), "no Start is written")
+			}
+			if lacking.resource == resEvidences {
+				require.Contains(t, refused(t, s.Session(t, aliceName, group), takeCase,
+					map[string]any{argAssessment: "no-such-case"}), named, "whether a case exists is no answer to her")
+			}
+		})
 	}
-	require.Contains(t, refused(t, s.Session(t, aliceName, group), takeCase, map[string]any{argAssessment: "no-such-case"}),
-		"list hubevidences.fleet.vexplain.bedag.ch", "whether a case exists is no answer to her")
 }
 
 func TestACallForAnotherPersonsCaseIsRefused(t *testing.T) {
@@ -607,7 +618,7 @@ func TestANamedCaseTellsNothingOfItsNamespace(t *testing.T) {
 	s := persons(t, interactive)
 	group := "soc-" + flat(t)
 	grant(t, rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: group},
-		right{verbList, fleetGroup, resEvidences})
+		right{verbList, fleetGroup, resEvidences}, right{verbList, fleetGroup, resResults})
 	alice := s.Session(t, aliceName, group)
 
 	text := refused(t, alice, takeCase, map[string]any{argAssessment: s.Assessment.Name})

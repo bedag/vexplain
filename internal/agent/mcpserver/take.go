@@ -130,13 +130,14 @@ func (s *Server) takingTools() []personTool {
 	}}
 }
 
-// mayWork returns nil when the caller may do both that working a case of an Investigation in the namespace takes:
-// create Investigations there, as the one that handed the case out was, and list the hub's evidence, since the agent
-// reads whatever the case holds. A refusal names each right that the caller lacks, and the namespace when told is.
+// mayWork returns nil when the caller may do all that working a case of an Investigation in the namespace takes: create
+// Investigations there, as the one that handed the case out was, and list the hub's evidence and its results, since the
+// agent reads whatever the case holds and what its results say. A refusal names each right that the caller lacks, and
+// the namespace when told is.
 func (s *Server) mayWork(ctx context.Context, who identity.Caller, namespace string, told bool) error {
 	missing, err := s.missing(ctx, who,
 		access{right: right{verbCreate, triageGroup, investigationsResource}, namespace: namespace, untold: !told},
-		access{right: right{verbList, fleetGroup, evidences}})
+		access{right: right{verbList, fleetGroup, evidences}}, access{right: right{verbList, fleetGroup, results}})
 	if err != nil {
 		return err
 	}
@@ -147,7 +148,7 @@ func (s *Server) mayWork(ctx context.Context, who identity.Caller, namespace str
 }
 
 // takeCase takes a case for the caller's agent and answers it once the triage controller handed it out. In order:
-// the agent's switch, the caller's two rights, a case that the caller holds already and asks for again, the caller's
+// the agent's switch, the caller's rights, a case that the caller holds already and asks for again, the caller's
 // free place, and then the Investigation's waiting cases in the hub's order, or the one named, as takeNext takes them.
 func (s *Server) takeCase(ctx context.Context, who identity.Caller, clientName string, args takeArgs) (any, error) {
 	// A name that takenBy can't take would never be handed the case.
@@ -258,7 +259,7 @@ type taking struct {
 	profile       *configv1alpha1.AgentProfile
 }
 
-// scopeOf returns what the call takes from, once the caller's two rights in the Investigation's namespace are asked.
+// scopeOf returns what the call takes from, once the caller's rights in the Investigation's namespace are asked.
 // The Investigation must hand cases out, and its playbook leave them to people's agents.
 func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs) (taking, error) {
 	var t taking
@@ -461,7 +462,7 @@ func (s *Server) gaveBack(ctx context.Context, a *triagev1alpha1.Assessment, per
 // finding or a record that it includes is missing or stale. A case that couldn't be handed over would hold a place of
 // the person's until its time is up.
 func (s *Server) whole(ctx context.Context, pb *configv1alpha1.Playbook, a *triagev1alpha1.Assessment) error {
-	c, err := s.counted(ctx, &run{assessment: a, playbook: pb})
+	c, _, err := s.counted(ctx, &run{assessment: a, playbook: pb})
 	if err != nil {
 		return err
 	}

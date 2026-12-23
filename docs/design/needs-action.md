@@ -138,7 +138,9 @@ kind: Rule
 metadata:
   name: urgency-not-exposed
 spec:
-  description: Nothing outside the cluster reaches the workload.
+  description: >-
+    Nothing outside the cluster reaches the workload. OutOfCycle for a vulnerability that is known to be exploited,
+    else Scheduled.
   inputs:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
   condition: "!exposure.external.exposed"
@@ -149,7 +151,11 @@ kind: Rule
 metadata:
   name: urgency
 spec:
-  description: SSVC's table for whoever applies patches, as if something outside the cluster reached the workload.
+  description: >-
+    For a workload that something outside the cluster reaches, or may reach, as urgencyMissingEvidence then says.
+    Immediate: known to be exploited, and an attack can be automated. OutOfCycle: known to be exploited, or an EPSS of
+    10 % or more where an attack can be automated. Else Scheduled. An attack counts as automatable where a CVSS says
+    AU:Y, or AV:N, AC:L, PR:N and UI:N, and where there is no CVSS of version 3 or 4.
   variables:
   - name: likely                           # an EPSS of 10 % or more
     expression: has(finding.epssPermille) && finding.epssPermille >= 100
