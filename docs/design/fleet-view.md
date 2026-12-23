@@ -70,7 +70,7 @@ ch.bedag.vexplain.vulnerable-packages.v1alpha1   vulnerabilities,vulnerabilities
 $ kubectl get evidencerows --field-selector \
     type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
 Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
-SUBJECT                                                            RESOURCES                                         STATE     NAME         VERSION
+SUBJECT                                                            RESOURCES                                         STATE     PACKAGE      VERSION
 artifacts.example/team-n/calendar-sync:3.1.2@sha256:29cab0fb78df   cluster-a/registry/Deployment/calendar-sync +1    Current   log4j-core   2.14.1
 artifacts.example/logging/logstash:6.4.5@sha256:cb5976fd2d26       cluster-b/registry/DaemonSet/logstash             Current   log4j-core   2.14.1
 ```
@@ -84,7 +84,7 @@ summary: {current: 969, partial: 11, stale: 0, missing: 20}
 lists:
 - each: packages
   fields:
-  - {path: packages.name, title: Name}
+  - {path: packages.name, title: Package}
   - {path: packages.version, title: Version}
 ```
 
@@ -163,7 +163,7 @@ data:
   where none does **[call]**. So it is with the workload of a custom controller, whose pods are the resources.
 - **Only an entry's own single values, named exactly `kind`, `namespace` and `name`,** name an object. An entry with
   a `kind` and a `name` but no `namespace` follows the entry around it, as a pod follows its workload **[call]**, so
-  that a record that says what reads a ConfigMap matches both Deployments.
+  that a reader of an older config-secrets collector, which names no namespace, matches both Deployments.
 - **A caller without the right to withheld fields** doesn't narrow by a `kind`, `namespace` or `name` that the schema
   withholds, as it can't see them. So one entry can have different resources for two callers, and a selector on
   `resource.*` can find different entries. Nothing leaks, since each caller only gets what it may read. No built-in
@@ -268,7 +268,9 @@ Nothing is needed. An author who wants a better table writes it into the schema:
   column what `priority` is to a CRD's printer column.
 - **A selector keeps the path,** since that is where the value is: `data.vulnerabilities.vulnerabilityID=…`. A CRD's
   printer column also has a name for people, and a JSON path that selects. `kubectl get evidencerow <type>` lists both.
-- **Two columns of a table with the same title both show their path.**
+- **Two columns of a table with the same title both show their path,** and so does one whose title is a fixed column's,
+  `Name`, `Subject`, `Resources`, `State`, `Coverage` or `Age`. Capitals don't tell titles apart, since kubectl writes the
+  headers in them.
 - **Changing only these makes no row again.**
 - **A subject's name:** an image's key is its digest, which nobody recognizes. The type presence marks a new field,
   `references`, which holds the image as its pods write it, with the tag and without a digest. The workloads collector
@@ -595,7 +597,14 @@ cluster-a   Deployment/registry/calendar-sync   pass      container-cves-triage 
 5. **The built-in types:** titles and `x-vexplain-wide` in their schemas; `references` in presence and in the workloads
    collector; the namespace of each reader in config-secrets, so that a reader stands for itself. The new texts count as
    another schema, so until every cluster runs them, rules read these types untyped, as with any change of a schema
-   ([collector API](collector-api.md), section 11).
+   ([collector API](collector-api.md), section 11). The upgrade costs, for the release notes:
+   - every presence record gets new data, so each cluster writes every image again and the engine judges it once more;
+   - every config-secrets record that lists a reader is written again and judged once more, as each reader now carries
+     its namespace;
+   - the rows of presence and of config-secrets are made again once, at the first new heartbeat, and lists of the types
+     about Image and of config-secrets wait, or ask to try again, until then;
+   - collectors and hub may be upgraded in either order: a record is checked against the schema of the collector that
+     wrote it, and an older record stays valid, as `namespace` is not required.
 6. **The event `NoSchema`** in the Collector controller.
 7. **The documents:** this design's changes in the [data plane](data-plane.md), the [architecture](architecture.md) and
    the [collector API](collector-api.md); in [`docs/collectors.md`](../collectors.md), how a schema becomes a table and

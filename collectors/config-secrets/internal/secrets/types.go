@@ -62,7 +62,9 @@ type Reader struct {
 	// Group is the workload's API group, "" for the core group.
 	Group string `json:"group"`
 	Kind  string `json:"kind"`
-	Name  string `json:"name"`
+	// Namespace is the ConfigMap's, which the workload lies in.
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
 	// Via says how its pods read the key: ViaEnv, ViaEnvFrom or ViaVolume, sorted.
 	Via []string `json:"via"`
 }

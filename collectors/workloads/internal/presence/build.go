@@ -244,8 +244,10 @@ type image struct {
 	// reference is set for an image that has no digest, and repositories holds its reference.
 	reference    bool
 	repositories map[string]bool
-	workloads    map[workloads.WorkloadRef]*evidence.PresenceWorkload
-	resources    map[collector.Ref]bool
+	// references are the images as the pods write them, without a digest.
+	references map[string]bool
+	workloads  map[workloads.WorkloadRef]*evidence.PresenceWorkload
+	resources  map[collector.Ref]bool
 }
 
 // add adds what a pod runs, when it is in scope, and counts the containers of it whose image has no digest, by why. An
@@ -287,11 +289,14 @@ func (b *builder) add(ctx context.Context, r client.Reader, pod *corev1.Pod) err
 		}
 		img := b.images[ref.Digest]
 		if img == nil {
-			img = &image{reference: ref.Reference, repositories: map[string]bool{},
+			img = &image{reference: ref.Reference, repositories: map[string]bool{}, references: map[string]bool{},
 				workloads: map[workloads.WorkloadRef]*evidence.PresenceWorkload{}, resources: map[collector.Ref]bool{}}
 			b.images[ref.Digest] = img
 		}
 		img.resources[resource] = true
+		for _, reference := range ref.References {
+			img.references[reference] = true
+		}
 		if !ref.IsImageID() {
 			// For a Reference image the repository is the reference itself.
 			img.repositories[ref.Repository] = true
@@ -435,6 +440,7 @@ func (b *builder) state() state {
 		presence := evidence.Presence{
 			DigestKind:   evidence.DigestKindImageID,
 			Repositories: slices.Sorted(maps.Keys(img.repositories)),
+			References:   slices.Sorted(maps.Keys(img.references)),
 		}
 		switch {
 		case img.reference:

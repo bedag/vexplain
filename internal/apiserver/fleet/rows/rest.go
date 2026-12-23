@@ -130,7 +130,13 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		// from the snapshot that holds them. It has a variable of its own, since a wait that is refused gives nil,
 		// which the first snapshot's deferred rollback must never meet.
 		_ = tx.Rollback()
-		typed, err := s.snapshot(ctx, c.typ)
+		waitFor := []declared{c.typ} // and the types that name its subjects, whose rows its names are joined from
+		for _, n := range c.namers {
+			if n.name != c.typ.name {
+				waitFor = append(waitFor, n)
+			}
+		}
+		typed, err := s.snapshot(ctx, waitFor...)
 		if err != nil {
 			return nil, err
 		}
@@ -317,9 +323,14 @@ var table = registry.NewTableConvertor([]registry.Column{
 var recordColumns = []registry.Column{
 	{Definition: registry.StringColumn("Subject", "What the record is about, or what has none."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
-			s := obj.(*fleetv1alpha1.EvidenceRow).Subject
+			row := obj.(*fleetv1alpha1.EvidenceRow)
+			s := row.Subject
 			if s == nil {
 				return nil
+			}
+			// The name, and the digest cut to its first 12 digits, as docker and git show one.
+			if algorithm, digest, ok := strings.Cut(s.Name, ":"); ok && algorithm == "sha256" && row.SubjectName != nil {
+				return *row.SubjectName + "@" + algorithm + ":" + digest[:min(len(digest), 12)]
 			}
 			return registry.SubjectCell(s.Group, s.Kind, s.Namespace, s.Name)
 		}},
@@ -424,10 +435,14 @@ func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRow
 		}
 		shown = append(own, shown...)
 	}
-	// Two columns with one title show their paths.
+	// Two columns with one title show their paths, and so does one that clashes with a fixed column; kubectl writes the
+	// headers in capitals, so the case doesn't tell titles apart.
 	titles := map[string]int{}
+	for _, name := range []string{"Name", "Subject", "Resources", "State", "Coverage", "Age"} {
+		titles[strings.ToUpper(name)]++
+	}
 	for _, f := range shown {
-		titles[f.Title]++
+		titles[strings.ToUpper(f.Title)]++
 	}
 	var lastRow *fleetv1alpha1.EvidenceRow
 	var lastData map[string]any
@@ -448,7 +463,7 @@ func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRow
 	columns := make([]registry.Column, 0, len(shown))
 	for _, f := range shown {
 		name := f.Path
-		if f.Title != "" && titles[f.Title] == 1 {
+		if f.Title != "" && titles[strings.ToUpper(f.Title)] == 1 {
 			name = f.Title
 		}
 		def := registry.StringColumn(name, "The field "+f.Path+".")

@@ -113,6 +113,41 @@ type walker struct {
 	walkAsk
 	records []fleetv1alpha1.HubEvidence
 	tables  map[string]evidenceschema.Table // by type, read from the heartbeats' schemas
+	kinds   map[string][]walkedKind         // by type, the kinds of subject that its heartbeats declare
+}
+
+// subjectName is what the records call a subject of type t: the least text that the marked field of any record of a
+// type that is about a kind of subject that t is about holds, where the record is about the subject.
+func (w walker) subjectName(t string, subject fleetv1alpha1.ObjectRef) *string {
+	var out *string
+	for namer, table := range w.tables {
+		if table.SubjectName == "" || !slices.ContainsFunc(w.kinds[namer], func(k walkedKind) bool {
+			return slices.Contains(w.kinds[t], k)
+		}) {
+			continue
+		}
+		for _, e := range w.records {
+			if e.Type != namer || walkedOf(e.Subject) != walkedOf(subject) {
+				continue
+			}
+			entries := walkedEntries(e, table, 0)
+			if len(entries) == 0 {
+				continue
+			}
+			segs := strings.Split(table.SubjectName, ".") // the fixture's names hold no dot
+			v, _ := walkedValue(entries[0].chain[0], segs)
+			values, ok := v.([]any)
+			if !ok {
+				values = []any{v}
+			}
+			for _, x := range values {
+				if s, ok := x.(string); ok && s != "" && len(s) <= 1024 && (out == nil || s < *out) {
+					out = ptr.To(s)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // runs says where a record's subject runs: the record's resources and its subject where that is a cluster's object,
@@ -211,6 +246,7 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 			}
 		}
 	}
+	w.kinds = subjects
 	list := &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}}
 	for _, t := range slices.Sorted(maps.Keys(subjects)) {
 		if w.want["type"] != "" && w.want["type"] != t {
@@ -236,7 +272,8 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 				count, resources := w.shown(where)
 				list.Items = append(list.Items, fleetv1alpha1.EvidenceRow{
 					ObjectMeta: metav1.ObjectMeta{Name: "missing-" + g.LabelValue()}, Type: t, Subject: ptr.To(g),
-					State: ptr.To(fleetv1alpha1.EvidenceMissing), ResourceCount: count, Resources: resources})
+					SubjectName: w.subjectName(t, g), State: ptr.To(fleetv1alpha1.EvidenceMissing), ResourceCount: count,
+					Resources: resources})
 			}
 		}
 	}
@@ -267,7 +304,8 @@ func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
 			continue
 		}
 		row := fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: e.Name}, Type: t,
-			Subject: ptr.To(e.Subject), Source: ptr.To(e.Source), Cluster: e.Cluster, State: ptr.To(state),
+			Subject: ptr.To(e.Subject), SubjectName: w.subjectName(t, e.Subject), Source: ptr.To(e.Source),
+			Cluster: e.Cluster, State: ptr.To(state),
 			Time: ptr.To(e.Time), CoveragePercent: e.CoveragePercent}
 		if each := w.want["each"]; each != "" {
 			items = append(items, w.entriesOf(e, row, w.tables[t], each)...)

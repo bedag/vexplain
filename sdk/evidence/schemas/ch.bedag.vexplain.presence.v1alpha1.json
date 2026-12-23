@@ -7,12 +7,19 @@
   "required": ["digestKind", "workloads"],
   "properties": {
     "digestKind": {
+      "title": "Digest kind",
       "description": "RepoDigest is a digest that a registry can serve. ImageID is one that no registry can. Reference stands for an image that has no digest: the subject is the SHA-256 of its reference, which repositories holds.",
       "enum": ["RepoDigest", "ImageID", "Reference"]
     },
     "repositories": {
       "description": "The repositories that the digest was pulled from, or the reference of an image that has no digest.",
       "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "references": {
+      "description": "The image as the pods that run the digest write it, with its name and tag and without the digest, such as artifacts.example/shop:1.0.",
+      "type": "array",
+      "x-vexplain-subject-name": true,
       "items": { "type": "string", "minLength": 1 }
     },
     "workloads": {
@@ -27,13 +34,15 @@
       "required": ["apiGroup", "kind", "namespace", "name", "uid"],
       "properties": {
         "apiGroup": {
+          "title": "Workload group",
+          "x-vexplain-wide": true,
           "description": "Empty for the core group, such as for a bare Pod.",
           "type": "string"
         },
-        "kind": { "type": "string", "minLength": 1 },
-        "namespace": { "type": "string", "minLength": 1 },
-        "name": { "type": "string", "minLength": 1 },
-        "uid": { "type": "string", "minLength": 1 },
+        "kind": { "title": "Kind", "type": "string", "minLength": 1 },
+        "namespace": { "title": "Namespace", "type": "string", "minLength": 1 },
+        "name": { "title": "Workload", "type": "string", "minLength": 1 },
+        "uid": { "title": "Workload UID", "x-vexplain-wide": true, "type": "string", "minLength": 1 },
         "pods": {
           "description": "The pods of the workload that run the digest.",
           "type": "array",
@@ -63,13 +72,15 @@
       "type": "object",
       "required": ["name"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "title": "Pod", "type": "string", "minLength": 1 },
         "node": {
+          "title": "Node",
           "description": "The node that the pod runs on.",
           "type": "string",
           "minLength": 1
         },
         "platform": {
+          "title": "Platform",
           "description": "The platform of the node, as os/arch or os/arch/variant.",
           "type": "string",
           "pattern": "^[^/]+/[^/]+(/[^/]+)?$"
@@ -86,8 +97,9 @@
       "type": "object",
       "required": ["name", "kind"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "title": "Container", "type": "string", "minLength": 1 },
         "kind": {
+          "title": "Container kind",
           "description": "Container, InitContainer, or Sidecar: an init container with restartPolicy Always.",
           "enum": ["Container", "InitContainer", "Sidecar"]
         }

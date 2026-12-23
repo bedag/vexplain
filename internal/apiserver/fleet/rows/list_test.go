@@ -274,7 +274,7 @@ func TestTheTableOfRecords(t *testing.T) {
 
 	_, cells = table("type=" + sdkevidence.TypeSBOM + ",subject.name=" + aa11 + ",resource.cluster=cluster-a")
 	require.Len(t, cells, 1)
-	require.Equal(t, []any{"Image.vexplain.bedag.ch/" + aa11, "cluster-a/team-a/Deployment/shop +1"}, cells[0][1:3])
+	require.Equal(t, []any{"artifacts.example/shop:1.0@" + aa11, "cluster-a/team-a/Deployment/shop +1"}, cells[0][1:3])
 }
 
 func TestABadContinueTokenIsABadRequest(t *testing.T) {
@@ -382,11 +382,31 @@ func TestAnEntryThatNamesAPolicyRunsWhereTheRecordsResourcesAre(t *testing.T) {
 	require.Empty(t, rowsOf(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy,resource.namespace="+teamB).Items)
 }
 
-func TestAnEntryWithoutANamespaceFollowsItsKey(t *testing.T) {
+func TestAnEntryNarrowsToTheResourceItNames(t *testing.T) {
 	records, beats := fixture(t, time.Now())
 	_, st := served(t, records, beats, nil)
-	// readBy names a kind and a name and no namespace, so it has the resources of its key and its record: both
-	// Deployments that read the key, whichever one it names.
+	// A reader names its kind, namespace and name, so it has its own resource and no other.
+	list := rowsOf(t, st, "type="+configSecretsType+",each=keys.readBy,resource.name=worker")
+	require.Len(t, list.Items, 1)
+	require.Equal(t, ptr.To[int32](1), list.Items[0].ResourceCount)
+	require.Equal(t, []fleetv1alpha1.ObjectRef{deploymentRef(clusterA, teamA, "worker")}, list.Items[0].Resources)
+}
+
+func TestAnEntryWithoutANamespaceFollowsItsKey(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	// An older collector's readers name no namespace, so they have the resources of their key and its record: both
+	// Deployments that read the key, whichever one a reader names.
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(records[len(records)-1].Data.Raw, &data))
+	for _, key := range data["keys"].([]any) {
+		for _, reader := range key.(map[string]any)["readBy"].([]any) {
+			delete(reader.(map[string]any), "namespace")
+		}
+	}
+	raw, err := json.Marshal(data)
+	require.NoError(t, err)
+	records[len(records)-1].Data.Raw = raw
+	_, st := served(t, records, beats, nil)
 	list := rowsOf(t, st, "type="+configSecretsType+",each=keys.readBy,resource.kind=Deployment")
 	require.Len(t, list.Items, 2)
 	for _, row := range list.Items {
@@ -454,7 +474,7 @@ const titledSchema = `{"title":"Titled","type":"object","properties":{
 		"attrs":{"type":"object","additionalProperties":{"type":"string"}},
 		"labels":{"type":"array","items":{"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"}}}},
 		"note":{"x-vexplain-wide":true,"type":"string"},
-		"count":{"type":"integer"}}}}}}`
+		"count":{"title":"state","type":"integer"}}}}}}`
 
 // titled returns records of the titled type for the subjects, each with items, and the heartbeat that declares it.
 func titled(t *testing.T, now time.Time, items map[string][]any) ([]fleetv1alpha1.HubEvidence,

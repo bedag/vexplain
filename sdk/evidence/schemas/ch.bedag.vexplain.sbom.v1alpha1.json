@@ -35,16 +35,20 @@
       ],
       "properties": {
         "id": {
+          "title": "Distro",
           "description": "os-release's ID, such as debian or alpine.",
           "type": "string",
           "minLength": 1
         },
         "version": {
+          "title": "Distro version",
           "description": "os-release's VERSION_ID, such as 12 or 3.22.2. Absent for a rolling distribution.",
           "type": "string",
           "minLength": 1
         },
         "codename": {
+          "title": "Codename",
+          "x-vexplain-wide": true,
           "description": "os-release's VERSION_CODENAME, such as bookworm.",
           "type": "string",
           "minLength": 1
@@ -67,6 +71,7 @@
       ],
       "properties": {
         "cataloger": {
+          "title": "Cataloger",
           "type": "string",
           "minLength": 1
         },
@@ -91,24 +96,30 @@
       ],
       "properties": {
         "id": {
+          "title": "Package ID",
+          "x-vexplain-wide": true,
           "description": "The package's ID, unique within the SBOM. A match names its package by it.",
           "type": "string",
           "minLength": 1
         },
         "name": {
+          "title": "Package",
           "type": "string",
           "minLength": 1
         },
         "version": {
+          "title": "Version",
           "description": "Absent for a package that has none.",
           "type": "string",
           "minLength": 1
         },
         "type": {
+          "title": "Type",
           "description": "The producer's type of the package, such as deb, rpm, apk, go-module or java-archive.",
           "type": "string"
         },
         "purl": {
+          "title": "PURL",
           "description": "The package URL, with the producer's qualifiers. An OS package's purl names its source package in the qualifier upstream and its distribution in distro, as Syft writes them: a distribution tracks many vulnerabilities by the source package.",
           "type": "string",
           "minLength": 1
@@ -122,6 +133,7 @@
           }
         },
         "modularityLabel": {
+          "title": "Modularity",
           "description": "An RPM's modularity label, name:stream:version:context, such as nodejs:20:8090020240101000000:a1b2c3d4: the module stream that the RPM comes from. The empty string for an RPM of no module stream, and absent when the producer doesn't know. An RPM-based distribution publishes advisories per module stream, and a matcher that doesn't know a package's stream applies those of every stream to it: then an advisory that another stream is fixed, as AlmaLinux publishes them, hides the vulnerability of the package's own.",
           "type": "string"
         },
@@ -168,10 +180,13 @@
       ],
       "properties": {
         "name": {
+          "title": "Producer",
           "type": "string",
           "minLength": 1
         },
         "version": {
+          "title": "Producer version",
+          "x-vexplain-wide": true,
           "type": "string",
           "minLength": 1
         }
@@ -192,20 +207,24 @@
       ],
       "properties": {
         "platform": {
+          "title": "Platform",
           "$ref": "#/$defs/platformName"
         },
         "digest": {
+          "title": "Digest",
           "description": "The digest of the platform manifest. Absent for a platform that wasn't scanned.",
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
         },
         "coveragePercent": {
+          "title": "Covered %",
           "description": "0 for a platform that couldn't be scanned.",
           "type": "integer",
           "minimum": 0,
           "maximum": 100
         },
         "failure": {
+          "title": "Failure",
           "description": "Why the platform wasn't scanned, such as NoMatchingPlatform.",
           "type": "string",
           "minLength": 1

@@ -78,6 +78,9 @@ type ImageRef struct {
 	Reference bool
 	// Containers are the containers of the pod that run the image, sorted by name.
 	Containers []ContainerRef
+	// References are the image of each container that runs the image, as its pod spec writes it and without a digest,
+	// such as "artifacts.example/shop:1.0". They are sorted, each once, and empty when no spec names an image.
+	References []string
 }
 
 // IsImageID reports whether Digest is an image ID and not a repository digest. An image ID is the
@@ -141,13 +144,17 @@ func DigestFromImageID(imageID string) (ImageRef, bool) {
 // has an empty imageID. That isn't a failure, so it isn't listed.
 func PodImages(pod *corev1.Pod) (images []ImageRef, unparsable []string) {
 	byDigest := make(map[string]*ImageRef)
-	add := func(ref ImageRef, container ContainerRef) {
+	add := func(ref ImageRef, container ContainerRef, specImage string) {
 		image, ok := byDigest[ref.Digest]
 		if !ok {
 			image = &ref
 			byDigest[ref.Digest] = image
 		}
 		image.Containers = append(image.Containers, container)
+		reference, _, _ := cutLast(specImage, "@")
+		if reference != "" {
+			image.References = append(image.References, reference)
+		}
 	}
 	for _, c := range containersOf(pod) {
 		ref, ok := DigestFromImageID(c.imageID)
@@ -160,14 +167,23 @@ func PodImages(pod *corev1.Pod) (images []ImageRef, unparsable []string) {
 			}
 			ref = ImageRef{Digest: ReferenceDigest(c.image), Repository: c.image, Reference: true}
 		}
-		add(ref, ContainerRef{Name: c.name, Kind: c.kind})
+		add(ref, ContainerRef{Name: c.name, Kind: c.kind}, c.image)
 	}
 	for _, image := range byDigest {
 		slices.SortFunc(image.Containers, func(a, b ContainerRef) int { return cmp.Compare(a.Name, b.Name) })
+		image.References = slices.Compact(slices.Sorted(slices.Values(image.References)))
 		images = append(images, *image)
 	}
 	slices.SortFunc(images, func(a, b ImageRef) int { return cmp.Compare(a.Digest, b.Digest) })
 	return images, unparsable
+}
+
+// cutLast cuts s at the last sep, and returns s whole when it has none.
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
 }
 
 // podContainer is a container of a pod as PodImages reads it: its place in the spec, and what its status reports.

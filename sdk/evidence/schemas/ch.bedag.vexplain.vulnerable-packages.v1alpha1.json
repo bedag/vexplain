@@ -32,44 +32,57 @@
       ],
       "properties": {
         "id": {
+          "title": "ID",
+          "x-vexplain-wide": true,
           "description": "<vulnerabilityID>/<packageID>. Left out where it would be too long.",
           "type": "string",
           "minLength": 1,
           "maxLength": 256
         },
         "title": {
+          "title": "Title",
+          "x-vexplain-wide": true,
           "description": "<vulnerabilityID> in <packageName> <packageVersion>.",
           "type": "string",
           "minLength": 1,
           "maxLength": 512
         },
         "vulnerabilityID": {
+          "title": "CVE",
           "description": "The CVE where one exists, and else the ID of the advisory.",
           "type": "string",
           "minLength": 1
         },
         "packageID": {
+          "title": "Package ID",
+          "x-vexplain-wide": true,
           "description": "The ID of the package in the image's SBOM that the match was made from.",
           "type": "string",
           "minLength": 1
         },
         "packageName": {
+          "title": "Package",
           "type": "string",
           "minLength": 1
         },
         "packageVersion": {
+          "title": "Version",
           "description": "Left out for a package that has none.",
           "type": "string",
           "minLength": 1
         },
         "packageType": {
+          "title": "Package type",
+          "x-vexplain-wide": true,
           "type": "string"
         },
         "severity": {
+          "title": "Severity",
           "description": "The source's own: such as Critical, High, Medium, Low, Negligible or Unknown.",
           "type": "string"
         },
         "fixState": {
+          "title": "Fix",
           "description": "The source's own: such as fixed, not-fixed, wont-fix or unknown. Empty when the source says nothing.",
           "type": "string"
         },
@@ -81,12 +94,15 @@
           }
         },
         "fixTarget": {
+          "title": "Fixed in",
           "description": "The lowest fixed version above the installed one, in the package's own version scheme. Left out where none is known.",
           "type": "string",
           "minLength": 1,
           "maxLength": 128
         },
         "updateTarget": {
+          "title": "Update to",
+          "x-vexplain-wide": true,
           "description": "The highest fixTarget of the package's matches in the image.",
           "type": "string",
           "minLength": 1,
@@ -114,21 +130,27 @@
           }
         },
         "knownExploited": {
+          "title": "Exploited",
           "description": "True when the source lists the vulnerability as known to be exploited.",
           "type": "boolean"
         },
         "knownExploitedSince": {
+          "title": "Exploited since",
+          "x-vexplain-wide": true,
           "description": "The day on which the source listed it, such as 2026-10-27. Left out where the source names none.",
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "epssPermille": {
+          "title": "EPSS per mille",
           "description": "The EPSS score in per mille: floor(score x 1000). Left out where the source has none.",
           "type": "integer",
           "minimum": 0,
           "maximum": 1000
         },
         "epssDate": {
+          "title": "EPSS date",
+          "x-vexplain-wide": true,
           "description": "The date of the EPSS score, as the source writes it.",
           "type": "string",
           "minLength": 1,
@@ -151,11 +173,14 @@
       ],
       "properties": {
         "version": {
+          "title": "CVSS version",
           "description": "The version of CVSS, such as 3.1.",
           "type": "string",
           "minLength": 1
         },
         "vector": {
+          "title": "CVSS vector",
+          "x-vexplain-wide": true,
           "type": "string",
           "minLength": 1
         }

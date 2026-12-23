@@ -29,7 +29,7 @@ has already, controller-runtime and envtest, Ginkgo for e2e on kind. No new depe
 | 4 | `feat/fleet-view-records` | "Which images have no SBOM?", and "what does the hub know about this namespace?" | Nothing more |
 | 5 | `feat/fleet-view-lists` | A record's lists as rows: the packages of an image, the workloads that run it | The file stays below the size of the evidence: it holds no `x-vexplain-detail` document. Filling it takes seconds for 1,000 images, minutes for 10,000, and more with large SBOM documents; task 23 measures it. In one release with PR 6 |
 | 6 | `feat/fleet-view-search` | "Which images hold this package?", for the whole fleet. Limits of the hub's API server that were measured with all of it | The limits stay. Whole answers end at 4 MiB of rows (about 3,200 package rows), and more than 8 lists waiting at once get 429. One fill from nothing at the rollout |
-| 7 | `feat/fleet-view-names` | Images by name and tag instead of a digest, and columns with short titles | Every image is judged once more for each cluster. Rules read presence, exposure and config-secrets untyped until every cluster runs the new collectors |
+| 7 | `feat/fleet-view-names` | Images by name and tag instead of a digest, and columns with short titles | Every image is judged once more for each cluster, and so is every config-secrets record that lists a reader, as each reader now names its namespace. Presence's rows and config-secrets' rows are made again once, at the first new heartbeat; lists of the types about Image and of config-secrets wait, or ask to try again, until then. Rules read presence, exposure and config-secrets untyped until every cluster runs the new collectors. Collectors and hub may be upgraded in either order |
 | 8 | `feat/fleet-view-dashboards` | A role for dashboards, and the guide for admins with both ways to sign in | Nothing |
 
 - **PR 1 comes before the urgency of what needs action and before the metrics' counts,** which build on its labels. It
@@ -1246,7 +1246,9 @@ Reading the code for the plan showed seven points that the design left open or g
   - `TestADeploymentsImageListsTheDeploymentWithItsUIDAndItsPods` expects `References`, and the same image under two
     tags in two pods lists both, sorted.
   - `presence_test.go`: data with `references` passes the schema, and so does data without it.
-- [ ] **Step 2: Run them and see them fail:** `(cd sdk && go test ./...) && (cd collectors/workloads && go test ./...)`
+- [ ] **Step 2: Run them and see them fail,** in the SDK, `collectors/workloads` and `collectors/scanner` with
+  `go test ./...`, and in the root module
+  `go test ./internal/evidenceschema/ ./internal/apiserver/fleet/rows/ ./internal/agent/evidence/`
 - [ ] **Step 3: Implement,** with the mark `x-vexplain-subject-name` on `references` in the schema, which task 25 reads.
 - [ ] **Step 4: Run them and see them pass,** with the same command, the conformance kit among them
 - [ ] **Step 5: Commit**: `feat: keep an image's tag in its presence`
@@ -1254,9 +1256,11 @@ Reading the code for the plan showed seven points that the design left open or g
 ### Task 25: The field that names a subject
 
 **Files:**
-- Modify: `internal/evidenceschema/table.go`, `internal/apiserver/fleet/rows/{declarations,follower,list,rest}.go`,
-  `api/fleet/v1alpha1/evidencerow_types.go` (`SubjectName *string`)
-- Test: `internal/evidenceschema/table_test.go`, `internal/apiserver/fleet/rows/names_test.go`
+- Modify: `internal/evidenceschema/table.go`, `internal/apiserver/fleet/rows/{declarations,list,rest,choice}.go`,
+  `api/fleet/v1alpha1/evidencerow_types.go` (`SubjectName *string`), the generated `zz_generated.deepcopy.go` and
+  `zz_generated.openapi.go`, and `docs/fleet-view.md`; `follower.go` stays as it is
+- Test: `internal/evidenceschema/table_test.go`,
+  `internal/apiserver/fleet/rows/{names,fixture,walk,list}_test.go`
 
 **Interfaces:**
 - Produces: `const SubjectNameKeyword = "x-vexplain-subject-name"` and `Table.SubjectName string`, the path of the
@@ -1281,22 +1285,22 @@ Reading the code for the plan showed seven points that the design left open or g
 
 **Files:**
 - Modify: the schemas of presence, exposure, sbom and vulnerable-packages in `sdk/evidence/schemas/`, and of
-  config-secrets and of the scanner's image-contents in their collectors; the triage collector's, `dataSchema` in
-  `collectors/triage/internal/server/server.go:68`, moves into
-  `collectors/triage/internal/server/schema/ch.bedag.vexplain.triage.v1alpha1.json`, as theirs are in such folders, so
-  that one test reads them all
+  config-secrets and of the scanner's image-contents in their collectors; the triage collector's schema has
+  already moved into `collectors/triage/internal/server/schema/ch.bedag.vexplain.triage.v1alpha1.json` (PR 5), and this
+  task edits that file only
 - Modify: `collectors/config-secrets/internal/secrets/{types,watcher}.go` and its schema: each reader names its
   `namespace`, the ConfigMap's
 - Modify: `docs/collectors.md`: a section "How a schema becomes a table", with what an author can add
-- Test: `internal/evidenceschema/table_test.go`, `collectors/config-secrets/internal/secrets/watcher_test.go`,
-  `test/e2e/collectors_test.go`
+- Test: `internal/evidenceschema/builtin_test.go` (new), `collectors/config-secrets/internal/secrets/watcher_test.go`,
+  `internal/apiserver/fleet/rows/list_test.go`, `test/e2e/collectors_test.go`
 
 - [ ] **Step 1: Write the failing tests**
   - `TestTheBuiltInTypesHaveShortColumns`: of every list of every built-in schema, each One field that isn't wide has a
     title of at most 20 characters, no two of one table are equal, and at most 9 show by default. For `vulnerabilities`
     they are `CVE`, `Package`, `Version`, `Severity`, `Fix`, `Fixed in`, `Exploited` and `EPSS per mille`.
     `knownExploitedSince` has the title `Exploited since` and is wide.
-  - `watcher_test.go`: a reader has its namespace. With it in the fixture, `each=keys.readBy,resource.name=worker` gives
+  - `watcher_test.go`: a reader has its namespace. `list_test.go`
+    (`TestAnEntryNarrowsToTheResourceItNames`): with it in the fixture, `each=keys.readBy,resource.name=worker` gives
     the one reader `worker`, and before this task both.
   - `collectors_test.go`: the row of the suite's image starts with the reference that its pod is written with.
 - [ ] **Step 2: Run them and see them fail:** `go test ./internal/evidenceschema/ ./internal/apiserver/fleet/rows/ &&

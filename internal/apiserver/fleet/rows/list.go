@@ -146,7 +146,12 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		}
 		defer func() { _ = base.Close() }()
 	}
-	p := &asking{ctx: ctx, c: c, tr: tr, base: base, pos: pos, size: size, bytes: b.bytes,
+	nm, err := newNameReader(ctx, tx, c)
+	if err != nil {
+		return nil, err
+	}
+	defer nm.close()
+	p := &asking{ctx: ctx, c: c, tr: tr, base: base, names: nm, pos: pos, size: size, bytes: b.bytes,
 		list: &fleetv1alpha1.EvidenceRowList{Items: []fleetv1alpha1.EvidenceRow{}, Summary: &r.summary}}
 	p.runs = func(record, subject int64) ([]fleetv1alpha1.ObjectRef, int32, error) {
 		return runsOf(ctx, stmt, c, record, subject)
@@ -362,6 +367,7 @@ type asking struct {
 	c     choice
 	tr    *tableReader // nil: the type has no table
 	base  *sql.Stmt    // the resources that run a subject; only with each
+	names *nameReader
 	runs  runs
 	pos   position // where the page after it began
 	size  int      // the most rows
@@ -422,6 +428,9 @@ func (p *asking) record(s standing) error {
 	if err != nil {
 		return err
 	}
+	if row.SubjectName, err = p.names.of(s.subjectID); err != nil {
+		return err
+	}
 	row.Data, row.Counts = data, counts
 	return p.push(row, position{Record: s.name})
 }
@@ -433,6 +442,9 @@ func (p *asking) gap(g gap) error {
 	}
 	row, err := g.row(p.c.evidenceType)(p.runs)
 	if err != nil {
+		return err
+	}
+	if row.SubjectName, err = p.names.of(g.id); err != nil {
 		return err
 	}
 	return p.push(row, position{Missing: gapKey(g.Ref)})
@@ -466,6 +478,9 @@ func (s standing) entries(p *asking) error {
 		row := s.head(refs, count)
 		row.Name, row.Each = fmt.Sprintf("%s-%d", s.name, e.number), ptr.To(c.each)
 		var err error
+		if row.SubjectName, err = p.names.of(s.subjectID); err != nil {
+			return false, err
+		}
 		if row.Data, row.Counts, err = p.tr.dataOf(e); err != nil {
 			return false, err
 		}
@@ -571,4 +586,77 @@ func runsOf(ctx context.Context, stmt *sql.Stmt, c choice, record, subject int64
 		refs = append(refs, objectRef(r))
 	}
 	return refs, total, rows.Err()
+}
+
+// maxSubjectName is the most characters of a name, which EvidenceRow's schema bounds: a longer value names nothing.
+const maxSubjectName = 1024
+
+// nameReader joins what people call a subject to the rows about it, from the types that name subjects: the first, by
+// bytes, of the text that their marked fields hold in any record of the subject, over every cluster and source. Nothing
+// is stored per subject, so a new name changes the rows and writes none.
+type nameReader struct {
+	ctx   context.Context
+	stmts []*sql.Stmt
+	types []string
+	known map[int64]*string // by the subject's number
+}
+
+// newNameReader prepares reading the names that c's namers give, in tx, whose tables were made with the fields that
+// they have; none for a choice without namers.
+func newNameReader(ctx context.Context, tx *sql.Tx, c choice) (*nameReader, error) {
+	n := &nameReader{ctx: ctx, known: map[int64]*string{}}
+	for _, t := range c.namers {
+		var typeID int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM types WHERE name = ?1 AND fingerprint = ?2`, t.name,
+			t.fingerprint).Scan(&typeID)
+		if err == sql.ErrNoRows {
+			n.close()
+			return nil, apierrors.NewTimeoutError(fmt.Sprintf("the fields of %s changed while it was read: try again",
+				t.name), 1)
+		}
+		if err != nil {
+			n.close()
+			return nil, err
+		}
+		field := slices.IndexFunc(t.table.Lists[0].Fields, func(f evidenceschema.Field) bool {
+			return f.Path == t.table.SubjectName
+		})
+		// json_each reads a Many's values, and a One's alone.
+		stmt, err := tx.PrepareContext(ctx, fmt.Sprintf(`SELECT min(j.value) FROM records r
+			JOIN %s x ON x.record = r.id, json_each(x.c%d) j
+			WHERE r.type = ?1 AND r.subject = ?2 AND j.type = 'text' AND j.value <> ''
+				AND length(j.value) <= ?3`,
+			listTable(typeID, 0), field))
+		if err != nil {
+			n.close()
+			return nil, err
+		}
+		n.stmts, n.types = append(n.stmts, stmt), append(n.types, t.name)
+	}
+	return n, nil
+}
+
+func (n *nameReader) close() {
+	for _, s := range n.stmts {
+		_ = s.Close()
+	}
+}
+
+// of returns what the subject with the number id is called, nil where nobody names it.
+func (n *nameReader) of(id int64) (*string, error) {
+	if name, ok := n.known[id]; ok || len(n.stmts) == 0 {
+		return name, nil
+	}
+	var out *string
+	for i, s := range n.stmts {
+		var name sql.NullString
+		if err := s.QueryRowContext(n.ctx, n.types[i], id, maxSubjectName).Scan(&name); err != nil {
+			return nil, err
+		}
+		if name.Valid && (out == nil || name.String < *out) {
+			out = ptr.To(name.String)
+		}
+	}
+	n.known[id] = out
+	return out, nil
 }

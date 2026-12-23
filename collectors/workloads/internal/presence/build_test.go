@@ -54,7 +54,7 @@ func TestADeploymentsImageListsTheDeploymentWithItsUIDAndItsPods(t *testing.T) {
 	d, rs := deployment(t, ns)
 	digest := newDigest()
 	owner := controlledBy(rs, "apps/v1", "ReplicaSet")
-	pod{namespace: ns, name: "web-5d8f9-b", node: nodeARM64, owner: owner}.run(t, digest)
+	pod{namespace: ns, name: "web-5d8f9-b", node: nodeARM64, owner: owner, image: repository + ":1.1"}.run(t, digest)
 	pod{namespace: ns, name: "web-5d8f9-a", node: nodeAMD64, owner: owner}.run(t, digest)
 
 	got := buildFor(t, contextFor("vexplain-system", everything, "")).images[digest]
@@ -62,6 +62,7 @@ func TestADeploymentsImageListsTheDeploymentWithItsUIDAndItsPods(t *testing.T) {
 	require.Equal(t, evidence.Presence{
 		DigestKind:   evidence.DigestKindRepoDigest,
 		Repositories: []string{repository},
+		References:   []string{repository + ":1.0", repository + ":1.1"},
 		Workloads: []evidence.PresenceWorkload{{
 			APIGroup: appsv1.GroupName, Kind: deploymentKind.Kind, Namespace: ns, Name: web, UID: string(d.UID),
 			Pods: []evidence.PresencePod{
@@ -179,6 +180,7 @@ func TestAnImageIDHasNoRepository(t *testing.T) {
 
 	require.Equal(t, evidence.Presence{
 		DigestKind: evidence.DigestKindImageID,
+		References: []string{repository + ":1.0"},
 		Workloads: []evidence.PresenceWorkload{{
 			Kind: podKind.Kind, Namespace: ns, Name: toolPod, UID: got.Workloads[0].UID,
 			Pods: []evidence.PresencePod{{Name: toolPod, Node: nodeBare, Containers: appContainers}},

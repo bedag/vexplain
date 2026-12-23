@@ -149,6 +149,19 @@ func (d *declarations) of(evidenceType string) (declared, bool) {
 	return t, found
 }
 
+// namersOf returns the types, t too, whose tables mark a field that names a subject, and that are about a kind
+// of subject that t is about too: what a list of t joins its rows' names from, so it waits for them.
+func (d *declarations) namersOf(t declared) []declared {
+	var out []declared
+	for _, name := range d.types() {
+		if o, _ := d.of(name); o.table.SubjectName != "" &&
+			slices.ContainsFunc(o.subjects, func(k schema.GroupKind) bool { return slices.Contains(t.subjects, k) }) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // reshape reads the table of each type whose schemas changed, and forgets the types that nothing declares any more.
 // d.mu is held.
 func (d *declarations) reshape() {

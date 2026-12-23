@@ -56,6 +56,11 @@ type EvidenceRow struct {
 	// subject is what the row is about: the record's subject, or the subject that has no record.
 	// +optional
 	Subject *ObjectRef `json:"subject,omitempty"`
+	// subjectName is what people call the subject, where a type that names it has one: of an image, the first of its
+	// references, such as artifacts.example/shop:1.0, without its digest.
+	// +optional
+	// +k8s:validation:maxLength=1024
+	SubjectName *string `json:"subjectName,omitempty"`
 	// source is the name of the Collector that delivered the record.
 	// +optional
 	// +k8s:validation:minLength=1

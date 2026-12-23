@@ -68,6 +68,8 @@ type Presence struct {
 	// reference.
 	DigestKind   string   `json:"digestKind"`
 	Repositories []string `json:"repositories,omitempty"`
+	// References are the images as the pods write them, name and tag without the digest, sorted and each once.
+	References []string `json:"references,omitempty"`
 	// Workloads is written as [] when it is empty, never as null.
 	Workloads []PresenceWorkload `json:"workloads"`
 }
