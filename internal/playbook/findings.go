@@ -48,6 +48,8 @@ type listed struct {
 
 // judgeFindings gives each resource the subject's own result, and the verdict of each finding. A finding that several
 // entries deliver is judged once per entry, and the most cautious verdict stands; on a tie, the first in record order.
+// Of the entries' urgencies the most urgent stands, whichever verdict does, so that an entry that doesn't know of an
+// exploitation never hides one that does.
 // A finding is judged on its fresh records' entries; one that only stale records deliver, on theirs, and it ends no
 // better than warn, since their source could no longer say that the finding is still there.
 func (j *judgement) judgeFindings(ctx context.Context) ([]Verdict, error) {
@@ -77,15 +79,18 @@ func (j *judgement) judgeFindings(ctx context.Context) ([]Verdict, error) {
 		for _, resource := range j.in.Resources {
 			var stands Verdict
 			var notes map[string]string
+			var most urgency
 			for i, entry := range entries {
 				v, n, err := j.walk(ctx, entry, f.key, resource, once[i])
 				if err != nil {
 					return nil, err
 				}
+				most = most.or(v.urgency)
 				if i == 0 || slices.Index(cautious, v.Outcome) < slices.Index(cautious, stands.Outcome) {
 					stands, notes = v, n
 				}
 			}
+			stands.urgency = most
 			if held && (stands.Outcome == fleetv1alpha1.OutcomePass || stands.Outcome == fleetv1alpha1.OutcomeSkip) {
 				// A pass or skip held open keeps only the notes' properties: the rest would contradict an open finding.
 				stands.Outcome, stands.Rule = fleetv1alpha1.OutcomeWarn, ""

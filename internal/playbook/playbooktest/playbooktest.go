@@ -47,13 +47,16 @@ const (
 	KnownExploited     = "example.known-exploited.v1alpha1"     // about a Vulnerability
 )
 
+const appsGroup = "apps"
+
 // The kinds of the fixtures. NewKinds knows the Kubernetes kinds among them, and NewCatalog the kinds that collectors
 // introduce: Image, Host and Vulnerability.
 var (
 	Role          = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "Role"}
 	ClusterRole   = schema.GroupKind{Group: "rbac.authorization.k8s.io", Kind: "ClusterRole"}
-	Deployment    = schema.GroupKind{Group: "apps", Kind: "Deployment"}
-	StatefulSet   = schema.GroupKind{Group: "apps", Kind: "StatefulSet"}
+	Deployment    = schema.GroupKind{Group: appsGroup, Kind: "Deployment"}
+	StatefulSet   = schema.GroupKind{Group: appsGroup, Kind: "StatefulSet"}
+	DaemonSet     = schema.GroupKind{Group: appsGroup, Kind: "DaemonSet"}
 	Namespace     = schema.GroupKind{Kind: "Namespace"}
 	Image         = schema.GroupKind{Group: "vexplain.bedag.ch", Kind: "Image"}
 	Host          = schema.GroupKind{Group: "example.com", Kind: "Host"}
@@ -265,9 +268,9 @@ func (c *Catalog) Expiry(source, cluster string) (time.Time, bool) {
 // Kinds is a playbook.Kinds that knows the kinds it holds.
 type Kinds map[schema.GroupKind]bool
 
-// NewKinds returns Kinds that know Role, ClusterRole, Deployment, StatefulSet and Namespace.
+// NewKinds returns Kinds that know Role, ClusterRole, Deployment, StatefulSet, DaemonSet and Namespace.
 func NewKinds() Kinds {
-	return Kinds{Role: true, ClusterRole: true, Deployment: true, StatefulSet: true, Namespace: true}
+	return Kinds{Role: true, ClusterRole: true, Deployment: true, StatefulSet: true, DaemonSet: true, Namespace: true}
 }
 
 // Kubernetes says whether k holds gk.

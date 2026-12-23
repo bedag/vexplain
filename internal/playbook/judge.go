@@ -83,16 +83,20 @@ func (p *Plan) Judge(ctx context.Context, in Input) (Judgement, error) {
 	return Judgement{Verdicts: withinLimit(verdicts), NextExpiry: j.nextExpiry}, nil
 }
 
-// withinLimit turns each verdict with more properties than a Result holds into an error with none: the API server
-// refuses such a Result on every retry, which would freeze the subject's other Results too. It runs once the
-// properties are final, after every rule and the engine's own additions.
+// withinLimit writes each verdict's urgency into its properties, the last of them, and turns each verdict with more
+// properties than a Result holds into an error with none but the urgency's: the API server refuses such a Result on
+// every retry, which would freeze the subject's other Results too, and an urgent finding must not drop off the list.
 func withinLimit(verdicts []Verdict) []Verdict {
-	for i, v := range verdicts {
-		if len(v.Properties) > fleetv1alpha1.MaxResultProperties {
-			verdicts[i].Outcome, verdicts[i].Rule, verdicts[i].Properties = fleetv1alpha1.OutcomeError, "", nil
-			verdicts[i].Message = fmt.Sprintf("the finding has %d properties, more than the %d properties of a result",
-				len(v.Properties), fleetv1alpha1.MaxResultProperties)
+	for i := range verdicts {
+		v := &verdicts[i]
+		v.writeUrgency()
+		if n := len(v.Properties); n > fleetv1alpha1.MaxResultProperties {
+			v.Outcome, v.Rule, v.Properties = fleetv1alpha1.OutcomeError, "", nil
+			v.Message = fmt.Sprintf("the finding has %d properties, more than the %d properties of a result", n,
+				fleetv1alpha1.MaxResultProperties)
+			v.writeUrgency()
 		}
+		v.urgency = urgency{}
 	}
 	return verdicts
 }
@@ -112,15 +116,17 @@ type result struct {
 	lacking lack
 	// failed is the message of a rule that failed: its CEL failed, or it hit a limit; "" when it didn't.
 	failed     string
-	message    string            // of the first combination that held with the outcome
-	properties map[string]string // of the first combination that held with the outcome
+	message    string                     // of the first combination that held with the outcome
+	properties map[string]string          // of the first combination that held with the outcome
+	urgency    configv1alpha1.RuleUrgency // the most urgent of every combination that held
 }
 
 // walk runs the rules in order for one finding on one resource, until the first that settles, and after it the notes
 // and the rules whose outcome reads evidence, which may be notes for the finding. key is the finding's key, which the
 // verdict holds; nil for the subject as its one finding. once holds the results of the rules that run once per
 // finding, by their place in the order. Besides the verdict, it returns the notes' properties, which are all that a
-// verdict held open keeps.
+// verdict held open keeps. A rule that fails ends the verdict, and not the walk: the rules go on as if it weren't there,
+// for the urgency alone, so that a mistake in one rule hides no urgent finding.
 func (j *judgement) walk(ctx context.Context, finding any, key map[string]string, resource Ref, once map[int]result) (Verdict, map[string]string, error) {
 	v := Verdict{Finding: maps.Clone(key), Resource: resource}
 	settled := false
@@ -132,6 +138,7 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 	// outcome towards pass.
 	var blind string
 	var lacked lack
+	var failed *Verdict // what the first rule that failed makes of the finding
 	// The key is the engine's, so a rule's value for it never stays on a finding that isn't held open.
 	unmark := func() {
 		delete(v.Properties, fleetv1alpha1.PropertyMissingEvidence)
@@ -151,12 +158,17 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 				once[i] = r
 			}
 		}
+		if !settled || r.outcome == "" { // an outcome after another rule settled the finding counts for nothing
+			v.urgency.rate(s, r)
+		}
 		switch {
 		case r.failed != "":
 			// A note too, even after a rule settled, since its properties would otherwise be missing without a word.
-			v.Outcome, v.Rule, v.Message, v.Properties = fleetv1alpha1.OutcomeError, s.name, r.failed, notes
-			unmark()
-			return v, notes, nil
+			if failed == nil {
+				failed = &Verdict{Finding: v.Finding, Resource: resource, Outcome: fleetv1alpha1.OutcomeError, Rule: s.name,
+					Message: r.failed, Properties: maps.Clone(notes)}
+				delete(failed.Properties, fleetv1alpha1.PropertyMissingEvidence)
+			}
 		case !r.held:
 			if blind == "" && r.lacking != (lack{}) && towardsFailOrWarn(s) {
 				blind, lacked = s.name, r.lacking
@@ -174,6 +186,10 @@ func (j *judgement) walk(ctx context.Context, finding any, key map[string]string
 			v.Outcome, v.Rule, v.Message = outcome(r.outcome), s.name, r.message
 			v.Properties = addNew(v.Properties, r.properties)
 		}
+	}
+	if failed != nil {
+		failed.urgency = v.urgency
+		return *failed, failed.Properties, nil
 	}
 	if v.Outcome == "" && blind != "" {
 		v.Outcome, v.Rule = fleetv1alpha1.OutcomeWarn, blind
@@ -278,6 +294,7 @@ func (j *judgement) evaluate(ctx context.Context, s step, finding any, resource 
 		if !r.held || caution(got.Outcome) > caution(r.outcome) {
 			r.held, r.outcome, r.message, r.properties = true, got.Outcome, got.Message, got.Properties
 		}
+		r.urgency = moreUrgent(r.urgency, got.Urgency)
 	}
 	switch {
 	case caution(r.outcome) > 0: // whatever the other combinations give or lack

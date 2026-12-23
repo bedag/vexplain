@@ -150,6 +150,7 @@ type Verdict struct {
 	Rule       string // "" when no rule decided
 	Message    string
 	Properties map[string]string
+	urgency    urgency // what Judge writes into Properties last; zero once it has
 }
 
 // Judgement is what a plan concludes about one subject.

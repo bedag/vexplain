@@ -13,6 +13,7 @@ spec:
   messageExpression: >-
     'a value matches a known credential format: ' + secrets.keys.filter(k, size(k.detectors) > 0).map(k, k.key +
     ' (' + k.detectors.join(', ') + ')').join(', ')
+  urgencyExpression: "'Immediate'"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule

@@ -542,6 +542,36 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
   type whose record is missing or stale. The key is the engine's: a rule's value for it is dropped or
   overwritten.
 
+### Giving an urgency
+
+How soon somebody has to act on a finding is one of `Immediate`, `OutOfCycle`, `Scheduled` and `Defer`. A rule gives
+it with `urgencyExpression`, either in the rule that settles the finding or in a note beside it, and the first rule of
+the playbook that gives one decides. A rule that passes or skips a finding gives none, though a note may still rate it. A
+finding of `Immediate` or `OutOfCycle` that doesn't pass or skip carries the label
+`fleet.vexplain.bedag.ch/needs-action`.
+
+- **A use case whose urgency rests on evidence ends with a rule that needs none,** where it can. A rule whose evidence
+  is missing gives nothing, and the finding then has the urgency of the next rule, with the property
+  `urgencyMissingEvidence` naming the type that was lacking. The sample's `urgency` assumes the worst this way.
+- **A rule of the site's own in front** lowers what the site knows better. Where the reverse proxy publishes none of a
+  workload's addresses, `urgency-not-published` reads the proxy's answers and gives `OutOfCycle` for an exploited
+  vulnerability and `Scheduled` for any other. For one vulnerability on one workload, `urgency-shop-cve-2026-0001`
+  names the vulnerability and the workload (`meta.exposure.subject`) in its condition and gives `OutOfCycle`. Both are
+  in `docs/design/needs-action.md`, section 6. A rule has no end date: it counts until an admin takes it out.
+- **A rule that opens a finding with `Warn` for one workload** lets a Verdict decide for the other workloads of the
+  image too, since a Verdict holds for the image. For one workload alone, lower its step or skip the finding.
+- **`urgency`, `urgencyRule` and `urgencyMissingEvidence` are the engine's.** A rule's value for them is dropped.
+
+**Upgrade.** None of this fails; it stops working without an error:
+
+- A rule that gives `urgency` as a property still compiles, and the property is dropped. Until a site replaces
+  `exposed-to-internet` by `urgency-not-exposed` and `urgency`, no finding has an urgency.
+- A condition of an Investigation, or of a playbook's `triage` section, that asks for an old word selects nothing once
+  the new rules run, such as `'high' in case.results.propertyValues.urgency`.
+- Whoever filters reports or results by `urgency: high` finds nothing.
+
+Apply the new sample rules and playbook together with the release.
+
 ## Limits
 
 | Limit | Is |

@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
+	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	v1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apitest"
 )
@@ -36,6 +37,7 @@ import (
 const (
 	vulnerabilityID = "vulnerabilityID"
 	cve1            = "CVE-1"
+	cves            = "cves"
 )
 
 func TestResultKeepsItsShape(t *testing.T) {
@@ -163,7 +165,7 @@ func TestAResultsNameAndLabelsDeriveFromItsFields(t *testing.T) {
 		v1alpha1.ResultName("role-review", admin, map[string]string{}, admin), "an empty finding is left out as an absent one")
 	require.Equal(t, "cves-a77f3c8d7a99f7803e689fab1116909715efd48e", v1alpha1.ResultName("cves", image, finding, shop))
 
-	r := v1alpha1.Result{Playbook: "cves", Subject: image, Finding: finding, Resource: shop}
+	r := v1alpha1.Result{Playbook: cves, Subject: image, Finding: finding, Resource: shop}
 	require.Equal(t, map[string]string{
 		v1alpha1.LabelPlaybook:                        "cves",
 		v1alpha1.LabelSubject:                         "5284d4bcb9029d3664c1c7977a51496609b8725a",
@@ -276,4 +278,27 @@ func TestLedgerEntryNamesSortInTheOrderOfTheRun(t *testing.T) {
 	}
 	require.True(t, slices.IsSorted(entries))
 	require.True(t, slices.IsSorted(attempts))
+}
+
+// Only the two urgent steps put a result on the list of what needs action, and only a pass or a skip keeps it off.
+func TestAResultThatNeedsActionIsLabelledWithItsUrgency(t *testing.T) {
+	labelled := map[v1alpha1.Outcome]bool{
+		v1alpha1.OutcomeFail: true, v1alpha1.OutcomeWarn: true, v1alpha1.OutcomeError: true,
+		v1alpha1.OutcomePass: false, v1alpha1.OutcomeSkip: false,
+	}
+	for outcome, open := range labelled {
+		for urgency, urgent := range map[string]bool{
+			string(configv1alpha1.RuleUrgencyImmediate): true, string(configv1alpha1.RuleUrgencyOutOfCycle): true,
+			string(configv1alpha1.RuleUrgencyScheduled): false, string(configv1alpha1.RuleUrgencyDefer): false,
+			"": false, "high": false,
+		} {
+			r := v1alpha1.Result{Playbook: cves, Subject: image, Resource: shop, Outcome: outcome,
+				Properties: map[string]string{v1alpha1.PropertyUrgency: urgency}}
+			got, ok := r.DerivedLabels()[v1alpha1.LabelNeedsAction]
+			require.Equal(t, open && urgent, ok, "%s, %q", outcome, urgency)
+			if ok {
+				require.Equal(t, urgency, got)
+			}
+		}
+	}
 }

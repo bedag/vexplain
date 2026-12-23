@@ -164,7 +164,7 @@ func Kinds() []registry.Kind {
 				Cell: func(obj runtime.Object, _ time.Time) any { return string(obj.(*v1alpha1.Result).Outcome) }},
 			{Definition: registry.StringColumn("Urgency", "How soon the result needs a person, where a rule says."),
 				Cell: func(obj runtime.Object, _ time.Time) any {
-					return nilIfEmpty(obj.(*v1alpha1.Result).Properties["urgency"])
+					return nilIfEmpty(obj.(*v1alpha1.Result).Properties[v1alpha1.PropertyUrgency])
 				}},
 			{Definition: registry.StringColumn("Rule", "The rule that settled the result."),
 				Cell: func(obj runtime.Object, _ time.Time) any {

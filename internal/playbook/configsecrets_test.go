@@ -114,7 +114,8 @@ func TestTheConfigSecretsPlaybookJudgesAConfigMap(t *testing.T) {
 			{"key": "DB_PASSWORD", "detectors": [], "suspiciousName": true,
 				"readBy": [{"group": "apps", "kind": "Deployment", "name": "web", "via": ["envFrom"]}]}]}`, 100,
 			playbook.Verdict{Resource: cm, Outcome: fail, Rule: "config-secret-known-format",
-				Message: "a value matches a known credential format: AWS_KEY (aws-access-token)"}},
+				Message:    "a value matches a known credential format: AWS_KEY (aws-access-token)",
+				Properties: by(immediate, "config-secret-known-format")}},
 		"a suspicious name alone": {`{"keys": [
 			{"key": "DB_PASSWORD", "detectors": [], "suspiciousName": true, "readBy": []}]}`, 100,
 			playbook.Verdict{Resource: cm, Outcome: warn, Rule: "config-secret-suspicious-name",

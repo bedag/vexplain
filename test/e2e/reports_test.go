@@ -100,7 +100,7 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 		five     = []client.ObjectKey{scannedA, scannedB, reader, legacy, partial}
 		// finding is the one finding that the scanned image's findings list.
 		finding = map[string]string{
-			reportsVulnerabilityID: "CVE-2026-1111", reportsPackageID: "pkg:deb/debian/openssl@3.0.13",
+			reportsVulnerabilityID: exploitedCVE, reportsPackageID: exploitedPackage,
 		}
 	)
 

@@ -307,7 +307,7 @@ case:
     clusters: 3
     namespaces: 14
     resources: 200
-    propertyValues: {urgency: [high, medium]}
+    propertyValues: {urgency: [Immediate, Scheduled]}
 ```
 
 - **`finding`** is the finding's entry in the playbook's findings record, read from that record, since a Result holds
