@@ -426,11 +426,8 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 			if !slices.ContainsFunc(p.Groups, func(g actionGroup) bool { return g.Urgency == args.NeedsAction }) {
 				continue
 			}
-			w := where{playbook: p.Playbook, selector: map[string]string{fleetv1alpha1.LabelNeedsAction: args.NeedsAction}}
-			if w.settled, w.decided, err = s.settledAndDecided(ctx, w.playbook, w.selector); err != nil {
-				return plannedStart{}, nil, err
-			}
-			found = append(found, w)
+			found = append(found, where{playbook: p.Playbook,
+				selector: map[string]string{fleetv1alpha1.LabelNeedsAction: args.NeedsAction}})
 		}
 	}
 	planned := plannedStart{namespace: namespace, note: args.Note}
@@ -481,6 +478,11 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 			skipped = append(skipped, notStarted{w.playbook, "none of its cases is open and meets its conditions: " +
 				"rules or decisions have settled them, or its conditions leave them out"})
 			continue
+		}
+		if byValue == nil { // the groups of a value have told it already
+			if w.settled, w.decided, err = s.settledAndDecided(ctx, w.playbook, w.selector); err != nil {
+				return plannedStart{}, nil, err
+			}
 		}
 		mean, runs, err := s.meanTokens(ctx, w.playbook)
 		if err != nil {

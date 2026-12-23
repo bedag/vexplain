@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,7 +45,8 @@ const (
 	// referencesField is where the presence type of these tests keeps an image's references.
 	referencesField = "references"
 	// lookupNote is what every answer of find_cases says of the value.
-	lookupNote = "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing here."
+	lookupNote = "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing " +
+		"here. A workload can stand in two groups, as when its image has the value in two packages, one settled and one open."
 	// fixAvailable is a rule that settles a finding.
 	fixAvailable = "fix-available"
 	// lookedUp is the value that most lookups here look up, and defaultCVE the one of the default case.
@@ -53,8 +55,11 @@ const (
 	// quotedKey is the key of a quoted text.
 	quotedKey = "quoted"
 	// The keys of a group of what needs action, and the urgencies that it lists.
-	keyUrgency, keyRules, keyCases, keyResources = "urgency", "rules", "cases", "resources"
-	immediate, outOfCycle                        = "Immediate", "OutOfCycle"
+	keyUrgency, keyRules, keyCases, keyResources, keyByState = "urgency", "rules", "cases", "resources", "resultsByState"
+	immediate, outOfCycle                                    = "Immediate", "OutOfCycle"
+	// Two of the counts of keyByState.
+	countSettled, countOpen = "settled", "open"
+	kindConfigMap           = "ConfigMap"
 )
 
 // lookupRights are what find_cases needs of its caller.
@@ -451,6 +456,51 @@ func TestFindCasesNamesOnlyTheImagesOfWhatItFound(t *testing.T) {
 	require.NotContains(t, text, wrongBook)
 }
 
+// The examples name as many images as they can before a second workload of one, and say what they leave out.
+func TestExamplesSpreadOverTheImages(t *testing.T) {
+	for name, tc := range map[string]struct {
+		on                          [][]string // the workloads of each image
+		examples                    []int      // how many each image has, those that have some
+		subjectsLeft, resourcesLeft any
+	}{
+		"one of each image, then a second": {[][]string{{"a1", "a2", "a3", "a4"}, {"b1"}, {"c1", "c2"}},
+			[]int{1, 2, 2}, nil, float64(2)},
+		"more images than examples": {[][]string{{"a"}, {"b"}, {"c"}, {"d"}, {"e"}, {"f"}, {"g"}},
+			[]int{1, 1, 1, 1, 1}, float64(2), float64(2)},
+		"a workload that runs two images": {[][]string{{"a"}, {"a"}, {"a", "b"}},
+			[]int{1, 1, 2}, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := persons(t, func(c *mcpservertest.Setup) {
+				for i, deployments := range tc.on {
+					imageName := fmt.Sprintf("sha256:%d", i)
+					c.Objects = append(c.Objects, warns(imageName, lookedUp, deployments...)...)
+					// A second case of the image names the same workloads.
+					for _, d := range deployments {
+						c.Objects = append(c.Objects, found(mcpservertest.Playbook, imageName,
+							map[string]string{vulnerabilityID: lookedUp, packageID: "another"}, fleetv1alpha1.OutcomeWarn, d, nil))
+					}
+				}
+			})
+			grant(t, user(t), lookupRights...)
+
+			got, _ := lookUp(t, s, map[string]any{argValue: lookedUp})
+			require.Len(t, got.Playbooks[0].Groups, 1)
+			group := got.Playbooks[0].Groups[0]
+			of, seen := map[any]int{}, map[string]bool{}
+			for _, e := range group["examples"].([]any) {
+				shown := fmt.Sprint(e)
+				require.False(t, seen[shown], "an example stands twice: %s", shown)
+				seen[shown] = true
+				of[e.(map[string]any)["subject"].(map[string]any)[argName]]++
+			}
+			require.Equal(t, tc.examples, slices.Sorted(maps.Values(of)))
+			require.Equal(t, tc.subjectsLeft, group["subjectsLeft"])
+			require.Equal(t, tc.resourcesLeft, group["resourcesLeft"])
+		})
+	}
+}
+
 // Groups fit an answer whole, and the answer counts those it leaves out.
 func TestFindCasesFitsItsGroups(t *testing.T) {
 	const n = 60
@@ -480,6 +530,7 @@ type needsAction struct {
 	Playbooks []struct {
 		Playbook         string           `json:"playbook"`
 		Field            string           `json:"field"`
+		EvidenceTypes    []string         `json:"evidenceTypes"`
 		RuleDescriptions map[string]any   `json:"ruleDescriptions"`
 		Groups           []map[string]any `json:"groups"`
 		GroupsLeft       int              `json:"groupsLeft"`
@@ -487,7 +538,8 @@ type needsAction struct {
 		Cut              bool             `json:"cut"`
 		CannotTell       map[string]any   `json:"cannotTell"`
 	} `json:"playbooks"`
-	Note string `json:"note"`
+	WaitingForPeople *int   `json:"waitingForPeople"`
+	Note             string `json:"note"`
 }
 
 // listNeedsAction calls find_cases without a value as a person who may, and returns its answer and its text.
@@ -541,15 +593,126 @@ func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
 	}
 	require.Equal(t, []map[string]any{
 		{argValue: map[string]any{quotedKey: "CVE-2026-0002"}, keyUrgency: immediate, keyRules: []any{rated, "reachable"},
-			keyResources: float64(2), keyCases: float64(1)},
+			keyResources: float64(2), keyCases: float64(1), keyByState: map[string]any{countSettled: float64(2)}},
 		{argValue: map[string]any{quotedKey: "CVE-2026-0002"}, keyUrgency: outOfCycle, keyRules: []any{"base-image"},
-			keyResources: float64(1), keyCases: float64(1)},
+			keyResources: float64(1), keyCases: float64(1), keyByState: map[string]any{countOpen: float64(1)}},
 		{argValue: map[string]any{quotedKey: "CVE-2026-0003"}, keyUrgency: outOfCycle, keyRules: []any{"base-image"},
-			"assumed": true, keyResources: float64(1), keyCases: float64(1)},
+			"assumed": true, keyResources: float64(1), keyCases: float64(1), keyByState: map[string]any{countOpen: float64(1)}},
 	}, entry.Groups, "Immediate first, and each group says its rules and whether the urgency is assumed")
 	require.False(t, entry.Cut)
 	require.Contains(t, entry.CannotTell, "notReady", "cannotTell stands beside the playbook")
 	require.NotContains(t, text, "CVE-2026-0005")
+}
+
+// Each result of a group counts once, by where it stands, so that nobody has to look every value up to tell what a rule
+// settled from what is open and from what waits for a person.
+func TestTheListCountsWhereResultsStand(t *testing.T) {
+	awaiting, decided := string(cases.AwaitingVerdict), string(cases.Decided)
+	state := func(s string) map[string]string { return map[string]string{"triage.state": s} }
+	waits := map[string]string{fleetv1alpha1.PropertyMissingEvidence: mcpservertest.SBOMType}
+	s := persons(t, withRules, func(c *mcpservertest.Setup) {
+		for i, tc := range []struct {
+			outcome fleetv1alpha1.Outcome
+			rule    string
+			more    map[string]string
+		}{
+			{fleetv1alpha1.OutcomeWarn, "", waits},                              // waitingForEvidence
+			{fleetv1alpha1.OutcomeFail, triageRule, state(decided)},             // decided: an agent's fail
+			{fleetv1alpha1.OutcomeWarn, triageRule, state(decided)},             // decided: a Verdict's warn
+			{fleetv1alpha1.OutcomeFail, fixAvailable, state(awaiting)},          // settled, though a proposal waits
+			{fleetv1alpha1.OutcomeFail, fixAvailable, nil},                      // settled
+			{fleetv1alpha1.OutcomeFail, fixAvailable, waits},                    // settled: only a warn is held open
+			{fleetv1alpha1.OutcomeWarn, "", state(awaiting)},                    // awaitingVerdict
+			{fleetv1alpha1.OutcomeWarn, exploited, state(awaiting)},             // awaitingVerdict
+			{fleetv1alpha1.OutcomeWarn, exploited, nil},                         // open
+			{fleetv1alpha1.OutcomeError, triageRule, nil},                       // notJudged: a rule that failed decided nothing
+			{fleetv1alpha1.OutcomeError, exploited, state(decided)},             // notJudged
+			{fleetv1alpha1.Outcome("unheard-of"), fixAvailable, state(decided)}, // notJudged
+		} {
+			c.Objects = append(c.Objects, ruled(found(mcpservertest.Playbook, "sha256:0001", keyOf(lookedUp), tc.outcome,
+				fmt.Sprintf("web-%d", i), urgent(configv1alpha1.RuleUrgencyImmediate, "reachable", tc.more)), tc.rule))
+		}
+	})
+	grant(t, user(t), lookupRights...)
+
+	got, _ := listNeedsAction(t, s)
+	require.Len(t, got.Playbooks[0].Groups, 1)
+	require.Equal(t, map[string]any{"waitingForEvidence": float64(1), "decided": float64(2), countSettled: float64(3),
+		"awaitingVerdict": float64(2), countOpen: float64(1), "notJudged": float64(3)}, got.Playbooks[0].Groups[0][keyByState])
+	require.Equal(t, []string{mcpservertest.PresenceType, triagev1alpha1.TriageType}, got.Playbooks[0].EvidenceTypes,
+		"the types that its rules read, besides its findings")
+}
+
+// secrets is a playbook without a findings line, on ConfigMaps.
+const secrets = "config-secrets"
+
+// withSecrets adds that playbook, without a triage section, with a result that needs action on two workloads that read
+// one ConfigMap, one on a workload that reads another, and a pass.
+func withSecrets(c *mcpservertest.Setup) {
+	const knownFormat = "config-secret-known-format"
+	pb := c.Playbook.DeepCopy()
+	pb.Name, pb.Spec.Findings, pb.Spec.Triage = secrets, nil, nil
+	pb.Spec.Subject = configv1alpha1.GroupKind{Kind: kindConfigMap}
+	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: knownFormat}}
+	rule := describedRule(knownFormat, "A value of the ConfigMap matches a known credential format.")
+	rule.Spec.Inputs = []configv1alpha1.RuleInput{{Name: "found", Type: "example.config-secrets.v1alpha1"}}
+	c.Objects = append(c.Objects, pb, rule)
+	for _, tc := range []struct {
+		configMap, deployment string
+		outcome               fleetv1alpha1.Outcome
+	}{{"web-config", "api", fleetv1alpha1.OutcomeFail}, {"web-config", "cron", fleetv1alpha1.OutcomeFail},
+		{"jobs-config", "jobs", fleetv1alpha1.OutcomeError}, {"plain", "api", fleetv1alpha1.OutcomePass}} {
+		r := ruled(said(found(secrets, "", nil, tc.outcome, tc.deployment,
+			urgent(configv1alpha1.RuleUrgencyImmediate, knownFormat, nil)), "a value matches: API_TOKEN"), knownFormat)
+		r.Subject = fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Kind: kindConfigMap, Namespace: ptr.To("shop"),
+			Name: tc.configMap}
+		r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, nil, r.Resource)
+		r.Labels = r.DerivedLabels()
+		c.Objects = append(c.Objects, r)
+	}
+}
+
+// A playbook without a findings line is on the list, a group for each subject: what the hub rates Immediate is never
+// left out without a word.
+func TestAPlaybookWithoutAFindingsLineIsOnTheList(t *testing.T) {
+	s := persons(t, withSecrets)
+	grant(t, user(t), lookupRights...)
+
+	got, text := listNeedsAction(t, s)
+	require.Len(t, got.Playbooks, 2)
+	entry := got.Playbooks[0]
+	require.Equal(t, secrets, entry.Playbook)
+	require.Empty(t, entry.Field)
+	require.NotContains(t, text, `"field":""`)
+	require.NotContains(t, text, `"evidence":""`)
+	require.Equal(t, []string{"example.config-secrets.v1alpha1"}, entry.EvidenceTypes)
+	require.Len(t, entry.Groups, 2)
+	first := entry.Groups[0]
+	require.NotContains(t, first, argValue)
+	require.Equal(t, "map[cluster:cluster-a kind:ConfigMap name:web-config namespace:shop]", fmt.Sprint(first["subject"]))
+	require.Equal(t, []any{float64(2), float64(1), map[string]any{countSettled: float64(2)}},
+		[]any{first[keyResources], first[keyCases], first[keyByState]})
+	require.Equal(t, map[string]any{"notJudged": float64(1)}, entry.Groups[1][keyByState])
+	require.Contains(t, entry.RuleDescriptions[quotedKey], "config-secret-known-format")
+	require.NotContains(t, entry.CannotTell, "subjects", "its results are its verdicts, an error too")
+
+	require.Contains(t, answer(t, s.Session(t, userOf(t)), findCases, map[string]any{argPlaybook: secrets}), "playbooks")
+	looked, _ := lookUp(t, s, map[string]any{argValue: defaultCVE})
+	require.Len(t, looked.Playbooks, 1, "it has no value to look up")
+	require.Contains(t, refused(t, s.Session(t, userOf(t)), findCases, map[string]any{argPlaybook: secrets,
+		argValue: defaultCVE}), `no Playbook "config-secrets" with a findings line`)
+	require.Contains(t, refused(t, s.Session(t, userOf(t)), findCases, map[string]any{argPlaybook: "nope"}),
+		`there is no Playbook "nope"`)
+}
+
+// Nobody waiting is a count too, and a lookup of a value counts nothing of it.
+func TestTheListSaysThatNoCaseWaits(t *testing.T) {
+	s := persons(t)
+	grant(t, user(t), lookupRights...)
+	got, _ := listNeedsAction(t, s)
+	require.Equal(t, ptr.To(0), got.WaitingForPeople)
+	_, text := lookUp(t, s, map[string]any{argValue: defaultCVE})
+	require.NotContains(t, text, "waitingForPeople")
 }
 
 func TestAnEmptyListBesideAPlaybookThatIsntReady(t *testing.T) {

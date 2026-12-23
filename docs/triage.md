@@ -312,6 +312,7 @@ holds groups of cases that stand alike, one group for each state:
     "playbook": "container-cves",
     "field": "vulnerabilityID",
     "evidence": "ch.bedag.vexplain.vulnerable-packages.v1alpha1",
+    "evidenceTypes": ["ch.bedag.vexplain.exposure.v1alpha1", "ch.bedag.vexplain.triage.v1alpha1"],
     "groups": [{
       "state": "Decided", "outcome": "Pass", "verdict": "image-a-cve-2026-0001",
       "message": {"quoted": "Not reachable."},
@@ -326,7 +327,7 @@ holds groups of cases that stand alike, one group for each state:
     }],
     "cannotTell": {"collectorsAway": [{"collector": "workloads", "cluster": "cluster-a", "since": "2026-12-20T08:00:00Z"}]}
   }],
-  "note": "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing here."
+  "note": "Whole values only, upper and lower case as given. ..."
 }
 ```
 
@@ -346,21 +347,45 @@ holds groups of cases that stand alike, one group for each state:
   there was no room to name. In `get_case` they take half of the case file's budget at most. Beside the groups,
   `ruleDescriptions` says what each rule that they name is for, in the words of its author. The groups come first:
   where they fill the answer, `detailsLeft` counts those that show without these texts.
-- **`examples`** name up to five workloads, each once. An example's `subject` is the subject as `get_evidence` takes it.
-  Its `name` is what people call the subject, as a record of the types that name its kind says it, and is absent
-  where no record does.
+- **`examples`** name up to five workloads, each once: one of each subject in turn, then a second of each.
+  `subjectsLeft` and `resourcesLeft` count the subjects and the workloads that no example names. An example's `subject`
+  is the subject as `get_evidence` takes it. Its `name` is what people call the subject, as a record of the types that
+  name its kind says it, and is absent where no record does.
+- **`evidenceTypes`** are the types that the playbook's rules read, which `get_evidence` shows for a subject, such as
+  how something outside the cluster reaches a workload.
+- **A workload can stand in two groups,** as when its image has the value in two packages, one settled and one open.
 - **`field`** is the field of the findings key that the value was found in, or the key's first field when it was found
   nowhere.
 - **`groupsLeft`** counts the groups that didn't fit the answer. A non-zero `groupsLeft` means that the answer is not
   the whole. `cut` appears only in the list without a value, below.
 
+### List what needs action
+
 Without a `value`, `find_cases` lists what needs action: for each playbook, the groups of the findings that need action
 at `Immediate`, then at `OutOfCycle`, one for each value of the key's first field (`value`, quoted). A result without
-that field groups under an empty `value`. A group names the `rules` that rated it, and `assumed` says that its urgency
-is a guess, since evidence that an earlier rule wanted was missing. It counts its `resources` and `cases`.
-`groupsLeft` counts the groups that didn't fit. The list reads every result of `Immediate` and only the first 10,000
-of `OutOfCycle` for each playbook: where it stopped there, `cut` is `true`, and the list is not the whole. Give a value
-from the list to see its cases' states.
+that field groups under an empty `value`. A playbook without a findings line, such as the one for credentials in
+ConfigMaps, has a group for each subject, with `subject` in place of `value`.
+
+- **A group** names the `rules` that rated it, and `assumed` says that its urgency is a guess, since evidence that an
+  earlier rule wanted was missing. It counts its `resources` and `cases`, and has `messages` and `properties` as above.
+- **`resultsByState`** says where the group's results stand. It counts each result once, by the first row that fits, and
+  leaves out what is 0. These are results, and not cases: a case that fails on one workload and warns on another counts
+  in two rows. Give a value from the list to see its cases' states.
+
+  | Count | Its results |
+  |---|---|
+  | `notJudged` | An error |
+  | `waitingForEvidence` | The engine holds them open, since evidence is missing or stale |
+  | `decided` | The playbook's triage rule gave them: an agent's fail that counts, or what a Verdict says |
+  | `settled` | A fail from another rule |
+  | `awaitingVerdict` | A warn with an agent's proposal, which waits for a person's Verdict |
+  | `open` | Any other warn |
+
+- **`groupsLeft`** counts the groups that didn't fit; the playbooks take turns, so that none crowds the others out. The
+  list reads every result of `Immediate` and only the first 10,000 of `OutOfCycle` for each playbook: where it stopped
+  there, `cut` is `true`, and the list is not the whole.
+- **`waitingForPeople`** counts the cases that wait for a person's own agent to
+  [take them](#work-cases-with-your-own-agent), and not the proposals that wait for a Verdict.
 
 ### What `cannotTell` means
 
@@ -1014,8 +1039,8 @@ The analyst signs in from their client ([let analysts sign in](#let-analysts-sig
 `Interactive` exists, `vexplain-mcp` gives every person `take_case`, `return_case`, the case tools and the tools of
 those profiles' MCP servers, besides the people's tools.
 
-1. **Find the cases that wait.** `find_cases` without a value counts them in `waitingForPeople`. An analyst starts an
-   Investigation of the playbook as for any other ([from their client](#let-vexplain-mcp-act-for-people)), and
+1. **Find the cases that wait.** `find_cases` without a value counts them in `waitingForPeople`, 0 included. An analyst
+   starts an Investigation of the playbook as for any other ([from their client](#let-vexplain-mcp-act-for-people)), and
    `get_investigation` lists its Assessments. A case that waits for a person's agent is `Queued`, with the message
    "Waits for a person's agent."
 2. **Take one.** `take_case` takes the next case of an Investigation, in the hub's order, or one by the name of its

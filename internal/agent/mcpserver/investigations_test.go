@@ -375,6 +375,17 @@ func TestNothingOpenStartsNothing(t *testing.T) {
 	require.Empty(t, investigationsIn(t, namespace))
 }
 
+// What needs action in a playbook whose cases no agent investigates starts nothing, and says why.
+func TestWhatNoAgentInvestigatesStartsNothing(t *testing.T) {
+	s, namespace := investigationsOf(t, asMCP, withSecrets)
+	session := asks(t, s, alice, accept, "", nil)
+
+	got := answer(t, session, startInvestigation, map[string]any{"needsAction": immediate})
+	require.Equal(t, []any{map[string]any{"playbook": secrets,
+		"why": "no agent investigates its cases: it has no triage section"}}, got["notStarted"])
+	require.Empty(t, investigationsIn(t, namespace))
+}
+
 // neverAsked connects as the person with a client that can ask, and fails the test when it is asked.
 func neverAsked(t *testing.T, s *mcpservertest.Served, person string) *mcp.ClientSession {
 	t.Helper()
