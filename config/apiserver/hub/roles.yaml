@@ -25,3 +25,10 @@ rules:
   verbs:
   - get
   - list
+# The fields that a type's schema keeps from models; the SOC reads them, vexplain-mcp never does.
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - evidencerows/withheld
+  verbs:
+  - get

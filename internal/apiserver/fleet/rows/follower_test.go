@@ -22,8 +22,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,14 +45,24 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/sqlstore"
 	"github.com/bedag/vexplain/internal/apiserver/store"
 	"github.com/bedag/vexplain/internal/playbook"
+	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
 const (
 	rowsFile     = "rows.db"
 	maxTestBytes = 1 << 30
+	// testPatience is the patience of the tests' followers, whose waits must succeed: a slow runner under the race
+	// detector may take longer than the 3 seconds of the hub's. A test of a wait that times out sets a short one.
+	testPatience = time.Minute
 )
 
 var storeOptions = store.Options{History: 100, Buffer: 100}
+
+// packagesSchema reads the data of evidenceOf's records.
+const packagesSchema = `{"type": "object", "properties": {"packages": {"type": "array", "items": {"type": "object",
+	"properties": {"name": {"type": "string"}, "version": {"type": "string"}}}}}}`
+
+const ff66 = "sha256:ff66"
 
 // eachStore runs test over a store in memory and over one in SQLite, each with opts.
 func eachStore(t *testing.T, opts store.Options, test func(t *testing.T, s store.Store)) {
@@ -102,17 +114,20 @@ func (g *gatedStore) Get(ctx context.Context, key store.Key) (store.Object, erro
 	return g.Store.Get(ctx, key)
 }
 
+// counted returns a copy of the counts, which its Gets go on changing.
 func (g *gatedStore) counted() map[string]int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.gets
+	return maps.Clone(g.gets)
 }
 
-// newTestFollower returns a follower of s on the file at path, which it doesn't start.
+// newTestFollower returns a follower of s on the file at path, with testPatience, which it doesn't start.
 func newTestFollower(s store.Store, path string, maxBytes int64) *follower {
-	return newFollower(s, func(ctx context.Context) (*file, error) {
+	f := newFollower(s, func(ctx context.Context) (*file, error) {
 		return openFile(ctx, path, maxBytes, testMadeBy)
 	}, newDeclarations())
+	f.patience = testPatience
+	return f
 }
 
 // start runs f until the test ends, or until the function that it returns is called.
@@ -220,7 +235,7 @@ func eventuallyEqual(t *testing.T, f *follower, s store.Store) {
 		}
 		defer func() { _ = tx.Rollback() }()
 		assert.Equal(c, inStore(t, s), inSnapshot(t, tx))
-	}, 20*time.Second, 100*time.Millisecond)
+	}, testPatience, 100*time.Millisecond)
 }
 
 func TestTheRowsFollowTheEvidence(t *testing.T) {
@@ -291,6 +306,8 @@ func TestAListHoldsWhatWasWrittenBeforeIt(t *testing.T) {
 func TestAStartMakesOnlyWhatDiffers(t *testing.T) {
 	eachStore(t, storeOptions, func(t *testing.T, s store.Store) {
 		path := filepath.Join(t.TempDir(), rowsFile)
+		setBeat(t, s, beat(clusterA, scanner, time.Now(), []configv1alpha1.ProducedType{withSchema(
+			produced(sbomType, 0, imageKind), packagesSchema)}))
 		for n := range 10 {
 			write(t, s, n, 1)
 		}
@@ -306,6 +323,17 @@ func TestAStartMakesOnlyWhatDiffers(t *testing.T) {
 		f := follow(t, counting, path)
 		requireEqual(t, f, s)
 		require.Equal(t, map[string]int{changed: 1, created: 1}, counting.counted())
+
+		d, _ := f.decl.of(sbomType)
+		tx, err := f.wait(t.Context(), d)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		packages := rowsIn(t, tx, d, "packages")
+		require.Len(t, packages, 10)
+		for name := range inStore(t, s) {
+			require.Len(t, packages[name], 1, name)
+			require.Equal(t, `"log4j-core"`, cell(t, d.table, packages[name][0], "packages.name"))
+		}
 	})
 }
 
@@ -399,6 +427,11 @@ func TestAWaitGivesUp(t *testing.T) {
 		start(t, f)
 		write(t, s, 0, 1)
 		write(t, s, 1, 1)
+		// The follower has noted both, and the shut store holds them back, so the count that the wait says is fixed.
+		require.Eventually(t, func() bool {
+			waiting, _ := f.behind()
+			return waiting == 2
+		}, testPatience, 10*time.Millisecond)
 
 		began := time.Now()
 		_, err := f.wait(t.Context())
@@ -420,9 +453,11 @@ func TestWritesNeverWaitForTheRows(t *testing.T) {
 		// that its reader notes no change and its worker makes no row.
 		path := filepath.Join(t.TempDir(), rowsFile)
 		f := newTestFollower(s, path, maxTestBytes)
-		f.patience = 200 * time.Millisecond
 		start(t, f)
 		requireEqual(t, f, s)
+		// The short patience is for the wait that times out below, not for the file's opening, which a busy machine
+		// slows; wait alone reads it.
+		f.patience = 200 * time.Millisecond
 		snapshot, err := f.wait(t.Context())
 		require.NoError(t, err)
 		db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate")
@@ -441,7 +476,7 @@ func TestWritesNeverWaitForTheRows(t *testing.T) {
 		require.True(t, apierrors.IsTimeout(err), "%v", err)
 		require.NoError(t, snapshot.Rollback())
 		require.NoError(t, lock.Rollback())
-		f.patience = patience
+		f.patience = testPatience
 		eventuallyEqual(t, f, s)
 
 		// The file is full. A wait that waited out its patience would answer a Timeout: a long patience shows that a
@@ -544,7 +579,7 @@ func TestTheTimeStandsStillWhileTheFileIsShut(t *testing.T) {
 		return openFile(ctx, path, maxTestBytes, testMadeBy)
 	}, newDeclarations())
 	f.reopen = 50 * time.Millisecond
-	f.patience = 10 * time.Second
+	f.patience = testPatience
 	made := time.Now()
 	start(t, f)
 
@@ -691,6 +726,48 @@ func TestARecordThatCantBeReadHoldsNothingUp(t *testing.T) {
 		records, _ := f.behind()
 		require.Zero(t, records)
 	})
+
+	// ff66 runs in cluster-a as team-c/batch, and its SBOM isn't the gzip that it says. A subtest of its own keeps its
+	// files' paths free of a #, which would end their URIs.
+	t.Run("ff66", func(t *testing.T) {
+		eachStore(t, storeOptions, func(t *testing.T, s store.Store) { notGzip(t, s) })
+	})
+}
+
+// notGzip checks that ff66's SBOM, which isn't the gzip that it says, has no rows and holds nothing up.
+func notGzip(t *testing.T, s store.Store) {
+	{
+		records, beats := fixture(t, time.Now())
+		broken := sbomOf(t, ff66, 100)
+		broken.Data.Raw = nil
+		broken.BinaryData = []byte(`{"packages": []}`)
+		broken.DataContentEncoding = ptr.To(fleetv1alpha1.DataContentEncodingGzip)
+		records = append(records, presenceOf(t, clusterA, ff66, deploymentRef(clusterA, "team-c", "batch")), broken)
+		for i := range records {
+			_, err := s.Create(t.Context(), objectOf(t, &records[i]))
+			require.NoError(t, err)
+		}
+		for i := range beats {
+			setBeat(t, s, &beats[i])
+		}
+		f := follow(t, s, filepath.Join(t.TempDir(), rowsFile))
+		d := sbomNow(t, f)
+		tx, err := f.wait(t.Context(), d)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		require.Contains(t, held(t, tx), broken.Name)
+		for _, l := range d.table.Lists {
+			require.NotContains(t, rowsIn(t, tx, d, l.Path), broken.Name, l.Path)
+		}
+		require.Contains(t, rowsIn(t, tx, d, "packages"), sbomOf(t, aa11, 100).Name)
+		r, err := reached(t.Context(), tx, choice{evidenceType: sdkevidence.TypeSBOM}, f.decl, time.Now())
+		require.NoError(t, err)
+		i := slices.IndexFunc(r.records, func(s standing) bool { return s.name == broken.Name })
+		require.GreaterOrEqual(t, i, 0)
+		require.Equal(t, fleetv1alpha1.EvidencePartial, r.records[i].state, "whatever its coverage")
+		missing, _ := f.behind()
+		require.Zero(t, missing)
+	}
 }
 
 // cutStore fails the heartbeats' list once fail is set, and closes the heartbeats' watch once cut is closed.
@@ -757,4 +834,26 @@ func TestAListThatKeepsFailingIsNotUpToDate(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	_, still := f.behind()
 	require.Equal(t, stands, still)
+}
+
+func TestTheRowsAreNotUpToDateWhileATypeIsMadeAgain(t *testing.T) {
+	s := store.NewMemory(storeOptions)
+	write(t, s, 0, 1)
+	f := follow(t, s, filepath.Join(t.TempDir(), rowsFile))
+	requireEqual(t, f, s)
+	_, was := f.behind()
+
+	f.mu.Lock()
+	f.stale = 1
+	f.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	waiting, held := f.behind()
+	require.Equal(t, 1, waiting)
+	require.Equal(t, was, held)
+
+	f.mu.Lock()
+	f.stale = 0
+	f.mu.Unlock()
+	_, held = f.behind()
+	require.True(t, held.After(was))
 }

@@ -119,14 +119,19 @@ func TestEveryStringListAndMapOfTheGroupsHasABound(t *testing.T) {
 				require.NotNil(t, s.MaxItems, "%s.%s needs maxItems", name, prop)
 			case s.Type.Contains("object") && s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil:
 				require.NotNil(t, s.MaxProperties, "%s.%s needs maxProperties", name, prop)
-				// openapi-gen writes the values' bound in an allOf entry of the property.
-				bounded := s.AdditionalProperties.Schema.MaxLength != nil
+				// openapi-gen writes the values' bound in an allOf entry of the property. Only strings need one.
+				values := []*spec.Schema{s.AdditionalProperties.Schema}
 				for _, entry := range s.AllOf {
 					if ap := entry.AdditionalProperties; ap != nil && ap.Schema != nil {
-						bounded = bounded || ap.Schema.MaxLength != nil
+						values = append(values, ap.Schema)
 					}
 				}
-				require.True(t, bounded, "%s.%s needs its values' maxLength", name, prop)
+				isString, bounded := false, false
+				for _, v := range values {
+					isString = isString || v.Type.Contains("string")
+					bounded = bounded || v.MaxLength != nil
+				}
+				require.True(t, bounded || !isString, "%s.%s needs its values' maxLength", name, prop)
 			}
 		}
 	}

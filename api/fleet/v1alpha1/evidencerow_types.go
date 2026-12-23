@@ -16,7 +16,10 @@ limitations under the License.
 
 package v1alpha1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
 
 // EvidenceState says how far a record can be relied on, or that there is none.
 // +enum
@@ -86,6 +89,56 @@ type EvidenceRow struct {
 	// summary counts the subjects of the type, on the row of a type alone.
 	// +optional
 	Summary *EvidenceRowSummary `json:"summary,omitempty"`
+	// title is the type's own title, on the row of a type alone.
+	// +optional
+	// +k8s:validation:maxLength=65536
+	Title *string `json:"title,omitempty"`
+	// lists say what one can ask of the type's lists, on the row of a type alone: the record itself first, if it has
+	// fields of its own, then each list of objects.
+	// +optional
+	// +listType=atomic
+	// +k8s:validation:maxItems=1000
+	Lists []EvidenceRowFields `json:"lists,omitempty"`
+	// each is the path of the list whose entry the row is, on the row of an entry alone.
+	// +optional
+	// +k8s:validation:maxLength=65536
+	Each *string `json:"each,omitempty"`
+	// counts is how long the lists are that lie directly in the rows that data holds, by their paths.
+	// +optional
+	// +k8s:validation:maxProperties=1000
+	//nolint:kubeapilinter // numbers by name, as a ResourceQuota's
+	Counts map[string]int32 `json:"counts,omitempty"`
+	// data is the record's own shape with the values that the row holds: the record's own fields, or, for an entry,
+	// the fields of the entry and of every row around it.
+	// +optional
+	// +mapType=atomic
+	Data *runtime.RawExtension `json:"data,omitempty"`
+}
+
+// EvidenceRowFields says what one can ask of one list of a type, or of the record itself.
+type EvidenceRowFields struct {
+	// each is the path of the list, as the field selector each takes it; absent for the record itself.
+	// +optional
+	// +k8s:validation:maxLength=65536
+	Each *string `json:"each,omitempty"`
+	// fields are the list's own fields, in the schema's order.
+	// +required
+	// +listType=atomic
+	// +k8s:validation:maxItems=1000
+	Fields []EvidenceRowField `json:"fields,omitempty"`
+}
+
+// EvidenceRowField is one field that a selector can name, by data.<path>.
+type EvidenceRowField struct {
+	// path is where the field lies in a row's data, from its root, with a dot between the names.
+	// +required
+	// +k8s:validation:minLength=1
+	// +k8s:validation:maxLength=65536
+	Path string `json:"path,omitempty"`
+	// title is the name that the schema gives the field for people.
+	// +optional
+	// +k8s:validation:maxLength=65536
+	Title *string `json:"title,omitempty"`
 }
 
 // EvidenceRowSummary counts subjects, each once, by its worst record: stale, then partial, then current.

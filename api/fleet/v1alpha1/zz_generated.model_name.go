@@ -36,6 +36,16 @@ func (in EvidenceRow) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in EvidenceRowField) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowField"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in EvidenceRowFields) OpenAPIModelName() string {
+	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowFields"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in EvidenceRowList) OpenAPIModelName() string {
 	return "ch.bedag.vexplain.fleet.v1alpha1.EvidenceRowList"
 }

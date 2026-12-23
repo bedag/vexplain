@@ -17,7 +17,13 @@ limitations under the License.
 package rows
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -28,15 +34,27 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 )
 
 // declared is what every declaration that the hub holds says of a type.
 type declared struct {
-	name      string
-	subjects  []schema.GroupKind
-	streamed  bool // no operation produces it: its records say that a subject exists
-	onRequest bool // only operations that are asked on request produce it: nothing of it is missing
+	name        string
+	subjects    []schema.GroupKind
+	streamed    bool // no operation produces it: its records say that a subject exists
+	onRequest   bool // only operations that are asked on request produce it: nothing of it is missing
+	table       evidenceschema.Table
+	noTable     string // why it has no table; "" where it has one
+	fingerprint string // of the table's fields; "" without a table
+}
+
+// shape is a type's table, read from its held schemas.
+type shape struct {
+	schemas     [][]byte // what it was read from, each once, in the order of the heartbeats' names
+	table       evidenceschema.Table
+	noTable     string
+	fingerprint string
 }
 
 // declarations is what the collectors' heartbeats declare of each evidence type, and when a record is current.
@@ -53,10 +71,13 @@ type declarations struct {
 	entries map[string]catalog.Heartbeat // by name
 	catalog *catalog.Catalog             // the same entries
 	due     time.Time                    // when the next held entry goes stale, which the catalog learns at a tick
+	shaped  map[string]shape             // by type, read once each time its schemas change
+	version uint64                       // counts the changes of the types and their fingerprints
 }
 
 func newDeclarations() *declarations {
-	return &declarations{held: map[string][]string{}, entries: map[string]catalog.Heartbeat{}, catalog: catalog.New()}
+	return &declarations{held: map[string][]string{}, entries: map[string]catalog.Heartbeat{}, catalog: catalog.New(),
+		shaped: map[string]shape{}}
 }
 
 // put holds what h declares, an entry per stream, in place of the entries that it gave before: one of a role that h no
@@ -79,6 +100,7 @@ func (d *declarations) put(h *fleetv1alpha1.CollectorHeartbeat, now time.Time) {
 	}
 	d.held[h.Name] = names
 	d.plan(now)
+	d.reshape()
 }
 
 // forget drops the entries of the heartbeat of name, once it went.
@@ -91,6 +113,7 @@ func (d *declarations) forget(heartbeat string, now time.Time) {
 	}
 	delete(d.held, heartbeat)
 	d.plan(now)
+	d.reshape()
 }
 
 // of returns what the held declarations say of evidenceType; false: none declares it.
@@ -117,11 +140,108 @@ func (d *declarations) of(evidenceType string) (declared, bool) {
 		}
 	}
 	t.onRequest = t.onRequest && !t.streamed
+	sh := d.shaped[evidenceType]
+	t.table, t.noTable, t.fingerprint = sh.table, sh.noTable, sh.fingerprint
 	slices.SortFunc(t.subjects, func(a, b schema.GroupKind) int {
 		return cmp.Or(cmp.Compare(a.Group, b.Group), cmp.Compare(a.Kind, b.Kind))
 	})
 	t.subjects = slices.Compact(t.subjects)
 	return t, found
+}
+
+// reshape reads the table of each type whose schemas changed, and forgets the types that nothing declares any more.
+// d.mu is held.
+func (d *declarations) reshape() {
+	names := slices.Sorted(maps.Keys(d.entries)) // which begin with their heartbeat's, so the order never flaps
+	schemas := map[string][][]byte{}
+	for _, name := range names {
+		for _, dt := range d.entries[name].Declaration.Types {
+			have := schemas[dt.Type]
+			if len(dt.Schema) > 0 && !slices.ContainsFunc(have, func(s []byte) bool { return bytes.Equal(s, dt.Schema) }) {
+				have = append(have, dt.Schema)
+			}
+			schemas[dt.Type] = have
+		}
+	}
+	for evidenceType := range d.shaped {
+		if _, ok := schemas[evidenceType]; !ok {
+			delete(d.shaped, evidenceType)
+			d.version++
+		}
+	}
+	for evidenceType, raw := range schemas {
+		old, ok := d.shaped[evidenceType]
+		if ok && slices.EqualFunc(old.schemas, raw, bytes.Equal) {
+			continue
+		}
+		sh := shape{schemas: raw}
+		var err error
+		sh.table, err = safeTableOf(evidenceType, raw)
+		if err != nil {
+			sh.table, sh.noTable = evidenceschema.Table{}, err.Error()
+		}
+		sh.fingerprint = fingerprint(sh.table)
+		d.shaped[evidenceType] = sh
+		if !ok || old.fingerprint != sh.fingerprint {
+			d.version++
+		}
+	}
+}
+
+// safeTableOf reads the table of a type's schemas. A schema is an author's, so a panic of the reader is an error here,
+// not the end of the hub API server.
+func safeTableOf(evidenceType string, raw [][]byte) (t evidenceschema.Table, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			t, err = evidenceschema.Table{}, errors.New("its schema couldn't be read")
+		}
+	}()
+	return readTable(raw, evidenceschema.MarksOf(evidenceType, raw...))
+}
+
+// readTable is evidenceschema.TableOf; a test replaces it with a reader that panics.
+var readTable = evidenceschema.TableOf
+
+// shapes returns what the held declarations say of each type, and the version of the types and their fingerprints.
+func (d *declarations) shapes() (map[string]declared, uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make(map[string]declared, len(d.shaped))
+	for evidenceType, sh := range d.shaped {
+		out[evidenceType] = declared{name: evidenceType, table: sh.table, noTable: sh.noTable,
+			fingerprint: sh.fingerprint}
+	}
+	return out, d.version
+}
+
+// fingerprint is a digest of the lists of t, and of their fields' paths and forms: of what makes its tables. Titles and
+// the marks wide and withheld change no table, so they aren't in it. "" for a type without a table.
+func fingerprint(t evidenceschema.Table) string {
+	if len(t.Lists) == 0 {
+		return ""
+	}
+	type field struct {
+		Segs []string
+		Form evidenceschema.Form
+	}
+	type list struct {
+		Segs   []string
+		Within int
+		Fields []field
+	}
+	lists := make([]list, len(t.Lists))
+	for i, l := range t.Lists {
+		lists[i] = list{Segs: l.Segs, Within: l.Within, Fields: make([]field, len(l.Fields))}
+		for j, f := range l.Fields {
+			lists[i].Fields[j] = field{Segs: f.Segs, Form: f.Form}
+		}
+	}
+	raw, err := json.Marshal(lists) // JSON tells "a.b" from "a", "b"
+	if err != nil {
+		panic(err) // strings and numbers alone always encode
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // types returns the types that the held declarations declare, sorted.
@@ -139,7 +259,8 @@ func (d *declarations) types() []string {
 }
 
 // state returns how far r can be relied on at now, as the engine decides it: Stale where its collector's heartbeat is
-// stale or it is past its maximum age, else Partial where it covers less than all of its subject, and else Current.
+// stale or it is past its maximum age, else Partial where it covers less than all of its subject or its data can't be
+// read as its schema says, and else Current.
 func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceState {
 	d.mu.Lock()
 	defer d.mu.Unlock() // so that the maximum age and the freshness come from the same heartbeats
@@ -153,7 +274,7 @@ func (d *declarations) state(r record, now time.Time) fleetv1alpha1.EvidenceStat
 	switch {
 	case !current:
 		return fleetv1alpha1.EvidenceStale
-	case r.coverage != nil && *r.coverage < 100:
+	case r.unreadable || r.coverage != nil && *r.coverage < 100:
 		return fleetv1alpha1.EvidencePartial
 	}
 	return fleetv1alpha1.EvidenceCurrent

@@ -18,6 +18,8 @@ package rows
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -48,6 +50,39 @@ const (
 	teamA         = "team-a"
 	teamB         = "team-b"
 	silentForHour = time.Hour
+
+	vulnerabilities   = "vulnerabilities"
+	triage            = "triage"
+	configSecrets     = "config-secrets"
+	imageContentsType = "ch.bedag.vexplain.scanner.image-contents.v1alpha1"
+	triageType        = "ch.bedag.vexplain.triage.v1alpha1"
+	configSecretsType = "ch.bedag.vexplain.config-secrets.v1alpha1"
+	shop              = "shop"
+	pkg1              = "pkg-1"
+	log4jVersion      = "2.14.1"
+	amd64             = "linux/amd64"
+	javaArchive       = "java-archive"
+	log4jCore         = "log4j-core"
+	kindDeployment    = "Deployment"
+	webName           = "web"
+	platformsList     = "platforms"
+	packagesList      = "packages"
+	itemsList         = "items"
+	keyField          = "key"
+	nameColumn        = "Name"
+	ageColumn         = "Age"
+	stateColumn       = "State"
+	subjectColumn     = "Subject"
+	coverageColumn    = "Coverage"
+	resourcesColumn   = "Resources"
+)
+
+// The files of the schemas that collectors outside the SDK declare, which their collectors embed.
+const (
+	collectors          = "../../../../collectors/"
+	imageContentsSchema = collectors + "scanner/internal/result/schema/" + imageContentsType + ".json"
+	triageSchema        = collectors + "triage/internal/server/schema/" + triageType + ".json"
+	configSecretsSchema = collectors + "config-secrets/internal/secrets/schema/" + configSecretsType + ".json"
 )
 
 // fixture returns the records and heartbeats of an invented fleet at now. The collectors of cluster-a and cluster-b
@@ -62,27 +97,46 @@ const (
 //   - an exposure of cluster-a's Deployment team-a/shop alone, which a NetworkPolicy of team-a widens;
 //   - a stream of cluster-a alone, com.example.pulls.v1alpha1, without a schema, has a record about aa11, whose one
 //     resource is cluster-a's team-a/shop;
-//   - the hub's advisories collector answers com.example.advisory.v1alpha1 on request, and holds one about aa11.
+//   - the hub's advisories collector answers com.example.advisory.v1alpha1 on request, and holds one about aa11;
+//   - each of aa11's presences runs a pod for each Deployment, with two containers; cluster-a's team-a/shop has labels;
+//   - aa11 has two vulnerabilities, of which CVE-2021-44228 is known to be exploited, has an epssPermille of 944 and
+//     two CVSS scores, the scanner's image contents, and a triage case;
+//   - cluster-a's ConfigMap team-a/settings has a key that the Deployments team-a/shop and team-a/worker read.
+//
+// Each type that ships is declared with its schema.
 func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv1alpha1.CollectorHeartbeat) {
 	t.Helper()
-	presence := produced(sdkevidence.TypePresence, 0, imageKind)
-	exposure := produced(sdkevidence.TypeExposure, 0, workloadKinds()...)
+	presence := withSchema(produced(sdkevidence.TypePresence, 0, imageKind), builtIn(t, sdkevidence.TypePresence))
+	exposure := withSchema(produced(sdkevidence.TypeExposure, 0, workloadKinds()...),
+		builtIn(t, sdkevidence.TypeExposure))
+	scan := hubHeartbeat(scanner, now,
+		withSchema(produced(sdkevidence.TypeSBOM, 0, imageKind), builtIn(t, sdkevidence.TypeSBOM)),
+		operation("scan", configv1alpha1.OperationWhenEverySubject, sdkevidence.TypeSBOM, imageContentsType))
+	scan.Declaration.Produces = append(scan.Declaration.Produces,
+		withSchema(produced(imageContentsType, 0, imageKind), schemaFile(t, imageContentsSchema)))
 	heartbeats := []fleetv1alpha1.CollectorHeartbeat{
 		heartbeat(clusterA, workloads, now, presence), heartbeat(clusterB, workloads, now, presence),
 		heartbeat(clusterC, workloads, now.Add(-silentForHour), presence),
 		heartbeat(clusterA, networkReach, now, exposure), heartbeat(clusterB, networkReach, now, exposure),
 		heartbeat(clusterC, networkReach, now.Add(-silentForHour), exposure),
 		heartbeat(clusterA, pulls, now, produced(pullsType, 0, imageKind)),
-		hubHeartbeat(scanner, now, produced(sdkevidence.TypeSBOM, 0, imageKind),
-			operation("scan", configv1alpha1.OperationWhenEverySubject, sdkevidence.TypeSBOM)),
+		scan,
 		hubHeartbeat(advisories, now, produced(advisoryType, 0, imageKind),
 			operation("advise", configv1alpha1.OperationWhenOnRequest, advisoryType)),
+		hubHeartbeat(vulnerabilities, now, withSchema(produced(sdkevidence.TypeVulnerablePackages, 0, imageKind),
+			builtIn(t, sdkevidence.TypeVulnerablePackages)),
+			operation("match", configv1alpha1.OperationWhenEverySubject, sdkevidence.TypeVulnerablePackages)),
+		hubHeartbeat(triage, now, withSchema(produced(triageType, 0, imageKind), schemaFile(t, triageSchema)),
+			operation("image", configv1alpha1.OperationWhenEverySubject, triageType)),
+		heartbeat(clusterA, configSecrets, now, withSchema(produced(configSecretsType, 0,
+			configv1alpha1.GroupKind{Kind: "ConfigMap"}), schemaFile(t, configSecretsSchema))),
 	}
 
 	pod := fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA), Kind: "Pod", Namespace: ptr.To(teamA), Name: "canary-7f9c-x2"}
 	records := []fleetv1alpha1.HubEvidence{
-		presenceOf(t, clusterA, aa11, deploymentRef(clusterA, teamA, "shop"), deploymentRef(clusterA, teamB, "shop")),
-		presenceOf(t, clusterB, aa11, deploymentRef(clusterB, teamA, "shop")),
+		labelled(t, presenceOf(t, clusterA, aa11, deploymentRef(clusterA, teamA, shop),
+			deploymentRef(clusterA, teamB, shop))),
+		presenceOf(t, clusterB, aa11, deploymentRef(clusterB, teamA, shop)),
 		sbomOf(t, aa11, 100),
 		presenceOf(t, clusterA, bb22, deploymentRef(clusterA, teamB, "cart")),
 		presenceOf(t, clusterC, cc33, deploymentRef(clusterC, teamA, "legacy")),
@@ -92,18 +146,92 @@ func fixture(t *testing.T, now time.Time) ([]fleetv1alpha1.HubEvidence, []fleetv
 			DigestKind: sdkevidence.DigestKindRepoDigest, Workloads: []sdkevidence.PresenceWorkload{
 				{APIGroup: "argoproj.io", Kind: "Rollout", Namespace: teamA, Name: "canary", UID: "u-canary",
 					Pods: []sdkevidence.PresencePod{{Name: pod.Name}}},
-				{APIGroup: deploymentGK.Group, Kind: deploymentGK.Kind, Namespace: teamB, Name: "web", UID: "u-web"},
-			}}, pod, deploymentRef(clusterA, teamB, "web")),
-		hubRecord(t, clusterA, sdkevidence.TypeExposure, networkReach, deploymentRef(clusterA, teamA, "shop"),
+				{APIGroup: deploymentGK.Group, Kind: deploymentGK.Kind, Namespace: teamB, Name: webName, UID: "u-web"},
+			}}, pod, deploymentRef(clusterA, teamB, webName)),
+		hubRecord(t, clusterA, sdkevidence.TypeExposure, networkReach, deploymentRef(clusterA, teamA, shop),
 			sdkevidence.Exposure{External: sdkevidence.ExternalExposure{EntryPoints: []sdkevidence.EntryPoint{}},
 				InternalReach: "Namespaces", WidenedBy: []sdkevidence.Widening{{Kind: "NetworkPolicy", Namespace: teamA,
 					Name: "allow-monitoring", Rule: ptr.To[int32](0), Reason: "lets in other namespaces"}}},
-			deploymentRef(clusterA, teamA, "shop")),
+			deploymentRef(clusterA, teamA, shop)),
 		hubRecord(t, clusterA, pullsType, pulls, imageRef(aa11), map[string]any{"pulls": 3},
-			deploymentRef(clusterA, teamA, "shop")),
+			deploymentRef(clusterA, teamA, shop)),
 		hubRecord(t, "", advisoryType, advisories, imageRef(aa11), map[string]any{"advisories": []string{"EX-1"}}),
+		hubRecord(t, "", sdkevidence.TypeVulnerablePackages, vulnerabilities, imageRef(aa11),
+			sdkevidence.VulnerablePackages{Vulnerabilities: []sdkevidence.Match{{
+				ID: "CVE-2021-44228/pkg-1", VulnerabilityID: "CVE-2021-44228", PackageID: pkg1,
+				PackageName: log4jCore, PackageVersion: log4jVersion, PackageType: javaArchive, Severity: "Critical",
+				FixState: "fixed", FixedVersions: []string{"2.15.0"}, FixTarget: "2.15.0", KnownExploited: true,
+				KnownExploitedSince: "2021-12-10", EPSSPermille: ptr.To[int32](944), CVSS: []sdkevidence.CVSS{
+					{Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"},
+					{Version: "2.0", Vector: "AV:N/AC:M/Au:N/C:C/I:C/A:C"}},
+			}, {
+				ID: "CVE-2021-45046/pkg-1", VulnerabilityID: "CVE-2021-45046", PackageID: pkg1,
+				PackageName: log4jCore, PackageVersion: log4jVersion, PackageType: javaArchive, Severity: "Critical",
+				FixState: "fixed", FixedVersions: []string{"2.16.0"}, FixTarget: "2.16.0",
+			}}}),
+		hubRecord(t, "", imageContentsType, scanner, imageRef(aa11), map[string]any{platformsList: []any{map[string]any{
+			"platform": amd64, "digest": "sha256:a1a1",
+			packagesList: []any{map[string]any{"id": pkg1, "filesListed": 1, "filesPresent": 1, "sharedLibraries": 0,
+				"otherElfFiles": 0}},
+			"elf": map[string]any{"total": 1, "owned": 1},
+			"libraries": []any{map[string]any{"path": "/usr/lib/libz.so.1", "soname": "libz.so.1", "reachedCount": 0,
+				"nameHitCount": 0}},
+			"preload": map[string]any{"ldPreload": false, "ldAudit": false, "etcLdSoPreload": false},
+		}}}),
+		hubRecord(t, "", triageType, triage, imageRef(aa11), map[string]any{"cases": []any{map[string]any{
+			"playbook": "vulnerabilities", "findingKey": map[string]string{"cve": "CVE-2021-44228"},
+			"state": "AwaitingVerdict", "outcome": "", "message": "the agent proposes not_affected",
+			"properties": map[string]string{"triage.state": "AwaitingVerdict"},
+		}}}),
+		hubRecord(t, clusterA, configSecretsType, configSecrets, fleetv1alpha1.ObjectRef{Cluster: ptr.To(clusterA),
+			Kind: "ConfigMap", Namespace: ptr.To(teamA), Name: "settings"}, map[string]any{"keys": []any{map[string]any{
+			keyField: "API_TOKEN", "detectors": []string{"generic-api-key"}, "suspiciousName": true, "readBy": []any{
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "name": shop, "via": []string{"env"}},
+				map[string]any{"group": deploymentGK.Group, kindField: deploymentGK.Kind, "name": "worker",
+					"via": []string{"volume"}},
+			}}}}, deploymentRef(clusterA, teamA, shop), deploymentRef(clusterA, teamA, "worker")),
 	}
 	return records, heartbeats
+}
+
+// withSchema returns p, declared with schema.
+func withSchema(p configv1alpha1.ProducedType, schema string) configv1alpha1.ProducedType {
+	p.Schema = &schema
+	return p
+}
+
+// builtIn returns the schema of one of the SDK's types.
+func builtIn(t *testing.T, evidenceType string) string {
+	t.Helper()
+	raw, ok := sdkevidence.Schema(evidenceType)
+	require.True(t, ok, evidenceType)
+	return string(raw)
+}
+
+// schemaFile returns the schema in a collector's file, the one that the collector declares.
+func schemaFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// labelled gives cluster-a's team-a/shop in aa11's presence its labels and its namespace's.
+func labelled(t *testing.T, e fleetv1alpha1.HubEvidence) fleetv1alpha1.HubEvidence {
+	t.Helper()
+	var data sdkevidence.Presence
+	require.NoError(t, json.Unmarshal(e.Data.Raw, &data))
+	for i, w := range data.Workloads {
+		if w.Namespace == teamA && w.Name == shop {
+			data.Workloads[i].Labels = []sdkevidence.KeyValue{{Key: "team", Value: owner}, {Key: "tier", Value: webName}}
+			data.Workloads[i].NamespaceLabels = []sdkevidence.KeyValue{{Key: "app.kubernetes.io/name", Value: shop}}
+		}
+	}
+	raw, err := json.Marshal(data)
+	require.NoError(t, err)
+	e.Data.Raw = raw
+	e.Identify()
+	return e
 }
 
 // workloadKinds are the kinds of workload that the built-in collectors name, as a declaration names them.
@@ -152,17 +280,29 @@ func presenceOf(t *testing.T, cluster, digest string, deployments ...fleetv1alph
 		Repositories: []string{"artifacts.example/team-a/app"}}
 	for _, d := range deployments {
 		data.Workloads = append(data.Workloads, sdkevidence.PresenceWorkload{APIGroup: deploymentGK.Group,
-			Kind: deploymentGK.Kind, Namespace: *d.Namespace, Name: d.Name, UID: "u-" + d.Name})
+			Kind: deploymentGK.Kind, Namespace: *d.Namespace, Name: d.Name, UID: "u-" + d.Name,
+			Pods: []sdkevidence.PresencePod{{Name: podOf(d), Node: "node-1", Platform: amd64,
+				Containers: []sdkevidence.PresenceContainer{{Name: "app", Kind: "Container"},
+					{Name: "proxy", Kind: "Sidecar"}}}}})
 	}
 	return hubRecord(t, cluster, sdkevidence.TypePresence, workloads, imageRef(digest), data, deployments...)
 }
 
-// sbomOf returns the hub's SBOM of digest, which covers percent of it.
+// podOf names the pod of a Deployment, which tells the pods of one name in two namespaces apart.
+func podOf(d fleetv1alpha1.ObjectRef) string { return fmt.Sprintf("%s-%s", d.Name, *d.Namespace) }
+
+// sbomOf returns the hub's SBOM of digest, which covers percent of it, with a document that no row shows.
 func sbomOf(t *testing.T, digest string, percent int32) fleetv1alpha1.HubEvidence {
 	t.Helper()
-	e := hubRecord(t, "", sdkevidence.TypeSBOM, scanner, imageRef(digest), sdkevidence.SBOM{Packages: []sdkevidence.SBOMPackage{
-		{ID: "pkg-1", Name: "log4j-core", Version: "2.14.1", Type: "java-archive",
-			Platforms: []string{"linux/amd64"}}}})
+	e := hubRecord(t, "", sdkevidence.TypeSBOM, scanner, imageRef(digest), sdkevidence.SBOM{
+		Packages: []sdkevidence.SBOMPackage{{ID: pkg1, Name: log4jCore, Version: log4jVersion, Type: javaArchive,
+			Platforms: []string{amd64}}},
+		Platforms: []sdkevidence.SBOMPlatform{{Platform: amd64, CoveragePercent: percent,
+			Producer:          &sdkevidence.Producer{Name: "syft", Version: "1.18.1"},
+			CatalogerFailures: []sdkevidence.CatalogerFailure{{Cataloger: "rpm-db-cataloger", PackageTypes: []string{"rpm"}}},
+			Document: &sdkevidence.SBOMDocument{Format: sdkevidence.SBOMFormatSyftJSON,
+				Content: json.RawMessage(`{"artifacts":[{"name":"log4j-core"}]}`)}}},
+	})
 	e.CoveragePercent = ptr.To(percent)
 	return e
 }

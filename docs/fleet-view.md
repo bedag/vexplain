@@ -12,17 +12,20 @@ Without a type, the list is an overview: a row for each evidence type that you m
 
 ```console
 $ kubectl get evidencerows
-NAME                                  SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
-ch.bedag.vexplain.presence.v1alpha1   1000       1000      0         0       0
-ch.bedag.vexplain.sbom.v1alpha1       1000       969       11        0       20
+NAME                                  EACH         SUBJECTS   CURRENT   PARTIAL   STALE   MISSING
+ch.bedag.vexplain.presence.v1alpha1   workloads    1000       1000      0         0       0
+ch.bedag.vexplain.sbom.v1alpha1       packages     1000       969       11        0       20
 ```
+
+`EACH` names the lists of the type's entries that you can ask for as rows (see below), and is `-` for a type without a
+schema.
 
 Each subject, such as an image, counts once, by its worst record:
 
 | Column | Counts the subjects |
 |---|---|
 | `CURRENT` | whose records the engine relies on: the collector's heartbeat is fresh, and each record is within its maximum age |
-| `PARTIAL` | whose worst record is current but covers less than all of its subject |
+| `PARTIAL` | whose worst record is current but covers less than all of its subject, or whose data can't be read as the schema says |
 | `STALE` | with a record that settles nothing: its collector or its cluster is out of reach, or it is past its maximum age |
 | `MISSING` | without a record of the type, though a streamed record, such as an image's presence, names them |
 
@@ -35,12 +38,37 @@ deliver shows in `kubectl get spokes`.
 ## Choosing records, and finding the gaps
 
 With `type`, the list is a row for each record, and one for each subject that has none. Select with
-`--field-selector`: `type`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`, `resource.kind` and
-`resource.name`. `state` also takes `!=`. The table shows a row's subject and its first resource, with
-`+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
+`--field-selector`: `type`, `each`, `state`, `subject.name`, `resource.cluster`, `resource.namespace`,
+`resource.kind` and `resource.name`. `state` also takes `!=`. The table shows a row's subject and its first resource,
+with `+N` for all the others. `-o yaml` shows the first 10 resources and `resourceCount`.
 
 The `STATE` of a row is that of its record: `Current`, `Partial`, `Stale` or `Missing`, as the overview counts them
 above.
+
+## Choosing the entries of a record's list
+
+A record's lists, such as the packages of an SBOM or the workloads that run an image, are rows too. Select a list with
+`each`, which needs a `type`. A row is then one entry of the list, with the record's name and the entry's number, and
+the other selectors apply to the record the entry lies in:
+
+```console
+$ kubectl get evidencerows --field-selector type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,resource.namespace=team-a
+```
+
+`-o yaml` shows the entry in `data`, with the single values around it, and `counts` says how long the record's other
+lists are:
+
+```yaml
+each: packages
+counts: {platforms: 1}
+data:
+  packages: {name: log4j-core, version: 2.14.1, type: java-archive}
+```
+
+A list inside another one has a dotted name, such as `workloads.pods`. The columns of the table are the entry's fields,
+by their titles where the schema gives one. `kubectl get evidencerow <type>` lists the type's lists and fields, which
+are what `each` and the columns take; one without a table, because its schema has none or can't be read, has no lists
+and no `data`.
 
 To find what nobody looked at, ask for the gaps of a type, such as the images that have no SBOM:
 
@@ -58,7 +86,8 @@ $ kubectl get evidencerows --field-selector resource.namespace=team-a
 
 The rows live in a SQLite file of their own on the hub API server's volume, `--rows-sqlite-path`, at most
 `--rows-max-bytes` (2 GiB) large. The file needs no backup: the hub makes it again from its evidence whenever it is
-missing, broken, or made by another version of vexplain.
+missing, broken, or made by another version of vexplain. The hub also makes the rows of one type again when the
+fields of its lists change, and lists of that type fail meanwhile.
 
 A list holds everything that was written before it. While the rows are behind, it waits up to 3 seconds, and then fails
 with a request to try again in a second, which kubectl follows by itself. At most half of the reads that the hub API
@@ -82,10 +111,22 @@ rules:
   resourceNames: [ch.bedag.vexplain.presence.v1alpha1, ch.bedag.vexplain.sbom.v1alpha1]
 ```
 
+A type's schema can mark fields `x-vexplain-withheld`, the labels of a workload for one. Rows, columns and the lists of
+fields leave them out, and a list inside one, with its count, unless the caller may also `get`
+`evidencerows/withheld`, again named by the type:
+
+```yaml
+- apiGroups: [fleet.vexplain.bedag.ch]
+  resources: [evidencerows/withheld]
+  verbs: [get]
+  resourceNames: [ch.bedag.vexplain.presence.v1alpha1]
+```
+
 `get` and `list` without names read every type. The hub asks the cluster about each type for whoever lists, by their
 name and their groups, so the same works for a ServiceAccount and for a group of an identity provider.
 `kubectl auth can-i get evidencerows/<type>` answers who may read a type.
 
 - A type that you may not read is forbidden, whether it exists or not.
 - With `list` and no type to read, the overview is empty, and kubectl warns of the missing right.
-- The ClusterRole `vexplain-hub-soc-reader` gets and lists every type. vexplain binds it to nobody: bind it to your SOC.
+- The ClusterRole `vexplain-hub-soc-reader` gets and lists every type, withheld fields included. vexplain binds it to
+  nobody: bind it to your SOC.

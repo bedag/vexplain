@@ -17,10 +17,14 @@ limitations under the License.
 package rows
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +43,11 @@ import (
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/apiserver/registry"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 )
+
+// verbGet is the verb of the rights to a type and to its withheld fields.
+const verbGet = "get"
 
 // resource is EvidenceRow's resource.
 var resource = schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "evidencerows"}
@@ -80,10 +88,15 @@ func (s *storage) Get(ctx context.Context, name string, _ *metav1.GetOptions) (r
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, ok := s.rows.decl.of(name); !ok {
+	t, ok := s.rows.decl.of(name)
+	if !ok {
 		return nil, apierrors.NewNotFound(resource, name)
 	}
-	return s.row(ctx, tx, choice{evidenceType: name}, time.Now())
+	withheld, err := s.mayWithheld(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return s.row(ctx, tx, choice{evidenceType: name, typ: t, withheld: withheld}, time.Now())
 }
 
 // List returns the overview, the row of each type that the caller may get, or, of one type, a row for each record that
@@ -106,12 +119,20 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	c, err := choose(selector, s.rows.decl, func(t string) (bool, error) { return s.may(ctx, t) })
+	c, err := choose(selector, s.rows.decl, func(t string) (bool, error) { return s.may(ctx, t) },
+		func(t string) (bool, error) { return s.mayWithheld(ctx, t) })
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now()
 	if c.evidenceType != "" {
+		// The rows of a type's lists are read from tables that are made with its fields: wait for them, and answer
+		// from the snapshot that holds them.
+		_ = tx.Rollback()
+		if tx, err = s.snapshot(ctx, c.typ); err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback() }()
 		list, err := answer(ctx, tx, c, s.rows.decl, now, options.Limit, options.Continue,
 			bounds{rows: maxRows, bytes: maxAnswerBytes})
 		if err != nil {
@@ -133,6 +154,10 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 			continue
 		}
 		c.evidenceType = t
+		c.typ, _ = s.rows.decl.of(t)
+		if c.withheld, err = s.mayWithheld(ctx, t); err != nil {
+			return nil, err
+		}
 		row, err := s.row(ctx, tx, c, now)
 		if err != nil {
 			return nil, err
@@ -173,13 +198,14 @@ func (s *storage) row(ctx context.Context, tx *sql.Tx, c choice, now time.Time) 
 	if err != nil {
 		return nil, s.rows.follower.failed(err)
 	}
+	title, lists := visible(c.typ.table, c.withheld).described()
 	return &fleetv1alpha1.EvidenceRow{ObjectMeta: metav1.ObjectMeta{Name: c.evidenceType}, Type: c.evidenceType,
-		Summary: &r.summary}, nil
+		Summary: &r.summary, Title: title, Lists: lists}, nil
 }
 
-// snapshot waits for the rows, unless as many lists wait as may, and returns a snapshot of them. The caller rolls it
-// back before it answers.
-func (s *storage) snapshot(ctx context.Context) (*sql.Tx, error) {
+// snapshot waits for the rows, unless as many lists wait as may, and returns a snapshot of them that holds the rows of
+// types in the fields that the caller knows them by. The caller rolls it back before it answers.
+func (s *storage) snapshot(ctx context.Context, types ...declared) (*sql.Tx, error) {
 	if s.rows.waiting != nil {
 		select {
 		case s.rows.waiting <- struct{}{}:
@@ -188,19 +214,29 @@ func (s *storage) snapshot(ctx context.Context) (*sql.Tx, error) {
 			return nil, apierrors.NewTooManyRequests("as many lists wait for the rows as may", 1)
 		}
 	}
-	return s.rows.follower.wait(ctx)
+	return s.rows.follower.wait(ctx, types...)
 }
 
 // may says whether the caller may get the row of evidenceType, "" for every type. An error of the authorizer without
 // an allow is an internal error, as the handler chain answers it, so that an outage never reads as a refusal.
 func (s *storage) may(ctx context.Context, evidenceType string) (bool, error) {
+	return s.authorize(ctx, evidenceType, "")
+}
+
+// mayWithheld says whether the caller may read the fields that evidenceType's schema withholds from models: get on
+// evidencerows/withheld, named by the type.
+func (s *storage) mayWithheld(ctx context.Context, evidenceType string) (bool, error) {
+	return s.authorize(ctx, evidenceType, "withheld")
+}
+
+func (s *storage) authorize(ctx context.Context, evidenceType, subresource string) (bool, error) {
 	if s.authorizer == nil {
 		return true, nil
 	}
 	user, _ := genericapirequest.UserFrom(ctx) // as the handler chain asks, also for a request without a user
-	decision, _, err := s.authorizer.Authorize(ctx, authorizer.AttributesRecord{User: user, Verb: "get",
+	decision, _, err := s.authorizer.Authorize(ctx, authorizer.AttributesRecord{User: user, Verb: verbGet,
 		APIGroup: resource.Group, APIVersion: fleetv1alpha1.SchemeGroupVersion.Version, Resource: resource.Resource,
-		Name: evidenceType, ResourceRequest: true})
+		Subresource: subresource, Name: evidenceType, ResourceRequest: true})
 	if decision != authorizer.DecisionAllow && err != nil {
 		return false, apierrors.NewInternalError(err)
 	}
@@ -215,6 +251,19 @@ func forbidden(evidenceType string) error {
 
 // table is kubectl's table of the rows of types.
 var table = registry.NewTableConvertor([]registry.Column{
+	{Definition: registry.StringColumn("Each", "The lists of the type's entries that each takes, or - for a type without "+
+		"a schema."), Cell: func(obj runtime.Object, _ time.Time) any {
+		var each []string
+		for _, l := range obj.(*fleetv1alpha1.EvidenceRow).Lists {
+			if l.Each != nil {
+				each = append(each, *l.Each)
+			}
+		}
+		if len(each) == 0 {
+			return "-"
+		}
+		return strings.Join(each, ",")
+	}},
 	{Definition: count("Subjects", "The subjects that the type could be about."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
 			s := summaryOf(obj)
@@ -235,8 +284,8 @@ var table = registry.NewTableConvertor([]registry.Column{
 		}},
 })
 
-// recordsTable is kubectl's table of the rows of one type's records, which is the list with a summary.
-var recordsTable = registry.NewTableConvertor([]registry.Column{
+// recordColumns are the columns of the rows of one type's records, and of its entries.
+var recordColumns = []registry.Column{
 	{Definition: registry.StringColumn("Subject", "What the record is about, or what has none."),
 		Cell: func(obj runtime.Object, _ time.Time) any {
 			s := obj.(*fleetv1alpha1.EvidenceRow).Subject
@@ -264,7 +313,7 @@ var recordsTable = registry.NewTableConvertor([]registry.Column{
 			}
 			return nil
 		}},
-})
+}
 
 // priority marks a column that kubectl shows with -o wide alone.
 func priority(c metav1.TableColumnDefinition) metav1.TableColumnDefinition {
@@ -291,9 +340,20 @@ func resourcesCell(row *fleetv1alpha1.EvidenceRow) any {
 	return cell
 }
 
-func (*storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
+func (s *storage) ConvertToTable(ctx context.Context, object, options runtime.Object) (*metav1.Table, error) {
 	if l, ok := object.(*fleetv1alpha1.EvidenceRowList); ok && l.Summary != nil {
-		return recordsTable.ConvertToTable(ctx, object, options)
+		extra, err := s.fieldColumns(ctx, l)
+		if err != nil {
+			return nil, err
+		}
+		tbl, err := registry.NewTableConvertor(append(slices.Clone(recordColumns), extra...)).
+			ConvertToTable(ctx, object, options)
+		if err == nil && len(l.Items) == 0 && l.Continue != "" {
+			// An empty page can't tell the entry's columns, and kubectl takes a page without any as having the last
+			// page's, so that the pages print as one table.
+			tbl.ColumnDefinitions = nil
+		}
+		return tbl, err
 	}
 	return table.ConvertToTable(ctx, object, options)
 }
@@ -306,4 +366,119 @@ func count(name, description string) metav1.TableColumnDefinition {
 // summaryOf returns the summary of the row obj; an empty one where it has none.
 func summaryOf(obj runtime.Object) fleetv1alpha1.EvidenceRowSummary {
 	return ptr.Deref(obj.(*fleetv1alpha1.EvidenceRow).Summary, fleetv1alpha1.EvidenceRowSummary{})
+}
+
+// fieldColumns returns the columns of a list of entries: the fields of the list and of the lists that it lies in, the
+// record's first, each as the table says, which the first row names; none for any other list. The columns are the
+// type's, so that every page of an answer has the same.
+func (s *storage) fieldColumns(ctx context.Context, l *fleetv1alpha1.EvidenceRowList) ([]registry.Column, error) {
+	if len(l.Items) == 0 || l.Items[0].Each == nil {
+		return nil, nil
+	}
+	d, _ := s.rows.decl.of(l.Items[0].Type)
+	withheld, err := s.mayWithheld(ctx, l.Items[0].Type)
+	if err != nil {
+		return nil, err
+	}
+	v := visible(d.table, withheld)
+	j := slices.IndexFunc(d.table.Lists, func(list evidenceschema.List) bool { return list.Path == *l.Items[0].Each })
+	if j < 1 {
+		return nil, nil
+	}
+	var shown []evidenceschema.Field
+	for ; j >= 0; j = d.table.Lists[j].Within {
+		var own []evidenceschema.Field
+		for i, f := range d.table.Lists[j].Fields {
+			if v.field(j, i) {
+				own = append(own, f)
+			}
+		}
+		shown = append(own, shown...)
+	}
+	// Two columns with one title show their paths.
+	titles := map[string]int{}
+	for _, f := range shown {
+		titles[f.Title]++
+	}
+	var lastRow *fleetv1alpha1.EvidenceRow
+	var lastData map[string]any
+	dataOf := func(obj runtime.Object) map[string]any {
+		row := obj.(*fleetv1alpha1.EvidenceRow)
+		if row != lastRow {
+			lastRow, lastData = row, nil
+			if row.Data != nil {
+				dec := json.NewDecoder(bytes.NewReader(row.Data.Raw))
+				dec.UseNumber()
+				if dec.Decode(&lastData) != nil {
+					lastData = nil
+				}
+			}
+		}
+		return lastData
+	}
+	columns := make([]registry.Column, 0, len(shown))
+	for _, f := range shown {
+		name := f.Path
+		if f.Title != "" && titles[f.Title] == 1 {
+			name = f.Title
+		}
+		def := registry.StringColumn(name, "The field "+f.Path+".")
+		if f.Form != evidenceschema.One && f.Form != evidenceschema.JSON || f.Wide {
+			def = priority(def)
+		}
+		columns = append(columns, registry.Column{Definition: def, Cell: func(obj runtime.Object, _ time.Time) any {
+			var v any = dataOf(obj)
+			for _, seg := range f.Segs {
+				m, ok := v.(map[string]any)
+				if !ok {
+					return nil
+				}
+				v = m[seg]
+			}
+			return cellOf(f.Form, v)
+		}})
+	}
+	return columns, nil
+}
+
+// cellOf writes a field's value for a table: a single value as it is, the values of a list with commas between, a map
+// or a list of pairs as key=value with commas between, and anything else as JSON. nil: nothing there.
+func cellOf(form evidenceschema.Form, v any) any {
+	plain := func(v any) string {
+		switch v := v.(type) {
+		case string:
+			return v
+		case json.Number:
+			return v.String()
+		}
+		raw, _ := json.Marshal(v) // what was decoded from JSON encodes
+		return string(raw)
+	}
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case []any:
+		parts := make([]string, 0, len(v))
+		for _, e := range v {
+			if m, ok := e.(map[string]any); ok && form == evidenceschema.Pairs {
+				parts = append(parts, plain(m["key"])+"="+plain(m["value"]))
+			} else {
+				parts = append(parts, plain(e))
+			}
+		}
+		if form == evidenceschema.JSON {
+			return plain(v)
+		}
+		return strings.Join(parts, ",")
+	case map[string]any:
+		if form != evidenceschema.Map {
+			return plain(v)
+		}
+		parts := make([]string, 0, len(v))
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			parts = append(parts, k+"="+plain(v[k]))
+		}
+		return strings.Join(parts, ",")
+	}
+	return plain(v)
 }

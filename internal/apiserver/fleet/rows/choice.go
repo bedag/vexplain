@@ -17,6 +17,7 @@ limitations under the License.
 package rows
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -37,13 +38,17 @@ import (
 
 // choice is what a list asks for, read from its field selector.
 type choice struct {
-	evidenceType string // "": the overview
+	evidenceType string   // "": the overview
+	typ          declared // what the declarations said of the type when it was chosen, whose tables a list reads
+	withheld     bool     // the caller may read what the type's schema withholds from models
+	each         string   // the path of the list whose entries are the rows; "": a row for each record
+	list         int      // the number of that list in the type's table; 0: the record itself
 	subjectName  *string
 	resource     struct{ cluster, namespace, kind, name *string }
 	state        func(fleetv1alpha1.EvidenceState) bool // nil: every state, the missing ones too
 	missing      bool                                   // state=Missing: no record is listed
 	page         struct {
-		after       string // a record's name: the records up to it were listed before
+		after       string // a record's name: the records up to it were listed before; with each, it is listed again
 		none        bool   // every record was listed before
 		afterGap    string // a gap's key: the gaps up to it were listed before
 		keep        int    // the most records, and the most gaps, to keep; 0: all
@@ -72,10 +77,10 @@ const fieldsHelp = "type, each, state, subject.name, resource.cluster, resource.
 
 // choose reads a selector. A type that may refuses is Forbidden, whether there is one of that name or not. Any other
 // error is a BadRequest that says what there is, and of the types only those that may allows.
-func choose(s fields.Selector, d *declarations, may func(evidenceType string) (bool, error)) (choice, error) {
+func choose(s fields.Selector, d *declarations, may, mayWithheld func(evidenceType string) (bool, error)) (choice, error) {
 	var c choice
 	reqs := s.Requirements()
-	if err := c.chooseType(reqs, d, may); err != nil {
+	if err := c.chooseType(reqs, d, may, mayWithheld); err != nil {
 		return c, err
 	}
 	given := map[string]bool{}
@@ -87,11 +92,15 @@ func choose(s fields.Selector, d *declarations, may func(evidenceType string) (b
 			return c, err
 		}
 	}
+	if c.each != "" && c.missing {
+		return c, apierrors.NewBadRequest("each lists the entries that match and state=Missing the subjects that have no " +
+			"record, which are two searches: ask for them without each, or without state=Missing")
+	}
 	return c, nil
 }
 
 // chooseType reads the type that reqs name, if any.
-func (c *choice) chooseType(reqs fields.Requirements, d *declarations, may func(string) (bool, error)) error {
+func (c *choice) chooseType(reqs fields.Requirements, d *declarations, may, mayWithheld func(string) (bool, error)) error {
 	for _, r := range reqs {
 		if r.Field != fieldType {
 			continue
@@ -114,7 +123,11 @@ func (c *choice) chooseType(reqs fields.Requirements, d *declarations, may func(
 	if !allowed {
 		return forbidden(c.evidenceType)
 	}
-	if _, ok := d.of(c.evidenceType); ok {
+	if c.withheld, err = mayWithheld(c.evidenceType); err != nil {
+		return err
+	}
+	if t, ok := d.of(c.evidenceType); ok {
+		c.typ = t
 		return nil
 	}
 	var readable []string
@@ -170,7 +183,7 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 	case fieldState:
 		return c.addState(r)
 	case fieldEach:
-		return apierrors.NewBadRequest("each is not served yet")
+		return c.addEach(r.Value)
 	default:
 		if !isData {
 			return apierrors.NewBadRequest(fmt.Sprintf("there is no field %q; there are %s", f, fieldsHelp))
@@ -179,6 +192,35 @@ func (c *choice) add(r fields.Requirement, given map[string]bool) error {
 	}
 	return nil
 }
+
+// addEach reads the list whose entries are the rows. The type declares it, and the caller may read it.
+func (c *choice) addEach(path string) error {
+	t := c.typ
+	if len(t.table.Lists) == 0 {
+		return apierrors.NewBadRequest(fmt.Sprintf("%s has no lists to ask for with each: %s", c.evidenceType,
+			cmp.Or(t.noTable, errNoLists)))
+	}
+	v := visible(t.table, c.withheld)
+	var there []string
+	for j := 1; j < len(t.table.Lists); j++ {
+		if !v.list(j) {
+			continue
+		}
+		if t.table.Lists[j].Path == path {
+			c.each, c.list = path, j
+			return nil
+		}
+		there = append(there, t.table.Lists[j].Path)
+	}
+	if len(there) == 0 {
+		return apierrors.NewBadRequest(fmt.Sprintf("%s has no list of objects to ask for with each", c.evidenceType))
+	}
+	return apierrors.NewBadRequest(fmt.Sprintf("%s has no list %q; there are %s", c.evidenceType, path,
+		strings.Join(there, ", ")))
+}
+
+// errNoLists is the reason of a type that has a schema but no lists.
+const errNoLists = "its schema names no fields"
 
 // addState narrows c to the states that r allows, besides those that it allowed before.
 func (c *choice) addState(r fields.Requirement) error {
@@ -200,6 +242,7 @@ type reach struct {
 	missing []gap                            // the subjects without a record that a page holds, by cluster, group, kind, namespace and name
 	gaps    int32                            // how many subjects have no record, held or not
 	summary fleetv1alpha1.EvidenceRowSummary // of every subject that the choice reaches, whatever its state says
+	capped  bool                             // a record that the choice reaches was left out, for keep
 }
 
 // standing is a record with its state, and the file's numbers of the record and of its subject.
@@ -246,7 +289,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 	has := map[int64]fleetv1alpha1.EvidenceState{} // by subject
 	var out reach
 	rows, err := tx.QueryContext(ctx, `SELECT r.name, r.source, r.cluster, r.made, r.coverage, r.subject, r.id, r.version,
-			s.cluster, s.api_group, s.kind, s.namespace, s.name
+			r.unreadable, s.cluster, s.api_group, s.kind, s.namespace, s.name
 		FROM records r JOIN objects s ON s.id = r.subject
 		WHERE r.type = ?1 AND (?2 IS NULL OR s.name = ?2) AND (`+noResourceChosen+` OR EXISTS (
 			SELECT 1 FROM objects w WHERE `+resourceChosen+` AND (
@@ -267,7 +310,7 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 			coverage sql.NullInt32
 		)
 		r := record{evidenceType: c.evidenceType}
-		if err := rows.Scan(&r.name, &r.source, &r.cluster, &made, &coverage, &id, &rid, &r.version,
+		if err := rows.Scan(&r.name, &r.source, &r.cluster, &made, &coverage, &id, &rid, &r.version, &r.unreadable,
 			&r.subject.Cluster,
 			&r.subject.Group, &r.subject.Kind, &r.subject.Namespace, &r.subject.Name); err != nil {
 			return reach{}, err
@@ -280,9 +323,13 @@ func reached(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now tim
 		if worse[s] > worse[has[id]] {
 			has[id] = s
 		}
-		if !c.missing && !c.page.summaryOnly && !c.page.none && r.name > c.page.after && (c.state == nil || c.state(s)) &&
-			(c.page.keep == 0 || len(out.records) < c.page.keep) {
-			out.records = append(out.records, standing{record: r, state: s, id: rid, subjectID: id})
+		if !c.missing && !c.page.summaryOnly && !c.page.none && (r.name > c.page.after ||
+			c.each != "" && r.name == c.page.after) && (c.state == nil || c.state(s)) {
+			if c.page.keep == 0 || len(out.records) < c.page.keep {
+				out.records = append(out.records, standing{record: r, state: s, id: rid, subjectID: id})
+			} else {
+				out.capped = true
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

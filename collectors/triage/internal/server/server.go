@@ -23,6 +23,7 @@ package server
 import (
 	"cmp"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -65,42 +66,9 @@ var (
 var feedName = AssessmentResource.Resource
 
 // dataSchema is the JSON Schema of the records' data, cases.Data.
-const dataSchema = `{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vexplain:schema:ch.bedag.vexplain.triage.v1alpha1",
-  "title": "Triage cases",
-  "description": "What the triage plane says about the record's subject: a case for each of its Assessments, of every playbook. A playbook's triage rule picks its own case by the playbook's name and the finding's key.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["cases"],
-  "properties": {
-    "cases": {
-      "description": "The cases about the subject, sorted by playbook and then by the finding's key; empty when there are none.",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["playbook", "state", "outcome", "message", "properties"],
-        "properties": {
-          "playbook": {"description": "The name of the case's playbook.", "type": "string"},
-          "findingKey": {
-            "description": "The key of the case's finding, as the playbook's findings line gives it; absent for a playbook without one.",
-            "type": "object",
-            "additionalProperties": {"type": "string"}
-          },
-          "state": {"description": "Decided, AwaitingVerdict, NoVerdict, Investigating or Superseded.", "type": "string"},
-          "outcome": {"description": "What counts, once the case is decided: Pass, Fail, Warn or Skip. Empty while nothing counts.", "type": "string"},
-          "message": {"description": "What the decision, the proposal or the run says, or what the case waits for.", "type": "string"},
-          "properties": {
-            "description": "What the report shows: the triage.* keys, which are the collector's, and the decision's own properties as they are.",
-            "type": "object",
-            "additionalProperties": {"type": "string"}
-          }
-        }
-      }
-    }
-  }
-}`
+//
+//go:embed schema/ch.bedag.vexplain.triage.v1alpha1.json
+var dataSchema string
 
 // Kinds returns the subject kinds of the playbooks that have a triage section, sorted and each once: the kinds whose
 // subjects can have cases.

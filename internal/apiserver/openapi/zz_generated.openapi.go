@@ -56,6 +56,8 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		fleetv1alpha1.CollectorHeartbeat{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeat(ref),
 		fleetv1alpha1.CollectorHeartbeatList{}.OpenAPIModelName(): schema_vexplain_api_fleet_v1alpha1_CollectorHeartbeatList(ref),
 		fleetv1alpha1.EvidenceRow{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref),
+		fleetv1alpha1.EvidenceRowField{}.OpenAPIModelName():       schema_vexplain_api_fleet_v1alpha1_EvidenceRowField(ref),
+		fleetv1alpha1.EvidenceRowFields{}.OpenAPIModelName():      schema_vexplain_api_fleet_v1alpha1_EvidenceRowFields(ref),
 		fleetv1alpha1.EvidenceRowList{}.OpenAPIModelName():        schema_vexplain_api_fleet_v1alpha1_EvidenceRowList(ref),
 		fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName():     schema_vexplain_api_fleet_v1alpha1_EvidenceRowSummary(ref),
 		fleetv1alpha1.HubEvidence{}.OpenAPIModelName():            schema_vexplain_api_fleet_v1alpha1_HubEvidence(ref),
@@ -1558,12 +1560,148 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 							Ref:         ref(fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName()),
 						},
 					},
+					"title": {
+						SchemaProps: spec.SchemaProps{
+							Description: "title is the type's own title, on the row of a type alone.",
+							MaxLength:   ptr.To[int64](65536),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"lists": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "lists say what one can ask of the type's lists, on the row of a type alone: the record itself first, if it has fields of its own, then each list of objects.",
+							MaxItems:    ptr.To[int64](1000),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.EvidenceRowFields{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+					"each": {
+						SchemaProps: spec.SchemaProps{
+							Description: "each is the path of the list whose entry the row is, on the row of an entry alone.",
+							MaxLength:   ptr.To[int64](65536),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"counts": {
+						SchemaProps: spec.SchemaProps{
+							Description:   "counts is how long the lists are that lie directly in the rows that data holds, by their paths.",
+							MaxProperties: ptr.To[int64](1000),
+							Type:          []string{"object"},
+							AdditionalProperties: &spec.SchemaOrBool{
+								Allows: true,
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Type:   []string{"integer"},
+										Format: "int32",
+									},
+								},
+							},
+						},
+					},
+					"data": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-map-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "data is the record's own shape with the values that the row holds: the record's own fields, or, for an entry, the fields of the entry and of every row around it.",
+							Ref:         ref(runtime.RawExtension{}.OpenAPIModelName()),
+						},
+					},
 				},
 				Required: []string{"type"},
 			},
 		},
 		Dependencies: []string{
-			fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName(), fleetv1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
+			fleetv1alpha1.EvidenceRowFields{}.OpenAPIModelName(), fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName(), fleetv1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName(), runtime.RawExtension{}.OpenAPIModelName()},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_EvidenceRowField(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "EvidenceRowField is one field that a selector can name, by data.<path>.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"path": {
+						SchemaProps: spec.SchemaProps{
+							Description: "path is where the field lies in a row's data, from its root, with a dot between the names.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](65536),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"title": {
+						SchemaProps: spec.SchemaProps{
+							Description: "title is the name that the schema gives the field for people.",
+							MaxLength:   ptr.To[int64](65536),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"path"},
+			},
+		},
+	}
+}
+
+func schema_vexplain_api_fleet_v1alpha1_EvidenceRowFields(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "EvidenceRowFields says what one can ask of one list of a type, or of the record itself.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"each": {
+						SchemaProps: spec.SchemaProps{
+							Description: "each is the path of the list, as the field selector each takes it; absent for the record itself.",
+							MaxLength:   ptr.To[int64](65536),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"fields": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "fields are the list's own fields, in the schema's order.",
+							MaxItems:    ptr.To[int64](1000),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.EvidenceRowField{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
+				},
+				Required: []string{"fields"},
+			},
+		},
+		Dependencies: []string{
+			fleetv1alpha1.EvidenceRowField{}.OpenAPIModelName()},
 	}
 }
 

@@ -61,7 +61,7 @@ func (w *world) choose(selector string) choice {
 	w.t.Helper()
 	sel, err := fields.ParseSelector(selector)
 	require.NoError(w.t, err)
-	c, err := choose(sel, w.decl, allowAll)
+	c, err := choose(sel, w.decl, allowAll, allowAll)
 	require.NoError(w.t, err, selector)
 	return c
 }
@@ -96,7 +96,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 	resources := make([]string, 0, 56)
 	for _, cluster := range []string{"", "cluster-a", "cluster-b"} {
 		for _, namespace := range []string{"", teamA, teamB} {
-			for _, kind := range []string{"", "Deployment"} {
+			for _, kind := range []string{"", kindDeployment} {
 				for _, name := range []string{"", "shop", "cart"} {
 					resources = append(resources, join(term("resource.cluster", cluster),
 						term("resource.namespace", namespace), term("resource.kind", kind), term("resource.name", name)))
@@ -107,7 +107,14 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 	// A resource that is chosen by an empty value finds what has none: a Pod of the core group has no group, an
 	// object of a fleet-wide kind no namespace.
 	resources = append(resources, "resource.namespace=", "resource.kind=Pod,resource.namespace="+teamA)
-	checked := 0
+	// The sweep runs in one goroutine, where the race detector finds nothing and only slows SQLite: under it, every
+	// 13th selector is checked, which walks through every resource as the others change, and the whole sweep runs
+	// without it.
+	stride := 1
+	if underRace {
+		stride = 13
+	}
+	checked, selectors := 0, 0
 	for _, evidenceType := range types {
 		for _, state := range states {
 			if evidenceType == "" && state != "" {
@@ -115,6 +122,9 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 			}
 			for _, subject := range subjects {
 				for _, resource := range resources {
+					if selectors++; selectors%stride != 0 {
+						continue
+					}
 					selector := join(term("type", evidenceType), state, subject, resource)
 					c := w.choose(selector)
 					if evidenceType != "" {
@@ -137,7 +147,7 @@ func TestAChoiceReachesWhatAPlainWalkFinds(t *testing.T) {
 			}
 		}
 	}
-	require.Greater(t, checked, 1000)
+	require.Greater(t, checked, 1000/stride)
 }
 
 // join joins the terms that are not empty with commas.
@@ -216,7 +226,7 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 	} {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
-		_, err = choose(sel, w.decl, allowAll)
+		_, err = choose(sel, w.decl, allowAll, allowAll)
 		require.True(t, apierrors.IsBadRequest(err), "%s: %v", selector, err)
 	}
 	for selector, names := range map[string]string{"stat=Current": fieldSubjectName, "type=nothing": sdkevidence.TypeSBOM,
@@ -224,7 +234,7 @@ func TestAChoiceThatMakesNoSense(t *testing.T) {
 		"state=Missing": "needs a type"} {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
-		_, err = choose(sel, w.decl, allowAll)
+		_, err = choose(sel, w.decl, allowAll, allowAll)
 		require.ErrorContains(t, err, names, selector)
 	}
 	// Not a nonsense: another state than one that exists is, but != of one is not.
@@ -240,7 +250,7 @@ func TestAChoiceOfATypeThatTheCallerMayNotGet(t *testing.T) {
 	choose := func(selector string) error {
 		sel, err := fields.ParseSelector(selector)
 		require.NoError(t, err)
-		_, err = choose(sel, w.decl, may)
+		_, err = choose(sel, w.decl, may, allowAll)
 		return err
 	}
 	exists := choose("type=" + sdkevidence.TypePresence)
@@ -261,7 +271,7 @@ func TestAChoiceOfATypeThatTheCallerMayNotGet(t *testing.T) {
 func TestAChoiceWhenTheHubKnowsNoTypeYet(t *testing.T) {
 	sel, err := fields.ParseSelector("type=" + sdkevidence.TypeSBOM)
 	require.NoError(t, err)
-	_, err = choose(sel, newDeclarations(), allowAll)
+	_, err = choose(sel, newDeclarations(), allowAll, allowAll)
 	require.True(t, apierrors.IsBadRequest(err), "%v", err)
 	require.ErrorContains(t, err, "the hub knows no evidence type yet")
 	require.NotContains(t, err.Error(), "you may read none")

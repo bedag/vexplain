@@ -35,15 +35,19 @@ type Table struct {
 
 // List is the record itself or a list of objects in it, with the fields that lie directly in it.
 type List struct {
-	Path   string  // "" for the record itself, else such as platforms.catalogerFailures
-	Within int     // the index in Lists of what the list lies in; -1 for the record itself
-	Fields []Field // its own columns, in the schema's order
+	Path   string   // "" for the record itself, else such as platforms.catalogerFailures
+	Segs   []string // the names that Path joins, from the root of the data; a name may hold a dot
+	Within int      // the index in Lists of what the list lies in; -1 for the record itself
+	Fields []Field  // its own columns, in the schema's order
+	// Withheld: the list lies in a field that the schema withholds from models, so its length and its entries are too.
+	Withheld bool
 }
 
 // Field is one column.
 type Field struct {
-	Path     string // from the root of the data, such as packages.name
-	Title    string // "" without one
+	Path     string   // from the root of the data, such as packages.name
+	Segs     []string // the names that Path joins
+	Title    string   // "" without one
 	Form     Form
 	Wide     bool
 	Withheld bool
@@ -127,6 +131,20 @@ func TableOf(schemas [][]byte, marks Marks) (Table, error) {
 	f.list(root, nil, "", -1)
 	if n := f.fields; n > MaxFields {
 		return Table{}, fmt.Errorf("it has %d fields, and a table takes %d", n, MaxFields)
+	}
+	// A selector and each name a place by its path, so two places of one path would read as one.
+	lists, fields := map[string]bool{}, map[string]bool{}
+	for _, l := range t.Lists {
+		if lists[l.Path] {
+			return Table{}, fmt.Errorf("two lists have the path %q", l.Path)
+		}
+		lists[l.Path] = true
+		for _, f := range l.Fields {
+			if fields[f.Path] {
+				return Table{}, fmt.Errorf("two fields have the path %q", f.Path)
+			}
+			fields[f.Path] = true
+		}
 	}
 	return t, nil
 }
@@ -388,6 +406,13 @@ func touches(places [][]string, path []string) bool {
 	})
 }
 
+// inside says whether path lies at or inside one of the places, which a list inside a withheld field does.
+func inside(places [][]string, path []string) bool {
+	return slices.ContainsFunc(places, func(p []string) bool {
+		return len(p) > 0 && len(p) <= len(path) && slices.Equal(p, path[:len(p)])
+	})
+}
+
 type flattener struct {
 	withheld, details [][]string
 	t                 *Table
@@ -397,7 +422,7 @@ type flattener struct {
 // list adds the list of n, whose fields lie under segs, and then the lists inside it.
 func (f *flattener) list(n *node, segs []string, path string, within int) {
 	idx := len(f.t.Lists)
-	f.t.Lists = append(f.t.Lists, List{Path: path, Within: within})
+	f.t.Lists = append(f.t.Lists, List{Path: path, Segs: segs, Within: within, Withheld: inside(f.withheld, segs)})
 	f.fieldsOf(n, segs, idx)
 	// A list that only details fill has nothing to ask for with each; the record itself stays.
 	if within >= 0 && len(f.t.Lists[idx].Fields) == 0 && len(f.t.Lists) == idx+1 {
@@ -418,7 +443,7 @@ func (f *flattener) fieldsOf(n *node, segs []string, idx int) {
 			f.fields++
 			l := &f.t.Lists[idx]
 			l.Fields = append(l.Fields, Field{
-				Path: path, Title: c.title, Form: c.form, Wide: c.wide, Withheld: touches(f.withheld, at),
+				Path: path, Segs: at, Title: c.title, Form: c.form, Wide: c.wide, Withheld: touches(f.withheld, at),
 			})
 		}
 	}

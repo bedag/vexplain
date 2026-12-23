@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,7 @@ import (
 	"github.com/bedag/vexplain/internal/apiserver/server"
 	"github.com/bedag/vexplain/internal/apiserver/server/servertest"
 	"github.com/bedag/vexplain/internal/apiserver/store"
+	sdkevidence "github.com/bedag/vexplain/sdk/evidence"
 )
 
 // serviceAccount is the kind of a binding's subject that is a ServiceAccount, and defaultNamespace the namespace of
@@ -85,9 +87,16 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 		return rbacv1.PolicyRule{APIGroups: []string{group}, Resources: []string{evidenceRows}, Verbs: []string{verbGet},
 			ResourceNames: []string{evidenceType}}
 	}
+	withheld := rbacv1.PolicyRule{APIGroups: []string{group}, Resources: []string{evidenceRows + "/withheld"},
+		Verbs: []string{verbGet}, ResourceNames: []string{presenceType}}
+	plain := tokenOf(t, kube, defaultNamespace, "plain")
+	grant(t, kube, "plain", []rbacv1.PolicyRule{get(presenceType)},
+		rbacv1.Subject{Kind: serviceAccount, Name: "plain", Namespace: defaultNamespace})
 	named, grouped := tokenOf(t, kube, defaultNamespace, "named"), tokenOf(t, kube, teamA, "grouped")
 	lister, nobody := tokenOf(t, kube, defaultNamespace, "lister"), tokenOf(t, kube, defaultNamespace, "nobody")
 	grant(t, kube, "named", []rbacv1.PolicyRule{list, get(presenceType)},
+		rbacv1.Subject{Kind: serviceAccount, Name: "named", Namespace: defaultNamespace})
+	grant(t, kube, "keeper", []rbacv1.PolicyRule{withheld},
 		rbacv1.Subject{Kind: serviceAccount, Name: "named", Namespace: defaultNamespace})
 	grant(t, kube, "grouped", []rbacv1.PolicyRule{list, get(exampleType)},
 		rbacv1.Subject{Kind: "Group", Name: "system:serviceaccounts:" + teamA, APIGroup: rbacv1.GroupName})
@@ -98,6 +107,9 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 	h := heartbeat()
 	h.Declaration.Produces = append(h.Declaration.Produces, configv1alpha1.ProducedType{Type: presenceType,
 		Subjects: h.Declaration.Produces[0].Subjects})
+	presence, ok := sdkevidence.Schema(sdkevidence.TypePresence)
+	require.True(t, ok)
+	h.Declaration.Produces[len(h.Declaration.Produces)-1].Schema = ptr.To(string(presence))
 	data, err := json.Marshal(h)
 	require.NoError(t, err)
 	_, err = s.Create(t.Context(), store.Object{Data: data,
@@ -149,6 +161,16 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 		require.NotNil(t, rows.Summary, name)
 		status, body = rowsOf(tc.token, tc.forbidden)
 		require.Equal(t, http.StatusForbidden, status, "%s: %s", name, body)
+	}
+
+	// The right to a type's withheld fields is get on evidencerows/withheld, named by the type, and is its own.
+	for name, tc := range map[string]struct {
+		token string
+		seen  bool
+	}{"with the right": {named, true}, "without it": {plain, false}} {
+		status, body, _ := getAs(t, loopback, tc.token, path+"/"+presenceType)
+		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+		require.Equal(t, tc.seen, strings.Contains(string(body), "workloads.labels"), "%s: %s", name, body)
 	}
 }
 
