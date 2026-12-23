@@ -367,7 +367,7 @@ The platform team chooses. vexplain is the same either way:
 | | One token for everybody | Each person's own |
 |---|---|---|
 | Grafana sends | the token of a ServiceAccount | the token that the person signed in to Grafana with |
-| The role is bound to | that ServiceAccount | a group of the identity provider |
+| The role is bound to | that ServiceAccount | a group of the identity provider, with a prefix |
 | A dashboard shows | the same to everybody who can open it | what that person's groups may see |
 | The audit log names | Grafana's account | the person |
 | The hub's cluster needs | nothing more | a kube-apiserver that trusts the identity provider |
@@ -393,7 +393,11 @@ subjects:
 
 **Left until the first deployment can try it,** since it depends on the site: the settings of the identity provider, of
 the kube-apiserver (an `AuthenticationConfiguration`) and of Grafana (its Infinity data source can pass on the person's
-OAuth token), and which group gets which role.
+OAuth token), and which group gets which role. One thing is known from the validation: the kube-apiserver takes one
+`jwt` entry for each issuer and reads the file with `--authentication-config`, in place of the `--oidc-*` flags. Where
+kubectl already signs in through the issuer, Grafana's tokens need an issuer of their own (a second client in the same
+realm keeps the issuer, and its entry would be refused), or a mapping by claim on one entry, which needs a client of
+their own; the guide says how.
 
 **These tokens need a prefix.** Grafana sends the person's token with whatever request a dashboard makes, and whoever
 may edit a dashboard chooses those requests. Without a prefix, the token has all the rights of the person who opens
