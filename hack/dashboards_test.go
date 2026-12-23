@@ -65,6 +65,18 @@ var resultSelections = []string{
 	"finding.vexplain.bedag.ch/vulnerabilityID=${vulnerability}", "fleet.vexplain.bedag.ch/finding=none${playbookLabel}",
 }
 
+// namespaceDropdown is the name of the dropdown of namespaces.
+const namespaceDropdown = "namespace"
+
+// hiddenRequirements are the hidden variables that turn a dropdown's choice into a requirement of a selector: the key
+// that each requires, and its dropdown.
+var hiddenRequirements = map[string]struct{ key, chosen string }{
+	"clusterLabel":   {"fleet.vexplain.bedag.ch/cluster", "cluster"},
+	"namespaceLabel": {"fleet.vexplain.bedag.ch/namespace", namespaceDropdown},
+	"playbookLabel":  {"fleet.vexplain.bedag.ch/playbook", "playbook"},
+	"namespaceField": {"resource.namespace", namespaceDropdown},
+}
+
 // variableName finds the variables that a string names.
 var variableName = regexp.MustCompile(`\$\{(\w+)`)
 
@@ -167,15 +179,20 @@ func TestNoPanelListsResultsWithoutALabelSelector(t *testing.T) {
 			require.NotContains(t, r.params, "continue", "%s, %s: a list comes whole, or is refused", file, r.where)
 			if limit, ok := r.params["limit"]; ok {
 				require.Equal(t, "1", limit, "%s, %s: only a summary asks for a page, of one row", file, r.where)
+				require.Equal(t, "summary", r.root, "%s, %s: a list would be cut to one row", file, r.where)
 			}
 			if !strings.HasSuffix(r.path, "/results") {
 				continue
 			}
 			lists++
 			selector := r.params["labelSelector"]
-			require.True(t, slices.ContainsFunc(resultSelections, func(s string) bool {
-				return strings.HasPrefix(selector, s)
-			}), "%s, %s: results are listed by a label that picks few, not by %q", file, r.where, selector)
+			narrow := "${namespaceLabel}"
+			if _, ok := variables(d)["cluster"]; ok {
+				narrow = "${clusterLabel}" + narrow
+			}
+			// The whole selector: one that merely starts and ends well may pick another value, or add a requirement.
+			require.True(t, slices.ContainsFunc(resultSelections, func(s string) bool { return selector == s+narrow }),
+				"%s, %s: results are listed by a label that picks few, not by %q", file, r.where, selector)
 		}
 	}
 	require.NotZero(t, lists, "no list of results was found, and the test would pass for nothing")
@@ -190,7 +207,7 @@ func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 					require.Contains(t, vars, m[1], "%s, %s names ${%s}, which the page doesn't have", file, r.where, m[1])
 				}
 			}
-			if _, ok := vars["namespace"]; !ok || r.where == "namespace" {
+			if _, ok := vars[namespaceDropdown]; !ok || r.where == namespaceDropdown {
 				continue // the namespace dropdown's own values come from the whole fleet
 			}
 			if s, ok := r.params["labelSelector"]; ok {
@@ -212,16 +229,21 @@ func TestAChoiceThatIsNoneIsAQueryTheHubRefuses(t *testing.T) {
 	requirements := 0
 	for file, d := range readDashboards(t) {
 		for name, v := range variables(d) {
-			q, ok := v["query"].(map[string]any)
-			if !ok || v["hide"] != float64(2) {
+			want, ok := hiddenRequirements[name]
+			if !ok {
+				require.False(t, v["type"] == "query" && v["hide"] == float64(2), "%s, %s: a requirement this test "+
+					"doesn't know", file, name)
 				continue
 			}
-			root := q["infinityQuery"].(map[string]any)["root_selector"].(string)
 			requirements++
-			// All is nothing, and no choice a value that no selector takes, so that its panels show the red mark.
-			require.Contains(t, root, `$.chosen = "*" ? [{"value": ""}]`, "%s, %s", file, name)
-			require.Contains(t, root, `$.chosen = "" ? [{"value": ",`, "%s, %s", file, name)
-			require.Contains(t, root, `=?"}]`, "%s, %s", file, name)
+			require.Equal(t, float64(2), v["hide"], "%s, %s", file, name)
+			q, _ := v["query"].(map[string]any)
+			query, _ := q["infinityQuery"].(map[string]any)
+			// All is nothing, and no choice a value that no selector takes, so that its panels show the red mark. The
+			// whole expression, since a wrong key or an empty value would show a false "none listed".
+			require.Equal(t, `$.chosen = "*" ? [{"value": ""}] : ($.chosen = "" ? [{"value": ",`+want.key+`=?"}] : `+
+				`[{"value": ",`+want.key+`=" & $.chosen}])`, query["root_selector"], "%s, %s", file, name)
+			require.Equal(t, `{"chosen": "${`+want.chosen+`}"}`, query["data"], "%s, %s", file, name)
 		}
 	}
 	require.NotZero(t, requirements, "no hidden requirement was found, and the test would pass for nothing")
@@ -261,7 +283,7 @@ func TestTheOwnerIsReadByTheSettingAlone(t *testing.T) {
 	owners := 0
 	for file, d := range readDashboards(t) {
 		for _, r := range hubRequests(d) {
-			if !strings.Contains(r.root, "namespaceLabels") {
+			if !strings.Contains(r.root, `"Owner"`) {
 				continue
 			}
 			owners++
@@ -270,6 +292,7 @@ func TestTheOwnerIsReadByTheSettingAlone(t *testing.T) {
 			setting := variables(d)["owner"]
 			require.NotNil(t, setting, "%s reads the owner without the setting", file)
 			require.Equal(t, "constant", setting["type"], file)
+			require.Equal(t, "team", setting["query"], file)
 		}
 	}
 	require.NotZero(t, owners, "no request reads an owner, and the test would pass for nothing")
@@ -325,6 +348,8 @@ func TestTheDashboardsReadOnlySeriesThatVexplainTells(t *testing.T) {
 		visit(d, "", func(o map[string]any, where string) {
 			for _, key := range []string{"expr", "definition"} {
 				expr, _ := o[key].(string)
+				require.NotContains(t, expr, "vector(", "%s, %s: a missing series reads \"not known\", never 0",
+					name, where)
 				for _, s := range series.FindAllString(expr, -1) {
 					read++
 					require.Contains(t, known, s, "%s, %s reads %s, which vexplain doesn't tell", name, where, s)
