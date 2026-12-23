@@ -167,7 +167,7 @@ func getRaw(request string, as ...string) (string, error) {
 // dashboardsOnAll are the values of the dashboards' variables with every dropdown on All, whose requirement is
 // nothing, and the playbook of the collectors' specs.
 func dashboardsOnAll() map[string]string {
-	return map[string]string{"clusterLabel": "", "namespaceLabel": "", "namespaceField": "",
+	return map[string]string{"clusterLabel": "", "namespaceLabel": "", "clusterField": "", "namespaceField": "",
 		"playbookLabel": ",fleet.vexplain.bedag.ch/playbook=" + collectedCVEs, "vulnerability": "CVE-2099-0001",
 		"package": "libxml2", "image": linkedDigest}
 }
@@ -177,6 +177,7 @@ func dashboardsOnTeamD() map[string]string {
 	values := dashboardsOnAll()
 	values["clusterLabel"] = ",fleet.vexplain.bedag.ch/cluster=" + hubCluster
 	values["namespaceLabel"] = ",fleet.vexplain.bedag.ch/namespace=" + teamD
+	values["clusterField"] = ",resource.cluster=" + hubCluster
 	values["namespaceField"] = ",resource.namespace=" + teamD
 	return values
 }

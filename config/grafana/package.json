@@ -5,7 +5,7 @@
  "links": [
   {
    "asDropdown": false,
-   "includeVars": false,
+   "includeVars": true,
    "keepTime": false,
    "tags": [
     "vexplain"
@@ -373,7 +373,7 @@
     "type": "datasource",
     "uid": "-- Dashboard --"
    },
-   "description": "Workloads that run those images.",
+   "description": "Workloads that run those images; one that runs two of them counts twice.",
    "fieldConfig": {
     "defaults": {
      "color": {
@@ -408,7 +408,7 @@
      "calcs": [
       "sum"
      ],
-     "fields": "/^Workloads$/",
+     "fields": "/^Workloads \\(max\\)$/",
      "values": false
     },
     "textMode": "value",
@@ -426,6 +426,25 @@
     }
    ],
    "title": "Workloads",
+   "transformations": [
+    {
+     "id": "groupBy",
+     "options": {
+      "fields": {
+       "Image digest": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Workloads": {
+        "aggregations": [
+         "max"
+        ],
+        "operation": "aggregate"
+       }
+      }
+     }
+    }
+   ],
    "type": "stat"
   },
   {
@@ -433,7 +452,7 @@
     "type": "datasource",
     "uid": "-- Dashboard --"
    },
-   "description": "Each version, with the images and workloads that hold it.",
+   "description": "Each version, with the images and workloads that hold it; a workload that runs two of those images counts twice.",
    "fieldConfig": {
     "defaults": {
      "custom": {
@@ -519,6 +538,27 @@
      "options": {
       "fields": {
        "Image digest": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Version": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Workloads": {
+        "aggregations": [
+         "max"
+        ],
+        "operation": "aggregate"
+       }
+      }
+     }
+    },
+    {
+     "id": "groupBy",
+     "options": {
+      "fields": {
+       "Image digest": {
         "aggregations": [
          "distinctCount"
         ],
@@ -528,7 +568,7 @@
         "aggregations": [],
         "operation": "groupby"
        },
-       "Workloads": {
+       "Workloads (max)": {
         "aggregations": [
          "sum"
         ],
@@ -544,11 +584,11 @@
       "indexByName": {
        "Image digest (distinctCount)": 1,
        "Version": 0,
-       "Workloads (sum)": 2
+       "Workloads (max) (sum)": 2
       },
       "renameByName": {
        "Image digest (distinctCount)": "Images",
-       "Workloads (sum)": "Workloads"
+       "Workloads (max) (sum)": "Workloads"
       }
      }
     }
@@ -642,7 +682,7 @@
         "value": [
          {
           "title": "Where does it run?",
-          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}"
+          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
          }
         ]
        }
@@ -681,6 +721,18 @@
        {
         "id": "custom.width",
         "value": 95
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image digest"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
        }
       ]
      }
@@ -787,9 +839,7 @@
     {
      "id": "organize",
      "options": {
-      "excludeByName": {
-       "Image digest": true
-      },
+      "excludeByName": {},
       "indexByName": {
        "First cluster": 4,
        "First namespace": 5,

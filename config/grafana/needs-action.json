@@ -5,7 +5,7 @@
  "links": [
   {
    "asDropdown": false,
-   "includeVars": false,
+   "includeVars": true,
    "keepTime": false,
    "tags": [
     "vexplain"
@@ -205,7 +205,7 @@
    "links": [
     {
      "title": "Which images",
-     "url": "/d/vexplain-images"
+     "url": "/d/vexplain-images?${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
     }
    ],
    "options": {
@@ -336,7 +336,7 @@
    "links": [
     {
      "title": "Which images",
-     "url": "/d/vexplain-images"
+     "url": "/d/vexplain-images?${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
     }
    ],
    "options": {
@@ -409,14 +409,14 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "From Prometheus, for the whole fleet, whatever the page is narrowed to: the playbooks that aren't Ready, whose findings are replaced by errors and so leave the list; the clusters that the hub can't reach, whose findings stay as they were; the clusters whose findings haven't all been judged again. An empty table means that Prometheus knows every playbook and cluster, and none is left out.",
+   "description": "From Prometheus, for the whole fleet, whatever the page is narrowed to: the playbooks that aren't Ready, whose findings are replaced by errors and so leave the list; those whose results the hub hasn't read yet; the clusters that the hub can't reach, whose findings stay as they were; and each playbook that hasn't judged all of a cluster again. An empty table without a red mark means that Prometheus knows every playbook and cluster, and none is left out.",
    "fieldConfig": {
     "defaults": {
      "custom": {
       "align": "auto",
       "filterable": true
      },
-     "noValue": "None listed: without a red mark, every playbook is Ready, and every cluster is reached and judged. A red mark in the corner means that Prometheus didn't answer."
+     "noValue": "None listed: without a red mark, every playbook is Ready, every cluster is reached, and each playbook has judged it. A red mark in the corner means that Prometheus didn't answer."
     },
     "overrides": [
      {
@@ -497,7 +497,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "label_replace(vexplain_ready{kind=\"Playbook\"} == 0, \"why\", \"not Ready: its findings are off the list\", \"\", \"\")",
+     "expr": "label_replace(max by (kind, name) (vexplain_ready{kind=\"Playbook\"}) == 0, \"why\", \"not Ready: its findings are off the list\", \"\", \"\")",
      "format": "table",
      "instant": true,
      "legendFormat": "",
@@ -509,7 +509,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "label_replace(vexplain_ready{kind=\"Spoke\"} == 0, \"why\", \"out of reach: its findings are as they were\", \"\", \"\")",
+     "expr": "label_replace(max by (kind, name) (vexplain_ready{kind=\"Spoke\"}) == 0, \"why\", \"out of reach: its findings are as they were\", \"\", \"\")",
      "format": "table",
      "instant": true,
      "legendFormat": "",
@@ -521,7 +521,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "label_replace(label_replace((vexplain_ready{kind=\"Spoke\"} == 1) unless on(name) label_replace(group by (cluster) (vexplain_results_needing_action), \"name\", \"$1\", \"cluster\", \"(.+)\"), \"kind\", \"Cluster\", \"\", \"\"), \"why\", \"not judged again yet: its count is not known\", \"\", \"\")",
+     "expr": "label_replace(label_replace(label_replace((group by (playbook, cluster) (vexplain_results) unless on (playbook, cluster) vexplain_results_needing_action) and on (cluster) (vexplain_ready{kind=\"Spoke\"} == 1) and on (playbook) label_replace(vexplain_ready{kind=\"Playbook\"} == 1, \"playbook\", \"$1\", \"name\", \"(.+)\"), \"kind\", \"Cluster\", \"\", \"\"), \"name\", \"$1\", \"cluster\", \"(.+)\"), \"why\", \"not all judged again yet by the playbook $1: its count is not known\", \"playbook\", \"(.+)\")",
      "format": "table",
      "instant": true,
      "legendFormat": "",
@@ -533,12 +533,24 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "label_replace(label_replace(absent(vexplain_ready{kind=\"Playbook\"}), \"kind\", \"Prometheus\", \"\", \"\"), \"why\", \"has no word of vexplain: nothing on this page can be checked\", \"\", \"\")",
+     "expr": "label_replace(absent(vexplain_ready{kind=\"Playbook\"}) or absent(vexplain_ready{kind=\"Spoke\"}), \"why\", \"Prometheus knows of none: nothing on this page can be checked\", \"\", \"\")",
      "format": "table",
      "instant": true,
      "legendFormat": "",
      "range": false,
      "refId": "D"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${prometheus}"
+     },
+     "expr": "label_replace((max by (kind, name) (vexplain_ready{kind=\"Playbook\"}) == 1) unless on (name) label_replace(vexplain_results, \"name\", \"$1\", \"playbook\", \"(.+)\"), \"why\", \"its results aren't read yet: its counts are not known\", \"\", \"\")",
+     "format": "table",
+     "instant": true,
+     "legendFormat": "",
+     "range": false,
+     "refId": "E"
     }
    ],
    "title": "What the list can't speak for, whole fleet",
@@ -556,12 +568,9 @@
        "Value #B": true,
        "Value #C": true,
        "Value #D": true,
-       "__name__": true,
+       "Value #E": true,
        "cluster": true,
-       "instance": true,
-       "job": true,
-       "playbook": true,
-       "urgency": true
+       "playbook": true
       },
       "indexByName": {
        "kind": 0,
@@ -696,7 +705,7 @@
         "value": [
          {
           "title": "Where is it?",
-          "url": "/d/vexplain-vulnerability?var-vulnerability=${__value.raw}"
+          "url": "/d/vexplain-vulnerability?var-vulnerability=${__value.raw}&${hub:queryparam}&${prometheus:queryparam}&${cluster:queryparam}&${namespace:queryparam}&${playbook:queryparam}"
          }
         ]
        },
@@ -717,7 +726,7 @@
         "value": [
          {
           "title": "Where does it run?",
-          "url": "/d/vexplain-images"
+          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
          }
         ]
        }
@@ -784,6 +793,18 @@
        {
         "id": "custom.width",
         "value": 120
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Image digest"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
        }
       ]
      }
@@ -895,7 +916,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "A",
-     "root_selector": "$.items.$merge([$, {\"Key\": resource.cluster & \"/\" & resource.namespace & \"/\" & resource.kind & \"/\" & resource.name & \"/\" & subject.name}])",
+     "root_selector": "$append([], $.items.$merge([$, {\"Key\": resource.cluster & \"/\" & resource.namespace & \"/\" & resource.kind & \"/\" & resource.name & \"/\" & subject.name}]))",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/results",
@@ -934,7 +955,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "B",
-     "root_selector": "$.items.{\"Key\": cluster & \"/\" & data.workloads.namespace & \"/\" & data.workloads.kind & \"/\" & data.workloads.name & \"/\" & subject.name, \"Image\": subjectName, \"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}",
+     "root_selector": "$append([], $.items.{\"Key\": cluster & \"/\" & data.workloads.namespace & \"/\" & data.workloads.kind & \"/\" & data.workloads.name & \"/\" & subject.name, \"Image\": subjectName, \"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]})",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
@@ -943,7 +964,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${namespaceField}"
+        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${clusterField}${namespaceField}"
        }
       ]
      }
@@ -996,6 +1017,10 @@
         "operation": "aggregate"
        },
        "Image": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Image digest": {
         "aggregations": [],
         "operation": "groupby"
        },
@@ -1128,7 +1153,7 @@
         "value": [
          {
           "title": "Where is it?",
-          "url": "/d/vexplain-vulnerability?var-vulnerability=${__value.raw}"
+          "url": "/d/vexplain-vulnerability?var-vulnerability=${__value.raw}&${hub:queryparam}&${prometheus:queryparam}&${cluster:queryparam}&${namespace:queryparam}&${playbook:queryparam}"
          }
         ]
        },
@@ -1310,7 +1335,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "A",
-     "root_selector": "$.items.$merge([$, {\"Key\": resource.cluster & \"/\" & resource.namespace & \"/\" & resource.kind & \"/\" & resource.name & \"/\" & subject.name}])",
+     "root_selector": "$append([], $.items.$merge([$, {\"Key\": resource.cluster & \"/\" & resource.namespace & \"/\" & resource.kind & \"/\" & resource.name & \"/\" & subject.name}]))",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/results",
@@ -1349,7 +1374,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "B",
-     "root_selector": "$.items.{\"Key\": cluster & \"/\" & data.workloads.namespace & \"/\" & data.workloads.kind & \"/\" & data.workloads.name & \"/\" & subject.name, \"Image\": subjectName, \"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}",
+     "root_selector": "$append([], $.items.{\"Key\": cluster & \"/\" & data.workloads.namespace & \"/\" & data.workloads.kind & \"/\" & data.workloads.name & \"/\" & subject.name, \"Image\": subjectName, \"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]})",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
@@ -1358,7 +1383,7 @@
       "params": [
        {
         "key": "fieldSelector",
-        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${namespaceField}"
+        "value": "type=ch.bedag.vexplain.presence.v1alpha1,each=workloads${clusterField}${namespaceField}"
        }
       ]
      }
@@ -1377,12 +1402,51 @@
      "options": {
       "fields": {
        "Cluster": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Exploited since": {
+        "aggregations": [
+         "first"
+        ],
+        "operation": "aggregate"
+       },
+       "Kind": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Namespace": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Since": {
+        "aggregations": [
+         "max"
+        ],
+        "operation": "aggregate"
+       },
+       "Vulnerability": {
+        "aggregations": [],
+        "operation": "groupby"
+       },
+       "Workload": {
+        "aggregations": [],
+        "operation": "groupby"
+       }
+      }
+     }
+    },
+    {
+     "id": "groupBy",
+     "options": {
+      "fields": {
+       "Cluster": {
         "aggregations": [
          "distinctCount"
         ],
         "operation": "aggregate"
        },
-       "Exploited since": {
+       "Exploited since (first)": {
         "aggregations": [
          "first"
         ],
@@ -1394,7 +1458,7 @@
         ],
         "operation": "aggregate"
        },
-       "Since": {
+       "Since (max)": {
         "aggregations": [
          "max"
         ],
@@ -1419,17 +1483,17 @@
       "excludeByName": {},
       "indexByName": {
        "Cluster (distinctCount)": 3,
-       "Exploited since (first)": 4,
+       "Exploited since (first) (first)": 4,
        "Namespace (distinctCount)": 2,
-       "Since (max)": 5,
+       "Since (max) (max)": 5,
        "Vulnerability": 0,
        "Workload (count)": 1
       },
       "renameByName": {
        "Cluster (distinctCount)": "Clusters",
-       "Exploited since (first)": "Exploited since",
+       "Exploited since (first) (first)": "Exploited since",
        "Namespace (distinctCount)": "Namespaces",
-       "Since (max)": "Latest",
+       "Since (max) (max)": "Latest",
        "Workload (count)": "Workloads"
       }
      }
@@ -1452,7 +1516,7 @@
       "type": "datasource",
       "uid": "-- Dashboard --"
      },
-     "description": "The same findings as above, one row per workload. Click an urgency for what it means. Why is what decided the urgency: nothing outside reaches it, by the workload's exposure record; reached from outside, or not known, where the record says so or there is none, which counts as reached; or the name of a rule of your site's own. Owner is whom to inform: the workload's label ${owner}, else its namespace's label or annotation ${owner}, as vexplain's owner attribution copies them; – where it has none.",
+     "description": "The same findings as above, one row per result: a vulnerability has one for each package that has it, on each workload. Click an urgency for what it means. Why is what decided the urgency: nothing outside reaches it, by the workload's exposure record; reached from outside, or not known, where the record says so or there is none, which counts as reached; or the name of a rule of your site's own. Owner is whom to inform: the workload's label ${owner}, else its namespace's label or annotation ${owner}, as vexplain's owner attribution copies them; – where it has none.",
      "fieldConfig": {
       "defaults": {
        "custom": {
@@ -1660,7 +1724,7 @@
           "value": [
            {
             "title": "Where is it?",
-            "url": "/d/vexplain-vulnerability?var-vulnerability=${__value.raw}"
+            "url": "/d/vexplain-vulnerability?var-vulnerability=${__value.raw}&${hub:queryparam}&${prometheus:queryparam}&${cluster:queryparam}&${namespace:queryparam}&${playbook:queryparam}"
            }
           ]
          },
@@ -1802,7 +1866,7 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "From Prometheus, for the whole fleet, whatever the page is narrowed to. A gap means that the hub couldn't tell, not that there was none: while a cluster is out of reach, or a collector is away, its count is left out.",
+   "description": "From Prometheus, for the whole fleet, whatever the page is narrowed to. The line drops when a count is left out, as while a cluster is out of reach, a collector is away or a playbook isn't Ready: that isn't fewer results. A gap means that no count was known, not that there was none.",
    "fieldConfig": {
     "defaults": {
      "custom": {
@@ -1888,7 +1952,7 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "From Prometheus, for the whole fleet, whatever the page is narrowed to. A cluster without a number is not known: out of reach, or not judged again yet. The alert VexplainActionNeeded fires when a cluster has more than a day ago.",
+   "description": "From Prometheus, for the whole fleet, whatever the page is narrowed to. A cluster is not known while a playbook has no count there: the cluster is out of reach or not all judged again yet, or the playbook isn't Ready. The alert VexplainActionNeeded fires when a cluster has more than a day ago.",
    "fieldConfig": {
     "defaults": {
      "custom": {
@@ -1964,7 +2028,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "sum by (cluster) (vexplain_results_needing_action{urgency=\"Immediate\"})",
+     "expr": "sum by (cluster) (vexplain_results_needing_action{urgency=\"Immediate\"}) and on (cluster) (count by (cluster) (group by (playbook, cluster) (vexplain_results_needing_action{urgency=\"Immediate\"})) == on () group_left () count(group by (name) (vexplain_ready{kind=\"Playbook\"})))",
      "format": "table",
      "instant": true,
      "legendFormat": "",
@@ -1976,7 +2040,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "sum by (cluster) (vexplain_results_needing_action{urgency=\"Immediate\"} offset 1d)",
+     "expr": "sum by (cluster) (vexplain_results_needing_action{urgency=\"Immediate\"} offset 1d) and on (cluster) (count by (cluster) (group by (playbook, cluster) (vexplain_results_needing_action{urgency=\"Immediate\"} offset 1d)) == on () group_left () count(group by (name) (vexplain_ready{kind=\"Playbook\"} offset 1d)))",
      "format": "table",
      "instant": true,
      "legendFormat": "",
@@ -2056,7 +2120,7 @@
      "uid": "${prometheus}"
     },
     "definition": "label_values(vexplain_ready{kind=\"Spoke\"}, cluster)",
-    "description": "Narrows the results to one cluster, on the hub. The clusters are the Spokes that Prometheus knows of; All narrows nothing.",
+    "description": "Narrows the results and the rows to one cluster, on the hub. The clusters are the Spokes that Prometheus knows of; All narrows nothing.",
     "includeAll": true,
     "label": "Cluster",
     "multi": false,
@@ -2247,6 +2311,45 @@
       "parser": "backend",
       "refId": "variable",
       "root_selector": "$.chosen = \"*\" ? [{\"value\": \"\"}] : ($.chosen = \"\" ? [{\"value\": \",fleet.vexplain.bedag.ch/playbook=?\"}] : [{\"value\": \",fleet.vexplain.bedag.ch/playbook=\" & $.chosen}])",
+      "source": "inline",
+      "type": "json"
+     },
+     "queryType": "infinity",
+     "refId": "variable"
+    },
+    "refresh": 1,
+    "regex": "",
+    "skipUrlSync": true,
+    "sort": 0,
+    "type": "query"
+   },
+   {
+    "current": {},
+    "datasource": {
+     "type": "yesoreyeram-infinity-datasource",
+     "uid": "${hub}"
+    },
+    "definition": "",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false,
+    "name": "clusterField",
+    "options": [],
+    "query": {
+     "infinityQuery": {
+      "columns": [
+       {
+        "selector": "value",
+        "text": "value",
+        "type": "string"
+       }
+      ],
+      "data": "{\"chosen\": \"${cluster}\"}",
+      "filters": [],
+      "format": "table",
+      "parser": "backend",
+      "refId": "variable",
+      "root_selector": "$.chosen = \"*\" ? [{\"value\": \"\"}] : ($.chosen = \"\" ? [{\"value\": \",resource.cluster=?\"}] : [{\"value\": \",resource.cluster=\" & $.chosen}])",
       "source": "inline",
       "type": "json"
      },
