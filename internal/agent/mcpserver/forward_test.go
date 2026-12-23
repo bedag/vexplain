@@ -58,6 +58,7 @@ const (
 type forwards struct {
 	offers  map[string][]string
 	schemas map[string]map[string]any
+	hints   *mcp.ToolAnnotations // what each tool says of itself
 	answer  func(ctx context.Context, name string, arguments json.RawMessage, fromCase func(string) bool) ([]byte, error)
 
 	mu    sync.Mutex
@@ -83,7 +84,8 @@ func (f *forwards) Tools(_ context.Context, profiles ...*configv1alpha1.AgentPro
 			if schema == nil {
 				schema = taking(argURL)
 			}
-			tools = append(tools, &mcp.Tool{Name: name, Description: "A tool of an MCP server.", InputSchema: schema})
+			tools = append(tools, &mcp.Tool{Name: name, Description: "A tool of an MCP server.", InputSchema: schema,
+				Annotations: f.hints})
 		}
 	}
 	return tools, nil

@@ -126,7 +126,8 @@ func (s *Server) forwardedTools(ctx context.Context, caller string, person bool)
 			log.Error(err, "A tool of an MCP server is not listed: its schema can't take the case", "tool", offer.Name)
 			continue
 		}
-		tools = append(tools, &mcp.Tool{Name: offer.Name, Description: offer.Description, InputSchema: json.RawMessage(schema)})
+		tools = append(tools, &mcp.Tool{Name: offer.Name, Description: offer.Description,
+			InputSchema: json.RawMessage(schema), Annotations: offer.Annotations})
 	}
 	return tools
 }

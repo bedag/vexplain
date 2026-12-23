@@ -145,24 +145,25 @@ func (s *Server) investigationTools() []personTool {
 			"what needs action at once: one for each playbook in which the value has open cases, which runs once and "+
 			"hands at most maxCases of them to the model. It asks the person in their client first, so don't ask in "+
 			"the chat; it writes in their name after a yes. Where nothing is open, it starts nothing and answers the "+
-			"lookup.", startArg, s.startInvestigation),
+			"lookup.", startArg, adds, s.startInvestigation),
 		inPersonsName(toolGetInvestigation, "Read how far an Investigation is: its status, and the Assessments "+
 			"that it handed out in short rows. Nothing says when it is done: ask again.", investigationArg,
-			s.getInvestigation),
+			reads, s.getInvestigation),
 		inPersonsName(toolStopInvestigation, "Stop an Investigation: its waiting cases leave the queue, its "+
 			"running ones are cancelled, and what is assessed stays. It asks the person in their client first, so "+
-			"don't ask in the chat; it writes in their name after a yes.", investigationArg, s.stopInvestigation),
+			"don't ask in the chat; it writes in their name after a yes.", investigationArg, takesAway,
+			s.stopInvestigation),
 	}
 }
 
 // inPersonsName returns the people's tool whose arguments are those of the schema, a type A. It refuses a caller
 // without a name before anything else, and checks the arguments against the schema; serve asks the person's rights.
-func inPersonsName[A any](name, description, schema string,
+func inPersonsName[A any](name, description, schema string, hints *mcp.ToolAnnotations,
 	serve func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller, args A) (any, error)) personTool {
 	raw := json.RawMessage(schema)
 	compiled := compile(name, raw)
 	return personTool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw, Annotations: hints},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			if who.Name == "" {
 				return nil, errNoCaller

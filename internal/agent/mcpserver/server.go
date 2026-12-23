@@ -46,6 +46,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -66,8 +67,8 @@ type Forwarder interface {
 	// no MCP server is asked, so a case and a call are served whatever state the servers are in.
 	Allowed(ctx context.Context, profile *configv1alpha1.AgentProfile) ([]string, error)
 	// Tools returns the tools that the profiles allow together, each once and named <server>__<tool>, with their
-	// descriptions and schemas. It asks the MCP servers, and is for a list of the tools alone: a server that can't be
-	// asked offers nothing, and is no error.
+	// descriptions, schemas and annotations. It asks the MCP servers, and is for a list of the tools alone: a server
+	// that can't be asked offers nothing, and is no error.
 	Tools(ctx context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error)
 	// Call calls <server>__<tool>. fromCase says whether an address appears in an Evidence entry of the run.
 	Call(ctx context.Context, name string, arguments json.RawMessage, fromCase func(address string) bool) ([]byte, error)
@@ -191,6 +192,16 @@ type tool struct {
 	run        func(ctx context.Context, r *run, arguments json.RawMessage) (any, error)
 }
 
+// What a tool says of itself to a client, which can let a read through and ask before a write: it reads, it adds
+// something, or it takes something away. A client believes these hints of a server that it trusts, and they guard
+// nothing. A case tool that reads writes a ledger entry too, which records what was read and is no change that the
+// person asked for.
+var (
+	reads     = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr.To(false)}
+	adds      = &mcp.ToolAnnotations{DestructiveHint: ptr.To(false), OpenWorldHint: ptr.To(false)}
+	takesAway = &mcp.ToolAnnotations{DestructiveHint: ptr.To(true), OpenWorldHint: ptr.To(false)}
+)
+
 // The case tools.
 const (
 	toolGetCase         = "get_case"
@@ -245,22 +256,23 @@ func New(o Options) *Server {
 	s := &Server{o: o, asker: ask.NewAsker(o.Clock)}
 	reading := []tool{
 		newTool(toolGetCase, "Read the case: its finding, its results, the records that it includes, "+
-			"the instructions and the limits. Call it first.", schemaObject, s.getCase),
+			"the instructions and the limits. Call it first.", schemaObject, reads, s.getCase),
 		newTool(toolQueryEvidence, "Read the hub's records of a type that the case's playbook names, about the case's "+
-			"subject or the subject that the playbook's key names. Each record is an entry of the ledger.", queryEvidenceArg, s.queryEvidence),
+			"subject or the subject that the playbook's key names. Each record is an entry of the ledger.", queryEvidenceArg, reads,
+			s.queryEvidence),
 		newTool(toolSearchEvidence, "Search the records of a type that the run holds. Returns the paths and values "+
-			"that match, at most 50, each with its record's entry.", searchEvidenceArg, s.searchEvidence),
-		newTool(toolReadEvidence, "Read on in an entry that was cut.", readEvidenceArg, s.readEvidence),
+			"that match, at most 50, each with its record's entry.", searchEvidenceArg, reads, s.searchEvidence),
+		newTool(toolReadEvidence, "Read on in an entry that was cut.", readEvidenceArg, reads, s.readEvidence),
 	}
 	s.tools = slices.Concat(reading, []tool{
-		newTool(toolSubmitProposal, describeProposal, string(proposal.Schema()), s.submitProposal, runnerArgs),
-		newTool(toolSubmitNoVerdict, describeNoVerdict, string(proposal.NoVerdictSchema()), s.submitNoVerdict,
+		newTool(toolSubmitProposal, describeProposal, string(proposal.Schema()), adds, s.submitProposal, runnerArgs),
+		newTool(toolSubmitNoVerdict, describeNoVerdict, string(proposal.NoVerdictSchema()), adds, s.submitNoVerdict,
 			runnerArgs, reasonArg)})
 	// vexplain sees neither the model of a person's agent nor what it took, so a person's agent is offered no field
 	// for them, nor one to name a limit of vexplain's own runner.
 	s.forPeople = slices.Concat(reading, []tool{
-		newTool(toolSubmitProposal, describeProposal, string(proposal.Schema()), s.submitProposal),
-		newTool(toolSubmitNoVerdict, describeNoVerdict, string(proposal.NoVerdictSchema()), s.submitNoVerdict)})
+		newTool(toolSubmitProposal, describeProposal, string(proposal.Schema()), adds, s.submitProposal),
+		newTool(toolSubmitNoVerdict, describeNoVerdict, string(proposal.NoVerdictSchema()), adds, s.submitNoVerdict)})
 	s.people = s.peopleTools()
 	s.taking = s.takingTools()
 	started := make([]string, 0, len(s.tools)+len(s.people)+len(s.taking))
@@ -276,14 +288,14 @@ func New(o Options) *Server {
 
 // newTool returns the tool, whose arguments are those of the schema, the case, and more: each a JSON object of
 // properties. A schema that isn't one is a mistake of this package, which every test of it finds.
-func newTool(name, description, schema string, run func(context.Context, *run, json.RawMessage) (any, error),
-	more ...string) tool {
+func newTool(name, description, schema string, hints *mcp.ToolAnnotations,
+	run func(context.Context, *run, json.RawMessage) (any, error), more ...string) tool {
 	raw, err := withCase([]byte(schema), more...)
 	if err != nil {
 		panic(fmt.Errorf("the schema of %s: %w", name, err))
 	}
 	return tool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw, Annotations: hints},
 		schema:     compile(name, raw),
 		run:        run,
 	}

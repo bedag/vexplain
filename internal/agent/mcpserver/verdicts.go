@@ -87,11 +87,11 @@ func (s *Server) verdictTools() []personTool {
 			"overrule it with another outcome. The cases are those of a value that find_cases found whose proposal is "+
 			"the one given, or the Assessments named, which hold one proposal; with later, also every later case of the "+
 			"value that the agent proposes the same for. It asks the person in their client first, so don't ask in the "+
-			"chat; it writes in their name after a yes.", recordArg, s.recordVerdict),
+			"chat; it writes in their name after a yes.", recordArg, adds, s.recordVerdict),
 		inPersonsName(toolWithdrawVerdict, "Take a Verdict back, also a colleague's: what it decided counts as without "+
 			"it, the agent's fail, another Verdict's decision, or a wait for a person. It asks the person in their "+
 			"client first, with the Verdict's author, so don't ask in the chat; it deletes the Verdict in their name "+
-			"after a yes.", withdrawArg, s.withdrawVerdict),
+			"after a yes.", withdrawArg, takesAway, s.withdrawVerdict),
 	}
 }
 

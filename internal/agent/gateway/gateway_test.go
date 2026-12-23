@@ -53,6 +53,7 @@ func TestAToolOffTheServersListIsNeverOffered(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{wikiFetch, wikiSearch}, names(tools), "delete_page, which the server has, is off the list")
 	require.Equal(t, "Fetches a page.", tools[0].Description)
+	require.Equal(t, upstreamHints, tools[0].Annotations, "a client is told what the server says of its tool")
 	schema, err := json.Marshal(tools[0].InputSchema)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"type":"object","required":["url"],"properties":{"url":{"type":"string"}}}`, string(schema))

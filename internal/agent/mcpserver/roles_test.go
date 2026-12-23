@@ -17,10 +17,13 @@ limitations under the License.
 package mcpserver_test
 
 import (
+	"encoding/json"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,6 +88,47 @@ func TestTheRolesThatARefusalNamesAreEnough(t *testing.T) {
 				text, _ = call(t, person, tool, args)
 				return !regexp.MustCompile("^You may not").MatchString(text)
 			}, wait, tick, "with %s: %s", roles, text)
+		})
+	}
+}
+
+// By what a tool says of itself, a client lets a read through and asks before a write. A new tool has to say it too.
+func TestEachToolSaysWhetherItWrites(t *testing.T) {
+	const (
+		reads     = `{"readOnlyHint": true, "idempotentHint": false, "openWorldHint": false}`
+		adds      = `{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}`
+		takesAway = `{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false}`
+	)
+	of := map[string]string{fetchTool: `{"title": "Fetch", "readOnlyHint": true, "idempotentHint": true}`}
+	for hints, tools := range map[string][]string{
+		reads: {findCases, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence, getInvestigation,
+			getCase, queryEvidence, searchEvidence, readEvidence},
+		adds:      {startInvestigation, recordVerdict, takeCase, submitProposal, submitNoVerdict},
+		takesAway: {stopInvestigation, withdrawVerdict, returnCase},
+	} {
+		for _, tool := range tools {
+			of[tool] = hints
+		}
+	}
+	forwarder := &forwards{offers: map[string][]string{mcpservertest.Default().Profile.Name: {fetchTool}},
+		hints: &mcp.ToolAnnotations{Title: "Fetch", ReadOnlyHint: true, IdempotentHint: true}}
+	through := func(c *mcpservertest.Setup) {
+		previous := c.Options
+		c.Options = func(o *mcpserver.Options) { previous(o); o.Forwarder = forwarder }
+	}
+	person, runner := persons(t, interactive, through), persons(t, through)
+	for name, session := range map[string]*mcp.ClientSession{
+		"a person": person.Session(t, userOf(t)), "a runner": runner.Session(t, mcpservertest.BuiltinRunner)} {
+		t.Run(name, func(t *testing.T) {
+			listed, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, slices.ContainsFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == fetchTool }))
+			for _, tool := range listed.Tools {
+				require.Contains(t, of, tool.Name, "a tool that this test doesn't know")
+				hints, err := json.Marshal(tool.Annotations)
+				require.NoError(t, err)
+				require.JSONEq(t, of[tool.Name], string(hints), tool.Name)
+			}
 		})
 	}
 }

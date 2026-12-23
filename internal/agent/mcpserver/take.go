@@ -93,7 +93,7 @@ func (s *Server) takingTools() []personTool {
 			"tools: the next one that waits in an Investigation, in the hub's order, or the one named. It waits up to a " +
 			"minute until the case is handed to you, and answers its handle and what get_case gives. It takes the " +
 			"rights to create Investigations in the Investigation's namespace, and to list the hub's evidence and results.",
-			InputSchema: json.RawMessage(takeCaseArg)},
+			InputSchema: json.RawMessage(takeCaseArg), Annotations: adds},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(take, toolTakeCase, call.Params.Arguments)
 			if err != nil {
@@ -113,7 +113,7 @@ func (s *Server) takingTools() []personTool {
 		definition: &mcp.Tool{Name: toolReturnCase, Description: "Give a case back before it is done, such as at the " +
 			"end of the day: its run ends, and the case waits in its queue again. Your next take_case passes over it, " +
 			"unless it names it. To say that the evidence can't settle the case, call submit_no_verdict instead.",
-			InputSchema: json.RawMessage(returnCaseArg)},
+			InputSchema: json.RawMessage(returnCaseArg), Annotations: takesAway},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(give, toolReturnCase, call.Params.Arguments)
 			if err != nil {

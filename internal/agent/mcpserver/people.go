@@ -150,7 +150,7 @@ func personal[A any](s *Server, name, description, schema string, object func(A)
 	raw := json.RawMessage(schema)
 	compiled := compile(name, raw)
 	return personTool{
-		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw},
+		definition: &mcp.Tool{Name: name, Description: description, InputSchema: raw, Annotations: reads},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(compiled, name, call.Params.Arguments)
 			if err != nil {

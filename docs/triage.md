@@ -891,6 +891,9 @@ right with the manifest and the command that applies it, and write nothing.
 A caller who lacks a right that a tool needs learns which one, and vexplain's role for it, by the name that the default
 install gives the role: `vexplain-mcp` can't know the roles that a site made of its own.
 
+Each tool says in MCP's annotations whether it reads, adds or takes away, so that a client can let reads through and
+ask before a write. They are hints and guard nothing: the person's rights and their yes do.
+
 `get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
 and `of`, how many entries each list has. The search looks only at what the answer may show, so a withheld value never

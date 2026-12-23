@@ -189,9 +189,10 @@ func (g *Gateway) Allowed(ctx context.Context, profile *configv1alpha1.AgentProf
 }
 
 // Tools returns the tools that the profiles allow together, each once and named <server>__<tool>, with the
-// description and the schema that its server gives now: the allowed tools that the servers have. It is for a list of
-// the tools alone, since it asks every server, each once however many profiles name it, and all at the same time. A
-// server that can't be asked is logged and offers nothing, and the others' tools are returned all the same.
+// description, the schema and the annotations that its server gives now: the allowed tools that the servers have. It
+// is for a list of the tools alone, since it asks every server, each once however many profiles name it, and all at
+// the same time. A server that can't be asked is logged and offers nothing, and the others' tools are returned all the
+// same.
 func (g *Gateway) Tools(ctx context.Context, profiles ...*configv1alpha1.AgentProfile) ([]*mcp.Tool, error) {
 	found, err := g.allowances(ctx, profiles...)
 	if err != nil {
@@ -217,7 +218,8 @@ func (g *Gateway) Tools(ctx context.Context, profiles ...*configv1alpha1.AgentPr
 					log.Info("A tool of an MCP server is not offered: its name is longer than a ledger entry takes", "tool", name)
 					continue
 				}
-				listed[i] = append(listed[i], &mcp.Tool{Name: name, Description: tool.Description, InputSchema: tool.InputSchema})
+				listed[i] = append(listed[i], &mcp.Tool{Name: name, Description: tool.Description,
+					InputSchema: tool.InputSchema, Annotations: tool.Annotations})
 			}
 		})
 	}
