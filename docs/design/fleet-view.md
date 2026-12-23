@@ -352,11 +352,12 @@ rules:
 | Role | Reads | For |
 |---|---|---|
 | `soc-reader`, which exists | every type with all fields, beside the evidence and the results that it reads today | the SOC |
-| `dashboard-reader` **[call]** | the built-in types except config-secrets, with the fields that name an owner; results, later | dashboards |
+| `dashboard-reader` **[call]** | the built-in types except config-secrets, with the fields that name an owner; results | dashboards |
 
 - **config-secrets stays out of dashboards,** since it says where credentials lie.
-- **Results follow once the API servers bound a list without a limit.** Today, one such request for all results takes
-  the hub's API server past its memory. That is a task of its own, and dashboards that show decisions need it first.
+- **Results, which a dashboard lists.** A panel asks once, by a label selector, and the API servers answer a list
+  without a limit only when it fits in one answer of 4 MiB by default, and refuse it
+  otherwise ([the bound on a list](list-bound.md)), so no dashboard takes the hub's server past its memory.
 - **A collector that comes later shows on dashboards once an admin adds its type,** with a ClusterRole of their own,
   bound to the same account or group.
 - **vexplain binds neither role.** Who the SOC is, and how Grafana signs in, is the site's to say.

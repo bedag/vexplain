@@ -186,7 +186,8 @@ answer for 10 seconds, so a right that you grant or take away counts for lists w
   nobody: bind it to your SOC.
 - The ClusterRole `vexplain-hub-dashboard-reader` lists the rows, and gets the built-in types with their withheld
   fields, such as the labels that name a workload's owner, but not config-secrets, which says where credentials lie. It
-  reads no results yet. vexplain binds it to nobody either: bind it to your dashboards, as the next section says.
+  lists the results too, which a panel asks by a label selector: a list without a limit of more than 4 MiB by
+  default is refused. vexplain binds it to nobody either: bind it to your dashboards, as the next section says.
 
 ## Dashboards
 
