@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	apiserverapi "k8s.io/apiserver/pkg/apis/apiserver"
@@ -128,7 +129,7 @@ func TestTheGuidesAuthenticationFilesLoad(t *testing.T) {
 	install.Install(scheme)
 	decoder := serializer.NewCodecFactory(scheme, serializer.EnableStrict).UniversalDecoder()
 	files := 0
-	for _, guide := range []string{"../docs/fleet-view.md"} {
+	for _, guide := range []string{"../docs/fleet-view.md", "../docs/dashboards.md"} {
 		text, err := os.ReadFile(guide)
 		require.NoError(t, err)
 		for _, block := range yamlBlock.FindAllSubmatch(text, -1) {
@@ -146,4 +147,44 @@ func TestTheGuidesAuthenticationFilesLoad(t *testing.T) {
 		}
 	}
 	require.NotZero(t, files, "no AuthenticationConfiguration was found, and the test would pass for nothing")
+}
+
+// TestTheDashboardsGuideBindsTheDashboardRoleAlone checks the bindings that the admins' guide of the dashboards
+// shows: each binds vexplain-hub-dashboard-reader, to a group with Grafana's prefix or to the fallback's account,
+// and never to system:authenticated, which every prefixed token holds too.
+func TestTheDashboardsGuideBindsTheDashboardRoleAlone(t *testing.T) {
+	guide, err := os.ReadFile("../docs/dashboards.md")
+	require.NoError(t, err)
+	bindings := 0
+	for _, block := range yamlBlock.FindAllSubmatch(guide, -1) {
+		for doc := range bytes.SplitSeq(block[1], []byte("\n---\n")) {
+			// The guide's other files, such as Grafana's, write fields of the same names in other types, so the kind
+			// is read first.
+			var file struct {
+				Kind string `json:"kind"`
+			}
+			require.NoError(t, yaml.Unmarshal(doc, &file), "%s", doc)
+			if file.Kind != "ClusterRoleBinding" && file.Kind != "RoleBinding" {
+				continue
+			}
+			// A RoleBinding has the same roleRef and subjects, so it is read as one too.
+			var binding rbacv1.ClusterRoleBinding
+			require.NoError(t, yaml.UnmarshalStrict(doc, &binding), "%s", doc)
+			bindings++
+			require.Equal(t, "vexplain-hub-dashboard-reader", binding.RoleRef.Name, "%s", doc)
+			for _, subject := range binding.Subjects {
+				switch subject.Kind {
+				case rbacv1.GroupKind:
+					require.True(t, strings.HasPrefix(subject.Name, "grafana:"), "%s is bound without the prefix:\n%s",
+						subject.Name, doc)
+				case rbacv1.ServiceAccountKind:
+					require.Equal(t, "vexplain-dashboards", subject.Name, "%s", doc)
+				default:
+					require.Fail(t, "a subject that is neither a group nor an account", "%s %s:\n%s", subject.Kind,
+						subject.Name, doc)
+				}
+			}
+		}
+	}
+	require.NotZero(t, bindings, "no binding was found, and the test would pass for nothing")
 }
