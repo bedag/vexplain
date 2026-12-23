@@ -132,6 +132,24 @@ func TestTheHubAsksForTheRightToEachType(t *testing.T) {
 			require.Contains(t, warning, "get on evidencerows/<type>", name)
 		}
 	}
+
+	// The same right opens the rows of a type, and a type without it is forbidden, whether it exists or not.
+	rowsOf := func(token, evidenceType string) (int, []byte) {
+		status, body, _ := getAs(t, loopback, token, path+"?fieldSelector=type%3D"+evidenceType)
+		return status, body
+	}
+	for name, tc := range map[string]struct{ token, allowed, forbidden string }{
+		"an account bound by its name":  {named, presenceType, exampleType},
+		"an account bound by its group": {grouped, exampleType, presenceType},
+	} {
+		status, body := rowsOf(tc.token, tc.allowed)
+		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+		var rows fleetv1alpha1.EvidenceRowList
+		require.NoError(t, json.Unmarshal(body, &rows))
+		require.NotNil(t, rows.Summary, name)
+		status, body = rowsOf(tc.token, tc.forbidden)
+		require.Equal(t, http.StatusForbidden, status, "%s: %s", name, body)
+	}
 }
 
 // cluster starts envtest's kube-apiserver until the test ends, and returns a client of it as its admin, and a

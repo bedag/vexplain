@@ -1478,6 +1478,80 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 							Format:      "",
 						},
 					},
+					"subject": {
+						SchemaProps: spec.SchemaProps{
+							Description: "subject is what the row is about: the record's subject, or the subject that has no record.",
+							Ref:         ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
+						},
+					},
+					"source": {
+						SchemaProps: spec.SchemaProps{
+							Description: "source is the name of the Collector that delivered the record.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"cluster": {
+						SchemaProps: spec.SchemaProps{
+							Description: "cluster is the cluster that the record came from; absent for the hub's own.",
+							MinLength:   ptr.To[int64](1),
+							MaxLength:   ptr.To[int64](63),
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"state": {
+						SchemaProps: spec.SchemaProps{
+							Description: "state says how far the record can be relied on, or that there is none.\n\nPossible enum values:\n - `\"Current\"` is a record that is up to date and whole.\n - `\"Missing\"` is a subject that has no record.\n - `\"Partial\"` is a record whose collector could not see all it was asked for.\n - `\"Stale\"` is a record whose collector has stopped renewing it.",
+							Type:        []string{"string"},
+							Format:      "",
+							Enum:        []interface{}{"Current", "Missing", "Partial", "Stale"},
+						},
+					},
+					"time": {
+						SchemaProps: spec.SchemaProps{
+							Description: "time is when the record was made.",
+							Ref:         ref(v1.Time{}.OpenAPIModelName()),
+						},
+					},
+					"coveragePercent": {
+						SchemaProps: spec.SchemaProps{
+							Description: "coveragePercent is how much of the subject the record covers, 0-100.",
+							Minimum:     ptr.To[float64](0),
+							Maximum:     ptr.To[float64](100),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"resourceCount": {
+						SchemaProps: spec.SchemaProps{
+							Description: "resourceCount is how many resources the subject runs as, of those that the choice reaches.",
+							Minimum:     ptr.To[float64](0),
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"resources": {
+						VendorExtensible: spec.VendorExtensible{
+							Extensions: spec.Extensions{
+								"x-kubernetes-list-type": "atomic",
+							},
+						},
+						SchemaProps: spec.SchemaProps{
+							Description: "resources are the first 10 of them.",
+							MaxItems:    ptr.To[int64](10),
+							Type:        []string{"array"},
+							Items: &spec.SchemaOrArray{
+								Schema: &spec.Schema{
+									SchemaProps: spec.SchemaProps{
+										Ref: ref(fleetv1alpha1.ObjectRef{}.OpenAPIModelName()),
+									},
+								},
+							},
+						},
+					},
 					"summary": {
 						SchemaProps: spec.SchemaProps{
 							Description: "summary counts the subjects of the type, on the row of a type alone.",
@@ -1489,7 +1563,7 @@ func schema_vexplain_api_fleet_v1alpha1_EvidenceRow(ref common.ReferenceCallback
 			},
 		},
 		Dependencies: []string{
-			fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName()},
+			fleetv1alpha1.EvidenceRowSummary{}.OpenAPIModelName(), fleetv1alpha1.ObjectRef{}.OpenAPIModelName(), v1.ObjectMeta{}.OpenAPIModelName(), v1.Time{}.OpenAPIModelName()},
 	}
 }
 

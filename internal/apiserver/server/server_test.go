@@ -26,6 +26,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1118,6 +1119,57 @@ func TestWaitingListsLeaveRoom(t *testing.T) {
 		require.Less(t, a.took, time.Second)
 	}
 	require.Equal(t, 2, waited)
+}
+
+// A list of one type's rows that waits too long asks to try again in a second, whatever its choice.
+func TestAListOfRowsSaysWhenToTryAgain(t *testing.T) {
+	s := hangingStore{store.NewMemory(opts)}
+	group := fleetv1alpha1.SchemeGroupVersion.Group
+	put := func(resource, name string, o any) {
+		data, err := json.Marshal(o)
+		require.NoError(t, err)
+		_, err = s.Create(t.Context(), store.Object{Key: store.Key{
+			Resource: schema.GroupResource{Group: group, Resource: resource}, Name: name}, Data: data})
+		require.NoError(t, err)
+	}
+	beat, record := heartbeat(), fleetEvidence(shop, []byte("{}"))
+	put(heartbeats, beat.Name, beat)
+	put(hubEvidences, record.Name, record)
+	_, config := start(t, server.ModeHub, s)
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	get := func(selector string) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, config.Host+"/apis/"+
+			fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows+"?fieldSelector="+url.QueryEscape(selector), nil)
+		require.NoError(t, err)
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		return resp
+	}
+	// The very first answer asks to try again: the choice is read once the rows have caught up with the heartbeat, so
+	// the type is never unknown to a list right after a write.
+	resp := get("type=" + exampleType)
+	require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+	require.Equal(t, "1", resp.Header.Get("Retry-After"))
+}
+
+// A field that no row has is a BadRequest that names those that there are, through the server too.
+func TestAMisspeltFieldNamesTheOthers(t *testing.T) {
+	_, config := start(t, server.ModeHub, store.NewMemory(opts))
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, config.Host+"/apis/"+
+		fleetv1alpha1.SchemeGroupVersion.String()+"/"+evidenceRows+"?fieldSelector=stat%3DCurrent", nil)
+	require.NoError(t, err)
+	resp, err := httpClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "there is no field")
+	require.Contains(t, string(body), "subject.name")
 }
 
 // A file of rows that can't be opened stops nothing: the hub gets ready and takes records and results, and a list of
