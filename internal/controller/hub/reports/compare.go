@@ -394,6 +394,7 @@ func refusalReport(scope clusterv1alpha1.ReportScope, want Content, reason metav
 }
 
 // errorReport returns what a report holds that can't hold its rows: row alone, under scope, and a summary of one error.
+// It has no urgency, as its summary counts none of the rows that it stands for.
 func errorReport(scope clusterv1alpha1.ReportScope, row clusterv1alpha1.ReportResult) Content {
 	return Content{
 		Scope: scope,
@@ -437,7 +438,8 @@ func (w *writer) list(ctx context.Context) error {
 			return fmt.Errorf("list the cluster's Reports: %w", err)
 		}
 		for _, r := range page.Items {
-			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results})
+			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
+				Urgency: r.Labels[clusterv1alpha1.LabelUrgency]})
 		}
 		if next = page.Continue; next == "" {
 			break
@@ -449,7 +451,8 @@ func (w *writer) list(ctx context.Context) error {
 			return fmt.Errorf("list the cluster's ClusterReports: %w", err)
 		}
 		for _, r := range page.Items {
-			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results})
+			w.found(r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
+				Urgency: r.Labels[clusterv1alpha1.LabelUrgency]})
 		}
 		if next = page.Continue; next == "" {
 			return nil
@@ -604,18 +607,25 @@ func get(ctx context.Context, c client.Reader, key client.ObjectKey) (metav1.Obj
 	if key.Namespace == "" {
 		var r clusterv1alpha1.ClusterResourceReport
 		err := c.Get(ctx, key, &r)
-		return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
+		return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
+			Urgency: r.Labels[clusterv1alpha1.LabelUrgency]}, err
 	}
 	var r clusterv1alpha1.ResourceReport
 	err := c.Get(ctx, key, &r)
-	return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results}, err
+	return r.ObjectMeta, Content{Scope: r.Scope, Summary: r.Summary, Results: r.Results,
+		Urgency: r.Labels[clusterv1alpha1.LabelUrgency]}, err
 }
 
-// newReport returns the report of metadata holding c, labelled as the builder's, with its other labels and its
-// annotations: a Report when metadata names a namespace, else a ClusterReport.
+// newReport returns the report of metadata holding c, labelled as the builder's and with c's urgency, or without the
+// label of an urgency where c has none, with its other labels and its annotations: a Report when metadata names a
+// namespace, else a ClusterReport.
 func newReport(metadata metav1.ObjectMeta, c Content) client.Object {
 	metadata.Labels = maps.Clone(metadata.Labels)
 	metav1.SetMetaDataLabel(&metadata, ManagedByLabel, ManagedBy)
+	delete(metadata.Labels, clusterv1alpha1.LabelUrgency)
+	if c.Urgency != "" {
+		metadata.Labels[clusterv1alpha1.LabelUrgency] = c.Urgency
+	}
 	if metadata.Namespace == "" {
 		return &clusterv1alpha1.ClusterResourceReport{ObjectMeta: metadata, Scope: c.Scope, Summary: c.Summary, Results: c.Results}
 	}
@@ -623,7 +633,8 @@ func newReport(metadata metav1.ObjectMeta, c Content) client.Object {
 }
 
 // current says whether a report of metadata holding have is the one that the builder wants: labelled, and holding
-// want. A nil list or map and an empty one are alike, since the server drops an empty one.
+// want, the label of its urgency too. A nil list or map and an empty one are alike, since the server drops an empty
+// one.
 func current(metadata metav1.ObjectMeta, have, want Content) bool {
 	return metadata.Labels[ManagedByLabel] == ManagedBy && equality.Semantic.DeepEqual(have, want)
 }

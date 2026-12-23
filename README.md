@@ -37,6 +37,13 @@ owner finds the report of one resource by the resource's kind and name:
 kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop
 ```
 
+Each report carries the most urgent step of its results as the label `cluster.vexplain.bedag.ch/urgency`, so a
+namespace's viewers list the reports that need action by it:
+
+```sh
+kubectl get resourcereports -n team-a -l 'cluster.vexplain.bedag.ch/urgency in (Immediate,OutOfCycle)'
+```
+
 Each kind's name says whose server holds it, so `kubectl get evidence` or `kubectl get report` finds nothing of vexplain's. A report that would be too large
 for the spoke keeps the most cautious results, failures first, and its summary still counts every result. The hub
 writes each cluster's reports into that cluster. It needs Kubernetes 1.34 or later: from 1.34 the garbage collector

@@ -30,6 +30,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/ptr"
@@ -358,7 +359,7 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "no report of any of them")
 
-	// Labelled reports of each, from before, with a pass.
+	// Labelled reports of each, from before, with a fail and its urgency, which the error row holds no more.
 	scopes := map[client.ObjectKey]clusterv1alpha1.ReportScope{
 		w1Key:           {APIVersion: exampleV1.String(), Kind: w1.Kind, Namespace: w1.Namespace, Name: w1.Name},
 		shopXKey:        {APIVersion: appsV1.String(), Kind: shopX.Kind, Name: shopX.Name},
@@ -366,8 +367,9 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	}
 	for key, scope := range scopes {
 		require.NoError(t, spoke.Create(t.Context(), newReport(metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, Content{
-			Scope: scope, Summary: summary(1, 0, 0, 0, 0),
-			Results: []clusterv1alpha1.ReportResult{{Source: Source, Policy: cves, Result: clusterv1alpha1.ResultPass}},
+			Scope: scope, Summary: summary(0, 1, 0, 0, 0),
+			Results: []clusterv1alpha1.ReportResult{{Source: Source, Policy: cves, Result: clusterv1alpha1.ResultFail}},
+			Urgency: immediate,
 		})))
 	}
 	require.NoError(t, b.compare(t.Context()))
@@ -532,6 +534,183 @@ func TestAnEditedReportIsOverwritten(t *testing.T) {
 	require.Equal(t, Build(shop, "apps/v1", []fleetv1alpha1.Result{shopPassed, shopFailed}), c)
 	require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, "team": "a"}, metadata.Labels)
 	require.Equal(t, edited.Annotations, metadata.Annotations)
+}
+
+// A report carries the most urgent step of its results that neither pass nor skip as a label, and one without such a
+// step carries none: shop's report the step of its fail and not that of its pass, viewer's none for its pass, and
+// admin's none for a warn without a step. The next comparison reads the labels back, and writes nothing.
+func TestAReportCarriesItsMostUrgentStepAsALabel(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, urgent(shopPassed, immediate), urgent(shopFailed, outOfCycle), urgent(viewerPassed, immediate),
+		adminWarned)
+	var writes int
+	b := newBuilder(t, hub, counting(spoke, &writes))
+	require.NoError(t, b.compare(t.Context()))
+	for key, want := range map[client.ObjectKey]map[string]string{
+		shopKey:   {ManagedByLabel: ManagedBy, clusterv1alpha1.LabelUrgency: outOfCycle},
+		viewerKey: {ManagedByLabel: ManagedBy},
+		adminKey:  {ManagedByLabel: ManagedBy},
+	} {
+		metadata, _ := reportAt(t, spoke, key)
+		require.Equal(t, want, metadata.Labels, key)
+	}
+
+	writes = 0
+	require.NoError(t, b.compare(t.Context()))
+	require.Zero(t, writes)
+}
+
+// A report whose label of its urgency is missing, stale or there without a step is written again, and keeps its other
+// labels.
+func TestAReportWithAWrongUrgencyLabelIsWrittenAgain(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, shopPassed, urgent(shopFailed, outOfCycle), viewerPassed)
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
+
+	for _, tc := range []struct {
+		name string
+		key  client.ObjectKey
+		edit func(labels map[string]string)
+		want string // the step of the label that the report holds again; empty: no label
+	}{
+		{"missing", shopKey, func(l map[string]string) { delete(l, clusterv1alpha1.LabelUrgency) }, outOfCycle},
+		{"stale", shopKey, func(l map[string]string) { l[clusterv1alpha1.LabelUrgency] = deferred }, outOfCycle},
+		{"without a step", viewerKey, func(l map[string]string) { l[clusterv1alpha1.LabelUrgency] = immediate }, ""},
+	} {
+		var edited clusterv1alpha1.ResourceReport
+		require.NoError(t, spoke.Get(t.Context(), tc.key, &edited))
+		tc.edit(edited.Labels)
+		edited.Labels["example.com/edited"] = "by-hand"
+		require.NoError(t, spoke.Update(t.Context(), &edited))
+
+		require.NoError(t, b.compare(t.Context()))
+		want := map[string]string{ManagedByLabel: ManagedBy, "example.com/edited": "by-hand"}
+		if tc.want != "" {
+			want[clusterv1alpha1.LabelUrgency] = tc.want
+		}
+		metadata, _ := reportAt(t, spoke, tc.key)
+		require.Equal(t, want, metadata.Labels, tc.name)
+	}
+}
+
+// The label goes with the last result that gives a step, and the report keeps its other labels.
+func TestTheUrgencyLabelGoesWithTheLastResultThatGivesAStep(t *testing.T) {
+	hub, spoke := servers(t)
+	failed := urgent(shopFailed, outOfCycle)
+	put(t, hub, shopPassed, failed)
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
+	var labelled clusterv1alpha1.ResourceReport
+	require.NoError(t, spoke.Get(t.Context(), shopKey, &labelled))
+	require.Equal(t, outOfCycle, labelled.Labels[clusterv1alpha1.LabelUrgency])
+	labelled.Labels["team"] = "a"
+	require.NoError(t, spoke.Update(t.Context(), &labelled))
+
+	remove(t, hub, failed)
+	require.NoError(t, b.compare(t.Context()))
+	metadata, c := reportAt(t, spoke, shopKey)
+	require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, "team": "a"}, metadata.Labels)
+	require.Equal(t, summary(1, 0, 0, 0, 0), c.Summary)
+}
+
+// A ClusterResourceReport with a step is written once: the builder reads its label back.
+func TestAClusterResourceReportKeepsItsStepWithoutAWrite(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, urgent(adminWarned, immediate))
+	var writes int
+	b := newBuilder(t, hub, counting(spoke, &writes))
+	require.NoError(t, b.compare(t.Context()))
+	metadata, _ := reportAt(t, spoke, adminKey)
+	require.Equal(t, map[string]string{ManagedByLabel: ManagedBy, clusterv1alpha1.LabelUrgency: immediate},
+		metadata.Labels)
+	writes = 0
+	require.NoError(t, b.compare(t.Context()))
+	require.Zero(t, writes)
+}
+
+// On the spoke's server, the reports that need action are those of the resources with a result that needs action.
+func TestTheReportsThatNeedActionAreThoseOfTheResultsThatNeedAction(t *testing.T) {
+	results := []fleetv1alpha1.Result{
+		urgent(shopFailed, immediate), urgent(adminWarned, outOfCycle),
+		// None of these needs action: a pass and a skip with a step, and a fail that can wait.
+		urgent(viewerPassed, immediate), urgent(on(viewer, result(roleReview, viewer, cve1, fail)), scheduled),
+		urgent(on(shopTeamB, result(cves, image, cve1, skip)), immediate),
+	}
+	hub, spoke := servers(t)
+	put(t, hub, results...)
+	require.NoError(t, newBuilder(t, hub, spoke).compare(t.Context()))
+
+	var wanted []client.ObjectKey
+	for _, r := range results {
+		if fleetv1alpha1.NeedsAction(r.Outcome, r.Properties[fleetv1alpha1.PropertyUrgency]) {
+			wanted = append(wanted, keyOf(refOf(r.Resource)))
+		}
+	}
+	needsAction, err := labels.Parse(clusterv1alpha1.LabelUrgency + " in (Immediate,OutOfCycle)")
+	require.NoError(t, err)
+	var namespaced clusterv1alpha1.ResourceReportList
+	require.NoError(t, spoke.List(t.Context(), &namespaced, client.MatchingLabelsSelector{Selector: needsAction}))
+	var clusterScoped clusterv1alpha1.ClusterResourceReportList
+	require.NoError(t, spoke.List(t.Context(), &clusterScoped, client.MatchingLabelsSelector{Selector: needsAction}))
+	got := make([]client.ObjectKey, 0, len(namespaced.Items)+len(clusterScoped.Items))
+	for _, r := range namespaced.Items {
+		got = append(got, client.ObjectKeyFromObject(&r))
+	}
+	for _, r := range clusterScoped.Items {
+		got = append(got, client.ObjectKeyFromObject(&r))
+	}
+	require.ElementsMatch(t, wanted, got)
+	require.ElementsMatch(t, []client.ObjectKey{shopKey, adminKey}, got)
+}
+
+// A report that the spoke refuses holds one error row in place of its rows, and no label of their urgency, whether it
+// was to be updated, as shop's, labelled before, or created, as the report of shop in team-b. A second comparison
+// finds it holding what the refusal leaves, and writes nothing.
+func TestARefusedReportsErrorRowCarriesNoUrgency(t *testing.T) {
+	inTeamB := *shop.DeepCopy()
+	inTeamB.Namespace = shopTeamB.Namespace
+	hub, spoke := servers(t)
+	put(t, hub, shopPassed, urgent(shopFailed, outOfCycle))
+	b := newBuilder(t, hub, spoke)
+	require.NoError(t, b.compare(t.Context()))
+
+	change(t, hub, urgent(shopFailed, immediate))
+	put(t, hub, on(inTeamB, shopPassed), on(inTeamB, urgent(shopFailed, immediate)))
+	invalid := apierrors.NewInvalid(clusterv1alpha1.SchemeGroupVersion.WithKind("ResourceReport").GroupKind(), shopKey.Name,
+		field.ErrorList{field.TooMany(field.NewPath("results"), MaxResults+1, MaxResults)})
+	// The spoke refuses a report of more than one row, and takes the error row.
+	refuses := func(obj client.Object) bool {
+		r, ok := obj.(*clusterv1alpha1.ResourceReport)
+		return ok && len(r.Results) > 1
+	}
+	var writes int // that the spoke takes
+	b.opts.Client = interceptor.NewClient(counting(spoke, &writes), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if refuses(obj) {
+				return invalid
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if refuses(obj) {
+				return invalid
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})
+	err := b.compare(t.Context())
+	require.True(t, apierrors.IsInvalid(err), "%v", err)
+	for _, key := range []client.ObjectKey{shopKey, keyOf(refOf(inTeamB))} {
+		metadata, c := reportAt(t, spoke, key)
+		require.Equal(t, map[string]string{ManagedByLabel: ManagedBy}, metadata.Labels, key)
+		require.Equal(t, summary(0, 0, 0, 1, 0), c.Summary, key)
+	}
+
+	writes = 0
+	err = b.compare(t.Context())
+	require.True(t, apierrors.IsInvalid(err), "%v", err)
+	require.Zero(t, writes)
 }
 
 // The namespace lifecycle refuses a create in a namespace that is gone or ending: that report waits for its namespace,

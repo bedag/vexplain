@@ -211,13 +211,13 @@ func put(t *testing.T, hub client.Client, results ...fleetv1alpha1.Result) {
 	}
 }
 
-// change writes r over the stored result of its name.
+// change writes r over the stored result of its name, with the labels of its fields, as the engine writes it.
 func change(t *testing.T, hub client.Client, r fleetv1alpha1.Result) {
 	t.Helper()
 	var stored fleetv1alpha1.Result
 	require.NoError(t, hub.Get(t.Context(), client.ObjectKey{Name: nameOf(r)}, &stored))
 	changed := r.DeepCopy()
-	changed.ObjectMeta = stored.ObjectMeta
+	changed.ObjectMeta, changed.Labels = stored.ObjectMeta, r.DerivedLabels()
 	require.NoError(t, hub.Update(t.Context(), changed))
 }
 

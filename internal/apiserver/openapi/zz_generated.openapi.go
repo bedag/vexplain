@@ -129,7 +129,7 @@ func schema_vexplain_api_cluster_v1alpha1_ClusterResourceReport(ref common.Refer
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ClusterResourceReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
+				Description: "ClusterResourceReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain, and cluster.vexplain.bedag.ch/urgency with the most urgent step of its results that neither passed nor were skipped, where one has a step.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
@@ -497,7 +497,7 @@ func schema_vexplain_api_cluster_v1alpha1_ResourceReport(ref common.ReferenceCal
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain.",
+				Description: "ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.\n\nThe hub names a report it writes after its resource's group, kind and name, and labels it app.kubernetes.io/managed-by: vexplain, and cluster.vexplain.bedag.ch/urgency with the most urgent step of its results that neither passed nor were skipped, where one has a step.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"kind": {
