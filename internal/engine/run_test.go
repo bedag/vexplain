@@ -374,6 +374,24 @@ func TestARunRequeuesAtTheEarliestExpiry(t *testing.T) {
 	require.Equal(t, 40*time.Minute, requeueAfter)
 }
 
+// A run whose kept results the hub refused for good wrote everything else, and comes again at the earliest expiry of
+// what it read, as one that wrote everything does.
+func TestARunWhoseKeptResultsAreRefusedComesBackAtTheEarliestExpiry(t *testing.T) {
+	catalog := playbooktest.NewCatalog()
+	catalog.SetMaxAge(playbooktest.Grants, time.Hour)
+	r := newRigWith(t, engine.Options{Places: playbooktest.Places{}, Catalog: catalog}, playbooktest.RoleReview())
+	grants := grantsOf(t, "admin", readOnlyGrants)
+	grants.Time = now.Add(-20 * time.Minute)
+	r.put(grants)
+	r.MarkSynced()
+	r.results.Fail(&engine.RefusedError{Refusals: []error{errors.New("refused")}})
+
+	_, err := r.Run(t.Context(), adminReview, now)
+	var refused *engine.RefusedError
+	require.ErrorAs(t, err, &refused)
+	require.Equal(t, 40*time.Minute, refused.After)
+}
+
 // freshUntil is a catalog in which every collector's heartbeat is fresh until a time.
 type freshUntil struct {
 	*playbooktest.Catalog

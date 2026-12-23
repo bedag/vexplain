@@ -324,12 +324,14 @@ func Register(mgr ctrl.Manager, opts Options) error {
 			}})); err != nil {
 			return fmt.Errorf("add the writer of the hub's own heartbeats: %w", err)
 		}
-		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient(), Registry: registry,
-			Beats: engine.Beats}).SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("set up the hub's metrics: %w", err)
-		}
-		if err := registerTriage(mgr, c, opts, authority); err != nil {
+		decisions, err := registerTriage(mgr, c, opts, authority)
+		if err != nil {
 			return err
+		}
+		if err := hubmetrics.New(hubmetrics.Options{Reader: mgr.GetClient(), Registry: registry,
+			Beats: engine.Beats, Results: engine.UpToDate, Decisions: decisions, Built: ops.Built}).
+			SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up the hub's metrics: %w", err)
 		}
 	}
 	if err := registerAPIServers(mgr, opts, authority); err != nil {
@@ -418,37 +420,38 @@ func registerEngine(mgr ctrl.Manager, registry *clusters.Registry, pool *collect
 // ledger through hubAPI, and the hub's evidence through an evidence.Hub of their own, which also tells the controller of
 // the records that changed. The triage controller hands a case out with a token of the manager's own ServiceAccount, and
 // checks vexplain-agent's certificate against authority's current bundle, and a foreign agent's against its profile's
-// caBundle or else the system's roots.
-func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, authority *certs.Authority) error {
+// caBundle or else the system's roots. It returns when the decisions were last up to date.
+func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options,
+	authority *certs.Authority) (decisions func() time.Time, err error) {
 	if err := (&profile.AgentProfileReconciler{
 		Client:            mgr.GetClient(),
 		Scheme:            mgr.GetScheme(),
 		OperatorNamespace: opts.OperatorNamespace,
 		Recorder:          mgr.GetEventRecorder(eventSource),
 	}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the AgentProfile controller: %w", err)
+		return nil, fmt.Errorf("set up the AgentProfile controller: %w", err)
 	}
 	core, err := corev1client.NewForConfig(mgr.GetConfig())
 	if err != nil {
-		return fmt.Errorf("build the client of the manager's tokens: %w", err)
+		return nil, fmt.Errorf("build the client of the manager's tokens: %w", err)
 	}
 	reviews, err := authenticationv1client.NewForConfig(mgr.GetConfig())
 	if err != nil {
-		return fmt.Errorf("build the client of the manager's token reviews: %w", err)
+		return nil, fmt.Errorf("build the client of the manager's token reviews: %w", err)
 	}
 	tokens := identity.NewTokenSource(core.ServiceAccounts(opts.OperatorNamespace), reviews.TokenReviews(),
 		managerServiceAccount)
 	roots, err := x509.SystemCertPool()
 	if err != nil {
-		return fmt.Errorf("read the system's roots: %w", err)
+		return nil, fmt.Errorf("read the system's roots: %w", err)
 	}
 	hubEvidence := evidence.NewHub(hubAPI, clock.RealClock{})
 	// Changed is asked for before the Hub starts, which watches the records only for it.
 	recordChanges := hubEvidence.Changed()
 	if err := mgr.Add(hubEvidence); err != nil {
-		return fmt.Errorf("add the reader of the hub's evidence: %w", err)
+		return nil, fmt.Errorf("add the reader of the hub's evidence: %w", err)
 	}
-	if err := triage.Register(mgr, triage.Options{
+	decisions, err = triage.Register(mgr, triage.Options{
 		Hub: hubAPI, Evidence: hubEvidence, Ledger: ledgerapi.New(hubAPI), A2A: a2a.NewClient(tokens.Token, roots),
 		// The token that a hand-out would send is issued, and checked, before the case goes anywhere.
 		Audience: func(ctx context.Context, audience string) error {
@@ -457,10 +460,11 @@ func registerTriage(mgr ctrl.Manager, hubAPI client.WithWatch, opts Options, aut
 		},
 		OperatorNamespace: opts.OperatorNamespace, MCPURL: opts.MCPURL, AgentURL: opts.AgentURL,
 		AgentCABundle: authority.CABundle, Clock: clock.RealClock{}, RecordChanges: recordChanges,
-	}); err != nil {
-		return fmt.Errorf("set up the triage controller: %w", err)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("set up the triage controller: %w", err)
 	}
-	return nil
+	return decisions, nil
 }
 
 // apiServerResync is how often the manager looks again at the API servers' certificates and APIServices.

@@ -341,6 +341,9 @@ func TestReplaceHoldsOpenAPassBesideAKeptResultThatTheServerRefuses(t *testing.T
 		[]fleetv1alpha1.Result{fresh},
 		[]engine.Kept{{Resource: refused, HeldOpen: heldOpen}, {Resource: open, HeldOpen: heldOpen}}, later)
 	require.True(t, apierrors.IsInvalid(err), "the refusal is returned: %v", err)
+	var refusedErr *engine.RefusedError
+	require.ErrorAs(t, err, &refusedErr, "as refusals alone")
+	require.Len(t, refusedErr.Refusals, 1)
 	var got fleetv1alpha1.Result
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: passed.Name}, &got))
 	require.Equal(t, warn, got.Outcome, "the pass is held open")

@@ -43,16 +43,20 @@ import (
 const writeTimeout = 15 * time.Second
 
 // answer asks k's collector the question req within its operation's timeout, and stores what it answers once its
-// stream ended without an error, stamped with inputs, the stamp of its inputs, q's feeds, and what the answer holds.
-// An answer that is stale on arrival is stored, and fails.
+// stream ended without an error, stamped with inputs, the stamp of its inputs, q's feeds and when they were built,
+// and what the answer holds. An answer that is stale on arrival is stored, and fails.
 func (r *Runtime) answer(ctx context.Context, k askKey, q question, req *collectorv1alpha2.InvokeRequest,
 	inputs string) error {
 	answer, err := r.invoke(ctx, k, q, req)
 	if err != nil {
 		return err
 	}
-	if err := r.store(ctx, k, q, answer, map[string]string{records.AnnotationInputs: inputs,
-		records.AnnotationFeeds: q.feeds, records.AnnotationAnswer: answerStamp(answer)}); err != nil {
+	stamps := map[string]string{records.AnnotationInputs: inputs, records.AnnotationFeeds: q.feeds,
+		records.AnnotationAnswer: answerStamp(answer)}
+	if q.built != "" {
+		stamps[records.AnnotationFeedsBuilt] = q.built
+	}
+	if err := r.store(ctx, k, q, answer, stamps); err != nil {
 		return err
 	}
 	return r.arrived(k, answer)

@@ -29,6 +29,7 @@ import (
 	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/cache"
@@ -328,6 +329,133 @@ func TestTheInformersListReadsInPagesAndAnswersWhole(t *testing.T) {
 		}
 		require.ElementsMatch(t, want, names, "%+v: each of the cluster's results once", options)
 	}
+}
+
+// The reports are up to date as of the start of the last comparison that wrote them, since a result that changed
+// during it isn't in them yet, and with nothing to write, as of the start of each look for drift that finds none.
+func TestTheReportsAreUpToDateAfterALook(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	var firstWrite atomic.Pointer[time.Time]
+	writes := interceptor.NewClient(spoke, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			firstWrite.CompareAndSwap(nil, ptr.To(time.Now()))
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	b := New(Options{Results: hub, Cluster: clusterA, Client: writes,
+		APIPoll: 10 * time.Millisecond, Quiet: 50 * time.Millisecond, Drift: time.Hour})
+	require.True(t, b.UpToDate().IsZero(), "nothing compared yet")
+	before := time.Now()
+	start(t.Context(), t, b)
+	requireReports(t, spoke, adminKey, shopKey, viewerKey)
+	require.Eventually(t, func() bool { return !b.UpToDate().IsZero() }, 10*time.Second, 5*time.Millisecond)
+	at := b.UpToDate()
+	require.True(t, at.After(before) && !at.After(*firstWrite.Load()),
+		"the start of the first comparison, before its first write: %v", at)
+
+	for range 2 {
+		require.Eventually(t, func() bool {
+			look := time.Now()
+			return !b.drifted(t.Context()) && !b.UpToDate().Before(look)
+		}, 10*time.Second, 10*time.Millisecond, "the start of the look")
+	}
+}
+
+// While the cluster's reports can't be written or listed, or the hub's results can't be read, the time stands, though
+// the looks for drift go on.
+func TestReportsThatCantBeWrittenAreBehind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// breaks returns hub and spoke, of which one fails while f is broken.
+		breaks func(hub, spoke client.WithWatch, f *fault) (client.WithWatch, client.WithWatch)
+	}{{
+		name: "a spoke that answers 503 to every write",
+		breaks: func(hub, spoke client.WithWatch, f *fault) (client.WithWatch, client.WithWatch) {
+			unavailable := apierrors.NewServiceUnavailable("the spoke API server is overloaded")
+			return hub, interceptor.NewClient(spoke, interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					return f.fail(unavailable, func() error { return c.Create(ctx, obj, opts...) })
+				},
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					return f.fail(unavailable, func() error { return c.Update(ctx, obj, opts...) })
+				},
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					return f.fail(unavailable, func() error { return c.Delete(ctx, obj, opts...) })
+				},
+			})
+		},
+	}, {
+		name: "a spoke whose reports can't be listed",
+		breaks: func(hub, spoke client.WithWatch, f *fault) (client.WithWatch, client.WithWatch) {
+			return hub, interceptor.NewClient(spoke, interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					return f.fail(errors.New("the spoke API server is away"),
+						func() error { return c.List(ctx, list, opts...) })
+				},
+			})
+		},
+	}, {
+		name: "a hub whose list of results hangs",
+		breaks: func(hub, spoke client.WithWatch, f *fault) (client.WithWatch, client.WithWatch) {
+			return interceptor.NewClient(hub, interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, results := list.(*fleetv1alpha1.ResultList); results && f.broken.Load() {
+						f.failed.Add(1)
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					return c.List(ctx, list, opts...)
+				},
+			}), spoke
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, spoke := servers(t)
+			put(t, hub, fixtures()...)
+			var f fault
+			var looks atomic.Int32
+			results, reports := tc.breaks(hub, spoke, &f)
+			looking := interceptor.NewClient(reports, interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, metadata := list.(*metav1.PartialObjectMetadataList); metadata {
+						looks.Add(1)
+					}
+					return c.List(ctx, list, opts...)
+				},
+			})
+			b := New(Options{Results: results, Cluster: clusterA, Client: looking,
+				APIPoll: 10 * time.Millisecond, Quiet: 20 * time.Millisecond, Drift: 20 * time.Millisecond})
+			start(t.Context(), t, b)
+			requireReports(t, spoke, adminKey, shopKey, viewerKey)
+			require.Eventually(t, func() bool { return !b.UpToDate().IsZero() }, 10*time.Second, 5*time.Millisecond)
+
+			f.broken.Store(true)
+			change(t, hub, ruled(result(cves, image, cve1, pass), "mitigated-by-config"))
+			require.Eventually(t, func() bool { return f.failed.Load() > 0 }, 10*time.Second, 5*time.Millisecond)
+			// Two more looks, so that none that started before the break is still under way.
+			after := looks.Load()
+			require.Eventually(t, func() bool { return looks.Load() >= after+2 }, 10*time.Second, 5*time.Millisecond)
+			at, after := b.UpToDate(), looks.Load()
+			require.Never(t, func() bool { return !b.UpToDate().Equal(at) }, 300*time.Millisecond, 10*time.Millisecond)
+			require.Greater(t, looks.Load(), after+5, "the looks for drift go on")
+		})
+	}
+}
+
+// fault breaks a client of a test while broken is set, and counts each call that it fails.
+type fault struct {
+	broken atomic.Bool
+	failed atomic.Int32
+}
+
+// fail returns err and counts the call while f is broken, and else makes the call.
+func (f *fault) fail(err error, call func() error) error {
+	if !f.broken.Load() {
+		return call()
+	}
+	f.failed.Add(1)
+	return err
 }
 
 // start runs b until the test ends, or until stop, which returns what Start returned; ctx gives Start its logger.

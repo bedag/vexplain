@@ -21,7 +21,10 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -415,4 +418,49 @@ func TestACollectorHeldUnderBothRolesShowsOnce(t *testing.T) {
 	got := r.Collectors()
 	require.Len(t, got, 1)
 	require.True(t, got[0].Ready)
+}
+
+// A cluster's times are the latest of when the hub first knew of it, what its workers say, and what they said when
+// they stopped: a set that starts again and isn't through yet takes nothing back.
+func TestAClustersTimesOutliveItsWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRegistry()
+		times := func(evidence, reports time.Time) map[string]map[Part]time.Time {
+			return map[string]map[Part]time.Time{clusterB: {PartEvidence: evidence, PartReports: reports}}
+		}
+		seen := time.Now()
+		r.See(clusterB)
+		time.Sleep(time.Minute)
+		r.See(clusterB)
+		require.Equal(t, times(seen, seen), r.UpToDate(), "only seen")
+
+		var mu sync.Mutex
+		evidence, reports := time.Now(), time.Time{}
+		r.Follow(clusterB, map[Part]func() time.Time{
+			PartEvidence: func() time.Time { mu.Lock(); defer mu.Unlock(); return evidence },
+			PartReports:  func() time.Time { mu.Lock(); defer mu.Unlock(); return reports },
+		})
+		require.Equal(t, times(evidence, seen), r.UpToDate(), "what live says, and seen for a part it can't tell")
+		time.Sleep(time.Minute)
+		mu.Lock()
+		reports = time.Now()
+		said := times(evidence, reports)
+		mu.Unlock()
+		r.Stopped(clusterB)
+		time.Sleep(time.Minute)
+		mu.Lock()
+		evidence, reports = time.Now(), time.Now()
+		mu.Unlock()
+		require.Equal(t, said, r.UpToDate(), "what live last said before Stopped")
+
+		earlier := said[clusterB][PartReports].Add(-30 * time.Second)
+		r.Follow(clusterB, map[Part]func() time.Time{
+			PartEvidence: func() time.Time { return time.Time{} },
+			PartReports:  func() time.Time { return earlier },
+		})
+		require.Equal(t, said, r.UpToDate(), "a new live that says zero or an earlier time")
+
+		r.Forget(clusterB)
+		require.Empty(t, r.UpToDate())
+	})
 }

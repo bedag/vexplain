@@ -92,6 +92,7 @@ type question struct {
 	checker *collector.Checker
 	inputs  []string // the names of the records of its inputs
 	feeds   string   // the collector's feeds, the answer's stamp
+	built   string   // records.AnnotationFeedsBuilt of the feeds that the runtime knows; "": none says
 }
 
 // Ask asks the operation that answers evidenceType for subject's kind about subject: a key's group, kind and name from
@@ -535,7 +536,11 @@ func (r *Runtime) question(k askKey) (question, bool) {
 	if a := r.asks[k]; a != nil {
 		a.asked = a.changes
 	}
-	return question{op: op, checker: c.checker, inputs: inputs, feeds: feedsStamp(feeds)}, true
+	q := question{op: op, checker: c.checker, inputs: inputs, feeds: feedsStamp(feeds)}
+	if built := builtOf(c.known); !built.IsZero() {
+		q.built = built.UTC().Format(time.RFC3339)
+	}
+	return q, true
 }
 
 // request returns the InvokeRequest of q about k's subject, its inputs read whole, and the stamp of those of a type

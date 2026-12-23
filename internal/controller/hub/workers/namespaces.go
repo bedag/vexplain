@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bedag/vexplain/internal/controller/hub/clusters"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // namespaces is the worker of a set that keeps the registry's namespaces of its cluster, watched by their metadata
@@ -42,13 +45,24 @@ type namespaces struct {
 
 	mu     sync.Mutex
 	loaded bool // the registry holds the watch's first list: until then an event is left to the list, which holds it
+
+	heard atomic.Int64 // when the cluster last answered the watch, in Unix nanoseconds; an atomic, since the registry asks
+}
+
+// UpToDate returns when the cluster last answered the watch of its Namespaces, and zero before its first list.
+func (n *namespaces) UpToDate() time.Time {
+	if at := n.heard.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return time.Time{}
 }
 
 // Start watches the cluster's Namespaces until ctx ends. Once the watch holds them all it hands the registry their whole
 // list, so that those deleted while the cluster was out of reach go, and tells changed once; then each Namespace that
 // appears, goes or changes its labels, and tells changed of each.
 func (n *namespaces) Start(ctx context.Context) error {
-	informer := toolscache.NewSharedIndexInformer(n.listWatch(), namespaceMetadata(), 0, toolscache.Indexers{})
+	informer := toolscache.NewSharedIndexInformer(fleetclient.Heard(n.listWatch(),
+		func() { n.heard.Store(time.Now().UnixNano()) }), namespaceMetadata(), 0, toolscache.Indexers{})
 	registration, err := informer.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 		AddFunc: n.set,
 		UpdateFunc: func(old, obj any) {

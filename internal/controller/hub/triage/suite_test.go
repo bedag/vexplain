@@ -139,10 +139,11 @@ var _ = BeforeSuite(func() {
 	env := testenv.Start(setup.Options{OperatorNamespace: operatorNamespace, Mode: setup.ModeSpoke})
 	k8sClient = env.Client
 	env.StartManager(setup.CacheOptions(operatorNamespace), func(mgr ctrl.Manager) error {
-		return triage.Register(mgr, triage.Options{
+		_, err := triage.Register(mgr, triage.Options{
 			Hub: apitest.Paged(hub), Evidence: reader, Ledger: hubLedger, A2A: runner, MCPURL: mcpURL, AgentURL: agentURL,
 			OperatorNamespace: operatorNamespace, Clock: fakeClock, RecordChanges: recordChanges,
 		})
+		return err
 	})
 
 	By("creating the namespaces")

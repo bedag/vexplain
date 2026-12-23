@@ -23,6 +23,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -42,6 +43,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/collector/records"
 	"github.com/bedag/vexplain/internal/collector/streams"
+	"github.com/bedag/vexplain/internal/ctrlutil"
 	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/sdk/collector"
 )
@@ -82,9 +84,11 @@ type kindKey struct{ group, kind string }
 // leader only. It copies no record of another cluster, and none that the hub produces.
 type Copier struct {
 	opts  Options
-	queue workqueue.TypedRateLimitingInterface[string] // the names of the spoke's records
-	store toolscache.Store                             // the names of the spoke's records, from the informer
-	beats toolscache.Store                             // the cluster's heartbeats in the hub, from their informer
+	queue *ctrlutil.IdleQueue[string] // the names of the spoke's records
+	store toolscache.Store            // the names of the spoke's records, from the informer
+	beats toolscache.Store            // the cluster's heartbeats in the hub, from their informer
+	heard atomic.Int64                // when the spoke's API server last answered the informer, in Unix nanoseconds
+	swept atomic.Pointer[time.Time]   // when the first sweep had queued every record
 
 	mu    sync.Mutex
 	held  map[string]map[string]string // by spoke record, the copies that the hub holds of it, with their digests
@@ -97,12 +101,26 @@ func New(opts Options) *Copier {
 	opts.APIPoll = cmp.Or(opts.APIPoll, defaultAPIPoll)
 	opts.SweepEvery = cmp.Or(opts.SweepEvery, sweepEvery)
 	return &Copier{
-		opts: opts,
-		queue: workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](),
-			workqueue.TypedRateLimitingQueueConfig[string]{Name: "copier-" + opts.Cluster}),
+		opts:  opts,
+		queue: ctrlutil.NewIdleQueue("copier-"+opts.Cluster, workqueue.DefaultTypedControllerRateLimiter[string]()),
 		held:  map[string]map[string]string{},
 		fleet: map[kindKey]bool{},
 	}
+}
+
+// UpToDate returns the earlier of when the copier last heard of the cluster's records and when its queue was last
+// empty: a record that waits, is copied, or failed and waits to be tried again holds it. It is zero until the queue has
+// been empty after the first sweep, which queues every record.
+func (c *Copier) UpToDate() time.Time {
+	swept, heard := c.swept.Load(), c.heard.Load()
+	if swept == nil || heard == 0 {
+		return time.Time{}
+	}
+	empty := c.queue.LastEmpty()
+	if !empty.After(*swept) {
+		return time.Time{}
+	}
+	return time.Unix(0, min(heard, empty.UnixNano()))
 }
 
 // NeedLeaderElection says that the Copier runs on the leader only, since two would write each copy twice.
@@ -121,9 +139,9 @@ func (c *Copier) Start(ctx context.Context) error {
 	if !c.probed(ctx) {
 		return nil
 	}
-	informer := toolscache.NewSharedIndexInformer(
-		listWatch(c.opts.Spoke, func() client.ObjectList { return spokeList() }, nil), spokeMetadata(), 0,
-		toolscache.Indexers{})
+	informer := toolscache.NewSharedIndexInformer(fleetclient.Heard(
+		listWatch(c.opts.Spoke, func() client.ObjectList { return spokeList() }, nil),
+		func() { c.heard.Store(time.Now().UnixNano()) }), spokeMetadata(), 0, toolscache.Indexers{})
 	_, err := informer.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
 		AddFunc:    c.enqueue,
 		UpdateFunc: func(_, obj any) { c.enqueue(obj) },
@@ -161,6 +179,8 @@ func (c *Copier) Start(ctx context.Context) error {
 	}) != nil {
 		return nil
 	}
+	swept := time.Now()
+	c.swept.Store(&swept)
 	for range workers {
 		running.Go(func() { c.work(ctx) })
 	}

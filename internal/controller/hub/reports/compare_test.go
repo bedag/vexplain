@@ -707,6 +707,27 @@ func TestAnOrphanGoesAfterTwoLooksThoughTheSpokeRefusesAReport(t *testing.T) {
 	}
 }
 
+// A report that the cluster refuses for good, as one too large for it, would never let the cluster's reports catch up:
+// a comparison in which it is refused tells its start all the same. One changed since it was read is written by the
+// next comparison, and holds the time until then.
+func TestARefusedReportHoldsNothingUp(t *testing.T) {
+	hub, spoke := servers(t)
+	put(t, hub, fixtures()...)
+	b := newBuilder(t, hub, spoke)
+	compare := func(refusal error) (before, at, after time.Time) {
+		t.Helper()
+		b.opts.Client = failing(spoke, shopKey, refusal)
+		before = time.Now()
+		require.ErrorIs(t, b.compare(t.Context()), refusal)
+		return before, b.UpToDate(), time.Now()
+	}
+	before, at, after := compare(apierrors.NewRequestEntityTooLargeError("limit is 46137344"))
+	require.True(t, !at.Before(before) && !at.After(after), "the start of the comparison: %v", at)
+
+	_, held, _ := compare(apierrors.NewConflict(reports, shopKey.Name, errors.New("the object has been modified")))
+	require.Equal(t, at, held, "a report changed since it was read holds the time")
+}
+
 // A comparison whose write fails otherwise than by a refusal is no look, though the spoke refused another report in it:
 // it deletes nothing, and keeps the marks of only the orphans that it finds without results again.
 func TestAFailedWriteDeletesNothingThoughTheSpokeRefusedAReport(t *testing.T) {

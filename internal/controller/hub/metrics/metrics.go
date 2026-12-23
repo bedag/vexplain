@@ -60,14 +60,21 @@ var (
 		[]string{"playbook"}, nil)
 )
 
-// Options are what a scrape reads, all of it in memory. A later task adds a field for each part.
+// Options are what a scrape reads, all of it in memory.
 type Options struct {
 	// Reader is the manager's cache: Spokes, Rules, Playbooks, ModelConfigs, MCPServers and Assessments.
 	Reader client.Reader
-	// Registry holds what the hub last read of each cluster's Collectors.
+	// Registry holds what the hub last read of each cluster's Collectors, and when each part of each cluster was last up
+	// to date.
 	Registry *clusters.Registry
 	// Beats tells the last sign of life of every collector; nil: none is told.
 	Beats func() []hub.Beat
+	// Results and Decisions tell when the hub's results and what triage decides were last up to date, zero while
+	// they can't tell; nil: it isn't told.
+	Results, Decisions func() time.Time
+	// Built tells, by the collector's name, when the oldest database was built that its answers in use rest on; nil:
+	// it isn't told.
+	Built func() map[string]time.Time
 	// Now is the clock; nil: time.Now.
 	Now func() time.Time
 }
@@ -126,7 +133,11 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 	m.ready(ctx, ch)
 	m.awaited(ctx, ch)
 	m.collectors(ch)
+	m.clusters(ch)
 	m.silent(ch)
+	m.upToDate(ch, "results", m.o.Results)
+	m.upToDate(ch, "decisions", m.o.Decisions)
+	m.answers(ch)
 }
 
 // list fills list from the reader without copying what it holds: nothing of it is changed.
@@ -216,6 +227,31 @@ func (m *Metrics) collectors(ch chan<- prometheus.Metric) {
 	}
 }
 
+// clusters tells when each part of each cluster that the registry knows was last up to date.
+func (m *Metrics) clusters(ch chan<- prometheus.Metric) {
+	if m.o.Registry == nil {
+		return
+	}
+	for cluster, parts := range m.o.Registry.UpToDate() {
+		for part, t := range parts {
+			if !t.IsZero() {
+				ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), string(part),
+					cluster, "")
+			}
+		}
+	}
+}
+
+// upToDate tells when the part of the hub as a whole, which has no cluster or name, was last up to date, once it knows.
+func (m *Metrics) upToDate(ch chan<- prometheus.Metric, part string, at func() time.Time) {
+	if at == nil {
+		return
+	}
+	if t := at(); !t.IsZero() {
+		ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), part, "", "")
+	}
+}
+
 // silent tells since when each collector has given no sign of life. A time from before this replica led is told as the
 // start, since the replica waited as the standby and hasn't judged anything older; a beat without a time gets it too.
 func (m *Metrics) silent(ch chan<- prometheus.Metric) {
@@ -233,5 +269,21 @@ func (m *Metrics) silent(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), "collector",
 			b.Cluster, b.Collector)
+	}
+}
+
+// answers tells how old the known vulnerabilities are: for each collector whose feeds say when they were built, when
+// the oldest database was built that its answers in use rest on, under the cluster of its heartbeat on the hub. The
+// time is the database's own, also one from before this replica led: its age is what is told.
+func (m *Metrics) answers(ch chan<- prometheus.Metric) {
+	if m.o.Built == nil || m.o.Beats == nil {
+		return
+	}
+	built := m.o.Built()
+	for _, b := range m.o.Beats() {
+		if t, ok := built[b.Collector]; ok && b.Role == configv1alpha1.CollectorRoleHub {
+			ch <- prometheus.MustNewConstMetric(upToDateDesc, prometheus.GaugeValue, float64(t.Unix()), "answers",
+				b.Cluster, b.Collector)
+		}
 	}
 }
