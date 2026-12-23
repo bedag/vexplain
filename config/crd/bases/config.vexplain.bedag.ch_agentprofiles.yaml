@@ -138,8 +138,9 @@ spec:
                     type: object
                   maxConcurrentCases:
                     default: 2
-                    description: maxConcurrentCases is the most cases of the profile
-                      that run at a time; the others wait. It defaults to 2.
+                    description: |-
+                      maxConcurrentCases is the most cases of the profile that run at a time; the others wait. For Interactive it is
+                      each person's, not the profile's. It defaults to 2.
                     format: int32
                     maximum: 64
                     minimum: 1
@@ -304,18 +305,19 @@ spec:
                     type: object
                   type:
                     description: |-
-                      type is who runs the agent: Builtin, vexplain's runner, or External, an agent that vexplain reaches over A2A.
-                      More values may follow.
+                      type is who runs the agent: Builtin, vexplain's runner, External, an agent that vexplain reaches over A2A, or
+                      Interactive, the analysts' own agents, which take cases through vexplain-mcp. More values may follow.
                     enum:
                     - Builtin
                     - External
+                    - Interactive
                     type: string
                 required:
                 - type
                 type: object
                 x-kubernetes-validations:
-                - message: the runner sets the member that its type names, and no
-                    other
+                - message: 'the runner sets the member that its type names, and no
+                    other: Interactive sets none'
                   rule: has(self.builtin) == (self.type == 'Builtin') && has(self.external)
                     == (self.type == 'External')
             required:

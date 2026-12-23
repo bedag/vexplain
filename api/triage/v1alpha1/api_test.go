@@ -252,6 +252,18 @@ var _ = Describe("The triage plane's records", func() {
 		Expect(gotV.Status.Assessments.Overruled).To(Equal(ptr.To[int32](0)))
 	})
 
+	It("keeps who has taken a case, and refuses an empty name", func() {
+		obj := assessment()
+		createObject(obj)
+		obj.Status.TakenBy = ptr.To("jane@example.ch")
+		Expect(k8sClient.Status().Update(ctx, obj)).To(Succeed())
+		var got v1alpha1.Assessment
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), &got)).To(Succeed())
+		Expect(got.Status.TakenBy).To(Equal(ptr.To("jane@example.ch")))
+		got.Status.TakenBy = ptr.To("")
+		Expect(k8sClient.Status().Update(ctx, &got)).To(refusedWith("status.takenBy"))
+	})
+
 	DescribeTable("refuses a Verdict whose selector is empty",
 		func(selector map[string]any) {
 			Expect(k8sClient.Create(ctx, verdictWithSelector(selector))).To(
@@ -260,6 +272,26 @@ var _ = Describe("The triage plane's records", func() {
 		Entry("{}", map[string]any{}),
 		Entry("matchLabels: {}", map[string]any{"matchLabels": map[string]any{}}),
 	)
+
+	It("refuses an Investigation's empty result selector and takes one with a label or none", func() {
+		empty := investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{}})
+		Expect(k8sClient.Create(ctx, empty)).To(
+			refusedWith("spec.resultSelector", "a selector names at least one label"))
+		// Unstructured, since a typed matchLabels that is empty never reaches the API server.
+		fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(
+			investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{}}))
+		Expect(err).NotTo(HaveOccurred())
+		emptyLabels := &unstructured.Unstructured{Object: fields}
+		Expect(unstructured.SetNestedMap(emptyLabels.Object, map[string]any{}, "spec", "resultSelector", "matchLabels")).
+			To(Succeed())
+		emptyLabels.SetAPIVersion(v1alpha1.SchemeGroupVersion.String())
+		emptyLabels.SetKind("Investigation")
+		Expect(k8sClient.Create(ctx, emptyLabels)).To(
+			refusedWith("spec.resultSelector", "a selector names at least one label"))
+		createObject(investigation(v1alpha1.InvestigationSpec{ResultSelector: &metav1.LabelSelector{
+			MatchLabels: map[string]string{"fleet.vexplain.bedag.ch/cluster": "prod"}}}))
+		createObject(investigation(v1alpha1.InvestigationSpec{}))
+	})
 
 	It("refuses a change of an Assessment's spec", func() {
 		obj := assessment()

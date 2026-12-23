@@ -2050,10 +2050,10 @@ func schema_vexplain_api_fleet_v1alpha1_LedgerEntry(ref common.ReferenceCallback
 					},
 					"entryKind": {
 						SchemaProps: spec.SchemaProps{
-							Description: "entryKind is what the entry records. Required.\n\nPossible enum values:\n - `\"Context\"` is context that the agent was given, which supports no pass.\n - `\"Evidence\"` is a record of the hub that the agent was given or read.\n - `\"Submission\"` is the run's last entry: what the agent submitted.\n - `\"ToolResult\"` is the result of a tool that the agent called.",
+							Description: "entryKind is what the entry records. Required.\n\nPossible enum values:\n - `\"Context\"` is context that the agent was given, which supports no pass.\n - `\"Evidence\"` is a record of the hub that the agent was given or read.\n - `\"Start\"` is the first entry of a run that a person's agent takes: who took it.\n - `\"Submission\"` is the run's last entry: what the agent submitted.\n - `\"ToolResult\"` is the result of a tool that the agent called.",
 							Type:        []string{"string"},
 							Format:      "",
-							Enum:        []interface{}{"Context", "Evidence", "Submission", "ToolResult"},
+							Enum:        []interface{}{"Context", "Evidence", "Start", "Submission", "ToolResult"},
 						},
 					},
 					"tool": {

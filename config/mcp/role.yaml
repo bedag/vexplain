@@ -23,6 +23,8 @@ rules:
   - mcpservers
   - operatorconfigs
   - playbooks
+  - rules
+  - spokes
   verbs:
   - list
   - watch
@@ -64,6 +66,7 @@ rules:
   - triage.vexplain.bedag.ch
   resources:
   - assessments
+  - verdicts
   verbs:
   - get
   - list
@@ -74,12 +77,6 @@ rules:
   verbs:
   - list
   - watch
-- apiGroups:
-  - triage.vexplain.bedag.ch
-  resources:
-  - verdicts
-  verbs:
-  - list
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

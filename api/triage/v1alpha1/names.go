@@ -37,6 +37,14 @@ const (
 	OutcomeLabelNoVerdict = "NoVerdict"
 )
 
+// TriageType is the type of the evidence that the triage collector delivers: what the triage plane decides about each
+// subject. A playbook's triage rule is the rule whose inputs read it.
+const TriageType = "ch.bedag.vexplain.triage.v1alpha1"
+
+// AnnotationAuthor holds who wrote an Investigation or a Verdict, as the API server's admission policy records it: who
+// created an Investigation, and who last changed what a Verdict says. An object without it reads as unknown.
+const AnnotationAuthor = "triage.vexplain.bedag.ch/author"
+
 // The conditions of the triage plane's records besides kstatus's, and their reasons.
 const (
 	// ConditionInForce says whether something of an Assessment counts, and why.

@@ -37,6 +37,9 @@ const (
 	builtinRunner     = "vexplain-agent"
 	// labelled is the value with which a Secret carries a label that lets a part of vexplain read it.
 	labelled = "true"
+	// certFile and keyFile name a serving certificate, which no test reads.
+	certFile = "tls.crt"
+	keyFile  = "tls.key"
 )
 
 func TestTheFlagsHaveTheirDefaults(t *testing.T) {
@@ -46,7 +49,11 @@ func TestTheFlagsHaveTheirDefaults(t *testing.T) {
 
 	require.NoError(t, flags.Parse(nil))
 	require.Equal(t, options{bindAddress: ":8443", metricsAddress: ":8444", operatorNamespace: operatorNamespace,
-		builtinRunner: builtinRunner}, o)
+		oauthScopes: "openid,profile", builtinRunner: builtinRunner}, o)
+	require.NotNil(t, flags.Lookup("investigation-namespace"), "without a default namespace, each call names one")
+
+	require.NoError(t, flags.Parse([]string{"--investigation-namespace=soc"}))
+	require.Equal(t, "soc", o.investigationNamespace)
 }
 
 // Tokens and cases never travel in the clear: without a certificate vexplain-mcp stops before it asks the cluster for
@@ -89,13 +96,14 @@ func TestTheServerWaitsForEveryKindThatACallReads(t *testing.T) {
 		kinds = append(kinds, fmt.Sprintf("%T", kind))
 	}
 	require.ElementsMatch(t, []string{"*v1alpha1.AgentProfile", "*v1alpha1.Playbook", "*v1alpha1.MCPServer",
-		"*v1alpha1.OperatorConfig", "*v1alpha1.Investigation", "*v1.ConfigMap", "*v1.Secret"}, kinds)
+		"*v1alpha1.OperatorConfig", "*v1alpha1.Rule", "*v1alpha1.Spoke", "*v1alpha1.Investigation", "*v1.ConfigMap",
+		"*v1.Secret"}, kinds)
 }
 
 // To a cache, an empty namespace means every namespace, so the Secrets would come from the whole cluster.
 func TestAnEmptyOperatorNamespaceIsRefused(t *testing.T) {
 	err := run(t.Context(), func() (*rest.Config, error) { return nil, errors.New("no cluster") },
-		options{bindAddress: ":0", certFile: "tls.crt", keyFile: "tls.key", builtinRunner: builtinRunner})
+		options{bindAddress: ":0", certFile: certFile, keyFile: keyFile, builtinRunner: builtinRunner})
 
 	require.ErrorContains(t, err, "--operator-namespace")
 }
@@ -120,4 +128,46 @@ func TestTheCacheHoldsOnlyTheLabelledSecretsOfTheOperatorsNamespace(t *testing.T
 			t.Errorf("the cache of %T has options that no test knows", object)
 		}
 	}
+}
+
+// A file of providers is useless without the URL that people reach /mcp by: it names the resource that a token is
+// asked for, and where a client finds out where to sign in.
+func TestTheFileNeedsTheExternalURL(t *testing.T) {
+	for name, external := range map[string]string{
+		"none": "", "http": "http://mcp.example/mcp", "relative": "/mcp", "other path": "https://mcp.example/other",
+		"query": "https://mcp.example/mcp?a=b", "fragment": "https://mcp.example/mcp#x",
+		"userinfo": "https://me@mcp.example/mcp",
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := run(t.Context(), func() (*rest.Config, error) {
+				t.Error("the cluster's configuration is read before the flags are checked")
+				return nil, errors.New("no cluster")
+			}, options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace,
+				authenticationConfig: "providers.yaml", externalURL: external})
+
+			require.ErrorContains(t, err, "--external-url")
+		})
+	}
+}
+
+// What tells a client where to sign in means nothing without a file of providers, and would be ignored silently.
+func TestSignInFlagsNeedTheFile(t *testing.T) {
+	for name, o := range map[string]options{
+		"an external URL": {externalURL: "https://mcp.example/mcp", oauthScopes: defaultScopes},
+		"other scopes":    {oauthScopes: "openid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o.certFile, o.keyFile, o.operatorNamespace = certFile, keyFile, operatorNamespace
+			err := run(t.Context(), func() (*rest.Config, error) {
+				t.Error("the cluster's configuration is read before the flags are checked")
+				return nil, errors.New("no cluster")
+			}, o)
+
+			require.ErrorContains(t, err, "--authentication-config")
+		})
+	}
+}
+
+func TestScopesAreTrimmed(t *testing.T) {
+	require.Equal(t, []string{"openid", "profile"}, splitScopes("openid, profile,,"))
 }

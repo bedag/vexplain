@@ -24,7 +24,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -74,6 +76,13 @@ type options struct {
 	authorityFile     string
 	operatorNamespace string
 	builtinRunner     string
+	// authenticationConfig is the file of the identity providers that people sign in with, and externalURL the URL
+	// of /mcp as they reach it; oauthScopes are the scopes that a client is told to ask for, comma-separated.
+	authenticationConfig string
+	externalURL          string
+	oauthScopes          string
+	// investigationNamespace is where an Investigation goes that a person starts without naming a namespace.
+	investigationNamespace string
 }
 
 func (o *options) addFlags(flags *flag.FlagSet) {
@@ -88,6 +97,15 @@ func (o *options) addFlags(flags *flag.FlagSet) {
 		"holds the ConfigMaps of instructions, the Secrets of the MCP servers' headers and vexplain's own runner.")
 	flags.StringVar(&o.builtinRunner, "builtin-runner", "vexplain-agent",
 		"The ServiceAccount of vexplain's own runner, in the operator's namespace.")
+	flags.StringVar(&o.authenticationConfig, "authentication-config", "", "The file of the identity providers that "+
+		"people sign in with, in the format of the API server's AuthenticationConfiguration. Without it, only "+
+		"Kubernetes ServiceAccounts are taken.")
+	flags.StringVar(&o.externalURL, "external-url", "", "The URL of /mcp as people reach it, such as "+
+		"https://vexplain-mcp.example/mcp. Required with --authentication-config.")
+	flags.StringVar(&o.oauthScopes, "oauth-scopes", defaultScopes, "The scopes, comma-separated, that a client is "+
+		"told to ask the identity provider for. No token is refused for lacking one.")
+	flags.StringVar(&o.investigationNamespace, "investigation-namespace", "", "The namespace of the Investigations "+
+		"that people start without naming one. Without it, each call names its namespace.")
 }
 
 func main() {
@@ -128,6 +146,10 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // their metadata for the triage controller. It reads no record by name.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=hubevidences,verbs=list;watch
 
+// The Rules that a playbook reads its evidence types from, and the Spokes, whose names are the clusters that the hub
+// serves: find_cases tells which collectors a playbook depends on, and which cluster has none, from the cache.
+// +kubebuilder:rbac:groups=config.vexplain.bedag.ch,resources=rules;spokes,verbs=list;watch
+
 // The collectors' heartbeats, which its Hub lists and watches for what each declares and whether its streams are fresh.
 // +kubebuilder:rbac:groups=fleet.vexplain.bedag.ch,resources=collectorheartbeats,verbs=get;list;watch
 
@@ -135,8 +157,12 @@ func cacheOptions(operatorNamespace string) cache.Options {
 // anything is served: a call must not be the first to find that a kind can't be listed.
 var cached = []client.Object{
 	&configv1alpha1.AgentProfile{}, &configv1alpha1.Playbook{}, &configv1alpha1.MCPServer{},
-	&configv1alpha1.OperatorConfig{}, &triagev1alpha1.Investigation{}, &corev1.ConfigMap{}, &corev1.Secret{},
+	&configv1alpha1.OperatorConfig{}, &configv1alpha1.Rule{}, &configv1alpha1.Spoke{}, &triagev1alpha1.Investigation{},
+	&corev1.ConfigMap{}, &corev1.Secret{},
 }
+
+// defaultScopes are what a client is told to ask for unless --oauth-scopes says otherwise.
+const defaultScopes = "openid,profile"
 
 // run serves vexplain-mcp until ctx ends. It checks the options before it reads the cluster's configuration with
 // config, so that a missing certificate stops it before anything is asked or served.
@@ -146,6 +172,18 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		return errors.New("--tls-cert-file and --tls-private-key-file are required: vexplain-mcp serves over HTTPS alone")
 	case o.operatorNamespace == "":
 		return errors.New("--operator-namespace is empty")
+	}
+	if o.authenticationConfig == "" && (o.externalURL != "" || o.oauthScopes != "" && o.oauthScopes != defaultScopes) {
+		// Without the file nobody is told where to sign in, so these would be ignored without a word.
+		return errors.New("--external-url and --oauth-scopes need --authentication-config")
+	}
+	if o.authenticationConfig != "" {
+		if external, err := url.Parse(o.externalURL); err != nil || external.Scheme != "https" || external.Host == "" ||
+			external.Path != "/mcp" ||
+			external.RawQuery != "" || external.Fragment != "" || external.User != nil {
+			return errors.New("--external-url must be the https URL of /mcp, such as https://vexplain-mcp.example/mcp, " +
+				"with --authentication-config")
+		}
 	}
 	restConfig, err := config()
 	if err != nil {
@@ -190,6 +228,7 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		Authorizer: mgr.GetClient(),
 		Ledger:     ledgerapi.New(hub),
 		Evidence:   hubEvidence,
+		Collectors: hubEvidence,
 		Forwarder:  forwarder,
 		Disabled: func(ctx context.Context) (bool, error) {
 			effective, err := settings.Load(ctx, mgr.GetClient())
@@ -198,6 +237,11 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 		BuiltinRunner:     identity.ServiceAccountName(o.operatorNamespace, o.builtinRunner),
 		OperatorNamespace: o.operatorNamespace,
 		Clock:             clock.RealClock{},
+		// It writes only in a person's name, from its own configuration, with the manager's mapper, so that no write
+		// asks the discovery.
+		Config:                 mgr.GetConfig(),
+		Mapper:                 mgr.GetRESTMapper(),
+		InvestigationNamespace: o.investigationNamespace,
 	})
 
 	// The manager renews the certificate in its Secret, and the watcher serves the files as they are now.
@@ -208,17 +252,37 @@ func run(ctx context.Context, config func() (*rest.Config, error), o options) er
 	if err := mgr.Add(certificate); err != nil {
 		return fmt.Errorf("add the watcher of the serving certificate: %w", err)
 	}
-	// The server serves /mcp to a request with a token and knows no other path.
+	var providers *identity.Providers
+	var metadata *mcpserver.Metadata
+	if o.authenticationConfig != "" {
+		if providers, err = identity.LoadProviders(ctx, o.authenticationConfig); err != nil {
+			return fmt.Errorf("read the identity providers: %w", err)
+		}
+		metadata = &mcpserver.Metadata{Resource: o.externalURL, Issuers: providers.Issuers(),
+			Scopes: splitScopes(o.oauthScopes)}
+	}
+	// The server serves /mcp to a request with a token, and the metadata of where to sign in to anybody.
 	if err := mgr.Add(&serving.Server{
 		Name:        "mcp",
 		Address:     o.bindAddress,
 		Informers:   mgr.GetCache(),
 		Cached:      cached,
 		Certificate: certificate.GetCertificate,
-		Handler:     server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP)),
+		Handler:     server.Handler(identity.Verifier(mgr.GetClient(), identity.AudienceMCP, providers), metadata),
 	}); err != nil {
 		return fmt.Errorf("add the server: %w", err)
 	}
 	setupLog.Info("Starting vexplain-mcp", "address", o.bindAddress)
 	return mgr.Start(ctx)
+}
+
+// splitScopes returns the comma-separated scopes without the blanks around them, and without empty entries.
+func splitScopes(list string) []string {
+	var scopes []string
+	for scope := range strings.SplitSeq(list, ",") {
+		if scope = strings.TrimSpace(scope); scope != "" {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
 }

@@ -443,6 +443,17 @@ func TestALedgerEntryIsNamedAndLabelledByItsFields(t *testing.T) {
 		"a submission without its label": {fleetv1alpha1.LedgerEntrySubmission,
 			func(e *fleetv1alpha1.LedgerEntry) { delete(e.Labels, fleetv1alpha1.LabelSubmission) },
 			field.ErrorTypeRequired, labels.Key(fleetv1alpha1.LabelSubmission).String()},
+		"a start, the run's first entry": {fleetv1alpha1.LedgerEntryStart, func(e *fleetv1alpha1.LedgerEntry) {
+			e.ID = "ev-1"
+			e.Identify()
+		}, "", ""},
+		"a start after the first entry": {fleetv1alpha1.LedgerEntryStart, func(e *fleetv1alpha1.LedgerEntry) {
+			e.ID = "ev-2"
+			e.Identify()
+		}, field.ErrorTypeInvalid, "id"},
+		"a start label on a tool's result": {fleetv1alpha1.LedgerEntryToolResult,
+			func(e *fleetv1alpha1.LedgerEntry) { e.Labels[fleetv1alpha1.LabelStart] = "true" },
+			field.ErrorTypeForbidden, labels.Key(fleetv1alpha1.LabelStart).String()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := entry(tc.kind)

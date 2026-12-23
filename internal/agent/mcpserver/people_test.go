@@ -32,17 +32,21 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
-	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
@@ -52,12 +56,12 @@ import (
 
 // The tools of the people's view, and the API groups whose resources they read.
 const (
-	listOpenFindings = "list_open_findings"
-	getAssessment    = "get_assessment"
-	listAssessments  = "list_assessments"
-	listVerdicts     = "list_verdicts"
-	getLedger        = "get_ledger"
-	getEvidence      = "get_evidence"
+	findCases       = "find_cases"
+	getAssessment   = "get_assessment"
+	listAssessments = "list_assessments"
+	listVerdicts    = "list_verdicts"
+	getLedger       = "get_ledger"
+	getEvidence     = "get_evidence"
 
 	fleetGroup  = "fleet.vexplain.bedag.ch"
 	triageGroup = "triage.vexplain.bedag.ch"
@@ -85,7 +89,11 @@ const (
 )
 
 // teamA selects the Assessments that manyAssessments and judged add.
-const teamA = "team=a"
+const (
+	teamKey         = "team"
+	teamA           = teamKey + "=a"
+	vulnerabilityID = "vulnerabilityID"
+)
 
 // maxAnswer is what a client shows of an answer.
 const maxAnswer = 40000
@@ -93,15 +101,23 @@ const maxAnswer = 40000
 // libssl is what the searches of the tests look for.
 const libssl = "libssl"
 
-var peopleTools = []string{listOpenFindings, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence}
+var peopleTools = []string{findCases, getAssessment, listAssessments, listVerdicts, getLedger, getEvidence,
+	startInvestigation, getInvestigation, stopInvestigation, recordVerdict, withdrawVerdict}
 
-// cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it. It starts when the
-// first test needs it, and TestMain stops it.
+// cluster is the API server that answers the SubjectAccessReviews, as the people's tools ask it, and that holds the
+// Investigations that they write, with the author's policy, the people's roles and an audit log. vexplain-mcp is a
+// user of its own there, mcp, which the component binds, and bare, which it doesn't: the admin is in system:masters,
+// which the plain impersonation of older clusters lets act for anybody, so a write as the admin would pass without
+// the component. It starts when the first test needs it, and TestMain stops it.
 var cluster struct {
-	once sync.Once
-	env  *envtest.Environment
-	api  client.Client
-	err  error
+	once      sync.Once
+	env       *envtest.Environment
+	api       client.Client
+	mcp, bare *rest.Config
+	mapper    meta.RESTMapper
+	auditLog  string
+	dir       string
+	err       error
 }
 
 func TestMain(m *testing.M) {
@@ -111,6 +127,9 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "stopping the API server:", err)
 			code = 1
 		}
+	}
+	if cluster.dir != "" {
+		_ = os.RemoveAll(cluster.dir)
 	}
 	os.Exit(code)
 }
@@ -133,25 +152,119 @@ func assetsDirectory() string {
 	return ""
 }
 
+// The users that vexplain-mcp is in the API server of the tests: mcpUser as the component's binding names its account.
+const (
+	mcpUser  = "system:serviceaccount:vexplain-hub:vexplain-mcp"
+	bareUser = "system:serviceaccount:vexplain-hub:vexplain-mcp-bare"
+)
+
+// auditPolicy records who wrote what of the triage plane's kinds, and nothing else.
+const auditPolicy = `apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+- level: Metadata
+  resources:
+  - group: triage.vexplain.bedag.ch
+- level: None
+`
+
 // apiServer returns a client of the API server, which it starts once.
 func apiServer(t *testing.T) client.Client {
 	t.Helper()
-	cluster.once.Do(func() {
-		cluster.env = &envtest.Environment{BinaryAssetsDirectory: assetsDirectory()}
-		cfg, err := cluster.env.Start()
-		if err != nil {
-			cluster.err = err
-			return
-		}
-		scheme := runtime.NewScheme()
-		if cluster.err = clientgoscheme.AddToScheme(scheme); cluster.err != nil {
-			return
-		}
-		cluster.api, cluster.err = client.New(cfg, client.Options{Scheme: scheme})
-	})
+	cluster.once.Do(func() { cluster.err = startAPIServer() })
 	require.NoError(t, cluster.err,
 		"start the API server: KUBEBUILDER_ASSETS names its binaries, which `make setup-envtest` fetches")
 	return cluster.api
+}
+
+// startAPIServer starts the API server, with the triage plane's CRDs and the audit log, binds the component's role to
+// mcpUser, applies the author's policy and the people's roles, and waits until the policy writes the author.
+func startAPIServer() error {
+	var err error
+	if cluster.dir, err = os.MkdirTemp("", "mcpserver-audit-"); err != nil {
+		return err
+	}
+	policy := filepath.Join(cluster.dir, "policy.yaml")
+	cluster.auditLog = filepath.Join(cluster.dir, "audit.log")
+	if err := os.WriteFile(policy, []byte(auditPolicy), 0o600); err != nil {
+		return err
+	}
+	cluster.env = &envtest.Environment{
+		BinaryAssetsDirectory: assetsDirectory(),
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "..", "config", "crd", "bases")},
+		ErrorIfCRDPathMissing: true,
+	}
+	cluster.env.ControlPlane.GetAPIServer().Configure().
+		Set("audit-policy-file", policy).Set("audit-log-path", cluster.auditLog)
+	cfg, err := cluster.env.Start()
+	if err != nil {
+		return err
+	}
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return err
+	}
+	if err := triagev1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	httpClient, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	if cluster.mapper, err = apiutil.NewDynamicRESTMapper(cfg, httpClient); err != nil {
+		return err
+	}
+	if cluster.api, err = client.New(cfg, client.Options{Scheme: scheme, Mapper: cluster.mapper}); err != nil {
+		return err
+	}
+	for name, config := range map[string]**rest.Config{mcpUser: &cluster.mcp, bareUser: &cluster.bare} {
+		user, err := cluster.env.AddUser(envtest.User{Name: name}, nil)
+		if err != nil {
+			return err
+		}
+		*config = user.Config()
+	}
+	for _, file := range []string{"components/mcp-acts-for-people/clusterrole.yaml",
+		"components/mcp-acts-for-people/clusterrolebinding.yaml", "mcp/people-roles.yaml", "mcp/author.yaml"} {
+		if err := applyFile(cluster.api, file); err != nil {
+			return err
+		}
+	}
+	// The API server takes a moment to load the policy: a dry run says when it has.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		probe := &triagev1alpha1.Investigation{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "probe"},
+			Spec: triagev1alpha1.InvestigationSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: "probe"}, MaxCases: 1}}
+		if err := cluster.api.Create(context.Background(), probe, client.DryRunAll); err == nil &&
+			probe.Annotations[authorKey] != "" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the author's policy wrote no author within 30 seconds")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// applyFile creates the objects of a YAML file of config, relative to it.
+func applyFile(c client.Client, file string) error {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", file))
+	if err != nil {
+		return err
+	}
+	for doc := range strings.SplitSeq(string(raw), "\n---") {
+		object := &unstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(doc), &object.Object); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		if len(object.Object) == 0 {
+			continue
+		}
+		if err := c.Create(context.Background(), object); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	return nil
 }
 
 // persons serves the case of Default, and lets the people's tools ask the API server what a caller may read.
@@ -173,6 +286,9 @@ func authorizedBy(c client.Client) func(*mcpservertest.Setup) {
 		}
 	}
 }
+
+// clusterRole is the kind of a role that a binding grants.
+const clusterRole = "ClusterRole"
 
 // right is one thing that a person may do.
 type right struct{ verb, group, resource string }
@@ -208,7 +324,7 @@ func grant(t *testing.T, subject rbacv1.Subject, rights ...right) {
 	}
 	require.NoError(t, api.Create(t.Context(), role))
 	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRole, Name: name},
 		Subjects: []rbacv1.Subject{subject}}))
 	who := identity.Caller{Name: subject.Name}
 	if subject.Kind == rbacv1.GroupKind {
@@ -224,21 +340,21 @@ func grant(t *testing.T, subject rbacv1.Subject, rights ...right) {
 	}, wait, tick)
 }
 
-// reading is what each of the six tools needs of its caller, and arguments that it takes.
+// reading is what each of the people's tools needs of its caller, and arguments that it takes.
 var reading = map[string]struct {
 	needs right
 	args  map[string]any
 }{
-	listOpenFindings: {right{verbList, fleetGroup, resResults}, map[string]any{argPlaybook: mcpservertest.Playbook}},
-	getAssessment:    {right{verbGet, triageGroup, resAssessments}, map[string]any{argName: "any"}},
-	listAssessments:  {right{verbList, triageGroup, resAssessments}, map[string]any{}},
-	listVerdicts:     {right{verbList, triageGroup, resVerdicts}, map[string]any{}},
-	getLedger:        {right{verbList, fleetGroup, resLedgerEntries}, map[string]any{argAssessment: "any", argAttempt: 1}},
+	findCases:       {right{verbList, fleetGroup, resResults}, map[string]any{argValue: defaultCVE}},
+	getAssessment:   {right{verbGet, triageGroup, resAssessments}, map[string]any{argName: "any"}},
+	listAssessments: {right{verbList, triageGroup, resAssessments}, map[string]any{}},
+	listVerdicts:    {right{verbList, triageGroup, resVerdicts}, map[string]any{}},
+	getLedger:       {right{verbList, fleetGroup, resLedgerEntries}, map[string]any{argAssessment: "any", argAttempt: 1}},
 	getEvidence: {right{verbList, fleetGroup, resEvidences}, map[string]any{argType: mcpservertest.SBOMType,
 		argSubject: image("sha256:aa11")}},
 }
 
-// allRights returns what the six tools need together.
+// allRights returns what the people's tools need together.
 func allRights() []right {
 	rights := make([]right, 0, len(reading))
 	for _, r := range reading {
@@ -321,7 +437,7 @@ func TestARightByNameIsARightToThatNameAlone(t *testing.T) {
 		Rules: []rbacv1.PolicyRule{{APIGroups: []string{triageGroup}, Resources: []string{resAssessments},
 			ResourceNames: []string{s.Assessment.Name}, Verbs: []string{verbGet}}}}))
 	require.NoError(t, api.Create(t.Context(), &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRole, Name: name},
 		Subjects: []rbacv1.Subject{user(t)}}))
 	require.Eventually(t, func() bool {
 		ok, err := identity.Allowed(t.Context(), api, identity.Caller{Name: userOf(t)}, verbGet, triageGroup,
@@ -572,7 +688,7 @@ func manyAssessments(n int) func(*mcpservertest.Setup) {
 	return func(c *mcpservertest.Setup) {
 		for i := range n {
 			c.Objects = append(c.Objects, &triagev1alpha1.Assessment{
-				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("extra-%03d", i), Labels: map[string]string{"team": "a"}},
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("extra-%03d", i), Labels: map[string]string{teamKey: "a"}},
 				Spec:       c.Assessment.Spec})
 		}
 	}
@@ -604,7 +720,6 @@ func TestALimitAboveTwoHundredIsTwoHundred(t *testing.T) {
 	require.Contains(t, refused(t, person, listAssessments, map[string]any{argLimit: 0}), "schema")
 	require.Contains(t, refused(t, person, listAssessments, map[string]any{argLimit: -3}), "schema")
 	require.Contains(t, refused(t, person, listAssessments, map[string]any{argSelector: "team in ("}), "selector")
-	require.Contains(t, refused(t, person, listOpenFindings, map[string]any{argPlaybook: "p", argLimit: 0}), "schema")
 }
 
 func TestAnAssessmentIsReadByName(t *testing.T) {
@@ -623,55 +738,6 @@ func TestVerdictsAreListedWithTheirStatus(t *testing.T) {
 	got := answer(t, s.Session(t, userOf(t)), listVerdicts, nil)["verdicts"].([]any)
 	require.Len(t, got, 1)
 	require.Equal(t, float64(3), got[0].(map[string]any)["status"].(map[string]any)["assessments"].(map[string]any)["selected"])
-}
-
-// result returns a Result of the playbook about the image, for the finding, of the Deployment, with the outcome.
-func result(imageName, vulnerability string, outcome fleetv1alpha1.Outcome, deployment string) *fleetv1alpha1.Result {
-	ref := cases.Ref(triagev1alpha1.Subject{Group: imageGroup, Kind: imageKind, Name: imageName})
-	key := map[string]string{"vulnerabilityID": vulnerability}
-	r := &fleetv1alpha1.Result{
-		Playbook: mcpservertest.Playbook, Subject: ref, Finding: key, Outcome: outcome, Time: metav1.NewTime(mcpservertest.Start),
-		Resource: fleetv1alpha1.ObjectRef{Cluster: ptr.To("cluster-a"), Group: ptr.To("apps"), Kind: "Deployment",
-			Namespace: ptr.To("shop"), Name: deployment},
-	}
-	r.Name = fleetv1alpha1.ResultName(r.Playbook, r.Subject, key, r.Resource)
-	r.Labels = r.DerivedLabels()
-	return r
-}
-
-func TestOpenFindingsAreCasesInTheOrderOfTheirWarnings(t *testing.T) {
-	// A finding whose warns only wait for missing or stale evidence is no open finding either.
-	waiting := result("sha256:ee55", "CVE-2026-0005", fleetv1alpha1.OutcomeWarn, "web")
-	waiting.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: "ch.bedag.vexplain.sbom.v1alpha1"}
-	s := persons(t, func(c *mcpservertest.Setup) {
-		c.Objects = append(c.Objects,
-			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"),
-			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "api"),
-			result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "jobs"),
-			// A finding that failed, and one that passed, are no open finding.
-			result("sha256:cc33", "CVE-2026-0003", fleetv1alpha1.OutcomeFail, "web"),
-			result("sha256:dd44", "CVE-2026-0004", fleetv1alpha1.OutcomePass, "web"),
-			waiting,
-		)
-	})
-	grant(t, user(t), right{verbList, fleetGroup, resResults})
-	person := s.Session(t, userOf(t))
-
-	got := answer(t, person, listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
-	findings := got["findings"].([]any)
-	require.Len(t, findings, 2)
-	first, second := findings[0].(map[string]any), findings[1].(map[string]any)
-	require.Equal(t, "sha256:bb22", first["subject"].(map[string]any)["name"])
-	require.Equal(t, float64(3), first["warn"])
-	require.Equal(t, "sha256:aa11", second["subject"].(map[string]any)["name"])
-	require.Equal(t, float64(2), second["warn"])
-	require.Equal(t, s.Assessment.Name, second["name"], "the case's name is its Assessment's, for get_assessment")
-
-	one := answer(t, person, listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook, argLimit: 1})
-	require.Len(t, one["findings"], 1)
-	require.Equal(t, float64(2), one["total"])
-	none := answer(t, person, listOpenFindings, map[string]any{argPlaybook: "another"})
-	require.Empty(t, none["findings"])
 }
 
 func TestALedgerIsReadInTheOrderOfItsIDsAndEachOutputIsCut(t *testing.T) {
@@ -723,7 +789,7 @@ func judged(n int) func(*mcpservertest.Setup) {
 	return func(c *mcpservertest.Setup) {
 		for i := range n {
 			a := &triagev1alpha1.Assessment{
-				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("judged-%04d", i), Labels: map[string]string{"team": "a"}},
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("judged-%04d", i), Labels: map[string]string{teamKey: "a"}},
 				Spec:       c.Assessment.Spec}
 			a.Status.Proposal = &triagev1alpha1.Proposal{Outcome: triagev1alpha1.OutcomeWarn, Message: longMessage,
 				Summary: "summary", Claims: make([]triagev1alpha1.Claim, 30)}
@@ -743,7 +809,8 @@ func judged(n int) func(*mcpservertest.Setup) {
 
 func TestListAssessmentsGivesShortRows(t *testing.T) {
 	s := persons(t, judged(2000))
-	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbGet, triageGroup, resAssessments})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbGet, triageGroup, resAssessments},
+		right{verbList, fleetGroup, resResults})
 	person := s.Session(t, userOf(t))
 
 	got := answer(t, person, listAssessments, map[string]any{argLimit: 200, argSelector: teamA})
@@ -755,7 +822,7 @@ func TestListAssessmentsGivesShortRows(t *testing.T) {
 	require.Less(t, len(text), 40000)
 	row := rows[0].(map[string]any)
 	require.NotContains(t, row, "claims")
-	require.NotContains(t, row, "state")
+	require.Equal(t, "AwaitingVerdict", row["state"], "the case has two warns, and its proposal waits")
 	require.Contains(t, row["finding"], "quoted", "a finding's values are a collector's data")
 	require.Equal(t, "AwaitingVerdict", row["inForce"], "the first of them waits")
 	require.Equal(t, map[string]any{"quoted": strings.Repeat("m", 250)}, row["message"],
@@ -766,6 +833,55 @@ func TestListAssessmentsGivesShortRows(t *testing.T) {
 	claims := full["status"].(map[string]any)["proposal"].(map[string]any)["claims"].(map[string]any)["quoted"].([]any)
 	require.Len(t, claims, 30)
 	require.Equal(t, "claim "+strings.Repeat("c", 100), claims[0].(map[string]any)["text"])
+}
+
+func TestARowWhoseResultsCantBeReadHasNoState(t *testing.T) {
+	s := persons(t, judged(3), func(c *mcpservertest.Setup) {
+		previous := c.Options
+		c.Options = func(o *mcpserver.Options) {
+			previous(o)
+			o.Hub = deadHub{o.Hub}
+		}
+	})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbList, fleetGroup, resResults})
+	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+	require.Len(t, rows, 3)
+	for _, r := range rows {
+		require.NotContains(t, r, "state", "never a guess: a case without results would read as settled")
+		require.Contains(t, r, "inForce")
+	}
+}
+
+func TestRowsHaveStateOnlyForACallerWhoMayListResults(t *testing.T) {
+	s := persons(t, judged(2))
+	only := rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "only-" + flat(t)}
+	grant(t, only, right{verbList, triageGroup, resAssessments})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbList, fleetGroup, resResults})
+
+	for _, session := range []struct {
+		who  *mcp.ClientSession
+		want bool
+	}{{s.Session(t, "reader-"+flat(t), only.Name), false}, {s.Session(t, userOf(t)), true}} {
+		rows := answer(t, session.who, listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+		require.Len(t, rows, 2)
+		for _, r := range rows {
+			require.Equal(t, session.want, r.(map[string]any)["state"] != nil)
+			require.Contains(t, r, "inForce")
+		}
+	}
+}
+
+func TestARowWhoseCaseHasNoResultHasNoState(t *testing.T) {
+	s := persons(t, func(c *mcpservertest.Setup) {
+		a := c.Assessment.DeepCopy()
+		a.Name, a.UID, a.Labels = "no-result", "", map[string]string{teamKey: "a"}
+		a.Spec.FindingKey = map[string]string{vulnerabilityID: "CVE-2026-9999"}
+		c.Objects = append(c.Objects, a)
+	})
+	grant(t, user(t), right{verbList, triageGroup, resAssessments}, right{verbList, fleetGroup, resResults})
+	rows := answer(t, s.Session(t, userOf(t)), listAssessments, map[string]any{argSelector: teamA})["assessments"].([]any)
+	require.Len(t, rows, 1)
+	require.NotContains(t, rows[0], "state")
 }
 
 func TestListAssessmentsKeepsThoseAwaitingAVerdict(t *testing.T) {
@@ -797,8 +913,8 @@ func TestALedgerReadsOnFromAnEntry(t *testing.T) {
 	require.Equal(t, 30, kept+left)
 	require.Equal(t, fmt.Sprintf("ev-%d", kept+1), first["next"])
 
-	rest := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": first["next"]})
-	require.Equal(t, first["next"], rest["entries"].([]any)[0].(map[string]any)["id"])
+	onward := answer(t, person, getLedger, map[string]any{argAssessment: name, argAttempt: 1, "from": first["next"]})
+	require.Equal(t, first["next"], onward["entries"].([]any)[0].(map[string]any)["id"])
 	require.Contains(t, refused(t, person, getLedger,
 		map[string]any{argAssessment: name, argAttempt: 1, "from": "ev-99"}), "ev-99")
 }
@@ -1122,17 +1238,6 @@ func TestARecordThatDoesntFitWholeComesAsItsEnvelopeAndItsListSizes(t *testing.T
 	require.Equal(t, map[string]int{"packages": 5000}, got.Records[0].Of)
 	require.Contains(t, got.Records[0].Note, "search it")
 	require.Zero(t, got.Left+got.RecordsLeft)
-}
-
-func TestAnOpenFindingsKeyIsQuotedAndItsRowsFit(t *testing.T) {
-	s := persons(t, func(c *mcpservertest.Setup) {
-		c.Objects = append(c.Objects, result("sha256:bb22", "CVE-2026-0002", fleetv1alpha1.OutcomeWarn, "web"))
-	})
-	grant(t, user(t), right{verbList, fleetGroup, resResults})
-	got := answer(t, s.Session(t, userOf(t)), listOpenFindings, map[string]any{argPlaybook: mcpservertest.Playbook})
-	require.Zero(t, got["left"])
-	key := got["findings"].([]any)[0].(map[string]any)["findingKey"].(map[string]any)
-	require.Contains(t, key["quoted"], "vulnerabilityID")
 }
 
 func TestASearchWithNoMatchGivesAnEmptyListAndNoNull(t *testing.T) {

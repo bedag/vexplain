@@ -23,30 +23,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 )
 
 // The specs are in the external package triage_test, since the suite starts a manager through internal/setup, which
 // imports this package. What they check of the package's own functions comes through here.
-
-// Selection is a selection with its fields open.
-type Selection struct {
-	Matched []cases.Case
-	Waiting int
-	Impact  triagev1alpha1.InvestigationImpact
-}
-
-// SelectCases is selectCases.
-func SelectCases(ctx context.Context, o Options, pb *configv1alpha1.Playbook, inv *triagev1alpha1.Investigation,
-	results []fleetv1alpha1.Result) (Selection, error) {
-	groups := cases.NewGroups(pb.Name)
-	groups.Add(results)
-	s, err := selectCases(ctx, o, pb, inv, groups)
-	return Selection{Matched: s.matched, Waiting: s.waiting, Impact: s.impact}, err
-}
 
 // Labeller returns the labelsOf of a reconciler of its own, which remembers the fields that it said went without a label.
 func Labeller() func(context.Context, cases.Case) map[string]string {

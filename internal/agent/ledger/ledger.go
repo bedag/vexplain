@@ -64,6 +64,8 @@ type Submission struct {
 	Repairs   int32               `json:"repairs,omitempty"`
 	Usage     *Usage              `json:"usage,omitempty"`
 	Model     string              `json:"model,omitempty"`
+	// Returned says that a person's agent gave the case back: nothing is judged, and the case goes back in the queue.
+	Returned bool `json:"returned,omitempty"`
 }
 
 // Ledger keeps the entries of runs, a run being an attempt at an Assessment. A run's submission is its lowest-numbered
@@ -73,6 +75,9 @@ type Ledger interface {
 	// Append stores e as the run's next entry and returns it with its ID. It never overwrites an entry, and refuses
 	// every entry of a run that has its submission with ErrEnded, and one without its time with ErrNoTime.
 	Append(ctx context.Context, assessment string, attempt int32, e Entry) (Entry, error)
+	// Begin stores e, a Start, as the run's first entry, or returns ErrTaken when the run has an entry already. Two
+	// callers that begin at once get one entry and one ErrTaken. It refuses any other kind with ErrNotStart.
+	Begin(ctx context.Context, assessment string, attempt int32, e Entry) (Entry, error)
 	// Entries returns the run's entries in the order of their IDs.
 	Entries(ctx context.Context, assessment string, attempt int32) ([]Entry, error)
 	// Submission returns the run's submission, nil while there is none.
@@ -85,6 +90,10 @@ const MaxOutputBytes = 4 << 20
 var (
 	// ErrTooLarge refuses an entry whose output is larger than MaxOutputBytes, or than the store takes.
 	ErrTooLarge = errors.New("the output is larger than the ledger takes")
+	// ErrTaken refuses a Begin when the run has its first entry.
+	ErrTaken = errors.New("the run has its first entry")
+	// ErrNotStart refuses a Begin of an entry that isn't a Start, the one kind that a run's first entry by name is.
+	ErrNotStart = errors.New("only a Start begins a run")
 	// ErrEnded refuses every entry of a run that has a submission, its last entry.
 	ErrEnded = errors.New("the run has ended: it has a submission already")
 	// ErrNoTime refuses an entry without its time, which the hub API server requires.

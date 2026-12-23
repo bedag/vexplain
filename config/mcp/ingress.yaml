@@ -1,7 +1,14 @@
 # An example, left out of kustomization.yaml: how a person's assistant reaches /mcp from outside the cluster. The caller
-# presents a Kubernetes token issued for the audience vexplain-mcp, and gets the read-only view of what its own
-# Kubernetes rights allow. vexplain-mcp serves HTTPS alone, so the controller must speak HTTPS to the Service and be
-# told so; the annotation below is ingress-nginx's. Use your own host name and ingress class.
+# presents a Kubernetes token issued for the audience vexplain-mcp, or one of an identity provider, and gets what its
+# own Kubernetes rights allow. vexplain-mcp serves HTTPS alone, so the controller must speak HTTPS to the Service and be
+# told so; the first annotation below is ingress-nginx's. Use your own host name and ingress class.
+#
+# With --authentication-config, a client finds where to sign in at the metadata beside /mcp, which it asks for without
+# a token: route the second path too, and give --external-url the URL of /mcp on this host.
+#
+# A client of an older protocol holds its request open while the person reads the question that vexplain-mcp asks
+# before it writes in their name, so /mcp needs a read timeout of at least ten minutes: ingress-nginx's default is 60
+# seconds, which the second annotation raises.
 #
 # apiVersion: networking.k8s.io/v1
 # kind: Ingress
@@ -10,6 +17,7 @@
 #   namespace: system
 #   annotations:
 #     nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+#     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
 # spec:
 #   ingressClassName: nginx
 #   tls:
@@ -21,6 +29,13 @@
 #     http:
 #       paths:
 #       - path: /mcp
+#         pathType: Exact
+#         backend:
+#           service:
+#             name: mcp
+#             port:
+#               name: https
+#       - path: /.well-known/oauth-protected-resource/mcp
 #         pathType: Exact
 #         backend:
 #           service:

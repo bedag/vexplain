@@ -37,7 +37,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/version"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
@@ -109,8 +112,10 @@ var _ = BeforeSuite(func() {
 	Expect(fleetv1alpha1.AddToScheme(scheme)).To(Succeed())
 	Expect(triagev1alpha1.AddToScheme(scheme)).To(Succeed())
 	var err error
-	k8s, err = localcluster.Connect(scheme)
+	var config *rest.Config
+	k8s, err = localcluster.Connect(scheme, func(c *rest.Config) { config = rest.CopyConfig(c) })
 	Expect(err).NotTo(HaveOccurred(), "the suite runs only on a local kind cluster with its own kubeconfig")
+	requireTheHubsKubernetes(config)
 
 	By("building the images of the manager, the API servers, vexplain-mcp, vexplain-agent, the advisories server and " +
 		"the built-in collectors, the vulnerabilities collector's with its database")
@@ -154,6 +159,22 @@ var _ = BeforeSuite(func() {
 	}
 	startStandIns()
 })
+
+// hubsKubernetes is the oldest Kubernetes that the hub runs on: the install's admission policy, which records who wrote
+// an Investigation or a Verdict, and vexplain-mcp's limited right to act for people come with it.
+var hubsKubernetes = version.MustParseGeneric("1.36.0")
+
+// requireTheHubsKubernetes fails before anything is built when the hub's cluster runs an older Kubernetes, whose
+// API server serves neither, and the install would fail on the policy.
+func requireTheHubsKubernetes(config *rest.Config) {
+	info, err := discovery.NewDiscoveryClientForConfigOrDie(config).ServerVersion()
+	Expect(err).NotTo(HaveOccurred())
+	running, err := version.ParseGeneric(info.GitVersion)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(running.AtLeast(hubsKubernetes)).To(BeTrue(), "the hub's kind cluster runs Kubernetes %s, and the hub needs "+
+		"%s or later: delete the cluster, and let a kind of v0.32 or later create it again", info.GitVersion,
+		hubsKubernetes)
+}
 
 // createTheRegistryLogin creates the login of the suite's registry in the hub's namespace, the scanner's, as an admin
 // provides one, which test/e2e/offline names in the scanner's adminPullSecrets. The registry asks for none, so a scan

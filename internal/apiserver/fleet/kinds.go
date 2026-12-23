@@ -228,6 +228,15 @@ func Kinds() []registry.Kind {
 						"only a Submission carries it"))
 				}
 			}
+			// The ledger's name is the lock between two agents that take a case at once, and only the first entry has it.
+			if _, ok := derived[v1alpha1.LabelStart]; !ok {
+				if _, ok := e.Labels[v1alpha1.LabelStart]; ok {
+					errs = append(errs, field.Forbidden(field.NewPath("metadata", "labels").Key(v1alpha1.LabelStart),
+						"only a Start carries it"))
+				}
+			} else if e.ID != "ev-1" {
+				errs = append(errs, field.Invalid(field.NewPath("id"), e.ID, "a Start is the run's first entry, ev-1"))
+			}
 			return errs
 		},
 		Columns: []registry.Column{

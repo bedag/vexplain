@@ -1,0 +1,9 @@
+# kustomize 5.8 gives the author's policy and its binding the install's prefix, but leaves the binding's policyName as
+# it was, which would bind nothing: this reference makes the name follow, here and in every install above.
+nameReference:
+- kind: MutatingAdmissionPolicy
+  group: admissionregistration.k8s.io
+  fieldSpecs:
+  - kind: MutatingAdmissionPolicyBinding
+    group: admissionregistration.k8s.io
+    path: spec/policyName

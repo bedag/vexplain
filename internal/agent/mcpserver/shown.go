@@ -29,15 +29,15 @@ import (
 	"github.com/bedag/vexplain/internal/agent/ledger"
 )
 
-// shown is an entry as a tool shows it: what it is, and an excerpt of its text. An excerpt that was cut has fewer
-// bytes than the text's total, and read_evidence reads on. Note says why nothing of an entry can be shown, so that
-// such an entry doesn't read as an empty record.
+// shown is an entry as a tool shows it: what it is, and an excerpt of its text, quoted for a person's agent. An
+// excerpt that was cut has fewer bytes than the text's total, and read_evidence reads on. Note says why nothing of an
+// entry can be shown, so that such an entry doesn't read as an empty record.
 type shown struct {
 	ID      string    `json:"id"`
 	Kind    string    `json:"kind"`
 	Stale   bool      `json:"stale"`
 	Record  *envelope `json:"record,omitempty"`
-	Excerpt string    `json:"excerpt"`
+	Excerpt any       `json:"excerpt"`
 	Bytes   int       `json:"bytes"`
 	Total   int       `json:"total"`
 	Note    string    `json:"note,omitempty"`
@@ -75,7 +75,8 @@ func (s *Server) show(r *run, e ledger.Entry, budget *int) shown {
 	text, err := s.text(e)
 	excerpt := excerptOf(text, 0, min(r.limits.ToolResultMaxTokens*4, *budget))
 	*budget -= len(excerpt)
-	out := shown{ID: e.ID, Kind: string(e.Kind), Stale: stale(e), Excerpt: string(excerpt), Bytes: len(excerpt), Total: len(text)}
+	out := shown{ID: e.ID, Kind: string(e.Kind), Stale: stale(e), Excerpt: r.others(string(excerpt)),
+		Bytes: len(excerpt), Total: len(text)}
 	if err != nil {
 		out.Note = err.Error()
 	}
@@ -83,6 +84,15 @@ func (s *Server) show(r *run, e ledger.Entry, budget *int) shown {
 		out.Record = envelopeOf(*e.Record, maxShownResources)
 	}
 	return out
+}
+
+// others returns v, text or data that others wrote, as the run's caller is shown it: as it is to a runner, and quoted
+// to a person's agent, which may do more than vexplain's own agent can, such as run commands.
+func (r *run) others(v any) any {
+	if r.interactive {
+		return quote(v)
+	}
+	return v
 }
 
 // excerptOf returns at most limit bytes of text from offset, cut at a line. A limit that holds no whole character

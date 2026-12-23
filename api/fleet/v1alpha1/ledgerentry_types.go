@@ -33,6 +33,8 @@ const (
 	LabelAttempt = "fleet.vexplain.bedag.ch/attempt"
 	// LabelSubmission is "true" on a Submission, and absent on every other entry.
 	LabelSubmission = "fleet.vexplain.bedag.ch/submission"
+	// LabelStart is "true" on a Start, and absent on every other entry.
+	LabelStart = "fleet.vexplain.bedag.ch/start"
 )
 
 // caseDigestLength is the length of the case's digest that ends an Assessment's name.
@@ -54,8 +56,8 @@ func caseDigest(assessment string) string {
 	return assessment[max(0, len(assessment)-caseDigestLength):]
 }
 
-// DerivedLabels returns the labels that e's fields give it: LabelAssessment, LabelAttempt, and LabelSubmission on a
-// Submission.
+// DerivedLabels returns the labels that e's fields give it: LabelAssessment, LabelAttempt, LabelSubmission on a
+// Submission and LabelStart on a Start.
 func (e LedgerEntry) DerivedLabels() map[string]string {
 	labels := map[string]string{
 		LabelAssessment: caseDigest(e.Assessment),
@@ -63,6 +65,9 @@ func (e LedgerEntry) DerivedLabels() map[string]string {
 	}
 	if e.EntryKind == LedgerEntrySubmission {
 		labels[LabelSubmission] = "true"
+	}
+	if e.EntryKind == LedgerEntryStart {
+		labels[LabelStart] = "true"
 	}
 	return labels
 }
@@ -91,6 +96,8 @@ const (
 	LedgerEntryContext LedgerEntryKind = "Context"
 	// LedgerEntrySubmission is the run's last entry: what the agent submitted.
 	LedgerEntrySubmission LedgerEntryKind = "Submission"
+	// LedgerEntryStart is the first entry of a run that a person's agent takes: who took it.
+	LedgerEntryStart LedgerEntryKind = "Start"
 )
 
 // CallResult says whether a call succeeded. It is an open enum: a later version may add a result.

@@ -16,8 +16,9 @@ limitations under the License.
 
 // Command triage serves the stand-ins of the end-to-end suite's triage specs, one per Deployment, over HTTPS with the
 // suite's certificate: a scripted model that speaks the OpenAI API (--serve=model), a foreign agent that serves A2A and
-// works a case through vexplain-mcp with the same scripts and no model (--serve=agent), and an MCP server with a tool
-// fetch that returns a canned advisory page (--serve=advisories). No stand-in calls anything outside the cluster.
+// works a case through vexplain-mcp with the same scripts and no model (--serve=agent), an MCP server with a tool
+// fetch that returns a canned advisory page (--serve=advisories), and an identity provider that signs a token for
+// whoever the suite names (--serve=idp). No stand-in calls anything outside the cluster.
 package main
 
 import (
@@ -42,7 +43,7 @@ import (
 const serveModel = "model"
 
 func main() {
-	serve := flag.String("serve", "", "What to serve: model, agent or advisories.")
+	serve := flag.String("serve", "", "What to serve: model, agent, advisories or idp.")
 	address := flag.String("bind-address", ":8443", "The address to serve HTTPS on.")
 	certFile := flag.String("tls-cert-file", "/etc/e2e/tls/tls.crt", "The serving certificate.")
 	keyFile := flag.String("tls-private-key-file", "/etc/e2e/tls/tls.key", "The serving certificate's key.")
@@ -62,8 +63,10 @@ func main() {
 		handler = newAgent(*tokenFile, *bundleFile, scriptsOf(*scriptsName))
 	case "advisories":
 		handler, err = newAdvisories(os.Getenv("AUTHORIZATION"))
+	case "idp":
+		handler, err = newIdP()
 	default:
-		err = fmt.Errorf("--serve %q is none of model, agent and advisories", *serve)
+		err = fmt.Errorf("--serve %q is none of model, agent, advisories and idp", *serve)
 	}
 	if err == nil {
 		mux := http.NewServeMux()

@@ -383,11 +383,18 @@ func TestAnAnswerThatOutlivesItsRunIsNotWritten(t *testing.T) {
 // vexplain's runner, and returns the response's body.
 func rawCall(t *testing.T, s *mcpservertest.Served, arguments string) string {
 	t.Helper()
-	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + fetchTool + `","arguments":` + arguments + `}}`
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + fetchTool + `","arguments":` + arguments +
+		`,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},` +
+		`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"v0"}}}}`
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.URL, strings.NewReader(body))
 	require.NoError(t, err)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
+	// The call is one of the protocol without sessions, as the SDK's client writes it; one that names no protocol is an
+	// older client's, which opens a session first.
+	request.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+	request.Header.Set("Mcp-Method", "tools/call")
+	request.Header.Set("Mcp-Name", fetchTool)
 	request.Header.Set("Authorization", "Bearer "+s.Token(t, mcpservertest.BuiltinRunner))
 	response, err := s.HTTP.Do(request)
 	require.NoError(t, err)

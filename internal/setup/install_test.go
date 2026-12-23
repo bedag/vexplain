@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -111,6 +112,8 @@ const (
 	installE2E = "../test/e2e/config"
 	// installOneNamespace puts both parts of the default install in one namespace, as an adopter may.
 	installOneNamespace = "../internal/setup/testdata/one-namespace"
+	// installOneNamespaceActsForPeople adds the component that lets vexplain-mcp act for people to that install.
+	installOneNamespaceActsForPeople = "../internal/setup/testdata/one-namespace-acts-for-people"
 	// installNamedCluster names the hub's cluster cluster-a, with the two patches that the guide shows.
 	installNamedCluster = "../internal/setup/testdata/named-cluster"
 	// hubName is the hub's ServiceAccount on a spoke, with the install's prefix.
@@ -127,15 +130,18 @@ const (
 	kindAPIService         = "APIService"
 	kindService            = "Service"
 	kindCRD                = "CustomResourceDefinition"
-	resourceSecrets        = "/secrets"
-	groupCoordination      = "coordination.k8s.io"
-	argBindAddress         = "--bind-address=:8443"
-	portHTTPS              = "https"
-	portMetrics            = "metrics"
-	resourceSARs           = "authorization.k8s.io/subjectaccessreviews"
-	resourceLeases         = "leases"
-	argSpoke               = "--mode=spoke"
-	argHub                 = "--mode=hub"
+	// kindAdmissionPolicy and kindAdmissionPolicyBinding are the author's policy and its binding.
+	kindAdmissionPolicy        = "MutatingAdmissionPolicy"
+	kindAdmissionPolicyBinding = "MutatingAdmissionPolicyBinding"
+	resourceSecrets            = "/secrets"
+	groupCoordination          = "coordination.k8s.io"
+	argBindAddress             = "--bind-address=:8443"
+	portHTTPS                  = "https"
+	portMetrics                = "metrics"
+	resourceSARs               = "authorization.k8s.io/subjectaccessreviews"
+	resourceLeases             = "leases"
+	argSpoke                   = "--mode=spoke"
+	argHub                     = "--mode=hub"
 )
 
 var readVerbs = []string{verbGet, verbList, verbWatch}
@@ -228,11 +234,11 @@ func namespaceOf(object map[string]any) string {
 
 // clusterScoped returns the kinds of an install that live in no namespace: the built-in kinds that it ships, and the
 // kinds of its CRDs of the scope Cluster. kustomize gives a namespace to a cluster-scoped custom kind too, which the
-// API server ignores.
+// API server ignores, and so to the author's admission policy and its binding, which kustomize doesn't know.
 func clusterScoped(t *testing.T, objects map[string]map[string]any) map[string]bool {
 	t.Helper()
 	scoped := map[string]bool{"Namespace": true, kindClusterRole: true, kindClusterRoleBinding: true,
-		kindCRD: true, kindAPIService: true}
+		kindCRD: true, kindAPIService: true, kindAdmissionPolicy: true, kindAdmissionPolicyBinding: true}
 	for key, object := range objects {
 		if strings.HasPrefix(key, kindCRD+"/") {
 			crd := as[apiextensionsv1.CustomResourceDefinition](t, object)
@@ -388,7 +394,8 @@ func TestEachInstallShipsTheCollectorsOfItsRole(t *testing.T) {
 // A binding names a ServiceAccount that the install creates. One that it doesn't create would give its rights to
 // whoever creates that account, in whatever namespace the name resolves to.
 func TestEveryBindingOfAnInstallNamesItsOwnServiceAccount(t *testing.T) {
-	for _, dir := range []string{installDefault, installHub, installSpoke, installOneNamespace} {
+	for _, dir := range []string{installDefault, installHub, installSpoke, installOneNamespace, installE2E,
+		installOneNamespaceActsForPeople} {
 		objects := render(t, dir)
 		accounts := map[string]bool{}
 		for key, object := range objects {
@@ -803,6 +810,11 @@ func TestTheManagersRoleKeepsOnlyTheAuthoritysBundleAmongTheConfigMaps(t *testin
 const (
 	// mcpName is vexplain-mcp's Deployment, Service, ServiceAccount and roles, with the install's prefix.
 	mcpName = "vexplain-mcp"
+	// actsForPeople is the ClusterRole and the binding of the component that lets vexplain-mcp act for people.
+	actsForPeople = "vexplain-mcp-acts-for-people"
+	// investigations and verdicts are the resources that people write through vexplain-mcp.
+	investigations = "investigations"
+	verdicts       = "verdicts"
 	// configMaps is the resource of the ConfigMaps.
 	configMaps = "configmaps"
 )
@@ -812,7 +824,7 @@ var cacheVerbs = []string{verbList, verbWatch}
 
 // What vexplain-mcp uses, by API group and resource. Cluster-wide: it reviews its callers' tokens and asks what a
 // person may read, gets the Assessment of a call, and lists Assessments and Verdicts for a person, from the API server
-// itself, reads the Playbooks, AgentProfiles, Investigations, MCPServers and the
+// itself, reads the Playbooks, Rules, Spokes, AgentProfiles, Investigations, MCPServers and the
 // OperatorConfig from its cache, keeps the MCPServers' status, lists a case's Results in the hub API server, reads
 // the hub's evidence and the collectors' heartbeats there, and writes and lists the ledger there. In the operator's namespace: the ConfigMaps of the
 // instructions and the Secrets of the MCP servers' headers, from its cache. It runs one replica without leader
@@ -826,13 +838,15 @@ var (
 		groupConfig + "/mcpservers/status":   {verbUpdate},
 		groupConfig + "/operatorconfigs":     cacheVerbs,
 		groupConfig + "/playbooks":           cacheVerbs,
+		groupConfig + "/rules":               cacheVerbs,
+		groupConfig + "/spokes":              cacheVerbs,
 		groupHub + "/" + heartbeats:          {verbGet, verbList, verbWatch},
 		groupHub + "/" + hubEvidences:        cacheVerbs,
 		groupHub + "/" + ledgerEntries:       {verbCreate, verbList},
 		groupHub + "/results":                {verbList},
 		groupTriage + "/assessments":         {verbGet, verbList},
 		groupTriage + "/investigations":      cacheVerbs,
-		groupTriage + "/verdicts":            {verbList},
+		groupTriage + "/verdicts":            {verbGet, verbList},
 	}
 	mcpNamespacedGrants = map[string][]string{
 		"/" + configMaps: cacheVerbs,
@@ -957,8 +971,14 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 			require.Contains(t, objects, role, "%s: %s binds a role that the install doesn't ship", dir, key)
 			bound = append(bound, role)
 		}
+		// The end-to-end suite's install adds the component that lets it act for people; no other install binds it.
+		want := []string{"ClusterRole/" + mcpName, "Role/" + mcpName}
+		if dir == installE2E {
+			want = append(want, kindClusterRole+"/"+actsForPeople)
+		}
 		slices.Sort(bound)
-		require.Equal(t, []string{"ClusterRole/" + mcpName, "Role/" + mcpName}, bound, dir)
+		slices.Sort(want)
+		require.Equal(t, want, bound, dir)
 		require.Equal(t, mcpGrants,
 			grantsOf(as[rbacv1.ClusterRole](t, objects["ClusterRole/"+mcpName]).Rules, func(rbacv1.PolicyRule) bool { return true }), dir)
 	}
@@ -970,6 +990,111 @@ func TestTheInstallsThatRunTheHubRunVexplainMCP(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, string(raw), "app.kubernetes.io/component: mcp", "a spoke ships %s", key)
 	}
+}
+
+// Every install of the hub records who wrote an Investigation or a Verdict, through one admission policy and its
+// binding. The policy does nothing when the binding names another, and nothing says so, so the binding names the policy
+// by the name that the install's prefix gives it. A spoke runs no triage plane, and its cluster may be older than the
+// policy's kind, so its install ships neither.
+func TestEveryHubInstallBindsTheAuthorPolicy(t *testing.T) {
+	for _, dir := range []string{installDefault, installHub, installE2E, installOneNamespace, installNamedCluster} {
+		objects := render(t, dir)
+		policies, bindings := kinds(objects, kindAdmissionPolicy), kinds(objects, kindAdmissionPolicyBinding)
+		require.Equal(t, []string{"vexplain-author"}, policies, dir)
+		require.Len(t, bindings, 1, dir)
+		binding := as[admissionregistrationv1.MutatingAdmissionPolicyBinding](t,
+			objects[kindAdmissionPolicyBinding+"/"+bindings[0]])
+		require.Equal(t, policies[0], binding.Spec.PolicyName, dir)
+	}
+	spoke := render(t, installSpoke)
+	require.Empty(t, kinds(spoke, kindAdmissionPolicy))
+	require.Empty(t, kinds(spoke, kindAdmissionPolicyBinding))
+}
+
+// The people's roles for writing ship with every install of the hub, under the install's prefix: an investigator
+// starts, stops and reads Investigations, a decider records, takes back and reads Verdicts, and neither holds more of
+// the triage group or anything else. A spoke's install ships neither.
+func TestTheHubInstallsShipThePeoplesRoles(t *testing.T) {
+	triage := []string{groupTriage}
+	want := map[string][]rbacv1.PolicyRule{
+		"vexplain-soc-investigator": {{APIGroups: triage, Resources: []string{investigations},
+			Verbs: []string{verbCreate, verbPatch, verbGet, verbList, verbWatch}}},
+		"vexplain-soc-decider": {{APIGroups: triage, Resources: []string{verdicts},
+			Verbs: []string{verbCreate, verbDelete, verbGet, verbList, verbWatch}}},
+	}
+	for _, dir := range []string{installDefault, installHub, installE2E, installOneNamespace, installNamedCluster} {
+		objects := render(t, dir)
+		for name, rules := range want {
+			require.Contains(t, objects, kindClusterRole+"/"+name, dir)
+			require.Equal(t, rules, as[rbacv1.ClusterRole](t, objects[kindClusterRole+"/"+name]).Rules, "%s: %s", dir, name)
+		}
+	}
+	spoke := render(t, installSpoke)
+	for name := range want {
+		require.NotContains(t, spoke, kindClusterRole+"/"+name)
+	}
+}
+
+// actsForPeopleFile is the component's ClusterRole, relative to config/rbac as rolesIn reads it.
+const actsForPeopleFile = "../components/mcp-acts-for-people/clusterrole.yaml"
+
+// vexplain-mcp writes Investigations and Verdicts only in a person's name. A right of its own would serve a request
+// that names nobody, so a mistake in its check would fail open: no role bound to its account, the component's
+// included, grants a write of either kind, and neither does a role in the files of config/mcp or of the component. The
+// component's own role holds the impersonation of a person or a ServiceAccount for the four requests alone.
+func TestNoRoleOfVexplainMCPWritesTriageKinds(t *testing.T) {
+	writes := []string{verbCreate, verbUpdate, verbPatch, verbDelete, "deletecollection", "*"}
+	requireNoWrite := func(where string, rules []rbacv1.PolicyRule) {
+		for _, rule := range rules {
+			if !slices.Contains(rule.APIGroups, groupTriage) && !slices.Contains(rule.APIGroups, "*") {
+				continue
+			}
+			for _, resource := range []string{investigations, verdicts, "*"} {
+				if slices.Contains(rule.Resources, resource) {
+					for _, verb := range rule.Verbs {
+						require.NotContains(t, writes, verb, "%s: %s on %s", where, verb, resource)
+					}
+				}
+			}
+		}
+	}
+
+	objects := render(t, installE2E)
+	account := rbacv1.Subject{Kind: kindServiceAccount, Name: mcpName, Namespace: hubNamespace}
+	var bound []string
+	for key, object := range objects {
+		if kind, _, _ := strings.Cut(key, "/"); kind != kindRoleBinding && kind != kindClusterRoleBinding {
+			continue
+		}
+		if binding := as[rbacv1.RoleBinding](t, object); slices.Contains(binding.Subjects, account) {
+			role := binding.RoleRef.Kind + "/" + binding.RoleRef.Name
+			require.Contains(t, objects, role, key)
+			requireNoWrite(role, as[rbacv1.ClusterRole](t, objects[role]).Rules)
+			bound = append(bound, role)
+		}
+	}
+	require.Contains(t, bound, kindClusterRole+"/"+actsForPeople)
+	for _, file := range []string{filepath.Join("..", "mcp", "role.yaml"), actsForPeopleFile} {
+		for name, role := range rolesIn(t, file) {
+			requireNoWrite(file+": "+name, role.Rules)
+		}
+	}
+
+	component := rolesIn(t, actsForPeopleFile)
+	require.Len(t, component, 1)
+	triage := []string{groupTriage}
+	require.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"users", "groups"},
+			Verbs: []string{"impersonate:user-info"}},
+		{APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"serviceaccounts"},
+			Verbs: []string{"impersonate:serviceaccount"}},
+		{APIGroups: triage, Resources: []string{investigations}, Verbs: []string{
+			"impersonate-on:user-info:create", "impersonate-on:user-info:patch",
+			"impersonate-on:serviceaccount:create", "impersonate-on:serviceaccount:patch"}},
+		{APIGroups: triage, Resources: []string{verdicts}, Verbs: []string{
+			"impersonate-on:user-info:create", "impersonate-on:user-info:delete",
+			"impersonate-on:serviceaccount:create", "impersonate-on:serviceaccount:delete"}},
+	}, component[kindClusterRole+"/"+actsForPeople].Rules)
 }
 
 // advisoriesName is the advisories server's Deployment, Service and ServiceAccount, with the install's prefix.
@@ -1746,12 +1871,12 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 		require.Equal(t, readVerbs, verbsOn(socHub, groupHub, resource), resource)
 	}
 	// The triage kinds are read, and nothing else of that group.
-	for _, resource := range []string{"investigations", "assessments", "verdicts"} {
+	for _, resource := range []string{investigations, "assessments", verdicts} {
 		require.Equal(t, readVerbs, verbsOn(socHub, groupTriage, resource), resource)
 	}
 	for _, rule := range socHub {
 		if slices.Contains(rule.APIGroups, groupTriage) {
-			require.ElementsMatch(t, []string{"investigations", "assessments", "verdicts"}, rule.Resources)
+			require.ElementsMatch(t, []string{investigations, "assessments", verdicts}, rule.Resources)
 		}
 	}
 	// The rows have no watch.

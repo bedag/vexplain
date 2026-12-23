@@ -1,0 +1,44 @@
+# The people's roles for writing, YAML as soc-reader is, since no code of vexplain holds them. vexplain binds neither:
+# an admin binds soc-investigator to the SOC in the namespace of its Investigations, and soc-decider to the SOC for the
+# cluster. Two roles keep who may spend tokens apart from who may decide. Through vexplain-mcp, a person writes with
+# these rights as themselves, once the component mcp-acts-for-people is in the install.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+  name: soc-investigator
+rules:
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - investigations
+  verbs:
+  - create
+  - patch
+  - get
+  - list
+  - watch
+---
+# A decider may take back a colleague's Verdict too, since the colleague may be away.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+  name: soc-decider
+rules:
+- apiGroups:
+  - triage.vexplain.bedag.ch
+  resources:
+  - verdicts
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - watch

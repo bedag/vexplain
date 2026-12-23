@@ -8,12 +8,14 @@ metadata:
     app.kubernetes.io/component: mcp
     app.kubernetes.io/managed-by: kustomize
 spec:
-  # vexplain-mcp keeps no state, and still runs as one process at a time: it lets one call of a run at a time through
-  # its gate and its tool with a lock of its process, so calls of one run that reach two processes at once aren't
-  # serialised, and a case or a record can then be written twice. So one replica, and a new pod starts only once the
-  # old one is gone, which leaves the agent's calls unanswered for the seconds between them.
+  # vexplain-mcp runs as one process at a time: it lets one call of a run at a time through its gate and its tool with a
+  # lock of its process, so calls of one run that reach two processes at once aren't serialised, and a case or a record
+  # can then be written twice. The sessions of clients of an older protocol live in the process's memory too, and
+  # another replica wouldn't know them. So one replica, and a new pod starts only once the old one is gone, which leaves
+  # the agent's calls unanswered for the seconds between them, and makes an older client open a new session.
   # shortcut: one replica that is recreated, until the calls of a run are serialised across replicas, with a lease per
-  # run in the Kubernetes API; then run more replicas and roll the updates.
+  # run in the Kubernetes API, and older clients' sessions are sticky to a replica or kept in a shared store; then run
+  # more replicas and roll the updates.
   replicas: 1
   strategy:
     type: Recreate

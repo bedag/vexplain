@@ -16,10 +16,11 @@ limitations under the License.
 
 // Package mcpserver is vexplain-mcp: the MCP server through which an agent does everything for a case. It serves the
 // case, reads the hub's evidence for it, records every step in the run's ledger and takes the agent's submission after
-// checking it. It also gives a person, or a person's assistant, a read-only view of what the caller's own Kubernetes
-// rights allow. An agent, which may be a foreign one, reaches evidence and ends a run through these tools alone, so every
-// tool checks its own call, and the server keeps no state: what it knows is in the Kubernetes API, the hub and the
-// ledger.
+// checking it. It also gives a person, or a person's assistant, a view of what the caller's own Kubernetes rights
+// allow, and starts and stops Investigations in the person's name once they said yes in their client. An agent, which
+// may be a foreign one, reaches evidence and ends a run through these tools alone, so every tool checks its own call.
+// What the server knows is in the Kubernetes API, the hub and the ledger, but for the sessions of clients of an older
+// protocol, which live in the process's memory.
 //
 // No error that a tool answers holds a secret, or the text of an error of the Kubernetes API or the hub: such an error
 // goes to the log, and the caller learns which step failed.
@@ -32,17 +33,24 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/ask"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/gateway"
 	"github.com/bedag/vexplain/internal/agent/identity"
@@ -77,6 +85,8 @@ type Options struct {
 	Ledger ledger.Ledger
 	// Evidence reads the hub's records and what its catalog says of their types.
 	Evidence evidence.Reader
+	// Collectors says which collectors are away. Without it, an answer says that it can't tell.
+	Collectors Collectors
 	// Forwarder serves the tools of MCP servers; nil for none.
 	Forwarder Forwarder
 	// Authorizer creates the SubjectAccessReviews with which the people's tools ask whether a caller may read what the
@@ -90,14 +100,27 @@ type Options struct {
 	OperatorNamespace string
 	// Clock gives every entry its time, and tells whether a run's deadline has passed.
 	Clock clock.PassiveClock
+	// Config is vexplain-mcp's own configuration of the Kubernetes API, from which it writes in a person's name, and
+	// Mapper maps the kinds that it writes, so that no write asks the API server's discovery. Without both, nothing
+	// is written.
+	Config *rest.Config
+	Mapper meta.RESTMapper
+	// InvestigationNamespace is where an Investigation goes that a call starts without naming a namespace; "" for none.
+	InvestigationNamespace string
 }
 
 // Server serves the case tools.
 type Server struct {
-	o      Options
-	tools  []tool
-	people []personTool
-	runs   runLocks
+	o     Options
+	tools []tool
+	// forPeople are the case tools as a person's agent is offered them, and taking the tools with which it takes and
+	// gives back a case.
+	forPeople []tool
+	people    []personTool
+	taking    []personTool
+	runs      runLocks
+	// asker asks a person before a tool writes in their name.
+	asker *ask.Asker
 }
 
 // runLocks lets one call of a run's runner at a time through the gate and its tool, so that what the gate saw of the ledger
@@ -117,9 +140,9 @@ type runLocks struct {
 // the lock is taken before the gate has said whose the case is. Keyed by the handle alone, a caller that names
 // another runner's case would wait behind that runner's calls, and learn from the wait that the case exists and is
 // being worked on, and its own calls would keep the runner waiting, up to the run's deadline. Every call that passes
-// the gate for a run has the same caller, the runner of the run's profile, so the calls that must not cross still
-// share a lock. What is left: two callers are both a run's runner only if the profile's runner is edited in the
-// middle of the run, and their calls then aren't serialised.
+// the gate for a run has the same caller, the runner of the run's profile or the person whose agent took the case, so
+// the calls that must not cross still share a lock. What is left: two callers are both a run's runner only if the
+// profile's runner is edited in the middle of the run, and their calls then aren't serialised.
 type runKey struct{ caller, handle string }
 
 // runLock is the lock of one run: a token that a call takes, and the calls that hold or wait for it, so that the lock
@@ -210,10 +233,17 @@ const (
 	reasonArg = `{"reason": {"type": "string", "maxLength": 32, "description": "The limit that ended the run. vexplain's own runner sets it, and no other caller's counts."}}`
 )
 
+// The descriptions of the submission tools, which a runner and a person's agent are offered alike.
+const (
+	describeProposal = "End the run with a proposal. It is checked first: a proposal that the check refuses comes " +
+		"back once with what it lacks."
+	describeNoVerdict = "End the run without a proposal, when the evidence can't settle the case."
+)
+
 // New returns the server over o.
 func New(o Options) *Server {
-	s := &Server{o: o}
-	s.tools = []tool{
+	s := &Server{o: o, asker: ask.NewAsker(o.Clock)}
+	reading := []tool{
 		newTool(toolGetCase, "Read the case: its finding, the counts of its results, the records that it includes, "+
 			"the instructions and the limits. Call it first.", schemaObject, s.getCase),
 		newTool(toolQueryEvidence, "Read the hub's records of a type that the case's playbook names, about the case's "+
@@ -221,17 +251,23 @@ func New(o Options) *Server {
 		newTool(toolSearchEvidence, "Search the records of a type that the run holds. Returns the paths and values "+
 			"that match, at most 50, each with its record's entry.", searchEvidenceArg, s.searchEvidence),
 		newTool(toolReadEvidence, "Read on in an entry that was cut.", readEvidenceArg, s.readEvidence),
-		newTool(toolSubmitProposal, "End the run with a proposal. It is checked first: a proposal that the check "+
-			"refuses comes back once with what it lacks.", string(proposal.Schema()), s.submitProposal, runnerArgs),
-		newTool(toolSubmitNoVerdict, "End the run without a proposal, when the evidence can't settle the case.",
-			string(proposal.NoVerdictSchema()), s.submitNoVerdict, runnerArgs, reasonArg),
 	}
+	s.tools = slices.Concat(reading, []tool{
+		newTool(toolSubmitProposal, describeProposal, string(proposal.Schema()), s.submitProposal, runnerArgs),
+		newTool(toolSubmitNoVerdict, describeNoVerdict, string(proposal.NoVerdictSchema()), s.submitNoVerdict,
+			runnerArgs, reasonArg)})
+	// vexplain sees neither the model of a person's agent nor what it took, so a person's agent is offered no field
+	// for them, nor one to name a limit of vexplain's own runner.
+	s.forPeople = slices.Concat(reading, []tool{
+		newTool(toolSubmitProposal, describeProposal, string(proposal.Schema()), s.submitProposal),
+		newTool(toolSubmitNoVerdict, describeNoVerdict, string(proposal.NoVerdictSchema()), s.submitNoVerdict)})
 	s.people = s.peopleTools()
-	started := make([]string, 0, len(s.tools)+len(s.people))
+	s.taking = s.takingTools()
+	started := make([]string, 0, len(s.tools)+len(s.people)+len(s.taking))
 	for _, t := range s.tools {
 		started = append(started, t.definition.Name)
 	}
-	for _, t := range s.people {
+	for _, t := range slices.Concat(s.people, s.taking) {
 		started = append(started, t.definition.Name)
 	}
 	metrics.StartTools("", started)
@@ -295,12 +331,60 @@ func withCase(schema []byte, more ...string) (json.RawMessage, error) {
 	return json.Marshal(object)
 }
 
-// Handler serves /mcp, stateless: every request carries a token for identity.AudienceMCP, which verify reviews. A
-// TokenReview returns no expiry, so a token without one is taken, and every request is reviewed anew.
-func (s *Server) Handler(verify auth.TokenVerifier) http.Handler {
-	served := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{Stateless: true})
+// Metadata is what a client that comes without a token is told, so that it can find where to sign in.
+type Metadata struct {
+	// Resource is the URL of /mcp as people reach it. The metadata's own URL is built from its origin.
+	Resource string
+	// Issuers are the authorization servers that a client may sign in at.
+	Issuers []string
+	// Scopes are what a client is told to ask for. They are advice: no token is refused for lacking one.
+	Scopes []string
+}
+
+// metadataPath is where the metadata of /mcp is served: the well-known path with the resource's own path after it.
+const metadataPath = "/.well-known/oauth-protected-resource/mcp"
+
+// statelessProtocol is the first protocol of MCP without sessions, in which a server can ask a person within a call.
+const statelessProtocol = "2026-07-28"
+
+// idleSession is how long a session of an older client lives without a request. A restart ends every session, and the
+// client opens a new one.
+const idleSession = time.Hour
+
+// Handler serves /mcp: every request carries a token for identity.AudienceMCP, which verify reviews. A TokenReview
+// returns no expiry, so a token without one is taken, and every request is reviewed anew. A client of statelessProtocol
+// or later is served without a session; any other gets one, which belongs to the caller who opened it, so that the
+// library can ask a person in the older form. With metadata, a refusal names where the metadata is, and the metadata
+// is served to anybody; without it, neither is.
+func (s *Server) Handler(verify auth.TokenVerifier, metadata *Metadata) http.Handler {
+	stateless := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{Stateless: true})
+	sessions := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{SessionTimeout: idleSession})
+	served := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Versions are dates, which compare as text. An older client's initialize names no version at all.
+		if r.Header.Get("Mcp-Protocol-Version") >= statelessProtocol {
+			stateless.ServeHTTP(w, r)
+			return
+		}
+		sessions.ServeHTTP(w, r)
+	})
+	options := &auth.RequireBearerTokenOptions{AllowMissingExpiration: true}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(served))
+	if metadata != nil {
+		resource, err := url.Parse(metadata.Resource)
+		if err != nil {
+			// The flags are checked before this, so a bad URL is a bug of the caller.
+			panic(fmt.Sprintf("the resource %q is no URL: %v", metadata.Resource, err))
+		}
+		options.ResourceMetadataURL = resource.Scheme + "://" + resource.Host + metadataPath
+		// No method in the pattern: the handler answers a browser's preflight (OPTIONS) and refuses the rest itself.
+		mux.Handle(metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+			Resource:               metadata.Resource,
+			AuthorizationServers:   metadata.Issuers,
+			ScopesSupported:        metadata.Scopes,
+			BearerMethodsSupported: []string{"header"},
+		}))
+	}
+	mux.Handle("/mcp", auth.RequireBearerToken(verify, options)(served))
 	return mux
 }
 
@@ -324,10 +408,11 @@ Lookups are by whole values: a name, a digest, a CVE's ID. A part of a value fin
 	`more than a client shows says how many it left out, in left, and, where a tool can, how to read on.`
 
 // serverFor returns the MCP server of one request: the case tools and the tools of MCP servers for a caller that is a
-// runner, the people's view for any other caller, and no tool at all when who the caller is can't be told.
+// runner, the people's view for any other caller, with the tools to work a case while a profile leaves its cases to
+// people's agents, and no tool at all when who the caller is can't be told.
 func (s *Server) serverFor(request *http.Request) *mcp.Server {
-	// The capability is stated, so that a caller without tools gets an empty list and no error. A stateless server
-	// can't tell anybody that its list changed.
+	// The capability is stated, so that a caller without tools gets an empty list and no error. The list never
+	// changes within a session, since a session is its opener's.
 	server := mcp.NewServer(&mcp.Implementation{Name: identity.AudienceMCP, Version: prompt.ContractVersion},
 		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 			Instructions: serverInstructions})
@@ -342,19 +427,79 @@ func (s *Server) serverFor(request *http.Request) *mcp.Server {
 		logf.FromContext(request.Context()).Error(err, "Could not list the AgentProfiles, so a caller gets no tools")
 		return server
 	case !isRunner:
-		s.addPeople(server, info)
+		s.addPeople(server, s.people)
+		s.addCaseWork(request.Context(), server)
 		return server
 	}
-	caller := info.UserID
-	for _, t := range s.tools {
-		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return s.call(ctx, caller, t, call.Params.Arguments), nil
-		})
-	}
+	s.addCaseTools(server, s.tools)
 	if s.o.Forwarder != nil {
-		server.AddReceivingMiddleware(s.forwarding(caller))
+		server.AddReceivingMiddleware(s.forwarding(namesOf(s.tools), false))
 	}
 	return server
+}
+
+// addCaseTools gives the server the case tools, each for the caller that its call's token names.
+func (s *Server) addCaseTools(server *mcp.Server, tools []tool) {
+	for _, t := range tools {
+		server.AddTool(t.definition, func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			who, ok := callerOf(call.Extra)
+			if !ok {
+				return s.result(ctx, nil, errNoCaller), nil
+			}
+			return s.call(ctx, who, t, call.Params.Arguments), nil
+		})
+	}
+}
+
+// addCaseWork gives a person's server the case tools, take_case and return_case, and the tools of the MCP servers of
+// the Interactive profiles, while such a profile exists and the server can ask what the person may do: the gate asks
+// both rights that working a case takes at every call.
+func (s *Server) addCaseWork(ctx context.Context, server *mcp.Server) {
+	if s.o.Authorizer == nil {
+		return
+	}
+	var profiles configv1alpha1.AgentProfileList
+	if err := s.o.Client.List(ctx, &profiles); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list the AgentProfiles, so a person gets no tool to work a case")
+		return
+	}
+	if !slices.ContainsFunc(profiles.Items, func(p configv1alpha1.AgentProfile) bool {
+		return p.Spec.Runner.Type == configv1alpha1.RunnerInteractive
+	}) {
+		return
+	}
+	s.addCaseTools(server, s.forPeople)
+	s.addPeople(server, s.taking)
+	if s.o.Forwarder != nil {
+		served := namesOf(s.forPeople)
+		for _, t := range slices.Concat(s.people, s.taking) {
+			served = append(served, t.definition.Name)
+		}
+		server.AddReceivingMiddleware(s.forwarding(served, true))
+	}
+}
+
+// namesOf returns the names of the tools.
+func namesOf(tools []tool) []string {
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		names = append(names, t.definition.Name)
+	}
+	return names
+}
+
+// errNoCaller refuses a call whose request names nobody.
+var errNoCaller = gateway.Refuse("the call names no caller")
+
+// callerOf returns who made a request, as its own token says. A session's context keeps its first request's token,
+// and a renewed token may hold other groups, so the caller is never taken from the context.
+func callerOf(extra *mcp.RequestExtra) (identity.Caller, bool) {
+	if extra == nil || extra.TokenInfo == nil || extra.TokenInfo.UserID == "" {
+		return identity.Caller{}, false
+	}
+	who := identity.Caller{Name: extra.TokenInfo.UserID}
+	who.Groups, _ = extra.TokenInfo.Extra["groups"].([]string)
+	return who, true
 }
 
 // runner says whether the caller is a runner: vexplain's own, or the agent of any AgentProfile. It is an error when the
@@ -386,8 +531,8 @@ var errArguments = gateway.Refuse("the arguments hold a number that is too large
 const maxErrorLength = 4096
 
 // call answers one call of a case tool.
-func (s *Server) call(ctx context.Context, caller string, t tool, arguments json.RawMessage) *mcp.CallToolResult {
-	answer, err := s.answer(ctx, caller, t, arguments)
+func (s *Server) call(ctx context.Context, who identity.Caller, t tool, arguments json.RawMessage) *mcp.CallToolResult {
+	answer, err := s.answer(ctx, who, t, arguments)
 	count("", t.definition.Name, err)
 	return s.result(ctx, answer, err)
 }
@@ -441,7 +586,7 @@ func checked(schema *jsonschema.Schema, tool string, arguments json.RawMessage) 
 
 // answer checks the arguments against the tool's schema, then the call at the gate, and only then runs the tool. One
 // call of a run is at the gate or in its tool at a time.
-func (s *Server) answer(ctx context.Context, caller string, t tool, arguments json.RawMessage) (any, error) {
+func (s *Server) answer(ctx context.Context, who identity.Caller, t tool, arguments json.RawMessage) (any, error) {
 	arguments, err := checked(t.schema, t.definition.Name, arguments)
 	if err != nil {
 		return nil, err
@@ -452,7 +597,7 @@ func (s *Server) answer(ctx context.Context, caller string, t tool, arguments js
 	if err := json.Unmarshal(arguments, &named); err != nil {
 		return nil, errArguments
 	}
-	r, unlock, err := s.gated(ctx, caller, named.Case)
+	r, unlock, err := s.gated(ctx, who, named.Case)
 	if err != nil {
 		return nil, err
 	}

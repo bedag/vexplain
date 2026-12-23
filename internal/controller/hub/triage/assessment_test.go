@@ -36,8 +36,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	testingclock "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
@@ -798,8 +800,11 @@ type runs struct {
 	inv        *triagev1alpha1.Investigation
 }
 
-// runUID is the UID of the Assessment of newRuns.
-const runUID = "c0ffee00-0000-4000-8000-000000000003"
+// runUID is the UID of the Assessment of newRuns, and runInvestigationUID that of its Investigation.
+const (
+	runUID              = "c0ffee00-0000-4000-8000-000000000003"
+	runInvestigationUID = "5b0c1f8e-0000-4000-8000-000000000002"
+)
 
 // handle returns the handle of the attempt of the Assessment of newRuns.
 func (r *runs) handle(attempt int32) string { return cases.Handle(r.name, runUID, attempt) }
@@ -830,12 +835,12 @@ func newRuns(t *testing.T, status func(inv *triagev1alpha1.Investigation, now ti
 	r := &runs{ledger: ledger.NewMemory(), runner: &fakeRunner{}, clock: testingclock.NewFakeClock(time.Now()),
 		inv: investigationOf()}
 	r.runner.reset()
-	r.inv.UID = "5b0c1f8e-0000-4000-8000-000000000002"
+	r.inv.UID = runInvestigationUID
 	subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "a"}
 	r.name = triagev1alpha1.CaseName(playbookName, subject, nil)
 	a := &triagev1alpha1.Assessment{
 		ObjectMeta: metav1.ObjectMeta{Name: r.name, UID: runUID, Labels: map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
-			Finalizers: []string{"triage.vexplain.bedag.ch/ledger"}},
+			Finalizers: []string{ledgerFinalizer}},
 		Spec:   triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName}, Subject: subject},
 		Status: status(r.inv, r.clock.Now()),
 	}
@@ -1062,6 +1067,63 @@ func TestAJudgedCaseGetsTheLabelOfItsStatus(t *testing.T) {
 	require.Equal(t, triagev1alpha1.OutcomeLabelNoVerdict, r.get(t).Labels[triagev1alpha1.LabelOutcome])
 }
 
+// With room for one case among three waiting ones, the one with the most warn resources goes first, and the hub is
+// asked for the waiting subjects' results alone: not for a subject that no case waits on.
+func TestTheQueuesOrderReadsTheWaitingSubjectsAlone(t *testing.T) {
+	var seen []string
+	warns := map[string]int{"a": 1, "b": 3, "c": 2, "d": 5}
+	r := newRuns(t, queuedBy, func(s *runsSetup) {
+		s.profile = agentProfile("default", 1, 60)
+		inv := &triagev1alpha1.Investigation{ObjectMeta: metav1.ObjectMeta{Namespace: "soc", Name: "look",
+			UID: runInvestigationUID}}
+		for _, name := range []string{"b", "c"} {
+			subject := triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: name}
+			s.objects = append(s.objects, &triagev1alpha1.Assessment{
+				ObjectMeta: metav1.ObjectMeta{Name: triagev1alpha1.CaseName(playbookName, subject, nil), UID: types.UID("uid-" + name),
+					Labels:     map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
+					Finalizers: []string{ledgerFinalizer}},
+				Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName},
+					Subject: subject},
+				Status: queuedBy(inv, time.Time{}),
+			})
+		}
+		for image, n := range warns {
+			for i := range n {
+				res := resultOf(playbookName, imageRef(image), nil, workload(image+strconv.Itoa(i)), warn)
+				res.Name, res.Labels = fleetv1alpha1.ResultName(res.Playbook, res.Subject, res.Finding, res.Resource),
+					res.DerivedLabels()
+				s.objects = append(s.objects, &res)
+			}
+		}
+		s.funcs.List = func(ctx context.Context, c client.WithWatch, l client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := l.(*fleetv1alpha1.ResultList); ok {
+				seen = append(seen, new(client.ListOptions).ApplyOptions(opts).LabelSelector.String())
+			}
+			return c.List(ctx, l, opts...)
+		}
+	})
+
+	r.reconcile(t)
+
+	var list triagev1alpha1.AssessmentList
+	require.NoError(t, r.c.List(t.Context(), &list))
+	running := []string{}
+	for _, a := range list.Items {
+		if ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady); ready != nil &&
+			ready.Reason == triagev1alpha1.ReasonRunning {
+			running = append(running, a.Spec.Subject.Name)
+		}
+	}
+	require.Equal(t, []string{"b"}, running)
+	require.Len(t, seen, 3)
+	for _, subject := range []string{"a", "b", "c"} {
+		require.Contains(t, seen, labels.SelectorFromSet(labels.Set{
+			fleetv1alpha1.LabelPlaybook: playbookName, fleetv1alpha1.LabelSubject: imageRef(subject).LabelValue(),
+			fleetv1alpha1.LabelFinding: fleetv1alpha1.FindingNone,
+		}).String())
+	}
+}
+
 // failingLedger is a ledger whose reads of a submission fail with err.
 type failingLedger struct {
 	ledger.Ledger
@@ -1253,7 +1315,7 @@ func TestARunningCaseBeingDeletedKeepsItsPlace(t *testing.T) {
 		s.objects = append(s.objects, &triagev1alpha1.Assessment{
 			ObjectMeta: metav1.ObjectMeta{Name: playbookName + "-" + strings.Repeat("1", 40),
 				Labels:     map[string]string{triagev1alpha1.LabelPlaybook: playbookName},
-				Finalizers: []string{"triage.vexplain.bedag.ch/ledger"}, DeletionTimestamp: &metav1.Time{Time: time.Now()}},
+				Finalizers: []string{ledgerFinalizer}, DeletionTimestamp: &metav1.Time{Time: time.Now()}},
 			Spec: triagev1alpha1.AssessmentSpec{PlaybookRef: triagev1alpha1.PlaybookReference{Name: playbookName},
 				Subject: triagev1alpha1.Subject{Group: subjectGroup, Kind: subjectKind, Name: "going"}},
 			Status: runStatus("default", investigationOf(), time.Now()),

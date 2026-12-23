@@ -20,6 +20,7 @@ package ledgertest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -60,6 +61,11 @@ func Run(t *testing.T, open func(t *testing.T) func() ledger.Ledger) {
 		name string
 		test func(t *testing.T, newLedger func() ledger.Ledger)
 	}{
+		{"BeginWritesTheFirstEntryOnce", beginWritesTheFirstEntryOnce},
+		{"BeginAfterAppendIsTaken", beginAfterAppendIsTaken},
+		{"AppendAfterBeginFollowsTheStart", appendAfterBeginFollowsTheStart},
+		{"BeginRefusesWhatAppendRefuses", beginRefusesWhatAppendRefuses},
+		{"BeginTakesOnlyAStart", beginTakesOnlyAStart},
 		{"AppendNumbersEntriesFromOne", appendNumbersEntriesFromOne},
 		{"EntriesFollowTheirNumbersPastNine", entriesFollowTheirNumbersPastNine},
 		{"ParallelAppendsGetDistinctIDs", parallelAppendsGetDistinctIDs},
@@ -366,4 +372,105 @@ func entriesShareNothingWithTheLedger(t *testing.T, newLedger func() ledger.Ledg
 	after, err := l.Entries(t.Context(), Assessment, 1)
 	require.NoError(t, err)
 	require.Equal(t, []ledger.Entry{want}, after)
+}
+
+// start returns the entry that begins a person's run.
+func start() ledger.Entry {
+	return ledger.Entry{
+		Kind: fleetv1alpha1.LedgerEntryStart, Tool: "take_case", OK: true,
+		Output: []byte(`{"person":"jane","client":"agent-a"}`), Time: at(1),
+	}
+}
+
+func beginWritesTheFirstEntryOnce(t *testing.T, newLedger func() ledger.Ledger) {
+	replicas := []ledger.Ledger{newLedger(), newLedger()}
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		begun []ledger.Entry
+		taken int
+	)
+	for i := range 2 {
+		wg.Go(func() {
+			e, err := replicas[i].Begin(t.Context(), Assessment, 1, start())
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				begun = append(begun, e)
+			case errors.Is(err, ledger.ErrTaken):
+				taken++
+			default:
+				t.Errorf("Begin: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	require.Len(t, begun, 1)
+	require.Equal(t, 1, taken)
+	require.Equal(t, first, begun[0].ID)
+	entries, err := replicas[0].Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, fleetv1alpha1.LedgerEntryStart, entries[0].Kind)
+}
+
+func beginAfterAppendIsTaken(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	_, err := l.Append(t.Context(), Assessment, 1, toolResult("search_evidence", "a"))
+	require.NoError(t, err)
+	_, err = l.Begin(t.Context(), Assessment, 1, start())
+	require.ErrorIs(t, err, ledger.ErrTaken)
+	// Another attempt has a run of its own.
+	_, err = l.Begin(t.Context(), Assessment, 2, start())
+	require.NoError(t, err)
+}
+
+// appendAfterBeginFollowsTheStart: an entry appended after a Begin is ev-2, and Entries and the submission read the
+// Start as the run's first entry.
+func appendAfterBeginFollowsTheStart(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	_, err := l.Begin(t.Context(), Assessment, 1, start())
+	require.NoError(t, err)
+	appended, err := l.Append(t.Context(), Assessment, 1, toolResult("search_evidence", "a"))
+	require.NoError(t, err)
+	require.Equal(t, "ev-2", appended.ID)
+	submitted, err := l.Append(t.Context(), Assessment, 1, ledger.Entry{Kind: fleetv1alpha1.LedgerEntrySubmission,
+		Tool: "return_case", OK: true, Output: []byte(`{"returned":true}`), Time: at(2)})
+	require.NoError(t, err)
+	require.Equal(t, "ev-3", submitted.ID)
+
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+	require.Equal(t, "ev-1", entries[0].ID)
+	require.Equal(t, fleetv1alpha1.LedgerEntryStart, entries[0].Kind)
+	require.Equal(t, "ev-2", entries[1].ID)
+	submission, err := l.Submission(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Equal(t, &ledger.Submission{Returned: true}, submission)
+}
+
+func beginRefusesWhatAppendRefuses(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	untimed := start()
+	untimed.Time = time.Time{}
+	_, err := l.Begin(t.Context(), Assessment, 1, untimed)
+	require.ErrorIs(t, err, ledger.ErrNoTime)
+	large := start()
+	large.Output = []byte(strings.Repeat("a", ledger.MaxOutputBytes+1))
+	_, err = l.Begin(t.Context(), Assessment, 1, large)
+	require.ErrorIs(t, err, ledger.ErrTooLarge)
+	// Neither took the run.
+	_, err = l.Begin(t.Context(), Assessment, 1, start())
+	require.NoError(t, err)
+}
+
+func beginTakesOnlyAStart(t *testing.T, newLedger func() ledger.Ledger) {
+	l := newLedger()
+	_, err := l.Begin(t.Context(), Assessment, 1, toolResult("get_case", "1"))
+	require.ErrorIs(t, err, ledger.ErrNotStart)
+	entries, err := l.Entries(t.Context(), Assessment, 1)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }

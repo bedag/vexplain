@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -28,6 +29,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/utils/clock"
@@ -54,6 +56,9 @@ type Hub struct {
 	mu sync.Mutex
 	// marks holds, by catalog entry and type, what the declaration's schema of the type marks.
 	marks map[string]map[string]evidenceschema.Marks
+	// names holds, by catalog entry and type, the path of the field that the declaration's schema marks as the
+	// subject's name.
+	names map[string]map[string][]string
 	// held holds, by heartbeat, the names of the catalog entries that it gave last.
 	held map[string][]string
 	// builtIn holds, by type, what the SDK's schema of the type marks, once read.
@@ -67,7 +72,7 @@ var _ Reader = (*Hub)(nil)
 // NewHub returns a Hub that reads the hub API server through hub, and tells a record's freshness by clk.
 func NewHub(hub client.WithWatch, clk clock.PassiveClock) *Hub {
 	return &Hub{hub: hub, clock: clk, catalog: catalog.New(), marks: map[string]map[string]evidenceschema.Marks{},
-		held: map[string][]string{}, builtIn: map[string]evidenceschema.Marks{}}
+		names: map[string]map[string][]string{}, held: map[string][]string{}, builtIn: map[string]evidenceschema.Marks{}}
 }
 
 // NeedLeaderElection says that a Hub runs on every replica, since every replica of vexplain-mcp serves, unless it tells
@@ -162,27 +167,33 @@ func (h *Hub) beat(obj any) {
 	entries := catalog.HeartbeatsOf(b)
 	names := make([]string, len(entries))
 	byEntry := make(map[string]map[string]evidenceschema.Marks, len(entries))
+	namesByEntry := make(map[string]map[string][]string, len(entries))
 	for i, e := range entries {
 		names[i] = e.Name
 		byType := make(map[string]evidenceschema.Marks, len(e.Declaration.Types))
+		named := map[string][]string{}
 		for _, t := range e.Declaration.Types {
 			if len(t.Schema) > 0 {
 				byType[t.Type] = evidenceschema.MarksIn(t.Schema)
+				if segs := subjectNameIn(t.Schema, byType[t.Type]); segs != nil {
+					named[t.Type] = segs
+				}
 			}
 		}
-		byEntry[e.Name] = byType
+		byEntry[e.Name], namesByEntry[e.Name] = byType, named
 	}
 	// The marks and the catalog change under one lock, so that Type never sees a type served without its marks.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.clock.Now()
 	for _, e := range entries {
-		h.marks[e.Name] = byEntry[e.Name]
+		h.marks[e.Name], h.names[e.Name] = byEntry[e.Name], namesByEntry[e.Name]
 		h.catalog.Put(e, now)
 	}
 	for _, name := range h.held[b.Name] {
 		if !slices.Contains(names, name) {
 			delete(h.marks, name)
+			delete(h.names, name)
 			h.catalog.Delete(name, now)
 		}
 	}
@@ -195,6 +206,7 @@ func (h *Hub) forget(name string) {
 	defer h.mu.Unlock()
 	for _, entry := range h.held[name] {
 		delete(h.marks, entry)
+		delete(h.names, entry)
 		h.catalog.Delete(entry, h.clock.Now())
 	}
 	delete(h.held, name)
@@ -351,7 +363,82 @@ func (h *Hub) Type(evidenceType string) (Type, bool, error) {
 		return Type{}, false, nil
 	}
 	m := h.marksOf(evidenceType)
-	return Type{Subjects: t.Subjects, Withheld: m.Withheld, Details: m.Details}, true, nil
+	return Type{Subjects: t.Subjects, Withheld: m.Withheld, Details: m.Details, SubjectName: h.nameOf(evidenceType)},
+		true, nil
+}
+
+// Namers returns, by type, the path of the field that names a subject of the kind, for each type that the catalog
+// serves about the kind and whose schema marks one. Its error is ErrNotSynced until the Hub holds every heartbeat.
+func (h *Hub) Namers(kind schema.GroupKind) (map[string][]string, error) {
+	if !h.synced.Load() {
+		return nil, ErrNotSynced
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.catalog.Tick(h.clock.Now())
+	out := map[string][]string{}
+	for _, byType := range h.names {
+		for evidenceType := range byType {
+			if t, ok := h.catalog.Type(evidenceType); ok && slices.Contains(t.Subjects, kind) {
+				out[evidenceType] = h.nameOf(evidenceType)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Absences returns the collectors that declare one of the types and whose heartbeat is stale now. Its error is
+// ErrNotSynced until the Hub holds every heartbeat, since a collector that its heartbeats don't show yet could be away.
+func (h *Hub) Absences(types []string) ([]catalog.Absence, error) {
+	if !h.synced.Load() {
+		return nil, ErrNotSynced
+	}
+	return h.catalog.Absences(types, h.clock.Now()), nil
+}
+
+// Clusters returns the clusters that a heartbeat comes from. Its error is ErrNotSynced until the Hub holds every
+// heartbeat.
+func (h *Hub) Clusters() ([]string, error) {
+	if !h.synced.Load() {
+		return nil, ErrNotSynced
+	}
+	return h.catalog.Clusters(), nil
+}
+
+// TypesAbout returns the types that some collector declares about the kind; none until the Hub holds every heartbeat,
+// which Absences says.
+func (h *Hub) TypesAbout(kind schema.GroupKind) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.catalog.Tick(h.clock.Now())
+	return h.catalog.TypesAbout(kind)
+}
+
+// nameOf returns the path of the field that names the subject of evidenceType, as the first declaration of it by its
+// entry's name marks it, so that the answer never flaps between two declarations; nil when none marks one. h.mu is
+// held.
+func (h *Hub) nameOf(evidenceType string) []string {
+	for _, entry := range slices.Sorted(maps.Keys(h.names)) {
+		if segs, ok := h.names[entry][evidenceType]; ok {
+			return segs
+		}
+	}
+	return nil
+}
+
+// subjectNameIn returns the path of the field that the schema marks as the subject's name, nil without one or when
+// the schema makes no table.
+func subjectNameIn(raw []byte, marks evidenceschema.Marks) []string {
+	table, err := evidenceschema.TableOf([][]byte{raw}, marks)
+	if err != nil || table.SubjectName == "" {
+		return nil
+	}
+	for _, f := range table.Lists[0].Fields {
+		if f.Path == table.SubjectName {
+			return f.Segs
+		}
+	}
+	return nil
 }
 
 // marksOf returns what the SDK's schema of evidenceType marks and what the schema of each declaration of it that the

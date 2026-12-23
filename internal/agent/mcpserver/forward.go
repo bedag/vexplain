@@ -34,6 +34,7 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/gateway"
+	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/ledger"
 )
 
@@ -58,24 +59,28 @@ const recordTimeout = 15 * time.Second
 // readTheAllowedTools is the step that failed when the MCPServers that a profile names can't be read.
 const readTheAllowedTools = "read which tools of MCP servers the profile allows"
 
-// forwarding returns the middleware that serves the tools of MCP servers to the caller, a runner: tools/list names
-// them after the case tools, and a call of a tool that is no case tool is forwarded. They are no tools of the SDK's
-// server, which is made anew for every request: to add them there, every request would ask every MCP server for its
-// tools, which only a list of them needs.
-func (s *Server) forwarding(caller string) mcp.Middleware {
+// forwarding returns the middleware that serves the tools of MCP servers to the caller of each request, a runner or,
+// with person, a person: tools/list names them after the tools that the server serves, and a call of any other tool
+// is forwarded. They are no tools of the SDK's server, which is made anew for every request or session: to add them
+// there, each would ask every MCP server for its tools, which only a list of them needs.
+func (s *Server) forwarding(served []string, person bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			who, known := callerOf(request.GetExtra())
 			switch method {
 			case methodListTools:
 				result, err := next(ctx, method, request)
-				if listed, isList := result.(*mcp.ListToolsResult); isList && err == nil {
-					listed.Tools = append(listed.Tools, s.forwardedTools(ctx, caller)...)
+				if listed, isList := result.(*mcp.ListToolsResult); isList && err == nil && known {
+					listed.Tools = append(listed.Tools, s.forwardedTools(ctx, who.Name, person)...)
 				}
 				return result, err
 			case methodCallTool:
 				params, isCall := request.GetParams().(*mcp.CallToolParamsRaw)
-				if isCall && !slices.ContainsFunc(s.tools, func(t tool) bool { return t.definition.Name == params.Name }) {
-					answer, err := s.forward(ctx, caller, params.Name, params.Arguments)
+				if isCall && !slices.Contains(served, params.Name) {
+					if !known {
+						return s.result(ctx, nil, errNoCaller), nil
+					}
+					answer, err := s.forward(ctx, who, params.Name, params.Arguments)
 					return s.result(ctx, answer, err), nil
 				}
 			}
@@ -84,20 +89,22 @@ func (s *Server) forwarding(caller string) mcp.Middleware {
 	}
 }
 
-// forwardedTools returns the tools of the MCP servers of every AgentProfile whose runner the caller is, each once,
-// with the case added to its arguments. Which of them a case may use is its own profile's to say, and get_case says
-// it. A tool whose schema can't take the case, as one with an argument named case of its own, is left out and
-// logged, since it couldn't be called. The case tools are served whatever the MCP servers do.
-func (s *Server) forwardedTools(ctx context.Context, caller string) []*mcp.Tool {
+// forwardedTools returns the tools of the MCP servers of every AgentProfile whose runner the caller is, or for a
+// person of every Interactive one, each once, with the case added to its arguments. Which of them a case may use is
+// its own profile's to say, and get_case says it. A tool whose schema can't take the case, as one with an argument
+// named case of its own, is left out and logged, since it couldn't be called. The case tools are served whatever the
+// MCP servers do.
+func (s *Server) forwardedTools(ctx context.Context, caller string, person bool) []*mcp.Tool {
 	log := logf.FromContext(ctx)
 	var list configv1alpha1.AgentProfileList
 	if err := s.o.Client.List(ctx, &list); err != nil {
-		log.Error(err, "Could not list the AgentProfiles, so a runner is listed no tool of an MCP server")
+		log.Error(err, "Could not list the AgentProfiles, so a caller is listed no tool of an MCP server")
 		return nil
 	}
 	var profiles []*configv1alpha1.AgentProfile
 	for i := range list.Items {
-		if runnerOf(&list.Items[i], s.o.BuiltinRunner) == caller {
+		if person && list.Items[i].Spec.Runner.Type == configv1alpha1.RunnerInteractive ||
+			!person && runnerOf(&list.Items[i], s.o.BuiltinRunner) == caller {
 			profiles = append(profiles, &list.Items[i])
 		}
 	}
@@ -106,7 +113,7 @@ func (s *Server) forwardedTools(ctx context.Context, caller string) []*mcp.Tool 
 	}
 	offered, err := s.o.Forwarder.Tools(ctx, profiles...)
 	if err != nil {
-		log.Error(err, "Could not list the tools of the MCP servers, so a runner is listed none of them")
+		log.Error(err, "Could not list the tools of the MCP servers, so a caller is listed none of them")
 		return nil
 	}
 	tools := make([]*mcp.Tool, 0, len(offered))
@@ -134,7 +141,8 @@ func (s *Server) forwardedTools(ctx context.Context, caller string) []*mcp.Tool 
 // that ended, was handed out again or timed out meanwhile gets the gate's answer and no entry.
 //
 // Once the server was asked, the second pass and the write no longer end with the call's context.
-func (s *Server) forward(ctx context.Context, caller, name string, arguments json.RawMessage) (any, error) {
+func (s *Server) forward(ctx context.Context, who identity.Caller, name string, arguments json.RawMessage) (any,
+	error) {
 	// One object that names each argument once: the case is read from what the server will be sent the rest of.
 	args, err := gateway.Object(arguments)
 	if err != nil {
@@ -159,7 +167,7 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 		return nil, fmt.Errorf("the name or the arguments of %s are longer than a ledger entry takes", clip(name, maxEntryToolLength))
 	}
 
-	r, unlock, err := s.gated(ctx, caller, handle)
+	r, unlock, err := s.gated(ctx, who, handle)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +195,7 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 	// is on record, also when the agent has hung up meanwhile.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if r, unlock, err = s.gated(ctx, caller, handle); err != nil {
+	if r, unlock, err = s.gated(ctx, who, handle); err != nil {
 		return nil, err
 	}
 	defer unlock()
@@ -211,7 +219,13 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 		if entry.ID, err = s.write(ctx, r, entry); err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("the call of %s failed, as %s records, and supports nothing: %s", name, entry.ID, entry.Error)
+		why := entry.Error
+		if r.interactive {
+			// A server words its error as it likes, and a person's agent reads it quoted.
+			quoted, _ := json.Marshal(quote(why)) // a text can't fail to marshal
+			why = string(quoted)
+		}
+		return nil, fmt.Errorf("the call of %s failed, as %s records, and supports nothing: %s", name, entry.ID, why)
 	}
 	budget := r.limits.ToolResultMaxTokens * 4
 	return s.show(r, entry, &budget), nil
@@ -219,12 +233,12 @@ func (s *Server) forward(ctx context.Context, caller, name string, arguments jso
 
 // gated takes the lock of the caller's run, passes the call at the gate and returns the run, with what gives the lock
 // back. A call that the gate refuses holds no lock.
-func (s *Server) gated(ctx context.Context, caller, handle string) (*run, func(), error) {
-	unlock, err := s.runs.lock(ctx, runKey{caller: caller, handle: handle})
+func (s *Server) gated(ctx context.Context, who identity.Caller, handle string) (*run, func(), error) {
+	unlock, err := s.runs.lock(ctx, runKey{caller: who.Name, handle: handle})
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := s.gate(ctx, caller, handle)
+	r, err := s.gate(ctx, who, handle)
 	if err != nil {
 		unlock()
 		return nil, nil, err

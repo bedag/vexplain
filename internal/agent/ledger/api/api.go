@@ -95,6 +95,34 @@ func (l hubLedger) Append(ctx context.Context, assessment string, attempt int32,
 	}
 }
 
+// Begin creates the run's first entry, whose name is the lock: the replica that loses finds it taken.
+func (l hubLedger) Begin(ctx context.Context, assessment string, attempt int32, e ledger.Entry) (ledger.Entry, error) {
+	switch {
+	case e.Kind != fleetv1alpha1.LedgerEntryStart:
+		return ledger.Entry{}, ledger.ErrNotStart
+	case e.Time.IsZero():
+		return ledger.Entry{}, ledger.ErrNoTime
+	case len(e.Output) > ledger.MaxOutputBytes:
+		return ledger.Entry{}, ledger.ErrTooLarge
+	}
+	obj, err := object(assessment, attempt, e)
+	if err != nil {
+		return ledger.Entry{}, err
+	}
+	obj.ID = "ev-1"
+	obj.Identify()
+	switch err := l.hub.Create(ctx, obj); {
+	case apierrors.IsAlreadyExists(err):
+		return ledger.Entry{}, ledger.ErrTaken
+	case apierrors.IsRequestEntityTooLargeError(err):
+		return ledger.Entry{}, ledger.ErrTooLarge
+	case err != nil:
+		return ledger.Entry{}, err
+	}
+	e.ID = obj.ID
+	return e, nil
+}
+
 func (l hubLedger) Entries(ctx context.Context, assessment string, attempt int32) ([]ledger.Entry, error) {
 	objs, err := l.list(ctx, runOf(assessment, attempt))
 	if err != nil {

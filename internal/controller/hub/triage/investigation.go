@@ -36,12 +36,11 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
-	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/cases"
 	"github.com/bedag/vexplain/internal/agent/evidence"
+	"github.com/bedag/vexplain/internal/agent/selection"
 	"github.com/bedag/vexplain/internal/conditions"
-	"github.com/bedag/vexplain/internal/fleetclient"
 	"github.com/bedag/vexplain/internal/schedule"
 	"github.com/bedag/vexplain/internal/settings"
 	"github.com/bedag/vexplain/internal/text"
@@ -168,16 +167,16 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	if err != nil {
 		return err
 	}
-	groups := cases.NewGroups(pb.Name)
-	if err := fleetclient.ListResults(ctx, r.opts.Hub, groups.Add,
-		client.MatchingLabels{fleetv1alpha1.LabelPlaybook: pb.Name}); err != nil {
-		return fmt.Errorf("list the results of the playbook %s: %w", pb.Name, err)
-	}
-	selected, err := selectCases(ctx, r.opts, pb, inv, groups)
-	var invalid conditionError
+	selected, err := selection.Select(ctx, r.opts.Hub, r.opts.Evidence, pb, inv)
+	var invalid selection.ConditionError
+	var unparsed selection.SelectorError
 	switch {
 	case errors.As(err, &invalid):
 		ready(metav1.ConditionFalse, hold{reason: reasonInvalidMatchConditions, message: invalid.Error(), progress: conditions.Stalled})
+		return nil
+	case errors.As(err, &unparsed):
+		ready(metav1.ConditionFalse, hold{reason: configv1alpha1.ReasonInvalid,
+			message: fmt.Sprintf("The selector selects nothing: %v", unparsed), progress: conditions.Stalled})
 		return nil
 	case err != nil:
 		return err
@@ -217,7 +216,7 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 	// evidence, so an Investigation with one whose evidence never returns stays open, and keeps looking at every tick,
 	// until the evidence is back or the cap is spent.
 	case trigger == triagev1alpha1.TriggerOnce && !tally.inProgress &&
-		(tally.left+selected.waiting == 0 || tally.charged >= inv.Spec.MaxCases):
+		(tally.left+len(selected.Waiting) == 0 || tally.charged >= inv.Spec.MaxCases):
 		status.CompletionTime = &metav1.Time{Time: now}
 		ready(metav1.ConditionTrue, hold{reason: reasonCompleted,
 			message: "Everything that the Investigation handed out is judged. " + summary})
@@ -231,12 +230,12 @@ func (r *reconciler) pass(ctx context.Context, inv *triagev1alpha1.Investigation
 }
 
 // count writes what a pass counted of the matched cases into the Investigation's status, and the impact.
-func count(status *triagev1alpha1.InvestigationStatus, selected selection, t tally) {
-	status.Cases.Matched = ptr.To(int32(len(selected.matched)))
+func count(status *triagev1alpha1.InvestigationStatus, selected selection.Selection, t tally) {
+	status.Cases.Matched = ptr.To(int32(len(selected.Cases)))
 	status.Cases.Queued = ptr.To(t.queued)
 	status.Cases.Reused = ptr.To(t.reused)
 	status.Cases.Charged = ptr.To(t.charged)
-	status.Impact = &selected.impact
+	status.Impact = &selected.Impact
 }
 
 // sum writes into the Investigation's status the cases that run and that are judged, and the usage of their runs: sums
@@ -274,8 +273,8 @@ func (r *reconciler) sum(ctx context.Context, inv *triagev1alpha1.Investigation,
 
 // summaryOf says in a line what a pass found and did, what it skipped, and how many cases wait for evidence, so that a
 // count of no matched cases during a collector's outage says why.
-func summaryOf(inv *triagev1alpha1.Investigation, selected selection, t tally) string {
-	summary := fmt.Sprintf("%d cases matched: %d queued, %d reused, %d of at most %d handed out", len(selected.matched),
+func summaryOf(inv *triagev1alpha1.Investigation, selected selection.Selection, t tally) string {
+	summary := fmt.Sprintf("%d cases matched: %d queued, %d reused, %d of at most %d handed out", len(selected.Cases),
 		t.queued, t.reused, t.charged, inv.Spec.MaxCases)
 	var total int32
 	reasons := make([]string, 0, len(t.skipped))
@@ -286,8 +285,8 @@ func summaryOf(inv *triagev1alpha1.Investigation, selected selection, t tally) s
 	if total > 0 {
 		summary += fmt.Sprintf("; %d skipped: %s", total, strings.Join(reasons, ", "))
 	}
-	if selected.waiting > 0 {
-		summary += fmt.Sprintf("; %d wait for evidence", selected.waiting)
+	if len(selected.Waiting) > 0 {
+		summary += fmt.Sprintf("; %d wait for evidence", len(selected.Waiting))
 	}
 	return summary
 }
@@ -405,7 +404,7 @@ type tally struct {
 // afterwards, a create, a conflict or a crash, lets a retry hand out more than maxCases: what a failure leaves unmade
 // stays paid for.
 func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
-	selected selection, charged int32, allowed, run bool, now time.Time) (tally, error) {
+	selected selection.Selection, charged int32, allowed, run bool, now time.Time) (tally, error) {
 	t, steps, err := r.plan(ctx, inv, pb, selected, charged, allowed)
 	if err != nil {
 		return t, err
@@ -424,11 +423,12 @@ func (r *reconciler) handOut(ctx context.Context, inv *triagev1alpha1.Investigat
 }
 
 // step is one write that a pass makes for a matched case: the creation of its Assessment, when a is nil, or the queueing
-// of the Assessment a. A step that charges counts against maxCases.
+// of the Assessment a, or its withdrawal. A step that charges counts against maxCases.
 type step struct {
-	c      cases.Case
-	a      *triagev1alpha1.Assessment
-	charge bool
+	c        cases.Case
+	a        *triagev1alpha1.Assessment
+	charge   bool
+	withdraw bool
 }
 
 // paid counts the steps that charge.
@@ -445,9 +445,11 @@ func paid(steps []step) int32 {
 // plan goes through the matched cases in order and says what to do for each, without writing anything: where allowed, it
 // plans an Assessment for each that has none on its current evidence, until charged reaches maxCases. A queued case, or
 // one that the agent works on, is left as it is, and charges nothing again; a judged one on the current evidence is
-// reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done.
+// reused, and on other evidence queued again, with its attempt kept. The tally counts the planned steps as done. A
+// queued case of the Investigation that people's agents take, and that is no longer open, is withdrawn, as settled
+// says.
 func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
-	selected selection, charged int32, allowed bool) (tally, []step, error) {
+	selected selection.Selection, charged int32, allowed bool) (tally, []step, error) {
 	t := tally{charged: charged, skipped: map[string]int32{}}
 	var steps []step
 	var list triagev1alpha1.AssessmentList
@@ -484,7 +486,7 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 		t.inProgress = true
 	}
 
-	for _, c := range selected.matched {
+	for _, c := range selected.Cases {
 		a := held[c.Name()]
 		switch phaseOf(a) {
 		case absent:
@@ -530,7 +532,60 @@ func (r *reconciler) plan(ctx context.Context, inv *triagev1alpha1.Investigation
 			t.inProgress = true
 		}
 	}
+	settled, err := r.settled(ctx, inv, pb, selected, list.Items)
+	if err != nil {
+		return t, nil, err
+	}
+	for _, a := range settled {
+		steps = append(steps, step{a: a, withdraw: true})
+	}
 	return t, steps, nil
+}
+
+// settled returns the queued Assessments of the Investigation whose cases none of the playbook's results hold open any
+// more, when people's agents take the playbook's cases: such a case may wait for weeks, and would be taken for nothing.
+// A model's runner takes a case soon, and finds it settled itself. A case that the selection holds stays, and so does
+// one that still has a warn: its evidence may only be missing, or a condition can't tell for now, as while the record
+// of its finding is gone.
+//
+// shortcut: one list of results for each queued case that the selection doesn't hold; cases that wait for weeks in
+// large numbers would make it many lists each pass, and then the selection could say which of them it read as settled.
+func (r *reconciler) settled(ctx context.Context, inv *triagev1alpha1.Investigation, pb *configv1alpha1.Playbook,
+	selected selection.Selection, held []triagev1alpha1.Assessment) ([]*triagev1alpha1.Assessment, error) {
+	var p configv1alpha1.AgentProfile
+	switch err := r.Get(ctx, client.ObjectKey{Name: pb.Spec.Triage.AgentProfileRef.Name}, &p); {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if p.Spec.Runner.Type != configv1alpha1.RunnerInteractive {
+		return nil, nil
+	}
+	kept := make(map[string]bool, len(selected.Cases)+len(selected.Waiting))
+	for _, c := range selected.Cases {
+		kept[c.Name()] = true
+	}
+	for _, name := range selected.Waiting {
+		kept[name] = true
+	}
+	var out []*triagev1alpha1.Assessment
+	for i := range held {
+		a := &held[i]
+		if ref := a.Status.InvestigationRef; ref == nil || ref.UID != string(inv.UID) || phaseOf(a) != queuedPhase ||
+			kept[a.Name] {
+			continue
+		}
+		groups := cases.NewGroups(pb.Name)
+		c := cases.Case{Playbook: pb.Name, Subject: a.Spec.Subject, FindingKey: a.Spec.FindingKey}
+		if err := selection.ReadCase(ctx, r.opts.Hub, groups, c); err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(groups.Cases(), func(c cases.Case) bool { return c.Results.Warn > 0 }) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // reserve writes into the Investigation's status the charge of n hand-outs, and, for the start of a Schedule's run, the
@@ -566,8 +621,11 @@ func (r *reconciler) reserve(ctx context.Context, inv *triagev1alpha1.Investigat
 // maxReservationTries is how many times reserve reads the Investigation again after a conflict.
 const maxReservationTries = 5
 
-// spend makes the step's write: the Assessment is created, or queued.
+// spend makes the step's write: the Assessment is created, queued, or withdrawn.
 func (r *reconciler) spend(ctx context.Context, inv *triagev1alpha1.Investigation, st step) error {
+	if st.withdraw {
+		return withdrawOne(ctx, r.Client, st.a)
+	}
 	if st.a != nil {
 		return r.queue(ctx, inv, st.a)
 	}
@@ -711,4 +769,36 @@ func withdrawOne(ctx context.Context, c client.Client, a *triagev1alpha1.Assessm
 // a verdict. A case that waits to run again after a failed attempt holds none.
 func hasRun(a *triagev1alpha1.Assessment) bool {
 	return ptr.Deref(a.Status.Attempt, 0) > 0 && (a.Status.Proposal != nil || a.Status.NoVerdict != nil)
+}
+
+// included returns the types whose records are in the case from the start.
+func included(pb *configv1alpha1.Playbook) []configv1alpha1.TriageEvidenceType {
+	if pb.Spec.Triage == nil || pb.Spec.Triage.Evidence == nil {
+		return nil
+	}
+	return pb.Spec.Triage.Evidence.Include
+}
+
+// current returns the hash of what a run on the case would be given: the finding's key and the records of each included
+// type, as vexplain-mcp hashes them when it hands the case over, over the data as the evidence reader gives it, without
+// its details and before any withholding. It sets the finding of c when the playbook has a findings line. It is
+// cases.ErrIncomplete while the finding's record or an included record is missing or stale, or its type can't be read
+// for the case, which are the cases that vexplain-mcp refuses to hand over.
+func current(ctx context.Context, reader evidence.Reader, pb *configv1alpha1.Playbook, c *cases.Case) (string, error) {
+	if findings := pb.Spec.Findings; findings != nil {
+		found, err := selection.WithFinding(ctx, reader, findings, c)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", fmt.Errorf("%w: no fresh record of %s holds the case's finding", cases.ErrIncomplete, findings.Type)
+		}
+	}
+	// The records are read as vexplain-mcp reads them for get_case, by the same function, so that the hash is the one that
+	// a run is given. What the case can't be given at all, as a key that gives no name, is cases.ErrIncomplete.
+	include, err := cases.Included(ctx, reader, included(pb), *c)
+	if err != nil {
+		return "", err
+	}
+	return cases.InputHash(c.FindingKey, include)
 }

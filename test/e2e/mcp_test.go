@@ -209,11 +209,14 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		Expect(status("")).To(Equal(http.StatusUnauthorized))
 		Expect(status(tokenOf(builtinRunner, identity.AudienceAgent))).To(Equal(http.StatusUnauthorized))
 
-		// A caller that is no runner is a person, who gets the read-only view, and no case tool.
+		// A caller that is no runner is a person, who gets the people's tools, and no case tool. The list is exact
+		// because no Interactive profile exists here: the triage specs delete e2e-people when they clean up, and
+		// while one exists a person also gets the case tools, take_case and return_case.
 		By("calling as a ServiceAccount that is no runner")
 		_, tools := toolsOf(tokenOf("default", identity.AudienceMCP))
-		Expect(tools).To(ConsistOf("list_open_findings", "get_assessment", "list_assessments", "list_verdicts",
-			"get_ledger", "get_evidence"))
+		Expect(tools).To(ConsistOf("find_cases", "get_assessment", "list_assessments", "list_verdicts",
+			"get_ledger", "get_evidence", "start_investigation", "get_investigation", "stop_investigation",
+			"record_verdict", "withdraw_verdict"))
 
 		By("calling as the runner's ServiceAccount")
 		session, tools := toolsOf(tokenOf(builtinRunner, identity.AudienceMCP))
@@ -229,7 +232,7 @@ var _ = Describe("Phase 7: vexplain-mcp", func() {
 		// to try again.
 		By("asking for a case that nobody was handed")
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: getCaseTool,
-			Arguments: map[string]any{"case": "e2e-no-such-case.1"}})
+			Arguments: map[string]any{argCase: "e2e-no-such-case.1"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.IsError).To(BeTrue())
 		Expect(result.Content).To(HaveLen(1))

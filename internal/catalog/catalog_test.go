@@ -44,6 +44,12 @@ const (
 	grants             = "example.grants.v1alpha1"
 )
 
+// The names of the fixtures' collectors.
+const (
+	workloadsName = "workloads"
+	scannerName   = "scanner"
+)
+
 // The clusters that the fixtures' heartbeats come from: the hub's collectors' name none, and the hub's own cluster has
 // its default name.
 const (
@@ -89,7 +95,7 @@ func beat(name, cluster string, renewed time.Time, capabilities collector.Capabi
 // workloads is the heartbeat of the collector of the hub's own cluster that introduces the images and says where each
 // runs, renewed at renewed.
 func workloads(renewed time.Time) catalog.Heartbeat {
-	return beat("workloads", local, renewed, collector.Capabilities{
+	return beat(workloadsName, local, renewed, collector.Capabilities{
 		Kinds: []collector.Kind{{GroupKind: image, Key: "digest", Scope: collector.KindScopeFleet}},
 		Produces: []collector.EvidenceType{{
 			Type: presence, Subjects: []schema.GroupKind{image}, Resources: []schema.GroupKind{deployment},
@@ -101,7 +107,7 @@ func workloads(renewed time.Time) catalog.Heartbeat {
 // scanner is the heartbeat of the hub's collector that scans each image into an SBOM, which stays current until
 // replaced, renewed at renewed.
 func scanner(renewed time.Time) catalog.Heartbeat {
-	return beat("scanner", hub, renewed, collector.Capabilities{
+	return beat(scannerName, hub, renewed, collector.Capabilities{
 		Produces: []collector.EvidenceType{{Type: sbom, Subjects: []schema.GroupKind{image}, Schema: []byte(sbomSchema)}},
 		Operations: []collector.Operation{{
 			Name: "scan", Subject: image, Produces: []string{sbom}, When: collector.WhenEverySubject,
@@ -152,8 +158,8 @@ func TestTheCatalogIsTheUnionOfFreshDeclarations(t *testing.T) {
 // A stale heartbeat keeps its declaration: its collector still produces its types, whose records count as stale, so
 // nothing in the catalog's answers changes but its freshness. Only a deleted heartbeat takes the declaration out.
 func TestAStaleHeartbeatKeepsItsDeclaration(t *testing.T) {
-	ofWorkloads := catalog.Collector{Source: "workloads", Cluster: local}
-	ofScanner := catalog.Collector{Source: "scanner", Cluster: hub}
+	ofWorkloads := catalog.Collector{Source: workloadsName, Cluster: local}
+	ofScanner := catalog.Collector{Source: scannerName, Cluster: hub}
 	presenceAndImages := catalog.Changes{Types: []string{presence}, Kinds: []schema.GroupKind{image}}
 	c := catalog.New()
 	c.Put(workloads(t0), t0)
@@ -365,7 +371,7 @@ func TestOperationsAndFeedsComeFromFreshDeclarations(t *testing.T) {
 			}},
 		}, collector.Feed{Name: "db", Version: "2026-12-03", BuiltTime: built})
 	}
-	scan := catalog.Operation{Collector: "scanner", DeclaredOperation: scanner(t0).Declaration.Operations[0]}
+	scan := catalog.Operation{Collector: scannerName, DeclaredOperation: scanner(t0).Declaration.Operations[0]}
 	match := catalog.Operation{Collector: "vulnerabilities", DeclaredOperation: vulnerabilities(t0).Declaration.Operations[0]}
 	c := catalog.New()
 	c.Put(vulnerabilities(t0), t0)
@@ -616,4 +622,30 @@ func TestACollectorIsAwayUntilTheTickThatFindsItBack(t *testing.T) {
 	c.Delete(scanner(t0).Name, back)
 	require.False(t, c.Away([]string{sbom}, clusterA, back), "without a heartbeat")
 	require.False(t, c.Away([]string{"example.unknown.v1alpha1"}, local, back), "a type that nobody declares")
+}
+
+// Absences judge a heartbeat by its staleness alone, per collector, and know the clusters that have a heartbeat.
+func TestAbsences(t *testing.T) {
+	c := catalog.New()
+	c.Put(workloads(t0), t0)
+	c.Put(scanner(t0), t0)
+	c.Put(declaring("rbac", clusterB, t0, "", 0, role), t0)
+	c.Tick(t0)
+	stale := t0.Add(grace)
+	require.Empty(t, c.Absences([]string{presence, sbom, grants}, t0.Add(time.Second)), "all fresh")
+	require.Equal(t, []catalog.Absence{{Collector: workloadsName, Cluster: local, Since: stale}},
+		c.Absences([]string{presence}, stale), "with its expiry")
+	require.Equal(t, []catalog.Absence{{Collector: "rbac", Cluster: clusterB, Since: stale},
+		{Collector: scannerName, Cluster: hub, Since: stale}}, c.Absences([]string{grants, sbom}, stale),
+		"the hub's has no cluster")
+	require.Empty(t, c.Absences([]string{"example.unknown.v1alpha1"}, stale), "a type that nobody declares")
+
+	back := stale.Add(5 * time.Second)
+	c.Put(workloads(back), back)
+	require.Empty(t, c.Absences([]string{presence}, back), "back, before the tick that finds it")
+
+	require.Equal(t, []string{clusterB, local}, c.Clusters())
+	require.Equal(t, []string{presence, sbom}, c.TypesAbout(image))
+	require.Equal(t, []string{grants}, c.TypesAbout(role))
+	require.Empty(t, c.TypesAbout(clusterRole))
 }

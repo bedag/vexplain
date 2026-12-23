@@ -1,0 +1,27 @@
+# The right of vexplain-mcp to write in a person's name: it starts and stops Investigations and records and takes back
+# Verdicts for whoever signed in, through the constrained impersonation of Kubernetes 1.36, and does nothing else for
+# anybody. No install binds it, so an admin adds this component to their own install of the hub. Without it the tools
+# prepare the manifest and write nothing. Its names carry no install's prefix, so they are written whole, and the
+# replacement takes the namespace of vexplain-mcp's account as the install has set it when the component runs. An
+# overlay that moves vexplain-mcp's namespace, such as one that sets namespace: for both parts, moves it after its own
+# components run: add this component in an overlay above that move, or set the binding's subject namespace again.
+# Otherwise the binding names an account in a namespace that the install doesn't own, and whoever creates that account
+# may act for anybody.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- clusterrole.yaml
+- clusterrolebinding.yaml
+
+replacements:
+- source:
+    kind: ServiceAccount
+    name: vexplain-mcp
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: ClusterRoleBinding
+      name: vexplain-mcp-acts-for-people
+    fieldPaths:
+    - subjects.0.namespace

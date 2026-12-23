@@ -104,7 +104,11 @@ spends tokens only for an Investigation. [Running the triage plane](docs/triage.
 What the triage plane decides reaches the reports as evidence: the triage collector delivers the cases about each
 subject, and a playbook's triage rule reads them, as the sample playbook `container-cves` does. A report then shows
 each finding decided, by a person or by an agent's fail that counts at once, awaiting a person's review, being
-investigated, or without a verdict. The agent doesn't learn from earlier decisions yet.
+investigated, or without a verdict. The agent doesn't learn from earlier decisions yet. An analyst's own agent can look
+a vulnerability up and see the state of its cases, and what the answer can't tell
+([Look a vulnerability up](docs/triage.md#look-a-vulnerability-up)). Where a playbook leaves its cases to people, it
+also takes a case and works it as vexplain's agent would, with no model of the site's
+([Work cases with your own agent](docs/triage.md#work-cases-with-your-own-agent)).
 
 Phase 8 added metrics and alerts: every part tells Prometheus how current its picture is, what the results count and what
 the agent spends, and the hub's alerts say when the picture can't be trusted. [Metrics](docs/metrics.md) says what to do
@@ -130,6 +134,12 @@ CI publishes the eleven images to `ghcr.io/bedag/vexplain/<name>`, for amd64: `m
 ```sh
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/install.yaml
 ```
+
+**Kubernetes 1.36 for the hub.** From this release on, the hub's cluster needs Kubernetes 1.36 or later. Every install
+of the hub holds an admission policy that records who wrote an Investigation or a Verdict, and `vexplain-mcp` writes in
+a person's name with a limited right to act for them; both come with 1.36
+([let `vexplain-mcp` act for people](docs/triage.md#let-vexplain-mcp-act-for-people)). The spokes' clusters need 1.34
+or later, as before.
 
 **Monitoring.** A release also carries `monitoring.yaml`: the ServiceMonitors, the scraper's account and token, and the
 alerts, for both parts. Apply it after `install.yaml`, once the Prometheus Operator's CRDs are in the cluster, since

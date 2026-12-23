@@ -1,6 +1,6 @@
 # The stand-ins of the triage specs, from the image that the suite builds from test/e2e/triage, each serving HTTPS on
 # 8443 with the suite's certificate, which the suite writes into the Secret e2e-triage-tls at run time: the scripted
-# model, the foreign agent and the advisories stand-in. The suite also writes the model's API key, the advisories
+# model, the foreign agent, the advisories stand-in and the identity provider. The suite also writes the model's API key, the advisories
 # stand-in's header and the ConfigMap of the scripts, which the model and the foreign agent read through the API.
 apiVersion: v1
 kind: ServiceAccount
@@ -71,6 +71,62 @@ subjects:
 - kind: ServiceAccount
   name: e2e-reviewer
   namespace: vexplain-hub
+---
+# find_cases lists results and Assessments, which this role grants.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-reviewer-soc-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-hub-soc-reader
+subjects:
+- kind: ServiceAccount
+  name: e2e-reviewer
+  namespace: vexplain-hub
+---
+# The SOC of the identity provider's stand-in, as an admin binds it: it reads with soc-reader, starts Investigations
+# in team-t, the namespace of the triage specs, and records and takes back Verdicts for the cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-idp-soc-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-hub-soc-reader
+subjects:
+- kind: Group
+  name: "idp:soc"
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-idp-soc-decider
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-soc-decider
+subjects:
+- kind: Group
+  name: "idp:soc"
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: e2e-idp-soc-investigator
+  namespace: team-t
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-soc-investigator
+subjects:
+- kind: Group
+  name: "idp:soc"
+  apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -245,6 +301,65 @@ spec:
       - name: tls
         secret:
           secretName: e2e-triage-tls
+---
+# Signs a token for whoever the suite asks for, so nothing but the suite's own cluster runs it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-idp
+  namespace: vexplain-hub
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: e2e-idp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: e2e-idp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: main
+        image: example.com/vexplain-e2e-triage:e2e
+        args: [--serve=idp]
+        ports:
+        - containerPort: 8443
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8443
+            scheme: HTTPS
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: tls
+          mountPath: /etc/e2e/tls
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          secretName: e2e-triage-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-idp
+  namespace: vexplain-hub
+spec:
+  selector:
+    app.kubernetes.io/component: e2e-idp
+  ports:
+  - name: https
+    port: 443
+    targetPort: 8443
 ---
 apiVersion: v1
 kind: Service

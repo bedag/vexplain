@@ -1,0 +1,18 @@
+# Binds the right to act for people to vexplain-mcp's account. The component's replacement sets the namespace from the
+# install; vexplain-hub is the default install's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/name: vexplain
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/managed-by: kustomize
+  name: vexplain-mcp-acts-for-people
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vexplain-mcp-acts-for-people
+subjects:
+- kind: ServiceAccount
+  name: vexplain-mcp
+  namespace: vexplain-hub

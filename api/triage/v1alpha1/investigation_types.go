@@ -80,6 +80,11 @@ type InvestigationSpec struct {
 	// +required
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="playbookRef is immutable"
 	PlaybookRef PlaybookReference `json:"playbookRef,omitzero"`
+	// resultSelector picks the playbook's results that the Investigation reads, by their labels. It names at least one
+	// label, since an empty one would pick every result. Without one, every result of the playbook is read.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="(has(self.matchLabels) && size(self.matchLabels) > 0) || (has(self.matchExpressions) && size(self.matchExpressions) > 0)",message="a selector names at least one label"
+	ResultSelector *metav1.LabelSelector `json:"resultSelector,omitempty"`
 	// matchConditions are CEL expressions over case that a case must meet, besides the playbook's own.
 	// +optional
 	// +listType=map

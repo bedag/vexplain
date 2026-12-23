@@ -55,15 +55,31 @@ const PageSize = 500
 // server builds the reply to a list without a limit whole in its memory, so that a playbook's results on a fleet are
 // read only in pages, and folded into what the caller keeps of them.
 func ListResults(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), opts ...client.ListOption) error {
+	_, err := ListResultsUpTo(ctx, r, f, 0, opts...)
+	return err
+}
+
+// ListResultsUpTo is ListResults that reads at most most results, none meaning no cap. It says cut when the hub holds
+// more than it read: a list that ends on the cap with a next page counts as cut, though that page may turn out empty.
+func ListResultsUpTo(ctx context.Context, r client.Reader, f func([]fleetv1alpha1.Result), most int,
+	opts ...client.ListOption) (cut bool, err error) {
 	var next string
-	for {
+	for read := 0; ; {
+		limit := int64(PageSize)
+		if most > 0 {
+			limit = min(limit, int64(most-read))
+		}
 		var page fleetv1alpha1.ResultList
-		if err := r.List(ctx, &page, append(slices.Clip(opts), client.Limit(PageSize), client.Continue(next))...); err != nil {
-			return err
+		if err := r.List(ctx, &page, append(slices.Clip(opts), client.Limit(limit), client.Continue(next))...); err != nil {
+			return false, err
 		}
 		f(page.Items)
+		read += len(page.Items)
 		if next = page.Continue; next == "" {
-			return nil
+			return false, nil
+		}
+		if most > 0 && read >= most {
+			return true, nil
 		}
 	}
 }

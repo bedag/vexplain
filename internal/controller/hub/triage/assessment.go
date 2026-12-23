@@ -80,7 +80,7 @@ type assessments struct {
 }
 
 // registerAssessments sets up the Assessment controller with the manager, its look at the running and queued cases
-// every lookEvery, and its watch of the submissions in the hub API server.
+// every lookEvery, and its watches of the submissions and the Starts in the hub API server.
 func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 	events := make(chan event.GenericEvent)
 	r := &assessments{Client: mgr.GetClient(), reader: mgr.GetAPIReader(), opts: o, handouts: newHandouts()}
@@ -90,8 +90,10 @@ func registerAssessments(mgr ctrl.Manager, o Options, q *queues) error {
 	if err := mgr.Add(r.ticker(events)); err != nil {
 		return fmt.Errorf("add the look at the running cases: %w", err)
 	}
-	if err := mgr.Add(&submissions{hub: o.Hub, wake: r.wake}); err != nil {
-		return fmt.Errorf("add the watch of the submissions: %w", err)
+	for _, label := range []string{fleetv1alpha1.LabelSubmission, fleetv1alpha1.LabelStart} {
+		if err := mgr.Add(&submissions{hub: o.Hub, wake: r.wake, label: label}); err != nil {
+			return fmt.Errorf("add the watch of the ledger's entries labelled %s: %w", label, err)
+		}
 	}
 	if err := mgr.Add(&superseder{changes: o.RecordChanges, reader: mgr.GetClient(), wake: r.wake}); err != nil {
 		return fmt.Errorf("add the look at the cases whose records changed: %w", err)

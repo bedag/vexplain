@@ -30,6 +30,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
 )
 
 // maxAnswerChars is what a client shows of an answer: past it, the model never sees the rest. An answer is counted in
@@ -118,7 +119,8 @@ func fit[T any](rows []T, around int) (kept []T, left int) {
 }
 
 // assessmentRow is an Assessment in a list: its name, playbook, subject and finding, why its proposal counts or not
-// (InForce's reason), where its case stands with the agent (Ready's reason), the proposal's outcome and its message,
+// (InForce's reason), where its case stands with the agent (Ready's reason), which state of the case holds (none when
+// the case's results can't be read), the proposal's outcome and its message,
 // quoted. A row leaves out the claims and everything else that get_assessment gives.
 type assessmentRow struct {
 	Name     string                 `json:"name"`
@@ -127,6 +129,7 @@ type assessmentRow struct {
 	Finding  *quoted                `json:"finding,omitempty"`
 	InForce  string                 `json:"inForce,omitempty"`
 	Ready    string                 `json:"ready,omitempty"`
+	State    cases.State            `json:"state,omitempty"`
 	Outcome  string                 `json:"outcome,omitempty"`
 	Message  *quoted                `json:"message,omitempty"`
 }
@@ -241,9 +244,11 @@ func cut(text []byte, max int) (string, bool) {
 	return string(text[:n]), true
 }
 
-// verdictRow is a Verdict in list_verdicts: what it selects, what it decides and why, quoted, and its status.
+// verdictRow is a Verdict in list_verdicts: its author, what it selects, what it decides and why, quoted, and its
+// status.
 type verdictRow struct {
 	Name       string                       `json:"name"`
+	Author     string                       `json:"author"`
 	Selector   metav1.LabelSelector         `json:"assessmentSelector"`
 	Outcome    triagev1alpha1.Outcome       `json:"outcome"`
 	Message    quoted                       `json:"message"`

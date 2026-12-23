@@ -2,7 +2,8 @@
 # Service, its ServiceAccount and its roles are all vexplain-mcp once an install has given them its prefix vexplain-.
 # controller-gen generates role.yaml from the markers of cmd/mcp, internal/agent/mcpserver and internal/agent/gateway,
 # and markers generate no bindings, so those are YAML. make deploy's set-images sets the image, as it does the
-# manager's.
+# manager's. Beside them: the people's roles for writing, which nothing binds, and the admission policy that records
+# who wrote an Investigation or a Verdict, whose binding kustomizeconfig.yaml keeps on the policy's prefixed name.
 resources:
 - role.yaml
 - role_binding.yaml
@@ -11,4 +12,9 @@ resources:
 - service.yaml
 - deployment.yaml
 - network_policy.yaml
+- people-roles.yaml
+- author.yaml
 # - ingress.yaml, once its example is yours: a person's assistant from outside the cluster
+
+configurations:
+- kustomizeconfig.yaml

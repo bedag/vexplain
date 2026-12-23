@@ -42,6 +42,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/cert"
@@ -72,6 +73,9 @@ const (
 	triageCVEs    = "e2e-triage-cves"
 	triageSteps   = "e2e-triage-steps"
 	triageForeign = "e2e-triage-foreign"
+	// triagePeople is the playbook whose cases people's own agents take, and peopleDecided its triage rule.
+	triagePeople  = "e2e-triage-people"
+	peopleDecided = "e2e-triage-people-decided"
 	fetchTool     = "e2e-advisories__fetch"
 	// triageSuspicious is the ConfigMap of the case of secrets in configuration.
 	triageSuspicious = "e2e-triage-suspicious"
@@ -81,6 +85,11 @@ const (
 	// model's Service, whose kept requests and gate the suite reaches through the API server's service proxy.
 	scriptsConfigMap = "e2e-triage-scripts"
 	modelProxy       = "/api/v1/namespaces/" + hubNamespace + "/services/https:e2e-model:443/proxy/e2e/"
+	// The identity provider's stand-in: its issuer, its Service, which vexplain-mcp finds its discovery at, and the
+	// Service's proxy, through which the suite asks it for a token.
+	idpIssuer  = "https://idp.example"
+	idpService = "e2e-idp"
+	idpProxy   = "/api/v1/namespaces/" + hubNamespace + "/services/https:" + idpService + ":443/proxy/"
 	// triageTimeout bounds a case's way from its Investigation to its Assessment's outcome.
 	triageTimeout = 5 * time.Minute
 	// scripted is the ModelConfig of the scripted model and the AgentProfile of vexplain's runner against it, and
@@ -96,6 +105,14 @@ const (
 	queryEvidence  = "query_evidence"
 	argType        = "type"
 	argMessage     = "message"
+	argURL         = "url"
+	argValue       = "value"
+	argOutcome     = "outcome"
+	argName        = "name"
+	argCase        = "case"
+	argPlaybook    = "playbook"
+	argNamespace   = "namespace"
+	findCases      = "find_cases"
 	// The sample rules and playbook of container CVEs, as an admin applies them, the playbook's triage rule, and the
 	// label of the namespaces that the playbook matches.
 	sampleRules    = "config/samples/config_v1alpha1_rule.yaml"
@@ -117,6 +134,7 @@ const (
 	caseProposal   = "triage.proposal"
 	caseDecidedBy  = "triage.decided-by"
 	proposedPass   = string(triagev1alpha1.OutcomePass)
+	stateDecided   = "Decided"
 )
 
 // scriptStep is a step of a stand-in's script, as test/e2e/triage reads it.
@@ -143,6 +161,8 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		// vulns are the IDs of vulnerabilities that linked holds in one package each, one for each spec that needs a
 		// case of its own.
 		vulns []string
+		// authority is the authority of the suite's certificate, which the stand-ins serve with.
+		authority []byte
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -168,9 +188,10 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 
 		By("writing the suite's certificate, the model's API key and the advisories stand-in's header")
 		certPEM, keyPEM, err := cert.GenerateSelfSignedCertKey("e2e-model."+hubNamespace+".svc", nil,
-			[]string{"e2e-foreign-agent." + hubNamespace + ".svc", "e2e-advisories." + hubNamespace + ".svc"})
+			[]string{"e2e-foreign-agent." + hubNamespace + ".svc", "e2e-advisories." + hubNamespace + ".svc",
+				idpService + "." + hubNamespace + ".svc"})
 		Expect(err).NotTo(HaveOccurred())
-		authority := lastPEMBlock(certPEM)
+		authority = lastPEMBlock(certPEM)
 		for _, s := range []*corev1.Secret{
 			{ObjectMeta: metav1.ObjectMeta{Name: "e2e-triage-tls"}, Type: corev1.SecretTypeTLS,
 				Data: map[string][]byte{corev1.TLSCertKey: certPEM, corev1.TLSPrivateKeyKey: keyPEM}},
@@ -208,7 +229,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 			}
 			Expect(k8s.Patch(ctx, obj, client.MergeFrom(before))).To(Succeed())
 		}
-		for _, d := range []string{"e2e-model", "e2e-foreign-agent", "e2e-advisories"} {
+		for _, d := range []string{"e2e-model", "e2e-foreign-agent", "e2e-advisories", idpService} {
 			out, err := kubectl("", "rollout", "status", "deployment/"+d, "-n", hubNamespace, "--timeout=300s")
 			Expect(err).NotTo(HaveOccurred(), out)
 		}
@@ -221,6 +242,7 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 				&configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: scripted}},
 				&configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: "e2e-steps"}},
 				&configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: "e2e-foreign"}},
+				&configv1alpha1.AgentProfile{ObjectMeta: metav1.ObjectMeta{Name: "e2e-people"}},
 			} {
 				g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
 				g.Expect(readyOf(obj)).To(HaveField("Status", metav1.ConditionTrue), "%T %s", obj, obj.GetName())
@@ -250,14 +272,15 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 					vulns = append(vulns, id)
 				}
 			}
-			g.Expect(len(vulns)).To(BeNumerically(">=", 7), "linked holds too few vulnerabilities of one package")
+			g.Expect(len(vulns)).To(BeNumerically(">=", 8), "linked holds too few vulnerabilities of one package")
 			slices.Sort(vulns)
 		}).WithTimeout(collectTimeout).Should(Succeed())
 	})
 
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
-			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model", triageRunning} {
+			for _, d := range []string{"vexplain-mcp", "vexplain-agent", "e2e-foreign-agent", "e2e-model", idpService,
+				triageRunning} {
 				logs, _ := kubectl("", "logs", "-n", hubNamespace, "deployment/"+d, "--tail=200")
 				AddReportEntry(d+" logs", logs)
 			}
@@ -282,8 +305,8 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 		// A match of the vulnerabilities collector names no advisory's URL, so the address that the finding holds and
 		// that the script fetches is the vulnerability's ID, which the advisories stand-in answers with its page.
 		setScript("pass", []string{vuln},
-			scriptStep{Tool: fetchTool, Arguments: map[string]any{"url": vuln}},
-			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2", "ev-3")})
+			scriptStep{Tool: fetchTool, Arguments: map[string]any{argURL: vuln}},
+			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-1", "ev-2", "ev-3")})
 		waitForOpen(triageCVEs, images[0], vuln)
 
 		By("investigating the vulnerability on linked alone, with room for 5 cases")
@@ -323,6 +346,19 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 				HaveField("Outcome", triagev1alpha1.OutcomePass),
 				HaveField("Message", HavePrefix("Checked against the distribution's advisory")))))
 		}).WithTimeout(triageTimeout).Should(Succeed())
+
+		By("looking the vulnerability up with find_cases, as a reviewer who may read results and Assessments")
+		var found struct {
+			Playbooks []struct {
+				Playbook string
+				Groups   []struct{ State, Verdict string }
+			}
+		}
+		answer := peopleCall(ctx, findCases, map[string]any{argValue: vuln})
+		Expect(json.Unmarshal([]byte(answer), &found)).To(Succeed(), answer)
+		Expect(answer).To(ContainSubstring(`"cannotTell"`))
+		Expect(found.Playbooks).To(ContainElement(HaveField("Groups", ContainElement(
+			And(HaveField("State", stateDecided), HaveField("Verdict", "e2e-triage-pass"))))), answer)
 	})
 
 	It("counts what a run used of its model, and the calls of its tools", func() {
@@ -392,8 +428,8 @@ var _ = Describe("Phase 7: the triage plane end to end", Ordered, func() {
 	It("rejects a pass that cites no advisory, once repaired and once for good", func() {
 		vuln := vulns[1]
 		setScript("reject", []string{vuln},
-			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2")},
-			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2")})
+			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-1", "ev-2")},
+			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-1", "ev-2")})
 		waitForOpen(triageCVEs, images[0], vuln)
 		investigate("e2e-reject", triageCVEs, 1, vuln, images[0])
 		Eventually(func(g Gomega) {
@@ -508,17 +544,17 @@ spec:
 					open[v.Finding["vulnerabilityID"]] = true
 				}
 			}
-			// The specs before and after this one name vulns[0] to vulns[6] in their scripts.
-			picked := slices.DeleteFunc(slices.Clone(vulns[7:]), func(id string) bool { return !open[id] })
+			// The specs before and after this one name vulns[0] to vulns[7] in their scripts.
+			picked := slices.DeleteFunc(slices.Clone(vulns[8:]), func(id string) bool { return !open[id] })
 			g.Expect(len(picked)).To(BeNumerically(">=", 2), "too few of %v are open in %s, which holds open %v",
-				vulns[7:], sampleCVEs, slices.Sorted(maps.Keys(open)))
+				vulns[8:], sampleCVEs, slices.Sorted(maps.Keys(open)))
 			pass, fail = picked[0], picked[1]
 		}).WithTimeout(collectTimeout).Should(Succeed())
 
 		By("investigating both, the agent proposing to pass the first and to fail the second")
 		setScript("reported-pass", []string{pass},
-			scriptStep{Tool: fetchTool, Arguments: map[string]any{"url": pass}},
-			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-2", "ev-3")})
+			scriptStep{Tool: fetchTool, Arguments: map[string]any{argURL: pass}},
+			scriptStep{Tool: submitProposal, Arguments: passCiting("ev-1", "ev-2", "ev-3")})
 		setScript("reported-fail", []string{fail},
 			scriptStep{Tool: submitProposal, Arguments: failCiting("The SBOM lists the vulnerable package.")})
 		investigate("e2e-reported-pass", sampleCVEs, 1, pass, images[0])
@@ -533,15 +569,16 @@ spec:
 		}).WithTimeout(triageTimeout).Should(Succeed())
 
 		By("finding the proposal to pass on hold, and the proposed fail counted, in linked's report on each cluster")
+		onHold := reportsRow{Source: reports.Source, Policy: sampleCVEs,
+			Result: clusterv1alpha1.ResultWarn, Message: "no rule settled the finding",
+			Properties: map[string]string{caseState: "AwaitingVerdict", caseProposal: proposedPass,
+				caseAssessment: passed.Name}}
 		Eventually(func(g Gomega) {
 			for cluster, c := range clusters {
-				g.Expect(sampleRow(g, c, pass)).To(Equal(reportsRow{Source: reports.Source, Policy: sampleCVEs,
-					Result: clusterv1alpha1.ResultWarn, Message: "no rule settled the finding",
-					Properties: map[string]string{caseState: "AwaitingVerdict", caseProposal: proposedPass,
-						caseAssessment: passed.Name}}), "on %s", cluster)
+				g.Expect(sampleRow(g, c, pass)).To(Equal(onHold), "on %s", cluster)
 				g.Expect(sampleRow(g, c, fail)).To(Equal(reportsRow{Source: reports.Source, Policy: sampleCVEs,
 					Rule: sampleTriage, Result: clusterv1alpha1.ResultFail, Message: "The finding stands.",
-					Properties: map[string]string{caseState: "Decided", caseDecidedBy: "Agent",
+					Properties: map[string]string{caseState: stateDecided, caseDecidedBy: "Agent",
 						caseAssessment: failed.Name}}), "on %s", cluster)
 			}
 		}).WithTimeout(collectTimeout).Should(Succeed())
@@ -561,26 +598,29 @@ spec:
 		Expect(needAction(Default)).To(ConsistOf(pass+" on "+hubCluster, pass+" on "+remoteCluster,
 			fail+" on "+hubCluster, fail+" on "+remoteCluster))
 
-		By("confirming the proposal to pass with a Verdict that states VEX's status, and finding the pass on each cluster")
+		By("signing in as alice of the group soc, who confirms the proposal to pass in her client, and finding the " +
+			"pass on each cluster")
+		signInAtTheStandIn(ctx, authority)
+		transport := mcpTransport(ctx)
+		address := forwardTo(mcpName, 443)
+		session, asked := signedIn(ctx, transport, address, pass)
 		fixed := "Checked against the distribution's advisory, which names the installed version as fixed."
-		out, err = kubectl(fmt.Sprintf(`apiVersion: triage.vexplain.bedag.ch/v1alpha1
-kind: Verdict
-metadata:
-  name: e2e-triage-reported
-spec:
-  assessmentSelector:
-    matchLabels:
-      %s: %s
-  outcome: Pass
-  message: %s
-  properties:
-    vex.status: fixed
-`, triagev1alpha1.LabelCase, passed.Labels[triagev1alpha1.LabelCase], fixed), "apply", "-f", "-")
-		Expect(err).NotTo(HaveOccurred(), out)
+		var recorded struct {
+			Written bool
+			Name    string
+		}
+		answer := calledIn(ctx, session, "record_verdict", map[string]any{argValue: pass, argPlaybook: sampleCVEs,
+			"proposal": proposedPass, argOutcome: proposedPass, "reason": fixed})
+		Expect(json.Unmarshal([]byte(answer), &recorded)).To(Succeed(), answer)
+		Expect(recorded.Written).To(BeTrue(), answer)
+		Expect(*asked).To(ConsistOf(HavePrefix("Confirm the agent's Pass for 1 case of " + pass + " on ")))
+		recordedVerdict := &triagev1alpha1.Verdict{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Name: recorded.Name}, recordedVerdict)).To(Succeed())
+		Expect(recordedVerdict.Annotations).To(HaveKeyWithValue(triagev1alpha1.AnnotationAuthor, "idp:alice"))
 		passedRow := reportsRow{Source: reports.Source, Policy: sampleCVEs, Rule: sampleTriage,
-			Result: clusterv1alpha1.ResultPass, Message: fixed, Properties: map[string]string{caseState: "Decided",
-				caseDecidedBy: "Verdict", "triage.verdict": "e2e-triage-reported", caseProposal: proposedPass,
-				caseAssessment: passed.Name, "vex.status": "fixed"}}
+			Result: clusterv1alpha1.ResultPass, Message: fixed, Properties: map[string]string{caseState: stateDecided,
+				caseDecidedBy: "Verdict", "triage.verdict": recorded.Name, caseProposal: proposedPass,
+				caseAssessment: passed.Name}}
 		Eventually(func(g Gomega) {
 			for cluster, c := range clusters {
 				g.Expect(sampleRow(g, c, pass)).To(Equal(passedRow), "on %s", cluster)
@@ -626,6 +666,24 @@ spec:
 			for cluster, c := range clusters {
 				g.Expect(sampleRow(g, c, pass)).To(Equal(passedRow), "on %s", cluster)
 			}
+		}).WithTimeout(collectTimeout).Should(Succeed())
+		Expect(assessmentStates(Default, sampleCVEs)).To(Equal(judgedOnce))
+
+		By("taking the Verdict back in alice's client, which puts the pass on hold again on each cluster")
+		session, asked = signedIn(ctx, transport, address, pass)
+		answer = calledIn(ctx, session, "withdraw_verdict", map[string]any{argName: recorded.Name})
+		Expect(answer).To(ContainSubstring(`"written":true`))
+		Expect(*asked).To(ConsistOf(HavePrefix("Take back the Verdict " + recorded.Name + " of idp:alice, in the name " +
+			"of idp:alice: it decides 1 case as Pass.\nThen 0 count as the agent's fail, 0 as another Verdict's, and 1 " +
+			"waits for a decision again.")))
+		Eventually(func(g Gomega) {
+			g.Expect(apierrors.IsNotFound(k8s.Get(ctx, client.ObjectKey{Name: recorded.Name},
+				&triagev1alpha1.Verdict{}))).To(BeTrue())
+			for cluster, c := range clusters {
+				g.Expect(sampleRow(g, c, pass)).To(Equal(onHold), "on %s", cluster)
+			}
+			g.Expect(needAction(g)).To(ConsistOf(pass+" on "+hubCluster, pass+" on "+remoteCluster,
+				fail+" on "+hubCluster, fail+" on "+remoteCluster))
 		}).WithTimeout(collectTimeout).Should(Succeed())
 		Expect(assessmentStates(Default, sampleCVEs)).To(Equal(judgedOnce))
 	})
@@ -767,6 +825,179 @@ spec:
 		Expect(submissions.Items[0].Attempt).To(BeEquivalentTo(1))
 	})
 
+	It("starts an Investigation for a person who signed in at an identity provider, in her name", func(ctx SpecContext) {
+		vuln := vulns[7]
+		setScript("signed-in", []string{vuln},
+			scriptStep{Tool: submitProposal, Arguments: failCiting("The SBOM lists the vulnerable package.")})
+		for _, digest := range images {
+			waitForOpen(triageCVEs, digest, vuln)
+		}
+
+		By("letting vexplain-mcp sign people in at the identity provider's stand-in")
+		signInAtTheStandIn(ctx, authority)
+		transport := mcpTransport(ctx)
+		address := forwardTo(mcpName, 443)
+
+		By("reading, without a token, where to sign in")
+		response, err := (&http.Client{Transport: transport}).Get("https://" + address +
+			"/.well-known/oauth-protected-resource/mcp")
+		Expect(err).NotTo(HaveOccurred())
+		var metadata struct {
+			AuthorizationServers []string `json:"authorization_servers"`
+		}
+		Expect(json.NewDecoder(response.Body).Decode(&metadata)).To(Succeed())
+		_ = response.Body.Close()
+		Expect(metadata.AuthorizationServers).To(ConsistOf(idpIssuer))
+
+		By("signing in as alice of the group soc, and looking the vulnerability up once vexplain-mcp has the keys")
+		session, asked := signedIn(ctx, transport, address, vuln)
+
+		By("starting the Investigation, which alice says yes to in her client")
+		answer := calledIn(ctx, session, "start_investigation",
+			map[string]any{argValue: vuln, argPlaybook: triageCVEs, argNamespace: teamT})
+		Expect(*asked).To(ConsistOf(HavePrefix(fmt.Sprintf("Start an investigation in %s: up to %d open cases of %s "+
+			"go to the model.", teamT, len(images), triageCVEs))))
+		var started struct {
+			Written        bool
+			Investigations []struct{ Namespace, Name string }
+		}
+		Expect(json.Unmarshal([]byte(answer), &started)).To(Succeed(), answer)
+		Expect(started.Written).To(BeTrue(), answer)
+		Expect(started.Investigations).To(HaveLen(1), answer)
+		inv := &triagev1alpha1.Investigation{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: started.Investigations[0].Namespace,
+			Name: started.Investigations[0].Name}, inv)).To(Succeed())
+		Expect(inv.Annotations).To(HaveKeyWithValue(triagev1alpha1.AnnotationAuthor, "idp:alice"))
+
+		By("waiting until the scripted model has judged the case on each of the three images")
+		Eventually(func(g Gomega) {
+			for _, digest := range images {
+				g.Expect(judged(g, triageCVEs, digest, vuln).Status.Proposal).To(
+					HaveField("Outcome", triagev1alpha1.OutcomeFail))
+			}
+		}).WithTimeout(triageTimeout).Should(Succeed())
+	})
+
+	// No model of vexplain's works the people's playbook: alice's own client does, through vexplain-mcp. Its
+	// vulnerability is the step limit's too, whose cases are another playbook's.
+	It("lets a person's own agent take a case, give it back, take it again and pass it, which she then confirms",
+		func(ctx SpecContext) {
+			vuln := vulns[2]
+			for _, digest := range images {
+				waitForOpen(triagePeople, digest, vuln)
+			}
+
+			By("signing in as alice, whose client lists take_case, return_case and the case tools")
+			signInAtTheStandIn(ctx, authority)
+			session, asked := signedIn(ctx, mcpTransport(ctx), forwardTo(mcpName, 443), vuln)
+			listed, err := session.ListTools(ctx, nil)
+			Expect(err).NotTo(HaveOccurred())
+			tools := make([]string, 0, len(listed.Tools))
+			for _, t := range listed.Tools {
+				tools = append(tools, t.Name)
+			}
+			Expect(tools).To(ContainElements("take_case", "return_case", getCaseTool, queryEvidence, submitProposal,
+				"submit_no_verdict"))
+
+			By("starting an Investigation of the people's playbook, which alice says yes to, and whose cases then wait")
+			answer := calledIn(ctx, session, "start_investigation",
+				map[string]any{argValue: vuln, argPlaybook: triagePeople, argNamespace: teamT})
+			var started struct {
+				Written        bool
+				Investigations []struct{ Namespace, Name string }
+			}
+			Expect(json.Unmarshal([]byte(answer), &started)).To(Succeed(), answer)
+			Expect(started.Written).To(BeTrue(), answer)
+			Expect(started.Investigations).To(HaveLen(1), answer)
+			Expect(*asked).To(HaveLen(1))
+			inv := started.Investigations[0]
+			DeferCleanup(func(ctx SpecContext) {
+				Expect(client.IgnoreNotFound(k8s.Delete(ctx, &triagev1alpha1.Investigation{
+					ObjectMeta: metav1.ObjectMeta{Namespace: inv.Namespace, Name: inv.Name}}))).To(Succeed())
+			})
+			waits := func(g Gomega, a *triagev1alpha1.Assessment) {
+				ready := meta.FindStatusCondition(a.Status.Conditions, configv1alpha1.ConditionReady)
+				g.Expect(ready).NotTo(BeNil(), "the Assessment %s has no Ready condition", a.Name)
+				g.Expect(ready.Reason).To(Equal(triagev1alpha1.ReasonQueued), ready.Message)
+				g.Expect(ready.Message).To(ContainSubstring("Waits for a person's agent."))
+			}
+			Eventually(func(g Gomega) {
+				for _, digest := range images {
+					found := assessmentsOf(g, triagePeople, digest, vuln)
+					g.Expect(found).To(HaveLen(1))
+					waits(g, &found[0])
+				}
+			}).WithTimeout(triageTimeout).Should(Succeed())
+
+			By("taking the next case, whose evidence alice's agent reads, with what others wrote quoted")
+			type entry struct {
+				ID      string
+				Excerpt map[string]any
+				Record  struct{ Type string }
+			}
+			var file struct {
+				Handle  string
+				Finding entry
+				Records []entry
+			}
+			answer = calledIn(ctx, session, "take_case",
+				map[string]any{"investigation": map[string]any{argNamespace: inv.Namespace, argName: inv.Name}})
+			Expect(json.Unmarshal([]byte(answer), &file)).To(Succeed(), answer)
+			Expect(file.Handle).To(HaveSuffix(".1"), answer)
+			Expect(file.Finding.Excerpt).To(HaveKey("quoted"), answer)
+			name, _, _ := strings.Cut(file.Handle, ".")
+			taken := &triagev1alpha1.Assessment{}
+			Expect(k8s.Get(ctx, client.ObjectKey{Name: name}, taken)).To(Succeed())
+			Expect(taken.Status.TakenBy).To(HaveValue(Equal("idp:alice")))
+			Expect(calledIn(ctx, session, queryEvidence, map[string]any{argCase: file.Handle,
+				argType: evidence.TypePresence})).To(ContainSubstring(`"quoted"`))
+
+			By("giving it back, which puts it into its queue again, and taking it again by its name")
+			Expect(calledIn(ctx, session, "return_case", map[string]any{argCase: file.Handle})).
+				To(ContainSubstring(`"returned":true`))
+			Eventually(func(g Gomega) {
+				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: name}, taken)).To(Succeed())
+				waits(g, taken)
+			}).WithTimeout(triageTimeout).Should(Succeed())
+			answer = calledIn(ctx, session, "take_case", map[string]any{"assessment": name})
+			Expect(json.Unmarshal([]byte(answer), &file)).To(Succeed(), answer)
+			Expect(file.Handle).To(And(HavePrefix(name+"."), HaveSuffix(".2")), answer)
+
+			By("submitting a pass that cites the finding and the SBOM, which waits for a Verdict")
+			sbom := slices.IndexFunc(file.Records, func(e entry) bool { return e.Record.Type == evidence.TypeSBOM })
+			Expect(sbom).NotTo(BeNumerically("<", 0), answer)
+			proposed := passCiting(file.Finding.ID, file.Records[sbom].ID)
+			proposed[argCase] = file.Handle
+			calledIn(ctx, session, submitProposal, proposed)
+			Eventually(func(g Gomega) {
+				g.Expect(k8s.Get(ctx, client.ObjectKey{Name: name}, taken)).To(Succeed())
+				judgedOne(g, taken)
+				g.Expect(taken.Status.Proposal).To(HaveField("Outcome", triagev1alpha1.OutcomePass),
+					"no proposal: %+v", taken.Status.NoVerdict)
+				g.Expect(inForce(taken)).To(HaveField("Reason", triagev1alpha1.ReasonAwaitingVerdict))
+				g.Expect(taken.Status.Attempt).To(HaveValue(BeEquivalentTo(2)))
+			}).WithTimeout(triageTimeout).Should(Succeed())
+
+			By("confirming the pass with record_verdict, which the report of the image's Deployment then shows")
+			fixed := "Checked against the distribution's advisory, which names the installed version as fixed."
+			answer = calledIn(ctx, session, "record_verdict", map[string]any{argValue: vuln, argPlaybook: triagePeople,
+				"proposal": proposedPass, argOutcome: proposedPass, "reason": fixed})
+			var recorded struct {
+				Written bool
+				Name    string
+			}
+			Expect(json.Unmarshal([]byte(answer), &recorded)).To(Succeed(), answer)
+			Expect(recorded.Written).To(BeTrue(), answer)
+			Expect((*asked)[1:]).To(ConsistOf(HavePrefix("Confirm the agent's Pass for 1 case of " + vuln + " on ")))
+			deployment := fmt.Sprintf("e2e-triage-%c", 'a'+slices.Index(images[:], taken.Spec.Subject.Name))
+			Eventually(func(g Gomega) {
+				g.Expect(reportRow(g, k8s, deployment, triagePeople, vuln)).To(Equal(reportsRow{
+					Source: reports.Source, Policy: triagePeople, Rule: peopleDecided, Result: clusterv1alpha1.ResultPass,
+					Message: fixed, Properties: map[string]string{caseState: stateDecided, caseDecidedBy: "Verdict",
+						"triage.verdict": recorded.Name, caseProposal: proposedPass, caseAssessment: name}}))
+			}).WithTimeout(collectTimeout).Should(Succeed())
+		})
+
 	It("keeps the ledger when the data plane is wiped", func(ctx SpecContext) {
 		a := &triagev1alpha1.Assessment{}
 		Eventually(func(g Gomega) { a = judged(g, triageCVEs, images[0], vulns[0]) }).Should(Succeed())
@@ -884,12 +1115,12 @@ func setScript(name string, markers []string, steps ...scriptStep) {
 	}).Should(Succeed())
 }
 
-// passCiting returns a proposal of Pass whose claims cite the finding and the entries cited.
+// passCiting returns a proposal of Pass whose one claim cites the entries cited.
 func passCiting(cited ...string) map[string]any {
 	return map[string]any{"outcome": "Pass", argMessage: "The installed version holds the fix.",
 		"summary": "The SBOM lists the version that the advisory names as fixed.",
 		"claims": []any{map[string]any{"text": "The SBOM and the advisory name the installed version as fixed.",
-			"evidenceIDs": append([]string{"ev-1"}, cited...)}}}
+			"evidenceIDs": cited}}}
 }
 
 // failCiting returns a proposal of Fail whose one claim, the text, cites the case's first entry.
@@ -999,17 +1230,23 @@ func assessmentStates(g Gomega, playbook string) map[string]string {
 }
 
 // sampleRow returns the row of the sample playbook's result about the vulnerability on linked, in the report of the
-// Deployment reported in team-t that c reads, with the properties of the triage plane, of VEX and the engine's
-// missingEvidence alone: the others are the finding's and the sample's notes.
+// Deployment reported in team-t that c reads, as reportRow gives it.
 func sampleRow(g Gomega, c client.Client, vuln string) reportsRow {
+	return reportRow(g, c, reported, sampleCVEs, vuln)
+}
+
+// reportRow returns the row of the playbook's result about the vulnerability, in the report of the Deployment in
+// team-t that c reads, with the properties of the triage plane, of VEX and the engine's missingEvidence alone: the
+// others are the finding's and the playbook's notes.
+func reportRow(g Gomega, c client.Client, deployment, playbook, vuln string) reportsRow {
 	var r clusterv1alpha1.ResourceReport
-	g.ExpectWithOffset(1, c.Get(context.Background(), client.ObjectKey{Namespace: teamT,
-		Name: reports.Name("apps", "Deployment", reported)}, &r)).To(Succeed())
+	g.ExpectWithOffset(2, c.Get(context.Background(), client.ObjectKey{Namespace: teamT,
+		Name: reports.Name("apps", "Deployment", deployment)}, &r)).To(Succeed())
 	_, view := reportsViewOf(r.ObjectMeta, r.Scope, r.Summary, r.Results)
 	rows := slices.DeleteFunc(view.Rows, func(row reportsRow) bool {
-		return row.Policy != sampleCVEs || row.Properties["vulnerabilityID"] != vuln
+		return row.Policy != playbook || row.Properties["vulnerabilityID"] != vuln
 	})
-	g.ExpectWithOffset(1, rows).To(HaveLen(1), "the rows of %s about %s", sampleCVEs, vuln)
+	g.ExpectWithOffset(2, rows).To(HaveLen(1), "the rows of %s about %s", playbook, vuln)
 	maps.DeleteFunc(rows[0].Properties, func(key, _ string) bool {
 		return !strings.HasPrefix(key, "triage.") && !strings.HasPrefix(key, "vex.") &&
 			key != fleetv1alpha1.PropertyMissingEvidence
@@ -1043,9 +1280,27 @@ func firstRunOf(ctx context.Context, assessment string) []fleetv1alpha1.LedgerEn
 // peopleRead reads the Assessment with vexplain-mcp's people's tool get_assessment, as the ServiceAccount e2e-reviewer,
 // which the suite lets get Assessments, and returns the answer's text.
 func peopleRead(ctx context.Context, name string) string {
+	return peopleCall(ctx, "get_assessment", map[string]any{"name": name})
+}
+
+// peopleCall calls a people's tool of vexplain-mcp as the ServiceAccount e2e-reviewer and returns the answer's text.
+func peopleCall(ctx context.Context, tool string, args map[string]any) string {
 	token, err := utils.RunStdout(exec.Command("kubectl", "create", "token", "e2e-reviewer", "-n", hubNamespace,
 		"--audience", identity.AudienceMCP))
 	Expect(err).NotTo(HaveOccurred())
+	session, err := mcpConnect(ctx, mcpTransport(ctx), forwardTo(mcpName, 443), strings.TrimSpace(token), nil)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = session.Close() }()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	Expect(err).NotTo(HaveOccurred())
+	text := textOf(result)
+	Expect(result.IsError).To(BeFalse(), text)
+	return text
+}
+
+// mcpTransport returns a transport that checks vexplain-mcp's certificate against vexplain's authority, as the
+// manager publishes it, and closes its connections when the spec ends.
+func mcpTransport(ctx context.Context) *http.Transport {
 	var published corev1.ConfigMap
 	Expect(k8s.Get(ctx, client.ObjectKey{Namespace: hubNamespace, Name: cabundle.ConfigMap}, &published)).To(Succeed())
 	roots := x509.NewCertPool()
@@ -1053,22 +1308,115 @@ func peopleRead(ctx context.Context, name string) string {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: roots, ServerName: mcpName + "." + hubNamespace + ".svc", MinVersion: tls.VersionTLS12}}
 	DeferCleanup(transport.CloseIdleConnections)
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, nil).Connect(ctx,
-		&mcp.StreamableClientTransport{Endpoint: "https://" + forwardTo(mcpName, 443) + "/mcp", DisableStandaloneSSE: true,
-			HTTPClient: &http.Client{Transport: bearer{token: strings.TrimSpace(token), next: transport}}}, nil)
-	Expect(err).NotTo(HaveOccurred())
-	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_assessment",
-		Arguments: map[string]any{"name": name}})
-	Expect(err).NotTo(HaveOccurred())
+	return transport
+}
+
+// mcpConnect connects an MCP client with the options to vexplain-mcp at the address, a port forwarded to its Service,
+// over the transport, with the token.
+func mcpConnect(ctx context.Context, transport http.RoundTripper, address, token string,
+	options *mcp.ClientOptions) (*mcp.ClientSession, error) {
+	return mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "v0"}, options).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: "https://" + address + "/mcp", DisableStandaloneSSE: true,
+			HTTPClient: &http.Client{Transport: bearer{token: token, next: transport}}}, nil)
+}
+
+// textOf returns the text of a tool's result.
+func textOf(result *mcp.CallToolResult) string {
 	var text bytes.Buffer
 	for _, c := range result.Content {
 		if t, ok := c.(*mcp.TextContent); ok {
 			text.WriteString(t.Text)
 		}
 	}
-	Expect(result.IsError).To(BeFalse(), text.String())
 	return text.String()
+}
+
+// signedIn signs alice in at the identity provider's stand-in, of the group soc, and connects to vexplain-mcp at the
+// address once it has the stand-in's keys, which a lookup of the value says, until the spec ends. The client says yes
+// to every question, and keeps what it was asked.
+func signedIn(ctx context.Context, transport http.RoundTripper, address, value string) (*mcp.ClientSession, *[]string) {
+	token, err := utils.RunStdout(exec.Command("kubectl", "get", "--raw", idpProxy+"token?name=alice&group=soc"))
+	Expect(err).NotTo(HaveOccurred())
+	asked := &[]string{}
+	yes := &mcp.ClientOptions{
+		ElicitationHandler: func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			*asked = append(*asked, request.Params.Message)
+			return &mcp.ElicitResult{Action: "accept"}, nil
+		}}
+	var session *mcp.ClientSession
+	Eventually(func(g Gomega) {
+		s, err := mcpConnect(ctx, transport, address, strings.TrimSpace(token), yes)
+		g.Expect(err).NotTo(HaveOccurred())
+		result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: findCases, Arguments: map[string]any{argValue: value}})
+		if err != nil || result.IsError {
+			_ = s.Close()
+		}
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(result.IsError).To(BeFalse(), textOf(result))
+		session = s
+	}).Should(Succeed())
+	DeferCleanup(func() { _ = session.Close() })
+	return session, asked
+}
+
+// calledIn calls the tool in the session, which must answer without an error, and returns the answer's text.
+func calledIn(ctx context.Context, session *mcp.ClientSession, tool string, args map[string]any) string {
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	Expect(err).NotTo(HaveOccurred())
+	text := textOf(result)
+	Expect(result.IsError).To(BeFalse(), text)
+	return text
+}
+
+// signInAtTheStandIn lets vexplain-mcp sign people in at the identity provider's stand-in until the spec ends: it
+// writes the sign-in file, which finds the stand-in's discovery at its Service and trusts the authority of its
+// certificate, and gives vexplain-mcp's Deployment the file and the settings that read it. The file holds the
+// authority that the suite draws at run time, so it is written here. The cleanup puts the Deployment back.
+func signInAtTheStandIn(ctx context.Context, authority []byte) {
+	file, err := json.Marshal(map[string]any{
+		"apiVersion": "apiserver.config.k8s.io/v1", "kind": "AuthenticationConfiguration",
+		"jwt": []map[string]any{{
+			"issuer": map[string]any{"url": idpIssuer, "audiences": []string{identity.AudienceMCP},
+				"discoveryURL":         "https://" + idpService + "." + hubNamespace + ".svc/.well-known/openid-configuration",
+				"certificateAuthority": string(authority)},
+			"claimMappings": map[string]any{
+				"username": map[string]any{"claim": "preferred_username", "prefix": "idp:"},
+				"groups":   map[string]any{"claim": "groups", "prefix": "idp:"}},
+		}},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	signIn := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: "e2e-sign-in"},
+		Data: map[string]string{"authentication.yaml": string(file)}}
+	DeferCleanup(func(ctx SpecContext) { Expect(client.IgnoreNotFound(k8s.Delete(ctx, signIn))).To(Succeed()) })
+	Expect(k8s.Create(ctx, signIn)).To(Succeed())
+
+	key := client.ObjectKey{Namespace: hubNamespace, Name: mcpName}
+	setTemplate := func(ctx context.Context, change func(*corev1.PodTemplateSpec)) {
+		Eventually(func(g Gomega) {
+			var d appsv1.Deployment
+			g.Expect(k8s.Get(ctx, key, &d)).To(Succeed())
+			change(&d.Spec.Template)
+			g.Expect(k8s.Update(ctx, &d)).To(Succeed())
+		}).Should(Succeed())
+		out, err := kubectl("", "rollout", "status", "deployment/"+mcpName, "-n", hubNamespace, "--timeout=300s")
+		Expect(err).NotTo(HaveOccurred(), out)
+	}
+	var before *corev1.PodTemplateSpec
+	DeferCleanup(func(ctx SpecContext) {
+		if before != nil {
+			setTemplate(ctx, func(t *corev1.PodTemplateSpec) { before.DeepCopyInto(t) })
+		}
+	})
+	setTemplate(ctx, func(t *corev1.PodTemplateSpec) {
+		before = t.DeepCopy()
+		server := &t.Spec.Containers[0]
+		server.Args = append(server.Args, "--authentication-config=/etc/vexplain/sign-in/authentication.yaml",
+			"--external-url=https://"+mcpName+"."+hubNamespace+".svc/mcp")
+		server.VolumeMounts = append(server.VolumeMounts,
+			corev1.VolumeMount{Name: "sign-in", MountPath: "/etc/vexplain/sign-in", ReadOnly: true})
+		t.Spec.Volumes = append(t.Spec.Volumes, corev1.Volume{Name: "sign-in", VolumeSource: corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: signIn.Name}}}})
+	})
 }
 
 // requireNoForbidden reads the logs of vexplain-mcp, vexplain-agent and the hub's manager, and fails on a line that

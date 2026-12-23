@@ -78,6 +78,10 @@ func (s *Server) submitProposal(ctx context.Context, r *run, arguments json.RawM
 	if err := json.Unmarshal(arguments, &args); err != nil {
 		return nil, errArguments
 	}
+	if r.interactive {
+		// vexplain sees nothing of a person's model, whatever the arguments say.
+		args.fromRunner = fromRunner{}
+	}
 	// A proposal rests on what the run was given, so a run that wasn't given its case proposes nothing.
 	hash, err := inputHash(r)
 	switch {
@@ -147,6 +151,9 @@ func (s *Server) submitNoVerdict(ctx context.Context, r *run, arguments json.Raw
 	}
 	if err := json.Unmarshal(arguments, &args); err != nil {
 		return nil, errArguments
+	}
+	if r.interactive {
+		args.fromRunner = fromRunner{}
 	}
 	var unknown []string
 	for _, claim := range args.Claims {

@@ -22,6 +22,7 @@ import (
 	"slices"
 	"sync"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -78,4 +79,17 @@ func (f *Fake) Type(evidenceType string) (Type, bool, error) {
 	defer f.mu.Unlock()
 	t, ok := f.types[evidenceType]
 	return t, ok, nil
+}
+
+// Namers returns the SubjectName that Serve said of each type about the kind.
+func (f *Fake) Namers(kind schema.GroupKind) (map[string][]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string][]string{}
+	for evidenceType, t := range f.types {
+		if len(t.SubjectName) > 0 && slices.Contains(t.Subjects, kind) {
+			out[evidenceType] = t.SubjectName
+		}
+	}
+	return out, nil
 }

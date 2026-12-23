@@ -1,0 +1,7 @@
+# The install with both parts in one namespace, as an adopter may put them, with the component that lets vexplain-mcp
+# act for people: its binding names vexplain-mcp's account in that namespace.
+resources:
+- ../one-namespace
+
+components:
+- ../../../../config/components/mcp-acts-for-people

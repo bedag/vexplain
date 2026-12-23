@@ -32,12 +32,13 @@ type Assessment struct {
 	Playbook   string
 	Subject    collector.Ref
 	FindingKey map[string]string
-	// Ready is the reason of the Ready condition.
-	Ready     string
-	InForce   Condition
-	Proposal  *Decision
-	NoVerdict *NoVerdict
-	Verdict   *Verdict
+	// Ready is the reason of the Ready condition, and ReadyMessage its message.
+	Ready        string
+	ReadyMessage string
+	InForce      Condition
+	Proposal     *Decision
+	NoVerdict    *NoVerdict
+	Verdict      *Verdict
 }
 
 // Condition is the status and the reason of one condition.
@@ -87,9 +88,10 @@ type wire struct {
 	} `json:"spec"`
 	Status struct {
 		Conditions []struct {
-			Type   string `json:"type"`
-			Status string `json:"status"`
-			Reason string `json:"reason"`
+			Type    string `json:"type"`
+			Status  string `json:"status"`
+			Reason  string `json:"reason"`
+			Message string `json:"message"`
 		} `json:"conditions"`
 		Proposal  *wireDecision `json:"proposal"`
 		NoVerdict *struct {
@@ -122,7 +124,7 @@ func Decode(data []byte) (Assessment, error) {
 	for _, c := range w.Status.Conditions {
 		switch c.Type {
 		case "Ready":
-			a.Ready = c.Reason
+			a.Ready, a.ReadyMessage = c.Reason, c.Message
 		case "InForce":
 			a.InForce = Condition{Status: c.Status, Reason: c.Reason}
 		}

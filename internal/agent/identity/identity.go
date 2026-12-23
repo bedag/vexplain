@@ -16,7 +16,9 @@ limitations under the License.
 
 // Package identity says who calls the triage plane's servers, and what the caller may read: a caller presents a
 // Kubernetes ServiceAccount token issued for the server's audience, which the API server reviews, and a
-// SubjectAccessReview says what it may do. It also gives the manager and the runner tokens of their own to call with.
+// SubjectAccessReview says what it may do. A person can present a token of an identity provider instead, which
+// Providers checks as the kube-apiserver would. It also gives the manager and the runner tokens of their own to call
+// with.
 //
 // No error of the package holds a token or a part of one.
 package identity
@@ -27,11 +29,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apiserver/pkg/authentication/serviceaccount"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -85,11 +89,20 @@ func Review(ctx context.Context, c client.Client, token, audience string) (Calle
 var ErrReviewFailed = errors.New("the token can't be reviewed now")
 
 // Verifier is Review as the MCP SDK's auth.TokenVerifier: TokenInfo.UserID is the caller's name, Extra["groups"] its
-// groups, as a []string. A refused token gives Review's error, which wraps auth.ErrInvalidToken; a review that fails
-// gives ErrReviewFailed, and the context's log gets its error. It sets no expiration, since a TokenReview returns none
-// and every call is reviewed anew: its auth.RequireBearerToken needs AllowMissingExpiration.
-func Verifier(c client.Client, audience string) auth.TokenVerifier {
+// groups, as a []string. A token whose issuer p names is checked by p alone, and never reviewed; p may be nil. A
+// refused token gives an error that wraps auth.ErrInvalidToken; a review that fails gives ErrReviewFailed, and the
+// context's log gets its error. It sets no expiration, since a TokenReview returns none and every call is checked
+// anew: its auth.RequireBearerToken needs AllowMissingExpiration.
+func Verifier(c client.Client, audience string, p *Providers) auth.TokenVerifier {
 	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		if p != nil {
+			if caller, claimed, err := p.Authenticate(ctx, token); claimed {
+				if err != nil {
+					return nil, err
+				}
+				return tokenInfo(caller), nil
+			}
+		}
 		caller, err := Review(ctx, c, token, audience)
 		if errors.Is(err, auth.ErrInvalidToken) {
 			return nil, err
@@ -98,8 +111,12 @@ func Verifier(c client.Client, audience string) auth.TokenVerifier {
 			logf.FromContext(ctx).Error(err, "Could not review a token", "audience", audience)
 			return nil, ErrReviewFailed
 		}
-		return &auth.TokenInfo{UserID: caller.Name, Extra: map[string]any{"groups": caller.Groups}}, nil
+		return tokenInfo(caller), nil
 	}
+}
+
+func tokenInfo(caller Caller) *auth.TokenInfo {
+	return &auth.TokenInfo{UserID: caller.Name, Extra: map[string]any{"groups": caller.Groups}}
 }
 
 // Allowed asks, with a SubjectAccessReview, whether the caller may do verb on the resource of the API group, in the
@@ -122,4 +139,17 @@ func Allowed(ctx context.Context, c client.Client, who Caller, verb, group, reso
 // system:serviceaccount:<namespace>:<name>.
 func ServiceAccountName(namespace, name string) string {
 	return serviceaccount.MakeUsername(namespace, name)
+}
+
+// Impersonating returns a copy of cfg whose requests act for who: a person with the groups from their token, or a
+// ServiceAccount by its name alone, since Kubernetes knows its groups and refuses any other beside it. It sets neither
+// extras nor a UID, which the right to act for people doesn't grant. A caller without a name makes a config that acts
+// for nobody, whose requests run as cfg's own account: a caller of this refuses such a caller first.
+func Impersonating(cfg *rest.Config, who Caller) *rest.Config {
+	acting := rest.CopyConfig(cfg)
+	acting.Impersonate = rest.ImpersonationConfig{UserName: who.Name}
+	if !strings.HasPrefix(who.Name, serviceaccount.ServiceAccountUsernamePrefix) {
+		acting.Impersonate.Groups = slices.Clone(who.Groups)
+	}
+	return acting
 }

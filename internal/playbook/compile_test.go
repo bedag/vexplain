@@ -589,3 +589,13 @@ func TestResourcesOfLetsAResourceWhoseLabelsAreUnknownWait(t *testing.T) {
 		require.Equal(t, []playbook.Ref{deployment(clusterB, teamA)}, waiting)
 	})
 }
+
+func TestTypesOf(t *testing.T) {
+	f := cves()
+	require.Equal(t, []string{playbooktest.VulnerablePackages, playbooktest.WorkloadConfig},
+		playbook.TypesOf(f.pb, f.rules), "the findings type and an input's")
+	f = roleReview()
+	require.Equal(t, []string{playbooktest.Grants}, playbook.TypesOf(f.pb, f.rules), "a type of two rules, once")
+	f = cves()
+	require.Equal(t, []string{playbooktest.VulnerablePackages}, playbook.TypesOf(f.pb, nil), "a rule that isn't found")
+}
