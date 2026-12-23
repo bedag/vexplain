@@ -359,8 +359,8 @@ func TestAResourceThatDiscoveryCantPlaceShowsAnError(t *testing.T) {
 	require.NoError(t, b.compare(t.Context()))
 	require.Equal(t, []client.ObjectKey{adminKey, shopKey, viewerKey}, keysOn(t, spoke), "no report of any of them")
 
-	// Labelled reports of each, from before, with a fail and its urgency. Their results are passes,
-	// which give no step, so the error row carries none.
+	// Labelled reports of each, from before, with a fail and its urgency. Their results are passes, which give no step,
+	// so the error row carries none.
 	scopes := map[client.ObjectKey]clusterv1alpha1.ReportScope{
 		w1Key:           {APIVersion: exampleV1.String(), Kind: w1.Kind, Namespace: w1.Namespace, Name: w1.Name},
 		shopXKey:        {APIVersion: appsV1.String(), Kind: shopX.Kind, Name: shopX.Name},
@@ -583,8 +583,9 @@ func TestAReportCarriesItsMostUrgentStepAsALabel(t *testing.T) {
 		viewerKey: {ManagedByLabel: ManagedBy},
 		adminKey:  {ManagedByLabel: ManagedBy},
 	} {
-		metadata, _ := reportAt(t, spoke, key)
+		metadata, c := reportAt(t, spoke, key)
 		require.Equal(t, want, metadata.Labels, key)
+		require.Equal(t, want[clusterv1alpha1.LabelUrgency], c.Urgency, "%s: read back", key)
 	}
 
 	writes = 0

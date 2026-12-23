@@ -37,8 +37,9 @@ owner finds the report of one resource by the resource's kind and name:
 kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop
 ```
 
-Each report carries the most urgent step of its results as the label `cluster.vexplain.bedag.ch/urgency`, so a
-namespace's viewers list the reports that need action by it:
+Each report, a `ClusterResourceReport` too, carries the most urgent step of its results as the label
+`cluster.vexplain.bedag.ch/urgency`, so a namespace's viewers list the reports that need action by it. A result that
+passed or was skipped doesn't count, and a report without a step has no label.
 
 ```sh
 kubectl get resourcereports -n team-a -l 'cluster.vexplain.bedag.ch/urgency in (Immediate,OutOfCycle)'
