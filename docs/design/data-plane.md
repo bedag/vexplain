@@ -12,7 +12,10 @@
   [what needs action](needs-action.md) and on [metrics](metrics.md), were approved by the owner that day: a Result's
   labels (section 6.2), the fleet view (section 7.3), what the hub API server serves and keeps (section 8), and the
   pointers in sections 10 and 11; how soon to act (sections 3, 4, 4.2, 4.3, 6.2, 6.4 and 7.1); and what tells of a copy
-  that stopped (section 6.6).
+  that stopped (section 6.6). Those of 2026-12-22, a report's label of urgency and its columns (section 7.1) and the
+  namespace among a Result's labels (section 6.2), come from the changes that the owner approved in that day's joint
+  review on kind, with the [view for namespace users](namespace-view.md), and were approved by the owner on
+  2026-12-23.
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -387,12 +390,13 @@ For one playbook and one subject:
 
 A run that starts while another runs for the same playbook and subject waits for it.
 
-The engine is the only writer of Results. A Result's name and its labels derive from its fields: its playbook,
-subject, resource and cluster, each field of its finding ([fleet view](fleet-view.md), section 7), and how soon to act
-where it needs action ([what needs action](needs-action.md), section 8). The hub API server refuses a Result whose
-labels disagree with its fields, or whose name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't
-recompute the hash, since the engine hashes the finding as the rule gave it, before fitting it into the Result's
-bounds. The report builder lists a cluster's Results by the cluster label.
+The engine is the only writer of Results. A Result's name and its labels derive from its fields: its playbook, subject,
+resource and cluster, its resource's namespace where it has one ([the view for namespace users](namespace-view.md),
+section 7), each field of its finding ([fleet view](fleet-view.md), section 7), and how soon to act where it needs
+action ([what needs action](needs-action.md), section 8). The hub API server refuses a Result whose labels disagree with
+its fields, or whose name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't recompute the hash, since
+the engine hashes the finding as the rule gave it, before fitting it into the Result's bounds. The report builder lists
+a cluster's Results by the cluster label.
 
 ### 6.3 Results that rules don't set
 
@@ -551,7 +555,9 @@ kind: ResourceReport
 metadata:
   name: deployment-shop-821af51496
   namespace: team-a
-  labels: {app.kubernetes.io/managed-by: vexplain}
+  labels:
+    app.kubernetes.io/managed-by: vexplain
+    cluster.vexplain.bedag.ch/urgency: Immediate  # the most urgent step of its results that aren't pass or skip
 scope: {apiVersion: apps/v1, kind: Deployment, namespace: team-a, name: shop}
 summary: {pass: 31, fail: 4, warn: 2, error: 0, skip: 1}
 results:
@@ -588,11 +594,22 @@ results:
   **[call]**.
 - **The hub labels each report it writes** `app.kubernetes.io/managed-by: vexplain`, and never deletes or rewrites a
   report without the label, unless it needs that report's name **[call]**.
+- **A report says how urgent it is** with the label `cluster.vexplain.bedag.ch/urgency`: the most urgent step among its
+  results that are neither pass nor skip, counted over all of them as its `summary` counts them, rows cut or not:
+  `Immediate`, `OutOfCycle`, `Scheduled` or `Defer`, and none without one. A report that holds one error row in place
+  of its rows, since the spoke refused it or its resource can't be placed, carries the step of the results that it
+  stands for. The hub sets the label as it builds the report, and the spoke doesn't check it **[call]**;
+  [the view for namespace users](namespace-view.md), section 5, says why.
+- **kubectl shows a report's resource, step and counts:** after its name, the columns KIND, RESOURCE, URGENCY, FAILED
+  (`fail`), OPEN (`warn`), NOT CHECKED (`error`) and AGE, each with a description, and PASSED and SKIPPED with
+  `-o wide` **[call]**.
 - **Resource owners read their reports** through a ClusterRole that aggregates into the built-in `view` role.
 - **Owners find the report of a resource** with field selectors on `scope.kind` and `scope.name`, as in
   `kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop`, rather than with
   labels: a label value holds at most 63 characters, while a resource's name can hold 253. A lookup reads the
-  namespace's reports to filter them.
+  namespace's reports to filter them. **The reports that need action** they find by the label, as in
+  `kubectl get resourcereports -n team-a -l 'cluster.vexplain.bedag.ch/urgency in (Immediate,OutOfCycle)'`, the steps
+  of [what needs action now](needs-action.md).
 
 ### 7.2 Built whole, never merged
 

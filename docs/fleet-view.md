@@ -338,7 +338,9 @@ $ kubectl get evidencerows --as=grafana:someone --as-group=grafana:soc
 $ kubectl get evidencerows --as=grafana:someone --as-group=grafana:other
 ```
 
-Own tokens tell people apart by evidence type, never by namespace: the rows have no right for a namespace.
+Own tokens tell people apart by evidence type, never by namespace: the rows have no right for a namespace. A team
+reads what vexplain found in its namespaces in their reports, on each cluster: see
+[the view for namespace users](design/namespace-view.md).
 
 ### A type that comes later
 

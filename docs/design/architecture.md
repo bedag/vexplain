@@ -305,3 +305,4 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [Metrics and alerts](metrics.md) | Phase 8: the counts and times that each part tells Prometheus, and the alerts that say when the picture can't be trusted |
 | [The SOC's casework](soc-casework.md) | How an analyst signs in to `vexplain-mcp`, looks a vulnerability up, starts Investigations and decides, with an agent of their own |
 | [The bound on a list](list-bound.md) | How the API servers answer a list, a page or one without a limit, so that no client takes a server past its memory |
+| [The view for namespace users](namespace-view.md) | How a team finds what needs action in its reports with kubectl, the label and the columns that say how urgent a report is, and the namespace label on results that the SOC's dashboards narrow by |
