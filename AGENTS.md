@@ -19,9 +19,12 @@ The design is the source of truth. Read the part you touch before changing anyth
 - **Evidence, rules, playbooks, outcomes and the engine:** the [data plane](docs/design/data-plane.md), sections [2, evidence](docs/design/data-plane.md#2-evidence), [3, rules](docs/design/data-plane.md#3-rules), [4, playbooks](docs/design/data-plane.md#4-playbooks), [5, outcomes](docs/design/data-plane.md#5-outcomes) and [6, the engine](docs/design/data-plane.md#6-the-engine).
 - **Investigations, assessments, verdicts and the agent:** the [triage plane](docs/design/triage-plane.md); for how people run and use it, [`docs/triage.md`](docs/triage.md).
 - **Collectors, their records and the catalog:** the [collector API](docs/design/collector-api.md); to write or change a collector, [`docs/collectors.md`](docs/collectors.md), which also says how a type marks the fields that an agent must not see.
+- **How soon to act on a finding, and the list of what needs action:** [what needs action now](docs/design/needs-action.md).
 - **Results and reports:** [data plane, section 7](docs/design/data-plane.md#7-results-and-reports).
+- **The fleet's evidence as rows, who may read which type, and finding results by a finding:** the [fleet view](docs/design/fleet-view.md).
 - **The API servers and their storage:** [data plane, section 8](docs/design/data-plane.md#8-the-api-servers), and the architecture's [where the data lives](docs/design/architecture.md#6-where-the-data-lives).
 - **Hub and spokes:** the architecture's [section 5](docs/design/architecture.md#5-where-it-runs-hub-and-spokes), decision [0012](docs/decisions/0012-hub-and-spoke.md), and the design of [remote spokes](docs/design/remote-spokes.md) with decisions [0024](docs/decisions/0024-reach-through-kube-apiserver.md), [0025](docs/decisions/0025-a-spoke-for-every-cluster.md) and [0026](docs/decisions/0026-workers-per-spoke.md); for how admins install the hub and add clusters, [`docs/remote-spokes.md`](docs/remote-spokes.md).
+- **What vexplain tells Prometheus, and its alerts:** [metrics and alerts](docs/design/metrics.md).
 - **How a change becomes a report, end to end:** the architecture's [section 7](docs/design/architecture.md#7-how-a-change-becomes-a-report).
 - **Tests:** [data plane, section 9](docs/design/data-plane.md#9-testing).
 - **A phase's tasks:** its plan in [`docs/plans/`](docs/plans/); V1's plans carry `v1` in their file name.

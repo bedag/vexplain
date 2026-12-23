@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -158,14 +159,19 @@ func configOf(t *testing.T, name string, disabled bool) playbook.Record {
 }
 
 // resultMeta is the metadata of the Result name of the playbook pb, of playbooktest, about the subject and the resource
-// in cluster-a whose LabelValues are given.
-func resultMeta(name, pb, subject, resource string) metav1.ObjectMeta {
+// in cluster-a whose LabelValues are given, and about finding.
+func resultMeta(name, pb, subject, resource string, finding map[string]string) metav1.ObjectMeta {
+	derived := map[string]string{
+		fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: subject, fleetv1alpha1.LabelResource: resource,
+		fleetv1alpha1.LabelCluster: clusterA,
+	}
+	if len(finding) == 0 {
+		derived[fleetv1alpha1.LabelFinding] = fleetv1alpha1.FindingNone
+	}
+	maps.Copy(derived, fleetv1alpha1.FindingLabels(finding))
 	return metav1.ObjectMeta{
-		Name: name,
-		Labels: map[string]string{
-			fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: subject, fleetv1alpha1.LabelResource: resource,
-			fleetv1alpha1.LabelCluster: clusterA,
-		},
+		Name:   name,
+		Labels: derived,
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "config.vexplain.bedag.ch/v1alpha1", Kind: "Playbook", Name: pb, UID: types.UID(pb + "-uid"),
 		}},
@@ -183,7 +189,7 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 		require.Zero(t, requeueAfter, "no record expires")
 		const digest = "ba39e4dba806ea1ad72cd15494adb4c8ab294d92" // of admin, the subject and the resource
 		require.Equal(t, []Call{{Playbook: roleReview, Subject: admin, Results: []fleetv1alpha1.Result{{
-			ObjectMeta: resultMeta("role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419", roleReview, digest, digest),
+			ObjectMeta: resultMeta("role-review-803b912b6a3f03da0daf783fd35cf6c4ea1c2419", roleReview, digest, digest, nil),
 			Playbook:   roleReview, Subject: admin.ObjectRef(), Resource: admin.ObjectRef(),
 			Outcome: fleetv1alpha1.OutcomePass, Rule: ptr.To(playbooktest.ReadOnly), Message: ptr.To("only get, list and watch"),
 			Time: metav1.NewTime(now),
@@ -198,14 +204,15 @@ func TestARunStoresOneResultPerPlaybookSubjectFindingAndResource(t *testing.T) {
 
 		const imageDigest, shopDigest = "5284d4bcb9029d3664c1c7977a51496609b8725a", "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10"
 		shopRef := deployment(clusterA, shop).ObjectRef()
+		finding := map[string]string{"vulnerabilityID": cve1, "packageID": pkgA}
 		require.Equal(t, []fleetv1alpha1.Result{{
-			ObjectMeta: resultMeta("cves-52e9db66f0347a8ba62ff2a1fe7ce8517aeb7762", cves, imageDigest, shopDigest),
+			ObjectMeta: resultMeta("cves-52e9db66f0347a8ba62ff2a1fe7ce8517aeb7762", cves, imageDigest, shopDigest, nil),
 			Playbook:   cves, Subject: image.ObjectRef(), Resource: shopRef,
 			Outcome: fleetv1alpha1.OutcomePass, Message: ptr.To("1 finding; the findings source covers 100% of the subject"),
 			Properties: map[string]string{"findings": "1", "coveragePercent": "100"}, Time: metav1.NewTime(now),
 		}, {
-			ObjectMeta: resultMeta("cves-a77f3c8d7a99f7803e689fab1116909715efd48e", cves, imageDigest, shopDigest),
-			Playbook:   cves, Subject: image.ObjectRef(), Finding: map[string]string{"vulnerabilityID": cve1, "packageID": pkgA},
+			ObjectMeta: resultMeta("cves-a77f3c8d7a99f7803e689fab1116909715efd48e", cves, imageDigest, shopDigest, finding),
+			Playbook:   cves, Subject: image.ObjectRef(), Finding: finding,
 			Resource: shopRef, Outcome: fleetv1alpha1.OutcomeFail, Rule: ptr.To(playbooktest.Affected),
 			Message: ptr.To("the image holds " + pkgA), Time: metav1.NewTime(now),
 		}}, r.run(t, imageCVEs))

@@ -717,8 +717,8 @@ var _ = Describe("The Investigation controller", func() {
 		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 1, 1, 0, 1) })
 		a := s.assessments()[s.caseName("a", finding)]
 		Expect(a.Spec.FindingKey).To(Equal(finding))
-		Expect(a.Labels).To(HaveKeyWithValue(triagev1alpha1.FindingLabelPrefix+idField, cve1))
-		Expect(a.Labels).To(HaveKeyWithValue(triagev1alpha1.FindingLabelPrefix+"path", triagev1alpha1.LabelValue(long)))
-		Expect(a.Labels).NotTo(HaveKey(triagev1alpha1.FindingLabelPrefix + idUnderscore))
+		Expect(a.Labels).To(HaveKeyWithValue(fleetv1alpha1.FindingLabelPrefix+idField, cve1))
+		Expect(a.Labels).To(HaveKeyWithValue(fleetv1alpha1.FindingLabelPrefix+"path", fleetv1alpha1.LabelValue(long)))
+		Expect(a.Labels).NotTo(HaveKey(fleetv1alpha1.FindingLabelPrefix + idUnderscore))
 	})
 })

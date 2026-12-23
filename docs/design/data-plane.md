@@ -7,7 +7,12 @@
   of 2026-12-11, from the owner's remote-spokes design session, were approved by the owner that day: sections
   4.1, 6.4, 6.6, 6.7, 7.2, 8.3, 9, 10 and 11. Those of 2026-12-13, from the owner's design session on the triage
   collector, were approved by the owner that day: rules as expressions (sections 3, 4.3 and 6.4), the property
-  `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10).
+  `missingEvidence` (section 6.4), the outcomes' table (section 5) and the build phases (section 10). Those of
+  2026-12-17, from the owner's sessions on the [fleet view](fleet-view.md), on
+  [what needs action](needs-action.md) and on [metrics](metrics.md), were approved by the owner that day: a Result's
+  labels (section 6.2), the fleet view (section 7.3), what the hub API server serves and keeps (section 8), and the
+  pointers in sections 10 and 11; how soon to act (sections 3, 4, 4.2, 4.3, 6.2, 6.4 and 7.1); and what tells of a copy
+  that stopped (section 6.6).
 - **Part of:** the [architecture](architecture.md). Statements marked **[call]** were the designer's proposals. The
   owner approved them with the design, so they stand, and they are the first candidates to revisit.
 - **Covers:** evidence, rules, playbooks, outcomes, the engine, results, reports, and the API servers that hold them.
@@ -103,8 +108,9 @@ status:
 ## 3. Rules
 
 A Rule answers one question about evidence. It is CEL in the style of Kubernetes' ValidatingAdmissionPolicy: a
-condition, and three expressions for what the rule concludes when the condition holds: its outcome, its message and
-its properties ([decision 0027](../decisions/0027-rules-are-expressions.md)).
+condition, and four expressions for what the rule concludes when the condition holds: its outcome, its message, its
+properties ([decision 0027](../decisions/0027-rules-are-expressions.md)) and how soon to act
+([decision 0039](../decisions/0039-a-rule-says-how-soon-to-act.md)).
 
 ```yaml
 apiVersion: config.vexplain.bedag.ch/v1alpha1
@@ -123,12 +129,12 @@ spec:
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: exposed-to-internet                # a note: no outcome, it settles nothing
+  name: urgency-not-exposed                # a note: no outcome, it settles nothing
 spec:
   inputs:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
-  condition: exposure.external.exposed
-  propertiesExpression: "{'urgency': 'high'}"
+  condition: "!exposure.external.exposed"
+  urgencyExpression: "finding.knownExploited ? 'OutOfCycle' : 'Scheduled'"
 ---
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
@@ -144,10 +150,11 @@ spec:
 
 - **`outcomeExpression`** gives `Pass`, `Fail`, `Skip` or `Warn`. `Warn` makes the rule a **guard**: it holds the
   finding open for the triage plane, ahead of the rules that would settle it, as `known-exploited` does today
-  **[call]**. A rule without an `outcomeExpression` is a **note**: it settles nothing and only adds properties. An
-  `outcomeExpression` that gives `''` makes the rule a note for that finding alone, so one rule can settle some
-  findings and annotate others, as the triage rule does ([triage plane](triage-plane.md#10-how-decisions-come-back)).
-  Any other value fails the rule, and so the finding is error, never pass.
+  **[call]**. A rule without an `outcomeExpression` is a **note**: it settles nothing and only adds properties and an
+  urgency. An `outcomeExpression` that gives `''` makes the rule a note for that finding alone, so one rule can settle
+  some findings and annotate others, as the triage rule does
+  ([triage plane](triage-plane.md#10-how-decisions-come-back)). Any other value fails the rule, and so the finding is
+  error, never pass.
   - **A constant,** such as `'Fail'`, points one way before the rule runs, as a fixed outcome did: section 6.4 and
     the rule for several records below treat it as they always have.
   - **An outcome that reads evidence** points one way only once the rule has run. While it can't run, it counts as a
@@ -160,6 +167,10 @@ spec:
   letters, digits, `-`, `_` or `.`, starting and ending with a letter or digit; a key outside that, a value that isn't
   a string, or more than 32 entries, fails the rule. VEX is a set of properties that the CVE rules add; the core knows
   nothing of VEX and checks no property's value. Their spelling is the rule author's.
+- **`urgencyExpression`** gives how soon somebody has to act on the finding: `Immediate`, `OutOfCycle`, `Scheduled`,
+  `Defer`, or `''` when the rule can't say. Any other value fails the rule. The engine writes it as the property
+  `urgency`, and a result that needs action also names the rule that gave it, as `urgencyRule`. A rule's own property
+  of one of these names gives way ([what needs action](needs-action.md), section 4).
 - **What the CEL sees,** and nothing else:
   - each input by its name, standing for its record's `data`;
   - `meta.<input>`, the record's envelope: `source`, `time`, `coveragePercent`, `subject`, `resources` **[call]**. A
@@ -183,7 +194,7 @@ spec:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}            # about the workload
   - name: answers
     type: example.reverse-proxy.answer.v1alpha1                            # about host names
-    keys: exposure.external.entryPoints.map(e, e.host)                     # the hosts this workload names
+    keys: exposure.external.entryPoints.map(e, e.addresses).flatten()      # the addresses this workload names
   condition: answers.exists(a, a.internet)
   ---
   inputs:
@@ -200,15 +211,17 @@ spec:
 - **A rule that fails while it runs,** such as on a field a record lacks, settles the finding as error and names the
   rule. A field that a record lacks fails the rule unless the rest of the expression decides without it, as CEL's
   `&&` and `||` do: `true || role.noSuchField` holds. A limit never decides that way: a rule that hits one, in any of
-  its expressions, fails. The list never falls through to a later rule **[call]**. A note that fails does the same,
-  even after a rule settled the finding, since its properties would otherwise be missing without a word.
+  its expressions, fails. The list never falls through to a later rule **[call]**; only the search for an urgency goes
+  on ([what needs action](needs-action.md), section 4). A note that fails does the same, even after a rule settled the
+  finding, since its properties would otherwise be missing without a word.
 - **When several records deliver one input** for a subject, such as one collector's from several clusters, the rule is
   evaluated once per record. A rule towards pass or skip settles only when it holds for every record; a rule towards
   fail or warn settles when it holds for any **[call]**. A rule whose outcome reads evidence settles towards fail or
   warn when any record gives one, with the most cautious that a record gives, and towards pass or skip only when every
   record holds and gives that same outcome. A record that leaves another input missing, such as a key with
   no record, keeps a rule towards pass or skip from settling, and doesn't keep a rule towards fail or warn from
-  settling on a record that holds (section 6.4).
+  settling on a record that holds (section 6.4). A note adds what it gives for the first record that holds. Of the
+  urgencies that a rule gives for several records, the most urgent counts.
 
 ## 4. Playbooks
 
@@ -237,7 +250,8 @@ spec:
     priority: 10                                        # runs before the two above
   - rule: known-exploited                               # Warn: a guard
     priority: 20                                        # runs first of all
-  - rule: exposed-to-internet                           # a note: always runs
+  - rule: urgency-not-exposed                           # two notes, which always run: how soon to act
+  - rule: urgency
   match:
     namespaces: {matchLabels: {vexplain.bedag.ch/scan: enabled}}
 ---
@@ -288,7 +302,8 @@ spec:
   findings. So a misspelt `each` never reads as clean.
 - **Several records of the findings type,** such as one collector's from several clusters, add up: the findings are
   the union by `key`. A finding that several sources deliver is judged once per source's entry, and the most cautious
-  outcome stands, in the order fail, warn, error, pass, skip **[call]**. A stale record still lists its findings, but
+  outcome stands, in the order fail, warn, error, pass, skip **[call]**. Of their urgencies the most urgent stands,
+  whichever outcome does ([what needs action](needs-action.md), section 4). A stale record still lists its findings, but
   adds no coverage: a finding that only stale records list is held open, its pass or skip turning into warn. A finding
   that a fresh record lists is judged on the fresh records' entries alone: a stale record's entry for it is not
   walked. A source whose every record is stale, beside fresh records, makes the subject's own result warn, naming the
@@ -306,7 +321,8 @@ spec:
 - **Notes always run,** wherever they sit, and their properties join the result. A rule whose outcome reads evidence
   runs after a finding is settled too, since it may be a note for that finding: its properties then join the result
   when it gives `''`, and an outcome it gives counts for nothing.
-- **The first rule that sets a property key keeps it,** in the order the rules run.
+- **The first rule that sets a property key keeps it,** in the order the rules run, and so does the first that gives an
+  urgency.
 - The priority belongs to the playbook's entry, not to the Rule, since one rule can rank differently in two playbooks.
 
 ## 5. Outcomes
@@ -371,11 +387,12 @@ For one playbook and one subject:
 
 A run that starts while another runs for the same playbook and subject waits for it.
 
-The engine is the only writer of Results. A Result's name and its labels (playbook, subject, resource and cluster)
-derive from its fields. The hub API server refuses a Result whose four labels disagree with its fields, or whose
-name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't recompute the hash, since the engine hashes
-the finding as the rule gave it, before fitting it into the Result's bounds. The report builder lists a cluster's
-Results by the cluster label.
+The engine is the only writer of Results. A Result's name and its labels derive from its fields: its playbook,
+subject, resource and cluster, each field of its finding ([fleet view](fleet-view.md), section 7), and how soon to act
+where it needs action ([what needs action](needs-action.md), section 8). The hub API server refuses a Result whose
+labels disagree with its fields, or whose name isn't of the form `<playbook>-<40 lowercase hex digits>`. It doesn't
+recompute the hash, since the engine hashes the finding as the rule gave it, before fitting it into the Result's
+bounds. The report builder lists a cluster's Results by the cluster label.
 
 ### 6.3 Results that rules don't set
 
@@ -418,6 +435,9 @@ Results by the cluster label.
   `missing-attribute` status, with its `MissingAttributeDetail`, names what an indeterminate rule lacked. So the
   triage plane can tell a finding that waits for evidence from one that is open for it: such a warn opens no case
   ([triage plane](triage-plane.md), section 7), and a collector's outage spends no runs of the agent.
+- **An urgency that is only assumed says so:** when a rule that could have given one before couldn't run, the engine
+  adds the property `urgencyMissingEvidence`, the type that this rule lacked, to a result that needs action
+  ([what needs action](needs-action.md), section 7).
 - **Only the findings source is required.** There is no Required or Optional per rule.
 - **A playbook is Ready** when its rules compile, the kinds it names exist, and some collector produces its findings
   type: one whose heartbeat the hub holds, available or not, since an unavailable collector's records count as stale,
@@ -451,9 +471,10 @@ keep their last state and time until the hub reaches it again.
 - **No grace of its own:** the Spoke sets none; each Collector's grace decides, as for a collector out of reach.
 - **A short failure costs little:** a probe that fails for a minute pauses the renewals for a minute, the workers
   list their cluster once when they start again, and records go stale only after the grace.
-- **A watch that hangs** ends within client-go's watch timeout, and a dead connection within its HTTP/2 health check,
-  so no separate check watches the copy's progress. A worker that a bug wedges shows in the work-queue metrics of its
-  cluster's queues.
+- **A watch that hangs** ends within client-go's watch timeout, and a dead connection within its HTTP/2 health check. A
+  worker that a bug wedges, and a read that the cluster refuses while its Spoke stays Ready, change nothing here: the
+  hub tells Prometheus when each cluster's copy was last up to date, and an alert says when that is too long ago
+  ([metrics](metrics.md), section 3).
 
 ### 6.7 A collector out of reach
 
@@ -545,7 +566,7 @@ results:
     packageID: pkg:deb/debian/openssl@3.0.13
     vex.status: not_affected
     vex.justification: inline_mitigations_already_exist
-    urgency: high
+    urgency: Scheduled
 ```
 
 - **Cluster-scoped resources,** such as a ClusterRole, get a `ClusterResourceReport` **[call]**. The discovery of the
@@ -611,10 +632,10 @@ The report builder compares one cluster at a time **[call]**:
 
 ### 7.3 The fleet view
 
-The hub serves every result and every report of the fleet through its own API group, for the SOC: an inventory of
-what runs where, and how far an incident has got, for example how many of a CVE's findings are settled, open or
-accepted. Its kinds and the selectors they offer get a short design of their own before phase 5 builds them; metrics
-build on them later **[call]**.
+The hub serves the fleet's evidence as tables, with the read-only kind `EvidenceRow`: what runs where, which images
+hold a package, and which have no SBOM. The columns of a type come from the schema that its collector declares. The
+Results about a vulnerability are found by the labels of their finding. The [fleet view](fleet-view.md) designs both,
+who may read which type, and the cache behind the rows.
 
 ## 8. The API servers
 
@@ -623,12 +644,13 @@ build on them later **[call]**.
 | Mode | Runs on | Serves |
 |---|---|---|
 | spoke | every cluster | `cluster.vexplain.bedag.ch`: `SpokeEvidence`, `ResourceReport`, `ClusterResourceReport` |
-| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `HubEvidence`, `Result`, `CollectorHeartbeat`, the fleet view |
+| hub | the hub | `fleet.vexplain.bedag.ch`: the fleet's `HubEvidence`, `EvidenceRow`, `Result`, `CollectorHeartbeat` |
 
 The kinds' names say whose server holds them, and no resource name is served by both groups
 ([decision 0023](../decisions/0023-names-say-whose-server.md)): `kubectl get spokeevidences` (`sev`),
-`kubectl get hubevidences` (`hev`), `kubectl get resourcereports` (`rr`), `kubectl get clusterresourcereports` (`crr`).
-Their columns stay as built: type, subject, source, coverage and age, and on the hub the cluster.
+`kubectl get hubevidences` (`hev`), `kubectl get resourcereports` (`rr`), `kubectl get clusterresourcereports` (`crr`),
+and `kubectl get evidencerows` (`er`) on the hub for the [fleet view](fleet-view.md). The columns of evidence and
+reports stay as built: type, subject, source, coverage and age, and on the hub the cluster.
 
 - **Built on `k8s.io/apiserver`,** as metrics-server, Kyverno's reports-server and Kubescape's storage are. Each
   registers through an APIService; authentication and authorization are delegated to the cluster's API server, so
@@ -650,9 +672,11 @@ Their columns stay as built: type, subject, source, coverage and age, and on the
   client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each
   body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:
   writers create or update evidence, and Evidence refuses server-side apply with a clear error: apply would track
-  every field of a record that can be tens of MiB.
-- **The SQL store indexes every label,** so a label selector reads only the rows it selects with `=`, `==`, `in` and
-  `exists`; `!=`, `notin`, `!`, `gt` and `lt` are still filtered after reading.
+  every field of a record that can be tens of MiB. Results keep none either: the engine alone writes them, so nobody
+  shares their fields.
+- **The SQL store indexes every label,** so a label selector with `=`, `==`, or `in` with one value reads only the rows
+  it selects. With several values, or `exists`, it looks at the labels of every object and reads the objects it
+  selects; `!=`, `notin`, `!`, `gt` and `lt` are still filtered after reading.
 
 ### 8.2 Availability
 
@@ -661,7 +685,8 @@ Their columns stay as built: type, subject, source, coverage and age, and on the
   both recover when it is back. Uninstalling removes the APIService first.
 - **Nothing in a spoke's store needs a backup, and nothing in the hub's but the ledger, which lives in a file of its
   own.** A spoke that loses its store gets its reports again from the hub and its evidence from its collectors; a hub
-  that loses its store pulls and scans again.
+  that loses its store pulls and scans again. The fleet view's rows are one more file, which the hub fills again from
+  its evidence.
 
 ### 8.3 What the hub's credential on a spoke allows
 
@@ -713,7 +738,7 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
 2. **The API servers and their storage,** in both modes.
 3. **Collectors on the new contract,** after the collector API's design.
 4. **Rules, playbooks and the engine.**
-5. **Reports;** the fleet view follows its short design.
+5. **Reports;** the fleet view follows [its design](fleet-view.md).
 6. **Remote spokes on the new path,** reusing the connections and token renewal built for remote spokes before: a
    set of workers per Spoke, the hub's own cluster as a Spoke declared by the install, the hub's and the spoke's
    managers as two Deployments in namespaces their admin chooses, and the guide for admins,
@@ -722,14 +747,14 @@ Each phase has its own plan in `docs/plans/` and ends with its end-to-end scenar
    ([triage plane](triage-plane.md#10-how-decisions-come-back)) follows in three steps: rules as expressions
    (section 3) with the property `missingEvidence` (section 6.4), the deciding Verdict's message and properties on the
    Assessment, and the triage collector.
-8. **Metrics.**
+8. **Metrics and alerts,** after [their design](metrics.md).
 
 The code of `ImageInventory`, `ImageVerdicts`, the Evidence CRD, the Assessor, both report renderers and the copier
 goes in phase 1.
 
 ## 11. Left to the builder
 
-- The SQL schema, and the indexes the fleet view needs.
+- The SQL schema.
 - How a subject is written as a string outside a report, such as in a CloudEvent's `subject` (a report's rows write
   it as section 7.1 says).
 - How results are cached between runs, so that rules on a subject's evidence aren't evaluated again for an unchanged

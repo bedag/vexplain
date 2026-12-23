@@ -20,8 +20,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // The labels of an Assessment, which a Verdict selects by.
@@ -34,8 +32,6 @@ const (
 	LabelSubject = "triage.vexplain.bedag.ch/subject"
 	// LabelCase holds the case's digest, CaseDigest.
 	LabelCase = "triage.vexplain.bedag.ch/case"
-	// FindingLabelPrefix starts one label per field of the finding's key, which holds the field's LabelValue.
-	FindingLabelPrefix = "finding.vexplain.bedag.ch/"
 
 	// OutcomeLabelNoVerdict is the value of LabelOutcome for an Assessment whose run ended without a proposal.
 	OutcomeLabelNoVerdict = "NoVerdict"
@@ -105,13 +101,4 @@ func CaseDigest(playbook string, subject Subject, findingKey map[string]string) 
 // CaseName returns the name of the Assessment of the case: the playbook, a dash and CaseDigest.
 func CaseName(playbook string, subject Subject, findingKey map[string]string) string {
 	return playbook + "-" + CaseDigest(playbook, subject, findingKey)
-}
-
-// LabelValue returns v where it is a valid label value, and otherwise the first 40 hex digits of its SHA-256, which is
-// one.
-func LabelValue(v string) string {
-	if len(validation.IsValidLabelValue(v)) == 0 {
-		return v
-	}
-	return digest([]byte(v))
 }

@@ -69,6 +69,11 @@ _Avoid_: Completeness, confidence
 server and a `HubEvidence` in the hub API server for the fleet's.
 _Avoid_: Scan output, raw data
 
+**Evidence row**:
+A **Record**, or one entry of a list in it, as the hub shows it in a table: an `EvidenceRow`. The hub makes it from the
+record, and nobody writes it.
+_Avoid_: Fleet row, entry, view
+
 **Rule**:
 A deterministic check over **Evidence** that settles a finding with an outcome, holds it open as a guard, or attaches properties as a note.
 _Avoid_: Policy check, filter
@@ -80,6 +85,14 @@ _Avoid_: Pipeline, composition
 **Result**:
 The deterministic outcome (`pass`, `fail`, `warn`, `skip`, or `error`) of evaluating one **Playbook** on one finding of a **Subject** for one Kubernetes resource.
 _Avoid_: Finding status, sheet entry
+
+**Urgency**:
+How soon somebody has to act on a finding: `Immediate`, `OutOfCycle`, `Scheduled` or `Defer`, in the words of SSVC. A **Rule** gives it, whatever the outcome.
+_Avoid_: Severity (how bad it is), priority (the order of rules), criticality
+
+**Needs action**:
+Said of a **Result** that isn't settled as pass or skip and whose **Urgency** is `Immediate` or `OutOfCycle`. The hub labels it.
+_Avoid_: Open (it can be open and not urgent), alert
 
 **Report**:
 The aggregated view of all **Results** for a single Kubernetes resource, stored on that resource's cluster: a `ResourceReport` in the resource's namespace, or a `ClusterResourceReport` for a cluster-scoped resource.
