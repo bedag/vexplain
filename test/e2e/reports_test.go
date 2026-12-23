@@ -282,6 +282,19 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 			out, err := kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-a", reportsOwner)
 			g.Expect(err).NotTo(HaveOccurred(), out)
 			g.Expect(out).To(ContainSubstring(scannedA.Name))
+
+			// The table's columns, from standard output alone, so that no warning comes before the header.
+			plain, err := utils.RunStdout(exec.Command("kubectl", "get", "resourcereports.cluster.vexplain.bedag.ch",
+				"-n", "team-a", reportsOwner))
+			g.Expect(err).NotTo(HaveOccurred(), plain)
+			g.Expect(strings.SplitN(plain, "\n", 2)[0]).To(MatchRegexp(
+				`^NAME\s+KIND\s+RESOURCE\s+URGENCY\s+FAILED\s+OPEN\s+NOT CHECKED\s+AGE\s*$`))
+			g.Expect(plain).To(MatchRegexp(`(?m)^` + scannedA.Name + `\s+StatefulSet\s+scanned\s`))
+			wide, err := utils.RunStdout(exec.Command("kubectl", "get", "resourcereports.cluster.vexplain.bedag.ch",
+				"-n", "team-a", "-o", "wide", reportsOwner))
+			g.Expect(err).NotTo(HaveOccurred(), wide)
+			g.Expect(strings.SplitN(wide, "\n", 2)[0]).To(MatchRegexp(
+				`^NAME\s+KIND\s+RESOURCE\s+URGENCY\s+FAILED\s+OPEN\s+NOT CHECKED\s+AGE\s+PASSED\s+SKIPPED\s*$`))
 		}).Should(Succeed())
 		Eventually(func(g Gomega) {
 			out, err := kubectl("", "get", "resourcereports.cluster.vexplain.bedag.ch", "-n", "team-b", reportsOwner)

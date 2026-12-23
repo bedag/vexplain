@@ -30,8 +30,10 @@ aren't on it.
 
 Phase 5 added the reports. The hub keeps a `ResourceReport` per resource in the resource's namespace, readable by the
 namespace's viewers with `kubectl get resourcereports -n <namespace>`, and a `ClusterResourceReport` per
-cluster-scoped resource for admins and the SOC. Each lists the resource's results with a summary that counts them. An
-owner finds the report of one resource by the resource's kind and name:
+cluster-scoped resource for admins and the SOC. Each lists the resource's results with a summary that counts them.
+kubectl shows each report's resource, its step and its counts, as KIND, RESOURCE, URGENCY, FAILED, OPEN (what no rule
+settled yet), NOT CHECKED and AGE, and with `-o wide` also PASSED and SKIPPED. An owner finds the report of one resource
+by the resource's kind and name:
 
 ```sh
 kubectl get resourcereports -n team-a --field-selector scope.kind=Deployment,scope.name=shop
