@@ -427,7 +427,8 @@ kubectl -n <grafana's namespace> create configmap vexplain-dashboards --from-fil
 with the token of each person who opens it.
 
 Each dashboard has two dropdowns for its data sources, **Hub**, an Infinity one, and **Prometheus**. With one of each,
-there is nothing to choose. With more, choose the right one; the page's address keeps the choice.
+there is nothing to choose. With more, choose the right one; the page's address and the links between the pages keep
+the choice.
 
 ## Grafana
 
@@ -558,11 +559,15 @@ A panel whose request failed looks empty but for the red mark in its corner. Wha
 
 | The mark says | It means |
 |---|---|
+| 400 | The page has no playbook to ask for: **Playbook** is empty while Prometheus doesn't answer or knows of none |
 | 401 | The kube-apiserver refused the token: [check it there](#checking-the-token-at-the-kube-apiserver) |
 | 403 | The person's groups may not read this, or they signed in with an account of Grafana's own, which has no token |
 | 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace |
 | 429 | The hub was busy: refresh |
 | `requested URL not allowed` | The address isn't one of `allowedHosts` |
+
+Grafana's admins get 403 too, unless [the binding](#the-binding) names their group: Grafana's roles give no right at the
+hub.
 
 ## The fallback: one token, for admins alone
 
