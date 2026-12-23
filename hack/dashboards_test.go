@@ -74,6 +74,7 @@ var hiddenRequirements = map[string]struct{ key, chosen string }{
 	"clusterLabel":   {"fleet.vexplain.bedag.ch/cluster", "cluster"},
 	"namespaceLabel": {"fleet.vexplain.bedag.ch/namespace", namespaceDropdown},
 	"playbookLabel":  {"fleet.vexplain.bedag.ch/playbook", "playbook"},
+	"clusterField":   {"resource.cluster", "cluster"},
 	"namespaceField": {"resource.namespace", namespaceDropdown},
 }
 
@@ -218,8 +219,11 @@ func TestEveryListIsNarrowedOnItsPage(t *testing.T) {
 				require.True(t, strings.HasSuffix(s, narrow), "%s, %s: %s isn't narrowed by %s", file, r.where, s, narrow)
 			}
 			if s, ok := r.params["fieldSelector"]; ok {
-				require.True(t, strings.HasSuffix(s, "${namespaceField}"), "%s, %s: %s isn't narrowed by the namespace",
-					file, r.where, s)
+				narrow := "${namespaceField}"
+				if _, ok := vars["cluster"]; ok {
+					narrow = "${clusterField}${namespaceField}"
+				}
+				require.True(t, strings.HasSuffix(s, narrow), "%s, %s: %s isn't narrowed by %s", file, r.where, s, narrow)
 			}
 		}
 	}
@@ -279,6 +283,80 @@ func orNone(v any) []any {
 	return l
 }
 
+func TestAPanelWithoutRowsClaimsNoMoreThanThatNothingIsListed(t *testing.T) {
+	for file, d := range readDashboards(t) {
+		for _, p := range panels(d) {
+			config, _ := p["fieldConfig"].(map[string]any)
+			defaults, _ := config["defaults"].(map[string]any)
+			text, ok := defaults["noValue"].(string)
+			if !ok {
+				require.Equal(t, "row", p["type"], "%s, %s says nothing where it has no data", file, p["title"])
+				continue
+			}
+			require.True(t, text == "not known" || text == "–" || strings.Contains(text, "listed"), "%s, %s: a missing "+
+				"series or a failed request looks the same as none, so it can't say %q", file, p["title"], text)
+		}
+	}
+}
+
+func TestEveryLinkKeepsTheDataSourcesAndTheDropdowns(t *testing.T) {
+	dashboards := readDashboards(t)
+	byUID := map[string]dashboard{}
+	for _, d := range dashboards {
+		byUID[d["uid"].(string)] = d
+	}
+	address := regexp.MustCompile(`^/d/([\w-]+)\?(.*)$`)
+	field := regexp.MustCompile(`\$\{__data\.fields\["([^"]+)"\]\}`)
+	links := 0
+	for file, d := range dashboards {
+		for _, l := range d["links"].([]any) {
+			require.Equal(t, true, l.(map[string]any)["includeVars"], "%s: the links between the pages", file)
+		}
+		for _, p := range panels(d) {
+			where := p["title"]
+			visit(p, "", func(o map[string]any, _ string) {
+				link, _ := o["url"].(string)
+				if !strings.HasPrefix(link, "/d/") {
+					return
+				}
+				links++
+				m := address.FindStringSubmatch(link)
+				require.NotNil(t, m, "%s, %s: %s carries nothing", file, where, link)
+				require.Contains(t, byUID, m[1], "%s, %s: %s", file, where, link)
+				require.NotContains(t, m[2], "var-package=${__value.raw}",
+					"%s, %s: libstdc++6 would arrive as another name, and be found nowhere", file, where)
+				theirs, params := variables(byUID[m[1]]), strings.Split(m[2], "&")
+				for name, v := range variables(d) {
+					if _, ok := theirs[name]; !ok || v["hide"] != nil || strings.Contains(m[2], "var-"+name+"=") {
+						continue // the other page lacks it, makes it itself, or gets the value that was clicked
+					}
+					require.Contains(t, params, "${"+name+":queryparam}", "%s, %s: %s loses %s", file, where, link, name)
+				}
+				if f := field.FindStringSubmatch(link); f != nil {
+					require.True(t, keeps(p, f[1]), "%s, %s: %s reads a field that the panel drops", file, where, link)
+				}
+			})
+		}
+	}
+	require.NotZero(t, links, "no link was found, and the test would pass for nothing")
+}
+
+// keeps says whether field is still there after p's transformations, for a link to read.
+func keeps(p map[string]any, field string) bool {
+	for _, tr := range orNone(p["transformations"]) {
+		options := tr.(map[string]any)["options"].(map[string]any)
+		if excluded, _ := options["excludeByName"].(map[string]any); excluded[field] == true {
+			return false
+		}
+		if fields, ok := options["fields"].(map[string]any); ok {
+			if by, _ := fields[field].(map[string]any); by["operation"] != "groupby" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func TestTheOwnerIsReadByTheSettingAlone(t *testing.T) {
 	owners := 0
 	for file, d := range readDashboards(t) {
@@ -307,18 +385,39 @@ func TestEveryJoinOfResultsAndTheirPresenceRowsHasOneKey(t *testing.T) {
 				continue
 			}
 			joins++
+			// Without the results' fields, as after a refusal, a filter that only excludes keeps every presence row.
+			for i, f := range outcomeFilters(p) {
+				require.True(t, i > 0 || f == "include isNotNull", "%s, %s: %s", file, p["title"], f)
+			}
 			for _, r := range requests {
 				switch {
 				case strings.HasSuffix(r.path, "/results"):
-					require.Equal(t, `$.items.$merge([$, {"Key": `+resultKey+`}])`, r.root, "%s, %s", file, r.where)
+					require.Equal(t, `$append([], $.items.$merge([$, {"Key": `+resultKey+`}]))`, r.root, "%s, %s", file, r.where)
 				case strings.Contains(r.params["fieldSelector"], "each=workloads"):
-					require.Equal(t, `$.items.{"Key": `+presenceKey+`, "Image": subjectName, "Owner": `+ownerOf+`}`,
+					require.Equal(t, `$append([], $.items.{"Key": `+presenceKey+`, "Image": subjectName, "Owner": `+ownerOf+`})`,
 						r.root, "%s, %s", file, r.where)
 				}
 			}
 		}
 	}
 	require.NotZero(t, joins, "no panel joins results to presence rows, and the test would pass for nothing")
+}
+
+// outcomeFilters returns what p's transformations do by the field Outcome, in order: include or exclude, and the match.
+func outcomeFilters(p map[string]any) []string {
+	var out []string
+	for _, tr := range orNone(p["transformations"]) {
+		if tr.(map[string]any)["id"] != "filterByValue" {
+			continue
+		}
+		options := tr.(map[string]any)["options"].(map[string]any)
+		for _, f := range options["filters"].([]any) {
+			if f := f.(map[string]any); f["fieldName"] == "Outcome" {
+				out = append(out, options["type"].(string)+" "+f["config"].(map[string]any)["id"].(string))
+			}
+		}
+	}
+	return out
 }
 
 func TestTheDashboardsReadOnlySeriesThatVexplainTells(t *testing.T) {

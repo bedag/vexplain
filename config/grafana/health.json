@@ -5,7 +5,7 @@
  "links": [
   {
    "asDropdown": false,
-   "includeVars": false,
+   "includeVars": true,
    "keepTime": false,
    "tags": [
     "vexplain"
@@ -235,8 +235,12 @@
       "mode": "absolute",
       "steps": [
        {
-        "color": "#0aac23",
+        "color": "transparent",
         "value": null
+       },
+       {
+        "color": "#0aac23",
+        "value": 0
        },
        {
         "color": "#fbb315",
@@ -306,8 +310,12 @@
       "mode": "absolute",
       "steps": [
        {
-        "color": "#0aac23",
+        "color": "transparent",
         "value": null
+       },
+       {
+        "color": "#0aac23",
+        "value": 0
        },
        {
         "color": "#dc3c3d",
@@ -362,19 +370,34 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "How long the agent's oldest proposal has waited for a person's Verdict. None waiting shows as none.",
+   "description": "How long the agent's oldest proposal has waited for a person's Verdict. Not known while Prometheus knows nothing of vexplain.",
    "fieldConfig": {
     "defaults": {
      "color": {
       "mode": "thresholds"
      },
-     "noValue": "none waiting",
+     "mappings": [
+      {
+       "options": {
+        "0": {
+         "index": 0,
+         "text": "none waiting"
+        }
+       },
+       "type": "value"
+      }
+     ],
+     "noValue": "not known",
      "thresholds": {
       "mode": "absolute",
       "steps": [
        {
-        "color": "#0aac23",
+        "color": "transparent",
         "value": null
+       },
+       {
+        "color": "#0aac23",
+        "value": 0
        },
        {
         "color": "#dc3c3d",
@@ -414,7 +437,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "time() - min(vexplain_verdict_awaited_since_timestamp_seconds)",
+     "expr": "(time() - min(vexplain_verdict_awaited_since_timestamp_seconds)) or (0 * count(vexplain_ready))",
      "format": "time_series",
      "instant": true,
      "legendFormat": "",
@@ -430,14 +453,14 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "Each Spoke, Rule, Playbook, Collector, ModelConfig and MCPServer whose Ready condition isn't True.",
+   "description": "Each Spoke, Rule, Playbook, Collector, ModelConfig and MCPServer whose Ready condition isn't True. The Collectors of a cluster out of reach aren't known, and not listed.",
    "fieldConfig": {
     "defaults": {
      "custom": {
       "align": "auto",
       "filterable": true
      },
-     "noValue": "Everything is Ready. A red mark in the corner means that Prometheus didn't answer."
+     "noValue": "None listed. A red mark in the corner means that Prometheus didn't answer."
     },
     "overrides": [
      {
@@ -514,7 +537,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "vexplain_ready == 0",
+     "expr": "max by (kind, name, cluster) (vexplain_ready) == 0 or label_replace(label_replace(absent(vexplain_ready), \"kind\", \"Prometheus\", \"\", \"\"), \"name\", \"has no word of vexplain: what is Ready is not known\", \"\", \"\")",
      "format": "table",
      "instant": true,
      "legendFormat": "",
@@ -529,15 +552,7 @@
      "options": {
       "excludeByName": {
        "Time": true,
-       "Value": true,
-       "__name__": true,
-       "container": true,
-       "endpoint": true,
-       "instance": true,
-       "job": true,
-       "namespace": true,
-       "pod": true,
-       "service": true
+       "Value": true
       },
       "indexByName": {
        "cluster": 2,
@@ -1381,7 +1396,7 @@
     "type": "prometheus",
     "uid": "${prometheus}"
    },
-   "description": "The results of each cluster, by outcome.",
+   "description": "The results of each cluster, by outcome. A cluster without a count is not known.",
    "fieldConfig": {
     "defaults": {
      "custom": {
@@ -1484,7 +1499,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "Value"
+       "options": "Value #A"
       },
       "properties": [
        {
@@ -1494,6 +1509,10 @@
        {
         "id": "custom.width",
         "value": 110
+       },
+       {
+        "id": "noValue",
+        "value": "not known"
        }
       ]
      }
@@ -1519,6 +1538,18 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
+     "expr": "label_replace(group by (name) (vexplain_ready{kind=\"Spoke\"}), \"cluster\", \"$1\", \"name\", \"(.+)\") unless on (cluster) vexplain_results",
+     "format": "table",
+     "instant": true,
+     "legendFormat": "",
+     "range": false,
+     "refId": "B"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${prometheus}"
+     },
      "expr": "sum by (cluster, outcome) (vexplain_results)",
      "format": "table",
      "instant": true,
@@ -1530,13 +1561,19 @@
    "title": "Results now, by cluster",
    "transformations": [
     {
+     "id": "merge",
+     "options": {}
+    },
+    {
      "id": "organize",
      "options": {
       "excludeByName": {
-       "Time": true
+       "Time": true,
+       "Value #B": true,
+       "name": true
       },
       "indexByName": {
-       "Value": 2,
+       "Value #A": 2,
        "cluster": 0,
        "outcome": 1
       },
@@ -1635,7 +1672,7 @@
       "type": "prometheus",
       "uid": "${prometheus}"
      },
-     "expr": "increase(vexplain_records_refused_total[1d]) > 0",
+     "expr": "sum by (cluster, name) (increase(vexplain_records_refused_total[1d])) > 0",
      "format": "table",
      "instant": true,
      "legendFormat": "",

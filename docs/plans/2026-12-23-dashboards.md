@@ -74,6 +74,10 @@ kind, and `k8s.io/apiserver` v0.37's own validation of an `AuthenticationConfigu
 - **The guides' authentication files load:** a test decodes each `AuthenticationConfiguration` of the guides and
   validates it as the kube-apiserver does, CEL included. It found the fleet view's sketch of one issuer refused, which
   the design's section 5.3 says: the fix comes with the test, in PR 3.
+- **The review of the finished dashboards** changed what they claim: a count is known only where every playbook has
+  judged the cluster, no panel without rows says more than that nothing is listed, Cluster narrows the rows too,
+  Workloads counts workloads, a link keeps the data sources and the dropdowns, and an empty list shows no red mark. The
+  design's sections 3, 4.1 and 6 say so, and the tests of task 2 hold what the JSON can show.
 - **The release:** `make build-installer` copies the five files to `dist/grafana/`, beside `dist/install.yaml` and
   `dist/monitoring.yaml`.
 - **The statuses** of the design, 0037 and 0038 say that the owner approved them, on the day of the approval of this
@@ -112,8 +116,8 @@ kind, and `k8s.io/apiserver` v0.37's own validation of an `AuthenticationConfigu
   - results are listed by `fleet.vexplain.bedag.ch/needs-action=Immediate`, `=OutOfCycle`,
     `finding.vexplain.bedag.ch/vulnerabilityID=${vulnerability}` or
     `fleet.vexplain.bedag.ch/finding=none${playbookLabel}` alone, followed by `${clusterLabel}${namespaceLabel}`
-    where the page has the Cluster dropdown, else `${namespaceLabel}`; rows end with `${namespaceField}`; only a
-    summary asks for a page, `limit=1`;
+    where the page has the Cluster dropdown, else `${namespaceLabel}`; rows end with `${clusterField}${namespaceField}`
+    or `${namespaceField}` in the same way; only a summary asks for a page, `limit=1`;
   - a hidden requirement makes `""` for All (`*`), `,<key>=<value>` for a value, and `,<key>=?` for no choice;
   - the owner: the constant variable `owner`, `team` as shipped; the expression
     `[data.workloads.labels[key = "${owner}"].value, data.workloads.namespaceLabels[key = "${owner}"].value,

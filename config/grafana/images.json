@@ -5,7 +5,7 @@
  "links": [
   {
    "asDropdown": false,
-   "includeVars": false,
+   "includeVars": true,
    "keepTime": false,
    "tags": [
     "vexplain"
@@ -344,7 +344,7 @@
         "value": [
          {
           "title": "Where does it run?",
-          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}"
+          "url": "/d/vexplain-images?var-image=${__data.fields[\"Image digest\"]}&${hub:queryparam}&${prometheus:queryparam}&${namespace:queryparam}"
          }
         ]
        }
@@ -530,7 +530,7 @@
       "align": "auto",
       "filterable": true
      },
-     "noValue": "Click an image above. A red mark in the corner means that the hub didn't answer."
+     "noValue": "No workload is listed for the image, or none is chosen yet: click one above. A red mark in the corner means that the hub didn't answer."
     },
     "overrides": [
      {
@@ -672,7 +672,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "A",
-     "root_selector": "$.items.$merge([$, {\"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}])",
+     "root_selector": "$append([], $.items.$merge([$, {\"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}]))",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",
