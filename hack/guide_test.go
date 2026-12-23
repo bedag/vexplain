@@ -36,7 +36,14 @@ var seriesName = regexp.MustCompile(`"(vexplain_[a-z0-9_]+)"`)
 func TestTheGuideNamesEverySeries(t *testing.T) {
 	guide, err := os.ReadFile("../docs/metrics.md")
 	require.NoError(t, err)
+	for _, name := range codeSeries(t) {
+		require.Contains(t, string(guide), "`"+name+"`", "docs/metrics.md doesn't name %s", name)
+	}
+}
 
+// codeSeries returns the series that the Go code of the repository registers, the collectors' modules included.
+func codeSeries(t *testing.T) []string {
+	t.Helper()
 	var series []string
 	require.NoError(t, filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -64,10 +71,7 @@ func TestTheGuideNamesEverySeries(t *testing.T) {
 	// A walk that finds the code's series and none of these has gone wrong, and the guide would pass for nothing.
 	require.Contains(t, series, "vexplain_llm_requests_total")
 	require.Contains(t, series, "vexplain_scanner_scans_total")
-
-	for _, name := range series {
-		require.Contains(t, string(guide), "`"+name+"`", "docs/metrics.md doesn't name %s", name)
-	}
+	return series
 }
 
 // TestTheGuideHasASectionForEachAlert checks that each alert of the hub's rules has a heading of its name in
