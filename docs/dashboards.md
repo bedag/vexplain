@@ -559,7 +559,7 @@ A panel whose request failed looks empty but for the red mark in its corner. Wha
 
 | The mark says | It means |
 |---|---|
-| 400 | The page has no playbook to ask for: **Playbook** is empty while Prometheus doesn't answer or knows of none |
+| 400 | The page has no playbook to ask for: **Playbook** is empty while Prometheus doesn't answer or knows of none. Or the hub doesn't know a type of evidence yet, as right after the install: the mark names it |
 | 401 | The kube-apiserver refused the token: [check it there](#checking-the-token-at-the-kube-apiserver) |
 | 403 | The person's groups may not read this, or they signed in with an account of Grafana's own, which has no token |
 | 410 | The answer is larger than the hub gives at once: choose a cluster or a namespace |
