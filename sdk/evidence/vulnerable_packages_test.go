@@ -35,7 +35,7 @@ func TestVulnerablePackagesPassTheirSchema(t *testing.T) {
 		FixedVersions: []string{fixedVersion}, FixTarget: fixedVersion, UpdateTarget: fixedVersion,
 		Aliases:        []string{"GHSA-aaaa"},
 		References:     []string{"https://advisories.example/CVE-2026-1"},
-		KnownExploited: true, EPSSPermille: &epss, EPSSDate: "2026-12-01",
+		KnownExploited: true, KnownExploitedSince: "2026-10-27", EPSSPermille: &epss, EPSSDate: "2026-12-01",
 		CVSS: []evidence.CVSS{{Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 	}}}
 	raw, err := json.Marshal(data)
@@ -74,6 +74,9 @@ func TestVulnerablePackagesThatBreakTheSchemaAreRefused(t *testing.T) {
 		"five references": refs(`"https://a.example/1","https://a.example/2","https://a.example/3",` +
 			`"https://a.example/4","https://a.example/5"`),
 		"an empty reference": refs(`""`),
+		"a day that is no date": `{"vulnerabilities": [{"vulnerabilityID": "CVE-1", "packageID": "p", "packageName": "n",
+			"packageType": "deb", "severity": "High", "fixState": "", "knownExploited": true,
+			"knownExploitedSince": "last week"}]}`,
 		"a match without a package": `{"vulnerabilities": [{"vulnerabilityID": "CVE-1", "packageName": "n",
 			"packageType": "deb", "severity": "High", "fixState": "", "knownExploited": false}]}`,
 	} {

@@ -859,6 +859,9 @@ maximum age.
 - Its operation `match` runs for every image, with the image's SBOM as its input, and asks again when the SBOM
   changes. It matches each platform's packages against its vulnerability database, and answers with one record: the
   union of the platforms' vulnerable packages, with the SBOM's coverage.
+- A vulnerability that Grype lists as known to be exploited carries `knownExploitedSince`, the earliest day that an
+  entry names, such as `2026-10-27`, and none where no entry names a valid day. The sample's `vulnerability-facts` shows
+  it as the property `known-exploited-since`. Until the collector runs a version that writes it, results have no day.
 - Its database is its feed, `vulnerability-db`. Its schedule `database` updates it every six hours, and its stream
   carries no record and says when the database in use was replaced: vexplain then matches every image again. Without
   a database, `match` fails with `UNAVAILABLE`.

@@ -64,6 +64,12 @@ const (
 	epssDate         = "2026-10-29"
 )
 
+// Two days on which the catalog may have listed a vulnerability.
+const (
+	earlierDay = "2026-10-27"
+	laterDay   = "2026-11-03"
+)
+
 // goldenMatches is what the wrapper makes of testdata/grype-output.json, in the order it returns
 // them: by vulnerability ID, then package ID. The file is what Grype v0.121.0 printed on
 // 2026-10-30 for testdata/sbom.json (see testdata/README).
@@ -96,7 +102,7 @@ var goldenMatches = []Match{
 	{
 		// Grype's own list of known exploited vulnerabilities names this one, and NVD names no fix.
 		VulnerabilityID: brotliCVE, PackageID: brotliPackageID, Severity: "Critical", FixState: "unknown",
-		KnownExploited: true, EPSSPermille: pm(826), EPSSDate: epssDate,
+		KnownExploited: true, KnownExploitedSince: earlierDay, EPSSPermille: pm(826), EPSSDate: epssDate,
 		References:  []string{"https://nvd.nist.gov/vuln/detail/CVE-2026-111497"},
 		PackageName: "brotli-libs", PackageVersion: "1.0.9-r1", PackageType: typeAPK,
 		CVSS: []CVSS{
@@ -459,18 +465,26 @@ func TestKnownExploitationFollowsGrypesList(t *testing.T) {
 	const one = `{"vulnerability": {"id": "CVE-2026-1", "severity": "High", "knownExploited": %s,
 		"fix": {"state": "fixed", "versions": ["1.2-r0", "1.3-r0"]}},
 		"artifact": {"id": "p1", "name": "libx", "version": "1.0-r0", "type": "apk"}}`
-	for knownExploited, want := range map[string]bool{
-		"null":                    false,
-		"[]":                      false,
-		`[{"cve": "CVE-2026-1"}]`: true,
-		`[{"cve": "CVE-2026-1"}, {"cve": "CVE-2026-1"}]`: true,
+	for knownExploited, want := range map[string]struct {
+		exploited bool
+		since     string
+	}{
+		"null":                    {},
+		"[]":                      {},
+		`[{"cve": "CVE-2026-1"}]`: {true, ""},
+		`[{"cve": "CVE-2026-1", "dateAdded": "2026-11-03"}, {"cve": "CVE-2026-1", "dateAdded": "2026-10-27"}]`: {true, earlierDay},
+		`[{"cve": "CVE-2026-1"}, {"cve": "CVE-2026-1", "dateAdded": "2026-11-03"}]`:                            {true, laterDay},
+		`[{"cve": "CVE-2026-1", "dateAdded": "03.11.2026"}]`:                                                   {true, ""},
+		`[{"cve": "CVE-2026-1", "dateAdded": ""}]`:                                                             {true, ""},
+		`[{"cve": "CVE-2026-1", "dateAdded": 20261103}]`:                                                       {true, ""},
 	} {
 		t.Run(knownExploited, func(t *testing.T) {
 			f := newFakeGrype(t, "cat <<'EOF'\n{\"matches\": ["+fmt.Sprintf(one, knownExploited)+"]}\nEOF\n")
 			got, err := NewGrype(f.binary, t.TempDir()).Match(t.Context(), someSBOMPath)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
-			require.Equal(t, want, got[0].KnownExploited)
+			require.Equal(t, want.exploited, got[0].KnownExploited)
+			require.Equal(t, want.since, got[0].KnownExploitedSince)
 			require.Equal(t, []string{"1.2-r0", "1.3-r0"}, got[0].FixedVersions)
 		})
 	}
@@ -661,3 +675,12 @@ func TestEPSSBecomesPermille(t *testing.T) {
 }
 
 func pm(n int32) *int32 { return &n }
+
+func TestTheEarlierOfTwoDays(t *testing.T) {
+	for _, days := range [][3]string{
+		{earlierDay, laterDay, earlierDay}, {"", laterDay, laterDay}, {"", "", ""},
+	} {
+		require.Equal(t, days[2], Earlier(days[0], days[1]))
+		require.Equal(t, days[2], Earlier(days[1], days[0]))
+	}
+}
