@@ -108,12 +108,16 @@ subjects:
 			requests := dashboardRequests(values)
 			Expect(requests).To(ContainElements(ContainSubstring("/results?"), ContainSubstring("/evidencerows?")))
 			for _, request := range requests {
-				for _, as := range [][]string{{"--as=grafana:someone", "--as-group=" + dashboardsGroup},
-					{"--as=system:serviceaccount:" + teamD + ":" + dashboardsFallback}} {
-					out, err := getRaw(request, as...)
-					Expect(err).NotTo(HaveOccurred(), "%s as %v: %s", request, as, out)
-				}
-				out, err := getRaw(request, "--as=grafana:someone", "--as-group="+unboundGroup)
+				// Right after the install, the hub may not know a type yet, since its collector declares it, and the
+				// kube-apiserver's authorizer may not have seen the binding yet.
+				Eventually(func(g Gomega) {
+					out, err := getRaw(request, "--as=grafana:someone", "--as-group="+dashboardsGroup)
+					g.Expect(err).NotTo(HaveOccurred(), "%s: %s", request, out)
+				}).WithTimeout(collectTimeout).Should(Succeed())
+				// The account needs no wait: the same binding names it, and the types are declared by now.
+				out, err := getRaw(request, "--as=system:serviceaccount:"+teamD+":"+dashboardsFallback)
+				Expect(err).NotTo(HaveOccurred(), "%s: %s", request, out)
+				out, err = getRaw(request, "--as=grafana:someone", "--as-group="+unboundGroup)
 				Expect(err).To(HaveOccurred(), request)
 				Expect(out).To(ContainSubstring("Forbidden"), request)
 			}
@@ -220,7 +224,11 @@ func dashboardRequests(values map[string]string) []string {
 		Expect(err).NotTo(HaveOccurred())
 		var dashboard map[string]any
 		Expect(json.Unmarshal(raw, &dashboard)).To(Succeed())
+		before := len(requests)
 		visit(dashboard)
+		if filepath.Base(file) != "health.json" { // it reads Prometheus alone
+			Expect(len(requests)).To(BeNumerically(">", before), "%s asks the hub nothing", file)
+		}
 	}
 	slices.Sort(requests)
 	return slices.Compact(requests)
