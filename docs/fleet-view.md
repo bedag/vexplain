@@ -82,18 +82,60 @@ To see what the hub knows about one namespace, select it without a type:
 $ kubectl get evidencerows --field-selector resource.namespace=team-a
 ```
 
+## Searching by value
+
+`data.<path>` finds the entries that hold a value, where `<path>` is a field of the list, as `kubectl get evidencerow
+<type>` names it. It takes `=` and `!=`. A field of a list needs `each`; a field of the record itself, such as
+`data.internalReach`, does not:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.name=log4j-core,data.packages.version=2.14.1
+Warning: this search can't speak for all 1000 Images: 20 have no such record (state=Missing lists them), 11 are covered only in part (state=Partial)
+```
+
+A search can only find what a record holds. The warning above the answer, on its first page, says for how many subjects
+it can't speak: those with no record of the type, which `state=Missing` lists, those whose records are only partly
+there (`Partial`), and those whose records are stale. A record whose data can't be read as the type's table says counts
+as `Partial` too, and no search finds it: that its data is unknown does not mean that it holds no such value. The
+summary under the answer has the same counts.
+
+A comma, an equals sign and a backslash in a value take a backslash before them, as the selector's syntax asks. A
+package URL has an equals sign of its own:
+
+```console
+$ kubectl get evidencerows --field-selector \
+    'type=ch.bedag.vexplain.sbom.v1alpha1,each=packages,data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch\=amd64'
+```
+
+Without the backslash, the hub answers that the selector doesn't parse, and says so. A key of a map, such as a label's,
+follows the path after a dot; where a key could also be read as a field's name, the field is taken. A key that holds a
+comma or an equals sign can't be searched, since a selector doesn't unescape keys.
+
+A key that no row has, such as a misspelt one, gets a warning on an empty first page: `no row of <type> has the key
+"<k>" in <path>`. With `!=` or an empty value, a misspelt key answers without a warning.
+
+## Pages
+
+`kubectl` reads 500 rows at a time, which it prints as one table. A page can be short, or empty, and still go on: only
+the end of the token tells the end of the answer. Without a limit, an answer is whole, up to 10,000 rows or 4 MiB of
+them, which the scanner's packages reach near 3,200 rows (its libraries near 3,900); more is an error that says how to
+narrow it. The warnings come on the first page alone.
+
 ## How it stays right
 
 The rows live in a SQLite file of their own on the hub API server's volume, `--rows-sqlite-path`, at most
 `--rows-max-bytes` (2 GiB) large. The file needs no backup: the hub makes it again from its evidence whenever it is
 missing, broken, or made by another version of vexplain. The hub also makes the rows of one type again when the
-fields of its lists change, and lists of that type fail meanwhile.
+fields of its lists change, and lists of that type fail meanwhile, as they do after a fill, until the rows' indexes are
+made: the Timeout then says that the rows' indexes are being made, and asks to try again.
 
 A list holds everything that was written before it. While the rows are behind, it waits up to 3 seconds, and then fails
-with a request to try again in a second, which kubectl follows by itself. At most half of the reads that the hub API
-server lets in at once may wait; another list that would have to fails at once. When the file can't be opened, or is
-full, every list says so, and evidence and results go on as before. Prometheus learns how far the rows are behind from
-`vexplain_rows_missing_records` and `vexplain_up_to_date_timestamp_seconds{part="rows"}` ([metrics](metrics.md)).
+with a request to try again in a second, which kubectl follows by itself. At most 8 lists wait at once; another list
+that would have to fails at once with 429 and Retry-After of 1 second. kubectl retries that by itself; another client,
+such as a Grafana data source, must do so itself. When the file can't be opened, or is full, every list says so, and
+evidence and results go on as before. Prometheus learns how far the rows are behind from `vexplain_rows_missing_records`
+and `vexplain_up_to_date_timestamp_seconds{part="rows"}` ([metrics](metrics.md)).
 
 ## Who may read which type
 

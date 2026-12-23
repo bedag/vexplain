@@ -1187,3 +1187,31 @@ func TestAFileThatCantBeOpenedStopsNothing(t *testing.T) {
 		assert.ErrorContains(c2, err, folder)
 	}, 30*time.Second, 100*time.Millisecond)
 }
+
+// A value with a comma, an equals sign or a backslash takes a backslash before it, which the field selector's parser
+// says nothing about: the hub says it, with the value that most often needs it.
+func TestASelectorThatDoesntParse(t *testing.T) {
+	_, config := start(t, server.ModeHub, newSQLite(t))
+	c, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	get := func(selector string) (int, string) {
+		u := config.Host + "/apis/" + fleetv1alpha1.SchemeGroupVersion.String() + "/" + evidenceRows + "?" +
+			url.Values{"fieldSelector": {selector}}.Encode()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
+		require.NoError(t, err)
+		resp, err := c.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(body)
+	}
+	status, body := get("data.packages.purl=pkg:deb/debian/openssl@3.0.13?arch=amd64")
+	require.Equal(t, http.StatusBadRequest, status, body)
+	require.Contains(t, body, "a comma, an equals sign and a backslash in a value take a backslash before them")
+	require.Contains(t, body, `arch\\=amd64`)
+
+	// The hub of this test declares no type, so the escaped value goes to a field that needs none: the list answers.
+	status, body = get(`subject.name=pkg:deb/debian/openssl@3.0.13?arch\=amd64`)
+	require.Equal(t, http.StatusOK, status, body)
+}

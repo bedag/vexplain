@@ -28,6 +28,7 @@ import (
 	"github.com/spf13/pflag"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -317,7 +318,7 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 	// The chain of the config, the options' with their write budget or the generic server's, takes the refusal inside.
 	chain := config.BuildHandlerChainFunc
 	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
-		return chain(refuseEvidenceApply(h, evidence), c)
+		return chain(explainSelector(refuseEvidenceApply(h, evidence)), c)
 	}
 	srv, err := config.Complete().New("vexplain-apiserver", genericapiserver.NewEmptyDelegate())
 	if err != nil {
@@ -359,6 +360,27 @@ func refuseEvidenceApply(next http.Handler, evidence schema.GroupResource) http.
 			if media, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err == nil &&
 				(types.PatchType(media) == types.ApplyYAMLPatchType || types.PatchType(media) == types.ApplyCBORPatchType) {
 				responsewriters.ErrorNegotiated(refusal, Codecs, schema.GroupVersion{Group: evidence.Group, Version: info.APIVersion}, w, req)
+				return
+			}
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+// explainSelector answers a list of evidence rows whose field selector doesn't parse with the parser's error and how a
+// value is escaped: a search by value is the one place where a person writes a value into a selector, and the parser
+// only says that a character is unescaped. The chain sets the request info before it reaches next's wrapper.
+func explainSelector(next http.Handler) http.Handler {
+	evidenceRows := schema.GroupResource{Group: fleetv1alpha1.SchemeGroupVersion.Group, Resource: "evidencerows"}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if info, ok := genericapirequest.RequestInfoFrom(req.Context()); ok && info.IsResourceRequest &&
+			req.Method == http.MethodGet && info.APIGroup == evidenceRows.Group && info.Resource == evidenceRows.Resource {
+			if _, err := fields.ParseSelector(req.URL.Query().Get("fieldSelector")); err != nil {
+				refusal := apierrors.NewBadRequest(fmt.Sprintf("invalid field selector: %v: a comma, an equals sign and a "+
+					"backslash in a value take a backslash before them, as in data.packages.purl="+
+					`pkg:deb/debian/openssl@3.0.13?arch\=amd64`, err))
+				responsewriters.ErrorNegotiated(refusal, Codecs, schema.GroupVersion{Group: evidenceRows.Group,
+					Version: info.APIVersion}, w, req)
 				return
 			}
 		}

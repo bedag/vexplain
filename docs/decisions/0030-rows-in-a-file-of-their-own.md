@@ -30,9 +30,9 @@ time. Schemas reach the hub apart from the records, and change later.
   took 0.2 to 0.5 seconds.
 - A bigger fleet takes more disk, and hardly more memory: 70 MB of rows for 1,000 invented images, and 680 MB for
   10,000.
-- After a start without the file, or with changed fields of a type, lists fail until the rows are there: seconds for
-  1,000 images, minutes for 10,000, and more with large SBOM documents. The file holds no `x-vexplain-detail`
-  document, so it stays below the size of the evidence. The fleet view's last task measures it.
+- After a start without the file, or with changed fields of a type, lists fail until the rows and their indexes are
+  there: 22 seconds plus about 1.5 seconds of indexes for 1,000 images of the scanner's shape, and about four to six
+  minutes for 10,000. The file holds no `x-vexplain-detail` document, so it stays below the size of the evidence.
 - The hub has one more file, with the evidence's sensitivity, and a size that an admin may have to raise.
 - With several servers on PostgreSQL, each keeps its own copy.
 

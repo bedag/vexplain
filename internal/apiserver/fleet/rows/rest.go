@@ -127,19 +127,24 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 	now := time.Now()
 	if c.evidenceType != "" {
 		// The rows of a type's lists are read from tables that are made with its fields: wait for them, and answer
-		// from the snapshot that holds them.
+		// from the snapshot that holds them. It has a variable of its own, since a wait that is refused gives nil,
+		// which the first snapshot's deferred rollback must never meet.
 		_ = tx.Rollback()
-		if tx, err = s.snapshot(ctx, c.typ); err != nil {
+		typed, err := s.snapshot(ctx, c.typ)
+		if err != nil {
 			return nil, err
 		}
-		defer func() { _ = tx.Rollback() }()
-		list, err := answer(ctx, tx, c, s.rows.decl, now, options.Limit, options.Continue,
+		defer func() { _ = typed.Rollback() }()
+		list, err := answer(ctx, typed, c, s.rows.decl, now, options.Limit, options.Continue,
 			bounds{rows: maxRows, bytes: maxAnswerBytes})
 		if err != nil {
 			return nil, s.rows.follower.failed(err)
 		}
 		if options.Continue == "" && len(list.Items) == 0 && knowsNothing(*list.Summary) {
 			warnKnowsNothing(ctx, selector)
+		}
+		if options.Continue == "" && (c.each != "" || len(c.data) > 0) {
+			warnCantSpeakFor(ctx, c.typ, *list.Summary)
 		}
 		return list, nil
 	}
@@ -189,6 +194,30 @@ func knowsNothing(s fleetv1alpha1.EvidenceRowSummary) bool {
 func warnKnowsNothing(ctx context.Context, selector fields.Selector) {
 	warning.AddWarning(ctx, "", fmt.Sprintf("the hub knows nothing of %q: no subject and no record is what it chooses",
 		selector))
+}
+
+// warnCantSpeakFor warns that a search of a type's entries or values leaves out the subjects that have no record, whose
+// record is only partly there or can't be read, or is stale: it can only find what a record holds.
+func warnCantSpeakFor(ctx context.Context, t declared, s fleetv1alpha1.EvidenceRowSummary) {
+	var parts []string
+	for _, p := range []struct {
+		n    int32
+		what string
+	}{{ptr.Deref(s.Missing, 0), "have no such record (state=Missing lists them)"},
+		{*s.Partial, "are covered only in part (state=Partial)"}, {*s.Stale, "are stale (state=Stale)"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	kind := "subjects"
+	if len(t.subjects) == 1 {
+		kind = t.subjects[0].Kind + "s"
+	}
+	warning.AddWarning(ctx, "", fmt.Sprintf("this search can't speak for all %d %s: %s",
+		*s.Current+*s.Partial+*s.Stale+ptr.Deref(s.Missing, 0), kind, strings.Join(parts, ", ")))
 }
 
 // row returns the row of c's type, as tx holds it at now: a summary of the subjects that c reaches.

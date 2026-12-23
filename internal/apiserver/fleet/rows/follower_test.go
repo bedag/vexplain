@@ -348,6 +348,17 @@ func TestAClosedWatchIsTakenUpAgain(t *testing.T) {
 	})
 }
 
+// settled waits until f has every index that its file lacked, and so its worker waits for the next change.
+func settled(t *testing.T, f *follower) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_, version := f.decl.shapes()
+		return f.indexedFile == f.gen && f.indexedDecl == version
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
 // corrupt overwrites all of the file at path but its first 4 KiB, once its log is in it.
 func corrupt(t *testing.T, path string) {
 	t.Helper()
@@ -357,6 +368,9 @@ func corrupt(t *testing.T, path string) {
 // corruptAfter overwrites every page of the file at path after its first pages, once its log is in it.
 func corruptAfter(t *testing.T, path string, pages int64) {
 	t.Helper()
+	if f := running.Load(); f != nil { // one that made indexes would hold the log, and meet the break first
+		settled(t, f)
+	}
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	var busy, logged, moved int
@@ -455,6 +469,7 @@ func TestWritesNeverWaitForTheRows(t *testing.T) {
 		f := newTestFollower(s, path, maxTestBytes)
 		start(t, f)
 		requireEqual(t, f, s)
+		settled(t, f)
 		// The short patience is for the wait that times out below, not for the file's opening, which a busy machine
 		// slows; wait alone reads it.
 		f.patience = 200 * time.Millisecond
@@ -841,6 +856,7 @@ func TestTheRowsAreNotUpToDateWhileATypeIsMadeAgain(t *testing.T) {
 	write(t, s, 0, 1)
 	f := follow(t, s, filepath.Join(t.TempDir(), rowsFile))
 	requireEqual(t, f, s)
+	settled(t, f) // the worker's last change would overwrite stale
 	_, was := f.behind()
 
 	f.mu.Lock()

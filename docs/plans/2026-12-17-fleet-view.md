@@ -28,7 +28,7 @@ has already, controller-runtime and envtest, Ginkgo for e2e on kind. No new depe
 | 3 | `feat/fleet-view-overview` | `kubectl get evidencerows` says for each type how many subjects are current, partial, stale or missing. Two numbers for Prometheus | A new file on the hub's volume, filled at the first start, and again after each later upgrade. The memory limits stay, as measured |
 | 4 | `feat/fleet-view-records` | "Which images have no SBOM?", and "what does the hub know about this namespace?" | Nothing more |
 | 5 | `feat/fleet-view-lists` | A record's lists as rows: the packages of an image, the workloads that run it | The file stays below the size of the evidence: it holds no `x-vexplain-detail` document. Filling it takes seconds for 1,000 images, minutes for 10,000, and more with large SBOM documents; task 23 measures it. In one release with PR 6 |
-| 6 | `feat/fleet-view-search` | "Which images hold this package?", for the whole fleet. Limits of the hub's API server that were measured with all of it | Perhaps a higher memory limit |
+| 6 | `feat/fleet-view-search` | "Which images hold this package?", for the whole fleet. Limits of the hub's API server that were measured with all of it | The limits stay. Whole answers end at 4 MiB of rows (about 3,200 package rows), and more than 8 lists waiting at once get 429. One fill from nothing at the rollout |
 | 7 | `feat/fleet-view-names` | Images by name and tag instead of a digest, and columns with short titles | Every image is judged once more for each cluster. Rules read presence, exposure and config-secrets untyped until every cluster runs the new collectors |
 | 8 | `feat/fleet-view-dashboards` | A role for dashboards, and the guide for admins with both ways to sign in | Nothing |
 
@@ -36,8 +36,8 @@ has already, controller-runtime and envtest, Ginkgo for e2e on kind. No new depe
   goes out in one release with the urgency, which also has the hub write every result once more.
 - **PR 2 waits for no other plan.** PRs 2 to 4 are stacked: each is branched from the one before, not from `main`. PRs
   5 to 8 come in their order, each branched from `main` once the one before is merged. PR 5 also needs PR 2.
-- **PRs 5 and 6 go out in one release.** PR 5 lets in 16 whole answers of 10,000 rows at once, and PR 6 measures what
-  they take of the hub's memory.
+- **PRs 5 and 6 go out in one release.** PR 5 lets in 16 whole answers of 10,000 rows at once, and PR 6 measured what
+  they take of the hub's memory and cut the bound to 4 MiB of rows.
 - **PR 3 is the largest,** about 1,100 lines besides its tests by an estimate, since a cache is of no use without a kind
   that asks it. Its five tasks are commits that can be read one by one. The others have 100 to 800 lines.
 - **PR 7 waits for no other plan.** The field `knownExploitedSince` of what needs action comes earlier, in the release
@@ -878,7 +878,7 @@ Reading the code for the plan showed seven points that the design left open or g
   ```go
   const (
   	maxRows        = 10000
-  	maxAnswerBytes = 16 << 20 // of the text in an answer's rows: 16 answers of it fit in the hub's memory
+  	maxAnswerBytes = 4 << 20 // of the text in an answer's rows: 16 answers of it fit in the hub's memory
   )
   // position is where a page ended: a record by its name, or a missing subject by its key. Task 18 adds `Version`
   // and `Row`, a record at a version and the number of its last row, which `each` needs.
@@ -1129,8 +1129,8 @@ Reading the code for the plan showed seven points that the design left open or g
 - Test: `internal/apiserver/fleet/rows/search_test.go`
 
 **Interfaces:**
-- `choice` gains `data []wanted`, with `type wanted struct{ field int; key, value string; not bool }`, where `field`
-  counts the fields of the list and of what it lies in, and `key` is a map's key.
+- `choice` gains `data []wanted`, with `type wanted struct{ list, field int; key, value string; not bool }`, where
+  `list` and `field` name the list and the field in it, and `key` is a map's key.
 
 - [ ] **Step 1: Write the failing tests**
   - `TestASearchFindsWhatAPlainWalkFinds`: for every field of every list in the fixture, each of its values, an empty
@@ -1169,9 +1169,10 @@ Reading the code for the plan showed seven points that the design left open or g
     they have them all. A single changed record later drops none.
 - [ ] **Step 2: Run them and see them fail:**
   `go test ./internal/apiserver/fleet/rows/ -run 'Index'`
-- [ ] **Step 3: Implement:** an index for each One field, over the rows that have a value, made one after the other once
-  a type's tables are filled from nothing, with `temp_store(FILE)` and a comment that says why the store's `MEMORY`
-  won't do. `SQLITE_TMPDIR` is already set by the deployment: the program can't set it itself, SQLite wouldn't see it.
+- [ ] **Step 3: Implement:** an index for each One field, over the rows that have a value, made once the file holds the
+  listing and no record waits to be made again, taking turns with batches, and a failed type is tried again after a
+  pause, with `temp_store(FILE)` and a comment that says why the store's `MEMORY` won't do. `SQLITE_TMPDIR` is already set by the
+  deployment: the program can't set it itself, SQLite wouldn't see it.
 - [ ] **Step 4: Run them and see them pass,** with the same command
 - [ ] **Step 5: Commit**: `feat: index the rows after a fill`
 
@@ -1211,7 +1212,8 @@ Reading the code for the plan showed seven points that the design left open or g
 - [ ] **Step 1: Measure on a kind cluster of its own,** with the install's limits and invented records about 1,000
   images, as the comment in `kustomization.yaml` describes its own measurement:
   - the making of the rows of the largest record that the hub takes, right after its create;
-  - 16 whole answers of 10,000 packages at once, while 100 results a second are written;
+  - 16 whole answers of 10,000 packages at once, while 100 results a second are written (the bound came out at
+    4 MiB of rows, about 3,200 package rows);
   - a start without the rows' file.
 
   Write down `memory.peak`, its anonymous share, and the slowest write of a result in each.

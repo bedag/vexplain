@@ -58,7 +58,8 @@ type player struct {
 // The heartbeat has a Collector's default grace and a Spoke stream, which renews the collector's records from cluster.
 // Of the labels of the hub's own heartbeats it has the cluster's alone: the cluster's copier finds by it the kinds that
 // d introduces, and the hub's own writer leaves a heartbeat without the others alone.
-func standIn(source, cluster string, d configv1alpha1.CollectorCapabilities) {
+func standIn(source, cluster string, //nolint:unparam // the suite plays the hub's own cluster's collectors alone so far
+	d configv1alpha1.CollectorCapabilities) {
 	d.Watch = configv1alpha1.CollectorWatchSupported
 	p := player{source: source, cluster: cluster, declaration: d}
 	standInState.mu.Lock()

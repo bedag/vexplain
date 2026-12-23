@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +31,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/selection"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -47,35 +50,42 @@ func walkedOf(r fleetv1alpha1.ObjectRef) walkedObject {
 	return walkedObject{ptr.Deref(r.Cluster, ""), ptr.Deref(r.Group, ""), r.Kind, ptr.Deref(r.Namespace, ""), r.Name}
 }
 
-// walkAsk is a selector as the walk reads it: the fields by their names, and the states that it asks for or leaves out.
+// walkAsk is a selector as the walk reads it: the fields by their names, the states that it asks for or leaves out,
+// and the values that data.<path> asks for.
 type walkAsk struct {
 	want              map[string]string
 	states, notStates []string
+	data              []fields.Requirement
 }
 
 func readWalkAsk(selector string) (walkAsk, error) {
 	a := walkAsk{want: map[string]string{}}
-	for term := range strings.SplitSeq(selector, ",") {
-		switch name, value, ok := strings.Cut(term, "="); {
-		case term == "":
-		case !ok:
-			return a, fmt.Errorf("no value in %q", term)
-		case strings.HasSuffix(name, "!"):
-			if name != "state!" {
-				return a, fmt.Errorf("%s takes = alone", name)
+	sel, err := fields.ParseSelector(selector)
+	if err != nil {
+		return a, err
+	}
+	for _, r := range sel.Requirements() {
+		not := r.Operator == selection.NotEquals
+		switch {
+		case strings.HasPrefix(r.Field, "data."):
+			a.data = append(a.data, r)
+		case r.Field == "state":
+			if not {
+				a.notStates = append(a.notStates, r.Value)
+			} else {
+				a.states = append(a.states, r.Value)
 			}
-			a.notStates = append(a.notStates, value)
-		case name == "state":
-			a.states = append(a.states, value)
+		case not:
+			return a, fmt.Errorf("%s takes = alone", r.Field)
 		default:
-			a.want[name] = value
+			a.want[r.Field] = r.Value
 		}
 	}
-	if a.want["type"] == "" && (len(a.states)+len(a.notStates) > 0 || a.want["each"] != "") {
-		return a, errors.New("state and each need a type")
+	if a.want["type"] == "" && (len(a.states)+len(a.notStates)+len(a.data) > 0 || a.want["each"] != "") {
+		return a, errors.New("state, each and data need a type")
 	}
-	if a.want["each"] != "" && slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing)) {
-		return a, errors.New("each and state=Missing are two searches")
+	if (a.want["each"] != "" || len(a.data) > 0) && slices.Contains(a.states, string(fleetv1alpha1.EvidenceMissing)) {
+		return a, errors.New("each and data, and state=Missing, are two searches")
 	}
 	return a, nil
 }
@@ -217,7 +227,7 @@ func walk(records []fleetv1alpha1.HubEvidence, heartbeats []fleetv1alpha1.Collec
 		if slices.Equal(w.states, []string{string(fleetv1alpha1.EvidenceMissing)}) {
 			list.Items = []fleetv1alpha1.EvidenceRow{} // nothing but the gaps
 		}
-		if w.gapsListed() && w.want["each"] == "" {
+		if w.gapsListed() && w.want["each"] == "" && len(w.data) == 0 {
 			for _, g := range gaps {
 				where := namedFor(w.records, g)
 				if g.Cluster != nil {
@@ -264,10 +274,14 @@ func (w walker) ofType(t string, heartbeats []fleetv1alpha1.CollectorHeartbeat,
 			continue
 		}
 		row.ResourceCount, row.Resources = w.shown(w.runs(e))
+		var rows []walkedEntry
 		if table := w.tables[t]; len(table.Lists) > 0 {
-			if rows := walkedEntries(e, table, 0); len(rows) > 0 {
+			if rows = walkedEntries(e, table, 0); len(rows) > 0 {
 				row.Data, row.Counts = walkedData(table, rows[0])
 			}
+		}
+		if len(w.data) > 0 && (len(rows) == 0 || !w.matches(w.tables[t], rows[0])) {
+			continue
 		}
 		items = append(items, row)
 	}
@@ -419,18 +433,18 @@ func walkedLists(t evidenceschema.Table) (*string, []fleetv1alpha1.EvidenceRowFi
 		if len(l.Fields) == 0 {
 			continue
 		}
-		fields := fleetv1alpha1.EvidenceRowFields{}
+		rowFields := fleetv1alpha1.EvidenceRowFields{}
 		if j > 0 {
-			fields.Each = ptr.To(l.Path)
+			rowFields.Each = ptr.To(l.Path)
 		}
 		for _, f := range l.Fields {
 			field := fleetv1alpha1.EvidenceRowField{Path: f.Path}
 			if f.Title != "" {
 				field.Title = ptr.To(f.Title)
 			}
-			fields.Fields = append(fields.Fields, field)
+			rowFields.Fields = append(rowFields.Fields, field)
 		}
-		lists = append(lists, fields)
+		lists = append(lists, rowFields)
 	}
 	return title, lists
 }
@@ -554,7 +568,7 @@ func (w walker) entriesOf(e fleetv1alpha1.HubEvidence, row fleetv1alpha1.Evidenc
 		for name := range w.want {
 			chosen = chosen || strings.HasPrefix(name, "resource.")
 		}
-		if chosen && *count == 0 {
+		if chosen && *count == 0 || !w.matches(table, we) {
 			continue
 		}
 		r.Data, r.Counts = walkedData(table, we)
@@ -599,4 +613,86 @@ func (w walker) entryRuns(e fleetv1alpha1.HubEvidence, table evidenceschema.Tabl
 		return base
 	}
 	return base
+}
+
+// walkedField finds the field that path names in table: the one of that path, or else the map or the list of pairs
+// whose path is the longest that path starts with, and the key that follows it.
+func walkedField(table evidenceschema.Table, path string) (list int, field evidenceschema.Field, key string, ok bool) {
+	for j, l := range table.Lists {
+		for _, f := range l.Fields {
+			if f.Path == path {
+				return j, f, "", true
+			}
+			if (f.Form == evidenceschema.Map || f.Form == evidenceschema.Pairs) && strings.HasPrefix(path, f.Path+".") &&
+				(!ok || len(f.Path) > len(field.Path)) {
+				list, field, key, ok = j, f, path[len(f.Path)+1:], true
+			}
+		}
+	}
+	return list, field, key, ok
+}
+
+// matches says whether the entry we holds every value that the choice's data.<path> asks for: a field matches where
+// one of its plain values is the value, by its JSON meaning, an empty value where it has no plain value at all, and
+// != where it doesn't match.
+func (w walker) matches(table evidenceschema.Table, we walkedEntry) bool {
+	for _, r := range w.data {
+		j, f, key, ok := walkedField(table, strings.TrimPrefix(r.Field, "data."))
+		k := slices.Index(we.lists, j)
+		if !ok || k < 0 {
+			return false
+		}
+		v, _ := walkedValue(we.chain[k], f.Segs[len(table.Lists[j].Segs):])
+		var values []any
+		switch f.Form {
+		case evidenceschema.One:
+			values = []any{v}
+		case evidenceschema.Many:
+			values, _ = v.([]any)
+		case evidenceschema.Map:
+			if m, ok := v.(map[string]any); ok {
+				if x, ok := m[key]; ok {
+					values = []any{x}
+				}
+			}
+		case evidenceschema.Pairs:
+			pairs, _ := v.([]any)
+			for _, p := range pairs {
+				if p, ok := p.(map[string]any); ok && p["key"] == key {
+					values = append(values, p["value"])
+				}
+			}
+		}
+		if walkedHolds(values, r.Value) == (r.Operator == selection.NotEquals) {
+			return false
+		}
+	}
+	return true
+}
+
+// walkedHolds says whether one of values is want, or, for an empty want, whether none is a plain value.
+func walkedHolds(values []any, want string) bool {
+	plain := false
+	for _, x := range values {
+		switch x := x.(type) {
+		case string:
+			plain = true
+			if x == want {
+				return true
+			}
+		case json.Number:
+			plain = true
+			got, err1 := x.Float64()
+			n, err2 := strconv.ParseFloat(want, 64)
+			if err1 == nil && err2 == nil && json.Valid([]byte(want)) && got == n {
+				return true
+			}
+		case bool:
+			plain = true
+			if strconv.FormatBool(x) == want {
+				return true
+			}
+		}
+	}
+	return want == "" && !plain
 }

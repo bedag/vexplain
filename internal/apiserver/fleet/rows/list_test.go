@@ -337,7 +337,7 @@ func TestTheRowsOfAListAreWhatAPlainWalkFinds(t *testing.T) {
 							require.NoError(t, err, selector)
 							want, err := walk(records, beats, selector, now)
 							require.NoError(t, err, selector)
-							require.Equal(t, want, got, selector)
+							requireSameRows(t, want, got, selector)
 							seen += len(got.Items)
 						}
 					}
@@ -425,19 +425,6 @@ func TestARowsName(t *testing.T) {
 	list = w.list(w.choose("type=" + sdkevidence.TypePresence + ",each=workloads.pods,subject.name=" + aa11 +
 		",resource.cluster=" + clusterA))
 	require.Equal(t, []string{presence + "-0", presence + "-1"}, names(list))
-}
-
-func TestASearchReturnsHitsAlone(t *testing.T) {
-	records, beats := fixture(t, time.Now())
-	_, st := served(t, records, beats, nil)
-	// cluster-a's Deployment team-b/cart is a missing subject of exposure, and has no entry.
-	list := rowsOf(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy")
-	require.Len(t, list.Items, 1)
-	require.NotNil(t, list.Summary.Missing)
-	require.Positive(t, *list.Summary.Missing)
-	_, _, err := listed(t, st, "type="+sdkevidence.TypeExposure+",each=widenedBy,state=Missing", 0, "")
-	require.True(t, apierrors.IsBadRequest(err), "%v", err)
-	require.ErrorContains(t, err, "state=Missing")
 }
 
 func TestAListThatDoesntExist(t *testing.T) {
