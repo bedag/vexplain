@@ -51,6 +51,8 @@ import (
 const (
 	rowsFile     = "rows.db"
 	maxTestBytes = 1 << 30
+	// maxTestAnswerBytes is the bound of the rows' answers in the tests, as the server's default.
+	maxTestAnswerBytes = 4 << 20
 	// testPatience is the patience of the tests' followers, whose waits must succeed: a slow runner under the race
 	// detector may take longer than the 3 seconds of the hub's. A test of a wait that times out sets a short one.
 	testPatience = time.Minute

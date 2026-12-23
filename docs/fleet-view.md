@@ -129,9 +129,9 @@ A key that no row has, such as a misspelt one, gets a warning on an empty first 
 ## Pages
 
 `kubectl` reads 500 rows at a time, which it prints as one table. A page can be short, or empty, and still go on: only
-the end of the token tells the end of the answer. Without a limit, an answer is whole, up to 10,000 rows or 4 MiB of
-them, which the scanner's packages reach near 3,200 rows (its libraries near 3,900); more is an error that says how to
-narrow it. The warnings come on the first page alone.
+the end of the token tells the end of the answer. Without a limit, an answer is whole, up to 10,000 rows or
+`--max-list-bytes` of them (4 MiB by default), which the scanner's packages reach near 3,200 rows (its libraries near
+3,900); more is an error, 410, that says how to narrow it. The warnings come on the first page alone.
 
 ## How it stays right
 

@@ -219,9 +219,10 @@ well.
 ### 3.6 Big answers
 
 - **Pages,** with `limit` and `continue`, as for any Kubernetes list. kubectl reads 500 rows at a time by itself.
-- **Without a limit, an answer is whole, up to 10,000 rows and 4 MiB.** More is an error that says how to narrow it, and
-  never a part of the rows.
-- **A page and a whole answer are also bounded in bytes, to 4 MiB of rows** **[call]**. As many whole answers at once as
+- **Without a limit, an answer is whole, up to 10,000 rows and the bound in bytes.** More is an error, 410, that says
+  how to narrow it, and never a part of the rows. A bad `continue` token stays a 400.
+- **A page and a whole answer are also bounded in bytes, by `--max-list-bytes`, 4 MiB of rows by default, the bound of
+  every kind's answers** **[call]**. As many whole answers at once as
   the install lets in, 16 today, have to fit in half of the hub's memory beside evidence and results. On kind an answer
   took about 5.5 times its text: 16 answers of 16 MiB took the hub to its limit, and 16 of 4 MiB took about 400 MiB more
   than at rest (483 to 500 MiB anonymous in all). So a whole answer of rows of 1 to 1.3 KB, as the scanner's packages

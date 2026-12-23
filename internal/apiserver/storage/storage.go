@@ -732,8 +732,8 @@ func storeError(key string, err error) error {
 // RESTOptionsGetter gives each resource's generic registry a Storage over Store, or over Kept for the resources of
 // KeptResources, encoded with Codec, with no watch cache in between. Each Storage stores no object whose encoding takes
 // more than MaxObjectBytes, the server's request limit; 0 sets no bound. An answer to a list holds MaxListBytes of
-// them at most (see New). A resource lives in one store alone, and each
-// list and watch is of one resource, so a resource version is only ever read back by the store that issued it.
+// them at most (see New). A resource lives in one store alone, and each list and watch is of one resource, so a
+// resource version is only ever read back by the store that issued it.
 type RESTOptionsGetter struct {
 	Store          store.Store
 	Kept           store.Store

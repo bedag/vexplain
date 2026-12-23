@@ -78,7 +78,7 @@ func (w *world) reach(selector string) reach {
 // list is what selector's list holds, whole.
 func (w *world) list(c choice) *fleetv1alpha1.EvidenceRowList {
 	w.t.Helper()
-	list, err := answer(w.t.Context(), w.tx, c, w.decl, w.now, 0, "", bounds{rows: maxRows, bytes: maxAnswerBytes})
+	list, err := answer(w.t.Context(), w.tx, c, w.decl, w.now, 0, "", bounds{rows: maxRows, bytes: maxTestAnswerBytes})
 	require.NoError(w.t, err)
 	return list
 }

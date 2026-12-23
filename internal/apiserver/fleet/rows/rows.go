@@ -35,12 +35,15 @@ type Options struct {
 	// MaxWaiting is how many lists may wait for the rows at once; another that has to wait fails at once. 0: every
 	// one waits.
 	MaxWaiting int
+	// MaxAnswerBytes is the most bytes of text that the rows of one answer hold.
+	MaxAnswerBytes int64
 }
 
 // Rows are the hub's evidence as rows, which follow the hub's store, and the storage of EvidenceRow that reads them.
 type Rows struct {
 	follower *follower
 	decl     *declarations
+	maxBytes int           // the most bytes of text in the rows of one answer
 	waiting  chan struct{} // a place for each list that waits; nil: every one waits
 
 	mu   sync.Mutex
@@ -62,7 +65,7 @@ func New(s store.Store, o Options) *Rows {
 		}
 		return openFile(ctx, o.Path, o.MaxBytes, program)
 	}
-	r := &Rows{follower: newFollower(s, open, d), decl: d}
+	r := &Rows{follower: newFollower(s, open, d), decl: d, maxBytes: int(o.MaxAnswerBytes)}
 	if o.MaxWaiting > 0 {
 		r.waiting = make(chan struct{}, o.MaxWaiting)
 	}

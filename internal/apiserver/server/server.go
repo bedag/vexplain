@@ -147,8 +147,7 @@ func NewOptions() *Options {
 }
 
 // AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --rows-sqlite-path,
-// --rows-max-bytes, --max-request-bytes, --max-list-bytes,
-// --max-requests-inflight, --max-mutating-requests-inflight,
+// --rows-max-bytes, --max-request-bytes, --max-list-bytes, --max-requests-inflight, --max-mutating-requests-inflight,
 // --max-mutating-bytes-inflight, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
@@ -213,7 +212,7 @@ func (o *Options) Validate() []error {
 	if o.MaxRequestBytes <= 0 {
 		errs = append(errs, fmt.Errorf("--max-request-bytes must be above 0, not %d", o.MaxRequestBytes))
 	}
-	// A bound of 0 would be none, and a list without a limit took the server past its memory.
+	// A bound of 0 would be none, and a list without a limit would take the server past its memory.
 	if o.MaxListBytes <= 0 {
 		errs = append(errs, fmt.Errorf("--max-list-bytes must be above 0, not %d", o.MaxListBytes))
 	}
@@ -281,17 +280,17 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 	if o.MaxRequestsInFlight > 0 {
 		waiting = max(waiting, 1)
 	}
-	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting})
+	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting,
+		MaxAnswerBytes: o.MaxListBytes})
 }
 
 // New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
 // The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. The hub serves
 // r, the rows of s, which it runs from a post-start hook, so that readiness never waits for them; the spoke takes none.
 // It stores no object whose encoding passes the request limit, config's MaxRequestBodyBytes, and ends every answer to a
-// list at maxListBytes. A store with an Err
-// method, as the SQL store has, fails the server's readiness and liveness while Err reports an error: a store that
-// refuses writes after a commit that it couldn't settle does so until it is opened again, so its pod is restarted, and
-// its clients list again.
+// list at maxListBytes. A store with an Err method, as the SQL store has, fails the server's readiness and liveness
+// while Err reports an error: a store that refuses writes after a commit that it couldn't settle does so until it is
+// opened again, so its pod is restarted, and its clients list again.
 func New(mode Mode, config *genericapiserver.RecommendedConfig, maxListBytes int64, s, kept store.Store, r *rows.Rows) (
 	*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion
