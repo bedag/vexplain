@@ -21,7 +21,8 @@ to 32 MiB on the spoke's server and 50 MiB on the hub's, as their memory allows 
 stored object. The groups offer no protobuf, so clients that ask for it get JSON. Phase 4 added rules, playbooks and the
 engine. The hub runs each playbook once per subject over the evidence in its API server and stores the results there,
 readable with `kubectl get results.fleet.vexplain.bedag.ch -l fleet.vexplain.bedag.ch/playbook=<name>`, and, to find
-everything decided about one vulnerability, with `-l finding.vexplain.bedag.ch/vulnerabilityID=<CVE>`.
+everything decided about one vulnerability, with `-l finding.vexplain.bedag.ch/vulnerabilityID=<CVE>`. Those of one namespace are those with
+`-l fleet.vexplain.bedag.ch/namespace=<namespace>`; a result about a cluster-scoped resource has no such label.
 
 What can't wait carries the label `fleet.vexplain.bedag.ch/needs-action`, as `Immediate` or `OutOfCycle`:
 `kubectl get results -l fleet.vexplain.bedag.ch/needs-action=Immediate`. The findings of a playbook that isn't Ready

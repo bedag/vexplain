@@ -173,6 +173,7 @@ func TestAResultsNameAndLabelsDeriveFromItsFields(t *testing.T) {
 		v1alpha1.LabelSubject:                         "5284d4bcb9029d3664c1c7977a51496609b8725a",
 		v1alpha1.LabelResource:                        "00cbd79fcd9f0b70a5d3c88fe7726eb6dbe0af10",
 		v1alpha1.LabelCluster:                         "cluster-a",
+		v1alpha1.LabelNamespace:                       "team-a",
 		v1alpha1.FindingLabelPrefix + vulnerabilityID: cve1,
 		v1alpha1.FindingLabelPrefix + "packageID":     "pkg-a",
 	}, r.DerivedLabels())
@@ -187,6 +188,11 @@ func TestAResultsNameAndLabelsDeriveFromItsFields(t *testing.T) {
 	}
 	r.Resource.Cluster = nil
 	require.NotContains(t, r.DerivedLabels(), v1alpha1.LabelCluster, "a resource in no cluster, which the server refuses")
+	for name, namespace := range map[string]*string{"a cluster-scoped resource": nil, "an empty namespace": ptr.To(""),
+		"a namespace that is no label value": ptr.To("team a")} {
+		r.Resource.Namespace = namespace
+		require.NotContains(t, r.DerivedLabels(), v1alpha1.LabelNamespace, name)
+	}
 }
 
 func TestALabelValueThatDoesntFitIsDigested(t *testing.T) {

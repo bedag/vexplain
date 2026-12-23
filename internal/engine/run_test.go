@@ -159,11 +159,11 @@ func configOf(t *testing.T, name string, disabled bool) playbook.Record {
 }
 
 // resultMeta is the metadata of the Result name of the playbook pb, of playbooktest, about the subject and the resource
-// in cluster-a whose LabelValues are given, and about finding.
+// in team-a of cluster-a whose LabelValues are given, and about finding.
 func resultMeta(name, pb, subject, resource string, finding map[string]string) metav1.ObjectMeta {
 	derived := map[string]string{
 		fleetv1alpha1.LabelPlaybook: pb, fleetv1alpha1.LabelSubject: subject, fleetv1alpha1.LabelResource: resource,
-		fleetv1alpha1.LabelCluster: clusterA,
+		fleetv1alpha1.LabelCluster: clusterA, fleetv1alpha1.LabelNamespace: teamA,
 	}
 	if len(finding) == 0 {
 		derived[fleetv1alpha1.LabelFinding] = fleetv1alpha1.FindingNone
