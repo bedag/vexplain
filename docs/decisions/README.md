@@ -48,3 +48,4 @@ One short file per decision, numbered in order.
 | [0040](0040-a-vulnerability-follows-ssvc.md) | A vulnerability's urgency follows SSVC's table, and an unknown exposure counts as reached |
 | [0041](0041-one-label-for-what-needs-action.md) | The hub labels what needs action, by step, and only a changed fact or a decision takes it off |
 | [0042](0042-a-persons-agent-works-a-case.md) | A person's own agent can work a case |
+| [0043](0043-an-answer-holds-one-page.md) | An answer to a list holds one page, 4 MiB by default, and a list without a limit that needs more is refused |
