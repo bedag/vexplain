@@ -392,9 +392,11 @@ func TestEveryJoinOfResultsAndTheirPresenceRowsHasOneKey(t *testing.T) {
 			for _, r := range requests {
 				switch {
 				case strings.HasSuffix(r.path, "/results"):
-					require.Equal(t, `$append([], $.items.$merge([$, {"Key": `+resultKey+`}]))`, r.root, "%s, %s", file, r.where)
+					require.Equal(t,
+						`$exists($.items) ? $append([], $.items.$merge([$, {"Key": `+resultKey+`}]))`, r.root, "%s, %s", file, r.where)
 				case strings.Contains(r.params["fieldSelector"], "each=workloads"):
-					require.Equal(t, `$append([], $.items.{"Key": `+presenceKey+`, "Image": subjectName, "Owner": `+ownerOf+`})`,
+					require.Equal(t,
+						`$exists($.items) ? $append([], $.items.{"Key": `+presenceKey+`, "Image": subjectName, "Owner": `+ownerOf+`})`,
 						r.root, "%s, %s", file, r.where)
 				}
 			}

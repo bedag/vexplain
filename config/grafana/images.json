@@ -672,7 +672,7 @@
      "format": "table",
      "parser": "backend",
      "refId": "A",
-     "root_selector": "$append([], $.items.$merge([$, {\"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}]))",
+     "root_selector": "$exists($.items) ? $append([], $.items.$merge([$, {\"Owner\": [data.workloads.labels[key = \"${owner}\"].value, data.workloads.namespaceLabels[key = \"${owner}\"].value, data.workloads.namespaceAnnotations[key = \"${owner}\"].value][0]}]))",
      "source": "url",
      "type": "json",
      "url": "/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows",

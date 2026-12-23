@@ -256,7 +256,8 @@ door beside the hub. Kueue documents the same way for its visibility API.
   key is five, cluster, namespace, kind, name and digest; and the owner, since no transformation reads a list of keys
   and values. On kind, the key and the owner added a few hundredths of a second to a list.
 - **An empty list is an empty answer:** an expression that finds nothing is an error to Infinity, so one over `items`
-  starts from an empty list, `$append([], …)`, and the red mark stays with the requests that failed.
+  starts from an empty list, `$exists($.items) ? $append([], …)`, and the red mark stays with the requests that failed
+  and the answers that aren't a list.
 - **One request feeds several panels** **[call]**: a panel that shows the same answer in another form, such as the
   number above a table, reads that table's answer through Grafana's `-- Dashboard --` data source. A dashboard sends 2
   to 6 lists to the hub, and one for the namespaces (section 3). Counting reads the table's final answer: with two
