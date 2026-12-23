@@ -84,6 +84,23 @@ func TestAConditionThatFailsNamesItself(t *testing.T) {
 	require.False(t, match)
 }
 
+// TestAFailureQuotesNothingOfTheCase evaluates a condition and a key that fail over a field of the finding, with an error
+// of CEL that quotes it.
+func TestAFailureQuotesNothingOfTheCase(t *testing.T) {
+	c := designsCase(t)
+	c.Finding["match"] = "KEPTFROMMODELS"
+	conds, err := cases.CompileConditions([]configv1alpha1.MatchCondition{{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}})
+	require.NoError(t, err)
+	_, failed := conds.Match(c)
+	key, err := cases.CompileKey("url(case.finding.match).getHost()")
+	require.NoError(t, err)
+	_, noName := key.Name(c)
+	for field, err := range map[string]error{"matchConditions[ours]": failed, "key": noName} {
+		require.EqualError(t, err, field+": failed, and why isn't shown, as it could quote the case's finding: "+
+			"a finding can lack a field, which has() tells")
+	}
+}
+
 func TestAConditionPastTheCostLimitIsAnError(t *testing.T) {
 	c := designsCase(t)
 	items := make([]any, 1000)

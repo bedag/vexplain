@@ -85,7 +85,8 @@ spec:
   playbook reports `Ready=False` with the reason `EvidenceTypeNotServed`, names the type and hands out nothing.
 - **`matchConditions`** narrow the playbook's cases for every Investigation. Every expression is CEL over `case`, which
   holds the playbook, the subject, the `finding` (the finding's entry in the findings record) and `results`, the counts
-  of the case's results with the distinct values of each property.
+  of the case's results with the distinct values of each property. Where one fails for a case, the Investigation says
+  which, and not why, since the error can quote the finding: most often the finding lacks a field, which `has()` tells.
 - **`validations`** say what a pass or a skip needs. Each is CEL over `case`, `proposal` (what was submitted, and
   `cited`, the entries that its claims cite) and `ledger` (every entry of the run, with `id`, `kind`, `tool`, `ok`,
   `stale` and, for a record, its envelope and `data`). Write them to ask for fresh records, with `!e.stale`: a stale
