@@ -155,6 +155,24 @@ func TestTheFileNeedsTheExternalURL(t *testing.T) {
 	}
 }
 
+// The link to a value's owners is a URL that a person opens, with a place for the value outside its host.
+func TestTheOwnerLinkIsAURLWithTheValue(t *testing.T) {
+	checked := func(link string) error {
+		return run(t.Context(), func() (*rest.Config, error) { return nil, errors.New("no cluster") },
+			options{certFile: certFile, keyFile: keyFile, operatorNamespace: operatorNamespace, ownerLink: link})
+	}
+	for name, link := range map[string]string{
+		"no place for the value": "https://grafana.example/d/a", "relative": "/d/a?v={value}",
+		"another scheme": "javascript://grafana.example/{value}", "the value as the host": "https://{value}/d/a",
+	} {
+		t.Run(name, func(t *testing.T) { require.ErrorContains(t, checked(link), "--owner-link") })
+	}
+	for name, link := range map[string]string{"none": "", "in the query": "https://grafana.example/d/a?v={value}",
+		"in the path": "http://inventory.example/values/{value}"} {
+		t.Run(name, func(t *testing.T) { require.ErrorContains(t, checked(link), "no cluster", "past the flags") })
+	}
+}
+
 // What tells a client where to sign in means nothing without a file of providers, and would be ignored silently.
 func TestSignInFlagsNeedTheFile(t *testing.T) {
 	for name, o := range map[string]options{

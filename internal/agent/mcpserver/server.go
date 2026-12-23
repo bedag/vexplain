@@ -108,6 +108,9 @@ type Options struct {
 	Mapper meta.RESTMapper
 	// InvestigationNamespace is where an Investigation goes that a call starts without naming a namespace; "" for none.
 	InvestigationNamespace string
+	// OwnerLink is the URL of a table that shows a person who owns a value's workloads, with {value} where the value
+	// goes; "" for none.
+	OwnerLink string
 }
 
 // Server serves the case tools.

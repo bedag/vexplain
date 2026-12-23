@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -46,7 +47,8 @@ const (
 	referencesField = "references"
 	// lookupNote is what every answer of find_cases says of the value.
 	lookupNote = "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing " +
-		"here. A workload can stand in two groups, as when its image has the value in two packages, one settled and one open."
+		"here. A workload can stand in two groups, as when its image has the value in two packages, one settled and one " +
+		"open. No answer names who owns a workload: the fleet view does."
 	// fixAvailable is a rule that settles a finding.
 	fixAvailable = "fix-available"
 	// lookedUp is the value that most lookups here look up, and defaultCVE the one of the default case.
@@ -351,6 +353,30 @@ func TestAValueAsPeopleTypeIt(t *testing.T) {
 	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: "   "}), "value")
 	require.NotContains(t, answer(t, person, findCases, map[string]any{}), "value", "no value lists what needs action")
 	require.Contains(t, refused(t, person, findCases, map[string]any{argValue: strings.Repeat("x", 1025)}), "schema")
+}
+
+// No answer names who owns a workload. A value's says where a person finds it, with a link when one is set up, in which
+// the value is escaped for a path and a query alike.
+func TestAValueLinksToItsOwners(t *testing.T) {
+	linked := func(link string) *mcp.ClientSession {
+		s := persons(t, func(c *mcpservertest.Setup) {
+			previous := c.Options
+			c.Options = func(o *mcpserver.Options) { previous(o); o.OwnerLink = link }
+		})
+		return s.Session(t, userOf(t))
+	}
+	grant(t, user(t), lookupRights...)
+	session := linked("https://grafana.example/d/a/{value}?var-vulnerability={value}")
+	for value, escaped := range map[string]string{defaultCVE: defaultCVE, "a b&c=d/e+f": "a%20b%26c%3Dd%2Fe%2Bf"} {
+		got := answer(t, session, findCases, map[string]any{argValue: value})
+		require.Equal(t, "https://grafana.example/d/a/"+escaped+"?var-vulnerability="+escaped, got["ownerLink"])
+		require.Contains(t, got["note"], "ownerLink opens the table that does, for a person.")
+	}
+	require.NotContains(t, answer(t, session, findCases, map[string]any{}), "ownerLink", "a list without a value")
+
+	got := answer(t, linked(""), findCases, map[string]any{argValue: defaultCVE})
+	require.NotContains(t, got, "ownerLink")
+	require.Contains(t, got["note"], "the fleet view does.")
 }
 
 func TestAResultOfARulesFailNeverHides(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -49,6 +50,12 @@ import (
 const lookupNote = "Whole values only, upper and lower case as given. Another ID, or a package's name, finds nothing " +
 	"here. A workload can stand in two groups, as when its image has the value in two packages, one settled and one open."
 
+// What the note goes on with, as no answer of vexplain-mcp names an owner: where a person finds them.
+const (
+	ownersElsewhere = " No answer names who owns a workload: the fleet view does."
+	ownersLinked    = " No answer names who owns a workload: ownerLink opens the table that does, for a person."
+)
+
 // states are the states of a case in the order that a group of each shows when others rank it alike, the first that
 // holds first.
 var states = []cases.State{cases.Decided, cases.AwaitingVerdict, cases.NoVerdict, cases.Superseded,
@@ -71,12 +78,13 @@ type findArgs struct {
 }
 
 // findAnswer is find_cases' answer, whose groups are G: the value looked up, if any, what each playbook holds, and the
-// note. Without a value it also counts the cases that wait for a person's agent. Rules are the Rules by name, whose
-// descriptions the answer gives.
+// note. Without a value it also counts the cases that wait for a person's agent, and with one it links to the table of
+// the workloads' owners where one is set up. Rules are the Rules by name, whose descriptions the answer gives.
 type findAnswer[G any] struct {
 	Value            string             `json:"value,omitempty"`
 	Playbooks        []playbookFound[G] `json:"playbooks"`
 	WaitingForPeople *int               `json:"waitingForPeople,omitempty"`
+	OwnerLink        string             `json:"ownerLink,omitempty"`
 	Note             string             `json:"note"`
 	rules            map[string]*configv1alpha1.Rule
 }
@@ -296,7 +304,12 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 		return nil, answer, nil
 	}
 	answer := &findAnswer[caseGroup]{Value: value, Playbooks: make([]playbookFound[caseGroup], 0, len(playbooks)),
-		Note: lookupNote, rules: fleet.rules}
+		Note: lookupNote + ownersElsewhere, rules: fleet.rules}
+	if s.o.OwnerLink != "" {
+		// Escaped so for a path and for a query alike.
+		answer.OwnerLink = strings.ReplaceAll(s.o.OwnerLink, "{value}", strings.ReplaceAll(url.QueryEscape(value), "+", "%20"))
+		answer.Note = lookupNote + ownersLinked
+	}
 	names := map[string]*quoted{} // by subject, for the call
 	for i := range playbooks {
 		found, err := s.lookUp(ctx, &playbooks[i], value, names, fleet)

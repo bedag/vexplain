@@ -364,6 +364,20 @@ holds groups of cases that stand alike, one group for each state:
 - **`groupsLeft`** counts the groups that didn't fit the answer. A non-zero `groupsLeft` means that the answer is not
   the whole. `cut` appears only in the list without a value, below.
 
+### Read what you find
+
+- **A case is one finding.** In `container-cves`, that is a vulnerability in one package, so an image can hold two cases
+  of one CVE, one fixed and one not, or one decided and one waiting, in different groups. Read them together before you
+  decide: `get_evidence` for the image, with the CVE as its `search`, shows every package that has it.
+- **No record describes a vulnerability.** Each finding names its sources' pages in `references`, and an agent that
+  works a case can fetch an advisory with the advisories server's `fetch`.
+- **`updateTarget`** is the highest fix of all of the package's vulnerabilities in the image, so it can stand beside a
+  `fixState` that isn't `fixed`.
+- **No answer names who owns a workload,** since that stays out of what a model reads. The fleet view shows it to a
+  person. Give `vexplain-mcp` the address of your table of owners as `--owner-link`, with `{value}` where the value
+  goes, such as `https://grafana.example/d/vexplain-vulnerability?var-vulnerability={value}`, and each value's answer
+  links there in `ownerLink`.
+
 ### List a group whole
 
 A group of a value names five workloads at most, and its `cursor` lists the rest. `find_cases` with the cursor, and
@@ -908,9 +922,20 @@ of `get_ledger`. Text that a model, a person or a collector wrote comes as `{"qu
 `list_assessments` gives short rows, and `awaitingVerdict` keeps those that wait for a person's Verdict. The role
 `vexplain-hub-soc-reader` reads Investigations, Assessments and Verdicts besides the evidence.
 
-The Service `vexplain-mcp` serves HTTPS on port 443. To reach it from outside the cluster, add an Ingress. The commented
-example in [`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml), left out of `config/mcp/kustomization.yaml`, is
-one:
+**`vexplain-mcp` must be reachable at an address of its own:** an Ingress, a Gateway route or a LoadBalancer Service,
+with a certificate that names that host. Give `--external-url` that URL of `/mcp`. A `kubectl port-forward` doesn't
+work, for two reasons:
+
+- **The MCP library refuses it.** A request that reaches the pod on its loopback address, as a port-forward's does, must
+  say `Host: localhost`; any other host gets 403, as a guard against DNS rebinding.
+- **The certificate doesn't fit.** With `Host: localhost`, the serving certificate names only the Service, so the
+  client's TLS check fails.
+
+A sign-in at an identity provider needs the public address as well: a client checks that the metadata's `resource` is
+the URL that it called.
+
+The Service `vexplain-mcp` serves HTTPS on port 443. The commented example of an Ingress in
+[`config/mcp/ingress.yaml`](../config/mcp/ingress.yaml) is left out of `config/mcp/kustomization.yaml`:
 
 - **The controller must speak HTTPS to the Service,** since `vexplain-mcp` serves nothing else, and must be told so: the
   example's annotation is ingress-nginx's. The serving certificate is issued by vexplain's own authority, whose
