@@ -304,3 +304,4 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [What needs action now](needs-action.md) | How soon to act on a finding, how a rule says so, and the label that dashboards, alerts and the agent read |
 | [Metrics and alerts](metrics.md) | Phase 8: the counts and times that each part tells Prometheus, and the alerts that say when the picture can't be trusted |
 | [The SOC's casework](soc-casework.md) | How an analyst signs in to `vexplain-mcp`, looks a vulnerability up, starts Investigations and decides, with an agent of their own |
+| [The bound on a list](list-bound.md) | How the API servers answer a list, a page or one without a limit, so that no client takes a server past its memory |

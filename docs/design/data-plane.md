@@ -661,13 +661,17 @@ reports stay as built: type, subject, source, coverage and age, and on the hub t
   first day. An external endpoint, PostgreSQL or a SQLite elsewhere, is a setting added later.
 - **Watch and resource versions** come from the store: a version that rises with every write, and watchers fed in
   the process. Watching across replicas comes with PostgreSQL.
-- **Clients page every list themselves, informers included.** The servers keep no watch cache, and build the reply
-  to a list without a limit whole in their memory. client-go asks for none when an informer lists again at a version
-  it knows, unless its first list took more than one page, and falls back to one when a continue token expires, as
-  one does when the server restarts. So vexplain's informers, its manager's cache among them, read every list in pages
-  of 500 whatever limit client-go asks for, and answer it whole, with no continue token; a token that expires fails
-  the list, and the informer lists again from the newest version. vexplain's manager and vexplain-mcp turn client-go's
-  watch-list off, since one that fails falls back to such a list as well.
+- **An answer to a list holds at most the bound, 4 MiB of objects by default** ([the bound on a list](list-bound.md)).
+  The servers keep no watch cache. A page ends at its limit or at the bound, and a list without a limit is answered
+  whole only when it fits in one page; otherwise the server refuses it with 410, after which client-go's informers list
+  again in pages. A read beyond the reads in flight waits for room, 5 seconds by default, before it gets 429. Both are
+  settings, `--max-list-bytes` and `--inflight-wait`.
+  vexplain's clients page every list themselves, informers included: client-go asks for no limit when an informer
+  lists again at a version it knows, unless its first list took more than one page, and falls back to none when a
+  continue token expires, as one does when the server restarts. So vexplain's informers, its manager's cache among
+  them, read every list in pages of 500 whatever limit client-go asks for, and answer it whole, with no continue token;
+  a token that expires fails the list, and the informer lists again from the newest version. vexplain's manager and
+  vexplain-mcp turn client-go's watch-list off, since one that fails falls back to such a list as well.
 - **Objects may be larger than etcd allows.** The servers set their own request limit, large enough for an SBOM.
   client-go decodes no watch event above 16 MiB, so clients of bulky evidence watch its metadata alone and get each
   body. Evidence keeps no managed fields, since the field manager would otherwise parse its `data` again on every write:
