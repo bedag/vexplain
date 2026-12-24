@@ -38,6 +38,8 @@ import (
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	triagev1alpha1 "github.com/bedag/vexplain/api/triage/v1alpha1"
+	"github.com/bedag/vexplain/internal/agent/cases"
+	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/identity"
 	"github.com/bedag/vexplain/internal/agent/mcpserver"
 	"github.com/bedag/vexplain/internal/agent/mcpserver/mcpservertest"
@@ -639,4 +641,34 @@ func TestNobodyIsActedForWithoutAName(t *testing.T) {
 	}
 	_, err := server.ActingFor(identity.Caller{Name: alice, Groups: []string{soc}})
 	require.NoError(t, err)
+}
+
+// A match condition that reads a withheld field and fails refuses the start, names the condition and leaves the value
+// out, though CEL's own error quotes what it read.
+func TestAFailingConditionQuotesNoFinding(t *testing.T) {
+	const secret = "AKIA-not-for-a-model"
+	s, _ := investigationsOf(t, asMCP, open, func(c *mcpservertest.Setup) {
+		c.Playbook.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{
+			{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}}
+		kind := c.Types[mcpservertest.FindingsType]
+		kind.Withheld = []string{"/vulnerabilities/*/match"}
+		c.Types[mcpservertest.FindingsType] = kind
+		c.Playbook.Spec.Findings.Key = []string{vulnerabilityID} // the key of the cases that open makes
+		data, err := json.Marshal(map[string]any{"vulnerabilities": []any{map[string]any{
+			vulnerabilityID: lookedUp, "match": secret}}})
+		require.NoError(t, err)
+		c.Records = append(c.Records, evidence.Record{Name: "found", Type: mcpservertest.FindingsType,
+			Source: mcpservertest.Source, Subject: cases.Ref(imageSubject("sha256:0001")), Time: mcpservertest.Start,
+			Data: data})
+	})
+	session := asks(t, s, alice, accept, "", nil)
+
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: startInvestigation,
+		Arguments: map[string]any{argValue: lookedUp}})
+	require.NoError(t, err)
+	require.False(t, result.NeedsInput())
+	require.Len(t, result.Content, 1)
+	text := result.Content[0].(*mcp.TextContent).Text
+	require.Contains(t, text, "matchConditions[ours]: failed")
+	require.NotContains(t, text, secret)
 }
