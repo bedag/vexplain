@@ -226,12 +226,13 @@ func (s *Server) peopleTools() []personTool {
 		personal(s, toolFindCases, "Look a value of a finding up over the fleet, such as a CVE's ID: for each playbook with "+
 			"a findings line, its cases in groups that stand alike, with what explains where they stand, the images, "+
 			"workloads and cases each once, the results by outcome, the workloads that need action, what the rules say of "+
-			"them, and up to five examples, each with its subject as get_evidence takes it. A group's cursor, given alone, "+
+			"them in messages and properties, and up to five examples, each with its subject as get_evidence takes it. A "+
+			"playbook's ruleDescriptions says what the rules that its groups name are for. A group's cursor, given alone, "+
 			"answers with the group's cases page by page, each finding under its subject. Groups that don't fit an answer "+
 			"are counted in groupsLeft, and those that came without their texts in detailsLeft. Without a value, it lists "+
-			"what needs action instead, in every playbook: Immediate, then OutOfCycle, in groups by the first field of the findings key, or by "+
-			"the subject in a playbook without one, with the rules that rated them, where their results stand, and how many "+
-			"cases wait for a person's agent.", findCasesArg, nil, s.findCases,
+			"what needs action instead, in every playbook: Immediate, then OutOfCycle, in groups by the first field of the "+
+			"findings key, or by the subject in a playbook without one, with the rules that rated them, where their results "+
+			"stand, and how many cases wait for a person's agent.", findCasesArg, nil, s.findCases,
 			right{verbList, fleetGroup, results}, right{verbList, triageGroup, assessments}),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			func(a nameArgs) string { return a.Name }, s.getAssessment, right{verbGet, triageGroup, assessments}),

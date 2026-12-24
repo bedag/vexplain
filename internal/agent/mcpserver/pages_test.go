@@ -437,3 +437,15 @@ func TestAPageNeedsTheRightsOnTheRows(t *testing.T) {
 		})
 	}
 }
+
+// A client is told the names under which a group's texts come, and where those that didn't fit are counted.
+func TestFindCasesNamesWhereItsTextsAre(t *testing.T) {
+	s := persons(t, func(*mcpservertest.Setup) {})
+	listed, err := s.Session(t, userOf(t)).ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	at := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == findCases })
+	require.GreaterOrEqual(t, at, 0)
+	for field := range strings.FieldsSeq("messages properties ruleDescriptions detailsLeft") {
+		require.Contains(t, listed.Tools[at].Description, field)
+	}
+}
