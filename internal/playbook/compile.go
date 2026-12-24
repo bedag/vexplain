@@ -251,6 +251,9 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 	t, ok := catalog.Type(f.Type)
 	switch {
 	case !ok:
+		if invalid = keyWithheld(f, withheldOf(catalog, f.Type)); invalid != "" {
+			return nil, invalid, ""
+		}
 		return nil, "", "nothing produces the findings type " + f.Type
 	case t.Conflict != "":
 		return nil, fmt.Sprintf("spec.findings.type: %s is %s", f.Type, t.Conflict), ""
@@ -258,15 +261,8 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 		return nil, fmt.Sprintf("spec.findings.type: %s is about %s, not the subject kind %s",
 			f.Type, kindNames(t.Subjects), kindName(p.subject)), ""
 	}
-	withheld := evidenceschema.InEntries(t.Withheld, f.Each)
-	for _, key := range f.Key {
-		if slices.ContainsFunc(withheld, func(p string) bool {
-			first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-			return p == "" || first == "*" || first == key // a key holds nothing that a pointer escapes
-		}) {
-			return nil, fmt.Sprintf("spec.findings.key: %s is a field that %s withholds from models (%s), and a key shows in "+
-				"names", key, f.Type, evidenceschema.WithheldKeyword), ""
-		}
+	if invalid = keyWithheld(f, t.Withheld); invalid != "" {
+		return nil, invalid, ""
 	}
 	if common.SchemaDeclType(t.Schema, false) == nil {
 		return nil, "", "" // a schema that gives CEL no type, such as {}, is read untyped, as the rules read it
@@ -284,6 +280,30 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 		}
 	}
 	return entry, "", ""
+}
+
+// withheldOf returns what evidenceType keeps from models. For a type that nothing produces, the SDK's own schema of it
+// marks that, so that a rule is refused before its collector arrives.
+func withheldOf(catalog Catalog, evidenceType string) []string {
+	if t, ok := catalog.Type(evidenceType); ok {
+		return t.Withheld
+	}
+	return evidenceschema.MarksOf(evidenceType).Withheld
+}
+
+// keyWithheld returns why the findings key holds a field that its type, which marks withheld, keeps from models.
+func keyWithheld(f *configv1alpha1.PlaybookFindings, withheld []string) string {
+	pointers := evidenceschema.InEntries(withheld, f.Each)
+	for _, key := range f.Key {
+		if slices.ContainsFunc(pointers, func(p string) bool {
+			first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+			return p == "" || first == "*" || first == key // a key holds nothing that a pointer escapes
+		}) {
+			return fmt.Sprintf("spec.findings.key: %s is a field that %s withholds from models (%s), and a key shows in "+
+				"names", key, f.Type, evidenceschema.WithheldKeyword)
+		}
+	}
+	return ""
 }
 
 // field returns the schema of the field name of an object of schema s: one of its properties, or its additional
@@ -304,18 +324,18 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil,
 		FindingSchema: findingSchema, Withheld: map[string][]string{}}
 	if p.findings != nil {
-		t, _ := catalog.Type(p.findings.Type)
-		decls.Withheld["finding"] = evidenceschema.InEntries(t.Withheld, p.findings.Each)
+		decls.Withheld["finding"] = evidenceschema.InEntries(withheldOf(catalog, p.findings.Type), p.findings.Each)
 	}
 	var unbound error
 	for _, in := range spec.Inputs {
 		b := binding{name: in.Name, evidenceType: in.Type}
+		decls.Withheld[in.Name] = withheldOf(catalog, in.Type)
 		if t, ok := catalog.Type(in.Type); ok {
 			var err error
 			if b, err = p.bind(in, t); err != nil && unbound == nil {
 				unbound = err
 			}
-			decls.Schemas[in.Name], decls.Withheld[in.Name] = t.Schema, t.Withheld
+			decls.Schemas[in.Name] = t.Schema
 		}
 		s.inputs = append(s.inputs, b)
 		s.once = s.once && b.from == ofSubject

@@ -34,6 +34,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // readyMessage is the message of a plan that is Ready.
@@ -414,6 +415,25 @@ func TestARuleWritesNothingThatItsTypesWithhold(t *testing.T) {
 			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/packageID")
 		}, configv1alpha1.ReasonInvalid, "spec.findings.key: packageID is a field that " +
 			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
+		{"a built-in type's field that nothing produces yet", func(f fixtures) {
+			f.rules[playbooktest.MitigatedByConfig].Spec.Inputs[0] = configv1alpha1.RuleInput{Name: "config",
+				Type: evidence.TypePresence}
+			f.rules[playbooktest.MitigatedByConfig].Spec.Condition = isTrue
+			message(f, playbooktest.MitigatedByConfig, "string(config.workloads[0].labels)")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule mitigated-by-config doesn't compile: spec.messageExpression: reads config.workloads.*.labels" + kept},
+		{"a finding's field of a built-in type that nothing produces yet", func(f fixtures) {
+			f.pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+				Key: []string{"name"}}
+			message(f, playbooktest.Affected, "string(finding.labels)")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule affected doesn't compile: spec.messageExpression: reads finding.labels" + kept},
+		{"a key of a built-in type that nothing produces yet", func(f fixtures) {
+			f.pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+				Key: []string{"labels"}}
+			message(f, playbooktest.Affected, "'affected'")
+		}, configv1alpha1.ReasonInvalid, "spec.findings.key: labels is a field that " + evidence.TypePresence +
+			" withholds from models (x-vexplain-withheld), and a key shows in names"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cves()
