@@ -20,6 +20,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// LabelUrgency holds how soon somebody has to act on a report's resource: the most urgent step that a rule gave one of
+// the resource's results that neither passed nor were skipped. The steps are, from the most urgent, Immediate,
+// OutOfCycle, Scheduled and Defer. It counts every result, as the summary does, those that the report has no room to
+// list too. A report that holds one error row in place of its rows carries the step of the results that it stands for.
+// A report without such a step carries no label.
+const LabelUrgency = "cluster.vexplain.bedag.ch/urgency"
+
 // Result is what a check found, in OpenReports' words.
 // +enum
 type Result string
@@ -124,7 +131,8 @@ type ReportResult struct {
 // ResourceReport holds the results of every playbook and subject that touch one resource. It is namespaced. Its name is a DNS subdomain.
 //
 // The hub names a report it writes after its resource's group, kind and name, and labels it
-// app.kubernetes.io/managed-by: vexplain.
+// app.kubernetes.io/managed-by: vexplain, and cluster.vexplain.bedag.ch/urgency with the most urgent step of its
+// results that neither passed nor were skipped, where one has a step.
 // +kubebuilder:object:root=true
 type ResourceReport struct {
 	metav1.TypeMeta `json:",inline"`
@@ -159,7 +167,8 @@ type ResourceReportList struct {
 // ClusterResourceReport is a Report of a cluster-scoped resource. It is cluster-scoped. Its name is a DNS subdomain.
 //
 // The hub names a report it writes after its resource's group, kind and name, and labels it
-// app.kubernetes.io/managed-by: vexplain.
+// app.kubernetes.io/managed-by: vexplain, and cluster.vexplain.bedag.ch/urgency with the most urgent step of its
+// results that neither passed nor were skipped, where one has a step.
 // +kubebuilder:object:root=true
 type ClusterResourceReport struct {
 	metav1.TypeMeta `json:",inline"`

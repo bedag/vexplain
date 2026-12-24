@@ -43,6 +43,9 @@ const (
 	warn, skip       = fleetv1alpha1.OutcomeWarn, fleetv1alpha1.OutcomeSkip
 )
 
+// The steps of a result's urgency, the most urgent first.
+const immediate, outOfCycle, scheduled, deferred = "Immediate", "OutOfCycle", "Scheduled", "Defer"
+
 var (
 	image      = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:aa11"}
 	otherImage = fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"), Kind: "Image", Name: "sha256:bb22"}
@@ -234,6 +237,67 @@ func TestAReportPastItsLimitsKeepsTheMostCautiousRows(t *testing.T) {
 	})
 }
 
+// A report's urgency is the most urgent step of its results that neither pass nor skip, as the engine ranks the steps:
+// a step that isn't one of them counts as none, and an outcome that a row has no word for counts as the error that its
+// row is.
+func TestAReportsUrgencyIsTheMostUrgentStepOfItsResultsThatNeitherPassNorSkip(t *testing.T) {
+	for name, tc := range map[string]struct {
+		results []fleetv1alpha1.Result
+		want    string
+	}{
+		"no step": {[]fleetv1alpha1.Result{result(cves, image, cve1, fail)}, ""},
+		"the most urgent of a fail, a warn and an error": {[]fleetv1alpha1.Result{
+			urgent(result(cves, image, cve1, fail), deferred), urgent(result(cves, image, cve2, warn), outOfCycle),
+			urgent(result(cves, otherImage, cve1, fleetv1alpha1.OutcomeError), scheduled),
+		}, outOfCycle},
+		"a pass and a skip count for none": {[]fleetv1alpha1.Result{
+			urgent(result(cves, image, "", pass), immediate), urgent(result(cves, image, cve1, skip), immediate),
+			urgent(result(cves, image, cve2, fail), scheduled),
+		}, scheduled},
+		"a pass alone": {[]fleetv1alpha1.Result{urgent(result(cves, image, "", pass), immediate)}, ""},
+		"an unknown step counts as none": {[]fleetv1alpha1.Result{
+			urgent(result(cves, image, cve1, fail), "high"), urgent(result(cves, image, cve2, warn), "immediate"),
+		}, ""},
+		"an unknown step beside a known one": {[]fleetv1alpha1.Result{
+			urgent(result(cves, image, cve1, fail), "high"), urgent(result(cves, image, cve2, warn), deferred),
+		}, deferred},
+		"an unknown outcome is an error row": {[]fleetv1alpha1.Result{
+			urgent(result(cves, image, cve1, "bogus"), immediate),
+		}, immediate},
+	} {
+		require.Equal(t, tc.want, Build(shop, "apps/v1", tc.results).Urgency, name)
+	}
+}
+
+// A field of the finding named urgency hides the result's own urgency in the row's properties, and is no step: the
+// step is the result's own.
+func TestAReportsUrgencyIsTheResultsOwnAndNotAFindingsField(t *testing.T) {
+	found := result(cves, image, cve1, fail)
+	found.Finding["urgency"] = immediate
+	c := Build(shop, "apps/v1", []fleetv1alpha1.Result{found})
+	require.Equal(t, immediate, c.Results[0].Properties["urgency"])
+	require.Empty(t, c.Urgency)
+
+	c = Build(shop, "apps/v1", []fleetv1alpha1.Result{urgent(found, deferred)})
+	require.Equal(t, immediate, c.Results[0].Properties["urgency"])
+	require.Equal(t, deferred, c.Urgency)
+}
+
+// The urgency counts every result, as the summary does: a report past its limits whose one Immediate row is left out
+// still says Immediate.
+func TestAReportsUrgencyCountsTheRowsThatItsLimitsLeaveOut(t *testing.T) {
+	results := make([]fleetv1alpha1.Result, 0, MaxResults+1)
+	for i := range MaxResults {
+		results = append(results, urgent(result(cves, image, vulnerability(i), fail), scheduled))
+	}
+	// Last in row order among rows of one outcome, it is the row that the cut leaves out.
+	results = append(results, urgent(result(cves, image, vulnerability(MaxResults), fail), immediate))
+	c := Build(shop, "apps/v1", results)
+	require.Len(t, c.Results, MaxResults)
+	require.NotContains(t, vulnerabilities(c.Results), vulnerability(MaxResults))
+	require.Equal(t, immediate, c.Urgency)
+}
+
 // result is a result of policy about subject on shop, made at made: the subject's own result when vulnerabilityID is
 // empty, else the finding of that vulnerability.
 func result(policy string, subject fleetv1alpha1.ObjectRef, vulnerabilityID string, outcome fleetv1alpha1.Outcome) fleetv1alpha1.Result {
@@ -241,6 +305,12 @@ func result(policy string, subject fleetv1alpha1.ObjectRef, vulnerabilityID stri
 	if vulnerabilityID != "" {
 		r.Finding = map[string]string{"vulnerabilityID": vulnerabilityID}
 	}
+	return r
+}
+
+// urgent returns r, which holds no properties, with step as its own urgency, as the engine writes it.
+func urgent(r fleetv1alpha1.Result, step string) fleetv1alpha1.Result {
+	r.Properties = map[string]string{fleetv1alpha1.PropertyUrgency: step}
 	return r
 }
 
