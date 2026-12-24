@@ -81,7 +81,7 @@ func StartWithKept(t *testing.T, mode server.Mode, s, kept store.Store, configur
 	if r != nil {
 		t.Cleanup(func() { require.NoError(t, r.Close()) })
 	}
-	srv, err := server.New(mode, config, s, kept, r)
+	srv, err := server.New(mode, config, o.MaxListBytes, s, kept, r)
 	require.NoError(t, err)
 	stopped := make(chan error, 1)
 	go func() { stopped <- srv.PrepareRun().RunWithContext(t.Context()) }()

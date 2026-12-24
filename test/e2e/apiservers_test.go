@@ -44,6 +44,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/internal/fleetclient"
 )
 
 // owners are the namespaces team-a and team-b, and the ServiceAccount owner, which views team-a.
@@ -266,10 +267,11 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 			Expect(metadata.Name).To(Equal(name))
 
 			// An informer relists as a list of metadata alone, which client-go takes only as PartialObjectMetadata: the
-			// record is there, without its body.
+			// record is there, without its body. It reads in pages, since the server counts the records' stored bytes
+			// against its bound on an answer, and these records alone hold more than one answer.
 			var listed metav1.PartialObjectMetadataList
 			listed.SetGroupVersionKind(schema.FromAPIVersionAndKind(r.server.groupVersion, r.server.listKind))
-			Expect(k8s.List(context.Background(), &listed)).To(Succeed())
+			Expect(fleetclient.List(context.Background(), k8s, &listed)).To(Succeed())
 			Expect(listed.Items).To(ContainElement(HaveField("Name", name)))
 
 			Expect(k8s.Get(context.Background(), client.ObjectKey{Name: name}, r.evidence)).To(Succeed())

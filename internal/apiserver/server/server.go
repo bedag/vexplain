@@ -113,6 +113,8 @@ type Options struct {
 	RowsMaxBytes int64
 	// MaxRequestBytes is the most that the body of a request may carry, and that a JSON patch may copy.
 	MaxRequestBytes int64
+	// MaxListBytes is the most bytes of stored objects, or of rows, that one answer to a list holds.
+	MaxListBytes int64
 	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
 	// server serves at once, watches aside; 0 sets no bound.
 	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
@@ -139,12 +141,13 @@ func NewOptions() *Options {
 	// size passes the 16 MiB that client-go decodes, so clients of bulky evidence watch its metadata alone and get each
 	// body. The installs set lower limits, as each server's memory allows.
 	defaults := genericapiserver.NewConfig(serializer.CodecFactory{})
-	return &Options{RowsMaxBytes: 2 << 30, MaxRequestBytes: 64 << 20, MaxRequestsInFlight: defaults.MaxRequestsInFlight,
+	return &Options{RowsMaxBytes: 2 << 30, MaxRequestBytes: 64 << 20, MaxListBytes: 4 << 20,
+		MaxRequestsInFlight:         defaults.MaxRequestsInFlight,
 		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, Recommended: r}
 }
 
 // AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --rows-sqlite-path,
-// --rows-max-bytes, --max-request-bytes, --max-requests-inflight, --max-mutating-requests-inflight,
+// --rows-max-bytes, --max-request-bytes, --max-list-bytes, --max-requests-inflight, --max-mutating-requests-inflight,
 // --max-mutating-bytes-inflight, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
@@ -162,6 +165,10 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"results go on.")
 	fs.Int64Var(&o.MaxRequestBytes, "max-request-bytes", o.MaxRequestBytes,
 		"The most bytes that the body of a request may carry, and that a JSON patch may copy.")
+	fs.Int64Var(&o.MaxListBytes, "max-list-bytes", o.MaxListBytes,
+		"The most bytes of stored objects, or of rows, that one answer to a list holds, a page or a whole list; an "+
+			"object that is larger comes alone. A list without a limit that needs more gets 410. While the server "+
+			"answers, each read in flight holds about 6 to 9 times as much: 16 reads of 4 MiB, about 400 to 600 MiB.")
 	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
 		"The most requests that read, watches aside, that the server serves at once; 0 for no bound.")
 	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
@@ -204,6 +211,10 @@ func (o *Options) Validate() []error {
 	// The generic server and the storage read a limit of 0 as none, on bodies and on stored objects alike.
 	if o.MaxRequestBytes <= 0 {
 		errs = append(errs, fmt.Errorf("--max-request-bytes must be above 0, not %d", o.MaxRequestBytes))
+	}
+	// A bound of 0 would be none, and a list without a limit would take the server past its memory.
+	if o.MaxListBytes <= 0 {
+		errs = append(errs, fmt.Errorf("--max-list-bytes must be above 0, not %d", o.MaxListBytes))
 	}
 	// The generic server's bound on requests in flight fails at its start on a negative one.
 	if o.MaxRequestsInFlight < 0 {
@@ -269,17 +280,18 @@ func (o *Options) Rows(s store.Store) *rows.Rows {
 	if o.MaxRequestsInFlight > 0 {
 		waiting = max(waiting, 1)
 	}
-	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting})
+	return rows.New(s, rows.Options{Path: o.RowsSQLitePath, MaxBytes: o.RowsMaxBytes, MaxWaiting: waiting,
+		MaxAnswerBytes: o.MaxListBytes})
 }
 
 // New returns a server of mode's group over s, and over kept for the kinds that are kept, as config configures it.
 // The hub needs kept once one of its kinds is kept, and the spoke takes none; kept may be nil otherwise. The hub serves
 // r, the rows of s, which it runs from a post-start hook, so that readiness never waits for them; the spoke takes none.
-// It stores no object whose encoding passes the request limit, config's MaxRequestBodyBytes. A store with an Err
-// method, as the SQL store has, fails the server's readiness and liveness while Err reports an error: a store that
-// refuses writes after a commit that it couldn't settle does so until it is opened again, so its pod is restarted, and
-// its clients list again.
-func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.Store, r *rows.Rows) (
+// It stores no object whose encoding passes the request limit, config's MaxRequestBodyBytes, and ends every answer to a
+// list at maxListBytes. A store with an Err method, as the SQL store has, fails the server's readiness and liveness
+// while Err reports an error: a store that refuses writes after a commit that it couldn't settle does so until it is
+// opened again, so its pod is restarted, and its clients list again.
+func New(mode Mode, config *genericapiserver.RecommendedConfig, maxListBytes int64, s, kept store.Store, r *rows.Rows) (
 	*genericapiserver.GenericAPIServer, error) {
 	var gv schema.GroupVersion
 	var kinds []registry.Kind
@@ -335,7 +347,7 @@ func New(mode Mode, config *genericapiserver.RecommendedConfig, s, kept store.St
 	}
 	info, err := registry.APIGroupInfo(gv, kinds, others, Scheme, Codecs,
 		storage.RESTOptionsGetter{Store: s, Kept: kept, KeptResources: keptResources, Codec: Codecs.LegacyCodec(gv),
-			MaxObjectBytes: config.MaxRequestBodyBytes})
+			MaxObjectBytes: config.MaxRequestBodyBytes, MaxListBytes: maxListBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -413,7 +425,7 @@ func (o *Options) Run(ctx context.Context) (err error) {
 	if r != nil {
 		defer func() { err = errors.Join(err, r.Close()) }()
 	}
-	srv, err := New(o.Mode, config, s, kept, r)
+	srv, err := New(o.Mode, config, o.MaxListBytes, s, kept, r)
 	if err != nil {
 		return err
 	}

@@ -49,11 +49,6 @@ var versioner = apistorage.APIObjectVersioner{}
 // bookmarkInterval is how often a watch that allows bookmarks gets one.
 var bookmarkInterval = time.Minute
 
-// pageBytes bounds the Data of the objects that the storage reads from the store at a time, for a page of a list or of
-// a watch's state, beside an object that is larger alone: a page of a few hundred records of bulky evidence would
-// otherwise hold gigabytes.
-const pageBytes = 32 << 20
-
 // errTTL refuses a time to live: a store keeps every object until it is deleted, and no strategy sets one.
 var errTTL = errors.New("the store keeps objects until they are deleted: a time to live must be 0")
 
@@ -64,18 +59,23 @@ type Storage struct {
 	prefix         string
 	codec          runtime.Codec
 	maxObjectBytes int64
+	maxListBytes   int64
 	newFunc        func() runtime.Object
 }
 
 var _ apistorage.Interface = (*Storage)(nil)
 
 // New returns the storage of one resource in s, under the registry's prefix, encoded with codec. It stores no object
-// whose encoding takes more than maxObjectBytes, unless that is 0. newFunc returns an empty object of the resource. The
-// registry hands a newListFunc too, which the storage doesn't need: a list's caller passes the list.
-func New(s store.Store, resource schema.GroupResource, prefix string, codec runtime.Codec, maxObjectBytes int64,
-	newFunc, _ func() runtime.Object) *Storage {
+// whose encoding takes more than maxObjectBytes, unless that is 0. A page of a list, or of a watch's state, holds the
+// Data of at most maxListBytes, beside an object that is larger alone, and so does the answer to a list: a list without
+// a limit is answered whole only when it fits in one page. The server holds an answer's objects whole while it encodes
+// them, whatever the client asked to see of them, and serves as many lists at once as the install lets it read. newFunc
+// returns an empty object of the resource. The registry hands a newListFunc too, which the storage doesn't need: a
+// list's caller passes the list.
+func New(s store.Store, resource schema.GroupResource, prefix string, codec runtime.Codec,
+	maxObjectBytes, maxListBytes int64, newFunc, _ func() runtime.Object) *Storage {
 	return &Storage{store: s, resource: resource, prefix: prefix, codec: codec, maxObjectBytes: maxObjectBytes,
-		newFunc: newFunc}
+		maxListBytes: maxListBytes, newFunc: newFunc}
 }
 
 // Versioner implements storage.Interface.
@@ -236,8 +236,8 @@ func (s *Storage) Get(ctx context.Context, key string, opts apistorage.GetOption
 
 // GetList implements storage.Interface. A page holds the objects of the store's page that the predicate selects,
 // which may be fewer than its limit, none even, with a continue token for the rest; the store's page ends at the
-// limit or at pageBytes. A list without a limit is read page by page and returned whole, since its client reads no
-// continue token.
+// limit or at maxListBytes. A list without a limit is the store's page whole, and an error when the page doesn't hold
+// all, since its client reads no continue token.
 func (s *Storage) GetList(ctx context.Context, key string, opts apistorage.ListOptions, listObj runtime.Object) error {
 	k, err := s.key(key, opts.Recursive)
 	if err != nil {
@@ -253,43 +253,47 @@ func (s *Storage) GetList(ctx context.Context, key string, opts apistorage.ListO
 	// A page at a version, with no match given, is a list at exactly that version, as the API defines it.
 	exact := opts.ResourceVersionMatch == metav1.ResourceVersionMatchExact ||
 		(opts.ResourceVersionMatch == "" && opts.Recursive && opts.Predicate.Limit > 0 && rv > 0)
-	var (
-		items   []runtime.Object
-		version uint64 // the first page's
-	)
-	for p := opts.Predicate; ; {
-		objs, v, next, err := s.read(ctx, key, k, opts.Recursive, p)
+	objs, version, next, err := s.read(ctx, key, k, opts.Recursive, opts.Predicate)
+	if err != nil {
+		return err
+	}
+	if err := checkVersion(rv, exact, version); err != nil {
+		return err
+	}
+	if next != "" && opts.Predicate.Limit <= 0 {
+		return tooLarge(s.resource, s.maxListBytes)
+	}
+	var items []runtime.Object
+	for i, o := range objs {
+		objs[i] = store.Object{} // lets go of its data once decoded
+		obj, err := s.object(o)
 		if err != nil {
 			return err
 		}
-		if version == 0 {
-			if err := checkVersion(rv, exact, v); err != nil {
-				return err
-			}
-			version = v
+		if matches(opts.Predicate, obj) {
+			items = append(items, obj)
 		}
-		for i, o := range objs {
-			objs[i] = store.Object{} // lets go of its data once decoded
-			obj, err := s.object(o)
-			if err != nil {
-				return err
-			}
-			if matches(opts.Predicate, obj) {
-				items = append(items, obj)
-			}
-		}
-		if next == "" || opts.Predicate.Limit > 0 {
-			if err := meta.SetList(listObj, items); err != nil {
-				return err
-			}
-			if err := versioner.UpdateList(listObj, version, next, nil); err != nil {
-				return err
-			}
-			opts.Predicate.SetShardInfoOnList(listObj)
-			return nil
-		}
-		p.Continue = next
 	}
+	if err := meta.SetList(listObj, items); err != nil {
+		return err
+	}
+	if err := versioner.UpdateList(listObj, version, next, nil); err != nil {
+		return err
+	}
+	opts.Predicate.SetShardInfoOnList(listObj)
+	return nil
+}
+
+// tooLarge refuses a list without a limit that one page doesn't hold, with 410, naming the bound. That status has a
+// client-go informer list again from the newest version, in pages, where any other status would have it repeat the
+// same list.
+func tooLarge(resource schema.GroupResource, bound int64) error {
+	size := fmt.Sprintf("%d bytes", bound)
+	if bound%(1<<20) == 0 {
+		size = fmt.Sprintf("%d MiB", bound>>20)
+	}
+	return apierrors.NewResourceExpired(fmt.Sprintf("the list of %s is more than one answer holds, %s: ask for "+
+		"pages with limit, as kubectl does by itself, or choose fewer with a label selector", resource, size))
 }
 
 // GuaranteedUpdate implements storage.Interface: it compares and swaps, until no other write comes between its read
@@ -413,13 +417,13 @@ func (s *Storage) keyOf(k store.Key) string {
 
 // read returns the stored objects of k, as the store holds them, with the store's version at which they were read.
 // When recursive, those are a page of the objects of k's namespace, or of every namespace, that p's label selector
-// takes, within p's limit and pageBytes, after p's continue token, with the token of the rest. Else, it is k's object,
-// if any, read after the version, so that a watch from the version misses none of its changes.
+// takes, within p's limit and maxListBytes, after p's continue token, with the token of the rest. Else, it is k's
+// object, if any, read after the version, so that a watch from the version misses none of its changes.
 func (s *Storage) read(ctx context.Context, key string, k store.Key, recursive bool, p apistorage.SelectionPredicate) (
 	objs []store.Object, version uint64, next string, err error) {
 	if recursive {
 		res, err := s.store.List(ctx, s.resource, store.ListOptions{
-			Namespace: k.Namespace, Selector: p.Label, Limit: p.Limit, MaxBytes: pageBytes, Continue: p.Continue,
+			Namespace: k.Namespace, Selector: p.Label, Limit: p.Limit, MaxBytes: s.maxListBytes, Continue: p.Continue,
 		})
 		return res.Objects, res.ResourceVersion, res.Continue, storeError(key, err)
 	}
@@ -727,14 +731,16 @@ func storeError(key string, err error) error {
 
 // RESTOptionsGetter gives each resource's generic registry a Storage over Store, or over Kept for the resources of
 // KeptResources, encoded with Codec, with no watch cache in between. Each Storage stores no object whose encoding takes
-// more than MaxObjectBytes, the server's request limit; 0 sets no bound. A resource lives in one store alone, and each
-// list and watch is of one resource, so a resource version is only ever read back by the store that issued it.
+// more than MaxObjectBytes, the server's request limit; 0 sets no bound. An answer to a list holds MaxListBytes of
+// them at most (see New). A resource lives in one store alone, and each list and watch is of one resource, so a
+// resource version is only ever read back by the store that issued it.
 type RESTOptionsGetter struct {
 	Store          store.Store
 	Kept           store.Store
 	KeptResources  map[schema.GroupResource]bool
 	Codec          runtime.Codec
 	MaxObjectBytes int64
+	MaxListBytes   int64
 }
 
 // GetRESTOptions implements generic.RESTOptionsGetter. CountMetricPollPeriod stays 0, so that the registry never asks
@@ -752,7 +758,8 @@ func (g RESTOptionsGetter) GetRESTOptions(resource schema.GroupResource, _ runti
 		Decorator: func(config *storagebackend.ConfigForResource, prefix string, _ func(runtime.Object) (string, error),
 			newFunc, newListFunc func() runtime.Object, _ apistorage.AttrFunc, _ apistorage.IndexerFuncs, _ *cache.Indexers,
 		) (apistorage.Interface, factory.DestroyFunc, error) {
-			return New(s, config.GroupResource, prefix, config.Codec, g.MaxObjectBytes, newFunc, newListFunc), nil, nil
+			return New(s, config.GroupResource, prefix, config.Codec, g.MaxObjectBytes, g.MaxListBytes, newFunc,
+				newListFunc), nil, nil
 		},
 		ResourcePrefix: resource.Group + "/" + resource.Resource,
 	}, nil

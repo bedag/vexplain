@@ -33,6 +33,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,6 +53,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
@@ -209,6 +211,85 @@ func TestAPatchThatWouldGrowAnObjectPastTheRequestLimitIsRefused(t *testing.T) {
 	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(e), &after))
 	require.Equal(t, before.ResourceVersion, after.ResourceVersion)
 	require.True(t, bytes.Equal(before.Data.Raw, after.Data.Raw), "the data changed")
+}
+
+// noWatchList is a ListerWatcher whose reflector lists rather than streams its state: client-go does so when its
+// watch-list is off, as in vexplain's manager, in clients before 1.35, and when a watch-list fails.
+type noWatchList struct{ *cache.ListWatch }
+
+func (noWatchList) IsWatchListSemanticsUnSupported() bool { return true }
+
+// An informer of client-go whose first list took one page lists again without a limit, at the version that it knows,
+// once its watch can't go on, as after a restart of the server. When the objects no longer fit in one answer, the server
+// refuses that list with 410, and the informer lists again in pages, from the newest version, and holds every object.
+// It is a metadata informer, as kube-controller-manager's garbage collector and quota controller run on every kind.
+func TestAnInformerListsAgainInPagesWhenTheObjectsNoLongerFitInOneAnswer(t *testing.T) {
+	c, config := start(t, server.ModeHub, newSQLite(t))
+	m, err := metadata.NewForConfig(config)
+	require.NoError(t, err)
+	evidence := m.Resource(fleetv1alpha1.SchemeGroupVersion.WithResource(hubEvidences))
+	require.NoError(t, c.Create(t.Context(), fleetEvidence("first", sbom(1<<20))))
+
+	var (
+		mu      sync.Mutex
+		lists   []string // each list's limit, version and answer
+		watches = make(chan watch.Interface, 10)
+		expire  atomic.Bool
+	)
+	lw := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			l, err := evidence.List(ctx, o)
+			answer := "ok"
+			if err != nil {
+				answer = string(apierrors.ReasonForError(err))
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			lists = append(lists, fmt.Sprintf("limit=%d version=%q continue=%t: %s", o.Limit, o.ResourceVersion,
+				o.Continue != "", answer))
+			return l, err
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			if expire.Swap(false) {
+				return nil, apierrors.NewResourceExpired("too old resource version, as after a restart of the server")
+			}
+			w, err := evidence.Watch(ctx, o)
+			if err == nil {
+				watches <- w
+			}
+			return w, err
+		},
+	}
+	held := cache.NewStore(cache.MetaNamespaceKeyFunc)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go cache.NewReflector(noWatchList{lw}, &metav1.PartialObjectMetadata{}, held, 0).RunWithContext(ctx)
+	first := <-watches
+	require.Eventually(t, func() bool { return len(held.ListKeys()) == 1 }, 30*time.Second, 20*time.Millisecond)
+
+	for _, name := range []string{"second", "third", "fourth", "fifth"} {
+		require.NoError(t, c.Create(t.Context(), fleetEvidence(name, sbom(1<<20))))
+	}
+	require.Eventually(t, func() bool { return len(held.ListKeys()) == 5 }, 30*time.Second, 20*time.Millisecond)
+	expire.Store(true)
+	first.Stop()
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(lists) > 0 && strings.HasPrefix(lists[len(lists)-1], "limit=500 version=\"\" continue=true: ok")
+	}, 30*time.Second, 20*time.Millisecond, "the informer lists again in pages")
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, lists, 5, "the lists that the informer sent: %q", lists)
+	require.Equal(t, `limit=500 version="0" continue=false: ok`, lists[0], "the first list, one page")
+	require.Regexp(t, `^limit=0 version="[1-9][0-9]*" continue=false: Expired$`, lists[1],
+		"again without a limit, at the version that it knows")
+	require.Equal(t, []string{
+		`limit=0 version="" continue=false: Expired`, // client-go's retry at once, still without a limit
+		`limit=500 version="" continue=false: ok`,    // after its backoff, in pages from the newest version
+		`limit=500 version="" continue=true: ok`,
+	}, lists[2:])
+	require.Len(t, held.ListKeys(), 5, "the informer holds every object")
 }
 
 func TestListsAndWatchesSelectByLabelAndName(t *testing.T) {
@@ -408,7 +489,7 @@ func TestAWipeOfTheStoreLeavesTheLedger(t *testing.T) {
 func TestTheHubNeedsAKeptStore(t *testing.T) {
 	config, err := servertest.Options(t).Config()
 	require.NoError(t, err)
-	_, err = server.New(server.ModeHub, config, newSQLite(t), nil, nil)
+	_, err = server.New(server.ModeHub, config, 4<<20, newSQLite(t), nil, nil)
 	require.ErrorContains(t, err, "--kept-sqlite-path")
 }
 
@@ -418,7 +499,7 @@ func TestASpokeTakesNoKeptStore(t *testing.T) {
 	require.Empty(t, validate(t, argHub, argStore, "--kept-sqlite-path=kept.db", argRows))
 	config, err := servertest.Options(t).Config()
 	require.NoError(t, err)
-	_, err = server.New(server.ModeSpoke, config, newSQLite(t), store.NewMemory(opts), nil)
+	_, err = server.New(server.ModeSpoke, config, 4<<20, newSQLite(t), store.NewMemory(opts), nil)
 	require.ErrorContains(t, err, "--kept-sqlite-path")
 }
 
@@ -675,6 +756,7 @@ func TestOptionsRefuseAModeStoreOrRequestLimitThatIsNotOne(t *testing.T) {
 		{[]string{argHub, argStore, argRows, "--rows-max-bytes=0"}, "--rows-max-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=0"}, "--max-request-bytes"},
 		{[]string{argSpoke, argStore, "--max-request-bytes=-1"}, "--max-request-bytes"},
+		{[]string{argSpoke, argStore, "--max-list-bytes=0"}, "--max-list-bytes"},
 		{[]string{argSpoke, argStore, "--max-requests-inflight=-1"}, "--max-requests-inflight"},
 		{[]string{argSpoke, argStore, "--max-mutating-requests-inflight=-1"}, "--max-mutating-requests-inflight"},
 		{[]string{argSpoke, argStore, "--max-mutating-bytes-inflight=-1"}, "--max-mutating-bytes-inflight"},
@@ -699,11 +781,12 @@ func TestAdmissionRunsNamespaceLifecycleAlone(t *testing.T) {
 func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args                       []string
-		bytes                      int64
+		bytes, listBytes           int64
 		inFlight, mutatingInFlight int
 	}{
-		{nil, 67108864, 400, 200},
-		{[]string{"--max-request-bytes=1024", "--max-requests-inflight=8", "--max-mutating-requests-inflight=2"}, 1024, 8, 2},
+		{nil, 67108864, 4194304, 400, 200},
+		{[]string{"--max-request-bytes=1024", "--max-requests-inflight=8", "--max-mutating-requests-inflight=2",
+			"--max-list-bytes=1048576"}, 1024, 1048576, 8, 2},
 	} {
 		o := servertest.Options(t)
 		fs := pflag.NewFlagSet("apiserver", pflag.ContinueOnError)
@@ -713,6 +796,7 @@ func TestTheLimitsComeFromTheirFlags(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.bytes, config.MaxRequestBodyBytes, tc.args)
 		require.Equal(t, tc.bytes, config.JSONPatchMaxCopyBytes, tc.args)
+		require.Equal(t, tc.listBytes, o.MaxListBytes, tc.args)
 		require.Equal(t, tc.inFlight, config.MaxRequestsInFlight, tc.args)
 		require.Equal(t, tc.mutatingInFlight, config.MaxMutatingRequestsInFlight, tc.args)
 	}

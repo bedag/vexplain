@@ -142,7 +142,7 @@ func (s *storage) List(ctx context.Context, options *metainternalversion.ListOpt
 		}
 		defer func() { _ = typed.Rollback() }()
 		list, err := answer(ctx, typed, c, s.rows.decl, now, options.Limit, options.Continue,
-			bounds{rows: maxRows, bytes: maxAnswerBytes})
+			bounds{rows: maxRows, bytes: s.rows.maxBytes})
 		if err != nil {
 			return nil, s.rows.follower.failed(err)
 		}

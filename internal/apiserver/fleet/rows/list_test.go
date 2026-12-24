@@ -17,10 +17,12 @@ limitations under the License.
 package rows
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -218,14 +220,14 @@ func TestAnAnswerIsWholeOrAnError(t *testing.T) {
 	answerOf := func(limit int64, b bounds) (*fleetv1alpha1.EvidenceRowList, error) {
 		return answer(t.Context(), w.tx, c, w.decl, w.now, limit, "", b)
 	}
-	list, err := answerOf(0, bounds{rows: 5, bytes: maxAnswerBytes})
+	list, err := answerOf(0, bounds{rows: 5, bytes: maxTestAnswerBytes})
 	require.NoError(t, err)
 	require.Len(t, list.Items, 5)
 	require.Empty(t, list.Continue)
 
-	for _, b := range []bounds{{rows: 4, bytes: maxAnswerBytes}, {rows: maxRows, bytes: 10}} {
+	for _, b := range []bounds{{rows: 4, bytes: maxTestAnswerBytes}, {rows: maxRows, bytes: 10}} {
 		_, err = answerOf(0, b)
-		require.True(t, apierrors.IsBadRequest(err), "%v", err)
+		require.True(t, apierrors.IsResourceExpired(err), "%v", err)
 		require.ErrorContains(t, err, "resource.namespace")
 		require.ErrorContains(t, err, "limit")
 	}
@@ -234,6 +236,39 @@ func TestAnAnswerIsWholeOrAnError(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list.Items, 1)
 	require.NotEmpty(t, list.Continue)
+}
+
+// The bound in bytes is the rows' option, which the server sets from --max-list-bytes.
+func TestTheRowsTakeTheirBoundFromTheOptions(t *testing.T) {
+	records, beats := fixture(t, time.Now())
+	s := holding(t, records, beats)
+	r := New(s, Options{Path: filepath.Join(t.TempDir(), rowsFile), MaxBytes: maxTestBytes, MaxAnswerBytes: 2048})
+	r.follower.patience = testPatience
+	go r.Run(context.Background())
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	st := r.REST(nil)
+
+	sbom := "type=" + sdkevidence.TypeSBOM // five rows of 330 to 670 bytes
+	_, _, err := listed(t, st, sbom, 0, "")
+	require.True(t, apierrors.IsResourceExpired(err), "%v", err)
+
+	token, pages := "", 0
+	for {
+		list, _, err := listed(t, st, sbom, 10, token)
+		require.NoError(t, err)
+		used := 0
+		for _, it := range list.Items {
+			n, err := json.Marshal(it)
+			require.NoError(t, err)
+			used += len(n)
+		}
+		require.True(t, used <= 2048 || len(list.Items) == 1, "%d bytes in %d rows", used, len(list.Items))
+		pages++
+		if token = list.Continue; token == "" {
+			break
+		}
+	}
+	require.Greater(t, pages, 1)
 }
 
 func TestWhatTheHubKnowsNothingOf(t *testing.T) {
@@ -287,8 +322,8 @@ func TestABadContinueTokenIsABadRequest(t *testing.T) {
 func TestANegativeLimitIsNoLimit(t *testing.T) {
 	w := theWorld(t)
 	_, err := answer(t.Context(), w.tx, w.choose("type="+sdkevidence.TypeSBOM), w.decl, w.now, -1, "",
-		bounds{rows: 2, bytes: maxAnswerBytes})
-	require.True(t, apierrors.IsBadRequest(err), "%v", err)
+		bounds{rows: 2, bytes: maxTestAnswerBytes})
+	require.True(t, apierrors.IsResourceExpired(err), "%v", err)
 }
 
 // rowsOf lists the rows that selector chooses, whole.

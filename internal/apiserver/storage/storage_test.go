@@ -88,14 +88,20 @@ func newCodec() runtime.Codec {
 }
 
 func newReports(s store.Store) *storage.Storage {
-	return storage.New(s, reports, reportsPrefix, codec, 0,
+	return storage.New(s, reports, reportsPrefix, codec, 0, 4<<20,
 		func() runtime.Object { return &clusterv1alpha1.ResourceReport{} },
 		func() runtime.Object { return &clusterv1alpha1.ResourceReportList{} })
 }
 
 // newEvidences returns the storage of Evidence in s, which stores objects of at most maxObjectBytes; 0 sets no bound.
+// An answer to a list holds 4 MiB.
 func newEvidences(s store.Store, maxObjectBytes int64) *storage.Storage {
-	return storage.New(s, evidences, evidencesPrefix, codec, maxObjectBytes,
+	return newBoundedEvidences(s, maxObjectBytes, 4<<20)
+}
+
+// newBoundedEvidences is newEvidences with an answer to a list of at most maxListBytes.
+func newBoundedEvidences(s store.Store, maxObjectBytes, maxListBytes int64) *storage.Storage {
+	return storage.New(s, evidences, evidencesPrefix, codec, maxObjectBytes, maxListBytes,
 		func() runtime.Object { return &clusterv1alpha1.SpokeEvidence{} },
 		func() runtime.Object { return &clusterv1alpha1.SpokeEvidenceList{} })
 }
@@ -843,12 +849,12 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 		require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/"+name, evidence(name, workloads), nil, 0))
 	}
 	// The three records are of one size. The store sees the storage's budget scaled down to two and a half of them, as
-	// if they were records of 13 MiB under 32 MiB: a page holds two.
+	// if they were records of 1.6 MiB under 4 MiB: a page holds two.
 	stored, err := mem.Get(t.Context(), store.Key{Resource: evidences, Name: "a"})
 	require.NoError(t, err)
-	const budget = 32 << 20
+	const budget = 4 << 20
 	bs.scale = budget / (int64(len(stored.Data)) * 5 / 2)
-	twoPages := []int64{budget, budget}
+	onePage, twoPages := []int64{budget}, []int64{budget, budget}
 	namesOf := func(l *clusterv1alpha1.SpokeEvidenceList) []string {
 		n := make([]string, 0, len(l.Items))
 		for _, e := range l.Items {
@@ -858,10 +864,10 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 	}
 
 	whole := &clusterv1alpha1.SpokeEvidenceList{}
-	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true}, whole))
-	require.Equal(t, []string{"a", "b", "c"}, namesOf(whole), "a list without a limit comes whole")
-	require.Empty(t, whole.Continue)
-	require.Equal(t, twoPages, bs.lists())
+	err = s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true}, whole)
+	require.True(t, apierrors.IsResourceExpired(err), "a list without a limit that one page doesn't hold: %v", err)
+	require.Contains(t, err.Error(), "ask for pages with limit")
+	require.Equal(t, onePage, bs.lists(), "refused after the first page, before the rest is read")
 
 	paged := everything
 	paged.Limit = 10
@@ -888,6 +894,13 @@ func TestBulkyObjectsAreReadInPagesBoundedInBytes(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, end)
 	require.Equal(t, twoPages, bs.lists(), "the state, read in two pages")
+
+	require.NoError(t, s.Delete(t.Context(), evidencesPrefix+"/c", &clusterv1alpha1.SpokeEvidence{}, nil,
+		apistorage.ValidateAllObjectFunc, nil, apistorage.DeleteOptions{}))
+	require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: everything, Recursive: true}, whole))
+	require.Equal(t, []string{"a", "b"}, namesOf(whole), "a list without a limit that one page holds comes whole")
+	require.Empty(t, whole.Continue)
+	require.Equal(t, onePage, bs.lists())
 }
 
 // A watch's state is read page by page while writes go on: an object that a later page shows at a version above the
@@ -1025,4 +1038,99 @@ func TestAKeptResourceGoesToTheKeptStore(t *testing.T) {
 	g.Kept = nil
 	_, err := g.GetRESTOptions(reports, &clusterv1alpha1.ResourceReport{})
 	require.ErrorContains(t, err, "no kept store", "a kept resource never falls back to the first store")
+}
+
+// bulkyEvidence returns evidence labelled with group whose data takes about size bytes.
+func bulkyEvidence(name, group string, size int) *clusterv1alpha1.SpokeEvidence {
+	e := evidence(name, workloads)
+	e.Labels = map[string]string{appLabel: group}
+	e.Data = runtime.RawExtension{Raw: []byte(`{"filler":"` + strings.Repeat("x", size) + `"}`)}
+	return e
+}
+
+// createBulky stores a record of each name, of about size bytes, labelled with group.
+func createBulky(t *testing.T, s *storage.Storage, group string, size int, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		require.NoError(t, s.Create(t.Context(), evidencesPrefix+"/"+name, bulkyEvidence(name, group, size), nil, 0))
+	}
+}
+
+// listWithoutLimit lists the records of s that selector selects, as a client that sends no limit does.
+func listWithoutLimit(s *storage.Storage, selector string) (*clusterv1alpha1.SpokeEvidenceList, error) {
+	p := everything
+	p.Label = labels.Everything()
+	if selector != "" {
+		p.Label = labels.SelectorFromSet(labels.Set{appLabel: selector})
+	}
+	l := &clusterv1alpha1.SpokeEvidenceList{}
+	return l, s.GetList(context.Background(), evidencesPrefix, apistorage.ListOptions{Predicate: p, Recursive: true}, l)
+}
+
+func TestTheRefusalNamesTheBoundAsSet(t *testing.T) {
+	for _, tc := range []struct {
+		bound int64
+		want  string
+	}{
+		{3_000_000, "3000000 bytes"},
+		{2 << 20, "2 MiB"},
+	} {
+		s := newBoundedEvidences(store.NewMemory(opts), 0, tc.bound)
+		createBulky(t, s, "a", 1<<20, "one", "two", "three")
+		_, err := listWithoutLimit(s, "")
+		require.True(t, apierrors.IsResourceExpired(err), "%v", err)
+		require.Contains(t, err.Error(), tc.want)
+	}
+}
+
+func TestASelectionThatFitsComesWholeAmongMore(t *testing.T) {
+	s := newBoundedEvidences(store.NewMemory(opts), 0, 4<<20)
+	createBulky(t, s, "a", 1<<20, "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9")
+	createBulky(t, s, "b", 1<<10, "b0", "b1")
+	l, err := listWithoutLimit(s, "b")
+	require.NoError(t, err)
+	require.Len(t, l.Items, 2)
+	_, err = listWithoutLimit(s, "")
+	require.True(t, apierrors.IsResourceExpired(err), "%v", err)
+}
+
+func TestAnObjectLargerThanTheBoundComesAlone(t *testing.T) {
+	s := newBoundedEvidences(store.NewMemory(opts), 0, 1<<20)
+	createBulky(t, s, "a", 2<<20, "big")
+	l, err := listWithoutLimit(s, "")
+	require.NoError(t, err)
+	require.Len(t, l.Items, 1)
+
+	createBulky(t, s, "a", 2<<20, "bigger")
+	_, err = listWithoutLimit(s, "")
+	require.True(t, apierrors.IsResourceExpired(err), "%v", err)
+
+	p := everything
+	p.Limit = 10
+	var names []string
+	for {
+		l := &clusterv1alpha1.SpokeEvidenceList{}
+		require.NoError(t, s.GetList(t.Context(), evidencesPrefix, apistorage.ListOptions{Predicate: p, Recursive: true}, l))
+		require.Len(t, l.Items, 1, "one record a page")
+		names = append(names, l.Items[0].Name)
+		if l.Continue == "" {
+			break
+		}
+		p.Continue = l.Continue
+	}
+	require.Equal(t, []string{"big", "bigger"}, names)
+}
+
+func TestAWatchsStateOfMoreThanTheBoundComesWhole(t *testing.T) {
+	s := newBoundedEvidences(store.NewMemory(opts), 0, 4<<20)
+	createBulky(t, s, "a", 2<<20, "a", "b", "c")
+	w := watchAt(t, s, evidencesPrefix, apistorage.ListOptions{Predicate: withBookmarks, Recursive: true, SendInitialEvents: ptr.To(true)})
+	for _, name := range []string{"a", "b", "c"} {
+		require.Equal(t, "ADDED "+name, describe(next(t, w)))
+	}
+	e := next(t, w)
+	require.Equal(t, watch.Bookmark, e.Type)
+	end, err := apistorage.HasInitialEventsEndBookmarkAnnotation(e.Object)
+	require.NoError(t, err)
+	require.True(t, end)
 }

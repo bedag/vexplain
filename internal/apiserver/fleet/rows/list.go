@@ -42,10 +42,6 @@ import (
 const (
 	// maxRows is the most rows of an answer without a limit, and of a page.
 	maxRows = 10000
-	// maxAnswerBytes is the most text that the rows of one answer hold. As many whole answers at once as the install
-	// lets in, 16, have to fit in half of the hub's memory limit. On kind an answer took about 5.5 times its text, so
-	// 16 answers of 16 MiB took the server to its limit, and 16 of these took about 400 MiB more than at rest.
-	maxAnswerBytes = 4 << 20
 	// maxResources is how many of a row's resources it shows.
 	maxResources = 10
 )
@@ -160,8 +156,8 @@ func answer(ctx context.Context, tx *sql.Tx, c choice, d *declarations, now time
 		return nil, err
 	}
 	if p.more && limit <= 0 {
-		return nil, apierrors.NewBadRequest(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: choose "+
-			"less, such as with resource.namespace, or ask for pages with limit", b.rows, b.bytes))
+		return nil, apierrors.NewResourceExpired(fmt.Sprintf("the answer is more than %d rows or %d bytes of text: "+
+			"choose less, such as with resource.namespace, or ask for pages with limit", b.rows, b.bytes))
 	}
 	if p.more {
 		p.list.Continue = p.last.String()

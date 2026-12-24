@@ -85,7 +85,7 @@ func holding(t *testing.T, records []fleetv1alpha1.HubEvidence, beats []fleetv1a
 // following runs rows over s in the file at path until the test ends.
 func following(t *testing.T, s store.Store, path string) *Rows {
 	t.Helper()
-	r := New(s, Options{Path: path, MaxBytes: maxTestBytes})
+	r := New(s, Options{Path: path, MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes})
 	r.follower.patience = testPatience
 	go r.Run(context.Background())
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
@@ -322,7 +322,8 @@ func TestAListIsRefusedWhatItCantDo(t *testing.T) {
 func TestAListRefusedAtItsSecondWaitAsksToTryAgain(t *testing.T) {
 	records, heartbeats := fixture(t, time.Now())
 	s := holding(t, records, heartbeats)
-	r := New(s, Options{Path: filepath.Join(t.TempDir(), rowsFile), MaxBytes: maxTestBytes, MaxWaiting: 1})
+	r := New(s, Options{Path: filepath.Join(t.TempDir(), rowsFile), MaxBytes: maxTestBytes, MaxAnswerBytes: maxTestAnswerBytes,
+		MaxWaiting: 1})
 	r.follower.patience = testPatience
 	go r.Run(context.Background())
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
