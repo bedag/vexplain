@@ -4,6 +4,8 @@
   followed. Statements marked **[call]** were the designer's proposals. The owner approved them with the design, so they
   stand, and they are the first candidates to revisit. It is built by the plan in
   [docs/plans](../plans/2026-12-18-soc-casework.md).
+- **Changed since:** [casework after the analyst trial](casework-after-trial.md) changes sections 5.1 to 5.3, and
+  replaces the anti-goal that a model reads more through a person than vexplain's own agent may (its section 2.1).
 - **Part of:** the [architecture](architecture.md); it builds on the [triage plane](triage-plane.md), and on the labels
   of the [fleet view](fleet-view.md) and of [what needs action](needs-action.md).
 - **Covers:** how an analyst works on the fleet's findings through `vexplain-mcp`, with an agent of their own: signing

@@ -304,6 +304,7 @@ SQLite embedded first, PostgreSQL later through the same SQL, tested on both fro
 | [What needs action now](needs-action.md) | How soon to act on a finding, how a rule says so, and the label that dashboards, alerts and the agent read |
 | [Metrics and alerts](metrics.md) | Phase 8: the counts and times that each part tells Prometheus, and the alerts that say when the picture can't be trusted |
 | [The SOC's casework](soc-casework.md) | How an analyst signs in to `vexplain-mcp`, looks a vulnerability up, starts Investigations and decides, with an agent of their own |
+| [Casework after the analyst trial](casework-after-trial.md) | What an analyst's agent may read, what `vexplain-mcp`'s lookups answer, and the check that keeps a withheld field out of what rules write |
 | [The bound on a list](list-bound.md) | How the API servers answer a list, a page or one without a limit, so that no client takes a server past its memory |
 | [The SOC's dashboards](dashboards.md) | What the SOC looks up in Grafana, and how Grafana reads the hub with each person's own token |
 | [The view for namespace users](namespace-view.md) | How a team finds what needs action in its reports with kubectl, the label and the columns that say how urgent a report is, and the namespace label on results that the SOC's dashboards narrow by |

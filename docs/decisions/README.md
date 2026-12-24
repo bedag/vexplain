@@ -53,3 +53,5 @@ One short file per decision, numbered in order.
 | [0043](0043-an-answer-holds-one-page.md) | An answer to a list holds one page, 4 MiB by default, and a list without a limit that needs more is refused |
 | [0044](0044-teams-read-their-reports.md) | Teams read their reports, and a report carries its urgency |
 | [0045](0045-results-carry-their-namespace.md) | Every result carries its namespace as a label |
+| [0046](0046-models-read-what-rules-write.md) | A model reads what rules write, and a rule may not write what its type withholds |
+| [0047](0047-a-persons-agent-reads-as-the-person.md) | A person's own agent reads what the person may read |
