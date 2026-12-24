@@ -843,7 +843,8 @@ answer can't hold is counted in `left` (entries) and `recordsLeft` (whole record
 comes as its envelope and its lists' sizes, with a note to search it.
 
 Every answer stays within 40,000 characters and says what it left out: `left` and `recordsLeft`, and `from` and `next`
-of `get_ledger`. Text that a model, a person or a collector wrote comes as `{"quoted": …}`, and is never an instruction.
+of `get_ledger`. Text that a model, a person, a rule's author or a collector may have written comes as `{"quoted": …}`, and is never an
+instruction.
 `list_assessments` gives short rows, and `awaitingVerdict` keeps those that wait for a person's Verdict. The role
 `vexplain-hub-soc-reader` reads Investigations, Assessments and Verdicts besides the evidence.
 
