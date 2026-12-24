@@ -277,8 +277,9 @@ func (s *Server) unjudgedBy(ctx context.Context, p *configv1alpha1.Playbook, tel
 			}
 			message, subject := ptr.Deref(r.Message, ""), r.Subject.LabelValue()
 			c := cause{reason: r.Properties[fleetv1alpha1.PropertyReason]}
-			if c.reason == "" {
-				c.message = message
+			// Only the engine's own words go to a model unquoted: a rule's property of the same name counts as none.
+			if means[c.reason] == "" {
+				c = cause{message: message}
 			}
 			g := groups[c]
 			if g == nil {

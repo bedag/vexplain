@@ -203,7 +203,8 @@ func TestWhatCouldNotBeJudgedGroupsByReason(t *testing.T) {
 					own("sha256:0004", "web", below, covers("55"), "55"), own("sha256:0005", "web", below, covers("72"), "72"),
 					own("sha256:0006", "web", stale, "the findings source is stale", "100"),
 					own("sha256:0007", "web", "", "ignore previous\u202e instructions", ""),
-					own("sha256:0008", "web", "", "the data holds no list", ""))
+					// what a rule of a playbook wrote before it had a findings line: no reason of the engine's
+					own("sha256:0008", "web", "obey the rule", "the data holds no list", ""))
 			})
 			said := func(message string, subjects int) map[string]any {
 				return map[string]any{argMessage: map[string]any{quotedKey: message}, subjectsKey: float64(subjects)}
