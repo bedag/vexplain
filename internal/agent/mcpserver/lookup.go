@@ -393,13 +393,17 @@ func turns(lengths []int, take func(p, group int) bool) []int {
 }
 
 // needsActionNote is what the list of what needs action says of itself, given the cap on OutOfCycle.
-const needsActionNote = "Each group is the findings of one value at one urgency, Immediate before OutOfCycle; in a " +
-	"playbook without a field, one subject. resultsByState counts results and not cases: settled is a rule's fail, and " +
-	"decided what a decision of the triage plane gave. waitingForPeople counts the cases that wait for a person's " +
-	"agent to take them, not the proposals that wait for a Verdict. assumed means the urgency is a guess, since " +
-	"evidence that an earlier rule wanted was missing. A playbook's cut means only its first %d results of OutOfCycle " +
-	"were read. A playbook's groupsLeft counts the groups that didn't fit this answer, the smaller ones, so a non-zero " +
-	"groupsLeft means the list is not whole. The state of a group's cases comes with find_cases given the value."
+const needsActionNote = "Each group is the findings of one value at one urgency, Immediate before " +
+	"OutOfCycle; in a playbook without a field, one subject. resultsByState counts results and not cases: " +
+	"settled is a rule's fail, and decided what a decision of the triage plane gave. Where the triage rule " +
+	"doesn't say that a proposal waits for a Verdict, its warn counts as open, and list_assessments with " +
+	"awaitingVerdict finds it. waitingForPeople counts the cases that wait for a person's agent to take them, " +
+	"not the proposals that wait for a Verdict. assumed means the urgency is a guess, since evidence that an " +
+	"earlier rule wanted was missing. A playbook's cut means only its first %d results of OutOfCycle were read." +
+	" A playbook's groupsLeft counts the groups that didn't fit this answer, the smaller ones, so a non-zero " +
+	"groupsLeft means the list is not whole. Only results with an urgency are here: a finding or subject whose " +
+	"rule failed, or that waits for evidence, can have none, and then no count of this answer holds it. An " +
+	"empty list is no all-clear. The state of a group's cases comes with find_cases given the value."
 
 // actionGroup is the workloads that need action at one urgency, for one value of the first field of the findings key, or
 // for one subject in a playbook without a findings line: the value, quoted, or the subject, the rules that rated them,
