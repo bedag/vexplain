@@ -74,6 +74,26 @@ func (m Marks) Union(others ...Marks) Marks {
 	return Marks{Withheld: slices.Compact(withheld), Details: slices.Compact(details)}
 }
 
+// InEntries returns the pointers into the data as pointers into an entry of its list each: "" alone, all of the entry,
+// where one names the data, the list or a whole entry. One that names an entry by its index is taken to name every entry,
+// so that a field is withheld once too often and never once too rarely.
+func InEntries(pointers []string, each string) []string {
+	var inside []string
+	for _, p := range pointers {
+		segments := strings.Split(p, "/") // the first is empty: a pointer starts with a slash
+		switch {
+		case len(segments) == 1 || segments[0] != "":
+			return []string{""} // the whole data, or a pointer that doesn't parse
+		case segments[1] != "*" && unescape.Replace(segments[1]) != each:
+			continue
+		case len(segments) <= 3:
+			return []string{""} // the list itself, or a whole entry of it
+		}
+		inside = append(inside, "/"+strings.Join(segments[3:], "/"))
+	}
+	return inside
+}
+
 // detailsIn returns the pointers of the fields that the JSON Schema raw marks with DetailKeyword, found as the withheld
 // ones are. A detail mark that can't be placed marks nothing, where a withheld one withholds all: a detail is left out
 // for its size alone, and a record that keeps it is only larger.

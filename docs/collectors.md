@@ -505,6 +505,20 @@ and pods, and sees no `labels` in them.
 - **Mark every field that holds an owner's value, in your own types too.** A field that you forget to mark is shown to
   the model.
 
+A mark binds what rules write as well, since their texts go to models:
+
+- **A rule can't write a marked field** into its message, its properties, or an input's `key` or `keys`, and a
+  playbook's `findings.key` can't name one. A playbook with such a rule doesn't compile: its `Ready` condition says
+  `RuleInvalid`, with the rule, the expression and the field.
+- **A rule may decide on one,** in its `condition`, its `outcomeExpression` and its `urgencyExpression`, and so may a
+  playbook's match conditions, keys of evidence and validations. Where such an expression fails, the message says which
+  one, and not why, since CEL's error can quote what it read.
+- **`map` with a condition takes a field out of entries that hold a marked one:**
+  `presence.workloads.map(w, w.kind == 'Deployment', w.name)`. `filter` hands on whole entries, the marked field with
+  them, so a text built on it is refused.
+- **A new mark on a type that has shipped breaks the rules that write the field,** and their playbooks turn not Ready.
+  Taking a mark away breaks nothing.
+
 A bulky field that only rules and matchers read can be marked as a detail, with `x-vexplain-detail: true`. The
 built-in SBOM schema marks each platform's Syft document so, which the vulnerabilities collector's matcher reads. The
 hub keeps a detail, rules read it and `kubectl` shows it, but the triage plane reads the record without it: the agent

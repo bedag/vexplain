@@ -28,6 +28,7 @@ import (
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/sdk/evidence"
@@ -71,7 +72,8 @@ func containerCVEs(t *testing.T, inFront ...*configv1alpha1.Rule) fixtures {
 	} {
 		raw, ok := evidence.Schema(evidenceType)
 		require.True(t, ok)
-		f.catalog.SetType(evidenceType, playbook.Type{Subjects: subjects, Schema: catalog.Schema(raw)})
+		f.catalog.SetType(evidenceType, playbook.Type{Subjects: subjects, Schema: catalog.Schema(raw),
+			Withheld: evidenceschema.MarksOf(evidenceType).Withheld})
 	}
 	f.catalog.SetType(triageType, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Image}})
 	f.catalog.SetType(proxyType, playbook.Type{Subjects: []schema.GroupKind{playbooktest.Host}})

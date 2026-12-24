@@ -34,6 +34,7 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/playbook"
 	"github.com/bedag/vexplain/internal/playbook/playbooktest"
+	"github.com/bedag/vexplain/sdk/evidence"
 )
 
 // readyMessage is the message of a plan that is Ready.
@@ -365,6 +366,81 @@ func TestSchemasTypeTheInputsAndTheFinding(t *testing.T) {
 			for _, part := range tc.message {
 				require.Contains(t, got.Message, part)
 			}
+		})
+	}
+}
+
+// TestARuleWritesNothingThatItsTypesWithhold compiles rules over types that withhold fields, typed or not: they may
+// decide on such a field, and not write it where a model reads.
+func TestARuleWritesNothingThatItsTypesWithhold(t *testing.T) {
+	const kept = ", which its type withholds from models (x-vexplain-withheld)"
+	images := []schema.GroupKind{playbooktest.Image}
+	withheld := func(f fixtures, evidenceType string, pointers ...string) {
+		of, _ := f.catalog.Type(evidenceType)
+		of.Withheld = pointers
+		f.catalog.SetType(evidenceType, of)
+	}
+	message := func(f fixtures, rule, expression string) {
+		f.rules[rule].Spec.MessageExpression = ptr.To(expression)
+	}
+	for _, tc := range []struct {
+		name            string
+		change          func(fixtures)
+		reason, message string
+	}{
+		{"a finding's field in a message", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match", "/other/*/packageID")
+			message(f, playbooktest.Affected, "'the image holds ' + finding.match")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule affected doesn't compile: spec.messageExpression: reads finding.match" + kept},
+		{"a field beside it", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match", "/other/*/packageID")
+		}, configv1alpha1.ReasonValid, readyMessage},
+		{"a condition on it", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/match")
+			f.rules[playbooktest.Affected].Spec.Condition = "finding.match.startsWith('AKIA')"
+		}, configv1alpha1.ReasonValid, readyMessage},
+		{"an input's field in a message", func(f fixtures) {
+			withheld(f, playbooktest.WorkloadConfig, "/owner")
+			message(f, playbooktest.MitigatedByConfig, "'ask ' + config.owner")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule mitigated-by-config doesn't compile: spec.messageExpression: reads config.owner" + kept},
+		{"a list that is withheld whole", func(f fixtures) {
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities")
+			f.pb.Spec.Findings.Key = f.pb.Spec.Findings.Key[:1]
+		}, configv1alpha1.ReasonInvalid, "spec.findings.key: vulnerabilityID is a field that " +
+			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
+		{"a field of the key, of a type that reads untyped", func(f fixtures) {
+			f.catalog.SetType(playbooktest.VulnerablePackages, playbook.Type{Subjects: images})
+			withheld(f, playbooktest.VulnerablePackages, "/vulnerabilities/*/packageID")
+		}, configv1alpha1.ReasonInvalid, "spec.findings.key: packageID is a field that " +
+			playbooktest.VulnerablePackages + " withholds from models (x-vexplain-withheld), and a key shows in names"},
+		{"a built-in type's field that nothing produces yet", func(f fixtures) {
+			f.rules[playbooktest.MitigatedByConfig].Spec.Inputs[0] = configv1alpha1.RuleInput{Name: "config",
+				Type: evidence.TypePresence}
+			f.rules[playbooktest.MitigatedByConfig].Spec.Condition = isTrue
+			message(f, playbooktest.MitigatedByConfig, "string(config.workloads[0].labels)")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule mitigated-by-config doesn't compile: spec.messageExpression: reads config.workloads.*.labels" + kept},
+		{"a finding's field of a built-in type that nothing produces yet", func(f fixtures) {
+			f.pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+				Key: []string{"name"}}
+			message(f, playbooktest.Affected, "string(finding.labels)")
+		}, configv1alpha1.ReasonRuleInvalid,
+			"the rule affected doesn't compile: spec.messageExpression: reads finding.labels" + kept},
+		{"a key of a built-in type that nothing produces yet", func(f fixtures) {
+			f.pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: evidence.TypePresence, Each: "workloads",
+				Key: []string{"labels"}}
+			message(f, playbooktest.Affected, "'affected'")
+		}, configv1alpha1.ReasonInvalid, "spec.findings.key: labels is a field that " + evidence.TypePresence +
+			" withholds from models (x-vexplain-withheld), and a key shows in names"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cves()
+			tc.change(f)
+			got := f.compile(t).Readiness()
+			require.Equal(t, tc.reason, got.Reason, got.Message)
+			require.Equal(t, tc.message, got.Message)
 		})
 	}
 }

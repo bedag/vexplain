@@ -20,13 +20,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/agent/evidence"
 	"github.com/bedag/vexplain/internal/agent/ledger"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 )
 
 // shown is an entry as a tool shows it: what it is, and an excerpt of its text, quoted for a person's agent. An
@@ -142,7 +142,7 @@ func (s *Server) text(e ledger.Entry) ([]byte, error) {
 		if p.Each == "" {
 			return unshown("it is a finding that doesn't say which list of its record it is of, so nobody knows what it withholds")
 		}
-		data = withholdFinding(data, p.Each, served.Withheld)
+		data = evidence.Withhold(data, evidenceschema.InEntries(served.Withheld, p.Each))
 	} else {
 		data = evidence.Withhold(data, served.Withheld)
 	}
@@ -151,30 +151,6 @@ func (s *Server) text(e ledger.Entry) ([]byte, error) {
 		return unshown("its type withholds all of it, or its data is no JSON")
 	}
 	return lines.Bytes(), nil
-}
-
-// unescape turns a JSON pointer's segment into the key it names.
-var unescape = strings.NewReplacer("~1", "/", "~0", "~")
-
-// withholdFinding returns a finding, an entry of the list each of its record's data, without the fields that the
-// pointers into that data name. A pointer may name the entry by its index, which the finding doesn't know: it is taken
-// to name every entry, so that a field is withheld once too often and never once too rarely.
-func withholdFinding(finding json.RawMessage, each string, pointers []string) json.RawMessage {
-	var inside []string
-	for _, p := range pointers {
-		if !strings.HasPrefix(p, "/") {
-			return nil // the whole data, or a pointer that doesn't parse
-		}
-		segments := strings.Split(p, "/") // the first is empty: a pointer starts with a slash
-		if segments[1] != "*" && unescape.Replace(segments[1]) != each {
-			continue
-		}
-		if len(segments) <= 3 {
-			return nil // the list itself, or a whole entry of it
-		}
-		inside = append(inside, "/"+strings.Join(segments[3:], "/"))
-	}
-	return evidence.Withhold(finding, inside)
 }
 
 // cutMarker ends a text that clip cut.

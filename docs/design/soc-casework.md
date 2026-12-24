@@ -618,7 +618,10 @@ hold an instruction.
   numbers and not the model's.
 - **The note for vexplain's own agent is a way in for such text,** since a person's agent words it. It is short, the
   question shows its start, and the agent takes it as context and never as proof.
-- **A rule's message can copy an owner's value,** and answers show it. The guide for playbook authors warns of that.
+- **A rule's message can copy a value from a record,** and answers show it. A rule that writes a field its type
+  withholds, such as an owner's, is refused when the playbook compiles
+  ([casework after the analyst trial](casework-after-trial.md), section 5.2). A value in a field without the mark can
+  still be copied.
 
 ## 11. The tools
 

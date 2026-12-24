@@ -30,6 +30,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/rules"
 )
 
@@ -250,13 +251,20 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 	t, ok := catalog.Type(f.Type)
 	switch {
 	case !ok:
+		if invalid = keyWithheld(f, withheldOf(catalog, f.Type)); invalid != "" {
+			return nil, invalid, ""
+		}
 		return nil, "", "nothing produces the findings type " + f.Type
 	case t.Conflict != "":
 		return nil, fmt.Sprintf("spec.findings.type: %s is %s", f.Type, t.Conflict), ""
 	case !slices.Contains(t.Subjects, p.subject):
 		return nil, fmt.Sprintf("spec.findings.type: %s is about %s, not the subject kind %s",
 			f.Type, kindNames(t.Subjects), kindName(p.subject)), ""
-	case common.SchemaDeclType(t.Schema, false) == nil:
+	}
+	if invalid = keyWithheld(f, t.Withheld); invalid != "" {
+		return nil, invalid, ""
+	}
+	if common.SchemaDeclType(t.Schema, false) == nil {
 		return nil, "", "" // a schema that gives CEL no type, such as {}, is read untyped, as the rules read it
 	}
 	list := field(t.Schema, f.Each)
@@ -274,6 +282,30 @@ func (p *Plan) findingsType(catalog Catalog) (entry common.Schema, invalid, notP
 	return entry, "", ""
 }
 
+// withheldOf returns what evidenceType keeps from models. For a type that nothing produces, the SDK's own schema of it
+// marks that, so that a rule is refused before its collector arrives.
+func withheldOf(catalog Catalog, evidenceType string) []string {
+	if t, ok := catalog.Type(evidenceType); ok {
+		return t.Withheld
+	}
+	return evidenceschema.MarksOf(evidenceType).Withheld
+}
+
+// keyWithheld returns why the findings key holds a field that its type, which marks withheld, keeps from models.
+func keyWithheld(f *configv1alpha1.PlaybookFindings, withheld []string) string {
+	pointers := evidenceschema.InEntries(withheld, f.Each)
+	for _, key := range f.Key {
+		if slices.ContainsFunc(pointers, func(p string) bool {
+			first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+			return p == "" || first == "*" || first == key // a key holds nothing that a pointer escapes
+		}) {
+			return fmt.Sprintf("spec.findings.key: %s is a field that %s withholds from models (%s), and a key shows in "+
+				"names", key, f.Type, evidenceschema.WithheldKeyword)
+		}
+	}
+	return ""
+}
+
 // field returns the schema of the field name of an object of schema s: one of its properties, or its additional
 // properties when it is a map; nil when it has none.
 func field(s common.Schema, name string) common.Schema {
@@ -289,10 +321,15 @@ func (p *Plan) compileRule(name string, spec configv1alpha1.RuleSpec, catalog Ca
 	outcome, constant := rules.ConstantOutcome(spec)
 	s := step{name: name, outcome: outcome, dynamic: !constant, once: true,
 		rates: spec.UrgencyExpression != nil && (outcome == "" || caution(outcome) > 0)}
-	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil, FindingSchema: findingSchema}
+	decls := rules.Declarations{Schemas: map[string]common.Schema{}, Finding: p.findings != nil,
+		FindingSchema: findingSchema, Withheld: map[string][]string{}}
+	if p.findings != nil {
+		decls.Withheld["finding"] = evidenceschema.InEntries(withheldOf(catalog, p.findings.Type), p.findings.Each)
+	}
 	var unbound error
 	for _, in := range spec.Inputs {
 		b := binding{name: in.Name, evidenceType: in.Type}
+		decls.Withheld[in.Name] = withheldOf(catalog, in.Type)
 		if t, ok := catalog.Type(in.Type); ok {
 			var err error
 			if b, err = p.bind(in, t); err != nil && unbound == nil {

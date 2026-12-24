@@ -738,6 +738,26 @@ var _ = Describe("The Investigation controller", func() {
 		status(second, func(g Gomega, got *triagev1alpha1.Investigation) { counted(g, got, 2, 1, 0, 1) })
 	})
 
+	It("names a match condition that fails in its status, and quotes no finding", func() {
+		const secret = "AKIA-not-for-a-model"
+		s := newScene(func(pb *configv1alpha1.Playbook) {
+			pb.Spec.Findings = &configv1alpha1.PlaybookFindings{Type: findingsType, Each: vulnerabilities,
+				Key: []string{idField}}
+			pb.Spec.Triage.MatchConditions = []configv1alpha1.MatchCondition{
+				{Name: "ours", Expression: "ip(case.finding.match).family() == 4"}}
+		})
+		s.fake.Serve(findingsType, evidence.Type{Withheld: []string{"/vulnerabilities/*/match"}})
+		s.result("a", map[string]string{idField: cve1}, workload("shop"), fleetv1alpha1.OutcomeWarn)
+		s.fake.Put(findingsRecord(imageRef("a"), map[string]any{idField: cve1, "match": secret}))
+		inv := s.investigate(5)
+
+		status(inv, func(g Gomega, got *triagev1alpha1.Investigation) {
+			notReady(g, got, "InvalidMatchConditions", "matchConditions[ours]: failed")
+			g.Expect(meta.FindStatusCondition(got.Status.Conditions, configv1alpha1.ConditionReady).Message).NotTo(
+				ContainSubstring(secret))
+		})
+	})
+
 	It("creates the Assessment of a finding whose field is no label key", func() {
 		long := strings.Repeat("p", 100)
 		s := newScene(func(pb *configv1alpha1.Playbook) {

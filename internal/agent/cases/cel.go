@@ -82,8 +82,13 @@ func compile(env *cel.Env, name, expr string, want *cel.Type) (expression, error
 	return expression{name: name, program: program}, nil
 }
 
+// errFailed stands for CEL's own error, which can quote what the expression read: a case's finding holds the fields that
+// its type withholds from models too, and what a condition says ends in an Investigation's status and in an answer.
+var errFailed = errors.New("failed, and why isn't shown, as it could quote the case's finding: a finding can lack a field, " +
+	"which has() tells")
+
 // eval evaluates e over c, and checks that it gives a value of Go type T. An evaluation that the cost limit stopped
-// wraps rules.ErrCostLimit.
+// wraps rules.ErrCostLimit, and any other that fails errFailed.
 func eval[T any](e expression, c Case) (T, error) {
 	var zero T
 	value, _, err := e.program.Eval(map[string]any{"case": c.Object()})
@@ -92,7 +97,7 @@ func eval[T any](e expression, c Case) (T, error) {
 	case errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded:
 		return zero, fmt.Errorf("%s: %w", e.name, rules.ErrCostLimit)
 	case err != nil:
-		return zero, fmt.Errorf("%s: %w", e.name, err)
+		return zero, fmt.Errorf("%s: %w", e.name, errFailed)
 	}
 	v, ok := value.Value().(T)
 	if !ok {

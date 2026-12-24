@@ -67,6 +67,9 @@ type Type struct {
 	Subjects []schema.GroupKind // the kinds its records are about
 	Schema   common.Schema      // nil: read untyped
 	Conflict string             // set: collectors declare it differently, and no rule that reads it compiles
+	// Withheld are the JSON pointers of the fields that the type keeps from models, * for every element or member and ""
+	// for all of the data: a rule may decide on them, and writes none into what a model reads.
+	Withheld []string
 }
 
 // Catalog is what the collectors declare.

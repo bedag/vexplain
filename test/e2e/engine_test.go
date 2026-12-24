@@ -37,6 +37,7 @@ import (
 	clusterv1alpha1 "github.com/bedag/vexplain/api/cluster/v1alpha1"
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
+	"github.com/bedag/vexplain/sdk/evidence"
 	"github.com/bedag/vexplain/test/utils"
 )
 
@@ -282,6 +283,31 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 		Expect(k8s.Create(ctx, e2eRule(affected))).To(Succeed())
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, containerCVEs))).To(ConsistOf(mitigation()))
+		}).Should(Succeed())
+	})
+
+	It("refuses a playbook whose rule writes what a type withholds from models", func() {
+		// The install's workloads collector declares presence with the SDK's schema, which marks a workload's labels.
+		const writesOwners = "e2e-writes-owners"
+		ctx := context.Background()
+		DeferCleanup(kubectl, "", "delete", "--ignore-not-found",
+			"playbooks.config.vexplain.bedag.ch,rules.config.vexplain.bedag.ch", writesOwners)
+		spec := ruleSpec([]configv1alpha1.RuleInput{{Name: "presence", Type: evidence.TypePresence}}, "true",
+			configv1alpha1.RuleOutcomePass, "'judged'")
+		spec.PropertiesExpression = ptr.To(
+			"{'owners': presence.workloads.map(w, w.labels.map(l, l.value).join(' ')).join(' ')}")
+		Expect(k8s.Create(ctx, &configv1alpha1.Rule{ObjectMeta: metav1.ObjectMeta{Name: writesOwners}, Spec: spec})).
+			To(Succeed())
+		pb := &configv1alpha1.Playbook{ObjectMeta: metav1.ObjectMeta{Name: writesOwners},
+			Spec: configv1alpha1.PlaybookSpec{Subject: groupKind("vexplain.bedag.ch", "Image"),
+				Report: []configv1alpha1.GroupKind{groupKind("apps", "Deployment")}, Rules: entries(writesOwners)}}
+		Expect(k8s.Create(ctx, pb)).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(pb), pb)).To(Succeed())
+			g.Expect(meta.FindStatusCondition(pb.Status.Conditions, configv1alpha1.ConditionReady)).To(HaveValue(And(
+				HaveField("Status", metav1.ConditionFalse), HaveField("Reason", configv1alpha1.ReasonRuleInvalid),
+				HaveField("Message", ContainSubstring("spec.propertiesExpression: reads presence.workloads.*.labels, "+
+					"which its type withholds from models (x-vexplain-withheld)")))))
 		}).Should(Succeed())
 	})
 

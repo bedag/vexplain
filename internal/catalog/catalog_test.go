@@ -32,7 +32,9 @@ import (
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
 	"github.com/bedag/vexplain/internal/catalog"
 	"github.com/bedag/vexplain/internal/collector/records"
+	"github.com/bedag/vexplain/internal/evidenceschema"
 	"github.com/bedag/vexplain/internal/playbook"
+	"github.com/bedag/vexplain/internal/playbook/playbooktest"
 	"github.com/bedag/vexplain/sdk/collector"
 )
 
@@ -343,6 +345,80 @@ func TestAProducersVersionSkewReadsUntyped(t *testing.T) {
 	got, _ = c.Type(grants)
 	require.Equal(t, []schema.GroupKind{clusterRole, role}, got.Subjects)
 	require.Contains(t, got.Schema.Properties(), "advisory", "typed again, by the new version")
+}
+
+// TestATypeWithholdsWhatAnyDeclarationMarks declares the grants from two clusters, of which one marks a field, and a
+// built-in type with a schema that marks nothing.
+func TestATypeWithholdsWhatAnyDeclarationMarks(t *testing.T) {
+	const marking = `{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {` +
+		`"rules": {"type": "array", "items": {"type": "string"}}, "owner": {"type": "string", "x-vexplain-withheld": true}}}`
+	c := catalog.New()
+	marked := declaring("grants-a", clusterB, t0, marking, 0, role)
+	c.Put(marked, t0)
+	generation, later := c.Generation(), t0.Add(grace)
+	c.Put(declaring("grants-a", clusterA, later, grantsSchema, 0, role), later)
+	got, ok := c.Type(grants)
+	require.True(t, ok)
+	require.NotNil(t, got.Schema, "typed by the one fresh declaration")
+	require.Equal(t, []string{"/owner"}, got.Withheld, "the stale declaration's mark counts")
+
+	c.Put(declaring("grants-a", clusterB, later, marking, 0, role), later)
+	got, _ = c.Type(grants)
+	require.Nil(t, got.Schema, "untyped, as the two differ")
+	require.Equal(t, []string{"/owner"}, got.Withheld)
+	require.NotEqual(t, generation, c.Generation())
+
+	require.Equal(t, catalog.Changes{Types: []string{grants}}, c.Delete(marked.Name, later))
+	got, _ = c.Type(grants)
+	require.Empty(t, got.Withheld, "the mark goes with its heartbeat")
+
+	c.Put(workloads(later), later)
+	got, _ = c.Type(presence)
+	require.NotEmpty(t, got.Withheld)
+	require.Equal(t, evidenceschema.MarksOf(presence).Withheld, got.Withheld, "the SDK's own schema marks them")
+}
+
+// TestAHeartbeatTurnsNoPlaybook compiles a rule that writes a field which only cluster-b's declaration marks, with that
+// declaration fresh, and with it stale beside cluster-a's fresh one without the mark.
+func TestAHeartbeatTurnsNoPlaybook(t *testing.T) {
+	const owned = `{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {` +
+		`"owner": {"type": "string"%s}}}`
+	pb := playbooktest.RoleReview()
+	pb.Spec.Rules = []configv1alpha1.PlaybookRule{{Rule: playbooktest.ReadOnly}}
+	rules := playbooktest.Rules()
+	rules[playbooktest.ReadOnly].Spec.Condition = "true"
+	rules[playbooktest.ReadOnly].Spec.MessageExpression = ptr.To("'ask ' + role.owner")
+	c := catalog.New()
+	refused := func(when string) {
+		t.Helper()
+		plan, err := playbook.Compile(pb, rules, c, c.Generation(), playbooktest.NewKinds())
+		require.NoError(t, err)
+		require.Equal(t, configv1alpha1.ReasonRuleInvalid, plan.Readiness().Reason, when)
+		require.Contains(t, plan.Readiness().Message, "reads role.owner, which its type withholds", when)
+	}
+
+	c.Put(declaring("grants-a", clusterB, t0, fmt.Sprintf(owned, `, "x-vexplain-withheld": true`), 0, role), t0)
+	refused("the marking declaration fresh")
+	later := t0.Add(grace + time.Second)
+	c.Put(declaring("grants-a", clusterA, later, fmt.Sprintf(owned, ""), 0, role), later)
+	require.False(t, c.Fresh("grants-a", clusterB, later))
+	refused("the marking declaration stale")
+}
+
+// TestAMarkAloneChangesAType puts a declaration in place of one that differs in a mark alone, which rules don't see in
+// their types.
+func TestAMarkAloneChangesAType(t *testing.T) {
+	const owned = `{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {` +
+		`"owner": {"type": "string"%s}}}`
+	c := catalog.New()
+	c.Put(declaring("grants-a", clusterA, t0, fmt.Sprintf(owned, ""), 0, role), t0)
+	c.Put(declaring("grants-a", clusterB, t0, fmt.Sprintf(owned, `, "x-vexplain-withheld": true`), 0, role), t0)
+	later := t0.Add(grace)
+	c.Put(declaring("grants-a", clusterA, later, fmt.Sprintf(owned, ""), 0, role), later)
+	before, _ := c.Type(grants)
+	require.NotNil(t, before.Schema)
+	require.Equal(t, catalog.Changes{Types: []string{grants}},
+		c.Delete(declaring("grants-a", clusterB, t0, "", 0, role).Name, later), "the plans that read it compile again")
 }
 
 func TestMaxAgeIsEachSourcesOwn(t *testing.T) {
