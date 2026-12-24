@@ -404,7 +404,10 @@ func TestWhatNeedsActionStartsWithoutAFindingsLine(t *testing.T) {
 	session := asks(t, s, alice, accept, "", nil)
 	args := map[string]any{argNeedsAction: immediate, argPlaybook: secrets}
 
-	_, state := askedFor(t, session, startInvestigation, args)
+	message, state := askedFor(t, session, startInvestigation, args)
+	require.Equal(t, "Start an investigation in "+namespace+": up to 1 open cases of config-secrets go to the model.\n"+
+		"config-secrets: 1 settled and 0 decided already; no earlier run counted its tokens.\n"+
+		"Note for the agent: none.", message)
 	answeredFor(t, session, startInvestigation, args, state)
 	started := investigationsIn(t, namespace)
 	require.Len(t, started, 1)

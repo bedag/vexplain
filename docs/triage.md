@@ -320,6 +320,10 @@ holds groups of cases that stand alike, one group for each state:
       "messages": {"quoted": ["Not reachable."]},
       "properties": {"quoted": {"package": ["openssl 3.0.11-1"], "severity": ["High"], "triage.state": ["Decided"]}},
       "examples": [{
+        "resource": "cluster-a/team-a/Deployment/api",
+        "subject": {"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:..."},
+        "name": {"quoted": "artifacts.example/web:1.0"}
+      }, {
         "resource": "cluster-a/team-a/Deployment/web",
         "subject": {"group": "vexplain.bedag.ch", "kind": "Image", "name": "sha256:..."},
         "name": {"quoted": "artifacts.example/web:1.0"}
@@ -381,6 +385,9 @@ ConfigMaps, has a group for each subject, with `subject` in place of `value`.
   | `awaitingVerdict` | A warn with an agent's proposal, which waits for a person's Verdict |
   | `open` | Any other warn |
 
+  A proposal shows in `awaitingVerdict` by the property `triage.state`, which the triage rule hands on, as the sample's
+  does. Where a site's rule doesn't, a warn with a waiting proposal counts as `open`.
+
 - **`groupsLeft`** counts the groups that didn't fit; the playbooks take turns, so that none crowds the others out. The
   list reads every result of `Immediate` and only the first 10,000 of `OutOfCycle` for each playbook: where it stopped
   there, `cut` is `true`, and the list is not the whole.
@@ -392,7 +399,8 @@ ConfigMaps, has a group for each subject, with `subject` in place of `value`.
 Each playbook's entry has a `cannotTell`. It says what the answer can't speak for, and it is about the playbook, not
 only about the value. It never gives way to the groups, but its lists are bounded, and a `…Left` count says how many
 entries a list leaves out: where one is not zero, the list is not whole. An empty answer for a value doesn't mean that
-the fleet is free of it: read `cannotTell` first.
+the fleet is free of it: read `cannotTell` first. A playbook without a findings line never has `subjects`: all of its
+results are without a finding, and are its verdicts. So their absence doesn't say that nothing errored there.
 
 | Part | Says |
 |---|---|
