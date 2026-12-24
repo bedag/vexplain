@@ -45,6 +45,13 @@ rules:
 - apiGroups:
   - fleet.vexplain.bedag.ch
   resources:
+  - evidencerows
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
   - hubevidences
   verbs:
   - list

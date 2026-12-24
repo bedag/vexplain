@@ -288,7 +288,7 @@ func (s *Server) casesProposed(ctx context.Context, value, named string, proposa
 	fields := map[string]string{}
 	settledBy, settled, otherProposals := sets.New[string](), 0, false
 	for i := range playbooks {
-		groups, sides, field, _, err := s.casesOf(ctx, &playbooks[i], value)
+		groups, sides, in, _, err := s.casesOf(ctx, &playbooks[i], value)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -301,7 +301,7 @@ func (s *Server) casesProposed(ctx context.Context, value, named string, proposa
 			a := byName[c.Name()]
 			switch {
 			case proposes(a, proposal):
-				chosen, fields[c.Playbook] = append(chosen, decided{c, a}), field
+				chosen, fields[c.Playbook] = append(chosen, decided{c, a}), in[0]
 			case a != nil && proposes(a, triagev1alpha1.Outcome(a.Labels[triagev1alpha1.LabelOutcome])):
 				otherProposals = true
 			case cases.StateOf(c, a) == cases.Settled:

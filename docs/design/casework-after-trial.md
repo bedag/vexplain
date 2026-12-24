@@ -127,16 +127,20 @@ find the others.
   in a new lookup, and the answer's note says so.
 - **The cursor holds** a version, the value, the playbook, what tells the group apart (its state, and the proposal,
   outcome, Verdict or rule that explains it), and the last case shown, as JSON in base64url. It gives no right: the
-  caller's rights are asked on each page, as on the first.
+  caller's rights are asked on each page, as on the first. Anybody can write one, so a page says its value, playbook
+  and group only where a case of that group bears them out, the value quoted, since a collector can have written it; a
+  group without a case answers with no subjects and the note alone, and no refusal repeats the cursor's words.
 - **Each subject** comes with its `subject` as `get_evidence` takes it, its `name` with the registry, its
   `coveragePercent`, and its workloads: `resources`, as `cluster/namespace/kind/name`, up to 20 with `resourcesLeft`
   **[call]**.
 - **Each case** comes with its Assessment's name, where it has one, and its `finding`: the fields of its key, and the
-  rest as the fleet view's row holds it.
+  rest as the fleet view's row holds it. A case whose entry passes an answer by itself shows its key alone, its long
+  values cut, and ending in `…`, where the key is too long as well, and says `tooLarge`. A case whose row is a stale
+  record's says `stale`: its entry, and a coverage taken from it, is the last known and not the current one.
 
 ```json
 {
-  "value": "CVE-2026-0002",
+  "value": {"quoted": "CVE-2026-0002"},
   "playbook": "container-cves",
   "group": {"state": "Settled", "rule": "fix-available"},
   "subjects": [{
@@ -150,7 +154,8 @@ find the others.
                              "fixState": "fixed", "fixTarget": "3.0.13-1"}}
     }]
   }],
-  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6..."
+  "nextCursor": "eyJ2IjoxLCJ2YWx1ZSI6...",
+  "note": "..."
 }
 ```
 

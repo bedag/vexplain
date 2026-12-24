@@ -89,7 +89,8 @@ const (
 
 	findCasesArg = `{"type": "object", "additionalProperties": false, "properties": {
   "value": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "A value of a finding, such as a CVE's ID: whole, upper and lower case as written. Without it, the list of what needs action."},
-  "playbook": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of a Playbook. Without it, every playbook; with a value, every one with a findings line."}}}`
+  "playbook": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of a Playbook. Without it, every playbook: with a value, each that has a findings line."},
+  "cursor": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "The cursor of a group of a value, or the nextCursor of a page, as it was given, and nothing beside it: the group's cases, page by page."}}}`
 	listVerdictsArg  = `{"type": "object", "additionalProperties": false, "properties": {}}`
 	getAssessmentArg = `{"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
   "name": {"type": "string", "minLength": 1, "maxLength": 253, "description": "The name of an Assessment."}}}`
@@ -224,12 +225,14 @@ func (s *Server) peopleTools() []personTool {
 	return append([]personTool{
 		personal(s, toolFindCases, "Look a value of a finding up over the fleet, such as a CVE's ID: for each playbook with "+
 			"a findings line, its cases in groups that stand alike, with what explains where they stand, the images, "+
-			"workloads and cases each once, the results by outcome, the workloads that need action, and up to five "+
-			"examples, each with its subject as get_evidence takes it. Groups that don't fit an answer are counted in "+
-			"groupsLeft. Without a value, it lists what needs action instead, in every playbook: Immediate, then "+
-			"OutOfCycle, in groups by the first field of the findings key, or by subject without a findings line, with "+
-			"the rules that rated them and where their results stand, and how many cases wait for a person's agent.",
-			findCasesArg, nil, s.findCases,
+			"workloads and cases each once, the results by outcome, the workloads that need action, what the rules say of "+
+			"them in messages and properties, and up to five examples, each with its subject as get_evidence takes it. A "+
+			"playbook's ruleDescriptions says what the rules that its groups name are for. A group's cursor, given alone, "+
+			"answers with the group's cases page by page, each finding under its subject. Groups that don't fit an answer "+
+			"are counted in groupsLeft, and those that came without their texts in detailsLeft. Without a value, it lists "+
+			"what needs action instead, in every playbook: Immediate, then OutOfCycle, in groups by the first field of the "+
+			"findings key, or by the subject in a playbook without one, with the rules that rated them, where their results "+
+			"stand, and how many cases wait for a person's agent.", findCasesArg, nil, s.findCases,
 			right{verbList, fleetGroup, results}, right{verbList, triageGroup, assessments}),
 		personal(s, toolGetAssessment, "Read an Assessment: its case, its attempts and its outcome.", getAssessmentArg,
 			func(a nameArgs) string { return a.Name }, s.getAssessment, right{verbGet, triageGroup, assessments}),

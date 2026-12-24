@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,13 +36,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	configv1alpha1 "github.com/bedag/vexplain/api/config/v1alpha1"
 	fleetv1alpha1 "github.com/bedag/vexplain/api/fleet/v1alpha1"
@@ -94,6 +98,8 @@ type Setup struct {
 	// Records are the hub's evidence, and Types what its catalog says of their types.
 	Records []evidence.Record
 	Types   map[string]evidence.Type
+	// Rows are the hub's evidence as rows, those of entries. The hub has a type's rows only where one is of the type.
+	Rows []fleetv1alpha1.EvidenceRow
 	// Options changes what the server is built over, after the fixture filled it in: a Forwarder, or a Reader or a
 	// Ledger around the fixture's own.
 	Options func(*mcpserver.Options)
@@ -217,6 +223,52 @@ type caller struct {
 	groups []string
 }
 
+// withRows returns c, whose lists of evidence rows answer as the hub's do: those of rows that the field selector
+// chooses, two a page. The fake client chooses by a field only with an index.
+func withRows(c client.WithWatch, rows []fleetv1alpha1.EvidenceRow) client.WithWatch {
+	return interceptor.NewClient(c, interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			into, ok := list.(*fleetv1alpha1.EvidenceRowList)
+			if !ok {
+				return c.List(ctx, list, opts...)
+			}
+			o := (&client.ListOptions{}).ApplyOptions(opts)
+			// The hub gets the selector as text, and reads it back.
+			selector, err := fields.ParseSelector(o.FieldSelector.String())
+			if err != nil {
+				return apierrors.NewBadRequest(err.Error())
+			}
+			asked, _ := selector.RequiresExactMatch("type")
+			known := false
+			var chosen []fleetv1alpha1.EvidenceRow
+			for _, row := range rows {
+				held := fields.Set{"type": row.Type, "each": *row.Each}
+				known = known || row.Type == asked
+				var data map[string]any
+				if err := json.Unmarshal(row.Data.Raw, &data); err != nil {
+					return err
+				}
+				entry, _ := data[*row.Each].(map[string]any)
+				for field, value := range entry {
+					held["data."+*row.Each+"."+field] = fmt.Sprint(value)
+				}
+				if selector.Matches(held) {
+					chosen = append(chosen, row)
+				}
+			}
+			if !known {
+				return apierrors.NewBadRequest("there is no such evidence type")
+			}
+			start, _ := strconv.Atoi(o.Continue)
+			end := min(start+2, len(chosen))
+			if into.Items = chosen[start:end]; end < len(chosen) {
+				into.Continue = strconv.Itoa(end)
+			}
+			return nil
+		},
+	})
+}
+
 // Serve serves the case of Default, as prepare changed it, until the test ends.
 func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 	t.Helper()
@@ -249,7 +301,7 @@ func Serve(t *testing.T, prepare ...func(*Setup)) *Served {
 		s.Evidence.Serve(evidenceType, served)
 	}
 	options := mcpserver.Options{
-		Client: s.Client, Reader: s.Client, Hub: apitest.Paged(c), Ledger: s.Ledger, Evidence: s.Evidence,
+		Client: s.Client, Reader: s.Client, Hub: apitest.Paged(withRows(c, setup.Rows)), Ledger: s.Ledger, Evidence: s.Evidence,
 		BuiltinRunner: BuiltinRunner, OperatorNamespace: Namespace, Clock: s.Clock,
 		Disabled: func(context.Context) (bool, error) { return s.Disabled.Load(), nil },
 	}
