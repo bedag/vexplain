@@ -179,8 +179,19 @@ database, or its answers fail to be renewed after an update.
 kubectl get collector vulnerabilities -o yaml
 ```
 
-Look at `status.feeds` for the time that its database was built. If it is old, look at how the collector reaches its
-source. If the database is new, the log of the hub's manager says which answers fail to be renewed.
+Look at `status.feeds` for the time that its database was built. If it is old, the collector's log says why its updates
+fail:
+
+```sh
+kubectl logs -n vexplain-hub deployment/vexplain-collector-vulnerabilities
+```
+
+Either the collector doesn't reach its source, or the log says `database or disk is full`: an update puts the new
+database next to the one in use, and the volume has no room for both. Enlarge the claim
+`vexplain-collector-vulnerabilities-db` then. If its StorageClass can't, delete the claim and the collector's pod, and
+apply the install again: the collector downloads its database anew.
+
+If the database is new, the log of the hub's manager says which answers fail to be renewed.
 
 ### VexplainNotReady
 
