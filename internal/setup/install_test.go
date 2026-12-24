@@ -1051,6 +1051,16 @@ func TestTheSampleOfTheSOCsBindingsBindsTheInstallsRoles(t *testing.T) {
 	}
 	require.Equal(t, map[string]string{"vexplain-hub-soc-reader": kindClusterRoleBinding,
 		"vexplain-soc-investigator": kindRoleBinding, "vexplain-soc-decider": kindClusterRoleBinding}, bound)
+
+	// It grants rights, so no apply of the samples makes it.
+	raw, err = os.ReadFile(filepath.Join("..", "..", "config", "samples", "kustomization.yaml"))
+	require.NoError(t, err)
+	var samples struct {
+		Resources []string `json:"resources"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &samples))
+	require.NotEmpty(t, samples.Resources)
+	require.NotContains(t, samples.Resources, "rbac_v1_soc_bindings.yaml")
 }
 
 // actsForPeopleFile is the component's ClusterRole, relative to config/rbac as rolesIn reads it.

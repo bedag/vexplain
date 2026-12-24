@@ -260,8 +260,10 @@ func (s *Server) scopeOf(ctx context.Context, who identity.Caller, args takeArgs
 		namespace, name = args.Investigation.Namespace, args.Investigation.Name
 	} else {
 		// Whether a case exists tells which subject has which open finding, which only who may read the evidence
-		// learns. The rights are then asked in the namespace of the Investigation that handed the case out.
-		if err := s.mayRead(ctx, who, []right{{verbList, fleetGroup, evidences}}, ""); err != nil {
+		// learns. Both rights to read are asked first, so that one refusal names them, and the right to create in the
+		// namespace of the Investigation that handed the case out, which only the case says.
+		if err := s.mayRead(ctx, who, []right{{verbList, fleetGroup, evidences}, {verbList, fleetGroup, results}},
+			""); err != nil {
 			return t, err
 		}
 		// A name that no object can have is never sent to the API server.

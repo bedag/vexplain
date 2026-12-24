@@ -1,10 +1,13 @@
-# vexplain's three roles for people, which no install binds, bound to one group of the SOC. Whoever is in the group reads
-# the results and the records of every playbook, starts Investigations in the namespace soc, which spend the model's
-# tokens, and decides cases.
+# vexplain's three roles for people, which no install binds, bound to one group of the SOC. Whoever is in the group:
+# - reads every type of evidence of every cluster, with kubectl also the fields withheld from models, and every
+#   playbook's results, Assessments, Verdicts, Investigations and ledger;
+# - starts Investigations in the namespace soc, which spend the model's tokens, and changes and stops colleagues' there;
+# - decides cases, and takes back colleagues' Verdicts.
 #
 # Put your own group in, as the API server and vexplain-mcp name it, prefix included, and the namespace of the SOC's
-# Investigations. For a second person on every decision, bind vexplain-soc-decider to a group of its own, such as the
-# leads: the others' proposals then wait for them.
+# Investigations. For a second person on every pass, skip or warn, bind vexplain-soc-decider to your leads alone,
+# together with vexplain-hub-soc-reader, and leave them out of vexplain-soc-investigator: a lead who holds both can
+# decide what they worked. An agent's proposed fail counts at once either way.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

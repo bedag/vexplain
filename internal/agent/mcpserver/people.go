@@ -121,6 +121,9 @@ type right struct{ verb, group, resource string }
 // decides is the right to record a Verdict.
 var decides = right{verbCreate, triageGroup, verdictsResource}
 
+// investigatorRole names the role that writes Investigations, and reads them.
+const investigatorRole = "soc-investigator (vexplain-soc-investigator as vexplain installs it)"
+
 // role names the role that vexplain ships for the right and binds to nobody, as it is called and as the default
 // install names it. The roles that a site made of its own aren't known here.
 func (r right) role() string {
@@ -130,7 +133,7 @@ func (r right) role() string {
 	case r.resource == verdictsResource:
 		return "soc-decider (vexplain-soc-decider as vexplain installs it)"
 	}
-	return "soc-investigator (vexplain-soc-investigator as vexplain installs it)"
+	return investigatorRole
 }
 
 // personTool is one tool of the people's view: what tools/list says of it, and what answers a call. serve takes the
@@ -212,7 +215,9 @@ const nothingWritten = ", so nobody was asked and nothing was written"
 
 // mayAll returns nil when the API server says that the caller may do all of needs. A refusal names every right that
 // the caller lacks, each as verb resource.group, with the type of a right on rows and the namespace where one is named,
-// then why the tool needs them, and vexplain's role for each. An answer that can't be had is an error and never a yes.
+// then why the tool needs them, and vexplain's role for each. soc-investigator grants the reading of Investigations
+// too, so a right that writes them, which stands first in needs, spares the name of soc-reader for theirs. An answer
+// that can't be had is an error and never a yes.
 func (s *Server) mayAll(ctx context.Context, who identity.Caller, why string, needs ...access) error {
 	var lacks, roles []string
 	meanwhile := ""
@@ -233,7 +238,9 @@ func (s *Server) mayAll(ctx context.Context, who identity.Caller, why string, ne
 			lack += " in " + n.namespace
 		}
 		lacks = append(lacks, lack)
-		if role := n.role(); !slices.Contains(roles, role) {
+		covered := n.resource == investigationsResource && slices.Contains(roles, investigatorRole) &&
+			(n.verb == verbGet || n.verb == verbList)
+		if role := n.role(); !covered && !slices.Contains(roles, role) {
 			roles = append(roles, role)
 		}
 		if n.right == decides {

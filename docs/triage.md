@@ -892,7 +892,9 @@ A caller who lacks a right that a tool needs learns which one, and vexplain's ro
 install gives the role: `vexplain-mcp` can't know the roles that a site made of its own.
 
 Each tool says in MCP's annotations whether it reads, adds or takes away, so that a client can let reads through and
-ask before a write. They are hints and guard nothing: the person's rights and their yes do.
+ask before a write; a tool that `vexplain-mcp` forwards says what its own server says, possibly nothing. They are
+hints and guard nothing: the person's rights do, and, before an Investigation or a Verdict is written or deleted in
+their name, their yes.
 
 `get_evidence` takes an optional `search`, 1 to 256 characters. With it, a record's answer gives, in place of `data`,
 `matches`, the entries of each list at the top of the data that hold the text in a value, upper and lower case alike,
@@ -1028,9 +1030,11 @@ answer holds the manifest with the command that applies it.
   - {kind: Group, name: "idp:soc", apiGroup: rbac.authorization.k8s.io}
   ```
 
-- **For a second person on every decision,** bind `vexplain-soc-decider` to your leads alone. The others' proposals then
-  wait for them in `list_assessments` with `awaitingVerdict`, and the ledger says who worked each case. Without that,
-  whoever works a case may decide it, and the Verdict names them.
+- **For a second person on every pass, skip or warn,** bind `vexplain-soc-decider` to your leads alone, together with
+  `vexplain-hub-soc-reader`, and leave them out of `vexplain-soc-investigator`: a lead who holds both can decide what
+  they worked. The others' proposals then wait for the leads in `list_assessments` with `awaitingVerdict`, and the
+  ledger says who worked each case. An agent's proposed fail counts at once either way. With one group for all three
+  roles, whoever works a case may decide it, and the Verdict names them.
 
 - **Name a namespace for the Investigations** with `--investigation-namespace`, or let each call name one: the setting
   is empty by default, and a call without a namespace is then refused.

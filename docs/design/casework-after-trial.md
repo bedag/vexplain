@@ -521,9 +521,10 @@ around a role that the site keeps back, and the lead who applied it would become
 
 - **The usual setup** binds all three roles to the SOC's analysts, who decide what they worked. Each Verdict names its
   author either way.
-- **A site that wants a second person** on every decision binds `soc-decider` to its leads alone. The others'
-  proposals then wait for the leads in `list_assessments` with `awaitingVerdict`, and the ledger keeps who worked each
-  case. GitHub's delegated alert dismissal has the same two shapes: whoever may write dismisses an alert, unless an
+- **A site that wants a second person** on every pass, skip or warn binds `soc-decider` to its leads alone, together
+  with `soc-reader`, and leaves them out of `soc-investigator`: a lead who holds both can decide what they worked. The
+  others' proposals then wait for the leads in `list_assessments` with `awaitingVerdict`, and the ledger keeps who
+  worked each case. An agent's proposed fail counts at once either way. GitHub's delegated alert dismissal has the same two shapes: whoever may write dismisses an alert, unless an
   organisation turns on reviews, and then a security manager approves each request.
 - **The guide's example binds all three** **[call]**: today's binds the reader and the investigator, and leaves
   `vexplain-soc-decider` out, though its text names it. One line says how a site keeps a second person.
