@@ -313,8 +313,9 @@ case:
 - **`finding`** is the finding's entry in the playbook's findings record, read from that record, since a Result holds
   the key's fields alone **[call]**. It is empty for a playbook without a findings line.
 - **`results`** counts the case's results over all its resources, and lists the distinct values of each property
-  **[call]**. The model sees the most common of them, and of the results' messages, quoted ([casework after the
-  trial](casework-after-trial.md), section 5.1): no rule can write there what its type withholds. The conditions, keys
+  **[call]**. The model sees the most common of them, and of the results' messages, quoted for a person's own agent
+  ([casework after the trial](casework-after-trial.md), section 5.1): no rule can write there what its type
+  withholds. The conditions, keys
   and validations read every value.
 
 ## 8. Assessments
