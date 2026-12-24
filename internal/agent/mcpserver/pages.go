@@ -44,7 +44,9 @@ import (
 const pageNote = "The cases of one group, under their subjects, in an order of their own. A case that has changed since " +
 	"has left the group, and one that came in before this page shows only in a new lookup. A finding is its entry in the " +
 	"fleet view, without details, or its key alone where the fleet view has none. A case marked tooLarge has an entry " +
-	"that no page holds: its finding is its key alone, with long values cut where the key is too long as well."
+	"that no page holds: its finding is its key alone, with long values cut where the key is too long as well. A case " +
+	"marked stale has an entry from a record that is stale: the entry, and a coverage taken from it, is the last known " +
+	"and not the current one."
 
 const (
 	// maxWorkloads is the most workloads that a page names for a subject.
@@ -114,11 +116,12 @@ type pageSubject struct {
 }
 
 // pageCase is one case of a page: its Assessment, if it has one, and its finding, which is its key alone where TooLarge
-// says that its entry passes an answer.
+// says that its entry passes an answer. Stale says that the row of its finding is a stale record's.
 type pageCase struct {
 	Assessment string `json:"assessment,omitempty"`
 	Finding    quoted `json:"finding"`
 	TooLarge   bool   `json:"tooLarge,omitempty"`
+	Stale      bool   `json:"stale,omitempty"`
 }
 
 // page returns the cases of the cursor's group that come after it, as many as fit an answer. It keeps nothing between
@@ -182,7 +185,7 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 		shown := pageCase{Finding: quote(c.FindingKey)}
 		row, hasRow := rows[name]
 		if hasRow {
-			shown.Finding = quote(row.entry)
+			shown.Finding, shown.Stale = quote(row.entry), isStale(row.EvidenceRow)
 		}
 		if a := assessments[name]; a != nil {
 			shown.Assessment = a.Name
@@ -214,11 +217,18 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 	return page, nil
 }
 
-// cutValues returns the key with each value cut to maxCutValue bytes.
+// cutValues returns the key with each value cut to maxCutValue bytes, and a value that was cut ending in "…", since a
+// lookup takes whole values.
 func cutValues(key map[string]string) map[string]string {
 	out := make(map[string]string, len(key))
 	for field, value := range key {
-		out[field], _ = cut([]byte(value), maxCutValue)
+		const more = "…"
+		short, cutShort := cut([]byte(value), maxCutValue)
+		if cutShort {
+			short, _ = cut([]byte(value), maxCutValue-len(more))
+			short += more
+		}
+		out[field] = short
 	}
 	return out
 }
@@ -304,11 +314,15 @@ func (s *Server) rowsOf(ctx context.Context, p *configv1alpha1.Playbook, value s
 	return rows, nil
 }
 
+// isStale says whether r is a row of a record that is stale.
+func isStale(r fleetv1alpha1.EvidenceRow) bool {
+	return ptr.Deref(r.State, "") == fleetv1alpha1.EvidenceStale
+}
+
 // fresher says whether a's record goes before b's: one that isn't stale before one that is, and then the newer.
 func fresher(a, b fleetv1alpha1.EvidenceRow) bool {
-	stale := func(r fleetv1alpha1.EvidenceRow) bool { return ptr.Deref(r.State, "") == fleetv1alpha1.EvidenceStale }
-	if stale(a) != stale(b) {
-		return stale(b)
+	if isStale(a) != isStale(b) {
+		return isStale(b)
 	}
 	return ptr.Deref(b.Time, metav1.Time{}).Time.Before(ptr.Deref(a.Time, metav1.Time{}).Time)
 }

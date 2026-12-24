@@ -243,10 +243,10 @@ func (s *Server) findCases(ctx context.Context, args findArgs) (any, error) {
 	case err != nil:
 		return nil, err
 	case byValue != nil:
-		fitAnswer(byValue)
+		fitAnswer(byValue, 0)
 		return *byValue, nil
 	}
-	fitAnswer(needed)
+	fitAnswer(needed, 0)
 	return *needed, nil
 }
 
@@ -311,8 +311,9 @@ func (s *Server) lookup(ctx context.Context, args findArgs) (*findAnswer[caseGro
 // fitAnswer keeps each playbook's groups, in order, as many as fit beside everything else, which counts as if no group
 // fit. The playbooks take turns, so that one with a long list doesn't push the others out. The groups go in without
 // their texts first, since the list matters more, and then the texts of the first ones, as many as fit, each with the
-// descriptions of the rules that it names. Those left without are counted.
-func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
+// descriptions of the rules that it names. Those left without are counted. around is what stands around the answer,
+// where it is a part of another one.
+func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G], around int) {
 	bare := func() findAnswer[G] {
 		b := *answer
 		b.Playbooks = slices.Clone(answer.Playbooks)
@@ -328,7 +329,7 @@ func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
 	// its count of what is left, until the answer without groups does.
 	// shortcut: the lists shrink to their counts, and a playbook's other fields stay, so more than about 60 playbooks can
 	// pass maxAnswerChars; cap the playbooks themselves by then.
-	for n := maxAway; len(raw) > maxAnswerChars-answerAround; n /= 2 {
+	for n := maxAway; len(raw) > maxAnswerChars-answerAround-around; n /= 2 {
 		for i := range answer.Playbooks {
 			answer.Playbooks[i].CannotTell.shrink(min(n, maxUnjudged), n)
 		}
@@ -337,7 +338,7 @@ func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G]) {
 			break
 		}
 	}
-	used := len(raw) + answerAround
+	used := len(raw) + answerAround + around
 	// fits takes the room of the JSON of more, with a comma each, if the answer has it.
 	fits := func(more ...any) bool {
 		size := 0
@@ -408,13 +409,17 @@ func turns(lengths []int, take func(p, group int) bool) []int {
 }
 
 // needsActionNote is what the list of what needs action says of itself, given the cap on OutOfCycle.
-const needsActionNote = "Each group is the findings of one value at one urgency, Immediate before OutOfCycle; in a " +
-	"playbook without a field, one subject. resultsByState counts results and not cases: settled is a rule's fail, and " +
-	"decided what a decision of the triage plane gave. waitingForPeople counts the cases that wait for a person's " +
-	"agent to take them, not the proposals that wait for a Verdict. assumed means the urgency is a guess, since " +
-	"evidence that an earlier rule wanted was missing. A playbook's cut means only its first %d results of OutOfCycle " +
-	"were read. A playbook's groupsLeft counts the groups that didn't fit this answer, the smaller ones, so a non-zero " +
-	"groupsLeft means the list is not whole. The state of a group's cases comes with find_cases given the value."
+const needsActionNote = "Each group is the findings of one value at one urgency, Immediate before " +
+	"OutOfCycle; in a playbook without a field, one subject. resultsByState counts results and not cases: " +
+	"settled is a rule's fail, and decided what a decision of the triage plane gave. Where the triage rule " +
+	"doesn't say that a proposal waits for a Verdict, its warn counts as open, and list_assessments with " +
+	"awaitingVerdict finds it. waitingForPeople counts the cases that wait for a person's agent to take them, " +
+	"not the proposals that wait for a Verdict. assumed means the urgency is a guess, since evidence that an " +
+	"earlier rule wanted was missing. A playbook's cut means only its first %d results of OutOfCycle were read." +
+	" A playbook's groupsLeft counts the groups that didn't fit this answer, the smaller ones, so a non-zero " +
+	"groupsLeft means the list is not whole. Only results with an urgency are here: a finding or subject whose " +
+	"rule failed, or that waits for evidence, can have none, and then no count of this answer holds it. An " +
+	"empty list is no all-clear. The state of a group's cases comes with find_cases given the value."
 
 // actionGroup is the workloads that need action at one urgency, for one value of the first field of the findings key, or
 // for one subject in a playbook without a findings line: the value, quoted, or the subject, the rules that rated them,
