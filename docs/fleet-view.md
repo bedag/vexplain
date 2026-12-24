@@ -191,9 +191,12 @@ answer for 10 seconds, so a right that you grant or take away counts for lists w
 
 ## Dashboards
 
-A dashboard, such as one of Grafana's, reads the rows as kubectl does, with a token for the hub's cluster: its
-kube-apiserver passes the request on to the hub. The platform team chooses whose token that is. vexplain and the
-dashboards stay the same either way, and moving from one way to the other changes a binding alone.
+vexplain ships dashboards for Grafana, and [the SOC's dashboards](dashboards.md) says how to connect a Grafana to them,
+step by step. This section says what holds for any dashboard.
+
+A dashboard reads the rows as kubectl does, with a token for the hub's cluster: its kube-apiserver passes the request on
+to the hub. The platform team chooses whose token that is. vexplain and the dashboards stay the same either way, and
+moving from one way to the other changes a binding alone.
 
 Grafana shows no warning line above an answer, so a panel that searches shows the list's `summary` beside it: how many
 subjects are current, partial, stale and missing. A panel "images with log4j-core" that shows 0 while 20 images have no
@@ -201,10 +204,10 @@ SBOM would look clean and be wrong.
 
 | | One token for everybody | Each person's own |
 |---|---|---|
-| Grafana sends | the token of a ServiceAccount | the token that the person signed in to Grafana with |
+| A request carries | the token of a ServiceAccount | the token that the person signed in to Grafana with |
 | The role is bound to | that ServiceAccount | a group of the identity provider, with a prefix |
 | A dashboard shows | the same to everybody who can open it | what that person's groups may see |
-| The audit log names | Grafana's account | the person |
+| The audit log names | that account | the person |
 | The hub's cluster needs | nothing more | a kube-apiserver that trusts the identity provider |
 | With nobody signed in, as in an alert | works | has no token; alerts come from Prometheus |
 
@@ -216,28 +219,33 @@ kind: ClusterRoleBinding
 metadata: {name: vexplain-dashboards}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vexplain-hub-dashboard-reader}
 subjects:
-- {kind: ServiceAccount, name: grafana, namespace: monitoring}              # one token for everybody
+- {kind: ServiceAccount, name: fleet-reader, namespace: monitoring}         # one token for everybody
 - {kind: Group, name: "grafana:soc", apiGroup: rbac.authorization.k8s.io}   # or each person's own
 ```
 
 ### One token for everybody
 
-Make the ServiceAccount in the hub's cluster, such as with `kubectl -n monitoring create serviceaccount grafana`, and
-bind it as above. Grafana needs a token of it, such as one from
-`kubectl -n monitoring create token grafana --duration=24h`, or one that a Secret of the type
-`kubernetes.io/service-account-token`, with the annotation `kubernetes.io/service-account.name: grafana`, holds. The
-first stops working after its duration (which the kube-apiserver's `--service-account-max-token-expiration` may cap),
-so use it where something renews it for Grafana. The Secret's token never expires, and whoever may read Secrets in
-`monitoring` holds the role: keep it in a namespace that only the platform reads, and rotate it by deleting the Secret.
-Grafana sends it as `Authorization: Bearer <token>` to the hub's cluster, at
+This way serves scripts, and tools that nobody signs in to. For Grafana it is only the admins' fallback, which
+[the dashboards' guide](dashboards.md#the-fallback-one-token-for-admins-alone) sets up: in Grafana OSS, every member of
+an organization can send any request with the token of its data sources.
+
+Make the ServiceAccount in the hub's cluster, such as with `kubectl -n monitoring create serviceaccount fleet-reader`,
+and bind it as above. The script needs a token of it, such as one from
+`kubectl -n monitoring create token fleet-reader --duration=24h`, or one that a Secret of the type
+`kubernetes.io/service-account-token`, with the annotation `kubernetes.io/service-account.name: fleet-reader`, holds.
+The first stops working after its duration (which the kube-apiserver's `--service-account-max-token-expiration` may
+cap), so use it where something renews it for the script. The Secret's token never expires, and whoever may read Secrets
+in `monitoring` holds the role: keep it in a namespace that only the platform reads, and rotate it by deleting the
+Secret. The script sends it as `Authorization: Bearer <token>` to the hub's cluster, at
 `/apis/fleet.vexplain.bedag.ch/v1alpha1/evidencerows`.
 
-Check what the account may read before Grafana does:
+Check what the account may read before the script does:
 
 ```console
-$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.sbom.v1alpha1 --as=system:serviceaccount:monitoring:grafana
+$ kubectl auth can-i get evidencerows/ch.bedag.vexplain.sbom.v1alpha1 \
+    --as=system:serviceaccount:monitoring:fleet-reader
 yes
-$ kubectl get evidencerows --as=system:serviceaccount:monitoring:grafana
+$ kubectl get evidencerows --as=system:serviceaccount:monitoring:fleet-reader
 ```
 
 ### Each person's own
@@ -282,7 +290,7 @@ Grafana's tokens would then get kubectl's prefix, or none, and the prefix is wha
   the expression, and the claim must not be one that the person or an editor of a dashboard can choose, so check it
   with care.
 
-A sketch of the second way (it has not been tried on kind):
+The second way, as it was tried on kind:
 
 ```yaml
 apiVersion: apiserver.config.k8s.io/v1
@@ -299,9 +307,10 @@ jwt:
         + claims.preferred_username
     groups:
       expression: >-
+        !has(claims.groups) ? [] :
         (has(claims.azp) && claims.azp == 'kubectl')
-        ? claims.groups.filter(g, !g.startsWith('grafana:'))
-        : claims.groups.map(g, 'grafana:' + g)
+        ? dyn(claims.groups).filter(g, !g.startsWith('grafana:'))
+        : dyn(claims.groups).map(g, 'grafana:' + g)
   userValidationRules:
   - expression: "!user.username.startsWith('system:')"
     message: "names that start with system: are not for tokens of the identity provider"
@@ -309,14 +318,16 @@ jwt:
     message: "groups that start with system: are not for tokens of the identity provider"
 ```
 
-In this sketch kubectl's branch keeps what its `--oidc-*` flags gave: with no username prefix set, the flags put the
-issuer's URL and `#` before a name taken from a claim other than `email`, and no prefix before groups. Use the prefixes
-of your flags, so that the existing bindings to users go on working. It drops groups that start with `grafana:`, so a
-kubectl token can't claim Grafana's group, and the rules refuse any `system:` name or group from the identity provider.
+The kube-apiserver types each claim as `any`, which a list's `filter` and `map` refuse, so `dyn()` comes first, and a
+token without groups gets none rather than failing the expression. Kubectl's branch keeps what its `--oidc-*` flags
+gave: with no username prefix set, the flags put the issuer's URL and `#` before a name taken from a claim other than
+`email`, and no prefix before groups. Use the prefixes of your flags, so that the existing bindings to users go on
+working. It drops groups that start with `grafana:`, so a kubectl token can't claim Grafana's group, and the rules
+refuse any `system:` name or group from the identity provider.
 
-Either way, check it with `kubectl auth whoami`, using a token of Grafana's client, such as with `--token`: the name and
-the groups must start with `grafana:`. Check the other way too: a token of kubectl's client must carry no `grafana:`
-name or group.
+Either way, [check a token of Grafana's client](dashboards.md#checking-the-token-at-the-kube-apiserver) with
+`kubectl auth whoami`: the name and the groups must start with `grafana:`. Check the other way too: a token of kubectl's
+client must carry no `grafana:` name or group.
 
 A prefix keeps a token's names apart; it doesn't make the group a secret. Prefixed users still belong to
 `system:authenticated`, so keep that group bare of bindings that matter. Choose a prefix that no other authenticator of
@@ -331,7 +342,7 @@ own audience.
 
 The settings of the identity provider, of the kube-apiserver and of Grafana depend on the site, and vexplain has yet to
 be run this way beyond kind. The rights themselves can be checked without an identity provider, by impersonation: a
-member of the group gets the same types as Grafana's account, and a member of another group is refused.
+member of the group gets the same types as that account, and a member of another group is refused.
 
 ```console
 $ kubectl get evidencerows --as=grafana:someone --as-group=grafana:soc
@@ -364,8 +375,9 @@ kind: ClusterRoleBinding
 metadata: {name: dashboards-certificates}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dashboards-certificates}
 subjects:
-- {kind: ServiceAccount, name: grafana, namespace: monitoring}
 - {kind: Group, name: "grafana:soc", apiGroup: rbac.authorization.k8s.io}
+- {kind: ServiceAccount, name: fleet-reader, namespace: monitoring}           # a script's account
+- {kind: ServiceAccount, name: vexplain-dashboards, namespace: vexplain-hub}  # the dashboards' fallback
 ```
 
 `list` still comes from `vexplain-hub-dashboard-reader`, whose binding must stay: a subject bound only to the role

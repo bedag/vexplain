@@ -165,6 +165,9 @@ refuse its scrapes ([metrics](docs/metrics.md)):
 kubectl apply -f https://github.com/bedag/vexplain/releases/download/<version>/monitoring.yaml
 ```
 
+**Dashboards.** A release also carries the SOC's five dashboards for Grafana, as JSON files such as `needs-action.json`;
+[their guide](docs/dashboards.md) connects a Grafana to the hub.
+
 **Upgrading from a release before the renamed kinds.** The API servers keep each object under the name of its
 resource, so an install upgraded in place keeps every object of the old resources, SBOM-sized evidence and the old
 heartbeat records among them, which no server serves or deletes any more. Once the release is applied, wipe the data
@@ -228,6 +231,7 @@ with `-b`. Run `make help` for every target.
 - [Metrics](docs/metrics.md), for admins who scrape vexplain, on its [design](docs/design/metrics.md)
 - [The fleet view](docs/fleet-view.md), for the SOC and the admins who give rights to evidence, on its
   [design](docs/design/fleet-view.md)
+- [The SOC's dashboards](docs/dashboards.md), for admins who connect Grafana, on its [design](docs/design/dashboards.md)
 - [Decision records](docs/decisions/README.md)
 - [Implementation plans](docs/plans/), one per phase
 - [AGENTS.md](AGENTS.md), the conventions for contributors and coding agents
