@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"time"
 
 	"github.com/spf13/pflag"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -115,12 +116,15 @@ type Options struct {
 	MaxRequestBytes int64
 	// MaxListBytes is the most bytes of stored objects, or of rows, that one answer to a list holds.
 	MaxListBytes int64
-	// MaxRequestsInFlight and MaxMutatingRequestsInFlight are the most requests that read, and that write, that the
-	// server serves at once, watches aside; 0 sets no bound.
+	// MaxRequestsInFlight is the most reads of objects that the server serves at once, and MaxMutatingRequestsInFlight
+	// the most writes, watches aside; 0 sets no bound.
 	MaxRequestsInFlight, MaxMutatingRequestsInFlight int
 	// MaxMutatingBytesInFlight is the most bytes of body that the large writes in flight carry together; 0 sets no
 	// bound. The count of writes in flight bounds memory only for writes of one size.
 	MaxMutatingBytesInFlight int64
+	// InflightWait is how long a read beyond MaxRequestsInFlight, or a large write beyond MaxMutatingBytesInFlight,
+	// waits for room before it gets 429; 0 answers 429 at once.
+	InflightWait time.Duration
 	// Recommended are the generic server's options.
 	Recommended *genericoptions.RecommendedOptions
 }
@@ -143,12 +147,13 @@ func NewOptions() *Options {
 	defaults := genericapiserver.NewConfig(serializer.CodecFactory{})
 	return &Options{RowsMaxBytes: 2 << 30, MaxRequestBytes: 64 << 20, MaxListBytes: 4 << 20,
 		MaxRequestsInFlight:         defaults.MaxRequestsInFlight,
-		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, Recommended: r}
+		MaxMutatingRequestsInFlight: defaults.MaxMutatingRequestsInFlight, InflightWait: 5 * time.Second,
+		Recommended: r}
 }
 
 // AddFlags adds the flags of the options to fs: --mode, --sqlite-path, --kept-sqlite-path, --rows-sqlite-path,
 // --rows-max-bytes, --max-request-bytes, --max-list-bytes, --max-requests-inflight, --max-mutating-requests-inflight,
-// --max-mutating-bytes-inflight, and the generic server's.
+// --max-mutating-bytes-inflight, --inflight-wait, and the generic server's.
 func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar((*string)(&o.Mode), "mode", string(o.Mode),
 		`The group that the server serves: "spoke" for cluster.vexplain.bedag.ch, "hub" for fleet.vexplain.bedag.ch.`)
@@ -170,12 +175,16 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 			"object that is larger comes alone. A list without a limit that needs more gets 410. While the server "+
 			"answers, each read in flight holds about 6 to 9 times as much: 16 reads of 4 MiB, about 400 to 600 MiB.")
 	fs.IntVar(&o.MaxRequestsInFlight, "max-requests-inflight", o.MaxRequestsInFlight,
-		"The most requests that read, watches aside, that the server serves at once; 0 for no bound.")
+		"The most reads of objects that the server serves at once, watches aside; one more waits up to "+
+			"--inflight-wait for room, then gets 429. 0 for no bound.")
 	fs.IntVar(&o.MaxMutatingRequestsInFlight, "max-mutating-requests-inflight", o.MaxMutatingRequestsInFlight,
 		"The most requests that write that the server serves at once; 0 for no bound.")
 	fs.Int64Var(&o.MaxMutatingBytesInFlight, "max-mutating-bytes-inflight", o.MaxMutatingBytesInFlight,
-		"The most bytes of body that the writes above 1 MiB that the server serves at once carry together; a write "+
-			"that finds no room within 5 seconds gets 429. 0 for no bound.")
+		"The most bytes of body that the writes above 1 MiB that the server serves at once carry together; one more "+
+			"waits up to --inflight-wait for room, then gets 429. 0 for no bound.")
+	fs.DurationVar(&o.InflightWait, "inflight-wait", o.InflightWait,
+		"How long a read beyond --max-requests-inflight, or a write above 1 MiB beyond --max-mutating-bytes-inflight, "+
+			"waits for room before it gets 429 with Retry-After; 0 answers 429 at once.")
 	o.Recommended.AddFlags(fs)
 }
 
@@ -226,6 +235,9 @@ func (o *Options) Validate() []error {
 	if o.MaxMutatingBytesInFlight < 0 {
 		errs = append(errs, fmt.Errorf("--max-mutating-bytes-inflight must be 0 or more, not %d", o.MaxMutatingBytesInFlight))
 	}
+	if o.InflightWait < 0 {
+		errs = append(errs, fmt.Errorf("--inflight-wait must be 0 or more, not %s", o.InflightWait))
+	}
 	return append(errs, o.Recommended.Validate()...)
 }
 
@@ -244,12 +256,14 @@ func (o *Options) Config() (*genericapiserver.RecommendedConfig, error) {
 	}
 	config.MaxRequestBodyBytes = o.MaxRequestBytes
 	config.JSONPatchMaxCopyBytes = o.MaxRequestBytes
-	// With priority and fairness off, the generic server bounds the requests in flight by these.
-	config.MaxRequestsInFlight = o.MaxRequestsInFlight
+	// With priority and fairness off, the generic server bounds the writes in flight, and the read budget the reads,
+	// which wait for room where the generic server would answer 429 at once.
+	config.MaxRequestsInFlight = 0
 	config.MaxMutatingRequestsInFlight = o.MaxMutatingRequestsInFlight
-	// The budget runs after authentication and the bounds on requests, and before any body is read.
+	// The budgets run after authentication and the bound on writes, and before any body is read.
 	config.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
-		return genericapiserver.DefaultBuildHandlerChain(writeBudget(h, o.MaxMutatingBytesInFlight), c)
+		return genericapiserver.DefaultBuildHandlerChain(readBudget(writeBudget(h, o.MaxMutatingBytesInFlight,
+			o.InflightWait), int64(o.MaxRequestsInFlight), o.InflightWait), c)
 	}
 	return config, nil
 }

@@ -17,6 +17,7 @@ limitations under the License.
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,9 +26,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apiserver/pkg/authentication/user"
+	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 )
 
-const mib = 1 << 20
+const (
+	mib = 1 << 20
+	// wait is the default wait, long beside a test's second.
+	wait = 5 * time.Second
+)
 
 // held is a handler that counts the requests in it, and holds each until release is closed.
 type held struct {
@@ -65,7 +72,7 @@ func eventually(t *testing.T, cond func() bool) {
 // Two large writes that don't fit the budget together run one after the other, and both succeed.
 func TestLargeWritesThatDontFitTogetherRunInTurn(t *testing.T) {
 	h := newHeld()
-	budget := writeBudget(h, 50*mib)
+	budget := writeBudget(h, 50*mib, wait)
 	codes := make(chan int, 2)
 	for range 2 {
 		go func() { codes <- write(t, budget, http.MethodPost, 40*mib) }()
@@ -82,7 +89,7 @@ func TestLargeWritesThatDontFitTogetherRunInTurn(t *testing.T) {
 // Large writes that fit the budget together run at once.
 func TestLargeWritesThatFitTogetherRunAtOnce(t *testing.T) {
 	h := newHeld()
-	budget := writeBudget(h, 50*mib)
+	budget := writeBudget(h, 50*mib, wait)
 	for range 2 {
 		go func() { write(t, budget, http.MethodPut, 20*mib) }()
 	}
@@ -92,10 +99,8 @@ func TestLargeWritesThatFitTogetherRunAtOnce(t *testing.T) {
 
 // A large write that finds no room within the wait gets 429 with Retry-After, and never reaches the handler.
 func TestALargeWriteWithoutRoomGets429(t *testing.T) {
-	budgetWait = 50 * time.Millisecond
-	t.Cleanup(func() { budgetWait = 5 * time.Second })
 	h := newHeld()
-	budget := writeBudget(h, 50*mib)
+	budget := writeBudget(h, 50*mib, 50*time.Millisecond)
 	go write(t, budget, http.MethodPost, 40*mib)
 	eventually(t, func() bool { return h.in.Load() == 1 })
 
@@ -114,7 +119,7 @@ func TestALargeWriteWithoutRoomGets429(t *testing.T) {
 func TestAWriteOfUnknownOrOversizedLengthTakesTheWholeBudget(t *testing.T) {
 	for _, size := range []int64{-1, 80 * mib} {
 		h := newHeld()
-		budget := writeBudget(h, 50*mib)
+		budget := writeBudget(h, 50*mib, wait)
 		codes := make(chan int, 2)
 		go func() { codes <- write(t, budget, http.MethodPost, size) }()
 		eventually(t, func() bool { return h.in.Load() == 1 })
@@ -130,7 +135,7 @@ func TestAWriteOfUnknownOrOversizedLengthTakesTheWholeBudget(t *testing.T) {
 // Small writes and reads don't count: they run while a large write holds the whole budget.
 func TestSmallWritesAndReadsDontWait(t *testing.T) {
 	h := newHeld()
-	budget := writeBudget(h, 50*mib)
+	budget := writeBudget(h, 50*mib, wait)
 	go write(t, budget, http.MethodPost, 50*mib)
 	eventually(t, func() bool { return h.in.Load() == 1 })
 	go write(t, budget, http.MethodPost, mib)
@@ -143,5 +148,157 @@ func TestSmallWritesAndReadsDontWait(t *testing.T) {
 // A budget of 0 sets no bound: the handler is the one passed.
 func TestABudgetOfZeroSetsNoBound(t *testing.T) {
 	h := newHeld()
-	require.Same(t, http.Handler(h), writeBudget(h, 0))
+	require.Same(t, http.Handler(h), writeBudget(h, 0, wait))
+	require.Same(t, http.Handler(h), readBudget(h, 0, wait))
+}
+
+// reading returns a request that its RequestInfo calls verb, of an object unless resource is false, as for the
+// server's health checks.
+func reading(verb string, resource bool) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/apis/fleet.vexplain.bedag.ch/v1alpha1/results", nil)
+	return req.WithContext(genericapirequest.WithRequestInfo(req.Context(),
+		&genericapirequest.RequestInfo{IsResourceRequest: resource, Verb: verb}))
+}
+
+// serve sends req to h, and returns the answer.
+func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// Reads beyond the budget wait for room, rather than get 429 at once, and run in turn.
+func TestReadsBeyondTheBudgetWaitAndRunInTurn(t *testing.T) {
+	h := newHeld()
+	budget := readBudget(h, 2, wait)
+	codes := make(chan int, 3)
+	for _, verb := range []string{verbList, verbGet, verbList} {
+		go func() { codes <- serve(budget, reading(verb, true)).Code }()
+	}
+	eventually(t, func() bool { return h.in.Load() == 2 })
+	time.Sleep(50 * time.Millisecond)
+	require.EqualValues(t, 2, h.in.Load(), "a third read runs beside two")
+	close(h.release)
+	for range 3 {
+		require.Equal(t, http.StatusOK, <-codes)
+	}
+	require.EqualValues(t, 2, h.most.Load())
+}
+
+// A read that finds no room within the wait gets 429 with Retry-After, and never reaches the handler.
+func TestAReadWithoutRoomGets429(t *testing.T) {
+	h := newHeld()
+	budget := readBudget(h, 1, 50*time.Millisecond)
+	go serve(budget, reading(verbList, true))
+	eventually(t, func() bool { return h.in.Load() == 1 })
+
+	rec := serve(budget, reading(verbGet, true))
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.Equal(t, "1", rec.Header().Get("Retry-After"))
+	require.EqualValues(t, 1, h.in.Load())
+	close(h.release)
+}
+
+// Watches, writes and the server's own paths don't count: they run while the reads take the whole budget.
+func TestWatchesWritesAndTheServersOwnPathsDontWait(t *testing.T) {
+	h := newHeld()
+	budget := readBudget(h, 1, wait)
+	go serve(budget, reading(verbList, true))
+	eventually(t, func() bool { return h.in.Load() == 1 })
+	go serve(budget, reading("watch", true))
+	go serve(budget, reading("create", true))
+	go serve(budget, reading(verbGet, false))
+	eventually(t, func() bool { return h.in.Load() == 4 })
+	close(h.release)
+}
+
+// A read whose client leaves while it waits returns, and takes no room: once the read before it ends, the next runs
+// without waiting.
+func TestAReadWhoseClientLeavesWhileItWaitsTakesNoRoom(t *testing.T) {
+	h := newHeld()
+	budget := readBudget(h, 1, wait)
+	first := make(chan int, 1)
+	go func() { first <- serve(budget, reading(verbList, true)).Code }()
+	eventually(t, func() bool { return h.in.Load() == 1 })
+
+	second := reading(verbGet, true)
+	ctx, leave := context.WithCancel(second.Context())
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		serve(budget, second.WithContext(ctx))
+	}()
+	// The semaphore tells no one who waits, so give the read time to reach its queue before its client leaves.
+	time.Sleep(50 * time.Millisecond)
+	leave()
+	select {
+	case <-left:
+	case <-time.After(time.Second):
+		t.Fatal("a read whose client left still waits")
+	}
+	require.EqualValues(t, 1, h.in.Load())
+
+	close(h.release)
+	require.Equal(t, http.StatusOK, <-first)
+	start := time.Now()
+	require.Equal(t, http.StatusOK, serve(budget, reading(verbGet, true)).Code)
+	require.Less(t, time.Since(start), time.Second)
+}
+
+// A wait of 0 answers 429 at once, as the generic server does, to a read and to a large write, and a request that
+// finds room still runs.
+func TestAWaitOfZeroAnswers429AtOnce(t *testing.T) {
+	h := newHeld()
+	reads, writes := readBudget(h, 1, 0), writeBudget(h, 50*mib, 0)
+	go serve(reads, reading(verbList, true))
+	go write(t, writes, http.MethodPost, 40*mib)
+	eventually(t, func() bool { return h.in.Load() == 2 })
+
+	start := time.Now()
+	require.Equal(t, http.StatusTooManyRequests, serve(reads, reading(verbGet, true)).Code)
+	require.Equal(t, http.StatusTooManyRequests, write(t, writes, http.MethodPost, 40*mib))
+	require.Less(t, time.Since(start), time.Second)
+	close(h.release)
+}
+
+// asMaster returns req as sent by a member of system:masters, after authentication.
+func asMaster(req *http.Request) *http.Request {
+	admin := &user.DefaultInfo{Name: "admin", Groups: []string{user.SystemPrivilegedGroup, user.AllAuthenticated}}
+	return req.WithContext(genericapirequest.WithUser(req.Context(), admin))
+}
+
+// A member of system:masters passes a full budget at once, as the generic server lets it, and takes room when there is
+// some.
+func TestAMemberOfSystemMastersPassesAFullBudgetAtOnce(t *testing.T) {
+	h := newHeld()
+	reads := readBudget(h, 1, wait)
+	codes := make(chan int, 2)
+	go func() { codes <- serve(reads, reading(verbList, true)).Code }()
+	eventually(t, func() bool { return h.in.Load() == 1 })
+	go func() { codes <- serve(reads, asMaster(reading(verbList, true))).Code }()
+	eventually(t, func() bool { return h.in.Load() == 2 })
+	close(h.release)
+	require.Equal(t, http.StatusOK, <-codes)
+	require.Equal(t, http.StatusOK, <-codes)
+
+	h = newHeld()
+	writes := writeBudget(h, 50*mib, wait)
+	go func() { codes <- write(t, writes, http.MethodPost, 40*mib) }()
+	eventually(t, func() bool { return h.in.Load() == 1 })
+	req := asMaster(httptest.NewRequest(http.MethodPost, "/apis/fleet.vexplain.bedag.ch/v1alpha1/hubevidences",
+		strings.NewReader("")))
+	req.ContentLength = 40 * mib
+	go func() { codes <- serve(writes, req).Code }()
+	eventually(t, func() bool { return h.in.Load() == 2 })
+	close(h.release)
+	require.Equal(t, http.StatusOK, <-codes)
+	require.Equal(t, http.StatusOK, <-codes)
+
+	h = newHeld()
+	reads = readBudget(h, 1, 0)
+	go func() { codes <- serve(reads, asMaster(reading(verbList, true))).Code }()
+	eventually(t, func() bool { return h.in.Load() == 1 })
+	require.Equal(t, http.StatusTooManyRequests, serve(reads, reading(verbGet, true)).Code)
+	close(h.release)
+	require.Equal(t, http.StatusOK, <-codes)
 }
