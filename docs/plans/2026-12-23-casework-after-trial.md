@@ -144,9 +144,10 @@ markers, testify, envtest, and Ginkgo for e2e on kind. No new dependency.
 - Phase 7's setup sometimes waits in vain for the AgentProfiles to turn `Ready`: the hub's manager then stands without a
   watch on them, or on the ModelConfigs. That is a known fault of `main`, seen on CI before, and no reason to look for a
   bug here. Run the suite again.
-- **Models, for subagents:** Sonnet brings a pick, makes its tests bite and runs the checks. Opus takes task 2 whole,
-  the reviews of tasks 2, 4, 6 and 8 (what reaches a model, and what a person may do), and one review of the whole
-  stack at the end, over `git diff docs/casework-after-trial feat/casework-roles`. Sonnet reviews the others.
+- **Models, for subagents:** a mid-size model brings a pick, makes its tests bite and runs the checks. The most capable
+  model takes task 2 whole, the reviews of tasks 2, 4, 6 and 8 (what reaches a model, and what a person may do), and one
+  review of the whole stack at the end, over `git diff docs/casework-after-trial feat/casework-roles`. A mid-size model
+  reviews the others.
 - kind only, with a kubeconfig of its own; never another cluster, and no live access.
 - Go comments state their reason in their own words, with no decision numbers. Lines wrap at 120 columns.
 - No private data: fixtures use `cluster-a`, `team-a`, `shop`, `artifacts.example` and `CVE-2026-0001`; no name, figure
@@ -592,6 +593,6 @@ markers, testify, envtest, and Ginkgo for e2e on kind. No new dependency.
   `vulnerability` among them, as the flag's help and the guide have them.
 - [ ] **Step 4: Run the whole of the checks and the e2e suite** as the global constraints say. Expected: PASS.
 - [ ] **Step 5: Commit** (the pick is the commit)**, and open PR 7.**
-- [ ] **Step 6: One review of the whole stack,** by Opus, with the design's sections 2 to 8 beside the diff. A fix goes
-  into the pull request that brought the fault, and is then merged up into the ones above, not rebased: that needs no
-  force push.
+- [ ] **Step 6: One review of the whole stack,** by the most capable model, with the design's sections 2 to 8 beside
+  the diff. A fix goes into the pull request that brought the fault, and is then merged up into the ones above, not
+  rebased: that needs no force push.

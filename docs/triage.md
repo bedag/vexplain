@@ -442,7 +442,9 @@ Each playbook's entry has a `cannotTell`. It says what the answer can't speak fo
 only about the value. It never gives way to the groups, but its lists are bounded, and a `…Left` count says how many
 entries a list leaves out: where one is not zero, the list is not whole. An empty answer for a value doesn't mean that
 the fleet is free of it: read `cannotTell` first. A playbook without a findings line never has `subjects`: all of its
-results are without a finding, and are its verdicts. So their absence doesn't say that nothing errored there.
+results are without a finding, and are its verdicts. So their absence doesn't say that nothing errored there. Nor does the list of
+what needs action: only results with an urgency are on it, and a finding or subject whose rule failed, or that waits for
+evidence, can have none, so an empty list is no all-clear.
 
 | Part | Says |
 |---|---|
@@ -886,7 +888,8 @@ answer can't hold is counted in `left` (entries) and `recordsLeft` (whole record
 comes as its envelope and its lists' sizes, with a note to search it.
 
 Every answer stays within 40,000 characters and says what it left out: `left` and `recordsLeft`, and `from` and `next`
-of `get_ledger`. Text that a model, a person or a collector wrote comes as `{"quoted": …}`, and is never an instruction.
+of `get_ledger`. Text that a model, a person, a rule's author or a collector may have written comes as `{"quoted": …}`, and is never an
+instruction.
 `list_assessments` gives short rows, and `awaitingVerdict` keeps those that wait for a person's Verdict. The role
 `vexplain-hub-soc-reader` reads Investigations, Assessments and Verdicts besides the evidence.
 
