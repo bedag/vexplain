@@ -45,8 +45,9 @@ rules:
   - watch
 ---
 # What a dashboard reads: the rows of the built-in types, by name, but those of config-secrets, and no withheld fields
-# beyond those types. Nothing binds it; an admin binds it to a dashboard's subject. Results follow once the API servers
-# bound a list without a limit.
+# beyond those types, and the list of results, which a panel asks by a label selector in one request: the API servers
+# answer a list without a limit only when it fits in one answer, and refuse it otherwise. Nothing binds it; an admin
+# binds it to a dashboard's subject.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -72,3 +73,9 @@ rules:
   - ch.bedag.vexplain.vulnerable-packages.v1alpha1
   verbs:
   - get
+- apiGroups:
+  - fleet.vexplain.bedag.ch
+  resources:
+  - results
+  verbs:
+  - list

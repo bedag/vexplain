@@ -1460,6 +1460,7 @@ const (
 	ledgerEntries  = "ledgerentries"
 	heartbeats     = "collectorheartbeats"
 	evidenceRows   = "evidencerows"
+	results        = "results"
 )
 
 // renderedAPIService is the part of an APIService that the tests read, so that they need no aggregator library.
@@ -1826,7 +1827,7 @@ const dashboardRole = "ClusterRole/vexplain-hub-dashboard-reader"
 // TestTheHubsAccessOnASpokeIsWhatTheDataPlaneLists pins. A spoke's install ships no manager-hub and no vexplain-mcp, so
 // nothing there holds any of the hub's.
 func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
-	guarded := []string{spokeEvidences, hubEvidences, "results", clusterReports, ledgerEntries, heartbeats, evidenceRows,
+	guarded := []string{spokeEvidences, hubEvidences, results, clusterReports, ledgerEntries, heartbeats, evidenceRows,
 		evidenceRows + "/withheld"}
 	for _, dir := range []string{installDefault, installHub, installSpoke} {
 		objects := render(t, dir)
@@ -1867,7 +1868,7 @@ func TestEvidenceAndResultsAreForAdminsAndTheSOC(t *testing.T) {
 	}
 	hub, spoke := render(t, installHub), render(t, installSpoke)
 	socHub := as[rbacv1.ClusterRole](t, hub["ClusterRole/vexplain-hub-soc-reader"]).Rules
-	for _, resource := range []string{hubEvidences, "results", ledgerEntries, heartbeats} {
+	for _, resource := range []string{hubEvidences, results, ledgerEntries, heartbeats} {
 		require.Equal(t, readVerbs, verbsOn(socHub, groupHub, resource), resource)
 	}
 	// The triage kinds are read, and nothing else of that group.
@@ -1901,8 +1902,9 @@ func TestTheAPIServersRoleReadsOnlyWhatItsDelegationNeeds(t *testing.T) {
 	}, role.Rules)
 }
 
-// The role for dashboards reads the rows of the built-in types, by name, but those of config-secrets, and holds nothing
-// else of the hub's groups. No binding of an install names it: an admin binds it to a dashboard's subject.
+// The role for dashboards reads the rows of the built-in types, by name, but those of config-secrets, and lists the
+// results, and holds nothing else of the hub's groups. No binding of an install names it: an admin binds it to a
+// dashboard's subject.
 func TestDashboardsReadTheBuiltInTypesButConfigSecrets(t *testing.T) {
 	var types []string
 	for _, pattern := range []string{filepath.Join("..", "..", "sdk", "evidence", "schemas", "*.json"),
@@ -1935,6 +1937,7 @@ func TestDashboardsReadTheBuiltInTypesButConfigSecrets(t *testing.T) {
 			{APIGroups: []string{groupHub}, Resources: []string{evidenceRows}, Verbs: []string{verbList}},
 			{APIGroups: []string{groupHub}, Resources: []string{evidenceRows, evidenceRows + "/withheld"},
 				ResourceNames: types, Verbs: []string{verbGet}},
+			{APIGroups: []string{groupHub}, Resources: []string{results}, Verbs: []string{verbList}},
 		}, rules, dir)
 	}
 }

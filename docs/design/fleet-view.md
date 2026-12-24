@@ -222,11 +222,11 @@ well.
 - **Without a limit, an answer is whole, up to 10,000 rows and the bound in bytes.** More is an error, 410, that says
   how to narrow it, and never a part of the rows. A bad `continue` token stays a 400.
 - **A page and a whole answer are also bounded in bytes, by `--max-list-bytes`, 4 MiB of rows by default, the bound of
-  every kind's answers** **[call]**. As many whole answers at once as
-  the install lets in, 16 today, have to fit in half of the hub's memory beside evidence and results. On kind an answer
-  took about 5.5 times its text: 16 answers of 16 MiB took the hub to its limit, and 16 of 4 MiB took about 400 MiB more
-  than at rest (483 to 500 MiB anonymous in all). So a whole answer of rows of 1 to 1.3 KB, as the scanner's packages
-  and libraries make, ends at 3,200 to 4,000 rows (about 3,200 for packages), and a longer one asks for pages.
+  every kind's answers** **[call]**. As many whole answers at once as the install lets in, 16 today, have to fit in half
+  of the hub's memory beside evidence and results. On kind an answer took about 5.5 times its text: 16 answers of 16 MiB
+  took the hub to its limit, and 16 of 4 MiB took about 400 MiB more than at rest (483 to 500 MiB anonymous in all). So
+  a whole answer of rows of 1 to 1.3 KB, as the scanner's packages and libraries make, ends at 3,200 to 4,000 rows
+  (about 3,200 for packages), and a longer one asks for pages.
 - **A page may be short, or empty, and still carry `continue`.** A page stops at its size or its bytes, whichever comes
   first, and records whose lists give no matching entry add nothing, so the end of the answer is only known when the
   token no longer comes.
@@ -352,11 +352,12 @@ rules:
 | Role | Reads | For |
 |---|---|---|
 | `soc-reader`, which exists | every type with all fields, beside the evidence and the results that it reads today | the SOC |
-| `dashboard-reader` **[call]** | the built-in types except config-secrets, with the fields that name an owner; results, later | dashboards |
+| `dashboard-reader` **[call]** | the built-in types except config-secrets, with the fields that name an owner; results | dashboards |
 
 - **config-secrets stays out of dashboards,** since it says where credentials lie.
-- **Results follow once the API servers bound a list without a limit.** Today, one such request for all results takes
-  the hub's API server past its memory. That is a task of its own, and dashboards that show decisions need it first.
+- **Results, which a dashboard lists.** A panel asks once, by a label selector, and the API servers answer a list
+  without a limit only when it fits in one answer of 4 MiB by default, and refuse it otherwise ([the bound on a
+  list](list-bound.md)), so no dashboard takes the hub's server past its memory.
 - **A collector that comes later shows on dashboards once an admin adds its type,** with a ClusterRole of their own,
   bound to the same account or group.
 - **vexplain binds neither role.** Who the SOC is, and how Grafana signs in, is the site's to say.
