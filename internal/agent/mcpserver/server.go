@@ -453,7 +453,7 @@ func (s *Server) addCaseTools(server *mcp.Server, tools []tool) {
 
 // addCaseWork gives a person's server the case tools, take_case and return_case, and the tools of the MCP servers of
 // the Interactive profiles, while such a profile exists and the server can ask what the person may do: the gate asks
-// both rights that working a case takes at every call.
+// each right that working a case takes at every call.
 func (s *Server) addCaseWork(ctx context.Context, server *mcp.Server) {
 	if s.o.Authorizer == nil {
 		return

@@ -443,6 +443,9 @@ func TestAPersonGetsTheCaseToolsWhileAnInteractiveProfileExists(t *testing.T) {
 	names := make([]string, 0, len(listed.Tools))
 	for _, tool := range listed.Tools {
 		names = append(names, tool.Name)
+		if tool.Name == takeCase {
+			require.Contains(t, tool.Description, "the hub's evidence and its results", "it names every right")
+		}
 		if strings.HasPrefix(tool.Name, "submit_") {
 			properties := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
 			for _, runners := range []string{"usage", "model", "reason"} {

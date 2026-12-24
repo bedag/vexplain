@@ -92,7 +92,8 @@ func (s *Server) takingTools() []personTool {
 		definition: &mcp.Tool{Name: toolTakeCase, Description: "Take a case for your own agent to work with the case " +
 			"tools: the next one that waits in an Investigation, in the hub's order, or the one named. It waits up to a " +
 			"minute until the case is handed to you, and answers its handle and what get_case gives. It takes the " +
-			"rights to create Investigations in the Investigation's namespace and to list the hub's evidence.",
+			"rights to create Investigations in the Investigation's namespace and to list the hub's evidence and its " +
+			"results.",
 			InputSchema: json.RawMessage(takeCaseArg)},
 		serve: func(ctx context.Context, call *mcp.CallToolRequest, who identity.Caller) (any, error) {
 			arguments, err := checked(take, toolTakeCase, call.Params.Arguments)
