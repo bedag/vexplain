@@ -81,9 +81,12 @@ func (r results) Replace(ctx context.Context, name string, subject playbook.Ref,
 			kept := s.DeepCopy()
 			if k.HeldOpen != "" && (s.Outcome == fleetv1alpha1.OutcomePass || s.Outcome == fleetv1alpha1.OutcomeSkip) {
 				// A held-open verdict keeps no rule or properties that could contradict the open finding.
-				kept.Outcome, kept.Rule, kept.Properties = fleetv1alpha1.OutcomeWarn, nil, nil
+				kept.Outcome, kept.Rule, kept.Properties = fleetv1alpha1.OutcomeWarn, nil, map[string]string{}
 				if k.MissingEvidence != "" {
-					kept.Properties = map[string]string{fleetv1alpha1.PropertyMissingEvidence: k.MissingEvidence}
+					kept.Properties[fleetv1alpha1.PropertyMissingEvidence] = k.MissingEvidence
+				}
+				if len(s.Finding) == 0 { // the subject's own result, which says why in a word
+					kept.Properties[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonLabelsUnknown
 				}
 				kept.Message, kept.Time = ptr.To(k.HeldOpen), metav1.NewTime(now)
 			}

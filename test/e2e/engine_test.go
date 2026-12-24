@@ -271,12 +271,13 @@ var _ = Describe("Phase 4: rules, playbooks and the engine", Ordered, func() {
 			g.Expect(ready.Reason).To(Equal(configv1alpha1.ReasonRuleNotFound))
 		}).Should(Succeed())
 		notReady := "the playbook isn't Ready: the Rule e2e-affected doesn't exist"
+		why := map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonPlaybookNotReady}
 		Eventually(func(g Gomega) {
 			g.Expect(verdicts(resultsOf(g, containerCVEs))).To(ConsistOf(
 				verdict{Subject: image, Resource: deployment(shop), Outcome: fleetv1alpha1.OutcomeError,
-					Message: notReady},
+					Message: notReady, Properties: why},
 				verdict{Subject: image, Resource: deployment(shopCanary), Outcome: fleetv1alpha1.OutcomeError,
-					Message: notReady},
+					Message: notReady, Properties: why},
 			))
 		}).Should(Succeed())
 

@@ -116,10 +116,12 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 	}
 	// partialAt is the report of partial while its image's findings cover coverage percent of it, and list none.
 	partialAt := func(coverage int) reportsView {
+		listed := reportsListed(0, coverage)
+		listed[fleetv1alpha1.PropertyReason] = fleetv1alpha1.ReasonCoverageBelowMinimum
 		return reportsOnStatefulSet("team-a", "partial", reportsSummary{Warn: 1},
 			reportsOwnRow("sha256:dd44", clusterv1alpha1.ResultWarn, fmt.Sprintf(
 				"the findings source covers %d%% of the subject, below the playbook's minimum of 100%%", coverage),
-				reportsListed(0, coverage)))
+				listed))
 	}
 
 	BeforeAll(func() {
@@ -252,7 +254,8 @@ var _ = Describe("Phase 5: reports", Ordered, func() {
 			_, view := reportsRead(g, legacy)
 			g.Expect(view).To(Equal(reportsOnStatefulSet("team-a", "legacy", reportsSummary{Error: 1},
 				reportsOwnRow("sha256:cc33", clusterv1alpha1.ResultError,
-					"no record of "+reportsPackagesType+" is about the subject: the findings source is missing", nil))))
+					"no record of "+reportsPackagesType+" is about the subject: the findings source is missing",
+					map[string]string{fleetv1alpha1.PropertyReason: fleetv1alpha1.ReasonFindingsMissing}))))
 		}).Should(Succeed())
 	})
 

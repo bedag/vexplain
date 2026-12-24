@@ -262,11 +262,14 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 	passed.Properties[fleetv1alpha1.PropertyUrgency] = string(configv1alpha1.RuleUrgencyImmediate) // which a pass isn't labelled with
 	passed = at(passed, other)
 	skipped := at(result(cves, image, cve2, fleetv1alpha1.OutcomeSkip), other)
+	own := result(cves, image, cve1, pass)
+	own.Finding = nil
+	own = at(own, other)
 	failed := at(result(cves, image, cve3, fail), other)
 	warned := at(result(cves, image, cve4, warn), other)
 	errored := at(result(cves, image, "CVE-2026-5555", fleetv1alpha1.OutcomeError), other)
 	elsewhere := result(cves, image, cve1, pass) // shop, which is not kept
-	all := []fleetv1alpha1.Result{passed, skipped, failed, warned, errored, elsewhere}
+	all := []fleetv1alpha1.Result{passed, skipped, own, failed, warned, errored, elsewhere}
 	require.NoError(t, r.Replace(t.Context(), cves, image, all, nil, made))
 	before := versions(held(t, c))
 
@@ -278,11 +281,15 @@ func TestReplaceHoldsOpenThePassAndSkipOfAKeptResource(t *testing.T) {
 		now[res.Name] = res
 	}
 	require.Len(t, now, len(all), "nothing of a kept resource is deleted")
-	for _, res := range []fleetv1alpha1.Result{passed, skipped} {
+	for _, res := range []fleetv1alpha1.Result{passed, skipped, own} {
 		got := now[res.Name]
 		require.Equal(t, warn, got.Outcome)
 		require.Nil(t, got.Rule)
-		require.Equal(t, map[string]string{"missingEvidence": playbooktest.Presence}, got.Properties)
+		properties := map[string]string{"missingEvidence": playbooktest.Presence}
+		if res.Name == own.Name {
+			properties["reason"] = "LabelsUnknown" // the subject's own result alone says why in a word
+		}
+		require.Equal(t, properties, got.Properties)
 		require.Equal(t, heldOpen, *got.Message)
 		require.True(t, got.Time.Time.Equal(later), "the run's time")
 		require.Equal(t, res.Labels, got.Labels)

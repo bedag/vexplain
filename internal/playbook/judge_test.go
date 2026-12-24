@@ -1021,8 +1021,8 @@ func TestStaleReasonNamesCollectorClusterAndSince(t *testing.T) {
 			findings.Cluster, findings.CoveragePercent = tc.cluster, ptr.To[int32](100)
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, findings)
-			require.Equal(t, []playbook.Verdict{{Resource: shop, Outcome: failure, Message: tc.message}},
-				f.judge(t, ev, image, shop).Verdicts)
+			require.Equal(t, []playbook.Verdict{ownResult(shop, failure, tc.message,
+				because(fleetv1alpha1.ReasonFindingsStale, nil))}, f.judge(t, ev, image, shop).Verdicts)
 		})
 	}
 }
@@ -1069,8 +1069,8 @@ func TestANotReadyPlaybookGivesEachResourceOneError(t *testing.T) {
 	require.NoError(t, err)
 	message := "the playbook isn't Ready: the Rule read-only doesn't exist"
 	require.Equal(t, playbook.Judgement{Verdicts: []playbook.Verdict{
-		{Resource: admin, Outcome: failure, Message: message},
-		{Resource: adminB, Outcome: failure, Message: message},
+		ownResult(admin, failure, message, because(fleetv1alpha1.ReasonPlaybookNotReady, nil)),
+		ownResult(adminB, failure, message, because(fleetv1alpha1.ReasonPlaybookNotReady, nil)),
 	}}, got)
 	require.Zero(t, ev.AboutCalls(playbooktest.Grants))
 }

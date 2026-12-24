@@ -93,6 +93,32 @@ const (
 	PropertyUrgencyMissingEvidence = "urgencyMissingEvidence"
 )
 
+// PropertyReason is the property in which the engine says, in a word, why a subject's own result, the one without a
+// finding, doesn't pass, as a condition's reason does beside its message.
+const PropertyReason = "reason"
+
+// The reasons of a subject's own result. With the first four it is a warn: the findings are judged, and there could be
+// more. With the others it is an error.
+const (
+	// ReasonCoverageBelowMinimum: the findings source covers less of the subject than the playbook's minCoveragePercent.
+	ReasonCoverageBelowMinimum = "CoverageBelowMinimum"
+	// ReasonCoverageUnknown: the findings source doesn't say how much of the subject it covers.
+	ReasonCoverageUnknown = "CoverageUnknown"
+	// ReasonSourceStale: every record of one findings source is stale, beside fresh ones of another.
+	ReasonSourceStale = "SourceStale"
+	// ReasonLabelsUnknown: a stored pass held open, since only stale records list the resource and the hub doesn't know
+	// its cluster's or namespace's labels yet.
+	ReasonLabelsUnknown = "LabelsUnknown"
+	// ReasonFindingsStale: every record of the findings is stale.
+	ReasonFindingsStale = "FindingsStale"
+	// ReasonFindingsMissing: no record of the findings is about the subject.
+	ReasonFindingsMissing = "FindingsMissing"
+	// ReasonFindingsMalformed: a record holds no list where the findings line says, or an entry without its key.
+	ReasonFindingsMalformed = "FindingsMalformed"
+	// ReasonPlaybookNotReady: the playbook isn't Ready, so nothing is judged.
+	ReasonPlaybookNotReady = "PlaybookNotReady"
+)
+
 // NeedsAction says whether a result of this outcome and urgency needs somebody ahead of the next regular update. An
 // error does too, so that a rule that fails on a finding never hides it.
 func NeedsAction(outcome Outcome, urgency string) bool {

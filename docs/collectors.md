@@ -607,6 +607,13 @@ A Rule states what it concludes as CEL: `outcomeExpression` gives `Pass`, `Fail`
 - **A warn that the engine holds open for missing or stale evidence** carries the property `missingEvidence`, with the
   type whose record is missing or stale. The key is the engine's: a rule's value for it is dropped or
   overwritten.
+- **A subject that the engine couldn't judge, or only in part,** has a result of its own, without a finding, whose
+  property `reason` says why in a word, as a Kubernetes condition does beside its message: `CoverageBelowMinimum`,
+  `CoverageUnknown`, `SourceStale` or `LabelsUnknown` on a warn, and `FindingsStale`, `FindingsMissing`,
+  `FindingsMalformed` or `PlaybookNotReady` on an error. A report or a dashboard can group by it. A site's
+  rule may still write a property `reason` of its own, and a dashboard over all results then mixes both. At an upgrade
+  from a version without `reason`, these results and their reports are written once more, with a new time: their
+  reports' timestamps, and how long they have been open, start again.
 
 ### Giving an urgency
 

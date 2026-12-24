@@ -327,13 +327,16 @@ func fitAnswer[G interface{ detail() *details }](answer *findAnswer[G], around i
 	raw, _ := json.Marshal(bare())
 	// What a playbook can't tell never gives way to its groups, but it has to fit itself: its lists shrink, each into
 	// its count of what is left, until the answer without groups does.
-	// shortcut: a playbook's groups give way to everything else, and the lists above stop at one entry each, so more
-	// than about 40 playbooks can pass maxAnswerChars; cap the playbooks themselves by then.
-	for n := maxAway; len(raw) > maxAnswerChars-answerAround-around && n > 0; n /= 2 {
+	// shortcut: the lists shrink to their counts, and a playbook's other fields stay, so more than about 60 playbooks can
+	// pass maxAnswerChars; cap the playbooks themselves by then.
+	for n := maxAway; len(raw) > maxAnswerChars-answerAround-around; n /= 2 {
 		for i := range answer.Playbooks {
 			answer.Playbooks[i].CannotTell.shrink(min(n, maxUnjudged), n)
 		}
 		raw, _ = json.Marshal(bare())
+		if n == 0 {
+			break
+		}
 	}
 	used := len(raw) + answerAround + around
 	// fits takes the room of the JSON of more, with a comma each, if the answer has it.

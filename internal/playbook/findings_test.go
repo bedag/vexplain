@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,13 @@ func listedProps(findings, coverage string) map[string]string {
 		properties["coveragePercent"] = coverage
 	}
 	return properties
+}
+
+// because returns the properties with the reason of a subject's own result that doesn't pass.
+func because(reason string, properties map[string]string) map[string]string {
+	out := map[string]string{fleetv1alpha1.PropertyReason: reason}
+	maps.Copy(out, properties)
+	return out
 }
 
 // ownResult is the subject's own result on resource.
@@ -127,21 +135,22 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 		{"a coverage below the minimum", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, scanner, ptr.To[int32](80), one)},
 			ownResult(shop, warn, "the findings source covers 80% of the subject, below the playbook's minimum of 90%",
-				listedProps("1", "80")), 1},
+				because(fleetv1alpha1.ReasonCoverageBelowMinimum, listedProps("1", "80"))), 1},
 		{"no coverage and no minimum", nil, []playbook.Record{findingsOf(t, scanner, nil, one)},
-			ownResult(shop, warn, "the findings source doesn't say how much of the subject it covers", listedProps("1", "")),
-			1},
+			ownResult(shop, warn, "the findings source doesn't say how much of the subject it covers",
+				because(fleetv1alpha1.ReasonCoverageUnknown, listedProps("1", ""))), 1},
 		{"an empty list with a coverage of 0 and a minimum of 0", ptr.To[int32](0),
 			[]playbook.Record{findingsOf(t, scanner, ptr.To[int32](0), `{"vulnerabilities": []}`)},
 			ownResult(shop, pass, "0 findings; the findings source covers 0% of the subject", listedProps("0", "0")), 0},
 		{"no record", nil, nil, ownResult(shop, failure,
-			"no record of example.vulnerable-packages.v1alpha1 is about the subject: the findings source is missing", nil), 0},
+			"no record of example.vulnerable-packages.v1alpha1 is about the subject: the findings source is missing",
+			because(fleetv1alpha1.ReasonFindingsMissing, nil)), 0},
 		{"only stale records, of which the newest is named", nil, []playbook.Record{
 			aged(findingsOf(t, "a", ptr.To[int32](100), one), 3*time.Hour),
 			aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour),
 			aged(findingsOf(t, "c", ptr.To[int32](100), one), 4*time.Hour),
 		}, ownResult(shop, failure, "the findings source example.vulnerable-packages.v1alpha1 is stale: its newest record is "+
-			"from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s", nil), 1},
+			"from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s", because(fleetv1alpha1.ReasonFindingsStale, nil)), 1},
 		// A stale record still lists its findings, but what it covered it could no longer say; the warn names its source
 		// before the coverage below the minimum.
 		{"a stale source beside a fresh one: its findings, not its coverage", ptr.To[int32](90),
@@ -149,13 +158,15 @@ func TestTheSubjectsOwnResult(t *testing.T) {
 				aged(findingsOf(t, "a", ptr.To[int32](100), vulnerabilities(vulnerable(cve2, pkgB))), 2*time.Hour),
 				findingsOf(t, "b", ptr.To[int32](50), one),
 			}, ownResult(shop, warn, "the findings source a is stale: its newest record is from 2026-11-28T08:00:00Z, past "+
-				"its maximum age of 1h0m0s", missing(playbooktest.VulnerablePackages, listedProps("2", "50"))), 2},
+				"its maximum age of 1h0m0s", because(fleetv1alpha1.ReasonSourceStale,
+				missing(playbooktest.VulnerablePackages, listedProps("2", "50")))), 2},
 		{"a stale source named by its newest copy", nil, []playbook.Record{
 			findingsOf(t, "a", ptr.To[int32](100), one),
 			from(clusterA, aged(findingsOf(t, "b", ptr.To[int32](100), one), 3*time.Hour)),
 			from(clusterB, aged(findingsOf(t, "b", ptr.To[int32](100), one), 2*time.Hour)),
 		}, ownResult(shop, warn, "the findings source b is stale: its newest record is from 2026-11-28T08:00:00Z, past its "+
-			"maximum age of 1h0m0s", missing(playbooktest.VulnerablePackages, listedProps("1", "100"))), 1},
+			"maximum age of 1h0m0s", because(fleetv1alpha1.ReasonSourceStale,
+			missing(playbooktest.VulnerablePackages, listedProps("1", "100")))), 1},
 		{"the highest coverage of the fresh records, one without it as 0", ptr.To[int32](90),
 			[]playbook.Record{findingsOf(t, "a", nil, one), findingsOf(t, "b", ptr.To[int32](95), one)},
 			ownResult(shop, pass, "1 finding; the findings source covers 95% of the subject", listedProps("1", "95")), 1},
@@ -232,9 +243,8 @@ func TestStaleRecordsListTheirFindingsHeldOpen(t *testing.T) {
 			stale(findingsOf(t, "scanner-b", ptr.To[int32](100), vulnerabilities(vulnerable(cve1, pkgA), vulnerable(cve9, pkgZ)))))
 		own := "the findings source scanner-b is stale: its newest record is from 2026-11-28T08:00:00Z, past its maximum " +
 			"age of 1h0m0s"
-		require.Equal(t, []playbook.Verdict{
-			ownResult(shop, warn, own, missing(playbooktest.VulnerablePackages, listedProps("2", "100"))),
-			ownResult(canary, warn, own, missing(playbooktest.VulnerablePackages, listedProps("2", "100"))),
+		why := because(fleetv1alpha1.ReasonSourceStale, missing(playbooktest.VulnerablePackages, listedProps("2", "100")))
+		require.Equal(t, []playbook.Verdict{ownResult(shop, warn, own, why), ownResult(canary, warn, own, why),
 			mitigated, affected(cve1, pkgA),
 			heldOpen, affected(cve9, pkgZ),
 		}, f.judge(t, ev, image, shop, canary).Verdicts)
@@ -394,7 +404,7 @@ func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 			}
 			ev := &playbooktest.Evidence{}
 			ev.Set(playbooktest.VulnerablePackages, records...)
-			want := []playbook.Verdict{ownResult(shop, failure, tc.message, nil)}
+			want := []playbook.Verdict{ownResult(shop, failure, tc.message, because(fleetv1alpha1.ReasonFindingsMalformed, nil))}
 			for _, judged := range tc.judged {
 				want = append(want, holdsOn(shop, judged[0], judged[1]))
 			}
@@ -406,7 +416,8 @@ func TestAnEntryWithoutItsKeyIsAnErrorNeverASilentPass(t *testing.T) {
 		ev := &playbooktest.Evidence{}
 		ev.Set(playbooktest.VulnerablePackages, findingsOf(t, scanner, ptr.To[int32](100), vulnerabilities(`{}`)))
 		require.Equal(t, []playbook.Verdict{ownResult(shop, failure, "vulnerabilities[0] in the record sha256:aa11-scanner of "+
-			"example.vulnerable-packages.v1alpha1, from scanner, lacks a value for the key field vulnerabilityID", nil)},
+			"example.vulnerable-packages.v1alpha1, from scanner, lacks a value for the key field vulnerabilityID",
+			because(fleetv1alpha1.ReasonFindingsMalformed, nil))},
 			cves().judge(t, ev, image, shop).Verdicts)
 	})
 }
@@ -526,7 +537,8 @@ func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
 
 	t.Run("a findings source without a record", func(t *testing.T) {
 		require.Equal(t, ownResult(shop, failure, "no record of example.vulnerable-packages.v1alpha1 is about the subject: "+
-			"the findings source is missing: "+scanFailed, nil), judge(t, cves(), &playbooktest.Evidence{})[0])
+			"the findings source is missing: "+scanFailed, because(fleetv1alpha1.ReasonFindingsMissing, nil)),
+			judge(t, cves(), &playbooktest.Evidence{})[0])
 	})
 	t.Run("a findings source of stale records alone", func(t *testing.T) {
 		f := cves()
@@ -536,8 +548,8 @@ func TestMissingEvidenceSaysWhyItIsMissing(t *testing.T) {
 		ev := &playbooktest.Evidence{}
 		ev.Set(playbooktest.VulnerablePackages, findings)
 		require.Equal(t, ownResult(shop, failure, "the findings source example.vulnerable-packages.v1alpha1 is stale: its "+
-			"newest record is from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s: "+scanFailed, nil),
-			judge(t, f, ev)[0])
+			"newest record is from 2026-11-28T08:00:00Z, past its maximum age of 1h0m0s: "+scanFailed,
+			because(fleetv1alpha1.ReasonFindingsStale, nil)), judge(t, f, ev)[0])
 	})
 	t.Run("rules held open by a keyed input and by an input about the resource", func(t *testing.T) {
 		f := cves()
