@@ -360,7 +360,10 @@ var _ = Describe("Phase 6: remote spokes", Ordered, func() {
 			g.Expect(lastSetStart(g, remoteCluster)).To(BeTemporally(">", firstStart))
 		}).Should(Succeed())
 
-		By("writing a record on cluster-b, which the set that the new token started copies into the hub")
+		By("writing a record of a collector that the suite plays on cluster-b, which the set that the new token started " +
+			"copies into the hub")
+		DeferCleanup(standInGone, e2eSource, remoteCluster)
+		standIn(e2eSource, remoteCluster, configv1alpha1.CollectorCapabilities{})
 		written := &clusterv1alpha1.SpokeEvidence{Type: remoteType, Source: e2eSource, Time: metav1.Now(),
 			Subject: clusterv1alpha1.ObjectRef{Group: remoteShop.Group, Kind: remoteShop.Kind,
 				Namespace: remoteShop.Namespace, Name: remoteShop.Name},

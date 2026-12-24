@@ -31,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -49,6 +50,7 @@ const (
 	appConfig     = "app-config"
 	teamA         = "team-a"
 	configMapKind = "ConfigMap"
+	configSecrets = "config-secrets"
 	workloads     = "workloads"
 	imageKind     = "Image"
 	imageA        = "sha256:aa11"
@@ -88,11 +90,34 @@ type hubSpy struct {
 	created []string
 	create  error         // what a create answers instead of the write; set under mu while the copier runs
 	hang    chan struct{} // while set, a create waits until it closes
+	// hangList is hang for a list, which has read what it answers by then.
+	hangList chan struct{}
+	// missesDeletes has the watches tell no delete, as one that broke before it and lists again after a new create.
+	missesDeletes bool
+}
+
+func (h *hubSpy) Watch(ctx context.Context, list client.ObjectList, opts ...client.ListOption) (watch.Interface, error) {
+	w, err := h.WithWatch.Watch(ctx, list, opts...)
+	if err != nil || !h.missesDeletes {
+		return w, err
+	}
+	return watch.Filter(w, func(e watch.Event) (watch.Event, bool) { return e, e.Type != watch.Deleted }), nil
 }
 
 func (h *hubSpy) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	h.mu.Lock()
+	hang := h.hangList
+	h.mu.Unlock()
+	err := h.WithWatch.List(ctx, list, opts...)
 	h.lists.Add(1)
-	return h.WithWatch.List(ctx, list, opts...)
+	if hang != nil {
+		select {
+		case <-hang:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
 }
 
 func (h *hubSpy) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
@@ -198,11 +223,17 @@ func (e *env) heartbeat(source string, kinds ...configv1alpha1.IntroducedKind) {
 // Create or Update. It carries the cluster's label, by which the copier selects the heartbeats of its cluster.
 func (e *env) heartbeatOf(named, source string, kinds ...configv1alpha1.IntroducedKind) {
 	e.t.Helper()
+	e.beat(named, source, &configv1alpha1.CollectorCapabilities{Kinds: kinds, Watch: configv1alpha1.CollectorWatchSupported})
+}
+
+// beat writes the heartbeat of the Collector source of the cluster named into the hub, with what it declares; nil: it
+// declares nothing yet.
+func (e *env) beat(named, source string, declaration *configv1alpha1.CollectorCapabilities) {
+	e.t.Helper()
 	h := &fleetv1alpha1.CollectorHeartbeat{
 		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(named, source),
 			Labels: map[string]string{fleetv1alpha1.LabelCluster: named}},
-		Cluster: named, Collector: source, GraceSeconds: 300,
-		Declaration: &configv1alpha1.CollectorCapabilities{Kinds: kinds, Watch: configv1alpha1.CollectorWatchSupported},
+		Cluster: named, Collector: source, GraceSeconds: 300, Declaration: declaration,
 	}
 	var held fleetv1alpha1.CollectorHeartbeat
 	switch err := e.hub.Get(e.t.Context(), client.ObjectKeyFromObject(h), &held); {
@@ -214,6 +245,33 @@ func (e *env) heartbeatOf(named, source string, kinds ...configv1alpha1.Introduc
 	default:
 		require.NoError(e.t, err)
 	}
+}
+
+// silence deletes the heartbeat of the Collector source of the copier's cluster in the hub, and waits until the copier
+// has looked at the cluster's records again since.
+func (e *env) silence(source string) {
+	e.t.Helper()
+	gets := e.spokeSpy.gets.Load()
+	require.NoError(e.t, e.hub.Delete(e.t.Context(), &fleetv1alpha1.CollectorHeartbeat{
+		ObjectMeta: metav1.ObjectMeta{Name: fleetv1alpha1.HeartbeatName(cluster, source)}}))
+	e.looked(gets)
+}
+
+// looked waits until the copier has read a record of the spoke since it had read gets.
+func (e *env) looked(gets int64) {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool { return e.spokeSpy.gets.Load() > gets }, 30*time.Second, 10*time.Millisecond,
+		"the copier looked at no record")
+}
+
+// keepsTo requires that the copier has created want copies in the hub so far, and creates no other for a while.
+func (e *env) keepsTo(want int, why string) {
+	e.t.Helper()
+	require.Never(e.t, func() bool {
+		e.hubSpy.mu.Lock()
+		defer e.hubSpy.mu.Unlock()
+		return len(e.hubSpy.created) != want
+	}, 300*time.Millisecond, 10*time.Millisecond, why)
 }
 
 // copyOf waits for the hub's copy of the record named name.
@@ -242,8 +300,14 @@ func presence(data string) collector.Record {
 var fleetImage = configv1alpha1.IntroducedKind{Group: "vexplain.bedag.ch", Kind: imageKind, Key: "digest",
 	Scope: configv1alpha1.KindScopeFleet}
 
+// credentials is a record about a ConfigMap, a Kubernetes kind, which names its cluster on the hub.
+var credentials = collector.Record{Type: secretsType, Time: made, Data: json.RawMessage(`{}`),
+	Subject: collector.Ref{Kind: configMapKind, Namespace: teamA, Name: appConfig}}
+
+const credentialsName = "config-secrets-ceebb900e6243f3027138167f9df14fc30904d15" // the copy of credentials
+
 // asCluster is the name of the copy of image A's presence about the image of the copier's cluster, which it has when
-// no heartbeat of the cluster introduces the images as fleet-wide.
+// the heartbeats of the cluster don't introduce the images as fleet-wide.
 var asCluster = fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster),
 	Group: ptr.To("vexplain.bedag.ch"), Kind: imageKind, Name: imageA}, workloads, ptr.To(cluster))
 
@@ -282,20 +346,164 @@ func TestCopierTakesFleetKindsFromHeartbeats(t *testing.T) {
 	t.Run("another cluster's heartbeat", func(t *testing.T) {
 		e := newEnv(t)
 		e.heartbeatOf("cluster-b", workloads, fleetImage)
+		e.heartbeat(workloads)
 		e.put(workloads, presence(`{}`))
 		e.run()
 		require.Equal(t, ptr.To(cluster), e.copyOf(asCluster).Subject.Cluster)
 	})
 }
 
+// While the hub holds no heartbeat of a record's collector that says what it declares, the copier can't tell whether the
+// record's subject belongs to the cluster: a copy under the wrong subject has the hub's operations asked about it.
+func TestARecordWaitsForItsCollectorsHeartbeat(t *testing.T) {
+	t.Run("as the copier starts", func(t *testing.T) {
+		e := newEnv(t)
+		e.put(workloads, presence(`{}`))
+		e.run()
+		e.looked(0)
+		e.keepsTo(0, "no heartbeat")
+
+		gets := e.spokeSpy.gets.Load()
+		e.beat("cluster-b", workloads, &configv1alpha1.CollectorCapabilities{
+			Watch: configv1alpha1.CollectorWatchSupported, Kinds: []configv1alpha1.IntroducedKind{fleetImage}})
+		e.beat(cluster, workloads, nil)
+		e.heartbeat(configSecrets) // a change that has every record looked at again
+		e.looked(gets)
+		e.keepsTo(0, "another cluster's heartbeat, another collector's, and its own without a declaration")
+
+		e.heartbeat(workloads, fleetImage)
+		require.Nil(t, e.copyOf(imageAName).Subject.Cluster)
+		require.False(t, e.hubSpy.wasCreated(asCluster), "a copy under a name with the cluster")
+	})
+	t.Run("and is copied when it comes, though no fleet-wide kind comes with it", func(t *testing.T) {
+		e := newEnv(t)
+		e.heartbeat(workloads, fleetImage)
+		e.put(configSecrets, credentials)
+		e.run()
+		e.looked(0)
+		e.keepsTo(0, "no heartbeat")
+		e.heartbeat(configSecrets)
+		e.copyOf(credentialsName)
+	})
+}
+
+// The hub's store can be emptied while the copier runs: the heartbeats go with the copies, and come back one by one. The
+// copies are written again when the heartbeats are back, not at the next sweep.
+func TestAnEmptiedHubGetsItsCopiesBackWithTheHeartbeats(t *testing.T) {
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	e.put(workloads, presence(`{}`))
+	e.run()
+	e.copyOf(imageAName)
+
+	e.silence(workloads)
+	require.NoError(t, e.hub.DeleteAllOf(t.Context(), &fleetv1alpha1.HubEvidence{},
+		client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}))
+	e.keepsTo(1, "no heartbeat")
+
+	e.heartbeat(workloads, fleetImage)
+	require.Nil(t, e.copyOf(imageAName).Subject.Cluster)
+	require.False(t, e.hubSpy.wasCreated(asCluster), "a copy under a name with the cluster")
+}
+
+// The copier's watch can miss that the heartbeats were gone, as when they are written again before it is back.
+func TestAnEmptiedHubGetsItsCopiesBackThoughTheCopierMissedIt(t *testing.T) {
+	e := newEnv(t)
+	e.hubSpy.missesDeletes = true
+	e.heartbeat(workloads, fleetImage)
+	e.put(workloads, presence(`{}`))
+	e.run()
+	e.copyOf(imageAName)
+
+	require.NoError(t, e.hub.DeleteAllOf(t.Context(), &fleetv1alpha1.HubEvidence{},
+		client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}))
+	require.NoError(t, e.hub.DeleteAllOf(t.Context(), &fleetv1alpha1.CollectorHeartbeat{},
+		client.MatchingLabels{fleetv1alpha1.LabelCluster: cluster}))
+	e.heartbeat(workloads, fleetImage)
+	e.copyOf(imageAName)
+}
+
+// Without its collector's heartbeat, a record's copy stays as it is, and still goes with its record.
+func TestCopiesWithoutAHeartbeatStayUntilTheirRecordGoes(t *testing.T) {
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	spoke := e.put(workloads, presence(`{}`))
+	stop := e.run()
+	version := e.copyOf(imageAName).ResourceVersion
+
+	e.silence(workloads)
+	e.keepsTo(1, "the heartbeat went")
+	stop()
+	gets := e.spokeSpy.gets.Load()
+	e.run()
+	e.looked(gets)
+	e.keepsTo(1, "a start without the heartbeat")
+	require.Equal(t, version, e.copyOf(imageAName).ResourceVersion)
+
+	require.NoError(t, e.spoke.Delete(t.Context(), spoke))
+	e.gone(imageAName)
+}
+
+// Heartbeats that come while the copier lists its copies give one more listing together.
+func TestHeartbeatsThatComeTogetherGiveOneListing(t *testing.T) {
+	e := newEnv(t)
+	e.heartbeat(workloads, fleetImage)
+	e.put(workloads, presence(`{}`))
+	e.run()
+	e.copyOf(imageAName)
+
+	hang := make(chan struct{})
+	e.hubSpy.mu.Lock()
+	e.hubSpy.hangList = hang
+	e.hubSpy.mu.Unlock()
+	before := e.hubSpy.lists.Load()
+	e.heartbeat("first")
+	require.Eventually(t, func() bool { return e.hubSpy.lists.Load() == before+1 }, 10*time.Second, 10*time.Millisecond)
+	for _, source := range []string{"second", "third", "fourth", "fifth"} {
+		e.heartbeat(source)
+	}
+	require.Never(t, func() bool { return e.hubSpy.lists.Load() != before+1 }, 300*time.Millisecond, 10*time.Millisecond,
+		"two listings at once")
+	close(hang)
+	require.Eventually(t, func() bool { return e.hubSpy.lists.Load() >= before+2 }, 10*time.Second, 10*time.Millisecond)
+	// On a slow machine a heartbeat can still come after the first listing, and give a third.
+	require.Never(t, func() bool { return e.hubSpy.lists.Load() > before+3 }, 300*time.Millisecond, 10*time.Millisecond)
+}
+
+// A copy that is written while the copier lists its copies is missing from the list. When the kinds change with it, the
+// copy has the wrong subject, and goes at the next sweep, though the right one is there too.
+func TestACopyWrittenDuringAListingGoesWhenItsSubjectIsWrong(t *testing.T) {
+	e := newEnv(t)
+	e.sweep = time.Second
+	hangCreate, hangList := make(chan struct{}), make(chan struct{})
+	e.hubSpy.hang = hangCreate
+	e.heartbeat(workloads)
+	e.put(workloads, presence(`{}`))
+	e.run()
+	require.Eventually(t, func() bool { return e.hubSpy.wasCreated(asCluster) }, 10*time.Second, 10*time.Millisecond)
+
+	lists := e.hubSpy.lists.Load()
+	e.hubSpy.mu.Lock()
+	e.hubSpy.hangList = hangList
+	e.hubSpy.mu.Unlock()
+	e.heartbeat(workloads, fleetImage)
+	require.Eventually(t, func() bool { return e.hubSpy.lists.Load() > lists }, 10*time.Second, 10*time.Millisecond)
+	close(hangCreate)
+	e.copyOf(asCluster)
+	e.keepsTo(1, "the listing hangs")
+	close(hangList)
+
+	e.copyOf(imageAName)
+	e.gone(asCluster)
+}
+
 func TestASubjectOfAKubernetesKindNamesItsCluster(t *testing.T) {
 	e := newEnv(t)
-	e.heartbeat("config-secrets", fleetImage)
-	e.put("config-secrets", collector.Record{Type: secretsType, Time: made, Data: json.RawMessage(`{}`),
-		Subject: collector.Ref{Kind: configMapKind, Namespace: teamA, Name: appConfig}})
+	e.heartbeat(configSecrets, fleetImage)
+	e.put(configSecrets, credentials)
 	e.run()
 
-	got := e.copyOf("config-secrets-ceebb900e6243f3027138167f9df14fc30904d15")
+	got := e.copyOf(credentialsName)
 	require.Equal(t, fleetv1alpha1.ObjectRef{Cluster: ptr.To(cluster), Kind: configMapKind, Namespace: ptr.To(teamA),
 		Name: appConfig}, got.Subject)
 }
@@ -502,8 +710,8 @@ func recv(t *testing.T, ch <-chan string) string {
 }
 
 // The copier is up to date once it has heard of the cluster's records and nothing of them is left to copy. A write
-// that hangs, or that the hub fails again and again, holds the time, though other records go through; a record that
-// the hub refuses for good doesn't.
+// that hangs, or that the hub fails again and again, and a record that waits for its collector's heartbeat hold the
+// time, though other records go through; a record that the hub refuses for good doesn't.
 func TestTheCopierIsUpToDateOnceNothingIsLeftToCopy(t *testing.T) {
 	imageBName := fleetv1alpha1.EvidenceName(presenceType, fleetv1alpha1.ObjectRef{Group: ptr.To("vexplain.bedag.ch"),
 		Kind: imageKind, Name: imageB}, workloads, ptr.To(cluster))
@@ -536,10 +744,10 @@ func TestTheCopierIsUpToDateOnceNothingIsLeftToCopy(t *testing.T) {
 		e.put(workloads, other)
 		require.Eventually(t, func() bool { return e.hubSpy.wasCreated(imageBName) }, 10*time.Second, 10*time.Millisecond)
 	}
-	// stands puts a record about image B into the spoke, waits until the copier tries to copy it, and has another
+	// stands puts a record into the spoke with put, which waits until the copier has looked at it, and has another
 	// record go through; the time stays from before.
-	stands := func(t *testing.T, e *env) time.Time {
-		putB(t, e)
+	stands := func(t *testing.T, e *env, put func(*testing.T, *env)) time.Time {
+		put(t, e)
 		before := changeA(t, e, "1")
 		stood := e.copier.UpToDate()
 		require.True(t, stood.Before(before), "%v isn't before %v", stood, before)
@@ -563,7 +771,7 @@ func TestTheCopierIsUpToDateOnceNothingIsLeftToCopy(t *testing.T) {
 		e := through(t)
 		hang := make(chan struct{})
 		set(e, nil, hang)
-		stands(t, e)
+		stands(t, e, putB)
 		close(hang)
 		e.copyOf(imageBName)
 		moves(t, e)
@@ -571,9 +779,20 @@ func TestTheCopierIsUpToDateOnceNothingIsLeftToCopy(t *testing.T) {
 	t.Run("a write that fails", func(t *testing.T) {
 		e := through(t)
 		set(e, apierrors.NewInternalError(errors.New("the hub broke")), nil)
-		stands(t, e)
+		stands(t, e, putB)
 		set(e, nil, nil)
 		e.copyOf(imageBName)
+		moves(t, e)
+	})
+	t.Run("a record without its collector's heartbeat", func(t *testing.T) {
+		e := through(t)
+		stands(t, e, func(_ *testing.T, e *env) {
+			gets := e.spokeSpy.gets.Load()
+			e.put(configSecrets, credentials)
+			e.looked(gets)
+		})
+		e.heartbeat(configSecrets)
+		e.copyOf(credentialsName)
 		moves(t, e)
 	})
 	t.Run("a record that the hub refuses for good", func(t *testing.T) {

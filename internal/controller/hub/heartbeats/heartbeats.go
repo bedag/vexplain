@@ -17,6 +17,7 @@ limitations under the License.
 package heartbeats
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -47,6 +48,10 @@ import (
 // sweepRetry is how long the start-up sweep waits before it tries again, while the hub API server doesn't answer.
 const sweepRetry = 10 * time.Second
 
+// defaultResync is how often every Collector is looked at though it didn't change. The status of one that isn't Ready can
+// stay as it is for days, and without this, the hub would hold no heartbeat of it from when its store was emptied.
+const defaultResync = 10 * time.Minute
+
 // Options are what a Writer needs.
 type Options struct {
 	Collectors client.WithWatch // the cluster's Collectors, listed and watched
@@ -64,6 +69,9 @@ type Options struct {
 	Note func(cluster, name string, c *configv1alpha1.Collector)
 	// Queue is the work queue's name, which tells the writers' metrics apart.
 	Queue string
+	// Resync is how often it writes each heartbeat that differs or is missing, though its Collector didn't change; 0:
+	// 10 minutes.
+	Resync time.Duration
 }
 
 // Writer writes a CollectorHeartbeat for each Collector of a cluster that has its Role: its status, with the grace and
@@ -76,6 +84,7 @@ type Writer struct {
 
 // New returns a Writer of opts.
 func New(opts Options) *Writer {
+	opts.Resync = cmp.Or(opts.Resync, defaultResync)
 	return &Writer{opts: opts, queue: workqueue.NewTypedRateLimitingQueueWithConfig(
 		workqueue.DefaultTypedControllerRateLimiter[string](),
 		workqueue.TypedRateLimitingQueueConfig[string]{Name: opts.Queue})}
@@ -85,14 +94,14 @@ func New(opts Options) *Writer {
 func (w *Writer) NeedLeaderElection() bool { return true }
 
 // Start queues each Collector on every change of it, its status included, since each renewal of a stream is one, and
-// writes them one at a time. Once the informer holds the Collectors it sweeps, until the hub API server answers. It
-// returns nil when ctx ends.
+// every Resync, and writes them one at a time. Once the informer holds the Collectors it sweeps, until the hub API
+// server answers. It returns nil when ctx ends.
 func (w *Writer) Start(ctx context.Context) error {
 	ctx = logf.IntoContext(ctx, logf.FromContext(ctx).WithName("collector-heartbeats"))
 	var running sync.WaitGroup
 	defer running.Wait()
 	defer w.queue.ShutDown()
-	informer := cache.NewSharedIndexInformer(w.listWatch(), &configv1alpha1.Collector{}, 0, cache.Indexers{})
+	informer := cache.NewSharedIndexInformer(w.listWatch(), &configv1alpha1.Collector{}, w.opts.Resync, cache.Indexers{})
 	enqueue := func(obj any) {
 		if c, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 			obj = c.Obj

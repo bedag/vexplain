@@ -392,7 +392,10 @@ open finding or an error, never as a false pass.
 
 - **Kinds:** a collector may introduce a subject kind that isn't a Kubernetes object, with its group and kind, what
   its key is, and its scope: `Fleet`, the default, or `Cluster` (data plane, section 2.2). Kubernetes kinds are
-  subjects as they are.
+  subjects as they are. A Spoke-role collector introduces every such kind that its records are about, also one that
+  another collector introduces, declared alike: the hub copies a record once it holds the heartbeat of the record's own
+  collector ([remote spokes](remote-spokes.md), section 6), so that heartbeat has to say whether the subject belongs to
+  the cluster.
 - **Types:** for each type it produces, a collector declares its subject kinds, one or more when its facts take one
   shape about each, such as exposure about every kind of workload, the resource kinds, the schema in JSON
   Schema 2020-12, as today's schemas are, and the maximum age (0: current until replaced).

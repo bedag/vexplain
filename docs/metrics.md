@@ -102,7 +102,7 @@ that is longer ago than the table says. A part that has nothing to do is up to d
 | `part` | Up to date when | Look after | Labels |
 |---|---|---|---|
 | `collector` | the collector last gave a sign of life, as its heartbeat says. A time from before the hub's leader began is told as the start of the leader, so that a replica that waited as the standby does not tell days of age | 15 minutes | `cluster`; `name` |
-| `evidence` | the hub had last heard from the cluster, of its evidence and of its Namespaces, by a list, a change or the bookmark that an API server sends every minute, and nothing of its evidence was left to copy. A cluster whose list of its Namespaces is refused falls behind, though its records are copied | 15 minutes | `cluster` |
+| `evidence` | the hub had last heard from the cluster, of its evidence and of its Namespaces, by a list, a change or the bookmark that an API server sends every minute, and nothing of its evidence was left to copy, or waited for the heartbeat of its collector. A cluster whose list of its Namespaces is refused falls behind, though its records are copied | 15 minutes | `cluster` |
 | `reports` | the hub had last written into a cluster's reports all that its results say, as of the start of that comparison, or had looked at them and found nothing to write while no change of the results waited. A report that the cluster refuses for good, as too large or invalid, or that waits for a namespace that is gone or ending, holds nothing up, while a write that fails otherwise, a list of the reports that fails and a list of the results that hangs hold the time | 15 minutes | `cluster` |
 | `rows` | the hub API server's rows held every record of the hub's evidence: the time of the scrape while none waits, else when the record that has waited longest began to wait. It starts with the API server, and stands while the rows' file is not open | 15 minutes | none |
 | `results` | no record was last left to index and no subject to judge. The part has no series until the hub has loaded its records | 1 hour | none |
@@ -147,6 +147,20 @@ kubectl --context <cluster> get collectors
 A Spoke or a Collector that isn't Ready is told by [VexplainNotReady](#vexplainnotready) and not here, so a cluster
 that is shut down alerts once. If the cluster is fine, the part that the text names is the one that hangs. The table
 above says what each part waits for.
+
+If the evidence is out of date and the log says `Not copying a collector's records until the hub holds its heartbeat`,
+the cluster holds records of the collector that the line names, and the hub has no heartbeat of it with what it
+declares. Look whether that Collector exists:
+
+```sh
+kubectl --context <cluster> get collectors
+kubectl get collectorheartbeats
+```
+
+- **The Collector is there:** the log says why its heartbeat isn't written, or the Collector's status why it declares
+  nothing yet.
+- **It is missing:** install it again, or delete the records, which are left over or were written by hand. The label
+  `cluster.vexplain.bedag.ch/source` of the cluster's `spokeevidences` names their collector.
 
 ### VexplainHubBehind
 

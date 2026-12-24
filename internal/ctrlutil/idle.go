@@ -23,14 +23,14 @@ import (
 	"k8s.io/client-go/util/workqueue"
 )
 
-// IdleQueue is a rate-limited queue that knows when it was last empty: nothing waited, nothing was worked on, and
-// nothing that had failed was still to be tried again. What comes back later by AddAfter doesn't wait.
+// IdleQueue is a rate-limited queue that knows when it was last empty: nothing waited, nothing was worked on, nothing
+// that had failed was still to be tried again, and nothing was held. What comes back later by AddAfter doesn't wait.
 type IdleQueue[T comparable] struct {
 	workqueue.TypedRateLimitingInterface[T]
 
 	mu     sync.Mutex
 	left   int            // the rounds of items that wait or are worked on
-	failed map[T]struct{} // what failed, until it is forgotten
+	failed map[T]struct{} // what failed or is held, until it is forgotten
 	empty  time.Time      // when the queue was last seen empty
 }
 
@@ -65,7 +65,12 @@ func (q *IdleQueue[T]) AddRateLimited(item T) {
 	q.TypedRateLimitingInterface.AddRateLimited(item)
 }
 
-// Forget drops item from what failed, and from the rate limiter.
+// Hold holds item as failed until it is forgotten, and leaves it to the caller to add it again once it can pass.
+func (q *IdleQueue[T]) Hold(item T) {
+	q.change(func() { q.failed[item] = struct{}{} })
+}
+
+// Forget drops item from what failed or is held, and from the rate limiter.
 func (q *IdleQueue[T]) Forget(item T) {
 	q.change(func() { delete(q.failed, item) })
 	q.TypedRateLimitingInterface.Forget(item)

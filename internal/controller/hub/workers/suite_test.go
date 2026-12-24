@@ -229,7 +229,8 @@ type testCluster struct {
 	failing atomic.Bool
 }
 
-// newCluster starts the spoke API server of a cluster named after prefix, and has Connect reach it.
+// newCluster starts the spoke API server of a cluster named after prefix, and has Connect reach it. The hub holds the
+// heartbeat of its workloads collector, whose records put writes, and without which the copier would copy none.
 func newCluster(prefix string) *testCluster {
 	GinkgoHelper()
 	spoke, err := spokeClient(servertest.Start(suiteT, server.ModeSpoke,
@@ -239,6 +240,7 @@ func newCluster(prefix string) *testCluster {
 	connector.set(c.name, func() (remote.Clients, error) {
 		return remote.Clients{Kube: kube, Cluster: &trackedCluster{WithWatch: spoke, c: c}, Discovery: kubeDiscovery}, nil
 	})
+	fleetImages(c.name)
 	return c
 }
 
