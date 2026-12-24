@@ -31,8 +31,9 @@ spec:
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: known-exploited                    # a guard: holds a vulnerability open that is known to be exploited
+  name: known-exploited
 spec:
+  description: A guard. Holds a vulnerability open that is known to be exploited.
   condition: finding.knownExploited
   outcomeExpression: "'Warn'"
   messageExpression: "finding.vulnerabilityID + ' is known to be exploited'"
@@ -40,8 +41,9 @@ spec:
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: fix-available                      # fails a vulnerability that a version of its package fixes
+  name: fix-available
 spec:
+  description: Fails a vulnerability that a version of its package fixes.
   condition: "finding.fixState == 'fixed'"
   outcomeExpression: "'Fail'"
   messageExpression: >-
@@ -53,13 +55,15 @@ spec:
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: vulnerability-facts                # a note: adds what the source says of each vulnerability, settles nothing
+  name: vulnerability-facts
 spec:
+  description: A note. Adds what the source says of each vulnerability, and settles nothing.
   # dyn(finding) lets the note compile over the schema of a collector from before knownExploitedSince, which then
   # gives no day.
   condition: "true"
   propertiesExpression: >-
-    {'severity': has(finding.severity) && finding.severity != '' ? string(finding.severity) : 'Unknown',
+    {'package': finding.packageName + (has(finding.packageVersion) ? ' ' + finding.packageVersion : ''),
+     'severity': has(finding.severity) && finding.severity != '' ? string(finding.severity) : 'Unknown',
      'epss-permille': has(finding.epssPermille) ? string(finding.epssPermille) : 'unknown',
      'fix-state': has(finding.fixState) && finding.fixState != '' ? string(finding.fixState) : 'unknown',
      'known-exploited': has(finding.knownExploited) ? (finding.knownExploited ? 'true' : 'false') : 'unknown',
@@ -68,8 +72,9 @@ spec:
 apiVersion: config.vexplain.bedag.ch/v1alpha1
 kind: Rule
 metadata:
-  name: low-severity-no-fix                # skips a low or negligible vulnerability with no fix, unless it is exploited
+  name: low-severity-no-fix
 spec:
+  description: Skips a low or negligible vulnerability with no fix, unless it is known to be exploited.
   condition: >-
     has(finding.severity) && finding.severity in ['Low', 'Negligible'] &&
     has(finding.fixState) && finding.fixState in ['not-fixed', 'wont-fix'] &&
@@ -83,7 +88,9 @@ kind: Rule
 metadata:
   name: urgency-not-exposed                # a note: no outcome, it settles nothing
 spec:
-  description: Nothing outside the cluster reaches the workload.
+  description: >-
+    Nothing outside the cluster reaches the workload. OutOfCycle for a vulnerability that is known to be exploited,
+    else Scheduled.
   inputs:
   - {name: exposure, type: ch.bedag.vexplain.exposure.v1alpha1}
   condition: "!exposure.external.exposed"
@@ -94,7 +101,11 @@ kind: Rule
 metadata:
   name: urgency                            # a note: needs no evidence but the finding, and assumes the worst
 spec:
-  description: SSVC's table for whoever applies patches, as if something outside the cluster reached the workload.
+  description: >-
+    For a workload that something outside the cluster reaches, or may reach, as urgencyMissingEvidence then says.
+    Immediate: known to be exploited, and an attack can be automated. OutOfCycle: known to be exploited, or an EPSS of
+    10 % or more where an attack can be automated. Else Scheduled. An attack counts as automatable where a CVSS says
+    AU:Y, or AV:N, AC:L, PR:N and UI:N, and where there is no CVSS of version 3 or 4.
   variables:
   - name: likely                           # an EPSS of 10 % or more
     expression: has(finding.epssPermille) && finding.epssPermille >= 100

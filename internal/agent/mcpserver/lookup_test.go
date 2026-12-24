@@ -126,12 +126,14 @@ func inForce(status metav1.ConditionStatus, reason string) metav1.Condition {
 type lookup struct {
 	Value     string `json:"value"`
 	Playbooks []struct {
-		Playbook   string           `json:"playbook"`
-		Field      string           `json:"field"`
-		Evidence   string           `json:"evidence"`
-		Groups     []map[string]any `json:"groups"`
-		GroupsLeft int              `json:"groupsLeft"`
-		CannotTell map[string]any   `json:"cannotTell"`
+		Playbook         string           `json:"playbook"`
+		Field            string           `json:"field"`
+		Evidence         string           `json:"evidence"`
+		RuleDescriptions map[string]any   `json:"ruleDescriptions"`
+		Groups           []map[string]any `json:"groups"`
+		GroupsLeft       int              `json:"groupsLeft"`
+		DetailsLeft      int              `json:"detailsLeft"`
+		CannotTell       map[string]any   `json:"cannotTell"`
 	} `json:"playbooks"`
 	Note string `json:"note"`
 }
@@ -382,23 +384,6 @@ func TestFindCasesNeedsTheRightToListResults(t *testing.T) {
 	}
 }
 
-func TestNoPropertyReachesTheAnswer(t *testing.T) {
-	const owner, ownerProperty, ruleThatRated = "team-a", "owner", "exposed-and-fixable"
-	s := persons(t, func(c *mcpservertest.Setup) {
-		c.Objects = append(c.Objects, found(mcpservertest.Playbook, "sha256:dd44", keyOf("CVE-2026-0004"),
-			fleetv1alpha1.OutcomeWarn, "web", map[string]string{ownerProperty: owner,
-				fleetv1alpha1.PropertyUrgency: string(configv1alpha1.RuleUrgencyImmediate), fleetv1alpha1.PropertyUrgencyRule: ruleThatRated}))
-	})
-	grant(t, user(t), lookupRights...)
-
-	got, text := lookUp(t, s, map[string]any{argValue: "CVE-2026-0004"})
-	require.Equal(t, map[string]any{"Immediate": float64(1)}, got.Playbooks[0].Groups[0]["needsAction"],
-		"the urgency is counted")
-	for _, hidden := range []string{ownerProperty, owner, keyUrgency, ruleThatRated} {
-		require.NotContains(t, text, hidden)
-	}
-}
-
 // An image is named by what its presence record calls it, quoted, beside its digest, which get_evidence takes.
 func TestAnImageIsNamedByItsReference(t *testing.T) {
 	const reference = "artifacts.example/shop:1.0"
@@ -493,12 +478,14 @@ func TestFindCasesFitsItsGroups(t *testing.T) {
 type needsAction struct {
 	Value     *string `json:"value"`
 	Playbooks []struct {
-		Playbook   string           `json:"playbook"`
-		Field      string           `json:"field"`
-		Groups     []map[string]any `json:"groups"`
-		GroupsLeft int              `json:"groupsLeft"`
-		Cut        bool             `json:"cut"`
-		CannotTell map[string]any   `json:"cannotTell"`
+		Playbook         string           `json:"playbook"`
+		Field            string           `json:"field"`
+		RuleDescriptions map[string]any   `json:"ruleDescriptions"`
+		Groups           []map[string]any `json:"groups"`
+		GroupsLeft       int              `json:"groupsLeft"`
+		DetailsLeft      int              `json:"detailsLeft"`
+		Cut              bool             `json:"cut"`
+		CannotTell       map[string]any   `json:"cannotTell"`
 	} `json:"playbooks"`
 	Note string `json:"note"`
 }
@@ -522,7 +509,7 @@ func urgent(urgency configv1alpha1.RuleUrgency, rule string, more map[string]str
 }
 
 func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
-	const rated, owner = "exposed-and-fixable", "team-a"
+	const rated = "exposed-and-fixable"
 	s := persons(t, func(c *mcpservertest.Setup) {
 		out, now := configv1alpha1.RuleUrgencyOutOfCycle, configv1alpha1.RuleUrgencyImmediate
 		c.Objects = append(c.Objects,
@@ -530,7 +517,7 @@ func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
 			found(mcpservertest.Playbook, "sha256:0001", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeWarn, "web",
 				urgent(out, "base-image", nil)),
 			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeFail, "web",
-				urgent(now, rated, map[string]string{"owner": owner})),
+				urgent(now, rated, nil)),
 			found(mcpservertest.Playbook, "sha256:0002", keyOf("CVE-2026-0002"), fleetv1alpha1.OutcomeFail, "api",
 				urgent(now, "reachable", nil)),
 			// 0003's urgency is assumed, since evidence that an earlier rule wanted was missing.
@@ -548,6 +535,10 @@ func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
 	entry := got.Playbooks[0]
 	require.Equal(t, mcpservertest.Playbook, entry.Playbook)
 	require.Equal(t, vulnerabilityID, entry.Field)
+	for _, g := range entry.Groups {
+		require.Contains(t, g, "properties")
+		delete(g, "properties") // which the tests of the texts look at
+	}
 	require.Equal(t, []map[string]any{
 		{argValue: map[string]any{quotedKey: "CVE-2026-0002"}, keyUrgency: immediate, keyRules: []any{rated, "reachable"},
 			keyResources: float64(2), keyCases: float64(1)},
@@ -558,9 +549,7 @@ func TestWithoutAValueComesWhatNeedsAction(t *testing.T) {
 	}, entry.Groups, "Immediate first, and each group says its rules and whether the urgency is assumed")
 	require.False(t, entry.Cut)
 	require.Contains(t, entry.CannotTell, "notReady", "cannotTell stands beside the playbook")
-	for _, hidden := range []string{owner, "x.v1", "urgencyMissingEvidence", "CVE-2026-0005"} {
-		require.NotContains(t, text, hidden)
-	}
+	require.NotContains(t, text, "CVE-2026-0005")
 }
 
 func TestAnEmptyListBesideAPlaybookThatIsntReady(t *testing.T) {

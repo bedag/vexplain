@@ -27,7 +27,7 @@ import (
 )
 
 // ContractVersion is the version of the contract. A change of core.md needs a new version.
-const ContractVersion = "v9"
+const ContractVersion = "v10"
 
 // StepMaxTokens is the most that the model may answer in one step of a case: the max_tokens of each request with
 // tools.

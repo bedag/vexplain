@@ -115,7 +115,7 @@ func RunOver(text string) (ended, over bool) {
 // its deadline. Any other call gets an error, and nothing has been written. The caller is checked first, against the
 // AgentProfile that the case was handed out to, which the Assessment's status names: only the case's runner learns
 // how the case stands, and a playbook that is edited during a run hands the run to nobody else. The runner of an
-// Interactive profile's case is the person whose agent took it, who must still hold both rights that taking it took.
+// Interactive profile's case is the person whose agent took it, who must still hold each right that taking it took.
 func (s *Server) gate(ctx context.Context, who identity.Caller, handle string) (*run, error) {
 	name, _, attempt, err := cases.ParseHandle(handle)
 	if err != nil {

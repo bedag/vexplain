@@ -497,11 +497,12 @@ func (s *Server) planStart(ctx context.Context, args startArgs, namespace string
 	}
 	if len(planned.investigations) == 0 {
 		nothing := nothingStarted{Note: nothingOpen, NotStarted: skipped}
+		around, _ := json.Marshal(nothing)
 		if byValue != nil {
-			fitAnswer(byValue)
+			fitAnswer(byValue, len(around))
 			nothing.Lookup = *byValue
 		} else {
-			fitAnswer(needed)
+			fitAnswer(needed, len(around))
 			nothing.Lookup = *needed
 		}
 		return plannedStart{}, nothing, nil
