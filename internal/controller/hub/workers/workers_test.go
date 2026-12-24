@@ -192,7 +192,6 @@ var _ = Describe("The workers of the Spokes", func() {
 	It("keeps two clusters' copies of one image apart, and deleting one Spoke leaves the other's", func() {
 		b, c := newCluster("cluster-b"), newCluster("cluster-c")
 		for _, cluster := range []*testCluster{b, c} {
-			fleetImages(cluster.name)
 			newSpoke(cluster.name)
 			ready(cluster.name)
 		}

@@ -111,6 +111,26 @@ func TestAnItemThatFailsStopsTheTime(t *testing.T) {
 	})
 }
 
+func TestAHeldItemStopsTheTimeUntilItPasses(t *testing.T) {
+	bubble(t, func(t *testing.T, q *ctrlutil.IdleQueue[string]) {
+		start := time.Now()
+		q.Add("x")
+		item, _ := q.Get()
+		q.Hold(item)
+		q.Done(item)
+		rounds := 0
+		go work(q, passing(func() { rounds++ }))
+		time.Sleep(24 * time.Hour)
+		at(t, q, start, "held")
+		if rounds != 0 {
+			t.Fatalf("a held item came back %d times by itself", rounds)
+		}
+		q.Add("x")
+		synctest.Wait()
+		at(t, q, time.Now(), "passes")
+	})
+}
+
 func TestABusyQueueIsEmptyNowAndThen(t *testing.T) {
 	bubble(t, func(t *testing.T, q *ctrlutil.IdleQueue[string]) {
 		go work(q, passing(func() { time.Sleep(2 * time.Second) }))

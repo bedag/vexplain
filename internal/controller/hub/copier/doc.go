@@ -15,5 +15,6 @@ limitations under the License.
 */
 
 // Package copier keeps the hub API server's copy of a cluster's evidence equal to the records that the cluster's spoke
-// API server holds, where the hub's engine reads them. Each Spoke's set of workers runs a copier of its cluster.
+// API server holds, where the hub's engine reads them. Each Spoke's set of workers runs a copier of its cluster. A record
+// waits until the hub holds the heartbeat of its collector, which says which kinds of subject belong to no cluster.
 package copier

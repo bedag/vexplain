@@ -289,11 +289,15 @@ sequenceDiagram
   `<cluster>.<collector>` and labelled with its cluster and its role, `fleet.vexplain.bedag.ch/role`: the declaration,
   with the maximum ages after `spec.produces`, the grace, the feeds and the streams. The hub's manager writes those of
   its own Collectors of the role `Hub`, and each Ready `Spoke`'s set of workers those of its cluster's Collectors of the
-  role `Spoke`. It writes one again at each change of the Collector's status, and deletes it with the Collector, or
-  with the `Spoke`. The hub's
+  role `Spoke`. It writes one again at each change of the Collector's status, or within 10 minutes when the hub has lost
+  it, and deletes it with the Collector, or with the `Spoke`. The hub's
   catalog reads the declarations there, so a collector without a stream, such as the scanner, has one too, renewed while
   it is Ready. `kubectl get collectorheartbeats` on the hub shows each one's streams, whether they are available, and
   when they were renewed.
+- **The hub copies no record of a cluster before it holds the heartbeat of the record's collector** with its
+  declaration, available or not. A record that no Collector stands behind, such as one written by hand, is never
+  copied, and the hub counts the cluster's evidence as out of date until the record is deleted
+  ([metrics](metrics.md#vexplainoutofdate)).
 
 ## Operations
 
@@ -410,7 +414,12 @@ What the collectors declare reaches the hub as their heartbeats, and becomes the
   differently, the kind is in conflict: each Collector reports `Conflicted` with `TypeConflict`, and no playbook whose
   subject is the kind is Ready until the conflict ends. The built-in `vexplain.bedag.ch/Image` is the workloads
   collector's: its key is `digest of the image that runs`, and its scope `Fleet`. A collector that only reads images,
-  as the scanner does, introduces nothing.
+  as the scanner does, introduces nothing, with one exception, the next point.
+- **A collector of the role `Spoke` introduces every kind that its records are about** and that isn't a Kubernetes
+  object, also one that another collector introduces, declared alike. The hub copies a cluster's records once it holds
+  their collector's heartbeat with its declaration, and doesn't wait for another collector's. Until it knows from some
+  heartbeat of the cluster that a kind is `Fleet`-wide, it takes a subject of that kind for the cluster's own, and asks
+  the operations about a subject that doesn't exist, whose answers stay for a day.
 
 ### Types
 

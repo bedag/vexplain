@@ -348,6 +348,7 @@ var _ = Describe("Phase 3: collectors", Ordered, func() {
 
 		By("playing a collector that finds an exploited vulnerability in an image that both run")
 		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
+			Kinds:    []configv1alpha1.IntroducedKind{reportsImageKind},
 			Produces: []configv1alpha1.ProducedType{declaring(findingsType, groupKind("vexplain.bedag.ch", "Image"))}})
 		found := record(findingsType, image, map[string]any{vulnerabilities: []any{map[string]any{
 			reportsVulnerabilityID: exploitedCVE, reportsPackageID: exploitedPackage, "knownExploited": true,

@@ -147,6 +147,11 @@ stateDiagram-v2
 - **The set:** the copier, the heartbeat writer of the cluster's Spoke-role Collectors, the report builder and the
   Namespace watch, each with its own watches, queues and goroutines, reaching the cluster only through its Spoke's
   clients ([0026](../decisions/0026-workers-per-spoke.md)).
+- **The copier waits for the heartbeats:** it copies a record once the hub holds the heartbeat of the record's collector
+  with its declaration, available or not, since only the heartbeats say which kinds are `Fleet`-wide. Until then it
+  leaves the record and its copies as they are, and the cluster's evidence doesn't count as up to date. This matters
+  when a cluster joins, when a collector is installed, and when the hub's store was emptied while the hub runs. A copy
+  whose record is gone goes all the same.
 - **A workers controller** reconciles Spokes on the hub's leader: it adds the finalizer, starts a set when its Spoke is
   Ready, stops it when it isn't, starts it again when the token is renewed, and on deletion stops it and cleans up.
 - **Clean-up:** the reports the hub wrote into the cluster, while it can reach it, then the cluster's copies and

@@ -53,7 +53,7 @@ has nothing to do is up to date all the time, so a quiet fleet raises no alert.
 | What gets old | `part` | It was last up to date when | Told after |
 |---|---|---|---|
 | A collector | `collector` | it last gave a sign of life, as its heartbeat says | 15 minutes |
-| What the hub reads of a cluster | `evidence` | the hub had heard from the cluster, and nothing of its evidence was left to copy | 15 minutes |
+| What the hub reads of a cluster | `evidence` | the hub had heard from the cluster, and nothing of its evidence was left to copy, or waited for its collector's heartbeat | 15 minutes |
 | A cluster's reports | `reports` | the hub had looked at them, and nothing was left to write | 15 minutes |
 | The rows of the fleet view | `rows` | they held every record | 15 minutes |
 | The results | `results` | no subject was left to judge | 1 hour |

@@ -1,7 +1,8 @@
 # 0026 The hub runs a set of workers per Spoke, while the Spoke is Ready
 
 - **Status:** Accepted on 2026-12-11, from the owner's remote-spokes design session; what tells of a worker that is
-  stuck rewritten on 2026-12-17, from the owner's design session on metrics.
+  stuck rewritten on 2026-12-17, from the owner's design session on metrics; the copier's wait for the heartbeats added
+  on 2026-12-24.
 - **Design:** [architecture](../design/architecture.md), section 5; [data plane](../design/data-plane.md), sections
   4.1, 6.4, 6.6, 6.7 and 7.2.
 
@@ -12,6 +13,9 @@
   builder, which writes the cluster's reports; and the Namespace watch, which gives the cluster's namespace labels.
   Each set has its own watches, queues and goroutines, and reaches its cluster only through that Spoke's clients
   ([0024](0024-reach-through-kube-apiserver.md)).
+- **The copier copies a record once the hub holds the heartbeat of its collector,** with its declaration, and leaves the
+  record and its copies as they are until then. Only the heartbeats say which kinds of subject belong to no cluster, and
+  a copy under the wrong subject has the hub's operations ask about something that doesn't exist.
 - **A set runs only while its Spoke is `Ready`.** A workers controller starts a Spoke's set when it turns Ready, stops
   it when it isn't, for any reason, and starts it again with a renewed token. A stopped set reads and writes nothing
   of its cluster, so its heartbeats stop renewing and its records go stale once each collector's grace has passed: a

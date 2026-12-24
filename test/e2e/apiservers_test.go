@@ -237,7 +237,11 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		// gzip, whose request carries the gzipped data in base64, a third larger; and plain data of the size that a
 		// request took before records were gzipped, which only an admin writes now. The suite's end checks that neither
 		// server restarted, out of memory or otherwise. The spoke's records come first, so that the copier brings them into
-		// the hub while the hub's own large records are written: the hub's budget of write bytes takes them in turn.
+		// the hub while the hub's own large records are written: the hub's budget of write bytes takes them in turn. It
+		// copies them while the hub holds a heartbeat of their collector, which the suite plays.
+		DeferCleanup(standInGone, e2eSource, hubCluster)
+		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind}})
 		for _, r := range []struct {
 			server   apiServer
 			name     string
@@ -283,7 +287,11 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 	It("shows each record's type, subject, source, coverage and age, and on the hub its cluster", func() {
 		// One record, written into the spoke API server of the hub's own cluster, which the copier copies into the hub
 		// under that cluster: the hub's record of a cluster is a copy, as the copier deletes any other. The cleanups run
-		// in reverse, so that the record goes before its copy.
+		// in reverse, so that the record goes before its copy, and both before the heartbeat of the collector that the
+		// suite plays, without which the copier copies nothing of it.
+		DeferCleanup(standInGone, e2eSource, hubCluster)
+		standIn(e2eSource, hubCluster, configv1alpha1.CollectorCapabilities{
+			Kinds: []configv1alpha1.IntroducedKind{reportsImageKind}})
 		copied := map[string]any{"cluster": hubCluster}
 		DeferCleanup(kubectl, "", "delete", "--ignore-not-found", hubServer.evidences,
 			evidenceNameOf(hubServer.groupVersion, "e2e-shown", copied))
@@ -310,8 +318,8 @@ var _ = Describe("Phase 2: the API servers", Ordered, func() {
 		} {
 			By("reading the record in " + tc.server.deployment + " with kubectl get")
 			name := evidenceNameOf(tc.server.groupVersion, "e2e-shown", tc.fields)
-			// The copy is there once the copier has taken the image for a kind that belongs to no cluster, as the
-			// heartbeat of the workloads collector declares it.
+			// The copy is there once the copier has read the heartbeat, which declares the image as a kind that
+			// belongs to no cluster.
 			Eventually(func(g Gomega) {
 				out, err := kubectl("", "get", tc.server.evidences, name)
 				g.Expect(err).NotTo(HaveOccurred(), out)
