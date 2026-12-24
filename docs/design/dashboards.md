@@ -69,9 +69,10 @@ and clusters whose findings are off its list.
 | **Which images run where** | What the hub knows of each type, each image with its SBOM or the lack of one, where an image runs | Namespace | 3 lists, and the namespaces |
 | **Health** | What is Ready, when each part was last up to date, the counts, what fires | – | none: Prometheus alone |
 
-They link to each other: a vulnerability on the start page opens its dashboard, a package there opens the package's,
-and an image opens where it runs. **[call]** Five dashboards and not one with collapsed rows, since a dashboard runs
-the queries of every row that is open, and each question gets an address that can be shared.
+They link to each other: a vulnerability on the start page opens its dashboard, a package there opens the package's, and
+an image opens where it runs. A link keeps the data sources, and what the dropdowns that both pages have say. **[call]**
+Five dashboards and not one with collapsed rows, since a dashboard runs the queries of every row that is open, and each
+question gets an address that can be shared.
 
 **The dropdowns** narrow a page on the hub, as the owner decided:
 
@@ -82,9 +83,10 @@ the queries of every row that is open, and each question gets an address that ca
   of the workloads in the presence rows, one request when the page opens, which took a quarter of a second for the
   mock fleet on kind. A whole answer of rows ends at the bound, about 4,000 workloads; a fleet with more gets no values,
   and its pages stay on All.
-- **Cluster** narrows the results by `fleet.vexplain.bedag.ch/cluster=<name>`. Its values are the Spokes that
-  Prometheus knows of over the page's time range, `label_values(vexplain_ready{kind="Spoke"}, cluster)`, so a Spoke
-  that is gone stays among them for that long, and narrows the page to none.
+- **Cluster** narrows the results by `fleet.vexplain.bedag.ch/cluster=<name>`, and the rows by
+  `resource.cluster=<name>`, as Namespace does. Its values are the Spokes that Prometheus knows of over the page's time
+  range, `label_values(vexplain_ready{kind="Spoke"}, cluster)`, so a Spoke that is gone stays among them for that long,
+  and narrows the page to none.
 - **On the hub, not in Grafana:** the hub narrows a list before its bound counts, so a namespace's page answers where
   the fleet's list would be refused, as the dashboards of kubernetes-mixin put `namespace="$namespace"` into each
   query. A filter in Grafana would still ask the hub for the fleet's list, and a filter of a table's column would leave
@@ -129,9 +131,9 @@ Cluster [All ▾]    Namespace [All ▾]    Playbook [container-cves ▾]
   none of their findings is on the list, or not all. Such results are asked together with the playbook that the
   dropdown names, as the fleet view's label is meant to be read: a playbook without a findings line gives only such
   results, which mean nothing here and could fill the bound.
-- **What the list can't speak for, whole fleet,** names, from Prometheus, the playbooks that aren't Ready, the clusters
-  out of reach, and the clusters whose findings haven't all been judged again, each with why. If Prometheus knows no
-  playbook at all, it says that nothing can be checked.
+- **What the list can't speak for, whole fleet,** names, from Prometheus, the playbooks that aren't Ready, those whose
+  results aren't read yet, the clusters out of reach, and each cluster that a playbook hasn't judged all of again, with
+  the playbook, each with why. If Prometheus knows no playbook or no Spoke at all, it says that nothing can be checked.
 - **Immediate** lists each vulnerability with `fleet.vexplain.bedag.ch/needs-action=Immediate` on each workload: where
   it runs, whom to inform (section 3.6), the image's name, the outcome, since when it is exploited, what the result
   says, and why it is that urgent.
@@ -148,10 +150,12 @@ Cluster [All ▾]    Namespace [All ▾]    Playbook [container-cves ▾]
   column's description nowhere, so the words are a hidden column of the same value, mapped to words, which is the
   tooltip of the urgency's cells **[call]**. The table's description says what Why's words mean.
 - **Out of cycle, by vulnerability** groups the results with `OutOfCycle`, since many workloads share a few
-  vulnerabilities ([needs action](needs-action.md), section 11). Each workload's row is one click below, with its
-  urgency, why and owner.
+  vulnerabilities ([needs action](needs-action.md), section 11). **Workloads** counts a workload once, however many
+  packages of its image have the vulnerability. Each workload's row is one click below, with its urgency, why and owner.
 - **Over time**, from Prometheus for the whole fleet: the results that need action by step over 14 days, where a gap
   means not known, and each cluster's `Immediate` now and a day ago, the comparison that `VexplainActionNeeded` makes.
+  A cluster's number is there only where every playbook has one for it, else it reads "not known"; the line over time
+  drops while a playbook's count is missing, as its description says.
 - It refreshes itself every 5 minutes **[call]**.
 
 ### 3.2 Where a vulnerability is
@@ -166,7 +170,8 @@ A vulnerability's ID goes into a box, or comes with a click. The dashboard shows
 - what the vulnerabilities collector's records say of it, one row per image and package: severity, fix, EPSS, since
   when it is exploited, with the summary of that search;
 - the images it can't be ruled out for: those whose own result in the playbook that the dropdown names isn't a pass,
-  with each workload and its owner.
+  with each workload and its owner. An image that the playbook has no result for isn't among them, and a list without
+  rows says so.
 
 The Cluster and Namespace dropdowns narrow its results and rows, as on the start page: a widespread vulnerability whose
 results the hub refuses whole comes for one cluster or one namespace.
@@ -250,6 +255,9 @@ door beside the hub. Kueue documents the same way for its visibility API.
   transformation reaches a request; the key of a workload and its image, since Grafana's join takes one field and the
   key is five, cluster, namespace, kind, name and digest; and the owner, since no transformation reads a list of keys
   and values. On kind, the key and the owner added a few hundredths of a second to a list.
+- **An empty list is an empty answer:** an expression that finds nothing is an error to Infinity, so one over `items`
+  starts from an empty list, `$exists($.items) ? $append([], …)`, and the red mark stays with the requests that failed
+  and the answers that aren't a list.
 - **One request feeds several panels** **[call]**: a panel that shows the same answer in another form, such as the
   number above a table, reads that table's answer through Grafana's `-- Dashboard --` data source. A dashboard sends 2
   to 6 lists to the hub, and one for the namespaces (section 3). Counting reads the table's final answer: with two
@@ -579,13 +587,15 @@ fleet" in their titles.
 
 - **A missing series reads "not known"** **[call]**: no query adds `or vector(0)`, every panel sets its text for no
   data, and a time series leaves a gap where the series was missing. Where 0 is the truth, the query says so only once
-  Prometheus knows the thing at all: `count(ALERTS{…}) or (0 * count(vexplain_ready))`.
+  Prometheus knows the thing at all: `count(ALERTS{…}) or (0 * count(vexplain_ready))`. The oldest proposal's age does
+  the same, and the list of what isn't Ready has a row that says so where Prometheus knows of nothing.
 - **A cluster without a count is named,** where a table lists clusters: the clusters come from the Spokes'
   `vexplain_ready`, and a cluster whose count is missing shows "not known".
-- **What the list of needs action leaves out comes from `vexplain_ready`** **[call]**: the Playbooks with 0, the
-  Spokes with 0, and the Spokes whose `vexplain_results_needing_action` is missing, each with why, in words that
-  PromQL adds with `label_replace`. The Playbooks could also be listed through the API with the person's token; that
-  would take one more right on a CRD, and the series exists for this.
+- **What the list of needs action leaves out comes from `vexplain_ready`** **[call]**: the Playbooks with 0, the Spokes
+  with 0, the Playbooks without `vexplain_results`, and each pair of a Ready playbook and a Ready Spoke whose
+  `vexplain_results_needing_action` is missing, each with why, in words that PromQL adds with `label_replace`. The
+  Playbooks could also be listed through the API with the person's token; that would take one more right on a CRD, and
+  the series exists for this.
 - **The dropdowns for clusters and playbooks read `vexplain_ready` too.** Without Prometheus, the Cluster dropdown has
   All alone, which narrows nothing, and the Playbook dropdown has no value, which the hub refuses: the counts of the
   images that can't be judged show their red marks, where they read "none listed" without them (tried on kind).
