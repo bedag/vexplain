@@ -148,8 +148,11 @@ func (s *Server) tellOf(ctx context.Context, p *configv1alpha1.Playbook, fleet f
 		tell.NotReady = shortened(c.Message)
 	}
 	tell.CollectorsAway, tell.CollectorsAwayError = s.awayFor(p, fleet)
-	if err := s.unjudgedBy(ctx, p.Name, tell); err != nil {
-		return err
+	// Without a findings line, every result is without a finding, and is what the playbook judges.
+	if p.Spec.Findings != nil {
+		if err := s.unjudgedBy(ctx, p.Name, tell); err != nil {
+			return err
+		}
 	}
 	tell.shrink(maxUnjudged, maxAway)
 	return nil

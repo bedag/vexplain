@@ -366,6 +366,16 @@ type ranks struct {
 	triage int
 }
 
+// triageRule returns the name of the triage rule, "" without one.
+func (r ranks) triageRule() string {
+	for rule, at := range r.order {
+		if at == r.triage {
+			return rule
+		}
+	}
+	return ""
+}
+
 // ranksOf returns the order of the playbook's rules, in which they judge a finding, and the place of its triage rule:
 // the first rule whose inputs read what the triage plane decides. A playbook that is gone has none.
 func (s *Server) ranksOf(ctx context.Context, name string) (ranks, error) {

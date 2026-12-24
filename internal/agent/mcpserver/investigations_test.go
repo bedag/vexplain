@@ -335,7 +335,7 @@ func TestStartWhatNeedsActionAtOnce(t *testing.T) {
 			assessed("sha256:0005", inForce(metav1.ConditionTrue, triagev1alpha1.ReasonVerdict), nil))
 	})
 	session := asks(t, s, alice, accept, "", nil)
-	args := map[string]any{"needsAction": immediate}
+	args := map[string]any{argNeedsAction: immediate}
 
 	message, state := askedFor(t, session, startInvestigation, args)
 	require.Equal(t, "Start an investigation in "+namespace+": up to 1 open cases of container-cves go to the model.\n"+
@@ -374,6 +374,45 @@ func TestNothingOpenStartsNothing(t *testing.T) {
 	require.Equal(t, lookedUp, lookup["value"])
 	require.NotEmpty(t, lookup["playbooks"])
 	require.Empty(t, investigationsIn(t, namespace))
+}
+
+// argNeedsAction is the argument of start_investigation that stands in place of a value.
+const argNeedsAction = "needsAction"
+
+// What needs action in a playbook whose cases no agent investigates starts nothing, and says why.
+func TestWhatNoAgentInvestigatesStartsNothing(t *testing.T) {
+	s, namespace := investigationsOf(t, asMCP, withSecrets)
+	session := asks(t, s, alice, accept, "", nil)
+
+	got := answer(t, session, startInvestigation, map[string]any{argNeedsAction: immediate})
+	require.Equal(t, []any{map[string]any{argPlaybook: secrets,
+		"why": "no agent investigates its cases: it has no triage section"}}, got["notStarted"])
+	require.Empty(t, investigationsIn(t, namespace))
+}
+
+// A playbook without a findings line that has a triage section starts like any other, a case for each subject.
+func TestWhatNeedsActionStartsWithoutAFindingsLine(t *testing.T) {
+	s, namespace := investigationsOf(t, asMCP, withSecrets, func(c *mcpservertest.Setup) {
+		for _, o := range c.Objects {
+			if pb, ok := o.(*configv1alpha1.Playbook); ok && pb.Name == secrets {
+				pb.Spec.Triage = c.Playbook.Spec.Triage.DeepCopy()
+			}
+		}
+		// Only a warn is open. It stands without a finding, on the subject that is its own resource.
+		c.Objects = append(c.Objects, found(secrets, "sha256:0001", nil, fleetv1alpha1.OutcomeWarn, "web",
+			map[string]string{fleetv1alpha1.PropertyUrgency: immediate}))
+	})
+	session := asks(t, s, alice, accept, "", nil)
+	args := map[string]any{argNeedsAction: immediate, argPlaybook: secrets}
+
+	message, state := askedFor(t, session, startInvestigation, args)
+	require.Equal(t, "Start an investigation in "+namespace+": up to 1 open cases of config-secrets go to the model.\n"+
+		"config-secrets: 1 settled and 0 decided already; no earlier run counted its tokens.\n"+
+		"Note for the agent: none.", message)
+	answeredFor(t, session, startInvestigation, args, state)
+	started := investigationsIn(t, namespace)
+	require.Len(t, started, 1)
+	require.Equal(t, secrets, started[0].Spec.PlaybookRef.Name)
 }
 
 // neverAsked connects as the person with a client that can ask, and fails the test when it is asked.
