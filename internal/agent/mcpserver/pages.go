@@ -43,14 +43,17 @@ import (
 // pageNote is what every page of a group says of itself.
 const pageNote = "The cases of one group, under their subjects, in an order of their own. A case that has changed since " +
 	"has left the group, and one that came in before this page shows only in a new lookup. A finding is its entry in the " +
-	"fleet view, without details, or its key alone where the fleet view has none."
+	"fleet view, without details, or its key alone where the fleet view has none. A case marked tooLarge has an entry " +
+	"that no page holds: its finding is its key alone, with long values cut where the key is too long as well."
 
 const (
 	// maxWorkloads is the most workloads that a page names for a subject.
 	maxWorkloads = 20
 	// cursorVersion is the version of the cursors that this vexplain-mcp gives and takes.
 	cursorVersion = 1
-	evidenceRows  = "evidencerows"
+	// maxCutValue is the most bytes of a value of a key that passes an answer by itself: eight of them always fit.
+	maxCutValue  = 128
+	evidenceRows = "evidencerows"
 )
 
 // cursor is where a page of a group starts: the value and the playbook of the lookup, what tells the group apart, and
@@ -87,11 +90,13 @@ func readCursor(text string) (cursor, error) {
 	return c, nil
 }
 
-// casesPage is a page of a group's cases, and the cursor of the next while more are left.
+// casesPage is a page of a group's cases, and the cursor of the next while more are left. Value, Playbook and Group
+// are the cursor's words, which anybody can have written: a page says them only where a case of the group bears them out,
+// and Value, which a collector can have written into a key, quoted even then.
 type casesPage struct {
-	Value      string        `json:"value"`
-	Playbook   string        `json:"playbook"`
-	Group      standing      `json:"group"`
+	Value      *quoted       `json:"value,omitempty"`
+	Playbook   string        `json:"playbook,omitempty"`
+	Group      standing      `json:"group,omitzero"`
 	Subjects   []pageSubject `json:"subjects"`
 	NextCursor string        `json:"nextCursor,omitempty"`
 	Note       string        `json:"note"`
@@ -108,10 +113,12 @@ type pageSubject struct {
 	Cases           []pageCase              `json:"cases"`
 }
 
-// pageCase is one case of a page: its Assessment, if it has one, and its finding.
+// pageCase is one case of a page: its Assessment, if it has one, and its finding, which is its key alone where TooLarge
+// says that its entry passes an answer.
 type pageCase struct {
 	Assessment string `json:"assessment,omitempty"`
 	Finding    quoted `json:"finding"`
+	TooLarge   bool   `json:"tooLarge,omitempty"`
 }
 
 // page returns the cases of the cursor's group that come after it, as many as fit an answer. It keeps nothing between
@@ -124,9 +131,9 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 	var p configv1alpha1.Playbook
 	switch err := s.o.Client.Get(ctx, client.ObjectKey{Name: at.Playbook}, &p); {
 	case apierrors.IsNotFound(err), err == nil && p.Spec.Findings == nil:
-		return nil, gateway.Refuse("there is no Playbook %q with a findings line", at.Playbook)
+		return nil, gateway.Refuse("the cursor's Playbook isn't there with a findings line: start the lookup again")
 	case err != nil:
-		return nil, s.unavailable(ctx, "read the Playbook "+at.Playbook, err)
+		return nil, s.unavailable(ctx, "read the cursor's Playbook", err)
 	}
 	// What the hub asks of every reader of rows, asked for the caller, since vexplain-mcp reads them with its own account.
 	who, _ := ctx.Value(callerKey{}).(identity.Caller)
@@ -149,6 +156,9 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 	all = slices.DeleteFunc(all, func(c cases.Case) bool {
 		return explain(c, assessments[c.Name()], sides[c.Name()]).standing != at.Group
 	})
+	if len(all) == 0 {
+		return casesPage{Subjects: []pageSubject{}, Note: pageNote}, nil
+	}
 	// Cases gives them by name, which a stable sort keeps within a subject.
 	slices.SortStableFunc(all, func(a, b cases.Case) int { return compareSubjects(cases.Ref(a.Subject), cases.Ref(b.Subject)) })
 	ofSubject := map[string][]cases.Case{}
@@ -161,7 +171,7 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 		return nil, err
 	}
 
-	page := casesPage{Value: at.Value, Playbook: at.Playbook, Group: at.Group, Subjects: []pageSubject{}, Note: pageNote}
+	page := casesPage{Value: ptr.To(quote(at.Value)), Playbook: at.Playbook, Group: at.Group, Subjects: []pageSubject{}, Note: pageNote}
 	used := sizeOf(page) + answerAround
 	last := ""
 	for _, c := range all {
@@ -188,7 +198,10 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 				page.NextCursor = last
 				return page, nil
 			}
-			shown.Finding = quote(c.FindingKey) // its entry alone passes an answer
+			shown.TooLarge, shown.Finding = true, quote(c.FindingKey) // its entry alone passes an answer
+			if used+sizeOf(shown)+sizeOf(head)+len(next) > maxAnswerChars {
+				shown.Finding = quote(cutValues(c.FindingKey))
+			}
 			size = sizeOf(shown) + sizeOf(head)
 		}
 		if head != nil {
@@ -199,6 +212,15 @@ func (s *Server) page(ctx context.Context, text string) (any, error) {
 		used, last = used+size, next
 	}
 	return page, nil
+}
+
+// cutValues returns the key with each value cut to maxCutValue bytes.
+func cutValues(key map[string]string) map[string]string {
+	out := make(map[string]string, len(key))
+	for field, value := range key {
+		out[field], _ = cut([]byte(value), maxCutValue)
+	}
+	return out
 }
 
 // sizeOf returns how long v is as JSON, with the comma after it.
@@ -250,6 +272,8 @@ type findingRow struct {
 func (s *Server) rowsOf(ctx context.Context, p *configv1alpha1.Playbook, value string, in []string) (
 	map[string]findingRow, error) {
 	rows, f := map[string]findingRow{}, p.Spec.Findings
+	// shortcut: all rows of the value are held at once, about 3.5 KiB each; fold them page by page, keeping the group's
+	// cases alone, once a value has tens of thousands of rows.
 	for _, field := range in {
 		var list fleetv1alpha1.EvidenceRowList
 		selector := fields.AndSelectors(fields.OneTermEqualSelector("type", f.Type),
